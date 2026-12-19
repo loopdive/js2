@@ -13654,7 +13654,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/legacy/ir-bridge/selection/fnctor-field-writes.ts",
+      "path": "src/legacy/ir-bridge/fnctor-field-writes.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "legacy-ir-bridge",
@@ -15179,7 +15179,7 @@
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
-      "nextBoundary": "TS-AST helper split out of the legacy selector (#8179) because the Prepared path uses it; move behind the frontend-ts boundary with its users."
+      "nextBoundary": "Per-node admission tables the legacy selector writes and lowering reads, split out of the selector (#8179); retire with the selector."
     },
     {
       "path": "src/ir/selection-options.ts",
@@ -15187,15 +15187,7 @@
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
-      "nextBoundary": "TS-AST helper split out of the legacy selector (#8179) because the Prepared path uses it; move behind the frontend-ts boundary with its users."
-    },
-    {
-      "path": "src/ir/unit-in-keys.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
-      "owner": "3518-coordinator",
-      "nextBoundary": "TS-AST helper split out of the legacy selector (#8179) because the Prepared path uses it; move behind the frontend-ts boundary with its users."
+      "nextBoundary": "Option types both pipelines pass to shared IR code, split out of the legacy selector (#8179); shrink to what Prepared code reads once the ordinary pipeline retires."
     },
     {
       "path": "src/ir/semantic-declaration-snapshot.ts",

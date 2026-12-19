@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import ts from "typescript";
-import { unwrapParens } from "../shared/transparent-expressions.js";
+import { stripParens } from "../shared/binding-writes.js";
 
 /**
  * (#7106 S1b) `typeof <ambient global>` for the globals every lane provides:
@@ -44,7 +44,7 @@ export function foldAmbientTypeofComparison(
   expr: ts.Expression,
   tagOf: (identifier: ts.Identifier) => string | undefined,
 ): boolean | undefined {
-  const e = unwrapParens(expr);
+  const e = stripParens(expr);
   if (!ts.isBinaryExpression(e)) return undefined;
   const op = e.operatorToken.kind;
   const negate =
@@ -54,11 +54,11 @@ export function foldAmbientTypeofComparison(
         ? false
         : undefined;
   if (negate === undefined) return undefined;
-  const left = unwrapParens(e.left);
-  const right = unwrapParens(e.right);
+  const left = stripParens(e.left);
+  const right = stripParens(e.right);
   const [probe, literal] = ts.isTypeOfExpression(left) ? [left, right] : [right, left];
   if (!ts.isTypeOfExpression(probe) || !ts.isStringLiteralLike(literal)) return undefined;
-  const operand = unwrapParens(probe.expression);
+  const operand = stripParens(probe.expression);
   if (!ts.isIdentifier(operand)) return undefined;
   const tag = tagOf(operand);
   if (tag === undefined) return undefined;

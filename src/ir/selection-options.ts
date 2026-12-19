@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrBackendTargetCapability } from "./backend/legality.js";
-import { ts } from "../ts-api.js";
+import type { ts } from "../ts-api.js";
 import type { IrClassId } from "./identity.js";
 import type { IrGeneratorSelectionOptions } from "./generator-selection.js";
 import type { IrCountedStringAppendPlan } from "./analysis/counted-string-append.js";
@@ -23,8 +23,11 @@ import type {
 import type { IrFnctorSelectionAdmissionResolver, TypeMap } from "./propagate.js";
 import type { IrBackendKind } from "./analysis/backend-legality.js";
 import type { IrArrayElementFamily } from "./array-methods/element-family.js";
+import type { IrProgramCallableUse } from "./program-callable-bindings.js";
 
 export interface IrSelectionOptions extends IrAsyncSelectionOptions, IrGeneratorSelectionOptions {
+  /** Exact whole-program fixed-target call evidence for M1A. */
+  readonly resolveProgramCallableUse?: (call: ts.CallExpression) => IrProgramCallableUse | undefined;
   /** Exact stable same-source function bindings, only at property receiver sites. */
   readonly functionObjectValues?: IrImportedFunctionResolver;
   readonly functionMemberClosures?: import("./function-member-closure-plan.js").IrFunctionMemberClosures;

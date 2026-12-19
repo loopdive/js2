@@ -51,7 +51,7 @@ import {
   keyedDescriptorDefinition,
   type DescriptorDefinitions,
 } from "./descriptor-literal.js";
-import { unitInKeysAreOwnOnly } from "./unit-in-keys.js";
+import { unitInKeysAreOwnOnly } from "./empty-object-literal.js";
 import { objectStaticsArePristine, type IrObjectIntegrityRealm } from "./object-integrity.js";
 
 /** The object-runtime helpers the rows call: `externref` operands, an `externref` result. */

@@ -3,13 +3,6 @@
 import type { IrProgramCallableUse } from "../../../ir/program-callable-bindings.js";
 import { ts } from "../../../ts-api.js";
 
-declare module "../../../ir/selection-options.js" {
-  interface IrSelectionOptions {
-    /** Exact whole-program fixed-target call evidence for M1A. */
-    readonly resolveProgramCallableUse?: (call: ts.CallExpression) => IrProgramCallableUse | undefined;
-  }
-}
-
 export function programCallablePhase1Verdict(
   resolve: ((call: ts.CallExpression) => IrProgramCallableUse | undefined) | undefined,
   expr: ts.CallExpression,

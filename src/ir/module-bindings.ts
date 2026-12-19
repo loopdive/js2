@@ -4,7 +4,7 @@
 // selector and AST→IR builder. This module is deliberately leaf-shaped so the
 // fallback gate can import it without pulling in codegen/index.ts.
 
-import { isJsPropertyDeclarationTarget } from "../shared/binding-writes.js";
+import { isJsPropertyDeclarationTarget, stripParens } from "../shared/binding-writes.js";
 import { isExternalDeclaredClass, typeHasBigIntMember } from "../checker/type-mapper.js";
 import { checkerOracleOf, type TypeOracle, type UndefinedRead } from "../checker/oracle.js";
 import { ts } from "../ts-api.js";
@@ -52,7 +52,6 @@ import {
   type IrPlanningIdentityContext,
   type IrPlanningIdentityInvariantCode,
 } from "./planning-identity.js";
-import { unwrapParens } from "../shared/transparent-expressions.js";
 
 export type IrPrimitiveExpressionFamily = "number" | "boolean" | "string";
 export type IrDeclaredPrimitiveExpressionFamily = IrPrimitiveExpressionFamily | "primitive-union";
@@ -160,14 +159,14 @@ export function makeIrLegacyLocalClassExpressionResolver(
   };
 
   const resolveExpression = (rawExpression: ts.Expression, seen: Set<ts.VariableDeclaration>): string | undefined => {
-    let expression = unwrapParens(rawExpression);
+    let expression = stripParens(rawExpression);
     while (
       ts.isAsExpression(expression) ||
       ts.isTypeAssertionExpression(expression) ||
       ts.isSatisfiesExpression(expression) ||
       ts.isNonNullExpression(expression)
     ) {
-      expression = unwrapParens(expression.expression);
+      expression = stripParens(expression.expression);
     }
 
     const projected = exactProjectedType(expression);
@@ -345,14 +344,14 @@ export function makeIrIdentityLocalClassExpressionResolver(
     rawExpression: ts.Expression,
     seen: Set<ts.VariableDeclaration>,
   ): ProjectedClass | undefined => {
-    let expression = unwrapParens(rawExpression);
+    let expression = stripParens(rawExpression);
     while (
       ts.isAsExpression(expression) ||
       ts.isTypeAssertionExpression(expression) ||
       ts.isSatisfiesExpression(expression) ||
       ts.isNonNullExpression(expression)
     ) {
-      expression = unwrapParens(expression.expression);
+      expression = stripParens(expression.expression);
     }
 
     const projected = exactProjectedType(expression);
@@ -420,7 +419,7 @@ export function projectIrLocalClassExpressionResolverToLegacy(
 function makeIrArrayExpressionPredicate(checker: ts.TypeChecker): (expr: ts.Expression) => boolean {
   return (expr) => {
     try {
-      const type = checker.getTypeAtLocation(unwrapParens(expr));
+      const type = checker.getTypeAtLocation(stripParens(expr));
       if (type.isUnion()) {
         const members = type.types.filter(
           (member) => (member.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Never)) === 0,
@@ -470,7 +469,7 @@ export function makeIrRegExpExpressionPredicate(checker: ts.TypeChecker): (expr:
 
   return (expr) => {
     try {
-      const type = checker.getTypeAtLocation(unwrapParens(expr));
+      const type = checker.getTypeAtLocation(stripParens(expr));
       if (type.isUnion()) {
         const members = type.types.filter(
           (member) => (member.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Never)) === 0,
@@ -561,7 +560,7 @@ export function makeIrDeclaredPrimitiveExpressionClassifier(
 
   return (expr) => {
     try {
-      return classifyType(checker.getTypeAtLocation(unwrapParens(expr)));
+      return classifyType(checker.getTypeAtLocation(stripParens(expr)));
     } catch {
       return undefined;
     }
@@ -603,7 +602,7 @@ function primitiveExpressionClassifier(checker: ts.TypeChecker): IrPrimitiveExpr
     seen: Set<ts.VariableDeclaration>,
   ): IrPrimitiveExpressionFamily | undefined => {
     try {
-      const candidate = unwrapParens(expr);
+      const candidate = stripParens(expr);
       // A type assertion is not runtime evidence. Follow the represented
       // value so diagnostics-off inputs such as `"x" as number` cannot make
       // a coercion-sensitive builtin claim the function.
@@ -1041,7 +1040,7 @@ export function isStatementDynamicModuleCall(
 
 /** The families `dynamicCallArgumentAdmissible` refuses that an argument shows syntactically. */
 function syntacticArgumentFamily(argument: ts.Expression): OperandFamily {
-  const value = unwrapParens(argument);
+  const value = stripParens(argument);
   if (value.kind === ts.SyntaxKind.NullKeyword) return "nullish";
   return ts.isArrayLiteralExpression(value) ? "vec<other>" : "unknown";
 }
@@ -1353,7 +1352,7 @@ function isModuleDynamicStorageType(type: ts.Type): boolean {
  * drive that this storage slice does not lower, so it is refused before claim.
  */
 function isNativeMapConstruction(checker: ts.TypeChecker, value: ts.Expression): boolean {
-  const candidate = unwrapParens(value);
+  const candidate = stripParens(value);
   if (!ts.isNewExpression(candidate)) return false;
   if (!ts.isIdentifier(candidate.expression) || candidate.expression.text !== "Map") return false;
   if ((candidate.arguments?.length ?? 0) !== 0) return false;
@@ -1449,7 +1448,7 @@ function sameFileExternFactoryCallIsProven(
   for (const statement of statements.slice(0, -1)) findEarlierReturn(statement);
   if (earlierReturn) return false;
 
-  const returned = unwrapParens(finalStatement.expression);
+  const returned = stripParens(finalStatement.expression);
   let source = returned;
   if (ts.isIdentifier(returned)) {
     const symbol = checker.getSymbolAtLocation(returned);
@@ -1476,7 +1475,7 @@ function sameFileExternFactoryCallIsProven(
     let bindingMayChange = false;
     const isReturnedBinding = (node: ts.Identifier): boolean => checker.getSymbolAtLocation(node) === symbol;
     const assignmentTargetWritesBinding = (target: ts.Expression): boolean => {
-      const candidate = unwrapParens(target);
+      const candidate = stripParens(target);
       if (ts.isIdentifier(candidate)) return isReturnedBinding(candidate);
       if (ts.isBinaryExpression(candidate) && candidate.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
         return assignmentTargetWritesBinding(candidate.left);
@@ -1542,7 +1541,7 @@ function sameFileExternFactoryCallIsProven(
     };
     for (const statement of statements.slice(0, -1)) visitForWrites(statement);
     if (bindingMayChange) return false;
-    source = unwrapParens(variable.initializer);
+    source = stripParens(variable.initializer);
   }
 
   // A parameter merely moves the provenance obligation to the call site.
@@ -1550,7 +1549,7 @@ function sameFileExternFactoryCallIsProven(
   // substitution, so reject direct/aliased parameter forwarding instead of
   // trusting an extern-looking annotation under diagnostics-off compilation.
   const forwardsParameter = (candidate: ts.Expression, seenVariables = new Set<ts.VariableDeclaration>()): boolean => {
-    const value = unwrapParens(candidate);
+    const value = stripParens(candidate);
     if (
       ts.isAsExpression(value) ||
       ts.isTypeAssertionExpression(value) ||
@@ -1589,7 +1588,7 @@ function externValueSourceIsProven(
   options: IrModuleBindingResolverOptions,
   seen: Set<ts.Node> = new Set(),
 ): boolean {
-  const value = unwrapParens(expr);
+  const value = stripParens(expr);
   if (value.kind === ts.SyntaxKind.NullKeyword) return true;
   if (seen.has(value) || moduleExternValueNeedsLegacy(value)) return false;
   seen.add(value);
@@ -1630,7 +1629,7 @@ function externValueIsPassable(
   expr: ts.Expression,
   options: IrModuleBindingResolverOptions,
 ): boolean {
-  const value = unwrapParens(expr);
+  const value = stripParens(expr);
   // Without the resolved legacy ValType, null is ambiguous: externref accepts
   // it, while nullable scalar declarations still use f64/i32 and reject it.
   if (value.kind === ts.SyntaxKind.NullKeyword) return false;
@@ -1673,7 +1672,7 @@ function callReceiverIsModuleExtern(
   resolve: (node: ts.Identifier) => IrLegacyModuleBindingIdentity | undefined,
 ): boolean {
   const visit = (expr: ts.Expression): boolean => {
-    const candidate = unwrapParens(expr);
+    const candidate = stripParens(expr);
     if (ts.isIdentifier(candidate)) {
       const valueKind = resolve(candidate)?.valueKind;
       return valueKind !== undefined && bindingValue.isIrModuleReferenceValueKind(valueKind);
@@ -1709,7 +1708,7 @@ export function moduleExternValueNeedsLegacy(expr: ts.Expression): boolean {
     }
     node.forEachChild(visit);
   };
-  visit(unwrapParens(expr));
+  visit(stripParens(expr));
   return needsLegacy;
 }
 
@@ -1722,7 +1721,7 @@ function writeValueMatches(
   classifyPrimitiveExpression: (expr: ts.Expression) => IrPrimitiveExpressionFamily | undefined,
   resolve: (node: ts.Identifier) => IrLegacyModuleBindingIdentity | undefined,
 ): boolean {
-  const valueExpr = unwrapParens(value);
+  const valueExpr = stripParens(value);
   // (#7106, #7831) An owned dynamic home accepts any value: the IR lowers it to the
   // dynamic carrier or refuses the unit when it has no boxing producer. A bare
   // `null` is the exception the builder refuses at the write (from-ast's `null`
@@ -1739,7 +1738,7 @@ function writeValueMatches(
   }
   // Dynamic += returns its carrier, even when the checker infers a number.
   if (ts.isBinaryExpression(valueExpr) && valueExpr.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken) {
-    const left = unwrapParens(valueExpr.left);
+    const left = stripParens(valueExpr.left);
     if (ts.isIdentifier(left) && resolve(left)?.valueKind.kind === "dynamic") return false;
   }
   // (#7106 S5) Only the carrier takes a carrier leaf's read: its checker type is no evidence.
@@ -1785,14 +1784,14 @@ function writeValueMatches(
   const checkScalarShape = (node: ts.Node): void => {
     if (!scalarShapeIsLowerable) return;
     if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
-      const operandType = checker.getTypeAtLocation(unwrapParens(node.operand));
+      const operandType = checker.getTypeAtLocation(stripParens(node.operand));
       if ((operandType.flags & ts.TypeFlags.BooleanLike) === 0) {
         scalarShapeIsLowerable = false;
         return;
       }
     }
     if (ts.isConditionalExpression(node)) {
-      const conditionType = checker.getTypeAtLocation(unwrapParens(node.condition));
+      const conditionType = checker.getTypeAtLocation(stripParens(node.condition));
       if ((conditionType.flags & ts.TypeFlags.BooleanLike) === 0) {
         scalarShapeIsLowerable = false;
         return;
@@ -1801,15 +1800,15 @@ function writeValueMatches(
     if (ts.isBinaryExpression(node)) {
       const operator = node.operatorToken.kind;
       if (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.BarBarToken) {
-        const leftType = checker.getTypeAtLocation(unwrapParens(node.left));
-        const rightType = checker.getTypeAtLocation(unwrapParens(node.right));
+        const leftType = checker.getTypeAtLocation(stripParens(node.left));
+        const rightType = checker.getTypeAtLocation(stripParens(node.right));
         if ((leftType.flags & ts.TypeFlags.BooleanLike) === 0 || (rightType.flags & ts.TypeFlags.BooleanLike) === 0) {
           scalarShapeIsLowerable = false;
           return;
         }
       }
       if (operator === ts.SyntaxKind.QuestionQuestionToken) {
-        const leftType = checker.getTypeAtLocation(unwrapParens(node.left));
+        const leftType = checker.getTypeAtLocation(stripParens(node.left));
         if ((leftType.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0) {
           scalarShapeIsLowerable = false;
           return;
@@ -1817,7 +1816,7 @@ function writeValueMatches(
       }
     }
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-      const receiverType = checker.getTypeAtLocation(unwrapParens(node.expression.expression));
+      const receiverType = checker.getTypeAtLocation(stripParens(node.expression.expression));
       const receiverIsNumber = (receiverType.flags & ts.TypeFlags.NumberLike) !== 0;
       const receiverIsBoolean = (receiverType.flags & ts.TypeFlags.BooleanLike) !== 0;
       const supportedNumberString =
@@ -1967,7 +1966,7 @@ function matchingRetainedMethodAssignment(
  * unless the lowerer also receives an exact boolean-brand proof.
  */
 function retainedMethodArgumentIsBridgeable(checker: ts.TypeChecker, argument: ts.Expression): boolean {
-  const type = checker.getTypeAtLocation(unwrapParens(argument));
+  const type = checker.getTypeAtLocation(stripParens(argument));
   if ((type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0) return true;
   if ((type.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.StringLike)) !== 0) return true;
   if ((type.flags & (ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive)) !== 0) return true;
@@ -1994,7 +1993,7 @@ function makeRetainedFunctionMethodPlan(
   }
   const receiver = call.expression.expression;
   const receiverDeclaration = exactTopLevelVariableDeclaration(receiver, checker, model);
-  const receiverTarget = receiverDeclaration?.initializer ? unwrapParens(receiverDeclaration.initializer) : undefined;
+  const receiverTarget = receiverDeclaration?.initializer ? stripParens(receiverDeclaration.initializer) : undefined;
   if (
     !receiverDeclaration ||
     !receiverTarget ||
@@ -2013,7 +2012,7 @@ function makeRetainedFunctionMethodPlan(
     receiverSymbol,
     methodName,
   );
-  const methodTarget = assignment ? unwrapParens(assignment.right) : undefined;
+  const methodTarget = assignment ? stripParens(assignment.right) : undefined;
   if (
     !methodTarget ||
     !ts.isFunctionExpression(methodTarget) ||
@@ -2068,7 +2067,7 @@ function stableCallReceiverIsAdmissible(receiver: ts.Expression): boolean {
   // receiver carrier. Do not use checker nullability here: allowJs/strict:false
   // and unresolved type parameters can erase the evidence needed to
   // distinguish a live receiver from the unbound/null sentinel.
-  return unwrapParens(receiver).kind === ts.SyntaxKind.ThisKeyword;
+  return stripParens(receiver).kind === ts.SyntaxKind.ThisKeyword;
 }
 
 function containsOptionalChainSegment(node: ts.Node): boolean {
@@ -2187,8 +2186,8 @@ function targetThisUsesOnlyDynamicMemberRoots(declaration: ts.FunctionDeclaratio
         parent.expression === node &&
         parent.questionDotToken === undefined &&
         memberRootIsRead(parent) &&
-        (ts.isStringLiteralLike(unwrapParens(parent.argumentExpression)) ||
-          ts.isNumericLiteral(unwrapParens(parent.argumentExpression)))
+        (ts.isStringLiteralLike(stripParens(parent.argumentExpression)) ||
+          ts.isNumericLiteral(stripParens(parent.argumentExpression)))
       ) {
         return;
       }
@@ -2296,7 +2295,7 @@ function staticStringFromExpression(
   expression: ts.Expression,
   seen: Set<ts.VariableDeclaration>,
 ): string | undefined {
-  const value = unwrapParens(expression);
+  const value = stripParens(expression);
   if (ts.isStringLiteralLike(value)) return value.text;
   if (ts.isNoSubstitutionTemplateLiteral(value)) return value.text;
   if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.PlusToken) {
@@ -2320,7 +2319,7 @@ function staticRegExpInitializer(
   model: ScriptVarModel,
   initializer: ts.Expression,
 ): { readonly pattern: string; readonly flags: string } | undefined {
-  const value = unwrapParens(initializer);
+  const value = stripParens(initializer);
   if (value.kind === ts.SyntaxKind.RegularExpressionLiteral) {
     const text = value.getText();
     const lastSlash = text.lastIndexOf("/");
@@ -2373,7 +2372,7 @@ function makeStaticNumericArrayPlan(
   if (
     !declaration?.initializer ||
     !isVarModuleDeclaration(declaration) ||
-    !ts.isArrayLiteralExpression(unwrapParens(declaration.initializer)) ||
+    !ts.isArrayLiteralExpression(stripParens(declaration.initializer)) ||
     !sourceBindingIsStable(checker, declaration)
   ) {
     return undefined;
@@ -2538,7 +2537,7 @@ export function makeIrLegacyModuleBindingResolver(
         if (!signature) return !moduleExternReceiver && !callArguments.some(containsModuleExtern);
         const parameters = signature.getParameters();
         const argumentMatches = (rawArgument: ts.Expression, parameterIndex: number): boolean => {
-          const argument = unwrapParens(rawArgument);
+          const argument = stripParens(rawArgument);
           if (moduleExternReceiver && !externValueIsPassable(checker, argument, options)) return false;
           if (!ts.isIdentifier(argument)) return !containsModuleExtern(argument);
           const binding = resolve(argument);
@@ -2569,7 +2568,7 @@ export function makeIrLegacyModuleBindingResolver(
         let parameterIndex = 0;
         for (const rawArgument of callArguments) {
           if (ts.isSpreadElement(rawArgument)) {
-            const spreadSource = unwrapParens(rawArgument.expression);
+            const spreadSource = stripParens(rawArgument.expression);
             if (!ts.isArrayLiteralExpression(spreadSource)) return false;
             for (const element of spreadSource.elements) {
               if (ts.isOmittedExpression(element) || ts.isSpreadElement(element)) return false;
@@ -2595,7 +2594,7 @@ export function makeIrLegacyModuleBindingResolver(
     },
     scalarExpressionFamily(expr: ts.Expression): "f64" | "boolean" | undefined {
       try {
-        const type = checker.getTypeAtLocation(unwrapParens(expr));
+        const type = checker.getTypeAtLocation(stripParens(expr));
         if ((type.flags & ts.TypeFlags.BooleanLike) !== 0) return "boolean";
         if ((type.flags & ts.TypeFlags.NumberLike) !== 0) return "f64";
         return undefined;

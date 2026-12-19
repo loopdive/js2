@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../ts-api.js";
-import { unwrapParens } from "../shared/transparent-expressions.js";
+import { stripParens } from "../shared/binding-writes.js";
 
 /**
  * (#5163 S3) Peel a chained assignment `a = b = c = e` into its targets
@@ -19,7 +19,7 @@ export function peelAssignmentChain(
   let current = expr;
   for (;;) {
     targets.push(current.left);
-    const right = unwrapParens(current.right);
+    const right = stripParens(current.right);
     if (ts.isBinaryExpression(right) && right.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       current = right;
       continue;

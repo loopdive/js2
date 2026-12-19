@@ -3,7 +3,8 @@ import { ts } from "../ts-api.js";
 import { isCertifiedBooleanAliasCall } from "./uncurried-object-alias.js";
 import type { IrDeclaredPrimitiveExpressionFamily, IrPrimitiveExpressionFamily } from "./module-bindings.js";
 import { additiveResultFamily, isStrictEqualityOperator, type AdditiveLane } from "./analysis/operand-admissibility.js";
-import { skipTransparentExpressions, unwrapParens } from "../shared/transparent-expressions.js";
+import { skipTransparentExpressions } from "../shared/transparent-expressions.js";
+import { stripParens } from "../shared/binding-writes.js";
 
 /**
  * #5092 — exact primitive expression grammar shared by selection and build.
@@ -125,7 +126,7 @@ export function mixedPrimitiveConditionalArms(
 }
 
 function booleanResultCondition(expr: ts.Expression, shadowed: (name: string) => boolean): boolean {
-  const e = unwrapParens(expr);
+  const e = stripParens(expr);
   if (ts.isCallExpression(e)) return isCertifiedBooleanAliasCall(e, shadowed);
   if (ts.isPrefixUnaryExpression(e)) {
     return e.operator === ts.SyntaxKind.ExclamationToken && booleanResultCondition(e.operand, shadowed);

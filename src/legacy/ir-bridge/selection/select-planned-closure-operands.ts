@@ -55,7 +55,7 @@ import {
   type AdditiveLane,
 } from "../../../ir/analysis/operand-admissibility.js";
 import { moduleDeclares } from "../../../ir/module-declares.js";
-import { unwrapParens } from "../../../shared/transparent-expressions.js";
+import { stripParens } from "../../../shared/binding-writes.js";
 
 /** The selector's own family proofs the walk builds on. */
 export interface PlannedClosureFamilySources {
@@ -214,7 +214,7 @@ function voidValueConsumerAdmissible(
       }
       if (throughConditional) return false;
       if (isTypedBinaryOperator(op)) return true;
-      const target = unwrapParens(parent.left);
+      const target = stripParens(parent.left);
       return (
         isAssignmentOperator(op) && parent.right === child && ts.isIdentifier(target) && isClosureSlot(target.text)
       );
@@ -314,7 +314,7 @@ export function plannedClosureOperandRefusal(
     slotProof(name).family === "dynamic";
 
   const operandProof = (raw: ts.Expression): OperandProof => {
-    const expr = unwrapParens(raw);
+    const expr = stripParens(raw);
     if (ts.isIdentifier(expr) && isClosureSlot(expr.text)) return slotProof(expr.text);
     // (#7115) A plan whose body reads `this` binds it at entry through `dyn.current_this`.
     if (expr.kind === ts.SyntaxKind.ThisKeyword) return DYNAMIC;
@@ -364,7 +364,7 @@ export function plannedClosureOperandRefusal(
       return declared(expr);
     }
     if (ts.isCallExpression(expr)) {
-      const callee = unwrapParens(expr.expression);
+      const callee = stripParens(expr.expression);
       // A method call on the carrier, or a call through it, is the carrier.
       if (ts.isPropertyAccessExpression(callee) && operandProof(callee.expression).additive === "dynamic")
         return DYNAMIC;
@@ -387,7 +387,7 @@ export function plannedClosureOperandRefusal(
     // Numeric compounds return a number; += retains the admitted slot family; plain assignment returns its RHS.
     if (isNumberCompoundAssignOperator(op) && op !== ts.SyntaxKind.PlusEqualsToken) return NUMBER;
     if (isAssignmentOperator(op)) {
-      const target = unwrapParens(expr.left);
+      const target = stripParens(expr.left);
       if (
         op === ts.SyntaxKind.EqualsToken &&
         (ts.isIdentifier(target) || ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target))
@@ -421,7 +421,7 @@ export function plannedClosureOperandRefusal(
       return nullishLeftAdmissible(operandProof(expr.left).family) ? null : { arm: "closure-nullish-left", node: expr };
     }
     if (isAssignmentOperator(op)) {
-      const target = unwrapParens(expr.left);
+      const target = stripParens(expr.left);
       if (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) {
         const receiver = operandProof(target.expression).family;
         const value = operandProof(expr.right).family;
@@ -462,8 +462,8 @@ export function plannedClosureOperandRefusal(
       const compared = operandProof(leftUndefined ? expr.right : expr.left).family;
       return undefinedCompareOperandAdmissible(compared) ? null : { arm: "closure-undefined-compare", node: expr };
     }
-    const left = unwrapParens(expr.left);
-    const right = unwrapParens(expr.right);
+    const left = stripParens(expr.left);
+    const right = stripParens(expr.right);
     const leftProof = operandProof(left);
     const rightProof = operandProof(right);
     if (!sources.nativeDynamicLooseEquality && carrierLooseOperator(op, leftProof.family, rightProof.family)) {
@@ -504,7 +504,7 @@ export function plannedClosureOperandRefusal(
   // (#7113) A call through the carrier boxes every argument; `String(carrier)`
   // and a direct call to a module function need lane support.
   const callRefusal = (expr: ts.CallExpression): PlannedClosureOperandRefusal | null => {
-    const callee = unwrapParens(expr.expression);
+    const callee = stripParens(expr.expression);
     if (
       ts.isPropertyAccessExpression(callee) &&
       !carrierMethodCallAdmissible(
@@ -567,7 +567,7 @@ export function plannedClosureOperandRefusal(
     expr: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression,
   ): PlannedClosureOperandRefusal | null => {
     if (expr.operator !== ts.SyntaxKind.PlusPlusToken && expr.operator !== ts.SyntaxKind.MinusMinusToken) return null;
-    const target = unwrapParens(expr.operand);
+    const target = stripParens(expr.operand);
     if (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) {
       const receiver = operandProof(target.expression).family;
       return storeAdmissible(receiver, "number", ts.isElementAccessExpression(target))

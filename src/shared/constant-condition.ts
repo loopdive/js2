@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../ts-api.js";
-import { unwrapParens } from "./transparent-expressions.js";
+import { stripParens } from "./binding-writes.js";
 
 /**
  * Evaluate a condition expression at compile time if possible.
@@ -30,8 +30,8 @@ export function evaluateConstantCondition(expr: ts.Expression): boolean | undefi
 
   // Binary comparison of two string literals
   if (ts.isBinaryExpression(e)) {
-    const left = unwrapParens(e.left);
-    const right = unwrapParens(e.right);
+    const left = stripParens(e.left);
+    const right = stripParens(e.right);
     if (ts.isStringLiteral(left) && ts.isStringLiteral(right)) {
       const eq = left.text === right.text;
       switch (e.operatorToken.kind) {

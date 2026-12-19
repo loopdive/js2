@@ -27,7 +27,7 @@ import { ts } from "../ts-api.js";
 import type { IrBackendTargetCapability } from "./backend/legality.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import { descriptorMapDefinitions, type DescriptorDefinition } from "./descriptor-literal.js";
-import { unitInKeysAreOwnOnly } from "./unit-in-keys.js";
+import { unitInKeysAreOwnOnly } from "./empty-object-literal.js";
 import { irDynamic, irVal, type IrValueId } from "./nodes.js";
 import {
   emitNewPlainObject,

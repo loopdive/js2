@@ -4,8 +4,8 @@
 // fnctor field slot, and WHEN a `this.<y>` read of one is provably defined.
 // See `fnctor-graph-model.ts` for the satellite's module map.
 
-import { forEachChild, ts } from "../../../ts-api.js";
-import type { IrUnitId } from "../../../ir/identity.js";
+import { forEachChild, ts } from "../../ts-api.js";
+import type { IrUnitId } from "../../ir/identity.js";
 import {
   type AnalysisState,
   type FieldAttribution,
@@ -20,8 +20,8 @@ import {
   scopeChainOf,
   spaceOfBase,
   unwrap,
-} from "../../../ir/fnctor-graph-model.js";
-import { literalFieldName } from "../../../ir/literal-field-name.js";
+} from "../../ir/fnctor-graph-model.js";
+import { literalFieldName } from "../../ir/literal-field-name.js";
 
 // ── Phase 4b: field writes (edge (a) of the mutual fixpoint) ──────────────────
 //

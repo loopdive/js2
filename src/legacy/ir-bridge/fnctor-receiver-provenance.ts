@@ -54,7 +54,7 @@
 import { ts } from "../../ts-api.js";
 import type { IrUnitId } from "../../ir/identity.js";
 import { type AnalysisState, type FieldWrite, unwrap } from "../../ir/fnctor-graph-model.js";
-import { assignedIdentifierSymbols } from "./selection/fnctor-field-writes.js";
+import { assignedIdentifierSymbols } from "./fnctor-field-writes.js";
 import { buildWriteIndex } from "./fnctor-field-lattice.js";
 import { enclosingThisBinder, isClassMemberLike } from "../../ir/fnctor-graph-model.js";
 import { readEnv } from "../../env.js";

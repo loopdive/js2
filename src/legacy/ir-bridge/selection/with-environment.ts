@@ -16,7 +16,7 @@
 import { isVarDeclarationList } from "../../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../../ts-api.js";
 import { isAssignmentOperatorKind } from "../../../ir/assignment-statement-shape.js";
-import { unwrapParens } from "../../../shared/transparent-expressions.js";
+import { stripParens } from "../../../shared/binding-writes.js";
 
 /**
  * Representation required by a `with` target before any object allocation.
@@ -131,14 +131,14 @@ export function withBodyBareIdentifierWriteNames(body: ts.Statement): ReadonlySe
   const visit = (node: ts.Node): void => {
     if (node !== body && isFunctionOrClassBoundary(node)) return;
     if (ts.isBinaryExpression(node) && isAssignmentOperatorKind(node.operatorToken.kind)) {
-      const target = unwrapParens(node.left);
+      const target = stripParens(node.left);
       if (ts.isIdentifier(target)) names.add(target.text);
     }
     if (
       (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
       (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
     ) {
-      const operand = unwrapParens(node.operand);
+      const operand = stripParens(node.operand);
       if (ts.isIdentifier(operand)) names.add(operand.text);
     }
     // §13.3.2.4: `var x = v` inside the body does NOT create a binding here —

@@ -77,9 +77,11 @@ Measured on the #8178 branch (d9d9dc1d, 2026-12-19, value-import graph from the 
 | `select.ts` | `mixedPrimitiveConditionalArms`, `expressionStatementMutatesAtTopLevel`, `peelAssignmentChain`, `irClosureSignatureFromFunctionTypeNode`, `admittedOpenCarrierHome`, `admittedOwnPropertyCallMethod` | `from-ast.ts` |
 | `select.ts` | `functionBodyAlwaysTerminates`, `irFunctionBodyReturnsValue`, `referencesSuper` | `propagate.ts`, `class-values.ts`, `source-dynamic-contracts.ts` |
 | `select.ts` | types `IrSelectionOptions`, `IrStructuralSelectorAccessorAbiEvidence` | `module-bindings.ts`, `wrapper-construction.ts`, `class-accessor-safety.ts` |
-| `select-expression-structure.ts` | `effectiveIrParamTypeNode`, `effectiveIrReturnTypeNode`, `isDefinitelyBooleanExpression`, module-declares and literal-field-name helpers | `from-ast.ts`, `module-bindings.ts`, object and script-var modules |
+| `select-expression-structure.ts` | `effectiveIrParamTypeNode`, `effectiveIrReturnTypeNode`, `expressionIsDefinitelyBoolean` | `from-ast.ts`, `module-bindings.ts` |
+| `select-planned-closure-operands.ts` | `moduleDeclares` | `module-bindings.ts`, script-var modules |
+| `fnctor-field-writes.ts` | `literalFieldName` | object and source-dynamic modules |
 | `array-methods/selection.ts` | `makeIrArrayElementFamilyClassifier`, `IrArrayElementFamily` | `module-bindings.ts` |
-| `with-environment.ts` | `unitInKeysAreOwnOnly` | `lowering/object-environment.ts` |
+| `with-environment.ts` | `isAssignmentOperatorKind` | `lowering/object-environment.ts` |
 | `async-selection.ts`, `type-evidence.ts` | option types `IrAsyncSelectionOptions`, `RecursiveTypeEvidence` | `selection-options.ts` |
 
 ## Implementation Plan
@@ -91,23 +93,30 @@ concern each:
 
 - `function-body-shape.ts`: does a body always terminate, does it return a value, does it reference `super`.
 - `mixed-primitive-conditional.ts`: the bounded `cond ? number : string` arm classifier.
-- `assignment-statement-shape.ts`: assignment-chain peeling and top-level mutation test.
+- `assignment-statement-shape.ts`: assignment-chain peeling, top-level mutation test, assignment-operator test.
 - `closure-signature-from-type-node.ts`: closure signature from a function type node.
 - `effective-type-annotations.ts`: the parameter/return annotation a function effectively has (TS or JSDoc).
 - `definitely-boolean-expression.ts`, `module-declares.ts`, `literal-field-name.ts`: three small predicates.
 - `array-methods/element-family.ts`: the array element family classifier.
-- `unit-in-keys.ts`: which `in` keys a unit asks about.
 - `selection-options.ts`: the option types both pipelines pass around (`IrSelectionOptions` and the types of its
   fields).
 - `selection-admissions.ts`: the two per-node admission tables the selector writes and lowering reads
   (`admittedOpenCarrierValues`, `admittedOwnPropertyCalls`) with their read functions. The selector imports the tables
   to write them; the state is module-level as before, only its home changed.
 
-Reuse and duplicates removed: `select.ts`'s private `unwrapPhase1Parens` becomes the shared
-`unwrapParens` in `src/shared/transparent-expressions.ts`; its private `unwrapProjectionExpression` was identical to the
-shared `skipTransparentExpressions` and is dropped. The five other private copies of `unwrapParens` outside the frozen
-legacy compiler (`ir/ambient-typeof.ts`, `ir/module-bindings.ts`, `shared/constant-condition.ts` and two selector files)
-are folded into the shared one as well; the seven copies under `src/codegen` stay (frozen path).
+Reuse and duplicates removed:
+
+- `select.ts`'s private `unwrapPhase1Parens` and five other private paren-unwrapping copies outside the frozen legacy
+  compiler (`ir/ambient-typeof.ts`, `ir/module-bindings.ts`, `shared/constant-condition.ts` and two selector files) are
+  replaced by the existing shared `stripParens` (`src/shared/binding-writes.ts`). The seven copies under `src/codegen`
+  stay (frozen path).
+- `select.ts`'s private `unwrapProjectionExpression` had the same body as the shared `skipTransparentExpressions` and is
+  deleted; its uses call the shared one.
+- `from-ast.ts` had a private `thenArmTerminates` that the selector's copy had to mirror "exactly". Both now import the
+  one in `function-body-shape.ts`.
+- `IrSelectionOptions.resolveProgramCallableUse` was added to the interface by a `declare module` augmentation in
+  `program-callable-selection.ts`. With that file in `src/legacy`, the field is declared in `selection-options.ts`
+  directly, so the shape of a `src/ir` type does not depend on a legacy file.
 
 **2. Move the selector (git mv, only import specifiers change).** 22 files:
 
@@ -115,9 +124,10 @@ are folded into the shared one as well; the seven copies under `src/codegen` sta
   `select-expression-structure.ts`, `select-object-statics.ts`, `select-planned-closure-operands.ts`,
   `select-string-uses.ts`, `select-vector-slots.ts`, `async-selection.ts`, `class-field-call-planning.ts`,
   `closure-signature-flow.ts`, `legacy-caller-policy.ts`, `program-callable-selection.ts`, `realm-keys.ts`,
-  `with-environment.ts`, `fnctor-field-writes.ts`, `array-methods/selection.ts` (as `array-methods-selection.ts`),
-  `static-predicates/selection.ts` (as `static-predicates-selection.ts`);
-- to `src/legacy/ir-bridge/`: `type-evidence.ts`, `string-support.ts`, `passes/tagged-union-types.ts`, and
+  `with-environment.ts`, `array-methods/selection.ts` (as `array-methods-selection.ts`),
+  `static-predicates/selection.ts` (as `static-predicates-selection.ts`): the selector and what only it calls;
+- to `src/legacy/ir-bridge/`: `fnctor-field-writes.ts` (next to the `fnctor-*` files that call it), `type-evidence.ts`,
+  `string-support.ts`, `passes/tagged-union-types.ts`, and
   `backend/linear-integration.ts`. The Linear glue is the Linear target's counterpart of `integration.ts`: it runs the
   selector and feeds IR bodies into `codegen-linear`'s context. It has to move with the selector, because `src/ir` may
   not import `src/legacy` (layering gate, baseline 0).
@@ -147,9 +157,9 @@ imports it, also not as a type.
   door, the same 805 plus 4 benchmark suites on the ordinary pipeline); every touched test file has the same per-case
   verdicts as on main.
 - Structure: `check:prepared-closure` passes and the closure contains no selector file; `check-ir-layering` stays at 0;
-  no declaration body differs from main except the two renamed/dropped unwrap helpers.
-- Quality: every new module holds one concern and has at least two users or one user on each pipeline; no new
-  duplicate.
+  no declaration body differs from main except for the helper replacements listed under "Reuse and duplicates removed"
+  and the `export` keyword on four helpers the selector now imports.
+- Quality: every new module holds one concern and is used by Prepared-path code; no new duplicate.
 
 ## Result
 

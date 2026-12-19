@@ -32,14 +32,12 @@ export function irFunctionBodyReturnsValue(body: ts.Block): boolean {
 
 /**
  * Does `stmt` unconditionally terminate its control flow (return / throw, or a
- * block / if-else whose every path does)? EXACT mirror of the identically-named
- * helper in `from-ast.ts` (#1979) — the selector MUST agree with the builder on
- * which non-tail `if (cond) <then>; <rest>` shapes are early-return rewrites
- * (terminating then-arm → the then-arm is reinterpreted as a tail and `<rest>`
- * becomes the else) versus non-terminating guards (side-effecting then-arm →
- * `<rest>` runs afterward, lowered by the converging-guard path in
- * `lowerStatementList`). Drift here re-introduces select↔builder mismatch —
- * under #2138 IR-first that is a live `unreachable` trap, not a silent demote.
+ * block / if-else whose every path does)? The selector and the builder both ask
+ * this one definition which non-tail `if (cond) <then>; <rest>` shapes are
+ * early-return rewrites: the reinterpretation `if (cond) <then> else { <rest> }`
+ * is only sound when the then-arm terminates, otherwise `<rest>` must still run
+ * after a true-branch side effect (#1979). Under #2138 IR-first a disagreement
+ * would be a live `unreachable` trap, not a silent demote.
  */
 export function thenArmTerminates(stmt: ts.Statement): boolean {
   if (ts.isReturnStatement(stmt) || ts.isThrowStatement(stmt)) {
