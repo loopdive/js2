@@ -190,7 +190,8 @@ export type RuntimeHostCapabilityExportPublication = (typeof RUNTIME_HOST_CAPABI
  *
  * No record ever reads `process.env`. This axis only records WHICH condition
  * selects a row, so the `__call_function_N` / `__call_function` pair is a
- * declared sibling choice instead of a fact hidden inside `planHostCallFallback`.
+ * declared sibling choice instead of a fact hidden inside the host-call fallback
+ * (retired in #8160).
  */
 export const RUNTIME_HOST_CAPABILITY_HOST_SELECTION_ENV_VARS = Object.freeze([
   "JS2WASM_FIXED_ARITY_HOST_CALLS",
@@ -199,7 +200,8 @@ export const RUNTIME_HOST_CAPABILITY_HOST_SELECTION_ENV_VARS = Object.freeze([
 export type RuntimeHostCapabilityHostSelectionEnvVar = (typeof RUNTIME_HOST_CAPABILITY_HOST_SELECTION_ENV_VARS)[number];
 
 /**
- * The two conditions, mirroring `host-call-fallback.ts:20` EXACTLY:
+ * The two conditions, mirroring the retired host-call fallback's selection
+ * EXACTLY:
  *
  * ```ts
  * nativeBoundary || (process.env.JS2WASM_FIXED_ARITY_HOST_CALLS !== "0" && arity <= 4)

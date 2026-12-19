@@ -84,8 +84,6 @@ import { filterResultNeedsDynamicCarrier } from "./array-filter-spec-access.js";
 import { addFunctionOwnLocals } from "../ir/analysis/binding-info.js"; // (#2103) memoized own-locals oracle
 import { dedupeDiagnosticsFrom, reportError } from "./context/errors.js";
 import type { CodegenContext, FunctionContext, OptionalParamInfo } from "./context/types.js";
-import { jsValueBoundary } from "./context/types.js";
-import { usesJsEnvironmentPlatformGlobal } from "./extern-declarations.js";
 import { compileFunctionBody, dumpFrameBreach, registerInlinableFunction } from "./audited-function-body.js";
 import { _hasRuntimeComputedKey, objectLiteralForcesHostPath } from "./literals.js"; // (#3024/#4638) module-global externref routing in lockstep with the literal's own host-path gate
 import {
@@ -122,11 +120,7 @@ import {
   unwrapGeneratorYieldType,
 } from "./index.js";
 import { inferTaViewType, proxyOrTransferredResultNeedsExternref } from "./statements/variables.js";
-import {
-  ensureAsyncDriveRuntime,
-  ensureNativePromiseBoundaryBridge,
-  getOrRegisterPromiseType,
-} from "./async-scheduler.js";
+import { ensureAsyncDriveRuntime, getOrRegisterPromiseType } from "./async-scheduler.js";
 import {
   ensureNativeDynamicBoundaryTag,
   prepareStandaloneNativePromiseUndefinedBoundary,
@@ -134,11 +128,7 @@ import {
 import { prepareStandaloneNativePromiseNumberBoundary } from "./native-promise-number-boundary.js";
 import { prepareAsyncCallableAbi } from "./async-ir-planning.js";
 import { widenAsyncDeclarationResults } from "./async-activation.js"; // (#5371 + #6780)
-import {
-  ensureNativeStringBoundaryBridge,
-  ensureNativeStringExternBridge,
-  ensureNativeStringHelpers,
-} from "./native-strings.js";
+import { ensureNativeStringExternBridge, ensureNativeStringHelpers } from "./native-strings.js";
 import { ensureNativeSymbolBoundaryBridge } from "./symbol-native.js";
 import { emitNativeParseNumber } from "./parse-number-native.js";
 import { emitNativeUriDecode, emitNativeUriEncode } from "./uri-encoding-native.js";
@@ -343,7 +333,6 @@ function taViewGlobalIsRebound(
  * under their ordinary string/number/boolean/bigint/object adapters.
  */
 function ensureNativeDynamicBoundaryBridge(ctx: CodegenContext): void {
-  ensureNativeStringBoundaryBridge(ctx);
   addUnionImports(ctx);
   ensureAnyHelpers(ctx);
 
@@ -372,29 +361,6 @@ function ensureNativeDynamicBoundaryBridge(ctx: CodegenContext): void {
   ensureNativeDynamicBoundaryTag(ctx);
 }
 
-/**
- * (#6879) `export { parse }` exports a function declared elsewhere in the
- * file; only `export function` recorded its boundary signature, so on the
- * native regime the adapter passed such an export's JS arguments through raw
- * (an un-admitted options object, an un-marshalled string) and acorn's
- * `parse(input, { ecmaVersion })` lost its options. Gated on the regime's JS
- * value boundary so the host lane and the host-free targets keep their bytes.
- */
-function recordExportListSignature(
-  ctx: CodegenContext,
-  sourceFile: ts.SourceFile,
-  localName: string,
-  exportedName: string,
-): void {
-  if (!jsValueBoundary(ctx)) return;
-  if (ctx.exportSignatures.has(exportedName)) return;
-  const decl = sourceFile.statements.find(
-    (s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === localName && !!s.body,
-  );
-  if (!decl) return;
-  recordExportSignature(ctx, exportedName, decl, hasAsyncModifier(decl));
-}
-
 function recordExportSignature(
   ctx: CodegenContext,
   exportName: string,
@@ -405,7 +371,6 @@ function recordExportSignature(
   if (!sig) return;
   const params: import("../ir/types.js").ExportBoundaryKind[] = [];
   let anyHit = false;
-  let stringHit = false;
   let symbolHit = false;
   let promiseHit = false;
   let dynamicHit = false;
@@ -426,7 +391,6 @@ function recordExportSignature(
                   ? "aggregate"
                   : "other";
     if (kind !== "other") anyHit = true;
-    if (kind === "string") stringHit = true;
     if (kind === "symbol") symbolHit = true;
     if (kind === "promise") promiseHit = true;
     if (kind === "dynamic") dynamicHit = true;
@@ -449,13 +413,11 @@ function recordExportSignature(
                 ? "aggregate"
                 : "other";
   if (result !== "other") anyHit = true;
-  if (result === "string") stringHit = true;
   if (result === "symbol") symbolHit = true;
   if (result === "promise") promiseHit = true;
   if (result === "dynamic") dynamicHit = true;
   if (!anyHit) return;
   ctx.exportSignatures.set(exportName, { params, result });
-  if (ctx.nativeStrings && stringHit) ensureNativeStringBoundaryBridge(ctx);
   if (symbolHit || dynamicHit) {
     ensureNativeSymbolBoundaryBridge(ctx);
   }
@@ -465,7 +427,6 @@ function recordExportSignature(
   if (promiseHit) {
     prepareStandaloneNativePromiseNumberBoundary(ctx);
     prepareStandaloneNativePromiseUndefinedBoundary(ctx);
-    ensureNativePromiseBoundaryBridge(ctx);
   }
 }
 
@@ -2249,12 +2210,6 @@ export function collectDeclarations(ctx: CodegenContext, sourceFile: ts.SourceFi
   // restores #4931's unconditional module-Proxy widening for same-tree A/B.
   const proxyModuleEscapeGateEnabled = readEnv("JS2WASM_PROXY_MODULE_ESCAPE_GATE") !== "0";
   const runtimeModuleGroups = runtimeModuleDeclarationGroups(sourceFile);
-  // (#6708) A JS-environment regime module that binds a DOM platform global
-  // hands it Wasm-owned strings; export the bridge the runtime marshal reads.
-  if (isEntryFile && ctx.nativeStrings && jsValueBoundary(ctx) && usesJsEnvironmentPlatformGlobal(ctx)) {
-    ensureNativeStringBoundaryBridge(ctx);
-  }
-
   // First: collect enum declarations (so enum values are available)
   collectEnumDeclarations(ctx, sourceFile);
 
@@ -2807,7 +2762,6 @@ export function collectDeclarations(ctx: CodegenContext, sourceFile: ts.SourceFi
           name: "default",
           desc: { kind: "func", index: funcIdx },
         });
-        for (const name of [targetName, "default"]) recordExportListSignature(ctx, sourceFile, targetName, name);
       }
     }
   }
@@ -2834,7 +2788,6 @@ export function collectDeclarations(ctx: CodegenContext, sourceFile: ts.SourceFi
         if (func && !func.exported) func.exported = true;
         if (!ctx.mod.exports.some((e) => e.name === exportedName)) {
           ctx.mod.exports.push({ name: exportedName, desc: { kind: "func", index: funcIdx } });
-          recordExportListSignature(ctx, sourceFile, localName, exportedName);
         }
       }
     }

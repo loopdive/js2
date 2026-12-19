@@ -349,14 +349,13 @@ export const RUNTIME_HOST_CAPABILITY_RECORDS: readonly RuntimeHostCapabilityReco
   // moves. They make family 3's crossings EXPRESSIBLE; F3-S5/F3-S6 give them
   // providers.
   //
-  // The unmatched-callee host fallback, NATIVE-boundary spelling.
-  // `planHostCallFallback(arity, nativeBoundary=true)`
-  // (`host-call-fallback.ts:19-30`) names `__boundary_callback_call_<arity>`;
-  // `ensureHostCallFallbackImports` gives it `[callee, this, ...args]`, hence
-  // `leading`. `min: 0` and `max: null` are MEASURED, not assumed: on the
-  // gc + `semanticProviders: "native-first"` lane — the only lane that is
+  // The unmatched-callee host fallback, NATIVE-boundary spelling. The retired
+  // host-call fallback (deleted in #8160) named `__boundary_callback_call_<arity>`
+  // and gave it `[callee, this, ...args]`, hence `leading`. `min: 0` and
+  // `max: null` are MEASURED, not assumed: on the gc +
+  // `semanticProviders: "native-first"` lane — the only lane that is
   // simultaneously `native-first` and `!standalone && !wasi`, which
-  // `calls.ts:4650-4652` requires — a one-line `f(a0..aN)` fixture imports
+  // `calls.ts` required — a one-line `f(a0..aN)` fixture imported
   // `env.__boundary_callback_call_N` at every arity 0 through 6
   // (`.tmp/f3s2-plan/p3d.json`, `p3-import-abi.json`). The census observed
   // this family in ZERO of its 14 shapes × 4 lanes because it measured no
@@ -410,7 +409,7 @@ export const RUNTIME_HOST_CAPABILITY_RECORDS: readonly RuntimeHostCapabilityReco
     "host-bridge-gated",
   ),
   // The unmatched-callee host fallback, HOST spellings — a declared sibling
-  // PAIR, not an either/or. `host-call-fallback.ts:20` selects the fixed-arity
+  // PAIR, not an either/or. The retired host-call fallback selected the fixed-arity
   // member when `knob !== "0" && arity <= 4`, and the array member otherwise,
   // so a module can and does carry BOTH: CB7/12 on gc-host with the knob unset
   // imports `env.__call_function` alongside `__call_function_0..4`
@@ -874,8 +873,8 @@ export function resolveRuntimeHostCapabilityFuncFamilyRecord(
     module: found.module,
     field: `${found.field.prefix}${arity}`,
     // (#3526 F3-S2) `leading ++ repeat x arity`. The fixed prefix comes first
-    // because that is the physical order `ensureHostCallFallbackImports`
-    // registers (`host-call-fallback.ts:34-38`: callee, this, then the args).
+    // because that is the physical order the retired host-call fallback
+    // registered (callee, this, then the args).
     params: Object.freeze([...(found.params.leading ?? []), ...Array.from({ length: arity }, () => repeat)]),
     results: found.results,
   });

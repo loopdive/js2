@@ -25,7 +25,6 @@
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import * as hosted from "../src/shared/contracts/hosted-case-tables.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const outPath = join(here, "..", "src", "shared", "contracts", "standalone-case-tables.ts");
@@ -138,51 +137,34 @@ const banner =
   "// String.prototype.to{Upper,Lower}Case helpers (#40, standalone/wasi).\n" +
   `// Unicode ${unicodeVersion} simple, full and contextual case mappings.\n\n`;
 
-// Copy consecutive identical rows from the frozen host data. Only rows that
-// differ for the standalone Unicode version need their own numeric literals.
-function emitTable(name, numbers, width) {
-  const base = hosted[name];
-  if (base.length === numbers.length && base.every((v, i) => v === numbers[i])) {
-    return `export const ${name} = host.${name};\n`;
-  }
-  const slots = new Map();
-  for (let i = 0; i < base.length; i += width) slots.set(base.slice(i, i + width).join(","), i);
-  const chunks = [];
-  for (let i = 0; i < numbers.length; ) {
-    const row = numbers.slice(i, i + width);
-    const start = slots.get(row.join(","));
-    if (start === undefined) {
-      chunks.push(row.join(", "));
-      i += width;
-      continue;
+// Pack the flat table into lines of at most 120 columns.
+function emitTable(name, numbers) {
+  const lines = [];
+  let line = "";
+  for (const value of numbers) {
+    const item = `${value},`;
+    if (line && line.length + 1 + item.length > 118) {
+      lines.push(line);
+      line = item;
+    } else {
+      line = line ? `${line} ${item}` : item;
     }
-    let size = width;
-    while (
-      i + size < numbers.length &&
-      start + size < base.length &&
-      numbers.slice(i + size, i + size + width).every((v, k) => v === base[start + size + k])
-    )
-      size += width;
-    chunks.push(`...host.${name}.slice(${start}, ${start + size})`);
-    i += size;
   }
-  return `// prettier-ignore\nexport const ${name}: readonly number[] = [\n  ${chunks.join(",\n  ")},\n];\n`;
+  if (line) lines.push(line);
+  return `// prettier-ignore\nexport const ${name}: readonly number[] = [\n  ${lines.join("\n  ")}\n];\n`;
 }
 
 const tables = [
-  ["UPPER_CASE_RUNS", upperRuns, 4],
-  ["LOWER_CASE_RUNS", lowerRuns, 4],
-  ["ASTRAL_UPPER_CASE_RUNS", astralUpperRuns, 4],
-  ["ASTRAL_LOWER_CASE_RUNS", astralLowerRuns, 4],
-  ["UPPER_CASE_SPECIAL", upperSpecial, 5],
-  ["LOWER_CASE_SPECIAL", lowerSpecial, 5],
-  ["CASED_RANGES", casedRanges, 2],
-  ["CASE_IGNORABLE_RANGES", caseIgnorableRanges, 2],
+  ["UPPER_CASE_RUNS", upperRuns],
+  ["LOWER_CASE_RUNS", lowerRuns],
+  ["ASTRAL_UPPER_CASE_RUNS", astralUpperRuns],
+  ["ASTRAL_LOWER_CASE_RUNS", astralLowerRuns],
+  ["UPPER_CASE_SPECIAL", upperSpecial],
+  ["LOWER_CASE_SPECIAL", lowerSpecial],
+  ["CASED_RANGES", casedRanges],
+  ["CASE_IGNORABLE_RANGES", caseIgnorableRanges],
 ];
-const body =
-  banner +
-  'import * as host from "./hosted-case-tables.js";\n\n' +
-  tables.map(([name, numbers, width]) => emitTable(name, numbers, width)).join("\n");
+const body = banner + tables.map(([name, numbers]) => emitTable(name, numbers)).join("\n");
 
 writeFileSync(outPath, body);
 console.log(

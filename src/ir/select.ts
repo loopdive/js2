@@ -85,7 +85,6 @@ import {
 } from "./async-selection.js";
 export { isAsyncIrReady } from "./async-selection.js";
 import { generatorSelectionRefusal, type IrGeneratorSelectionOptions } from "./generator-selection.js";
-export { generatorSelectionOption } from "./generator-selection.js";
 import { collectIrSafeVarDeclarationLists } from "./function-local-var.js";
 import { isInLoopOfOwnFunction, isModuleInitVarList } from "../shared/var-declaration-lists.js";
 import { carrierLeafReads, collectIrSafeModuleVarDeclarationLists } from "./module-init-vars.js";
@@ -638,7 +637,7 @@ export interface IrSelectionOptions extends IrAsyncSelectionOptions, IrGenerator
    * standalone codegen instead of selecting the host-extern IR ABI.
    */
   readonly isRegExpExpression?: (expr: ts.Expression) => boolean;
-  /** (#7525) An operand whose static type has a BigInt member (`bigIntOperandOption`); host-free lanes only. */
+  /** (#7525) An operand whose static type has a BigInt member (`bigIntOperandOption`). */
   readonly isBigIntOperand?: (expr: ts.Expression) => boolean;
   /** (#7106 lever R) Legacy's static RegExp compiler builds this pair (`staticRegExpPairCompiles`). */
   readonly nativeRegExpCompiles?: (pattern: string, flags: string) => boolean;

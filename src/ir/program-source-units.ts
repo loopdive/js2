@@ -420,7 +420,7 @@ function prepareSourceBuiltinResolvers(
             (PREPARED_LANE_CAPABILITIES.has(capability) &&
               supportsIrBackendTargetCapability(PREPARED_LANE, capability)),
           nativeRegExpCompiles: staticRegExpPairEngineCompiles,
-          ...bigIntOperandOption(input.checker, true), // (#7525) refuse it by name
+          ...bigIntOperandOption(input.checker), // (#7525) refuse it by name
         }
       : {}),
   };

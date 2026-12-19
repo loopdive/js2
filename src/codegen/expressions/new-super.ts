@@ -76,7 +76,6 @@ import { ensureDisposableStackNew } from "../disposable-runtime.js";
 import { emitSetNewTargetBeforeCall, ensureNewTargetGlobal } from "../new-target.js"; // (#2023)
 import { fnctorBindingName } from "./new-target-value.js"; // (#6774 S4)
 import {
-  ensureNativeProxyRuntime,
   ensureObjectRuntime,
   ensureObjVecBuilders,
   reserveApplyClosure,
@@ -3562,7 +3561,7 @@ function tryCompileNativeConstructFromValue(
     proxyCtorValue ||
     boundValue
   ) {
-    if (proxyValue || proxyCtorValue) ensureNativeProxyRuntime(ctx);
+    if (proxyValue || proxyCtorValue) ensureObjectRuntime(ctx);
     // (#5196 R3-0) Arm the driver's proxy-carrier identity test for this module.
     if (proxyCtorValue) ctx.proxyConstructorValueNewSite = true;
     ensureObjVecBuilders(ctx);

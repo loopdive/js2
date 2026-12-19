@@ -3,7 +3,7 @@
  * Host built-in compilation: console, Date, Math, and WASI output.
  */
 import { ts } from "../../ts-api.js";
-import { isBooleanType, isNumberType, isStringType } from "../../checker/type-mapper.js";
+import { isStringType } from "../../checker/type-mapper.js";
 import type { Instr, ValType, WasmFunction } from "../../ir/types.js";
 import { popBody, pushBody } from "../context/bodies.js";
 import { resolveArrayInfo } from "../array-methods.js";
@@ -12,15 +12,10 @@ import { buildDateDaysFromCivil } from "../../runtime/wasmgc/values/date-calenda
 import { INVALID_DATE_TIME, storeDateTimeClip } from "../../runtime/wasmgc/values/date-time-clip.js";
 import { allocLocal, allocTempLocal, releaseTempLocal } from "../context/locals.js";
 import { buildSpreadArgList } from "../spread-arg-list.js"; // (#5361)
-import { type CodegenContext, type FunctionContext, hostFreeEnvironment } from "../context/types.js";
+import type { CodegenContext, FunctionContext } from "../context/types.js";
 import { ensureLateImport, flushLateImportShifts } from "../expressions/late-imports.js";
 import { addFuncType, ensureWasiWriteAnyStringHelper } from "../index.js";
-import {
-  emitScalarToNativeString,
-  emitStandaloneStdoutAppendValue,
-  ensureNativeStringBoundaryBridge,
-  ensureNativeStringExternBridge,
-} from "../native-strings.js";
+import { emitScalarToNativeString, emitStandaloneStdoutAppendValue } from "../native-strings.js";
 import {
   planProgramAbiEntrySourceSupportCallable,
   PROGRAM_ABI_CALLABLE_ROLE,
@@ -34,7 +29,6 @@ import { emitThrowRangeError, emitThrowTypeError } from "./helpers.js";
 import { isStaticNaN, tryStaticToNumber } from "./misc.js";
 import { sourceOverridesMethodOnReceiver } from "./member-override-scan.js";
 import { objectCoercionPreservesDate } from "../object-ctor-primitive-receiver.js";
-import { expressionHasWidenedStaticType } from "../strict-eq-stale-type.js";
 
 // ── Builtins ─────────────────────────────────────────────────────────
 
@@ -57,113 +51,37 @@ function compileConsoleCall(
   // trailing newline). The runner reads that back host-free via
   // `__stdout_prepare`/`__stdout_char`, so the test262 async completion marker
   // (`$DONE → print → console.log("Test262:AsyncTestComplete")`) is observable.
-  if (hostFreeEnvironment(ctx)) {
-    const appendName = "__stdout_append";
-    // Append a native-string literal (arg separator / trailing newline) to the
-    // sink. `__stdout_append` is re-read by name because the per-arg render
-    // (`emitStandaloneStdoutAppendValue`) can insert a late import that shifts
-    // every function index (#2642).
-    const appendLiteral = (s: string): void => {
-      compileStringLiteral(ctx, fctx, s);
-      const idx = ctx.funcMap.get(appendName);
-      if (idx !== undefined) fctx.body.push({ op: "call", funcIdx: idx });
-    };
-    if (ctx.funcMap.get(appendName) === undefined) {
-      // The sink helper was not minted (native strings unavailable, or the
-      // pre-body flag was not set) — fall back to the original no-op drop.
-      for (const arg of expr.arguments) {
-        const res = compileExpression(ctx, fctx, arg);
-        if (res !== null) fctx.body.push({ op: "drop" });
-      }
-      return VOID_RESULT;
-    }
-    let first = true;
+  const appendName = "__stdout_append";
+  // Append a native-string literal (arg separator / trailing newline) to the
+  // sink. `__stdout_append` is re-read by name because the per-arg render
+  // (`emitStandaloneStdoutAppendValue`) can insert a late import that shifts
+  // every function index (#2642).
+  const appendLiteral = (s: string): void => {
+    compileStringLiteral(ctx, fctx, s);
+    const idx = ctx.funcMap.get(appendName);
+    if (idx !== undefined) fctx.body.push({ op: "call", funcIdx: idx });
+  };
+  if (ctx.funcMap.get(appendName) === undefined) {
+    // The sink helper was not minted (native strings unavailable, or the
+    // pre-body flag was not set) — fall back to the original no-op drop.
     for (const arg of expr.arguments) {
-      if (!first) appendLiteral(" ");
-      first = false;
-      // The per-arg render (ValType dispatch + `__any_to_string`) lives in
-      // native-strings.ts, the coercion-engine-sanctioned owner of that helper,
-      // so this call site holds no hand-rolled coercion vocabulary (#2108 gate).
-      const argType = compileExpression(ctx, fctx, arg);
-      const isBoolean = argType !== null && argType.kind === "i32" && ctx.oracle.isBooleanProducing(arg);
-      emitStandaloneStdoutAppendValue(ctx, fctx, argType, isBoolean);
+      const res = compileExpression(ctx, fctx, arg);
+      if (res !== null) fctx.body.push({ op: "drop" });
     }
-    appendLiteral("\n");
     return VOID_RESULT;
   }
-
+  let first = true;
   for (const arg of expr.arguments) {
-    const argType = ctx.checker.getTypeAtLocation(arg);
-    // An alias write can invalidate the checker type; match the collector
-    // and preserve the runtime value through the externref console import.
-    const stale = expressionHasWidenedStaticType(ctx, arg);
-
-    if (!stale && isStringType(argType)) {
-      compileExpression(ctx, fctx, arg);
-      // Fast mode: flatten + marshal native string to externref before passing to host
-      if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
-        ensureNativeStringExternBridge(ctx);
-        flushLateImportShifts(ctx, fctx);
-        const strFlattenIdx = ctx.nativeStrHelpers.get("__str_flatten");
-        if (strFlattenIdx !== undefined) {
-          fctx.body.push({ op: "call", funcIdx: strFlattenIdx });
-        }
-        const toExternIdx = ctx.nativeStrHelpers.get("__str_to_extern");
-        if (toExternIdx !== undefined) {
-          fctx.body.push({ op: "call", funcIdx: toExternIdx });
-        }
-      }
-      const funcIdx = ctx.funcMap.get(`console_${method}_string`);
-      if (funcIdx !== undefined) {
-        fctx.body.push({ op: "call", funcIdx });
-      }
-    } else if (!stale && isBooleanType(argType)) {
-      // (#2788) Coerce the argument to the console import's param ValType (i32).
-      // The static-type-selected variant fixes the import signature; passing the
-      // expected ValType makes compileExpression reconcile any mismatch (e.g. a
-      // boxed value) to i32 rather than leaving an invalid-typed operand.
-      compileExpression(ctx, fctx, arg, { kind: "i32" });
-      const funcIdx = ctx.funcMap.get(`console_${method}_bool`);
-      if (funcIdx !== undefined) {
-        fctx.body.push({ op: "call", funcIdx });
-      }
-    } else if (!stale && isNumberType(argType)) {
-      // (#2788) Coerce to f64 — fixes `console.log(a[i])` where the bounds-checked
-      // element read (#2760) widened a `number[]` element to an `externref`
-      // (OOB→undefined) but the `console_${method}_number` import expects f64.
-      compileExpression(ctx, fctx, arg, { kind: "f64" });
-      const funcIdx = ctx.funcMap.get(`console_${method}_number`);
-      if (funcIdx !== undefined) {
-        fctx.body.push({ op: "call", funcIdx });
-      }
-    } else {
-      // externref: DOM objects, class instances, anything else.
-      const res = compileExpression(ctx, fctx, arg);
-      // (#2788) When `f`'s TS return type is `any` this externref variant is
-      // selected, but the compiled function may return a primitive scalar
-      // (f64/i32/i64) — e.g. a recursive boolean/numeric kernel whose return TS
-      // can't resolve (mutual recursion → implicit any). A raw scalar operand to
-      // `console_${method}_externref` (externref param) is invalid wasm, so box
-      // it to externref here. (#7145) So is an abstract `anyref`/`eqref` (`Map.get`):
-      // the late call-arg repair cannot see past an inlined `block (result anyref)`.
-      // Ref results must NOT be re-coerced via an `expectedType` hint: that would
-      // route an array through `__make_iterable` and change the printed output.
-      if (res && typeof res === "object" && "kind" in res) {
-        const k = (res as ValType).kind;
-        if (k === "f64" || k === "i32" || k === "i64" || k === "anyref" || k === "eqref") {
-          coerceType(ctx, fctx, res as ValType, { kind: "externref" });
-        }
-      }
-      // (#6685) Native regime: a dynamic arg may be a Wasm-owned string; export
-      // the bridge so the console capability hands the host a JS string.
-      ensureNativeStringBoundaryBridge(ctx);
-      flushLateImportShifts(ctx, fctx);
-      const funcIdx = ctx.funcMap.get(`console_${method}_externref`);
-      if (funcIdx !== undefined) {
-        fctx.body.push({ op: "call", funcIdx });
-      }
-    }
+    if (!first) appendLiteral(" ");
+    first = false;
+    // The per-arg render (ValType dispatch + `__any_to_string`) lives in
+    // native-strings.ts, the coercion-engine-sanctioned owner of that helper,
+    // so this call site holds no hand-rolled coercion vocabulary (#2108 gate).
+    const argType = compileExpression(ctx, fctx, arg);
+    const isBoolean = argType !== null && argType.kind === "i32" && ctx.oracle.isBooleanProducing(arg);
+    emitStandaloneStdoutAppendValue(ctx, fctx, argType, isBoolean);
   }
+  appendLiteral("\n");
   return VOID_RESULT;
 }
 
