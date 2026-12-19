@@ -917,13 +917,6 @@ export function buildVecFromExternref(
   // `env::__array_from_iter` (#2311/#2839: WASI too). (Generators / custom
   // @@iterator materialization is a separate slice — those don't reach an
   // $ObjVec source.)
-  // Native-first JS can reach this coercion with a typed Wasm vector (for
-  // example the result of `array.map`) as well as an `$ObjVec`. Normalize that
-  // broader iterable set through the native materializer before indexed reads;
-  // the historical standalone/WASI sites already prove their source is an
-  // `$ObjVec` and keep the cheaper direct path.
-  const useNativeMaterializer = ctx.targetProfile.environment === "javascript";
-  if (useNativeMaterializer) ensureNativeArrayFromIterN(ctx);
   // #2696 — register EVERY late import (helper) FIRST, flush ONCE, then read the
   // funcIdx values from funcMap. ensureLateImport for a NEW env import shifts the
   // index of every DEFINED helper func (the native `__box_number` /
@@ -948,7 +941,6 @@ export function buildVecFromExternref(
   const getIdx = ctx.funcMap.get("__extern_get");
   const unboxIdx = ctx.funcMap.get("__unbox_number");
   const boxIdx = ctx.funcMap.get("__box_number");
-  const iterIdx = useNativeMaterializer ? ctx.funcMap.get("__array_from_iter_n") : undefined;
   const getIdxIdx = ctx.funcMap.get("__extern_get_idx");
 
   if (lenIdx === undefined || getIdx === undefined) {
@@ -1133,18 +1125,10 @@ export function buildVecFromExternref(
     return [];
   };
 
-  const matInstrs: Instr[] =
-    iterIdx !== undefined
-      ? [
-          { op: "local.get", index: externLocal },
-          ...(useNativeMaterializer ? ([{ op: "f64.const", value: -1 }] satisfies Instr[]) : []),
-          { op: "call", funcIdx: iterIdx },
-          { op: "local.set", index: matLocal },
-        ]
-      : [
-          { op: "local.get", index: externLocal },
-          { op: "local.set", index: matLocal },
-        ];
+  const matInstrs: Instr[] = [
+    { op: "local.get", index: externLocal },
+    { op: "local.set", index: matLocal },
+  ];
 
   return [
     ...matInstrs,

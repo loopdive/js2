@@ -39,7 +39,6 @@ import { addStringImports, flatStringType, nativeStringType, resolveIdentifierTy
 import {
   ensureAnyToStringHelper,
   ensureNativeStringExternBridge,
-  hostStringBridgeUsable,
   nativeStringLiteralInstrs,
   nativeStringTypeNullable,
   stringConstantExternrefInstrs,
@@ -202,40 +201,6 @@ function emitGuardedFuncRefCast(fctx: FunctionContext, funcTypeIdx: number): voi
 function emitNativeStringRefFromExternref(ctx: CodegenContext, fctx: FunctionContext): void {
   fctx.body.push({ op: "any.convert_extern" });
   fctx.body.push({ op: "ref.cast", typeIdx: ctx.anyStrTypeIdx });
-}
-
-/**
- * (#3912) Marshal a REAL JS-host string externref on the stack into a native
- * `$AnyString` ref, for a value that a JS-host import just returned.
- *
- * ## When to use this, and when NOT to
- *
- * Use it when the externref provably came from a **host import** (`JSON_stringify`,
- * the `string_<method>` bridge). Do NOT use it on an externref that came from
- * the **native** number formatter — under native strings `number_toString`
- * returns an `$AnyString` merely widened by `extern.convert_any`, and
- * `__str_from_extern` reads it as a JS string and silently yields the EMPTY
- * string. That confusion is the second half of #3912 (`` `v${3}` `` → `"v"`);
- * the native-formatter case wants `emitNativeStringRefFromExternref` instead.
- *
- * The distinction is provenance, not ValType — both are `externref` — so it can
- * only be made at the producing call site, next to the call that creates the value.
- *
- * Returns false (emitting nothing) when the bridge is unavailable.
- */
-export function emitHostExternrefToNativeString(ctx: CodegenContext, fctx: FunctionContext): ValType | null {
-  // (#3912 follow-up) The bridge needs `env.__str_{from,to}_mem` /
-  // `__str_extern_len`: under `strictNoHostImports` those are dropped after being
-  // baked into helper bodies, and under wasi/standalone there is no host at all.
-  // Decline rather than emit an unbuildable module; the caller then reports the
-  // value as a plain `externref`, exactly as it did before #3912.
-  if (!hostStringBridgeUsable(ctx)) return null;
-  ensureNativeStringExternBridge(ctx);
-  flushLateImportShifts(ctx, fctx);
-  const fromExternIdx = ctx.nativeStrHelpers.get("__str_from_extern");
-  if (fromExternIdx === undefined) return null;
-  fctx.body.push({ op: "call", funcIdx: fromExternIdx });
-  return nativeStringType(ctx);
 }
 
 /**

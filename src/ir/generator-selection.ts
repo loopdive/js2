@@ -4,24 +4,18 @@ import type { ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import { IrUnsupportedError } from "./outcomes.js";
 
 /**
- * (#7857) Generator selector evidence. A host-free lane has no IR lowering for a sync generator yet (#7850), so its
- * selector refuses the declaration instead of claiming it and failing at build. The JavaScript-environment lane keeps
- * its current behaviour, so its output is unchanged. Generator methods are refused on every lane until the class
- * enabler lands (#7838).
+ * (#7857) Generator selector evidence. A lane with no IR lowering for a sync generator (#7850) sets it, so its
+ * selector refuses the declaration instead of claiming it and failing at build. Generator methods are refused on every
+ * lane until the class enabler lands (#7838).
  */
 export interface IrGeneratorSelectionOptions {
   readonly refusesGeneratorFunctions?: true;
 }
 
-/** The generator selection option, set on host-free lanes only. */
-export function generatorSelectionOption(hostFree: boolean): IrGeneratorSelectionOptions {
-  return hostFree ? { refusesGeneratorFunctions: true } : {};
-}
-
 /**
  * Why the selector refuses a sync generator function, or undefined when it may claim it. (Async generators are
  * refused earlier, with the async functions.) A generator method needs the class enabler (#1370 Phase D, #7838); a
- * sync `function*` is refused on host-free lanes.
+ * sync `function*` is refused where `refusesGeneratorFunctions` is set.
  */
 export function generatorSelectionRefusal(
   isMethod: boolean,
@@ -31,36 +25,24 @@ export function generatorSelectionRefusal(
   return options?.refusesGeneratorFunctions ? "generator-function" : undefined;
 }
 
-/**
- * (#7850) from-ast lowers a sync generator to `gen.start` / `gen.yield` for the generator producer only when set.
- * (#8038) `generatorFunctionObject`: the home of the generator's own function object, which `gen.start` reads; a
- * generator without one refuses by name.
- */
+/** (#7850) from-ast lowers a sync generator to `gen.start` / `gen.yield` for the generator producer only when set. */
 export interface IrGeneratorLoweringOptions {
   readonly lowersGeneratorFunctions?: true;
-  readonly generatorFunctionObject?: ModuleBindingGlobal;
 }
 
-/**
- * The generator lowering option: (#7874) set by the Prepared lane that plans native generator frames, wasmgc
- * standalone, with (#8038) the generator's function object home where it has one.
- */
-export function generatorLoweringOption(
-  nativeFrames: boolean,
-  functionObject?: ModuleBindingGlobal,
-): IrGeneratorLoweringOptions {
-  if (!nativeFrames) return {};
-  return { lowersGeneratorFunctions: true, ...(functionObject && { generatorFunctionObject: functionObject }) };
+/** The generator lowering option: (#7874) set by the Prepared lane that plans native generator frames, wasmgc standalone. */
+export function generatorLoweringOption(nativeFrames: boolean): IrGeneratorLoweringOptions {
+  return nativeFrames ? { lowersGeneratorFunctions: true } : {};
 }
 
 /**
  * (#7850) GeneratorStart runs no body statement: the body runs on the first `next`. (#8038) It hands out the home of
- * the generator's own function object, as OrdinaryCreateFromConstructor links each generator object to its
- * `prototype`. A generator whose binding holds no fixed function object (a written binding, a declaration in a module
- * graph) refuses by name.
+ * the generator's own function object (`ownFunctionObject`), as OrdinaryCreateFromConstructor links each generator
+ * object to its `prototype`. A generator whose binding holds no fixed function object (a written binding, a
+ * declaration in a module graph) refuses by name.
  */
-export function generatorHome(options: IrGeneratorLoweringOptions, name: string): ModuleBindingGlobal {
-  if (options.generatorFunctionObject) return options.generatorFunctionObject;
+export function generatorHome(ownFunctionObject: ModuleBindingGlobal | undefined, name: string): ModuleBindingGlobal {
+  if (ownFunctionObject) return ownFunctionObject;
   throw new IrUnsupportedError(
     "type-resolution-unsupported",
     "build",

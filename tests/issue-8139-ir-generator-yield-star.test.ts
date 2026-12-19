@@ -34,7 +34,8 @@ describe("#8139 the state graph of a yield*", () => {
       checker: ast.checker,
       paramTypeOverrides: [irDynamic()],
       resolver: { createsFunctionObjects: () => true, iteratesByProtocol: () => true },
-      ...generatorLoweringOption(true, TEST_GENERATOR_HOME),
+      ...generatorLoweringOption(true),
+      ownFunctionObject: TEST_GENERATOR_HOME,
     }).lifted.find((unit) => unit.funcKind === "generator")!;
     const plan = prepareLinearSuspendingIrFunction(
       legalizeDynamicValues(body, new AllocSiteRegistry()),

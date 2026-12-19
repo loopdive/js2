@@ -52,16 +52,15 @@ import { addImport, addStringConstantGlobal } from "../registry/imports.js";
 import { addFuncType, getOrRegisterTemplateVecType } from "../registry/types.js";
 import { emitNativeUriDecode, emitNativeUriEncode } from "../uri-encoding-native.js";
 import type { ValType } from "../../ir/types.js";
-import { type CodegenContext, hostFreeEnvironment, inModuleStdoutSink } from "../context/types.js";
+import { type CodegenContext, inModuleStdoutSink } from "../context/types.js";
 import { registerImportCollectorDelegates } from "../registry/import-collector-delegates.js";
-import { expressionHasWidenedStaticType } from "../strict-eq-stale-type.js";
 import { isConsoleValueIdentifier } from "../standalone-console-object.js";
 import { collectorReceiverType } from "../builtin-subclass-receiver.js"; // (#6651 C5) inherited builtin members
 
 /** Accumulated state for the single-pass collector */
 export interface UnifiedCollectorState {
   // -- collectConsoleImports --
-  consoleNeededByMethod: Map<string, Set<"number" | "bool" | "string" | "externref">>;
+  consoleCalled: boolean;
   consoleValueRead: boolean; // (#6671) the console object's methods need the sink too
   // -- collectPrimitiveMethodImports --
   primitiveNeeded: Set<string>;
@@ -145,7 +144,7 @@ const HOST_PROMISE_SOURCE_METHOD_NAMES = new Set(["allKeyed", "allSettledKeyed",
 
 export function createUnifiedCollectorState(sourceFile: ts.SourceFile): UnifiedCollectorState {
   return {
-    consoleNeededByMethod: new Map(),
+    consoleCalled: false,
     consoleValueRead: false,
     primitiveNeeded: new Set(),
     stringLiterals: new Set(),
@@ -246,23 +245,10 @@ export function unifiedVisitNode(ctx: CodegenContext, state: UnifiedCollectorSta
   ) {
     const method = node.expression.name.text;
     if (CONSOLE_METHODS_SET.has(method)) {
-      if (!state.consoleNeededByMethod.has(method)) state.consoleNeededByMethod.set(method, new Set());
-      const needed = state.consoleNeededByMethod.get(method)!;
+      state.consoleCalled = true;
+      // (#7157) The sink renders a bigint argument with the exact formatter.
       for (const arg of node.arguments) {
-        const argType = ctx.checker.getTypeAtLocation(arg);
-        if (expressionHasWidenedStaticType(ctx, arg)) {
-          needed.add("externref");
-        } else if (isStringType(argType)) {
-          needed.add("string");
-        } else if (isBooleanType(argType)) {
-          needed.add("bool");
-        } else if (isNumberType(argType)) {
-          needed.add("number");
-        } else {
-          needed.add("externref");
-        }
-        // (#7157) The host-free sink renders a bigint argument with the exact formatter.
-        if (hostFreeEnvironment(ctx)) registerBigIntToStringDemand(ctx, state.primitiveNeeded, isBigIntType(argType));
+        registerBigIntToStringDemand(ctx, state.primitiveNeeded, isBigIntType(ctx.checker.getTypeAtLocation(arg)));
       }
     }
   }
@@ -1156,32 +1142,9 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
   // mints the in-module GC string sink (`__stdout_acc` + `__stdout_append`) and
   // finalize emits the `__stdout_prepare`/`__stdout_char` readout exports. The
   // sink stays 100% host-free (WasmGC in-module), so the #2961 import-leak gate
-  // still rejects genuine host imports. (#6685, #6979) Environment-keyed (JS: `console_*`; WASI: fd_write).
-  if (inModuleStdoutSink(ctx) && (state.consoleNeededByMethod.size > 0 || state.consoleValueRead)) {
+  // still rejects genuine host imports. (#6685, #6979) Environment-keyed (WASI: fd_write).
+  if (inModuleStdoutSink(ctx) && (state.consoleCalled || state.consoleValueRead)) {
     ctx.usesStandaloneConsoleSink = true;
-  }
-
-  if (!hostFreeEnvironment(ctx)) {
-    for (const method of CONSOLE_METHODS_SET) {
-      const needed = state.consoleNeededByMethod.get(method);
-      if (!needed) continue;
-      if (needed.has("number")) {
-        const t = addFuncType(ctx, [{ kind: "f64" }], []);
-        addImport(ctx, "env", `console_${method}_number`, { kind: "func", typeIdx: t });
-      }
-      if (needed.has("bool")) {
-        const t = addFuncType(ctx, [{ kind: "i32" }], []);
-        addImport(ctx, "env", `console_${method}_bool`, { kind: "func", typeIdx: t });
-      }
-      if (needed.has("string")) {
-        const t = addFuncType(ctx, [{ kind: "externref" }], []);
-        addImport(ctx, "env", `console_${method}_string`, { kind: "func", typeIdx: t });
-      }
-      if (needed.has("externref")) {
-        const t = addFuncType(ctx, [{ kind: "externref" }], []);
-        addImport(ctx, "env", `console_${method}_externref`, { kind: "func", typeIdx: t });
-      }
-    }
   }
 
   // ── collectPrimitiveMethodImports finalize ──

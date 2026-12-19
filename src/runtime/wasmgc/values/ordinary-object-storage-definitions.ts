@@ -3,7 +3,6 @@ import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructio
 import {
   buildOrdinaryObjectCreateBody,
   buildOrdinaryObjectInsertBody,
-  buildOrdinaryObjectGrowBody,
   scanLivePropertyEntries,
   type OrdinaryObjectCreateResources,
   type OrdinaryObjectInsertResources,
@@ -60,10 +59,7 @@ export function buildOrdinaryObjectInsertDefinition(d: OrdinaryObjectInsertResou
   };
 }
 
-type RehashResources = Pick<
-  OrdinaryObjectGrowResources,
-  "objectTypeIdx" | "propMapTypeIdx" | "propEntryTypeIdx" | "tombstoneFlag"
-> & {
+type RehashResources = OrdinaryObjectGrowResources & {
   readonly objHashIdx: FuncHandle;
 };
 
@@ -128,24 +124,5 @@ export function buildOrdinaryObjectGrowDefinition(d: RehashResources): {
       { op: "i32.const", value: 0 },
       { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: OBJECT_FIELD.tombstones },
     ],
-  };
-}
-
-/** JS-host (gc) lane only; see {@link buildOrdinaryObjectGrowBody} for why the no-host targets do not use it (#8043). */
-export function buildOrdinaryObjectReplayGrowDefinition(d: OrdinaryObjectGrowResources): {
-  locals: LocalDef[];
-  body: Instr[];
-} {
-  const entry: LocalDef["type"] = { kind: "ref_null", typeIdx: d.propEntryTypeIdx };
-  return {
-    locals: [
-      { name: "old", type: { kind: "ref", typeIdx: d.propMapTypeIdx } },
-      { name: "newCap", type: { kind: "i32" } },
-      { name: "i", type: { kind: "i32" } },
-      { name: "oldLen", type: { kind: "i32" } },
-      { name: "e", type: entry },
-      { name: "inserted", type: entry },
-    ],
-    body: buildOrdinaryObjectGrowBody(d),
   };
 }
