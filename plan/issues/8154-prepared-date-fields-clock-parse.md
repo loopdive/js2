@@ -94,3 +94,13 @@ Adversarial review (fresh context, 2026-12-18): verdict **ready**, with these fi
 
 The reviewer's probes (`.tmp/review/`) all passed; the ones not already covered (own methods named like Date
 getters, primitive construction) are added to `tests/issue-8154-prepared-date-fields.test.ts`.
+
+## Merge-queue park (2026-12-19)
+
+Run 50444375194 parked the PR on `tests/issue-7915-intrinsic-method-descriptors.test.ts` ("keeps a named constructor
+alone …"), a file this PR edits. The case fails on clean main too since #8142 (PR #8250, `197afd828`), whose merge did
+not run it: a wrapper constructor read as a value (`var ctor = String`) is now constructible through that value, so its
+wrapper prototype and methods are reachable, and the run-time call of the descriptor query tests them. That is sound,
+so the case now names `Array`, a non-wrapper constructor: its prototype is held only where the program reaches it
+(checked both ways). The pinned `issue-1712-capture-closure-dispatch` and `issue-3520-closure-host-bridge-abi` failures
+reproduce on clean main `a447ae8b9` (JS-host cases after #8057) and are not this PR's.
