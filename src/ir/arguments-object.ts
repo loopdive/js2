@@ -201,7 +201,7 @@ export function declarationArgumentsFrame(
   scope: Map<string, ScopeBinding>,
   funcName: string,
 ): ArgumentsFrame | undefined {
-  const home = options.unselected && options.ownFunctionObject;
+  const home = options.ownFunctionObject;
   const read = home && (() => builder.emitGlobalGet(home.globalRef, home.type));
   const object = read && entryArgumentsObject(fn, options.functionCodeStrict, read, incoming, builder, scope);
   if (object) return object;

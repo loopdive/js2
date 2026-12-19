@@ -53,6 +53,27 @@ Target structure (no new module, no parallel representation):
 Quality acceptance: one arguments-object construction for closures and declarations; no new module; the generator
 home and the callee home are one option; no slot is allocated for a mapped formal on either path.
 
+## Review
+
+Adversarial review (fresh context, 2026-12-18). Each finding and its resolution:
+
+1. **Blocker: stale pins in `tests/issue-7717-prepared-computed-arguments.test.ts`.** "Uses the entry frame does not
+   serve" expected eight refusal rows; on this branch only `r` (the read inside an arrow) still refuses, and `w`, `d`,
+   `s`, `p`, `l`, `o` and the expression `e` agree with node. The row now pins `r`'s refusal alone, and a new
+   node-agreement case covers the other seven (the reviewer's probe). The `arguments[k]`-with-a-default-formal
+   classifier row expected `other` and got `indexed`, on the base as well: the read is served by the unmapped entry
+   frame, so `indexed` is right. The row is re-pinned and a node-agreement case (`f()`, `f(1, 4)`, `f(0, 9)`) added.
+2. **Should-fix: duplicated "sole declaration" test.** `buildsArgumentsWithHome` counted every function declaration
+   of the name, `declarationValues` skipped Annex B block functions. Both now call one predicate,
+   `hasSecondDeclaration` (`function-declaration-values.ts`), the Annex B rule included. The reviewer's Annex B probes
+   (`function f` plus a block `function f`) still end at the run-time abort, as on the base.
+3. **Nit: the refusal now runs after parameter setup.** Intended: whether the body refuses depends on whether the
+   entry builds the object, decided with the frame. Only the label of a body that also demotes for another reason
+   can change. `pnpm run check:ir-fallbacks`: OK, no bucket grew.
+4. **Nit: `unselected && ownFunctionObject`.** Only the Prepared producer (`unselected: true`) sets
+   `ownFunctionObject`; the check is now `options.ownFunctionObject` alone. `unselected` stays in the `Pick` for
+   `refuseArgumentsObjectUse`.
+
 ## Result
 
 Family list `.tmp/family.txt` (49 files), base `8fabe1580` → branch: **18 → 44 pass**. Remaining: two
@@ -70,3 +91,7 @@ arguments`, a direct call of such a declaration, nested declarations `o`/`p`) an
 
 Guards (branch vs the lead's base files, every loss re-run alone): ES5 `es5-guard1500.txt` 0 lost; ES2015
 `es2015-guard600.txt` 0 lost.
+
+Re-measured after the review fixes (2026-12-19, `--jobs 1`): family 18 → 44 pass (unchanged); ES5 guard
+1,257 → 1,289 pass of 1,500 vs `main.jsonl`, 0 lost; ES2015 guard 327 → 356 pass of 600 vs `es2015-base600.jsonl`,
+0 lost.

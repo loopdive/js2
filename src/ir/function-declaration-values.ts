@@ -150,10 +150,10 @@ export function declarationsReadAsValues(
   if (multiple && !modules) return [];
   // (#8151) An entry that builds its arguments object reads its function object, the object's `callee`. Its home is
   // optional: a declaration that could have none (`declarationValues` would refuse it) keeps its body's refusal.
-  const buildsArgumentsWithHome = (declaration: ts.FunctionDeclaration, name: ts.Identifier): boolean =>
+  const buildsArgumentsWithHome = (declaration: ts.FunctionDeclaration): boolean =>
     materializesStableArguments(declaration, true) &&
     supportsModuleHome(declaration) &&
-    checker.getSymbolAtLocation(name)?.declarations?.filter(ts.isFunctionDeclaration).length === 1;
+    !hasSecondDeclaration(checker, declaration);
   const owners = multiple
     ? startupSources.filter((source) => isLeafModule(source, resolvedDependencies))
     : startupSources;
@@ -197,7 +197,7 @@ export function declarationsReadAsValues(
           ((statement.name !== undefined &&
             (read.has(statement) ||
               isSyncGeneratorDeclaration(statement) ||
-              buildsArgumentsWithHome(statement, statement.name) ||
+              buildsArgumentsWithHome(statement) ||
               (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)) ||
               annexBWritesScriptBinding(source, statement.name.text))) ||
             (exported.has(statement) && exportedAsValue(statement)))),
@@ -359,16 +359,8 @@ export function declarationValues(
       return { declaration, home: global.binding, global };
     }
     diagnostic.active = identity.unitIdByDeclaration.get(declaration)!;
-    // A JS symbol also lists the member stores of its function (`f.x = 1`), which declare no binding.
-    // (#7372 2a-3) An Annex B block function the checker binds to the file is no second declaration: it has its own
-    // block binding and writes this home (`annexb-block-function-values.ts`). (#7833) An anonymous `export default
-    // function` is its binding's only declaration, and no identifier writes the binding.
+    if (hasSecondDeclaration(checker, declaration)) refuse(declaration, "has a second declaration");
     const own = declaration.name;
-    const declarations = own
-      ? checker.getSymbolAtLocation(own)!.declarations!.filter(ts.isFunctionDeclaration)
-      : [declaration];
-    if (declarations.filter((other) => annexBDeclaringRange(other) === null).length > 1)
-      refuse(declaration, "has a second declaration");
     const rewritten = own !== undefined && preparedBindingRewritten(checker, own);
     const unit = sourceCallableUnit(identity, signatures, declaration);
     // A script without top-level code has no module-init to make the value: nothing of it runs.
@@ -384,6 +376,19 @@ export function declarationValues(
     });
     return { ...unit, declaration, home: global.binding, global };
   });
+}
+
+/**
+ * Another function declaration shares this one's binding, so its home has no single body. A JS symbol also lists the
+ * member stores of its function (`f.x = 1`), which declare no binding. (#7372 2a-3) An Annex B block function the
+ * checker binds to the file is no second declaration: it has its own block binding and writes this home
+ * (`annexb-block-function-values.ts`). (#7833) An anonymous `export default function` is its binding's only
+ * declaration, and no identifier writes the binding.
+ */
+function hasSecondDeclaration(checker: ts.TypeChecker, declaration: ts.FunctionDeclaration): boolean {
+  if (!declaration.name) return false;
+  const declarations = checker.getSymbolAtLocation(declaration.name)!.declarations!.filter(ts.isFunctionDeclaration);
+  return declarations.filter((other) => annexBDeclaringRange(other) === null).length > 1;
 }
 
 /**
