@@ -5,6 +5,7 @@ import {
   LINEAR_STRING_PAYLOAD_PREFIX_BYTES,
   LINEAR_STRING_PAYLOAD_SIZE_OFFSET,
 } from "../ir/analysis/linear-memory-plan.js";
+import { FMOD_FN } from "../shared/contracts/number-remainder-helpers.js";
 import { hasImportedMemory } from "./c-abi.js";
 import { hashProbeAdvanceInstrs, hashProbeInitInstrs } from "./emit-idioms.js";
 import { addHeapAllocatorRuntime, heapAllocFuncIndex } from "./heap-allocator.js";
@@ -4021,9 +4022,6 @@ function addRuntimeFunc(
     exported: false,
   });
 }
-
-/** Reserved name for the linear-backend f64 remainder helper (#2144). */
-export const FMOD_FN = "__fmod";
 
 /**
  * (#2144) Add the Wasm-native IEEE-754 remainder (`fmod`) helper to the linear

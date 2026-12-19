@@ -23,6 +23,11 @@ import {
   type FunctionConstructorKind,
 } from "../shared/contracts/function-constructor-kind.js";
 import { findConstructorImplementation } from "../shared/class-syntax.js";
+import {
+  IR_DYN_CALL_ARGUMENT_FN,
+  IR_DYN_CALL_BOX_FN,
+  IR_DYN_CALL_VALUE_FN,
+} from "../shared/contracts/dynamic-call-helpers.js";
 import { isFunctionConstructor } from "../shared/new-target-reads.js";
 import type { IrUnitId } from "./identity.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
@@ -73,11 +78,6 @@ export interface FunctionObjectLoweringHost {
   readonly requireOwner: (ownerUnitId: IrUnitId) => void;
   readonly lowerExpression: (source: ts.Expression) => IrValueId;
   readonly boxConcrete: (value: IrValueId, type: IrType, source: ts.Expression) => IrValueId | null;
-  readonly symbols: {
-    readonly IR_DYN_CALL_BOX_FN: string;
-    readonly IR_DYN_CALL_VALUE_FN: string;
-    readonly IR_DYN_CALL_ARGUMENT_FN: string;
-  };
 }
 
 /**
@@ -106,7 +106,7 @@ export function lowerTopLevelFunctionValue(
     const value = cx.builder.emitCall(plan.accessor, [], { kind: "callable", signature: plan.signature });
     if (value === null) throw new Error(`ir/from-ast: function-value accessor returned void (${cx.funcName})`);
     if (!plan.objectReceiver) return value;
-    const dynamic = cx.builder.emitCall(irRuntimeFuncRef(cx.symbols.IR_DYN_CALL_BOX_FN), [value], irDynamic());
+    const dynamic = cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_CALL_BOX_FN), [value], irDynamic());
     if (dynamic === null) throw new Error("function-object projection returned void");
     return dynamic;
   }
@@ -361,7 +361,7 @@ export function functionObjectDynamicValue(
     asVal(type)?.kind === "ref_null"
   ) {
     const external = type.kind === "callable" ? value : cx.builder.emitCoerceToExternref(value);
-    const dynamic = cx.builder.emitCall(irRuntimeFuncRef(cx.symbols.IR_DYN_CALL_BOX_FN), [external], irDynamic());
+    const dynamic = cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_CALL_BOX_FN), [external], irDynamic());
     if (dynamic === null) throw new Error("function-object value projection returned void");
     return dynamic;
   }
@@ -730,7 +730,7 @@ function applyDynamicCallee(
   for (const argument of argumentSources) {
     const value = functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx);
     const external = cx.builder.emitCall(
-      irRuntimeFuncRef(cx.symbols.IR_DYN_CALL_ARGUMENT_FN),
+      irRuntimeFuncRef(IR_DYN_CALL_ARGUMENT_FN),
       [value],
       irVal({ kind: "externref" }),
     );
@@ -738,12 +738,12 @@ function applyDynamicCallee(
     cx.builder.emitCall(irRuntimeFuncRef("__objvec_push"), [args, external], null);
   }
   const externalCallee = cx.builder.emitCall(
-    irRuntimeFuncRef(cx.symbols.IR_DYN_CALL_VALUE_FN),
+    irRuntimeFuncRef(IR_DYN_CALL_VALUE_FN),
     [callee],
     irVal({ kind: "externref" }),
   );
   const externalReceiver = cx.builder.emitCall(
-    irRuntimeFuncRef(cx.symbols.IR_DYN_CALL_VALUE_FN),
+    irRuntimeFuncRef(IR_DYN_CALL_VALUE_FN),
     [receiver],
     irVal({ kind: "externref" }),
   );
@@ -784,7 +784,7 @@ function applyDynamicCallee(
     irVal({ kind: "externref" }),
   );
   if (result === null) throw new Error("native closure application returned void");
-  const dynamic = cx.builder.emitCall(irRuntimeFuncRef(cx.symbols.IR_DYN_CALL_BOX_FN), [result], irDynamic());
+  const dynamic = cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_CALL_BOX_FN), [result], irDynamic());
   if (dynamic === null) throw new Error("function-object call result projection returned void");
   return dynamic;
 }
@@ -889,12 +889,12 @@ export function lowerFunctionObjectPropertyWrite(
     const result = cx.lowerExpression(source);
     const value = functionObjectDynamicValue(result, source, cx);
     const externalReceiver = cx.builder.emitCall(
-      irRuntimeFuncRef(cx.symbols.IR_DYN_CALL_VALUE_FN),
+      irRuntimeFuncRef(IR_DYN_CALL_VALUE_FN),
       [receiver],
       irVal({ kind: "externref" }),
     );
     const externalValue = cx.builder.emitCall(
-      irRuntimeFuncRef(cx.symbols.IR_DYN_CALL_VALUE_FN),
+      irRuntimeFuncRef(IR_DYN_CALL_VALUE_FN),
       [value],
       irVal({ kind: "externref" }),
     );

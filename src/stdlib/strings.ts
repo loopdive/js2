@@ -59,7 +59,7 @@
  * the same corpus) — see the issue file for the A/B + containment probes.
  */
 
-import type { SelfHostedFuncDef } from "../codegen/stdlib-selfhost.js";
+import type { SelfHostedFuncDef } from "../frontend/builtins/contracts.js";
 import { irVal, type IrType } from "../ir/nodes.js";
 
 const STR: IrType = { kind: "string" };

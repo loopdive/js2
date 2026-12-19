@@ -41,12 +41,16 @@ import { COLLECTION_KIND } from "./collection-kind.js"; // (#6419) import-free l
 import { ensureMapHelpers } from "./map-runtime.js";
 import { addUnionImports } from "./registry/imports.js";
 
-/** Allocate the native `$Map` backing an IR-owned module binding. */
-export const IR_NATIVE_MAP_NEW_FN = "__ir_map_new";
-/** `map.get(numberKey)` with the IR's externref result ABI. */
-export const IR_NATIVE_MAP_GET_NUM_FN = "__ir_map_get_num";
-/** `map.set(numberKey, numberValue)`, returning the receiver (chainable). */
-export const IR_NATIVE_MAP_SET_NUM_FN = "__ir_map_set_num";
+import {
+  IR_NATIVE_MAP_GET_NUM_FN,
+  IR_NATIVE_MAP_NEW_FN,
+  IR_NATIVE_MAP_SET_NUM_FN,
+} from "../shared/contracts/native-map-adapters.js";
+
+/** `name` is one of the adapters {@link ensureIrNativeMapAdapters} defines. */
+export function isNativeMapCarrierAdapter(name: string): boolean {
+  return name === IR_NATIVE_MAP_NEW_FN || name === IR_NATIVE_MAP_GET_NUM_FN || name === IR_NATIVE_MAP_SET_NUM_FN;
+}
 
 function addAdapter(
   ctx: CodegenContext,

@@ -253,6 +253,14 @@ jobs:
         # reachable invariant is "no growth, ratchet toward zero".
         run: pnpm run check:ir-layering
 
+      - name: Prepared-path closure gate (#8176)
+        if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ir'
+        # The Prepared whole-program path loads no module under src/codegen/
+        # (value imports from its entry modules, type-only edges excluded).
+        # Not a ratchet and without a grant: a helper both sides need moves
+        # below both (src/shared/, src/ir/).
+        run: pnpm run check:prepared-closure
+
       - name: Import-cycle ratchet (#6797)
         if: steps.npm_compat.outputs.only != 'true' && matrix.lane == 'ratchets'
         # codegen, ir and frontend form one ~700-file strongly-connected
