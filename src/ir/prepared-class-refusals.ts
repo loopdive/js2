@@ -24,7 +24,7 @@ import { isMetaPropertyName } from "../shared/new-target-reads.js";
 import type { IrUnsupportedCode } from "../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
-import { isClassMemberDeclaration, isLiteralKey, type ClassMemberDeclaration } from "./class-values.js";
+import { evaluatedKey, isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
 import type { IrClassId } from "./identity.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
@@ -57,8 +57,7 @@ type EvaluatingExpression = ClassDefinitionExpression & { readonly kind: keyof t
 function runsCode(entry: ClassDefinitionExpression): entry is EvaluatingExpression {
   if (entry.kind === "implements") return false;
   if (entry.kind !== "computed-key") return true;
-  const name = entry.expression.parent as ts.ComputedPropertyName;
-  return !isLiteralKey(name) && !isClassMemberDeclaration(name.parent);
+  return evaluatedKey(entry.name) !== undefined && !isClassMemberDeclaration(entry.member);
 }
 
 const className = (node: ts.ClassLikeDeclaration) =>
@@ -216,7 +215,7 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
     if (ts.isPrivateIdentifier(member.name)) return "a private name";
     if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Async) return "an async method";
     // (#8159) The inventory owns a function made in a computed key by the class, which is no unit to lift it in.
-    if (!isLiteralKey(member.name) && holds(member.name, ts.isFunctionLike))
+    if (evaluatedKey(member.name) && holds(member.name, ts.isFunctionLike))
       return "a computed key that makes a function";
   }
   return bodyRefusal(member);
@@ -246,9 +245,10 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
 }
 
 /**
- * A read that runs after the class statement: inside the class's own body (whose code runs only after the class
- * exists) but (#8159) not in a computed key, which its definition evaluates, or in a later top-level statement outside
- * every function declaration, which may run earlier when hoisted.
+ * A read that runs after the class statement. Inside the class's own body, every read does (its code runs only once
+ * the class exists) except (#8159) one in a computed key, which the definition itself evaluates. Outside the body, a
+ * read does when it is in a later top-level statement and not inside a function declaration, which hoisting may call
+ * earlier.
  */
 function readsAfterDefinition(read: ts.Node, declaration: ts.ClassDeclaration): boolean {
   if (ts.findAncestor(read, (ancestor) => ancestor === declaration))

@@ -27,6 +27,7 @@ import {
 } from "./function-declaration-values.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
+import type { DynamicPatternHost } from "./dynamic-binding-pattern.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { KEY_FUNCTION_NAME_HELPER, PROPERTY_KEY_HELPER } from "./program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "./select.js";
@@ -75,8 +76,8 @@ export interface ClassValueResolver {
   sourceCallableUnit?(declaration: SourceCallableUnit["declaration"]): SourceCallableUnit;
 }
 
-/** The slice of the lowering context a class value is made in. */
-export interface ClassValueHost extends FunctionValueHost {
+/** The slice of the lowering context a class value is made in: (#8159) its computed keys lower in the class's scope. */
+export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHost<unknown>, "lowerDynamic"> {
   readonly resolver?: NonNullable<FunctionValueHost["resolver"]> &
     ClassValueResolver &
     LaneResolver & {
@@ -84,18 +85,11 @@ export interface ClassValueHost extends FunctionValueHost {
     };
 }
 
-/** Lowers an expression of the definition (a computed key) to its dynamic value, in the scope the class is in. */
-export type LowerDefinitionExpression = (expression: ts.Expression) => IrValueId;
-
 /**
  * The class's value: its constructor's function object, then each method and accessor in source order, on its
  * `prototype` or, when static, on the constructor itself (§15.7.14 step 29, ClassElementEvaluation of each element).
  */
-export function emitClassValue(
-  cx: ClassValueHost,
-  node: ts.ClassLikeDeclaration,
-  lowerDynamic: LowerDefinitionExpression,
-): IrValueId {
+export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration): IrValueId {
   const unitOf = cx.resolver!.sourceCallableUnit!;
   const b = cx.builder;
   const classValue = emitSourceCallableObject(cx, unitOf(node));
@@ -115,7 +109,7 @@ export function emitClassValue(
   for (const member of elements) {
     const home = homes[isStatic(member) ? "constructor" : "prototype"]!;
     const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
-    const key = elementKey(b, member, lowerDynamic);
+    const key = elementKey(cx, member);
     defineElement(b, home, key.value, field, emitSourceCallableObject(cx, unitOf(member), key.functionName));
   }
   return classValue;
@@ -124,36 +118,35 @@ export function emitClassValue(
 type ClassElementDeclaration = Exclude<ClassMemberDeclaration, ts.ConstructorDeclaration>;
 
 /**
- * A key that evaluates nothing: a name, or a computed string or numeric literal. Syntactic on purpose: `[('x')]` and
- * `[-1]` are evaluated as any other expression.
+ * The expression a computed key evaluates; none for a key that evaluates nothing: a name, or a computed string or
+ * numeric literal. Syntactic on purpose: `[('x')]` and `[-1]` are evaluated as any other expression.
  */
-export function isLiteralKey(name: ts.PropertyName): boolean {
-  if (!ts.isComputedPropertyName(name)) return true;
+export function evaluatedKey(name: ts.PropertyName): ts.Expression | undefined {
+  if (!ts.isComputedPropertyName(name)) return undefined;
   const { expression } = name;
-  return (
-    ts.isStringLiteral(expression) || ts.isNumericLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression)
-  );
+  const literal =
+    ts.isStringLiteral(expression) || ts.isNumericLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression);
+  return literal ? undefined : expression;
 }
 
 /**
- * An element's property key, as the realm's define takes it, and (#8159) for a computed key the name SetFunctionName
- * gives the element's function (§10.2.9, with an accessor's `get ` or `set ` prefix). A literal key is its text, and
+ * An element's property key, as the realm's define takes it, and (#8159) for a computed key the key's part of the name
+ * SetFunctionName gives the element's function (§10.2.9; `emitFunctionObjectInit` adds an accessor's prefix). A
+ * literal key is its text, and
  * the function keeps its own name. A computed key is evaluated here, in element order, and converted once
  * (§13.2.5.4 ComputedPropertyName: ToPropertyKey, `PROPERTY_KEY_HELPER`), before the element's function exists.
  */
 function elementKey(
-  b: IrFunctionBuilder,
+  cx: ClassValueHost,
   member: ClassElementDeclaration,
-  lowerDynamic: LowerDefinitionExpression,
 ): { readonly value: IrValueId; readonly functionName?: IrValueId } {
-  if (isLiteralKey(member.name)) return { value: text(b, propertyKeyFunctionName(member.name)!) };
-  const computed = (member.name as ts.ComputedPropertyName).expression;
-  const key = b.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [lowerDynamic(computed)], DYNAMIC)!;
-  const name = b.emitCall(irRuntimeFuncRef(KEY_FUNCTION_NAME_HELPER), [key], STRING)!;
-  const prefix = ts.isGetAccessor(member) ? "get " : ts.isSetAccessor(member) ? "set " : undefined;
+  const b = cx.builder;
+  const computed = evaluatedKey(member.name);
+  if (!computed) return { value: text(b, propertyKeyFunctionName(member.name)!) };
+  const key = b.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [cx.lowerDynamic(computed)], DYNAMIC)!;
   return {
     value: b.emitCoerceToExternref(key),
-    functionName: prefix === undefined ? name : b.emitStringConcat(b.emitStringConst(prefix), name),
+    functionName: b.emitCall(irRuntimeFuncRef(KEY_FUNCTION_NAME_HELPER), [key], STRING)!,
   };
 }
 
@@ -195,13 +188,9 @@ function defineElement(
  * Any other class statement keeps its lowering: off the lane the ordinary pipeline's class arms, on it the refusal of
  * a nested class that takes part in the value path (`prepared-class-refusals.ts`).
  */
-export function lowerClassDeclaration(
-  statement: ts.ClassDeclaration,
-  cx: ClassValueHost,
-  lowerDynamic: LowerDefinitionExpression,
-): boolean {
+export function lowerClassDeclaration(statement: ts.ClassDeclaration, cx: ClassValueHost): boolean {
   if (!onPreparedDynamicLane(cx.resolver) || !ts.isSourceFile(statement.parent)) return false;
-  const value = emitClassValue(cx, statement, lowerDynamic);
+  const value = emitClassValue(cx, statement);
   const home = statement.name && cx.resolver!.resolveModuleBinding?.(statement.name);
   if (home) cx.builder.emitGlobalSet(home.globalRef, value);
   return true;

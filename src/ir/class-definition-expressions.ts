@@ -6,10 +6,15 @@
 
 import { ts } from "../ts-api.js";
 
-export interface ClassDefinitionExpression {
-  readonly kind: "decorator" | "extends" | "implements" | "computed-key";
-  readonly expression: ts.Expression;
-}
+export type ClassDefinitionExpression =
+  | { readonly kind: "decorator" | "extends" | "implements"; readonly expression: ts.Expression }
+  | {
+      readonly kind: "computed-key";
+      readonly expression: ts.Expression;
+      /** (#8159) The member the key names, and the key. */
+      readonly member: ts.ClassElement;
+      readonly name: ts.ComputedPropertyName;
+    };
 
 function decorators(node: ts.Node): ClassDefinitionExpression[] {
   return ts.canHaveDecorators(node)
@@ -40,7 +45,7 @@ export function classDefinitionExpressions(
       for (const parameter of member.parameters) entries.push(...decorators(parameter));
     }
     if (member.name && ts.isComputedPropertyName(member.name))
-      entries.push({ kind: "computed-key", expression: member.name.expression });
+      entries.push({ kind: "computed-key", expression: member.name.expression, member, name: member.name });
   }
   return entries;
 }

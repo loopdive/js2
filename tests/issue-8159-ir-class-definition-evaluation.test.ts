@@ -50,6 +50,24 @@ var D = class { [(log += "1", "p")]() { return "p"; } static get [(log += "2", "
 var out = r1 + r2 + log + new D().p() + D.q + typeof P + typeof Q;`,
   ],
   [
+    "a numeric key is canonicalised, an object key converted once by ToPropertyKey's hint string",
+    `var neg = -0, big = 1e21, tiny = 1e-7, n = 0, m = 0;
+var o1 = { toString: function () { n++; return "ts"; }, valueOf: function () { return "vo"; } };
+var o2 = { valueOf: function () { m++; return 42; }, toString: undefined };
+class C { [neg]() {} [big]() {} [tiny]() {} [0x10]() {} [NaN]() {} [o1]() {} [o2]() {} static [-1]() {} }
+var names = Object.getOwnPropertyNames(C.prototype);
+var out = names.join() + "|" + names.map(function (x) { return C.prototype[x].name; }).join() + "|" +
+  Object.getOwnPropertyNames(C).join() + "|" + n + m;`,
+  ],
+  [
+    'a static element keyed "prototype" at run time throws DefinePropertyOrThrow\'s TypeError',
+    `var r = [], k = "prototype";
+try { var A = class { static get ["prototype"]() { return 1; } }; r.push("noerr"); } catch (e) { r.push(e.constructor.name); }
+try { var D = class { static [k]() {} }; r.push("noerr"); } catch (e) { r.push(e.constructor.name); }
+try { var F = class { static set [k](v) {} }; r.push("noerr"); } catch (e) { r.push(e.constructor.name); }
+var out = r.join() + typeof A + typeof D + typeof F;`,
+  ],
+  [
     "a member binds an array rest element in a parameter pattern",
     `class C {
   m([a, ...b]) { return a + ":" + b.join(); }

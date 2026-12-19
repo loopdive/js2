@@ -169,7 +169,10 @@ function functionParameters(fn: FunctionObjectSource): readonly ts.ParameterDecl
   return ts.isClassLike(fn) ? (findConstructorImplementation(fn)?.parameters ?? []) : fn.parameters;
 }
 
-/** SetFunctionName's name of a source function; a computed key the compiler cannot evaluate refuses by name. */
+/**
+ * SetFunctionName's name of a source function, without an accessor's prefix ({@link accessorNamePrefix}); a computed
+ * key the compiler cannot evaluate refuses by name.
+ */
 function ownFunctionName(fn: FunctionObjectSource): string {
   const key =
     ts.isMethodDeclaration(fn) || ts.isAccessor(fn) ? propertyKeyFunctionName(fn.name) : functionInstanceName(fn);
@@ -179,11 +182,24 @@ function ownFunctionName(fn: FunctionObjectSource): string {
       "build",
       "the name of a function under a computed key needs the key's value",
     );
-  return (ts.isGetAccessor(fn) ? "get " : ts.isSetAccessor(fn) ? "set " : "") + key;
+  return key;
 }
 
-/** The name a function object is created with: a constant, or (#8159) a native string computed at run time. */
+/** SetFunctionName's prefix (§10.2.9 step 5): an accessor's `get ` or `set `. */
+const accessorNamePrefix = (fn: FunctionObjectSource): string =>
+  ts.isGetAccessor(fn) ? "get " : ts.isSetAccessor(fn) ? "set " : "";
+
+/**
+ * The name a function object is created with, before an accessor's prefix: a constant, or (#8159) a native string
+ * computed at run time.
+ */
 export type FunctionObjectName = string | IrValueId;
+
+function emitFunctionName(builder: IrFunctionBuilder, fn: FunctionObjectSource, name: FunctionObjectName): IrValueId {
+  const prefix = accessorNamePrefix(fn);
+  if (typeof name === "string") return builder.emitStringConst(prefix + name);
+  return prefix ? builder.emitStringConcat(builder.emitStringConst(prefix), name) : name;
+}
 
 /**
  * (#7354 F1b) A Prepared source function is a function object from its creation on: `js.object.init-function` gives
@@ -203,7 +219,8 @@ export type FunctionObjectName = string | IrValueId;
  * `caller` with the accessor's TypeError.
  *
  * (#7487) `name`, when given, is the name SetFunctionName gives instead of the function's own: a dynamic function's
- * is `"anonymous"`; (#8159) a class element's under a computed key is the native string its key's value names.
+ * is `"anonymous"`; (#8159) a class element's under a computed key is the native string its key's value names, to
+ * which an accessor's prefix is added.
  */
 export function emitFunctionObjectInit(
   builder: IrFunctionBuilder,
@@ -221,7 +238,7 @@ export function emitFunctionObjectInit(
     irIntrinsicFuncRef(identity ? "js.object.init-ascii-method" : "js.object.init-function"),
     [
       builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature)),
-      builder.emitCoerceToExternref(typeof name === "string" ? builder.emitStringConst(name) : name),
+      builder.emitCoerceToExternref(emitFunctionName(builder, fn, name)),
       builder.emitConst(
         { kind: "f64", value: expectedArgumentCountOfParams(functionParameters(fn)) },
         irVal({ kind: "f64" }),

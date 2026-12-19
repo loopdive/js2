@@ -4132,6 +4132,12 @@ function dynamicPatternHost<Leaf>(
   };
 }
 
+/** (#8159) The class value's host in `cx`: its computed keys lower as the pattern walk's defaults do. */
+const classValueHost = (cx: LowerCtx) => ({
+  ...cx,
+  lowerDynamic: (e: ts.Expression) => lowerDynamicStoreOperand(e, cx),
+});
+
 /** The plan of a pattern selection admitted through `isPhase1BindingPattern`. */
 function admittedReads<Read>(plan: SourceReadPlan<Read> | null): SourceReadPlan<Read> {
   if (plan === null) {
@@ -5110,7 +5116,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     return lowerObjectLiteral(expr, cx, hint);
   }
   if (ts.isClassExpression(expr) && functionObjects.onPreparedDynamicLane(cx.resolver))
-    return emitClassValue(cx, expr, (key) => lowerDynamicStoreOperand(key, cx));
+    return emitClassValue(classValueHost(cx), expr);
   // #3522 returned-closure ownership. A literal produced in expression
   // position retains the internal closure carrier until an exact callable
   // boundary requests it. Function results use that boundary, so pack the
@@ -12447,8 +12453,7 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
     return;
   }
   if (ts.isEmptyStatement(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) return;
-  if (ts.isClassDeclaration(stmt) && lowerClassDeclaration(stmt, cx, (key) => lowerDynamicStoreOperand(key, cx)))
-    return;
+  if (ts.isClassDeclaration(stmt) && lowerClassDeclaration(stmt, classValueHost(cx))) return;
   if (ts.isBlock(stmt)) {
     const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
     annexB.instantiateBlockFunctions(stmt, annexBHost(childCx));

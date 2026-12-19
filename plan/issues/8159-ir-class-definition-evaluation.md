@@ -5,7 +5,7 @@ status: done
 assignee: ttraenkler/claude-ir-class-definition-evaluation
 created: 2026-12-18
 updated: 2026-12-19
-completed: 2026-12-18
+completed: 2026-12-19
 priority: high
 horizon: s
 feasibility: medium
@@ -19,8 +19,8 @@ depends_on: [7840, 7961, 8124, 8214]
 related: [7488, 7928]
 loc-budget-allow:
   - src/ir/from-ast.ts
-  # 2026-12-18 (#8159): +2 lines; its two class-value call sites pass the computed-key lowering
-  # (lowerDynamicStoreOperand), which only from-ast owns.
+  # 2026-12-19 (#8159): +7 lines; classValueHost(cx), the sibling of dynamicPatternHost, gives the class
+  # value its computed-key lowering (lowerDynamicStoreOperand), which only from-ast owns.
 ---
 
 # #8159 — Class definition evaluation on the Prepared path
@@ -48,22 +48,24 @@ The rest-element refusal dates from #7961, before array rest elements were lower
    depth (what `dynamic-binding-pattern.ts` still demotes), no longer an array rest element.
 2. **Computed keys of methods and accessors** (§15.7.14 step 29, §13.2.5.4, §10.2.9):
    - `class-values.ts` `emitClassValue` evaluates each element's key in element order, before the element's
-     function: a literal key stays its text; any other key is lowered by the caller's `lowerDynamic` (from-ast's
-     `lowerDynamicStoreOperand`), converted once by `PROPERTY_KEY_HELPER`, and names the function through
-     `KEY_FUNCTION_NAME_HELPER` (with the accessor prefix). `defineElement` takes the key value; the realm's
+     function: a literal key stays its text; any other key is lowered by `ClassValueHost.lowerDynamic` (the member
+     `DynamicPatternHost` declares; from-ast's `classValueHost(cx)` binds it to `lowerDynamicStoreOperand`),
+     converted once by `PROPERTY_KEY_HELPER`, and names the function through `KEY_FUNCTION_NAME_HELPER`. `defineElement` takes the key value; the realm's
      `descriptor-define` already takes a computed key (`COMPUTED_KEY_CONTRACTS`) and throws DefinePropertyOrThrow's
      TypeError (`static ["prototype"]`).
    - The two helpers sit with their siblings in `program/dynamic-realm-calls.ts` and are expanded by
      `HELPER_ALGORITHMS`: `dynamicPropertyKey` reuses `toPropertyKey` (`dynamic-object-statics.ts`);
      `dynamicKeyFunctionName` reuses `descriptionOf` (`dynamic-symbol.ts`, as `symbolDescriptiveString` does).
    - `emitFunctionObjectInit` / `emitSourceCallableObject` take a `FunctionObjectName`: a constant or a native
-     string value. No new IR instruction kind.
+     string value, the key's part only: `emitFunctionObjectInit` adds an accessor's `get `/`set ` prefix for both, so
+     the prefix rule has one home (`accessorNamePrefix`). No new IR instruction kind.
    - `program-source-direct-calls.ts`: a call in a member's computed key is planned under the code that defines the
      class (the class statements of `preparedModuleInitPopulation` included), not under the member's unit.
    - `prepared-class-refusals.ts`: `runsCode` no longer counts a method's or accessor's computed key (a field's still
      refuses); a read of a class declaration's binding inside a computed key is a TDZ read (refused); a computed key
      that makes a function is refused (the inventory owns such a closure by the class, which no unit lifts).
-     `isLiteralKey` moves to `class-values.ts`, its one owner of truth for both.
+     `evaluatedKey` (the expression a computed key evaluates, none for a literal key) moves to `class-values.ts`, one
+     owner for both; a computed-key entry of `classDefinitionExpressions` carries its member and name, so no cast.
 
 Acceptance: the sampled refusals above turn into passes where nothing else blocks; full ES5 1,200-file guard 0
 pass→not-pass; `scripts/prepared-byte-identity.mts` output unchanged; Node-agreement tests in
