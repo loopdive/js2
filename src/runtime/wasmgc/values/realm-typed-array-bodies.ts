@@ -337,8 +337,10 @@ export function buildTypedArrayTagDefinition(d: RealmTypedArrayOperands): Defini
 
 /**
  * (#8070) `js.object.typed-array-count(typedArray) -> length`: its [[ArrayLength]], a Number, converted as the `length`
- * getter's (`buildBufferGetterDefinition`), (#8168) 0 where it is out of bounds. Named for the count, as
- * `js.object.typed-array-length` is the constructor's step that sets a fresh view's window.
+ * getter's (`buildBufferGetterDefinition`), (#8168) 0 where it is out of bounds: the length `subarray` takes for its
+ * source then (§23.2.3.30 step 6), as the `length` getter answers; every other caller tests the bounds first and
+ * throws. Named for the count, as `js.object.typed-array-length` is the constructor's step that sets a fresh view's
+ * window.
  */
 export function buildTypedArrayCountDefinition(d: RealmTypedArrayOperands): Definition {
   return {

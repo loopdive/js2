@@ -9,7 +9,7 @@ import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js"
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { REALM_BRAND, isFamilyPrimitive } from "./builtin-prototype-keys.js";
+import { DETACHED_BUFFER_MESSAGE, REALM_BRAND, isFamilyPrimitive } from "./builtin-prototype-keys.js";
 import { OBJECT_TAG, article, canMakeWrapper, type CarrierKind, holdsFamily } from "./dynamic-value-kinds.js";
 import { branded, receiverKinds } from "./dynamic-builtin-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
@@ -133,10 +133,7 @@ export function requireInBounds(b: ObjectStaticBuilders, object: IrValueId): IrI
   const outOfBounds = b.fresh();
   return [
     realmCall("js.object.typed-array-out-of-bounds", [object], outOfBounds),
-    statementIf(
-      outOfBounds,
-      typeError({ ...b, carrier: CARRIER }, "Cannot perform this operation on a detached ArrayBuffer"),
-    ),
+    statementIf(outOfBounds, typeError({ ...b, carrier: CARRIER }, DETACHED_BUFFER_MESSAGE)),
   ];
 }
 

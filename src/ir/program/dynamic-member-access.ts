@@ -16,7 +16,6 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import {
   BUILTIN_REACHABLE_KEYS,
-  DETACH_MARKER_KEY,
   functionPrototypeHolds,
   FUNCTION_INHERITED_ROOT_KEYS,
   identityOnlyKeyRefusal,
@@ -137,11 +136,6 @@ export interface MemberAccessBuilders
   ) => IrInstr[];
   /** (#8039) Where the program holds proxies: what a proxy answers (`dynamic-proxy.ts`). */
   readonly proxies?: ProxyArms;
-  /**
-   * (#8168) Where the program holds the buffers: a write of the host's detach marker, which detaches an ArrayBuffer
-   * receiver instead of `write` (`markerDetach`).
-   */
-  readonly markerDetach?: (receiver: IrValueId, write: IrInstr[]) => IrInstr[];
 }
 
 /**
@@ -460,8 +454,7 @@ export function dynamicMemberWrite(b: MemberAccessBuilders, member: MemberSet): 
   const site = memberSite(member);
   const constant = constantKey(b, site);
   if (constant === undefined) return computedMemberAccess(b, site, b.fresh());
-  const write = [...constant.prelude, ...constantWrite(b, { ...member, key: constant.key }, constant.name)];
-  return constant.name === DETACH_MARKER_KEY && b.markerDetach ? b.markerDetach(member.recv, write) : write;
+  return [...constant.prelude, ...constantWrite(b, { ...member, key: constant.key }, constant.name)];
 }
 
 /**

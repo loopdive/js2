@@ -423,7 +423,7 @@ export { TYPED_ARRAY_PROTOTYPE_ID };
 export { TYPED_ARRAY_ID } from "../../runtime/contracts/native-realm-catalog.js";
 export {
   DATA_VIEW_ACCESSES,
-  DETACH_MARKER_KEY,
+  DETACHED_BUFFER_MESSAGE,
   type DataViewMethod,
 } from "../../runtime/contracts/native-realm-catalog.js";
 /** (#8070) %TypedArray.prototype%'s methods. */

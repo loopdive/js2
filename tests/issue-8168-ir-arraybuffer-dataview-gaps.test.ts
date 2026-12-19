@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8168 — on the Prepared path a buffer is detached by the Test262 host's hook (DetachArrayBuffer, §25.1.3.5): a host
-// without `structuredClone` writes the marker `__detached__` (`scripts/test262-fyi-runtime.js`), Node transfers the
-// buffer. A DataView then throws, a TypedArray is out of bounds; ArrayBuffer.isView (§25.1.5.1) is a realm static.
+// without `structuredClone` calls the private entry `__js2wasm_detach_array_buffer` (`scripts/test262-fyi-runtime.js`),
+// Node transfers the buffer. A DataView then throws, a TypedArray is out of bounds; ArrayBuffer.isView (§25.1.5.1) is a
+// realm static. The legacy marker `__detached__` is an ordinary property on this path.
 // Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, it, vi } from "vitest";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -13,7 +14,13 @@ const SLOW = 300_000;
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions());
 /** The Test262 host's `$262.detachArrayBuffer`, as `scripts/test262-fyi-runtime.js` writes it. */
 const DETACH = `function detach(b) {
-  if (typeof structuredClone !== "function") { b.__detached__ = true; return; }
+  if (typeof structuredClone !== "function") {
+    try { __js2wasm_detach_array_buffer(b); } catch (e) {
+      if (!(e instanceof ReferenceError) || e.message.indexOf("__js2wasm_detach_array_buffer") === -1) throw e;
+      b.__detached__ = true;
+    }
+    return;
+  }
   structuredClone(b, { transfer: [b] });
 }
 function kind(f) { try { f(); return "none"; } catch (e) { return e instanceof TypeError ? "T" : e instanceof RangeError ? "R" : "?"; } }
@@ -65,11 +72,23 @@ out += "|" + log + "|" + visits + "|" + w.length + "|" + sum;`),
 );
 
 it(
-  "the marker is an ordinary property of any other object, and ArrayBuffer.isView tests for a view",
+  "slice and fill test the bounds after their conversions",
+  async () =>
+    agrees(`${DETACH}var t = new Int8Array([1, 2, 3, 4]); var u = new Int8Array([1, 2]); var w = new Int8Array(4);
+var detaching = function (x, n) { return { valueOf: function () { detach(x.buffer); return n; } }; };
+var out = kind(function () { t.slice(detaching(t, 1)); }) + kind(function () { return u.slice(detaching(u, 0), 0).length; }) +
+  kind(function () { w.fill(detaching(w, 7)); }) + "|" + t.length + "," + u.length + "," + w.length;`),
+  SLOW,
+);
+
+it(
+  "the legacy marker is an ordinary property, of a buffer too, and ArrayBuffer.isView tests for a view",
   async () =>
     agrees(`function mark(x) { x.__detached__ = true; } var o = {}; mark(o); var a = []; mark(a);
-var b = new ArrayBuffer(4); var f = ArrayBuffer.isView;
-var out = o.__detached__ + "," + a.__detached__ + "|" + [ArrayBuffer.isView(new DataView(b)), ArrayBuffer.isView(b),
+var b = new ArrayBuffer(4); var v = new DataView(b); b.__detached__ = true; var k = "__detached__"; var c = new ArrayBuffer(2);
+c[k] = 1; var f = ArrayBuffer.isView;
+var out = o.__detached__ + "," + a.__detached__ + "|" + b.byteLength + "," + b.__detached__ + "," + v.getUint8(3) + "," +
+  c.byteLength + "," + c[k] + "," + Object.keys(b).join() + "|" + [ArrayBuffer.isView(v), ArrayBuffer.isView(b),
   f(new Int8Array(b)), ArrayBuffer.isView(), ArrayBuffer.isView({}), ArrayBuffer.isView("x"), ArrayBuffer.isView(null),
   ArrayBuffer.isView.length, ArrayBuffer.isView.name, typeof ArrayBuffer.isView].join();`),
   SLOW,

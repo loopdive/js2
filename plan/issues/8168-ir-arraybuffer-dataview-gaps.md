@@ -52,21 +52,27 @@ Target structure, each piece beside its siblings of #7932 / #7978:
   field. DetachArrayBuffer (§25.1.3.5) clears it and sets the byte length to 0. A view keeps its own reference to the
   bytes and reads IsDetachedBuffer through its `[[ViewedArrayBuffer]]` (`viewDetached`), so no view needs to be found.
 - **Contracts** (`realm-buffer-family.ts`, `manifest.ts`, `ordinary-object-callables.ts`): `js.object.detach-array-buffer`
-  (whether the object was an ArrayBuffer) and `js.object.typed-array-out-of-bounds` (IsTypedArrayOutOfBounds; a detached
+  (of an object that is an ArrayBuffer) and `js.object.typed-array-out-of-bounds` (IsTypedArrayOutOfBounds; a detached
   buffer is the realm's only out-of-bounds state, no buffer is resizable).
 - **Bodies**: DataView's get/set throw the TypeError after the IR's conversions and before the RangeError
   (§25.3.1.5 steps 9-11); `new DataView` on a detached buffer and a TypedArray's window on one throw it; DataView's
   `byteLength`/`byteOffset` throw, a TypedArray's `length`/`byteLength`/`byteOffset` answer 0, an element is invalid
   (IsValidIntegerIndex), so a read is `undefined` and a write is ignored; `typed-array-count` answers 0.
-- **IR**: the member write of the marker (`DETACH_MARKER_KEY`) becomes `markerDetach` (`dynamic-buffer.ts`): detach where
-  the receiver is a realm ArrayBuffer, the ordinary write otherwise; only where the program holds the buffer family, and
-  only for that constant key (`dynamicMemberWrite`). ValidateTypedArray (`validateTypedArray`) and an array iterator's
+- **Host entry**: the Test262 hook calls the private entry `__js2wasm_detach_array_buffer(buffer)` (a name no program
+  binds, in the shape of `__js2wasm_global_script_eval`) where the host has no `structuredClone`, and writes the legacy
+  marker only where the call is a ReferenceError (the legacy pipeline). The front end writes the call as the helper call
+  of the same name (`lowerHostDetachCall`, `function-object-lowering.ts`); the legalization writes DetachArrayBuffer
+  (`hostDetachArrayBuffer`, `dynamic-buffer.ts`), nothing in a program without the buffers. `buf.__detached__ = x` stays
+  an ordinary property on the Prepared path.
+- **IR**: ValidateTypedArray (`validateTypedArray`) and an array iterator's
   length read over a TypedArray (`iteratedLength`) add the TypeError (`requireInBounds`, beside `arrayLength`). `set`
   and `subarray` take RequireInternalSlot only (`requireTypedArray`), as the specification tests the bounds after their
-  conversions. A TypedArray's callback methods visit every index without HasProperty (`Elements.dense`), so an element
+  conversions; `fill` tests them after its conversions, `slice` after its species creation where the count is not 0
+  (§23.2.3.9, §23.2.3.27). A TypedArray's callback methods visit every index without HasProperty (`Elements.dense`), so an element
   past a detach in the callback is visited as `undefined`, as in V8.
-- **isView** (§25.1.5.1): a static of the ArrayBuffer row (`bufferRows` gains `statics`; %TypedArray%'s `from`/`of`
-  move to the same parameter instead of their hand-written identity and member rows), its selector appended; the IR
+- **isView** (§25.1.5.1): a static of the ArrayBuffer row (`bufferRows` builds each buffer constructor from its length,
+  requirements and statics, one source for its identity-only keys and its member rows; %TypedArray%'s `from`/`of` move
+  to the same field instead of their hand-written rows), its selector appended; the IR
   rung `isView` shares IsArray's algorithm (`argumentBranded`: the brand test of the first argument), with the DataView
   and TypedArray brands as one mask.
 
@@ -77,10 +83,11 @@ Acceptance:
 
 - Correctness: `tests/issue-8168-ir-arraybuffer-dataview-gaps.test.ts` agrees with Node (which detaches through
   `structuredClone`) on DataView and TypedArray after a detach, the order of conversions and errors, `set`, `subarray`,
-  a detach during `forEach` and `reduce`, the marker on an ordinary object, and `isView`.
+  `slice` and `fill` (the bounds after their conversions), a detach during `forEach` and `reduce`, the marker as an
+  ordinary property (of a buffer too, also by a computed key), and `isView`.
 - No ES5 pass lost on the 1,200-file sample; Prepared proving programs byte-identical.
 - Code quality: no new module; one helper per check (`viewDetached`, `detachedTypeErrorWhere`, `requireInBounds`); the
-  marker gated by family and key; IsArray and isView one parameterised algorithm; %TypedArray%'s statics folded into
+  detach a private host entry, not a property name; one detached-buffer message (`DETACHED_BUFFER_MESSAGE`); IsArray and isView one parameterised algorithm; %TypedArray%'s statics folded into
   the shared `bufferRows`.
 
 ## Result

@@ -13,7 +13,12 @@
  */
 import type { BlockType, FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
-import { DATA_VIEW_ELEMENTS, ELEMENT_SIZE, type TypedArrayElement } from "../../contracts/realm-buffer-family.js";
+import {
+  DATA_VIEW_ELEMENTS,
+  DETACHED_BUFFER_MESSAGE,
+  ELEMENT_SIZE,
+  type TypedArrayElement,
+} from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
@@ -42,7 +47,7 @@ export const REALM_BUFFER_LITERALS = Object.freeze({
   viewLength: "Invalid DataView length",
   access: "Offset is outside the bounds of the DataView",
   receiver: "Receiver is not a buffer of the getter's kind",
-  detached: "Cannot perform this operation on a detached ArrayBuffer",
+  detached: DETACHED_BUFFER_MESSAGE,
 } as const);
 
 /** The longest byte array the realm allocates: a longer one is the allocation's RangeError (§6.2.9.1 step 2). */
@@ -196,8 +201,8 @@ export function buildArrayBufferCreateDefinition(d: RealmBufferOperands): Defini
 }
 
 /**
- * (#8168) `js.object.detach-array-buffer(object) -> detached`: DetachArrayBuffer (§25.1.3.5) where `object` is a realm
- * ArrayBuffer, its bytes cleared and its byte length 0; whether it is one.
+ * (#8168) `js.object.detach-array-buffer(object)`: DetachArrayBuffer (§25.1.3.5) where `object` is a realm ArrayBuffer,
+ * its bytes cleared and its byte length 0.
  */
 export function buildArrayBufferDetachDefinition(d: RealmBufferOperands): Definition {
   const buffer = 1;
@@ -206,7 +211,7 @@ export function buildArrayBufferDetachDefinition(d: RealmBufferOperands): Defini
     body: [
       ...isBranded(d, 0, REALM_BRAND.arrayBuffer),
       { op: "i32.eqz" },
-      { op: "if", blockType: empty, then: [i32(0), { op: "return" }] },
+      { op: "if", blockType: empty, then: [{ op: "return" }] },
       ...carrierOf(d, 0),
       set(buffer),
       get(buffer),
@@ -215,7 +220,6 @@ export function buildArrayBufferDetachDefinition(d: RealmBufferOperands): Defini
       get(buffer),
       i32(0),
       { op: "struct.set", typeIdx: d.bufferTypeIdx, fieldIdx: BUFFER_FIELD.byteLength },
-      i32(1),
     ],
   };
 }

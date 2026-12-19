@@ -57,8 +57,9 @@ const typedArrayElements: ElementsOf = (b, call, method) => ({
 });
 
 /**
- * %TypedArray.prototype%.fill (§23.2.3.9): ToNumber of the value once, the relative start and end, then each element
- * between them written; the receiver is the answer.
+ * %TypedArray.prototype%.fill (§23.2.3.9): ToNumber of the value once, the relative start and end, (#8168) the
+ * TypeError where they left the receiver out of bounds, then each element between them written; the receiver is the
+ * answer.
  */
 const fill = (b: ObjectStaticBuilders, call: BuiltinCall): Arm => {
   const {
@@ -74,6 +75,7 @@ const fill = (b: ObjectStaticBuilders, call: BuiltinCall): Arm => {
       ...(value === undefined ? [numberConst(NaN, number)] : b.toNumber(instr, value, number)),
       ...relativeIndex(b, instr, start, length, from),
       ...to.instrs,
+      ...requireInBounds(b, receiver),
       ...indexLoop(b, "fill index", from, to.end, (index) => [
         realmCall("js.object.typed-array-set", [receiver, index, number]),
       ]),

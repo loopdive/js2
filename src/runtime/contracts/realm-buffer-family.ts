@@ -62,10 +62,10 @@ export const BUFFER_CONTRACTS = Object.freeze([
 export type BufferContract = (typeof BUFFER_CONTRACTS)[number];
 
 /**
- * (#8168) The property whose [[Set]] on an ArrayBuffer is this host's DetachArrayBuffer (§25.1.3.5): the Test262 host
- * hook `$262.detachArrayBuffer` of a host without `structuredClone` writes it (`scripts/test262-fyi-runtime.js`).
+ * (#8168) The message of the TypeError of an operation on a detached buffer: the realm's bodies throw it, and the
+ * legalization's ValidateTypedArray.
  */
-export const DETACH_MARKER_KEY = "__detached__";
+export const DETACHED_BUFFER_MESSAGE = "Cannot perform this operation on a detached ArrayBuffer";
 
 /** (#7978) The TypedArray constructors of ES2015, by element type. */
 export type TypedArrayConstructor = `${TypedArrayElement}Array`;
