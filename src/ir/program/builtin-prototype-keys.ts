@@ -22,6 +22,8 @@ import { wellKnownSymbolId } from "../../runtime/contracts/well-known-symbols.js
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import {
   KEYED_COLLECTIONS,
+  SIZED_COLLECTIONS,
+  collectionSizeGetterId,
   nativeCollectionMembers,
   type KeyedCollection,
   type KeyedCollectionName,
@@ -30,7 +32,11 @@ import {
   BIGINT_PROTOTYPE_ID,
   BIGINT_PROTOTYPE_METHODS,
   BUFFER_CONSTRUCTORS,
+  BUFFER_GETTER_IDS,
+  REGEXP_GETTER_IDS,
+  SYMBOL_DESCRIPTION_GETTER_ID,
   TYPED_ARRAY_CONSTRUCTORS,
+  TYPED_ARRAY_GETTER_IDS,
   TYPED_ARRAY_METHODS,
   TYPED_ARRAY_STATICS,
   TYPED_ARRAY_PROTOTYPE_ID,
@@ -230,6 +236,17 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * iterated.
  */
 export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "generator" | IteratorObjectFamily;
+/**
+ * (#8157) The getters whose algorithms the realm runs natively (`NativeBuiltinFunctionDependencies.algorithms`), by
+ * the family whose realm holds them: a call of one is the kernel's own call of the built-in.
+ */
+export const NATIVE_GETTER_IDS: readonly (readonly [RealmFamily, readonly string[]])[] = [
+  ["collection", SIZED_COLLECTIONS.map(({ name }) => collectionSizeGetterId(name))],
+  ["buffer", BUFFER_GETTER_IDS],
+  ["typedArray", TYPED_ARRAY_GETTER_IDS],
+  ["regexp", REGEXP_GETTER_IDS],
+  ["symbol", [SYMBOL_DESCRIPTION_GETTER_ID]],
+];
 /**
  * (#8138) Whether a realm holds %GeneratorFunction%, by the families it `holds`: both the Function family (its
  * [[Prototype]], %Function%) and the generator family (its `prototype`, %GeneratorFunction.prototype%). The

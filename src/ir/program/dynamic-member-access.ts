@@ -46,6 +46,7 @@ import {
   wellKnownSymbolOf,
 } from "./dynamic-symbol.js";
 import type { WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
+import type { ObjectTrap } from "../../shared/contracts/proxy.js";
 import { BOOLEAN, booleanConst, I32, i32Const } from "./dynamic-value-chains.js";
 import {
   TO_OBJECT,
@@ -137,11 +138,27 @@ export interface MemberAccessBuilders
   readonly proxies?: ProxyArms;
 }
 
-/** (#8039) A proxy receiver's member access and its HasProperty (the `in` operator's and Reflect.has's). */
+/**
+ * (#8039) A proxy receiver's member access and its HasProperty (the `in` operator's and Reflect.has's); (#8158) the
+ * internal method of an `Object` static's or a Reflect function's trap over its operands (a property key for
+ * [[GetOwnProperty]]), into its answer: a carrier, or the Boolean of [[IsExtensible]] and [[PreventExtensions]].
+ */
 export interface ProxyArms {
   readonly access: (site: MemberSite, result: IrValueId, throwTypeError: ThrowTypeError) => IrInstr[];
   readonly has: (instr: IrInstr, proxy: IrValueId, operand: IrValueId, result: IrValueId) => IrInstr[];
+  readonly internal: <T extends ObjectTrap>(
+    instr: IrInstr,
+    trap: T,
+    proxy: IrValueId,
+    operands: ObjectTrapOperands[T],
+    result: IrValueId,
+  ) => IrInstr[];
 }
+
+/** (#8158) The operands of an `Object` trap's internal method after the proxy: [[GetOwnProperty]]'s property key. */
+export type ObjectTrapOperands = {
+  readonly [T in ObjectTrap]: T extends "getOwnPropertyDescriptor" ? readonly [key: IrValueId] : readonly [];
+};
 
 type MemberGet = Extract<IrInstr, { kind: "dyn.member_get" }>;
 type MemberSet = Extract<IrInstr, { kind: "dyn.member_set" }>;

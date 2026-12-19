@@ -19,6 +19,7 @@ import {
   objectStatic,
   paddedArguments,
   toPropertyKey,
+  withProxies,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
 import { reflectConstruct } from "./dynamic-function-operations.js";
@@ -46,8 +47,9 @@ type Steps = (
 /**
  * `steps` over the call's arguments padded to the function's `length`, where the first is an object (`target`, of the
  * first's object kinds alone), else the TypeError every Reflect function throws first for a target that is no object.
- * (#8039) A proxy target reaches the steps of a function named as the trap of the internal method it runs (`get`,
- * `set`, `has`, `deleteProperty`), which the member access and HasProperty answer; any other's is the abort.
+ * (#8039) A proxy target reaches the steps of a function named as the trap of the internal method it runs
+ * (`PROXY_TRAPS`), which the member access, HasProperty and (#8158) the `Object` statics answer; any other's is the
+ * abort.
  */
 const onTarget =
   (name: NativeReflectMethod, steps: Steps): Algorithm =>
@@ -256,9 +258,24 @@ const has: Steps = (b, { instr }, target, [key], r) =>
 const ownKeys: Steps = (b, { instr }, target, _operands, r) =>
   ownKeyList(b, instr, b.program, target, "js.object.own-keys")(r);
 
-/** §28.1.11 Reflect.preventExtensions: an ordinary object's [[PreventExtensions]] always answers `true`. */
+/**
+ * §28.1.11 Reflect.preventExtensions: an ordinary object's [[PreventExtensions]] always answers `true`; (#8158) a
+ * proxy's is its trap's.
+ */
 const preventExtensions: Steps = (b, { instr }, target, _operands, r) =>
-  boxedBoolean(b, instr, (s) => [realmCall("js.object.prevent-extensions", [target], s)], r);
+  boxedBoolean(
+    b,
+    instr,
+    withProxies(
+      b,
+      instr,
+      target,
+      (proxies, proxy) => (s) => proxies.internal(instr, "preventExtensions", proxy, [], s),
+      (object) => (s) => [realmCall("js.object.prevent-extensions", [object], s)],
+      BOOLEAN,
+    ),
+    r,
+  );
 
 /** The functions the Prepared path answers, by name. */
 export const REFLECT_ALGORITHMS: Readonly<Record<NativeReflectMethod, Algorithm>> = {
