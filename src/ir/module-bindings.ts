@@ -664,15 +664,10 @@ export function makeIrCheckerSelectionOptions(
 const bigIntOperandPredicates = new WeakMap<ts.TypeChecker, BigIntOperandPredicate>();
 
 /**
- * (#7525) The `isBigIntOperand` selection and builder option: set on a host-free lane only, so a JavaScript-environment
- * unit is selected exactly as before. One predicate per checker, so the selector and the builder ask the same one. Not
- * part of `makeIrCheckerSelectionOptions`, which also feeds the JavaScript-environment planners.
+ * (#7525) The `isBigIntOperand` selection and builder option. One predicate per checker, so the selector and the
+ * builder ask the same one. Not part of `makeIrCheckerSelectionOptions`, which also feeds the linear planner.
  */
-export function bigIntOperandOption(
-  checker: ts.TypeChecker,
-  hostFree: boolean,
-): { isBigIntOperand?: BigIntOperandPredicate } {
-  if (!hostFree) return {};
+export function bigIntOperandOption(checker: ts.TypeChecker): { isBigIntOperand: BigIntOperandPredicate } {
   let predicate = bigIntOperandPredicates.get(checker);
   if (predicate === undefined) {
     predicate = (expr) => {
@@ -934,8 +929,8 @@ export interface IrModuleBindingResolver extends IrModuleBindingResolverSurface<
 export interface IrModuleBindingResolverOptions {
   /** Actual legacy storage choice for an ordinary TS `number`. */
   readonly numberStorage: "f64" | "i32";
-  /** Extern-class globals exist only on the JS-host lane. */
-  readonly allowHostExterns: boolean;
+  /** Extern-class globals exist only on the linear backend's host lane; default false. */
+  readonly allowHostExterns?: boolean;
   readonly resolveCapabilityExternBinding?: bindingValue.IrModuleCapabilityExternResolver;
   /**
    * (#7274) True when a capability var's read hands its handle straight to the
@@ -944,10 +939,10 @@ export interface IrModuleBindingResolverOptions {
    */
   readonly consumesCapabilityHandle?: (node: ts.Identifier) => boolean;
   /**
-   * Builtin Map uses an externref slot only in host-string mode. Native-string
-   * lanes store it as `(ref null $Map)`, outside this capability's surface.
+   * Builtin Map uses an externref slot only in host-string mode (default false).
+   * Native-string lanes store it as `(ref null $Map)`, outside this surface.
    */
-  readonly allowBuiltinMapExtern: boolean;
+  readonly allowBuiltinMapExtern?: boolean;
   /**
    * (#4461) The complementary capability: native-string / standalone lanes
    * store a builtin `Map` in the WasmGC `$Map` struct (#1103a). Exactly one of
@@ -1279,7 +1274,7 @@ function externClassNameForType(
   if (!className) return undefined;
   const builtinExtern =
     MODULE_EXTERN_BUILTINS.has(className) &&
-    options.allowBuiltinMapExtern &&
+    options.allowBuiltinMapExtern === true &&
     (nonNull.getSymbol()?.declarations ?? []).some((declaration) => declaration.getSourceFile().isDeclarationFile);
   if (MODULE_EXTERN_BUILTINS.has(className)) return builtinExtern ? className : undefined;
   return isExternalDeclaredClass(nonNull, checker) ? className : undefined;
@@ -2454,7 +2449,7 @@ export function makeIrLegacyModuleBindingResolver(
       (home === "dynamic" || (options.numberStorage === "f64" && updateRetypesModuleBinding(checker, declaration))
         ? ({ kind: "dynamic" } as const)
         : (scalarKind(declaredType, options) ?? scriptVarReferenceKind(home, declaration, declaredType, checker)));
-    if (!valueKind && lexical && options.allowHostExterns) {
+    if (!valueKind && lexical && options.allowHostExterns === true) {
       const className = externClassNameForType(declaredType, checker, options);
       if (className) {
         valueKind = { kind: "extern", className };
@@ -2613,7 +2608,7 @@ export function makeIrLegacyModuleBindingResolver(
         return undefined;
       }
     },
-    supportsHostNumberToString: options.allowHostExterns,
+    supportsHostNumberToString: options.allowHostExterns === true,
     bindingValueMatches(node: ts.Identifier, value: ts.Expression): boolean {
       try {
         const identity = resolve(node);

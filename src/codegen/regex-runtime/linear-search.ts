@@ -439,22 +439,8 @@ function defineSearch(T: LinearTypes, funcIdx: number, fn: LinearCallees): void 
   });
 }
 
-/**
- * The linear fallback is emitted only on the host-free targets (standalone,
- * WASI). The JS-host lane runs the same native engine but keeps its output
- * byte-identical while it is being sunset, so it retains the step-cap
- * RangeError.
- */
-function linearFallbackEnabled(ctx: CodegenContext): boolean {
-  return ctx.targetProfile.environment !== "javascript";
-}
-
-/**
- * `__regex_linear_safe`, which `__regex_run` asks ahead of its step-cap throw,
- * or `undefined` off the host-free targets.
- */
-export function ensureRegexLinearSafe(ctx: CodegenContext, dependencies: RegexLinearDependencies): number | undefined {
-  if (!linearFallbackEnabled(ctx)) return undefined;
+/** `__regex_linear_safe`, which `__regex_run` asks ahead of its step-cap throw. */
+export function ensureRegexLinearSafe(ctx: CodegenContext, dependencies: RegexLinearDependencies): number {
   const existing = ctx.nativeRegexHelpers.get("__regex_linear_safe");
   if (existing !== undefined) return existing;
   const funcIdx = mintDefinedFunc(ctx);
@@ -463,15 +449,8 @@ export function ensureRegexLinearSafe(ctx: CodegenContext, dependencies: RegexLi
   return funcIdx;
 }
 
-/**
- * `__regex_search_linear`, which `__regex_search` hands a budget-exhausted scan
- * to, or `undefined` off the host-free targets.
- */
-export function ensureRegexSearchLinear(
-  ctx: CodegenContext,
-  dependencies: RegexLinearDependencies,
-): number | undefined {
-  if (!linearFallbackEnabled(ctx)) return undefined;
+/** `__regex_search_linear`, which `__regex_search` hands a budget-exhausted scan to. */
+export function ensureRegexSearchLinear(ctx: CodegenContext, dependencies: RegexLinearDependencies): number {
   const existing = ctx.nativeRegexHelpers.get("__regex_search_linear");
   if (existing !== undefined) return existing;
   const T = linearTypes(ctx, dependencies);

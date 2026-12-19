@@ -9,10 +9,12 @@
  */
 import type { FunctionOperationBuilders } from "./dynamic-function-operations.js";
 import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
+import type { IrType } from "../core/types.js";
 import type { IterationSlots } from "./dynamic-iterator-record.js";
 import { numberConst } from "./dynamic-value-types.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
+import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
 import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { TO_OBJECT, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import {
@@ -29,7 +31,12 @@ import {
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
 import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
-import { constantArgumentOf, constantOperandOf, type MemberAccessBuilders } from "./dynamic-member-access.js";
+import {
+  constantArgumentOf,
+  constantOperandOf,
+  type MemberAccessBuilders,
+  type ProxyArms,
+} from "./dynamic-member-access.js";
 import {
   MEMBER_ACCESS_ARM,
   article,
@@ -111,6 +118,19 @@ export function toPropertyKey(
 }
 
 /**
+ * `PROPERTY_KEY_HELPER(value)`: (#8159) {@link toPropertyKey} of `value` into the call's result, which holds a string
+ * or a Symbol.
+ */
+export function dynamicPropertyKey(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const result = instr.result!;
+  b.kinds.learn(
+    result,
+    b.admitted.filter((kind) => kind === "string" || isSymbolKind(kind)),
+  );
+  return toPropertyKey(b, instr, instr.args[0]!, result);
+}
+
+/**
  * The `in` operator's steps after its operands: a TypeError for a receiver that is no object, else
  * {@link hasProperty}. Neither reads a property or converts the key of a primitive receiver.
  */
@@ -146,17 +166,61 @@ export function hasProperty(
   result: IrValueId,
   known: string | undefined = knownKeyOf(b, operand),
 ): IrInstr[] {
-  const { proxies } = b.memberAccess;
-  if (proxies === undefined) return ordinaryHasProperty(b, instr, receiver, operand, known, result);
-  return b.answeringProxies.splitKinds(
+  return withProxies(
+    b,
     instr,
     receiver,
-    (kind) => kind === "proxy",
-    (r) => proxies.has(instr, receiver, operand, r),
-    () => (r) => ordinaryHasProperty(b, instr, receiver, operand, known, r),
-    result,
+    (proxies, proxy) => (r) => proxies.has(instr, proxy, operand, r),
+    (object) => (r) => ordinaryHasProperty(b, instr, object, operand, known, r),
     BOOLEAN,
+  )(result);
+}
+
+/**
+ * (#8158) `proxied` where the program holds proxies (`MemberAccessBuilders.proxies`) and the once-evaluated `value` is
+ * one, else `ordinary` with it as a value of its other kinds.
+ */
+export function withProxies(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  proxied: (proxies: ProxyArms, proxy: IrValueId) => Arm,
+  ordinary: (object: IrValueId) => Arm,
+  resultType: IrType,
+): Arm {
+  const { proxies } = b.memberAccess;
+  if (proxies === undefined) return ordinary(value);
+  return byProxy(b, instr, value, (proxy) => proxied(proxies, proxy), ordinary, resultType);
+}
+
+/**
+ * (#8158) `proxied` with the once-evaluated `value` as a proxy, else `other` with it as a value of its other kinds:
+ * the dispatch of a site that answers a proxy by its internal method.
+ */
+export function byProxy(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  proxied: (proxy: IrValueId) => Arm,
+  other: (object: IrValueId) => Arm,
+  resultType: IrType,
+): Arm {
+  const [proxy, object] = [b.fresh(), b.fresh()];
+  b.kinds.learn(proxy, ["proxy"]);
+  b.kinds.learn(
+    object,
+    b.kinds.kindsOf(value).filter((kind) => kind !== "proxy"),
   );
+  return (r) =>
+    b.answeringProxies.splitKinds(
+      instr,
+      value,
+      (kind) => kind === "proxy",
+      (s) => [carried(value, proxy), ...proxied(proxy)(s)],
+      () => (s) => [carried(value, object), ...other(object)(s)],
+      r,
+      resultType,
+    );
 }
 
 function ordinaryHasProperty(
@@ -239,8 +303,71 @@ export function paddedArguments(
   };
 }
 
-/** The algorithm of `Object.<name>(…args)` into `result` (`args` as long as the static's `length`). */
+/**
+ * The algorithm of `Object.<name>(…args)` into `result` (`args` as long as the static's `length`). (#8158) A static
+ * that runs the internal method of a trap on its first argument (`OBJECT_TRAPS`, named as the static) answers a proxy
+ * by that trap ({@link proxyStatic}).
+ */
 export function objectStatic(
+  b: ObjectStaticBuilders,
+  instr: Call,
+  name: NativeObjectStatic,
+  args: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr[] {
+  if (!OBJECT_TRAPS.includes(name as ObjectTrap)) return ordinaryObjectStatic(b, instr, name, args, result);
+  const [first, ...operands] = args as [IrValueId, ...IrValueId[]];
+  return withProxies(
+    b,
+    instr,
+    first,
+    (proxies, proxy) => proxyStatic(b, instr, name as ObjectTrap, proxy, operands, proxies),
+    (object) => (r) => ordinaryObjectStatic(b, instr, name, [object, ...operands], r),
+    CARRIER,
+  )(result);
+}
+
+/** (#8158) `Object.<trap>(proxy, …operands)`: the proxy's internal method, its answer the static's. */
+function proxyStatic(
+  b: ObjectStaticBuilders,
+  instr: Call,
+  trap: ObjectTrap,
+  proxy: IrValueId,
+  operands: readonly IrValueId[],
+  proxies: ProxyArms,
+): Arm {
+  switch (trap) {
+    case "getPrototypeOf":
+      return (r) => proxies.internal(instr, trap, proxy, [], r);
+    case "isExtensible":
+      return (r) => boxedBoolean(b, instr, (s) => proxies.internal(instr, trap, proxy, [], s), r);
+    case "preventExtensions":
+      // §20.1.2.18 step 3: a `false` answer is the TypeError.
+      return (r) => {
+        const done = b.fresh();
+        return [
+          ...proxies.internal(instr, trap, proxy, [], done),
+          b.branch(
+            done,
+            (s) => [carried(proxy, s)],
+            (s) => typeErrorAnswer(b, instr, "'preventExtensions' on proxy: trap returned falsish", s),
+            r,
+            CARRIER,
+          ),
+        ];
+      };
+    case "getOwnPropertyDescriptor":
+      return (r) => {
+        // The arguments are padded to the static's `length`, 2.
+        const [operand] = operands as readonly [IrValueId];
+        const key = b.fresh();
+        return [...toPropertyKey(b, instr, operand, key), ...proxies.internal(instr, trap, proxy, [key], r)];
+      };
+  }
+}
+
+/** {@link objectStatic} of a first argument that is no proxy. */
+function ordinaryObjectStatic(
   b: ObjectStaticBuilders,
   instr: Call,
   name: NativeObjectStatic,

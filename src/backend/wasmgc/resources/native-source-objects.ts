@@ -1148,6 +1148,7 @@ const ROWS = {
     body: (dependencies, tx, helpers) =>
       buildDescriptorsDefineDefinition(objectStaticOperands(dependencies, tx), helpers!.toPropertyDescriptor),
   },
+  "js.object.call-getter": { binds: ({ kernel }) => kernel.functions.method0 },
   "js.object.is-extensible": { binds: ({ kernel }) => kernel.functions.isExtensible },
   "js.object.prevent-extensions": { binds: ({ kernel }) => kernel.functions.preventExtensions },
   "js.object.set-integrity": {

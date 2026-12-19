@@ -3,8 +3,8 @@
  * The select-stage refusals of a class on the Prepared whole-program path: what its value path (`class-values.ts`)
  * does not take yet, refused by name before any body is lowered, so no unit is claimed and then withdrawn.
  *
- * - (#7488) A definition that runs code (an `extends` clause, a computed key, a decorator) or (#7500) an exported
- *   class.
+ * - (#7488) A definition that runs code the value path does not (an `extends` clause, a decorator, a field's computed
+ *   key; (#8159) a method's or an accessor's it evaluates) or (#7500) an exported class.
  * - (#7840) A class takes part in the value path when it has member units, a read of its binding, or is an expression.
  *   Such a class is refused when it is not a top-level declaration or an expression in top-level code of a program's
  *   only source (#7842), off the standalone native lane, or for a member the path does not make yet: a field, a
@@ -24,7 +24,7 @@ import { isMetaPropertyName } from "../shared/new-target-reads.js";
 import type { IrUnsupportedCode } from "../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
-import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
+import { evaluatedKey, isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
 import type { IrClassId } from "./identity.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
@@ -48,21 +48,16 @@ export interface LocatedClassRefusal {
   readonly refusal: ClassRefusal;
 }
 
-/**
- * A key that evaluates nothing. Syntactic on purpose: `[('x')]` and `[-1]` evaluate nothing either, and are still
- * refused, because admitting them means evaluating expressions here, which is the lowering this rule stands in for.
- */
-function isLiteralKey(expression: ts.Expression): boolean {
-  return (
-    ts.isStringLiteral(expression) || ts.isNumericLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression)
-  );
-}
-
 type EvaluatingExpression = ClassDefinitionExpression & { readonly kind: keyof typeof EVALUATED };
 
+/**
+ * An expression the definition runs that no lowering takes: (#8159) the class's value evaluates the computed key of a
+ * method or an accessor (`class-values.ts`), not one of a field.
+ */
 function runsCode(entry: ClassDefinitionExpression): entry is EvaluatingExpression {
   if (entry.kind === "implements") return false;
-  return entry.kind !== "computed-key" || !isLiteralKey(entry.expression);
+  if (entry.kind !== "computed-key") return true;
+  return evaluatedKey(entry.name) !== undefined && !isClassMemberDeclaration(entry.member);
 }
 
 const className = (node: ts.ClassLikeDeclaration) =>
@@ -219,6 +214,9 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
   } else {
     if (ts.isPrivateIdentifier(member.name)) return "a private name";
     if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Async) return "an async method";
+    // (#8159) The inventory owns a function made in a computed key by the class, which is no unit to lift it in.
+    if (evaluatedKey(member.name) && holds(member.name, ts.isFunctionLike))
+      return "a computed key that makes a function";
   }
   return bodyRefusal(member);
 }
@@ -247,11 +245,19 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
 }
 
 /**
- * A read that runs after the class statement: inside the class's own body (whose code runs only after the class
- * exists), or in a later top-level statement outside every function declaration, which may run earlier when hoisted.
+ * A read that runs after the class statement. Inside the class's own body, every read does (its code runs only once
+ * the class exists) except (#8159) one in a computed key, which the definition itself evaluates. Outside the body, a
+ * read does when it is in a later top-level statement and not inside a function declaration, which hoisting may call
+ * earlier.
  */
 function readsAfterDefinition(read: ts.Node, declaration: ts.ClassDeclaration): boolean {
-  if (ts.findAncestor(read, (ancestor) => ancestor === declaration)) return true;
+  if (ts.findAncestor(read, (ancestor) => ancestor === declaration))
+    return !declaration.members.some(
+      (member) =>
+        member.name &&
+        ts.isComputedPropertyName(member.name) &&
+        ts.findAncestor(read, (ancestor) => ancestor === member.name),
+    );
   if (ts.findAncestor(read, ts.isFunctionDeclaration)) return false;
   const statement = ts.findAncestor(read, (ancestor) => ts.isSourceFile(ancestor.parent))!;
   return statement.pos >= declaration.end;

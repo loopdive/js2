@@ -101,13 +101,33 @@ export interface IrModuleInitPlan {
    * names), in creation order: every property the Script declares, whether a binding is stored there or not.
    */
   readonly declaredProperties?: readonly string[];
+  /**
+   * (#8143) Code may read a key of the startup Script's global object that neither `declaredProperties` nor
+   * `createdProperties` names (the object escapes, or the source spells such a key): the realm describes the object's
+   * enumeration, so such a key is a proven own miss.
+   */
+  readonly readsUndeclaredKeys?: true;
 }
 
 /** The fields `plan` holds: the required ones, then the optional ones it carries. */
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
-  ...["createdProperties", "declaredProperties"].filter((field) => Object.hasOwn(plan, field)),
+  ...["createdProperties", "declaredProperties", "readsUndeclaredKeys"].filter((field) => Object.hasOwn(plan, field)),
 ];
+
+/** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */
+export function bindsRealm(plan: IrModuleInitPlan): boolean {
+  return (
+    plan.invocation.kind !== "none" ||
+    plan.executable ||
+    plan.bindings.length !== 0 ||
+    plan.liveSeeds.length !== 0 ||
+    plan.evaluations.length !== 0 ||
+    plan.exports.length !== 0 ||
+    plan.createdProperties !== undefined ||
+    plan.declaredProperties !== undefined
+  );
+}
 
 /** Whether the program's startup adapter runs this source's init; a called init runs at its call site instead. */
 export function runsAtStartup(plan: IrModuleInitPlan): boolean {

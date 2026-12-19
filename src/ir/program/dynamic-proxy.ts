@@ -3,19 +3,29 @@
  * (#8039) §10.5, §28.2: proxies on the Prepared path. `new Proxy(target, handler)` makes the realm's proxy carrier
  * (`proxy-realm-bodies.ts`); a value of the proxy kind reaches only the sites that answer it (`answeringProxies` of
  * the chains): the member access ([[Get]], [[Set]], [[Delete]]), `in` and Reflect's `get`, `set`, `has` and
- * `deleteProperty` ([[HasProperty]]). Each looks up its trap on the handler (GetMethod), calls it and checks the
- * trap's answer against the target's own property (the invariants of §10.5.7-10.5.10), or, without a trap, runs the
- * internal method on the target. Every other operation on a proxy is the chains' named run-time abort, as are a
- * callable target (the proxy would be callable), a target or handler that is itself a proxy, and [[Set]] without a
- * trap (OrdinarySet would define the property on the proxy as its Receiver).
+ * `deleteProperty` ([[HasProperty]]), and (#8158) the `Object` statics and Reflect functions of [[GetPrototypeOf]],
+ * [[IsExtensible]], [[PreventExtensions]] and [[GetOwnProperty]]. Each looks up its trap on the handler (GetMethod),
+ * calls it and checks the trap's answer against the target (the invariants of §10.5.1-10.5.10), or, without a trap,
+ * runs the internal method on the target, (#8158) through a chain of proxies that forward. Every other operation on a
+ * proxy is the chains' named run-time abort, as are a callable target (the proxy would be callable), a handler that is
+ * itself a proxy, a trap's invariant check against a target that is a proxy, and [[Set]] without a trap (OrdinarySet
+ * would define the property on the proxy as its Receiver).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { PROXY_LENGTH, type ProxyTrap } from "../../shared/contracts/proxy.js";
-import { hasProperty, paddedArguments, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { PROXY_LENGTH, type ObjectTrap, type ProxyTrap } from "../../shared/contracts/proxy.js";
+import {
+  byProxy,
+  hasProperty,
+  paddedArguments,
+  toPropertyKey,
+  type ObjectStaticBuilders,
+} from "./dynamic-object-statics.js";
+import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import {
   computedMemberAccess,
   type MemberAccessBuilders,
+  type ObjectTrapOperands,
   type MemberSite,
   type ThrowTypeError,
 } from "./dynamic-member-access.js";
@@ -28,10 +38,20 @@ import {
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, holdsFamily, objectKinds, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { statementIf } from "./dynamic-value-types.js";
+import {
+  IS_OBJECT,
+  holdsFamily,
+  objectKinds,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 import { unlessUnheldOwnKey } from "./own-property-guards.js";
 
 type WriteMode = Extract<MemberSite["mode"], { readonly kind: "write" }>;
+
+/** The kinds of a trap that GetMethod reads as none. */
+const NULLISH: readonly CarrierKind[] = ["undefined", "null"];
 
 const NOT_OBJECT = "Cannot create proxy with a non-object as target or handler";
 
@@ -72,34 +92,48 @@ export function dynamicProxyConstruction(
 }
 
 /** `then` with `value` as an object that is no proxy, else the run-time abort `reason`. */
-function unlessProxy(
+const unlessProxy = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   value: IrValueId,
   reason: string,
   then: (object: IrValueId) => Arm,
   resultType: IrType,
-): Arm {
-  const object = b.fresh();
-  const kinds = b.kinds.kindsOf(value).filter((kind) => kind !== "proxy");
-  b.kinds.learn(object, kinds);
-  return (r) =>
-    b.answeringProxies.splitKinds(
-      instr,
-      value,
-      (kind) => kind !== "proxy",
-      (s) => [carried(value, object), ...then(object)(s)],
-      () => (s) => b.abortAs(instr, reason, s, resultType),
-      r,
-      resultType,
-    );
+): Arm => byProxy(b, instr, value, () => (s) => b.abortAs(instr, reason, s, resultType), then, resultType);
+
+/**
+ * `then` with a trap's `target` as no proxy, else the run-time abort: an invariant check reads the target's own
+ * internal methods, at the step where the trap's answer first needs them.
+ */
+const ordinaryTarget = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  target: IrValueId,
+  then: (target: IrValueId) => Arm,
+  resultType: IrType,
+): Arm => unlessProxy(b, instr, target, "a Proxy whose target is a Proxy", then, resultType);
+
+/** IsExtensible(`target`), a trap's target, into the Boolean `result`. */
+const targetIsExtensible = (b: ObjectStaticBuilders, instr: IrInstr, target: IrValueId, result: IrValueId) =>
+  ordinaryTarget(
+    b,
+    instr,
+    target,
+    (ordinary) => (r) => [realmCall("js.object.is-extensible", [ordinary], r)],
+    BOOLEAN,
+  )(result);
+
+/** `extensible` or `locked` by IsExtensible(`target`) (no proxy), into the Boolean `result`. */
+function byExtensibility(b: ObjectStaticBuilders, target: IrValueId, extensible: Arm, locked: Arm, result: IrValueId) {
+  const is = b.fresh();
+  return [realmCall("js.object.is-extensible", [target], is), b.branch(is, extensible, locked, result, BOOLEAN)];
 }
 
 /** A proxy's internal method: its trap `trap` called with its arguments, or `forward` on the target without one. */
 interface InternalMethod {
   readonly trap: ProxyTrap;
   readonly resultType: IrType;
-  /** The trap's answer checked against the target (`target`, no proxy), into `result`. */
+  /** The trap's answer checked against the target (`target`, read through {@link ordinaryTarget}), into `result`. */
   readonly called: (target: IrValueId, answer: IrValueId, result: IrValueId) => IrInstr[];
   /** The trap's arguments after the target. */
   readonly operands: readonly IrValueId[];
@@ -107,63 +141,165 @@ interface InternalMethod {
   readonly forward: (target: IrValueId) => Arm;
 }
 
-/**
- * §10.5.7-10.5.10 steps 1-8: the proxy's handler and target, GetMethod(handler, trap) (a TypeError for a trap that is
- * not callable), and Call(trap, handler, «target, …operands») checked by `called`, or `forward` without a trap.
- */
-function internalMethod(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, method: InternalMethod): Arm {
-  const { trap: name, resultType } = method;
-  const [handler, target] = [b.fresh(), b.fresh()];
-  const objects = objectKinds(b.admitted);
-  b.kinds.learn(handler, objects);
-  b.kinds.learn(target, objects);
-  const ordinaryTarget = (then: (target: IrValueId) => Arm): Arm =>
-    unlessProxy(b, instr, target, "a Proxy whose target is a Proxy", then, resultType);
-  const withTrap = (ordinaryHandler: IrValueId): Arm => {
-    const trap = b.fresh();
-    const read = getNamed(b, ordinaryHandler, name, trap);
-    const byKind: Arm = (r) =>
-      b.kindChain(
-        instr,
-        trap,
-        r,
-        (kind, s) => {
-          if (kind === "undefined" || kind === "null") return ordinaryTarget(method.forward)(s);
-          if (kind !== "function")
-            return typeErrorThen(
-              { ...b, carrier: CARRIER },
-              `'${name}' on proxy: trap is not a function`,
-              b.unreadAnswer(instr, s, resultType),
-            );
-          const answer = b.fresh();
-          return [
-            ...callbackCall(
-              b,
-              instr,
-              `the proxy's ${name} trap`,
-              trap,
-              ordinaryHandler,
-              [target, ...method.operands],
-              answer,
-            ),
-            ...ordinaryTarget((checked) => (t) => method.called(checked, answer, t))(s),
-          ];
-        },
-        b.kinds.kindsOf(trap),
-        resultType,
-      );
-    return (r) => [...read.instrs, read.get, ...byKind(r)];
-  };
-  return (r) => [
-    realmCall("js.object.proxy-handler", [proxy], handler),
-    realmCall("js.object.proxy-target", [proxy], target),
-    ...unlessProxy(b, instr, handler, "a Proxy whose handler is a Proxy", withTrap, resultType)(r),
-  ];
+/** A {@link forwardingWalk}: its instructions, the object it reached and the slot of the trap it found. */
+interface ForwardingWalk {
+  readonly instrs: IrInstr[];
+  readonly reached: IrValueId;
+  readonly found: number;
+}
+
+/** A read of a slot into a value of known kinds. */
+interface SlotValue {
+  readonly value: IrValueId;
+  readonly read: IrInstr;
+}
+
+/** A read of the slot `slot` into a fresh value of `kinds`. */
+function slotValue(b: ObjectStaticBuilders, slot: number, kinds: readonly CarrierKind[]): SlotValue {
+  const value = b.fresh();
+  b.kinds.learn(value, kinds);
+  return { value, read: readSlot(slot, value, CARRIER) };
 }
 
 /**
- * The invariant check of a trap's answer: `violated` with the target's own property `key` (its descriptor, a
- * non-`undefined` value), the TypeError `'trap' on proxy: …` where it answers true, else nothing. Its value is unread.
+ * §10.5.1-10.5.10 steps 1-7 over a chain of proxies: from `proxy`, a proxy whose handler's trap `name`
+ * (GetMethod(handler, trap)) is `undefined` or `null` forwards to its target (steps 6-7: the target's own internal
+ * method, which may be a proxy's). The walk ends at a proxy whose trap is defined, kept in the slot `found`, or at a
+ * target that is no proxy: `reached`.
+ */
+function forwardingWalk(b: ObjectStaticBuilders, instr: IrInstr, name: ProxyTrap, proxy: IrValueId): ForwardingWalk {
+  const objects = objectKinds(b.admitted);
+  const [current, found] = [b.slot(`${name} proxy`, VALUE), b.slot(`${name} trap`, VALUE)];
+  const forwards = (object: IrValueId, result: IrValueId): IrInstr[] => {
+    const handler = b.fresh();
+    b.kinds.learn(handler, objects);
+    const lookUp =
+      (ordinaryHandler: IrValueId): Arm =>
+      (r) => {
+        const trap = b.fresh();
+        const read = getNamed(b, ordinaryHandler, name, trap);
+        return [...read.instrs, read.get, writeSlot(found, trap), ...b.anyKind(instr, NULLISH, trap, r)];
+      };
+    return [
+      realmCall("js.object.proxy-handler", [object], handler),
+      ...unlessProxy(b, instr, handler, "a Proxy whose handler is a Proxy", lookUp, BOOLEAN)(result),
+    ];
+  };
+  // The slot's value at the loop's condition, in its body and after it.
+  const [visited, walked, reached] = [
+    slotValue(b, current, objects),
+    slotValue(b, current, objects),
+    slotValue(b, current, objects),
+  ];
+  const [is, proceed, next] = [b.fresh(), b.fresh(), b.fresh()];
+  const walk: IrInstr = {
+    kind: "while.loop",
+    cond: [
+      visited.read,
+      ...b.kindTest(instr, "proxy", visited.value, is, BOOLEAN),
+      b.branch(
+        is,
+        (s) => forwards(visited.value, s),
+        (s) => [booleanConst(false, s)],
+        proceed,
+        BOOLEAN,
+      ),
+    ],
+    condValue: proceed,
+    body: [walked.read, realmCall("js.object.proxy-target", [walked.value], next), writeSlot(current, next)],
+    result: null,
+    resultType: null,
+  };
+  return { instrs: [writeSlot(current, proxy), walk, reached.read], reached: reached.value, found };
+}
+
+/**
+ * A proxy's internal method (§10.5.1-10.5.10) after its {@link forwardingWalk}: `forward` on a target that is no
+ * proxy, else the TypeError for a trap that is not callable, or Call(trap, handler, «target, …operands») (step 8)
+ * checked by `called`.
+ */
+function internalMethod(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, method: InternalMethod): Arm {
+  const { trap: name, resultType } = method;
+  const objects = objectKinds(b.admitted);
+  const chain = forwardingWalk(b, instr, name, proxy);
+  const trapped =
+    (reached: IrValueId): Arm =>
+    (r) => {
+      const [handler, target] = [b.fresh(), b.fresh()];
+      // The walk read the handler as no proxy, or aborted.
+      b.kinds.learn(
+        handler,
+        objects.filter((kind) => kind !== "proxy"),
+      );
+      b.kinds.learn(target, objects);
+      const trap = slotValue(
+        b,
+        chain.found,
+        b.admitted.filter((kind) => !NULLISH.includes(kind)),
+      );
+      const call = (kind: CarrierKind, s: IrValueId): IrInstr[] => {
+        if (kind !== "function")
+          return typeErrorThen(
+            { ...b, carrier: CARRIER },
+            `'${name}' on proxy: trap is not a function`,
+            b.unreadAnswer(instr, s, resultType),
+          );
+        const answer = b.fresh();
+        return [
+          ...callbackCall(
+            b,
+            instr,
+            `the proxy's ${name} trap`,
+            trap.value,
+            handler,
+            [target, ...method.operands],
+            answer,
+          ),
+          ...method.called(target, answer, s),
+        ];
+      };
+      return [
+        realmCall("js.object.proxy-handler", [reached], handler),
+        realmCall("js.object.proxy-target", [reached], target),
+        trap.read,
+        ...b.kindChain(instr, trap.value, r, call, b.kinds.kindsOf(trap.value), resultType),
+      ];
+    };
+  return (r) => [...chain.instrs, ...byProxy(b, instr, chain.reached, trapped, method.forward, resultType)(r)];
+}
+
+/** The TypeError `'trap' on proxy: …` where the Boolean `violated` is true, else nothing; its value is unread. */
+function invariant(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  trap: ProxyTrap,
+  violated: IrValueId,
+  result: IrValueId = b.fresh(),
+): IrInstr {
+  return b.branch(
+    violated,
+    (s) => typeErrorAnswer(b, instr, `'${trap}' on proxy: the trap's result violates an invariant of the target`, s),
+    (s) => [b.intrinsic(instr, "js.value.undefined", [], s)],
+    result,
+    CARRIER,
+  );
+}
+
+/** `then` with the target's own property `key`: its descriptor object, or `undefined`. */
+const ownDescriptor =
+  (b: ObjectStaticBuilders, instr: IrInstr, target: IrValueId, key: IrValueId, then: (descriptor: IrValueId) => Arm) =>
+  (result: IrValueId): IrInstr[] => {
+    const descriptor = b.fresh();
+    const read: Arm = (r) => [realmCall("js.object.own-descriptor", [target, key], descriptor), ...then(descriptor)(r)];
+    return unlessUnheldOwnKey(b, instr, b.program, target, undefined, read, key)(result);
+  };
+
+/** Whether a trap's answer violates an invariant, by the target's own property (its descriptor object), into `result`. */
+type Violation = (descriptor: IrValueId, result: IrValueId) => IrInstr[];
+
+/**
+ * The invariant check of a trap's answer: `violated` of the trap's `target` (no proxy) with its own property `key`
+ * (its descriptor, a non-`undefined` value), the TypeError `'trap' on proxy: …` where it answers true, else nothing.
  */
 function checkTarget(
   b: ObjectStaticBuilders,
@@ -171,28 +307,27 @@ function checkTarget(
   trap: ProxyTrap,
   target: IrValueId,
   key: IrValueId,
-  violated: (descriptor: IrValueId, result: IrValueId) => IrInstr[],
+  violated: (target: IrValueId) => Violation,
 ): IrInstr[] {
-  const [descriptor, absent, broken] = [b.fresh(), b.fresh(), b.fresh()];
-  const check: Arm = (r) => [
-    realmCall("js.object.own-descriptor", [target, key], descriptor),
-    ...b.kindTest(instr, "undefined", descriptor, absent),
-    b.branch(
-      absent,
-      (s) => [booleanConst(false, s)],
-      (s) => violated(descriptor, s),
-      broken,
-      BOOLEAN,
-    ),
-    b.branch(
-      broken,
-      (s) => typeErrorAnswer(b, instr, `'${trap}' on proxy: the trap's result violates an invariant of the target`, s),
-      (s) => [b.intrinsic(instr, "js.value.undefined", [], s)],
-      r,
-      CARRIER,
-    ),
-  ];
-  return unlessUnheldOwnKey(b, instr, b.program, target, undefined, check, key)(b.fresh());
+  const check =
+    (ordinary: IrValueId) =>
+    (descriptor: IrValueId): Arm =>
+    (r) => {
+      const [absent, broken] = [b.fresh(), b.fresh()];
+      return [
+        ...b.kindTest(instr, "undefined", descriptor, absent),
+        b.branch(
+          absent,
+          (s) => [booleanConst(false, s)],
+          (s) => violated(ordinary)(descriptor, s),
+          broken,
+          BOOLEAN,
+        ),
+        invariant(b, instr, trap, broken, r),
+      ];
+    };
+  const read = (ordinary: IrValueId) => ownDescriptor(b, instr, ordinary, key, check(ordinary));
+  return ordinaryTarget(b, instr, target, read, CARRIER)(b.fresh());
 }
 
 /** The Boolean ToBoolean(Get(descriptor, `field`)) into `result`. */
@@ -224,8 +359,14 @@ function unless(
  * `undefined` admits `accessorAdmits` alone (a [[Get]]'s `undefined`; no [[Set]]).
  */
 const fixedProperty =
-  (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, accessor: "get" | "set", accessorAdmits: Arm) =>
-  (descriptor: IrValueId, result: IrValueId): IrInstr[] => {
+  (
+    b: ObjectStaticBuilders,
+    instr: IrInstr,
+    value: IrValueId,
+    accessor: "get" | "set",
+    accessorAdmits: Arm,
+  ): Violation =>
+  (descriptor, result) => {
     const [writable, isAccessor] = [b.fresh(), b.fresh()];
     const readOnly: Arm = (s) =>
       unless(
@@ -282,21 +423,16 @@ const fixedProperty =
  * configurable and the target extensible.
  */
 const reportedAbsent =
-  (b: ObjectStaticBuilders, instr: IrInstr, target: IrValueId) =>
-  (descriptor: IrValueId, result: IrValueId): IrInstr[] => {
-    const [extensible, locked] = [b.fresh(), b.fresh()];
-    return [
-      realmCall("js.object.is-extensible", [target], extensible),
-      { kind: "unary", op: "i32.eqz", rand: extensible, result: locked, resultType: BOOLEAN },
-      b.branch(
-        locked,
-        (s) => [booleanConst(true, s)],
-        (s) => unless(b, instr, descriptor, "configurable", (t) => [booleanConst(true, t)], s),
-        result,
-        BOOLEAN,
-      ),
-    ];
-  };
+  (b: ObjectStaticBuilders, instr: IrInstr) =>
+  (target: IrValueId): Violation =>
+  (descriptor, result) =>
+    byExtensibility(
+      b,
+      target,
+      (s) => unless(b, instr, descriptor, "configurable", (t) => [booleanConst(true, t)], s),
+      (s) => [booleanConst(true, s)],
+      result,
+    );
 
 /** The Boolean ToBoolean(`answer`) into `result`, after `check` where it is `checked` (true or false). */
 function booleanTrapResult(
@@ -335,7 +471,7 @@ function proxyHas(
         instr,
         answer,
         false,
-        () => checkTarget(b, instr, "has", target, key, reportedAbsent(b, instr, target)),
+        () => checkTarget(b, instr, "has", target, key, reportedAbsent(b, instr)),
         r,
       ),
     forward: (target) => (r) => hasProperty(b, instr, target, key, r),
@@ -373,12 +509,7 @@ function proxyGet(
     resultType: CARRIER,
     operands: [key, receiver],
     called: (target, answer, r) => [
-      ...checkTarget(
-        b,
-        instr,
-        "get",
-        target,
-        key,
+      ...checkTarget(b, instr, "get", target, key, () =>
         fixedProperty(b, instr, answer, "get", (s) => {
           const absent = b.fresh();
           return [
@@ -418,12 +549,7 @@ function proxySet(
         answer,
         true,
         () =>
-          checkTarget(
-            b,
-            instr,
-            "set",
-            target,
-            key,
+          checkTarget(b, instr, "set", target, key, () =>
             fixedProperty(b, instr, value, "set", (s) => [booleanConst(true, s)]),
           ),
         r,
@@ -456,7 +582,7 @@ function proxyDelete(
         instr,
         answer,
         true,
-        () => checkTarget(b, instr, "deleteProperty", target, key, reportedAbsent(b, instr, target)),
+        () => checkTarget(b, instr, "deleteProperty", target, key, reportedAbsent(b, instr)),
         r,
       ),
     forward: (target) => (r) =>
@@ -489,6 +615,236 @@ function proxyMemberAccess(
   return [...converted, ...access];
 }
 
+/** (#8158) The internal methods of the `Object` statics' traps, each over its operands after the proxy. */
+type ObjectTrapMethods = {
+  readonly [T in ObjectTrap]: (
+    b: ObjectStaticBuilders,
+    instr: IrInstr,
+    operands: ObjectTrapOperands[T],
+  ) => InternalMethod;
+};
+
+/**
+ * §10.5.1 [[GetPrototypeOf]]: the trap's answer, an object or `null`, must be the target's own prototype where the
+ * target is not extensible.
+ */
+const getPrototypeOf: ObjectTrapMethods["getPrototypeOf"] = (b, instr) => ({
+  trap: "getPrototypeOf",
+  resultType: CARRIER,
+  operands: [],
+  called: (target, answer, result) =>
+    b.answeringProxies.splitKinds(
+      instr,
+      answer,
+      (kind) => IS_OBJECT[kind] || kind === "null",
+      (r) => {
+        const differs = b.fresh();
+        const compared =
+          (ordinary: IrValueId): Arm =>
+          (s) => {
+            const [prototype, same] = [b.fresh(), b.fresh()];
+            return [
+              realmCall("js.object.get-prototype-of", [ordinary], prototype),
+              realmCall("js.object.same-value", [answer, prototype], same),
+              { kind: "unary", op: "i32.eqz", rand: same, result: s, resultType: BOOLEAN },
+            ];
+          };
+        const locked =
+          (ordinary: IrValueId): Arm =>
+          (s) =>
+            byExtensibility(b, ordinary, (t) => [booleanConst(false, t)], compared(ordinary), s);
+        return [
+          ...ordinaryTarget(b, instr, target, locked, BOOLEAN)(differs),
+          invariant(b, instr, "getPrototypeOf", differs),
+          carried(answer, r),
+        ];
+      },
+      () => (r) => typeErrorAnswer(b, instr, "'getPrototypeOf' on proxy: trap returned neither object nor null", r),
+      result,
+      CARRIER,
+    ),
+  forward: (target) => (r) => [realmCall("js.object.get-prototype-of", [target], r)],
+});
+
+/** §10.5.3 [[IsExtensible]]: ToBoolean of the trap's answer, which must be the target's own. */
+const isExtensible: ObjectTrapMethods["isExtensible"] = (b, instr) => ({
+  trap: "isExtensible",
+  resultType: BOOLEAN,
+  operands: [],
+  called: (target, answer, result) => {
+    const [extensible, differs] = [b.fresh(), b.fresh()];
+    return [
+      b.intrinsic(instr, "js.value.to_boolean", [answer], result),
+      ...targetIsExtensible(b, instr, target, extensible),
+      { kind: "binary", op: "i32.ne", lhs: result, rhs: extensible, result: differs, resultType: BOOLEAN },
+      invariant(b, instr, "isExtensible", differs),
+    ];
+  },
+  forward: (target) => (r) => [realmCall("js.object.is-extensible", [target], r)],
+});
+
+/** §10.5.4 [[PreventExtensions]]: ToBoolean of the trap's answer, which may be true only for a locked target. */
+const preventExtensions: ObjectTrapMethods["preventExtensions"] = (b, instr) => ({
+  trap: "preventExtensions",
+  resultType: BOOLEAN,
+  operands: [],
+  called: (target, answer, result) =>
+    booleanTrapResult(
+      b,
+      instr,
+      answer,
+      true,
+      () => {
+        const extensible = b.fresh();
+        return [
+          ...targetIsExtensible(b, instr, target, extensible),
+          invariant(b, instr, "preventExtensions", extensible),
+        ];
+      },
+      result,
+    ),
+  forward: (target) => (r) => [realmCall("js.object.prevent-extensions", [target], r)],
+});
+
+/**
+ * IsCompatiblePropertyDescriptor(`extensible`, `descriptor`, `current`) (§10.1.6.2), as the realm's
+ * ValidateAndApplyPropertyDescriptor answers it: the define of `descriptor` on a new object that holds `current` (a
+ * descriptor object, or `undefined` where `absent`) as its own property and is as extensible as the target was,
+ * which throws the TypeError where the descriptor is not compatible.
+ */
+function compatible(
+  b: ObjectStaticBuilders,
+  key: IrValueId,
+  current: IrValueId,
+  absent: IrValueId,
+  extensible: IrValueId,
+  descriptor: IrValueId,
+): IrInstr[] {
+  const probe = b.fresh();
+  return [
+    realmCall("js.object.create-null", [], probe),
+    statementIf(absent, [], [realmCall("js.object.descriptor-define", [probe, key, current])]),
+    statementIf(extensible, [], [realmCall("js.object.prevent-extensions", [probe], b.fresh())]),
+    realmCall("js.object.descriptor-define", [probe, key, descriptor]),
+  ];
+}
+
+/**
+ * §10.5.5 steps 10-17 for a trap's descriptor object `answer`: the target's own property `current` and IsExtensible of
+ * the target, read before ToPropertyDescriptor and CompletePropertyDescriptor run the answer's getters (the realm's
+ * define on a new object, read back as FromPropertyDescriptor); the completed descriptor compatible with `current`; a
+ * non-configurable answer needs a non-configurable own property, which (ES2020) is not writable where the answer is
+ * not.
+ */
+function reportedDescriptor(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  target: IrValueId,
+  key: IrValueId,
+  answer: IrValueId,
+): Arm {
+  const check =
+    (ordinary: IrValueId) =>
+    (current: IrValueId): Arm =>
+    (r) => {
+      const [extensible, scratch, completed] = [b.fresh(), b.fresh(), b.fresh()];
+      const [absent, unconfigurable, unwritable] = [b.fresh(), b.fresh(), b.fresh()];
+      const unlessAbsent =
+        (when: Arm, absentAnswer: boolean): Arm =>
+        (s) => [b.branch(absent, (t) => [booleanConst(absentAnswer, t)], when, s, BOOLEAN)];
+      const writableField = (s: IrValueId): IrInstr[] => {
+        const [writable, unset] = [b.fresh(), b.fresh()];
+        const read = getNamed(b, completed, "writable", writable);
+        return [
+          ...read.instrs,
+          read.get,
+          ...b.kindTest(instr, "undefined", writable, unset),
+          b.branch(
+            unset,
+            (t) => [booleanConst(false, t)],
+            (t) => unless(b, instr, completed, "writable", (u) => flag(b, instr, current, "writable", u), t),
+            s,
+            BOOLEAN,
+          ),
+        ];
+      };
+      return [
+        realmCall("js.object.is-extensible", [ordinary], extensible),
+        realmCall("js.object.create-null", [], scratch),
+        realmCall("js.object.descriptor-define", [scratch, key, answer]),
+        realmCall("js.object.own-descriptor", [scratch, key], completed),
+        ...b.kindTest(instr, "undefined", current, absent),
+        ...compatible(b, key, current, absent, extensible, completed),
+        ...unless(
+          b,
+          instr,
+          completed,
+          "configurable",
+          unlessAbsent((s) => flag(b, instr, current, "configurable", s), true),
+          unconfigurable,
+        ),
+        invariant(b, instr, "getOwnPropertyDescriptor", unconfigurable),
+        ...unless(b, instr, completed, "configurable", unlessAbsent(writableField, false), unwritable),
+        invariant(b, instr, "getOwnPropertyDescriptor", unwritable),
+        carried(completed, r),
+      ];
+    };
+  return ordinaryTarget(
+    b,
+    instr,
+    target,
+    (ordinary) => ownDescriptor(b, instr, ordinary, key, check(ordinary)),
+    CARRIER,
+  );
+}
+
+/**
+ * §10.5.5 [[GetOwnProperty]](key): the trap's answer, `undefined` (where the target's own property may be reported
+ * absent) or a descriptor object ({@link reportedDescriptor}); a proxy as the answer is the chains' abort.
+ */
+const getOwnPropertyDescriptor: ObjectTrapMethods["getOwnPropertyDescriptor"] = (b, instr, [key]) => ({
+  trap: "getOwnPropertyDescriptor",
+  resultType: CARRIER,
+  operands: [key],
+  called: (target, answer, result) =>
+    b.splitKinds(
+      instr,
+      answer,
+      (kind) => kind === "undefined",
+      (r) => [
+        ...checkTarget(b, instr, "getOwnPropertyDescriptor", target, key, reportedAbsent(b, instr)),
+        b.intrinsic(instr, "js.value.undefined", [], r),
+      ],
+      (others) => (r) =>
+        b.splitKinds(
+          instr,
+          answer,
+          (kind) => IS_OBJECT[kind],
+          reportedDescriptor(b, instr, target, key, answer),
+          () => (s) =>
+            typeErrorAnswer(
+              b,
+              instr,
+              "'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined",
+              s,
+            ),
+          r,
+          CARRIER,
+          others,
+        ),
+      result,
+      CARRIER,
+    ),
+  forward: (target) => ownDescriptor(b, instr, target, key, (descriptor) => (r) => [carried(descriptor, r)]),
+});
+
+const OBJECT_TRAP_METHODS: ObjectTrapMethods = {
+  getPrototypeOf,
+  isExtensible,
+  preventExtensions,
+  getOwnPropertyDescriptor,
+};
+
 /** (#8039) What a proxy answers (`MemberAccessBuilders.proxies`), where the program holds proxies. */
 export const proxiesOf = (
   program: LegalizationProgram,
@@ -499,6 +855,10 @@ export const proxiesOf = (
         proxies: {
           access: (site, result, throwTypeError) => proxyMemberAccess(statics(), site, result, throwTypeError),
           has: (instr, proxy, operand, result) => proxyHas(statics(), instr, proxy, operand, result),
+          internal: (instr, trap, proxy, operands, result) => {
+            const b = statics();
+            return internalMethod(b, instr, proxy, OBJECT_TRAP_METHODS[trap](b, instr, operands))(result);
+          },
         },
       }
     : {};

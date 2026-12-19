@@ -87,7 +87,7 @@ import {
 } from "./string-fromcharcode-value-read.js"; // (#4491 wave-5 T6)
 import { ensureAnyFromExternHelper, ensureAnyHelpers, ensureExternStrictEqHelper } from "./any-helpers.js";
 import { sameValueNumberOps } from "./same-value-number-ops.js";
-import { ensureNativeProxyRuntime, ensureObjectRuntime, ensureObjVecBuilders } from "./object-runtime.js";
+import { ensureObjectRuntime, ensureObjVecBuilders } from "./object-runtime.js";
 import { recordStandaloneRuntimeKeyClassMemberRead } from "./standalone-class-dyn-member.js"; // (#6879)
 import {
   emitStandalonePromiseReject,
@@ -1383,11 +1383,11 @@ export function ensureStandaloneBuiltinStaticMethodClosure(
       closureFctx.body.push({ op: "local.get", index: 1 }, { op: "call", funcIdx: integrityIdx });
     } else if (key === "Proxy.revocable") {
       // The SAME native the direct `Proxy.revocable(t, h)` call path uses
-      // (`call-builtin-static.ts`). `ensureNativeProxyRuntime` mints it (and
+      // (`call-builtin-static.ts`). `ensureObjectRuntime` mints it (and
       // the trap dispatchers) BEFORE any body instruction is pushed, so the
       // funcIdx this closure bakes is already post-registration; the
       // `flushLateImportShifts` at the end of this function repairs the rest.
-      ensureNativeProxyRuntime(ctx);
+      ensureObjectRuntime(ctx);
       ctx.proxyRevocableSite = true; // (#5196 R3-4) arm the revoker metadata arms
       const revocableIdx = ctx.funcMap.get("__proxy_revocable");
       if (revocableIdx === undefined) return null;

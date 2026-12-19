@@ -24,6 +24,7 @@ import {
 import {
   COLLECTION_BRAND,
   KEYED_COLLECTIONS,
+  SIZED_COLLECTIONS,
   collectionSizeGetterId,
   type KeyedCollection,
 } from "../../../shared/contracts/keyed-collections.js";
@@ -42,7 +43,7 @@ export const usesCollectionStorage = (features: readonly string[]): boolean =>
 
 /** The collections whose `size` getter a realm with the intrinsics `intrinsics` holds. */
 export const heldCollectionSizes = (intrinsics: readonly string[]): KeyedCollection[] =>
-  KEYED_COLLECTIONS.filter(({ name, weak }) => !weak && intrinsics.includes(collectionSizeGetterId(name)));
+  SIZED_COLLECTIONS.filter(({ name }) => intrinsics.includes(collectionSizeGetterId(name)));
 
 /** The collection carrier over the extensible ordinary `object` and the argument `vector`, and `sized`'s getters. */
 export function reserveNativeRealmCollections(

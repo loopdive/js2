@@ -15,7 +15,7 @@ import {
   mappedArgumentNames,
 } from "./analysis/ast-scope.js";
 import { irBool } from "./boolean-brand.js";
-import { irDynamic, irVal, type IrClosureSignature, type IrValueId } from "./nodes.js";
+import { irDynamic, irVal, type IrValueId } from "./nodes.js";
 import type { AstToIrOptions, ScopeBinding } from "./from-ast.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import {
@@ -48,7 +48,7 @@ interface ComputedReads {
 export interface ArgumentsFrame {
   /** The entry count: an object frame takes it itself (after the extras), the caller takes every other frame's. */
   count?: IrValueId;
-  readonly object?: { owner: ts.FunctionExpression; value: IrValueId };
+  readonly object?: { owner: ts.FunctionExpression | ts.FunctionDeclaration; value: IrValueId };
   readonly indexed?: {
     owner: ts.SignatureDeclaration;
     incoming: readonly IrValueId[];
@@ -64,26 +64,26 @@ export interface ArgumentsFrame {
 /**
  * Install the invocation's own ordinary arguments object before evaluating the function body, from its arguments as a
  * vector: (#7929) the first `count` formals' incoming values, then the extras, taken before the count consumes them.
+ * `callee` reads the invocation's function object: a closure's own, or (#8151) a top-level declaration's home.
  */
-export function closureArgumentsObject(
-  owner: ts.FunctionLikeDeclaration,
+export function entryArgumentsObject(
+  owner: ts.SignatureDeclaration,
   strict: boolean | undefined,
-  self: IrValueId,
-  signature: IrClosureSignature,
+  callee: () => IrValueId,
   incoming: readonly IrValueId[],
   builder: IrFunctionBuilder,
   scope: Map<string, ScopeBinding>,
 ): ArgumentsFrame | undefined {
   if (strict === undefined || !materializesStableArguments(owner, true)) return;
   requireDynamicIncoming(incoming, builder);
-  const callee = builder.emitCoerceToExternref(builder.emitCallablePack(self, signature));
+  const calleeValue = builder.emitCoerceToExternref(callee());
   const extras = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], irVal({ kind: "externref" }))!;
   const count = builder.emitDynArgumentsLength(incoming.length);
   const argv = incoming.length ? entryVector(incoming, count, extras, builder) : extras;
   const strictValue = builder.emitConst({ kind: "bool", value: argumentsUnmapped(owner, strict) }, irBool());
   const value = builder.emitCall(
     irIntrinsicFuncRef("js.object.create-arguments"),
-    [argv, callee, strictValue],
+    [argv, calleeValue, strictValue],
     irDynamic(),
   )!;
   scope.set("arguments", { kind: "local", value, type: irDynamic() });
@@ -186,6 +186,27 @@ export function functionArgumentsFrame(
     };
   }
   return use === "none" ? undefined : {};
+}
+
+/**
+ * (#8151) A top-level declaration's entry frame: the arguments object where its entry builds one, whose `callee` is
+ * the function object its home holds (`ownFunctionObject`), else the frame {@link functionArgumentsFrame} plans. A
+ * body that needs an object without a home to read refuses.
+ */
+export function declarationArgumentsFrame(
+  fn: ts.SignatureDeclaration,
+  incoming: readonly IrValueId[],
+  options: Pick<AstToIrOptions, "unselected" | "functionCodeStrict" | "resolver" | "ownFunctionObject">,
+  builder: IrFunctionBuilder,
+  scope: Map<string, ScopeBinding>,
+  funcName: string,
+): ArgumentsFrame | undefined {
+  const home = options.ownFunctionObject;
+  const read = home && (() => builder.emitGlobalGet(home.globalRef, home.type));
+  const object = read && entryArgumentsObject(fn, options.functionCodeStrict, read, incoming, builder, scope);
+  if (object) return object;
+  refuseArgumentsObjectUse(fn, options.unselected, funcName);
+  return functionArgumentsFrame(fn, incoming, options, builder);
 }
 
 /** The count the frame took at entry; a frame without one (a constructor's) serves no indexed read. */

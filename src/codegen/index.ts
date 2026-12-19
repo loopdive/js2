@@ -136,7 +136,6 @@ import {
   type IrFallbackReason,
   type IrSelection,
   irFunctionBodyReturnsValue,
-  generatorSelectionOption,
 } from "../ir/select.js";
 import type {
   IrFnctorNativeStringBoundaryPlan,
@@ -147,18 +146,8 @@ import type {
   IrImportedCallLoweringPlan,
   IrTopLevelFunctionValueLoweringPlan,
 } from "../ir/ast-lowering-plans.js";
-import {
-  irPlatformExternClassPredicate,
-  irTypeHasPlatformDeclaration,
-  makeIrAmbientClassCallResolver,
-  makeIrHostGlobalResolver,
-  makeIrPlatformGlobalUseProbe,
-} from "../ir/host-extern.js"; // (#2856/#3214/#3657/#7091)
-import {
-  projectIrBackendTargetProfile,
-  irBackendCapabilityQuery,
-  type IrBackendTargetCapability,
-} from "../ir/backend/legality.js";
+import { makeIrHostGlobalResolver } from "../ir/host-extern.js"; // (#2856)
+import { irBackendCapabilityQuery } from "../ir/backend/legality.js";
 import { collectModuleInitPopulation, MODULE_INIT_UNIT_NAME } from "../ir/module-init.js";
 import { holdModuleInitChunksForIr, releaseModuleInitChunks } from "./module-init-chunks.js";
 import { literalComputedInstanceMethodKey } from "../ir/class-method-names.js";
@@ -355,7 +344,6 @@ import {
 import { isDomCapabilityImportName, isDomInteractionImportName } from "../dom-capability-contract.js";
 import { reportError, reportErrorNoNode } from "./context/errors.js";
 import { allocLocal, allocUnboundLocal, getLocalType } from "./context/locals.js";
-import { hostFreeEnvironment } from "./context/types.js";
 import { bindBlockScopedSlot, blockScopedLocalName, recordBlockScopedSlot } from "./statements/eager-capture-box.js";
 import {
   earlyObservedDeclarations,
@@ -762,7 +750,6 @@ import {
   emitNewVecF64Export,
   emitDataViewByteExports,
 } from "./vec-access-exports.js"; // (#3272) extracted verbatim
-import { emitInitMarshalHelperRegistration } from "./init-marshal-helpers.js"; // (#5193)
 import { hostBridgeMethodKeys } from "./runtime-key-class-methods.js"; // (#5358)
 import {
   emitClosureCallExport,
@@ -780,18 +767,17 @@ import {
   emitIsDataStructExport,
   fillStandaloneTypeofClosureArms,
 } from "./closure-exports.js"; // (#3272) extracted verbatim
-import { exposeClosureResultProbes } from "./native-dynamic-boundary-tag.js";
 import {
   hasReservedStandaloneDomCallbackDispatch,
   reserveStandaloneDomCallbackDispatch,
 } from "./standalone-dom-callback-authority.js";
 import {
   collectIrCalendarLoweringPlans,
-  planIrCalendarResolvers,
   planMultiCalendar,
   planSingleSourceStandaloneCalendar,
   planStandaloneDomCapability,
 } from "./calendar-codegen-planning.js";
+import { planIrCalendarResolvers } from "../ir/calendar-resolvers.js";
 import { emitDateHostBridge } from "./date-host-bridge.js";
 import {
   emitStructFieldGetters,
@@ -838,7 +824,6 @@ import {
   checkWasiDomUsage,
   rejectTimersUnderWasi,
   collectEnumDeclarations,
-  isJsEnvironmentPlatformGlobalName,
 } from "./extern-declarations.js"; // (#3272) extracted verbatim
 import { rejectIntlWithoutHost } from "./helpers/intl-unavailable.js"; // (#6986)
 import { buildLibDeclIndex } from "./lib-decl-index.js"; // (#4218) syntactic lib walk
@@ -1539,12 +1524,12 @@ function resolvePositionType(
           return irVal({ kind: "externref" });
         }
       }
-      // (#2856) Host extern class annotation (`: HTMLElement`, `: Element`,
-      // …) — an ambient lib interface the legacy backend models as an extern
-      // class (opaque externref + per-member `<Class>_get_<p>` /
-      // `<Class>_<m>` imports). JS-host lane only; in host-free modes the
-      // object-lowering fallback below keeps throwing (→ legacy → the
-      // existing #1472 refusal). Placed AFTER the local-class / typed-array /
+      // (#2856) Extern class annotation (`: HTMLElement`, `: Element`, …) —
+      // an ambient lib interface the legacy backend models as an extern class
+      // (opaque externref + per-member `<Class>_get_<p>` / `<Class>_<m>`
+      // imports). Only the standalone DOM capability's exact positions; any
+      // other annotation reaches the object-lowering fallback below, which
+      // keeps throwing (→ legacy → the existing #1472 refusal). Placed AFTER the local-class / typed-array /
       // Array / iterable arms so it can't shadow them, and BEFORE
       // `objectIrTypeFromTsType`, which rejects method-carrying interfaces
       // anyway.
@@ -1557,12 +1542,7 @@ function resolvePositionType(
           !ctx.wasi &&
           !ctx.strictNoHostImports &&
           STANDALONE_DOM_EXTERN_POSITION_CLASSES.has(className);
-        if (
-          isExternalDeclaredClass(refType, ctx.checker) &&
-          (exactStandaloneDomPosition ||
-            // (#7091) the platform-extern lane (JS environment, native regime)
-            (irPlatformExternClassPredicate(ctx)?.(className) === true && irTypeHasPlatformDeclaration(refType)))
-        ) {
+        if (exactStandaloneDomPosition && isExternalDeclaredClass(refType, ctx.checker)) {
           return { kind: "extern", className };
         }
       }
@@ -2667,7 +2647,6 @@ export interface IrOverlayPlan {
   readonly suspendingAsyncUnitIds: ReadonlySet<IrUnitId>;
   /** One checker-backed resolver shared by source direct-call projection and reconciliation. */
   readonly directCallResolver: irOverlayIdentity.IrIdentityImportedFunctionResolver;
-  readonly importedFunctionResolver?: irOverlayIdentity.IrIdentityImportedFunctionResolver;
   /** Exact late #3521 fnctor parameter projection, when fully prepared. */
   readonly fnctorParameterPreselection?: IrFnctorParameterPreselectionPlan;
   /** Exact native-string runtime boundary plans keyed by AST call site. */
@@ -3003,7 +2982,6 @@ function makeIrPlanningAuthority(
 interface IrOverlayPlanningOptions {
   readonly resolveModuleBindings?: boolean;
   readonly resolver?: irOverlayIdentity.IrIdentityImportedFunctionResolver;
-  readonly importedFunctions?: irOverlayIdentity.IrIdentityImportedFunctionResolver;
   /** Transaction B2 is single-source only; Transaction C owns graph composition. */
   readonly enableCountedStringAppendProof?: boolean;
   /** Exact post-legacy route snapshot for dormant #3521 L1 evidence. */
@@ -3022,8 +3000,7 @@ function planIrOverlaySourceResolverState(
   const state = planIrFunctionValueResolverState(
     ctx,
     identityContext,
-    options,
-    () => makeIrResolver(ast.checker, identityContext, options.resolver ?? options.importedFunctions),
+    () => makeIrResolver(ast.checker, identityContext, options.resolver),
     irVal,
   );
   const resolveFnctorAdmission = makeIrFnctorAdmissionResolver(ctx, ast.checker, identityContext);
@@ -3038,8 +3015,6 @@ function planIrOverlay(
   options: IrOverlayPlanningOptions = {},
 ): IrOverlayPlan {
   const {
-    identityImportedFunctions,
-    legacyImportedFunctions,
     identityResolver,
     functionObjectValues,
     functionMemberClosures,
@@ -3094,36 +3069,17 @@ function planIrOverlay(
   const logFallbacks = readEnv("JS2WASM_LOG_IR_FALLBACKS") === "1" || STRICT_IR_REASONS.size > 0;
   const collectFallbacks = ctx.irOutcomes !== undefined || logFallbacks;
   const preparationFailuresByUnitId = new Map<IrUnitId, IrPreparationFailure>();
-  // (#2856) Host-extern claiming: mode gate + checker-backed ambient-global
-  // resolution. Selection runs BEFORE `collectDeclaredGlobals` /
-  // `collectUsedExternImports` populate the ctx registries, so the selector
-  // cannot read them — it gets the checker-derived answer instead (which is
-  // also shadow-exact: a user binding named `document` resolves to the user
-  // declaration, never the lib global). The registries ARE populated by the
-  // time from-ast lowers (post-`compileDeclarations`), which is where member
-  // resolution happens.
-  const irTargetProfile = projectIrBackendTargetProfile(ctx.targetProfile, { fast: ctx.fast });
-  const jsHostExterns = irTargetProfile.allowHostImports;
-  // (#7091) Platform capabilities (DOM, declared external APIs) in a JS
-  // environment under the native regime — see `irPlatformExternClassPredicate`.
-  const platformExternClass = irPlatformExternClassPredicate(ctx);
-  const hostExternSurface = jsHostExterns || platformExternClass !== undefined;
   const standaloneDomCapability = planStandaloneDomCapability(ctx, ast.checker, ast.sourceFile);
   const nativeBufferSurface = planIrNativeBufferSurface(ctx, ast.sourceFile); // (#7274)
   const supportsBackendCapability = irBackendCapabilityQuery(ctx);
   const calendarResolvers = planIrCalendarResolvers(
     ast.checker,
-    hostExternSurface,
-    supportsBackendCapability("host-date-snapshot"),
     standaloneDomCapability,
     ctx.requiresStandaloneClockCapability === true,
   );
   const backendCapabilitySelectionOptions = {
     backendTargetProfile: { backend: "wasmgc" } as const,
-    supportsBackendCapability: (capability: IrBackendTargetCapability): boolean =>
-      capability === "host-date-snapshot"
-        ? calendarResolvers.supportsDateSnapshots
-        : supportsBackendCapability(capability),
+    supportsBackendCapability,
   };
   const resolveModuleBinding =
     options.resolveModuleBindings === false
@@ -3133,11 +3089,7 @@ function planIrOverlay(
           {
             numberStorage: ctx.fast ? "i32" : "f64",
             oracle: ctx.oracle,
-            allowHostExterns: jsHostExterns && !ctx.nativeStrings,
-            allowBuiltinMapExtern: jsHostExterns && !ctx.nativeStrings,
-            // (#4461) The complementary carrier: native strings ⇒ `Map` lives
-            // in the WasmGC `$Map` struct, so the binding is representable
-            // here even though the extern handle is not.
+            // (#4461) Native strings ⇒ `Map` lives in the WasmGC `$Map` struct.
             allowNativeMapStorage: ctx.nativeStrings,
             ...capabilityExternBindingOptions(standaloneDomCapability, nativeBufferSurface),
             allowBoundedTopLevelAccessorSelectionCandidates: true,
@@ -3149,14 +3101,9 @@ function planIrOverlay(
         );
   const numberConversion = irNumberConversionPlan(ast.checker, ast.sourceFile); // (#7106 module-init lever B)
   const classifyArrayElementFamily = makeIrArrayElementFamilyClassifier(ast.checker, ctx.oracle);
-  const resolveAmbientClassCall =
-    hostExternSurface && options.resolveModuleBindings !== false
-      ? makeIrAmbientClassCallResolver(ast.checker)
-      : undefined;
-  const supportsHostPromiseDelay = jsHostExterns && !ctx.fast && !ctx.nativeStrings;
   const supportsStandalonePromiseDelay = ctx.nativeStrings && !ctx.wasi && !ctx.fast;
   const resolvePromiseDelay =
-    (supportsHostPromiseDelay || supportsStandalonePromiseDelay) && options.resolveModuleBindings !== false
+    supportsStandalonePromiseDelay && options.resolveModuleBindings !== false
       ? makeIrPromiseDelayResolver(ast.checker)
       : undefined;
   const timerShim = irTimerShim.timerShimResolver(ast.checker, ctx, options.resolveModuleBindings);
@@ -3310,8 +3257,6 @@ function planIrOverlay(
             },
           }
         : {}),
-      jsHostExterns,
-      ...(platformExternClass ? { platformExternClass, platformHostGlobal: isJsEnvironmentPlatformGlobalName } : {}),
       ...(standaloneDomCapability ? { standaloneDomCapability } : {}),
       ...(nativeBufferSurface ? { nativeBufferSurface } : {}),
       dynMemberReadBuildable: true,
@@ -3334,16 +3279,15 @@ function planIrOverlay(
       // IS the non-fast dynamic carrier of the key string, so the head can be
       // read as a dynamic value instead.
       forInHeadValueIsDynamicCarrier: ctx.nativeStrings && !ctx.fast,
-      nativeDynamicInBuildable: !ctx.fast && hostFreeEnvironment(ctx),
+      nativeDynamicInBuildable: !ctx.fast,
       resolveHostGlobal: makeIrHostGlobalResolver(ast.checker),
       ...(calendarResolvers.hostVoidCallback ? { hostVoidCallbacks: calendarResolvers.hostVoidCallback } : {}),
-      ...(resolveAmbientClassCall ? { ambientClassCalls: resolveAmbientClassCall } : {}),
       ...(calendarResolvers.hostDateSnapshot ? { hostDateSnapshots: calendarResolvers.hostDateSnapshot } : {}),
       ...(resolvePromiseDelay ? { promiseDelays: resolvePromiseDelay } : {}),
       ...(resolveModuleBinding ? { resolveModuleBinding } : {}),
       ...makeIrCheckerSelectionOptions(ast.checker),
-      ...bigIntOperandOption(ast.checker, hostFreeEnvironment(ctx)), // (#7525)
-      ...generatorSelectionOption(hostFreeEnvironment(ctx)), // (#7857)
+      ...bigIntOperandOption(ast.checker), // (#7525)
+      refusesGeneratorFunctions: true, // (#7857)
       jsonParseFoldsAtCompileTime: (call) => jsonParseTextFoldsAtCompileTime(ctx, call), // (#7267)
       classifyArrayElementFamily,
       nativeRegExpCompiles: staticRegExpPairCompiles, // (#7106 lever R)
@@ -3404,10 +3348,9 @@ function planIrOverlay(
       supportsNumberToFixed: irNativeNumberToFixedAvailable(ctx),
       supportsNativeConsoleOutput: nativeConsoleOutputAvailable(ctx),
       isNativeI32SlotRead: (expr) => irNativeI32SlotRead(ctx, ast.checker, expr),
-      supportsStringArrayLiterals: !ctx.fast && (jsHostExterns || ctx.nativeStrings),
+      supportsStringArrayLiterals: !ctx.fast && ctx.nativeStrings,
       supportsGlobalEval: (call) => runtimeEvalOwnsGlobalEval(ctx, call),
       ...backendCapabilitySelectionOptions,
-      ...(hostExternSurface && legacyImportedFunctions ? { importedFunctions: legacyImportedFunctions } : {}),
       ...programCallableSelectionOptions(ctx, identityContext, ast.sourceFile),
       // (#1373b C-1) Async claim gate: IR claims an async fn IFF the ONE
       // async engine ($AsyncFrame drive / host-drive) declines it — the
@@ -3659,10 +3602,8 @@ function planIrOverlay(
     identityPlan,
     sourceOwnerUnitId: (node) => requireIrPlanningOwnerUnitId(identityContext, node),
     preparationFailuresByUnitId,
-    ...(hostExternSurface && identityImportedFunctions ? { identityImportedFunctions, legacyImportedFunctions } : {}),
     ...(functionObjectValues ? { functionObjectValues } : {}),
     ...(timerShim ? { resolvePreparedTimerShim: timerShim } : {}),
-    ...(resolveAmbientClassCall ? { resolveAmbientClassCall } : {}),
     classShapeSidecar,
     safeSelection,
     resolvePositionType: (node, mapped, classShapes) => resolvePositionType(node, mapped, ctx, classShapes),
@@ -3695,7 +3636,6 @@ function planIrOverlay(
     promiseDelays,
     suspendingAsyncUnitIds: collectPreparedIrAsyncOwners(ctx, identityPlan, safeSelection.funcs),
     directCallResolver: identityResolver,
-    ...(options.importedFunctions ? { importedFunctionResolver: options.importedFunctions } : {}),
     ...(fnctorParameterPreselection ? { fnctorParameterPreselection } : {}),
     ...(fnctorParameterPreselection?.nativeStringBoundaries
       ? {
@@ -3821,27 +3761,6 @@ function consumeIrOverlayReport(
       }
     }
   }
-}
-
-function functionBodyHasUnsupportedImportUse(fn: ts.FunctionDeclaration, plan: IrOverlayPlan): boolean {
-  if (!fn.body || !plan.importedFunctionResolver) return false;
-  let found = false;
-  const visit = (node: ts.Node): void => {
-    if (found) return;
-    if (node !== fn && ts.isFunctionLike(node)) return;
-    if (ts.isIdentifier(node) && plan.importedFunctionResolver?.isImportBinding(node)) {
-      const parent = node.parent;
-      const isCertifiedDirectCall =
-        ts.isCallExpression(parent) && parent.expression === node && plan.importedCalls.has(parent);
-      if (!isCertifiedDirectCall) {
-        found = true;
-        return;
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(fn.body);
-  return found;
 }
 
 /** Nested functions mint flat synthetic names that M0 cannot collision-prove. */
@@ -3976,7 +3895,6 @@ function makeMultiIrSafeSelection(
           registeredFunction?.name !== name ||
           safety.occupiedFunctionKeys.some((key) => key.startsWith(`${name}$`)) ||
           crossFileTarget)) ||
-      functionBodyHasUnsupportedImportUse(declaration, plan) ||
       functionBodyContainsNestedRuntimeDeclaration(declaration, plan) ||
       functionTreeRequiresLegacyStructMaterialization(ctx, declaration) ||
       (declaration.typeParameters?.length ?? 0) > 0
@@ -4149,7 +4067,6 @@ function planMultiIrOverlaySource(
   sourceFile: ts.SourceFile,
   identityContext: IrPlanningIdentityContext,
   identityResolver: irOverlayIdentity.IrIdentityImportedFunctionResolver,
-  hostImportedFunctions: irOverlayIdentity.IrIdentityImportedFunctionResolver | undefined,
   fnctorArgumentProjectionRoute?: IrFnctorArgumentProjectionRoute,
   countedStringAppendProof?: { readonly loop: ts.ForStatement; readonly plan: IrCountedStringAppendPlan },
   resolveModuleBindings = false,
@@ -4164,7 +4081,6 @@ function planMultiIrOverlaySource(
   return planIrOverlay(ctx, sourceAst, identityContext, {
     resolveModuleBindings,
     resolver: identityResolver,
-    ...(hostImportedFunctions ? { importedFunctions: hostImportedFunctions } : {}),
     ...(fnctorArgumentProjectionRoute ? { fnctorArgumentProjectionRoute } : {}),
     ...(countedStringAppendProof ? { countedStringAppendProof } : {}),
   });
@@ -4195,12 +4111,11 @@ function compileMultiIrOverlaySource(
   identityContext: IrPlanningIdentityContext,
   safety: MultiIrGraphSafety,
   identityResolver: irOverlayIdentity.IrIdentityImportedFunctionResolver,
-  hostImportedFunctions: irOverlayIdentity.IrIdentityImportedFunctionResolver | undefined,
   early?: EarlyMultiPreparedScalarLeafState<IrOverlayPlan>,
 ): MultiPreparedProgramOverlayResult {
   const plan =
     early?.plan ??
-    planMultiIrOverlaySource(ctx, multiAst, sourceFile, identityContext, identityResolver, hostImportedFunctions, {
+    planMultiIrOverlaySource(ctx, multiAst, sourceFile, identityContext, identityResolver, {
       experimentalIR: true,
       postLegacyPhysicalReservation: true,
       irFirstEnvironment: readEnv("JS2WASM_IR_FIRST"),
@@ -4795,8 +4710,7 @@ function preparedLexicalComponentPreflightFailure(
   ) {
     return "the exact host callback maker ABI is unavailable in the final module context";
   }
-  const supportsHostDateSnapshots =
-    irBackendCapabilityQuery(ctx)("host-date-snapshot") || ctx.requiresStandaloneClockCapability === true;
+  const supportsHostDateSnapshots = ctx.requiresStandaloneClockCapability === true;
   if (
     !canPrepareHostDateSnapshotLoweringByIdentity(
       ctx,
@@ -6489,7 +6403,6 @@ export function generateModule(
       const topArity = topHighClosureMethodCallArity(ctx, cap);
       if (topArity !== undefined) emitClosureMethodCallExportN(ctx, topArity, cap + 1);
     }
-    exposeClosureResultProbes(ctx); // (#7098) host-read closure results need the module's probes
 
     // (#1058) Callable-property sites can compile before the closure stored by
     // a later source has published its concrete funcref ABI. Complete their
@@ -7087,13 +7000,6 @@ export function generateModule(
     // (before dead-elim/freeze) so the helper funcIdx values are stable.
     ensureDynMemberGet(ctx);
 
-    // (#5193) Hand the JS runtime the module's own marshalling helpers as
-    // `ref.func` values from the top of `__module_init` — the wasm `start`
-    // section runs before `instance.exports` exists, so without this EVERY
-    // compiled→host marshal during module init fails. Placement contract in the
-    // module header. No-op unless a host-construct call site asked for it.
-    emitInitMarshalHelperRegistration(ctx);
-
     // (#2800) Allocate + wire the `__in_module_init` flag global now that every
     // import global has settled (final absolute index), patching the recorded
     // delete-aware read `global.get` placeholders and wrapping `__module_init`.
@@ -7460,8 +7366,6 @@ function finalizeMultiPreparedModuleInitStartup(
   owner: MultiPreparedProgramOwner<IrOverlayPlan> | undefined,
 ): void {
   owner?.assertPreparedModuleInitCurrent();
-  // (#5193) Same placement as the single-module pipeline: before the flag wrap.
-  emitInitMarshalHelperRegistration(ctx, owner?.preparedModuleInitUnitId);
   finalizeInModuleInitFlag(ctx, owner?.preparedModuleInitUnitId);
   owner?.finalizePreparedModuleInitStartup();
 }
@@ -9651,23 +9555,6 @@ function registerImportBindingAliases(ctx: CodegenContext, sourceFiles: readonly
   }
 }
 
-/**
- * The certified imported-call surface of a multi-source overlay, per source.
- * Host-free lanes have none; (#7091) on the platform-extern lane (JS
- * environment, native regime) a source that names a platform global keeps the
- * one its host-assisted twin has — in the early prepared routes and the
- * overlay loop alike, so both plan that source identically. Every other source
- * keeps its existing native-regime routes.
- */
-function multiIrHostImportedFunctions(
-  ctx: CodegenContext,
-  multiAst: MultiTypedAST,
-  resolver: irOverlayIdentity.IrIdentityImportedFunctionResolver,
-): (sourceFile: ts.SourceFile) => irOverlayIdentity.IrIdentityImportedFunctionResolver | undefined {
-  const namesPlatformGlobal = makeIrPlatformGlobalUseProbe(ctx, multiAst.checker, isJsEnvironmentPlatformGlobalName);
-  return (sourceFile) => (namesPlatformGlobal?.(sourceFile) ? resolver : undefined);
-}
-
 function planMultiPreparedProgramRoutes(
   owner: MultiPreparedProgramOwner<IrOverlayPlan> | undefined,
   multiAst: MultiTypedAST,
@@ -9677,7 +9564,6 @@ function planMultiPreparedProgramRoutes(
 ): void {
   if (!owner || !authority) return;
   const { identityContext, resolver } = authority;
-  const hostImportedFunctions = multiIrHostImportedFunctions(ctx, multiAst, resolver);
   planMultiPreparedProgramEarlyRoutes({
     owner,
     multiAst,
@@ -9692,22 +9578,11 @@ function planMultiPreparedProgramRoutes(
         sourceFile,
         identityContext,
         resolver,
-        hostImportedFunctions(sourceFile),
         undefined,
         stringShape ? { loop: stringShape.loop, plan: stringShape.plan } : undefined,
       ),
     planResolvedModuleInitSource: (sourceFile) =>
-      planMultiIrOverlaySource(
-        ctx,
-        multiAst,
-        sourceFile,
-        identityContext,
-        resolver,
-        hostImportedFunctions(sourceFile),
-        undefined,
-        undefined,
-        true,
-      ),
+      planMultiIrOverlaySource(ctx, multiAst, sourceFile, identityContext, resolver, undefined, undefined, true),
     buildSafety: () => buildMultiIrGraphSafety(ctx, multiAst.sourceFiles, multiAst.checker),
     safeSelection: (plan, sourceFile, safety) => makeMultiIrSafeSelection(ctx, plan, sourceFile, safety),
     lateProviderOwnerUnitIds: (plan, sourceFile) => collectMultiIrLateProviderOwnerUnitIds(ctx, sourceFile, plan),
@@ -9758,22 +9633,12 @@ function compileMultiPreparedProgramOverlays(
   // ABI cannot safely be replaced by the current f64 IR ABI.
   if (!options?.experimentalIR || ctx.fast || !authority) return;
   const { identityContext, resolver } = authority;
-  const hostImportedFunctions = multiIrHostImportedFunctions(ctx, multiAst, resolver);
   const safety = buildMultiIrGraphSafety(ctx, multiAst.sourceFiles, multiAst.checker);
   profilePhase("ir-overlay", () => {
     for (const sourceFile of multiAst.sourceFiles) {
       profilePhase(sourceFile.fileName, () => {
         const compile = (early?: EarlyMultiPreparedScalarLeafState<IrOverlayPlan>) =>
-          compileMultiIrOverlaySource(
-            ctx,
-            multiAst,
-            sourceFile,
-            identityContext!,
-            safety,
-            resolver,
-            hostImportedFunctions(sourceFile),
-            early,
-          );
+          compileMultiIrOverlaySource(ctx, multiAst, sourceFile, identityContext!, safety, resolver, early);
         if (owner) owner.withOverlayState(sourceFile, compile);
         else compile()?.consume();
       });

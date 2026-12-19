@@ -91,6 +91,16 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
   );
 };
 
+/**
+ * How a read of a wrapper constructor obtains a wrapper of it: (#7561) `new X(…)` and `X.prototype` do; (#8142) so
+ * does `X` read as a value (`[].map(String)`), which is also called or constructed through that value.
+ */
+function wrapperUse(node: ts.Identifier, member: string | undefined): "value" | "wrapper" | undefined {
+  if (!isInertIntrinsicUse(node)) return "value";
+  const access = node.parent;
+  return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "wrapper" : undefined;
+}
+
 /** The family of the realm constructor `callee` names, if it names one. */
 const constructorFamily = (callee: ts.Expression): RealmFamily | undefined =>
   ts.isIdentifier(callee) ? realmConstructorId(callee.text)?.family : undefined;
@@ -161,6 +171,23 @@ function isSyncDelegation(node: ts.Node): boolean {
   return fn !== undefined && isSyncGeneratorFunction(fn);
 }
 
+/** (#8157) The read whose descriptor can hold an accessor's getter, on `Object` and on `Reflect`. */
+const DESCRIPTOR_READ = "getOwnPropertyDescriptor";
+
+/**
+ * (#8157) Whether a node reads a property descriptor: a folded `Object.getOwnPropertyDescriptor` call, or Reflect's
+ * read as that member or as a value. Object's static read by name or through an escape is in `staticValues`.
+ */
+function readsDescriptor(
+  objectStatic: string | undefined,
+  read: { readonly object?: RealmObject; readonly member?: string } | undefined,
+): boolean {
+  return (
+    objectStatic === DESCRIPTOR_READ ||
+    (read?.object?.family === "reflect" && (read.member === undefined || read.member === DESCRIPTOR_READ))
+  );
+}
+
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
@@ -199,6 +226,7 @@ export function programObjects(
   const realmObjects = new Set<RealmObject>();
   let parsesJson = false;
   let reflectLists = false;
+  let readsDescriptors = false;
   let mathOwnProperties = false;
   let foldsObjectStatic = false;
   let readsObjectValue = false;
@@ -258,7 +286,7 @@ export function programObjects(
   const visit = (node: ts.Node): void => {
     argumentsObjects ||= materializesStableArguments(
       node,
-      ts.isFunctionExpression(node) && codeStrictness?.(node) !== undefined,
+      (ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && codeStrictness?.(node) !== undefined,
     );
     callsStringMethods ||= ts.isPropertyAccessExpression(node) && NATIVE_STRING_METHOD_NAMES.has(node.name.text);
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
@@ -309,13 +337,11 @@ export function programObjects(
       realmFamilies.add("regexp");
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
     }
-    // (#7561) `new X(…)` and `X.prototype` are how a program obtains a wrapper of X or its prototype.
-    const access = node.parent;
-    if (
-      ctor?.family === "wrapper" &&
-      ((ts.isNewExpression(access) && access.expression === node) || read?.member === "prototype")
-    )
-      wrappers.add(ctor.name);
+    if (ctor?.family === "wrapper") {
+      const use = wrapperUse(node as ts.Identifier, read?.member);
+      if (use !== undefined) wrappers.add(ctor.name);
+      if (use === "value") methodValues.add(ctor.name);
+    }
     if (ctor !== undefined && isFamilyPrimitive(ctor.family) && read?.member === "prototype")
       familyPrototypes.add(ctor.family);
     if (ctor?.family === "object") {
@@ -333,6 +359,7 @@ export function programObjects(
     if (ownKeyListOf("Object", objectStatic) !== undefined) realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create";
+    readsDescriptors ||= readsDescriptor(objectStatic, read);
     functions ||=
       ts.isFunctionExpression(node) ||
       ts.isArrowFunction(node) ||
@@ -423,6 +450,7 @@ export function programObjects(
   if (methodValues.has("valueOf") && realmFamilies.has("object"))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
+  const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
   if (escapes || [...staticValues].some((name) => ownKeyListOf("Object", name))) realmFamilies.add("array");
   // Both match and search construct a RegExp when the argument has no corresponding symbol method.
   if (namesRegExpStringMethod && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
@@ -454,6 +482,7 @@ export function programObjects(
   return {
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(reflectLists ? { reflectLists: true as const } : {}),
+    ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) ? { readsDescriptors: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
@@ -468,7 +497,7 @@ export function programObjects(
     wrappers,
     familyPrototypes,
     mayHoldStringObjects,
-    staticValues: escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues,
+    staticValues: heldStatics,
     deletes,
     createsFromPrototype,
     regexpUnbuiltMatchParts,

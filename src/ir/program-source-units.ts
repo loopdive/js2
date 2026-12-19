@@ -15,13 +15,12 @@ import type { BlockFunctionHomes } from "./annexb-block-function-values.js";
 import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../frontend/boolean-return-boundary.js";
 import { completesWithUndefined } from "../frontend/eval/script.js";
 import {
-  checkerAny,
   checkerScalar,
   nativeDynamicLane,
   type ProgramDynamicContracts,
   type RefusalOwners,
 } from "./source-dynamic-contracts.js";
-import { generatorLoweringOption, isSyncGeneratorDeclaration } from "./generator-selection.js";
+import { generatorLoweringOption } from "./generator-selection.js";
 import type { IrDerivedUnitProvenance } from "./identity.js";
 import type { LiftedFunctionHost } from "./lifted-helper-function.js";
 import type { ProgramAbiDerivedUnitRecord } from "./program/abi.js";
@@ -44,7 +43,11 @@ import { PreparedIrProgramInvariantError } from "./program/errors.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
 import { sourceCallableUnit, type FunctionValueGlobal } from "./function-declaration-values.js";
 import { isClassMemberDeclaration } from "./class-values.js";
-import { literalFunctionDeclaration, type LiteralDynamicCodeReceipt } from "./literal-dynamic-code.js";
+import {
+  isLiteralFunctionSite,
+  literalFunctionDeclaration,
+  type LiteralDynamicCodeReceipt,
+} from "./literal-dynamic-code.js";
 import type { SourceClosureInvocationPlan } from "./source-closure-invocation.js";
 import { prepareOrdinaryObjectAccessResolver } from "../frontend/builtins/prepare-ordinary-object-access.js";
 import { prepareConversionResolvers } from "../frontend/builtins/prepare-number-conversion.js";
@@ -99,6 +102,7 @@ export interface SourceUnitLowering {
     LiteralDynamicCodeReceipt,
     | "evalCalls"
     | "syntaxErrorEvalSites"
+    | "syntaxErrorFunctionSites"
     | "functionSites"
     | "completionSources"
     | "lexicalBlockEvalSources"
@@ -222,7 +226,11 @@ function lowerUnitOnce(
         })),
       };
     },
-    literalEvalThrows: (call) => lowering.literalCode.syntaxErrorEvalSites.has(call),
+    literalSyntaxError: (site) => {
+      const { syntaxErrorEvalSites, syntaxErrorFunctionSites } = lowering.literalCode;
+      if (ts.isCallExpression(site) && syntaxErrorEvalSites.has(site)) return "Invalid eval source";
+      return syntaxErrorFunctionSites.has(site) ? "Invalid function source" : undefined;
+    },
     literalFunctionUnit: (site) => {
       const source = lowering.literalCode.functionSites.get(site);
       return source && sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source));
@@ -230,15 +238,11 @@ function lowerUnitOnce(
     sourceCallableUnit: (declaration) => sourceCallableUnit(identity, lowering.signatures, declaration),
     annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
     preparedAsyncAwaitSite: (awaitExpression) => {
-      const host = input.policy.backend === "wasmgc" && input.policy.target === "host";
-      const resultType =
-        (host ? checkerAny(input.checker, awaitExpression) : undefined) ??
-        checkerScalar(input.checker, awaitExpression);
-      const operandType = (host ? checkerAny(input.checker, awaitExpression.expression) : undefined) ??
-        checkerScalar(input.checker, awaitExpression.expression) ?? {
-          kind: "val" as const,
-          val: { kind: "externref" as const },
-        };
+      const resultType = checkerScalar(input.checker, awaitExpression);
+      const operandType = checkerScalar(input.checker, awaitExpression.expression) ?? {
+        kind: "val" as const,
+        val: { kind: "externref" as const },
+      };
       return resultType ? { resultType, operandType } : null;
     },
     ...family?.resolver,
@@ -254,9 +258,7 @@ function lowerUnitOnce(
   if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
   const sourceRoots = population ?? declaration;
-  const generatorHome = isSyncGeneratorDeclaration(declaration)
-    ? lowering.globalByDeclaration.get(declaration)
-    : undefined;
+  const home = ts.isFunctionDeclaration(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
   Object.assign(resolver, prepareSourceBuiltinResolvers(input, sourceRoots, dynamicContracts));
   const signature = lowering.signatures.get(unit.id);
   const lowered = lowerFunctionAstToIr(declaration, {
@@ -279,11 +281,9 @@ function lowerUnitOnce(
     numericThrow: "number-boundary",
     unselected: true,
     // (#7874) A generator that owns a refusal gets no frame: it is lowered as before, the abort its whole body.
-    // (#8038) Its call reads its own function object, held by an unwritten home.
-    ...generatorLoweringOption(
-      nativeDynamicLane(input.policy) && !abortBodies?.has(declaration),
-      generatorHome && !generatorHome.identity.mutable ? unitBinding(generatorHome) : undefined,
-    ),
+    ...generatorLoweringOption(nativeDynamicLane(input.policy) && !abortBodies?.has(declaration)),
+    // (#8038) A generator's call and (#8151) an arguments object read its own function object, held by an unwritten home.
+    ...(home && !home.identity.mutable ? { ownFunctionObject: unitBinding(home) } : {}),
     ...(lowering.promiseDelaysBySource ? { promiseDelays: lowering.promiseDelaysBySource.get(source) } : {}),
     ...(family ? { logicalVectorTypes: family.logicalVectorTypes } : {}),
     ...(moduleInit
@@ -318,11 +318,13 @@ function lowerUnitOnce(
     [lowered.main, ...lowered.lifted],
     refusalOwners(lowering, abortBodies),
     (call) =>
-      [resolver.preparedIsNaNCall, resolver.preparedNumberCall, resolver.preparedBooleanCall].some(
-        (plan) => plan?.(call) === true,
-      ) ||
-      resolver.preparedParseCall?.(call) !== undefined ||
-      (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true),
+      isLiteralFunctionSite(lowering.literalCode, call) ||
+      (ts.isCallExpression(call) &&
+        ([resolver.preparedIsNaNCall, resolver.preparedNumberCall, resolver.preparedBooleanCall].some(
+          (plan) => plan?.(call) === true,
+        ) ||
+          resolver.preparedParseCall?.(call) !== undefined ||
+          (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true))),
   );
   return { lowered, functions };
 }
@@ -382,11 +384,7 @@ export function liftSourceToPrimitiveHelpers(
   return { functions: liftToPrimitiveHelpers(functions, host, legalize), provenance: host.liftedUnitProvenance };
 }
 
-const PREPARED_LANE: IrBackendTargetProfile = Object.freeze({
-  backend: "wasmgc",
-  target: "standalone",
-  allowHostImports: false,
-});
+const PREPARED_LANE: IrBackendTargetProfile = Object.freeze({ backend: "wasmgc", target: "standalone" });
 const PREPARED_LANE_CAPABILITIES: ReadonlySet<IrBackendTargetCapability> = new Set([
   "number-to-string",
   "native-dynamic-to-number",
@@ -422,7 +420,7 @@ function prepareSourceBuiltinResolvers(
             (PREPARED_LANE_CAPABILITIES.has(capability) &&
               supportsIrBackendTargetCapability(PREPARED_LANE, capability)),
           nativeRegExpCompiles: staticRegExpPairEngineCompiles,
-          ...bigIntOperandOption(input.checker, true), // (#7525) refuse it by name
+          ...bigIntOperandOption(input.checker), // (#7525) refuse it by name
         }
       : {}),
   };

@@ -38,6 +38,7 @@ import {
   SYMBOL_ID,
   FUNCTION_PROTOTYPE_ID,
   BUILTIN_RUNG_NAMES,
+  NATIVE_GETTER_IDS,
   GENERATOR_METHODS,
   REGEXP_EXEC_ID,
   REGEXP_EXEC_METHOD,
@@ -54,6 +55,7 @@ import {
   isArray,
   jsonParse,
   mathPow,
+  objectToLocaleString,
   mathExtrema,
   ownProperty,
   prototypeOf,
@@ -76,7 +78,7 @@ import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
-import { typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
   holdsFamily,
@@ -101,6 +103,7 @@ import { arrayPush } from "./dynamic-array-push.js";
 import { arrayReverse } from "./dynamic-array-reverse.js";
 import { arraySort } from "./dynamic-array-sort.js";
 import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
+import { heldConstructorRungs } from "./dynamic-held-constructors.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -113,6 +116,8 @@ export interface BuiltinRung {
   readonly thisless?: boolean;
   /** (#8071) The realm itself calls it through a value (a job calls a thenable's `then`), whatever the source reads. */
   readonly realmCalls?: boolean;
+  /** (#8142) It has a [[Construct]], which `new` through a value answers (`dynamic-held-constructors.ts`). */
+  readonly constructible?: true;
   readonly ids: readonly string[];
   readonly test: (b: ObjectStaticBuilders, call: BuiltinCall) => BuiltinMethodTest;
 }
@@ -138,12 +143,12 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
 
 /** The rung of the one function object `id`, answering `algorithm` where the callee is it. */
 const identityRung = (
-  id: string,
+  id: string | readonly string[],
   algorithm: Algorithm,
   named: Pick<BuiltinRung, "name" | "thisless" | "realmCalls">,
 ): BuiltinRung => ({
   ...named,
-  ids: [id],
+  ids: typeof id === "string" ? [id] : id,
   test: (b, call) => identityTest(b, call.instr, id, call.callee, (r) => algorithm(b, call, r)),
 });
 
@@ -165,6 +170,17 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
   const callee = definitions.get(uncoerced(call.args[1]!, definitions));
   if (callee?.kind !== "dyn.member_get" || callee.recv !== uncoerced(call.args[0]!, definitions)) return undefined;
   return constantKeyOf(definitions, callee.key);
+}
+
+/** (#8157) A native getter's call: the kernel runs its algorithm over the call's `this`. */
+const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
+  realmCall("js.object.call-getter", [callee, receiver], result),
+];
+
+/** (#8157) One rung for every native getter of the program's families: one membership test, one call. */
+function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
+  const ids = NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held);
+  return ids.length === 0 ? [] : [identityRung(ids, nativeGetter, {})];
 }
 
 /** (#8083) Array's statics: IsArray reads no `this`, `from` and `of` construct theirs. */
@@ -203,8 +219,9 @@ const ARRAY_ALGORITHMS = {
  * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the
  * conversion methods (`conversionMethods`), `Array.isArray` and the Array.prototype algorithms where it holds the Array
  * family, (#7933) the keyed collections' methods where it names a collection, (#8038) %GeneratorPrototype%'s where it
- * holds a generator, (#8071) the Promise family's, the statics it reads as values, and `Function.prototype` (whose call
- * answers `undefined`) where it holds the Function family.
+ * holds a generator, (#8071) the Promise family's, (#8157) the native getters of its families where it reads a property
+ * descriptor, the statics it reads as values, and `Function.prototype` (whose call answers `undefined`) where it holds
+ * the Function family.
  */
 export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
   const { objects } = program;
@@ -267,6 +284,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         return algorithm === undefined ? [] : [identityRung(id, algorithm, { name, thisless: true })];
       }),
     ),
+    // (#8142) The wrapper constructors called through a value (`[].map(String)`).
+    ...heldConstructorRungs(program),
     // (#7732) `BigInt` called through a value (`var f = BigInt; f(s)`).
     ...(holdsFamily(program, "bigint")
       ? [
@@ -293,6 +312,13 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
               name,
             }),
           )
+      : []),
+    ...(holdsFamily(program, "object")
+      ? [
+          identityRung(objectPrototypeMethodId(BUILTIN_RUNG_NAMES.localeString), objectToLocaleString, {
+            name: BUILTIN_RUNG_NAMES.localeString,
+          }),
+        ]
       : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
@@ -350,6 +376,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "stringIterator") && objects.iteratorKey
       ? [identityRung(STRING_ITERATOR_ID, stringIteratorMethod, {})]
       : []),
+    // (#8157) The native getters, held as values through a property descriptor's `get`.
+    ...(objects.readsDescriptors ? nativeGetterRungs(program) : []),
     // (#8071) `then` and `catch`, and the resolving functions' built-ins, which only the realm's caller reaches.
     ...(holdsFamily(program, "promise")
       ? PROMISE_ALGORITHMS.map(({ id, algorithm, ...named }) => identityRung(id, algorithm, named))

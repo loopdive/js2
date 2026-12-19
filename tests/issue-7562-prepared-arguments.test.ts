@@ -142,7 +142,6 @@ describe("#7562 — arguments.length", () => {
 
   it.each([
     ["an arrow's inherited arguments", "function f(a) { return (() => arguments.length)(); } var g = f; g(1, 2);"],
-    ["typeof arguments", "function f(a) { return typeof arguments; } var g = f; g(1);"],
     [
       "an absent index with an inherited property",
       "function f(a) { return arguments[0]; } var g = f; Object.prototype[0] = 42;" +
@@ -178,10 +177,7 @@ describe("#7562 — arguments.length", () => {
     ],
   ])("%s ends at the run-time abort", (_label, source) => abortsAtRunTime(source, runnerOptions()), SLOW);
 
-  it.each([
-    ["a direct call needing the full arguments object", "function f(a) { return arguments; } var g = f; f(1, 2);"],
-    ["a getter's arguments", "var o = { get x() { return arguments.length; } }; o.x;"],
-  ])(
+  it.each([["a getter's arguments", "var o = { get x() { return arguments.length; } }; o.x;"]])(
     "%s refuses",
     async (_label, source) => {
       expect(await refusal(source, runnerOptions())).not.toBe("");

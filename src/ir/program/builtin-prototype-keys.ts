@@ -23,6 +23,8 @@ import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
 import {
   KEYED_COLLECTIONS,
+  SIZED_COLLECTIONS,
+  collectionSizeGetterId,
   nativeCollectionMembers,
   type KeyedCollection,
   type KeyedCollectionName,
@@ -31,7 +33,11 @@ import {
   BIGINT_PROTOTYPE_ID,
   BIGINT_PROTOTYPE_METHODS,
   BUFFER_CONSTRUCTORS,
+  BUFFER_GETTER_IDS,
+  REGEXP_GETTER_IDS,
+  SYMBOL_DESCRIPTION_GETTER_ID,
   TYPED_ARRAY_CONSTRUCTORS,
+  TYPED_ARRAY_GETTER_IDS,
   TYPED_ARRAY_METHODS,
   TYPED_ARRAY_STATICS,
   TYPED_ARRAY_PROTOTYPE_ID,
@@ -149,6 +155,8 @@ export const NATIVE_STRING_METHOD_NAMES: ReadonlySet<string> = new Set(NATIVE_ST
 /** (#7354 G1) The catalog ids of `%Error%` and of `Error.prototype.toString`. */
 export const ERROR_ID = "%Error%";
 export const ERROR_TO_STRING_ID = realmMethodId("Error.prototype", "toString");
+/** §23.1.3.36 Array.prototype.toString, a conversion method (`dynamic-builtin-methods.ts`). */
+export const ARRAY_TO_STRING_ID = realmMethodId("Array.prototype", "toString");
 /**
  * (#7354 G1) The keys V8 gives an error or an Error constructor that the specification does not: `stack` (an own
  * accessor of every error), `captureStackTrace`, `stackTraceLimit`, `prepareStackTrace`. Where a value may be an
@@ -229,6 +237,17 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * iterated.
  */
 export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "generator" | IteratorObjectFamily;
+/**
+ * (#8157) The getters whose algorithms the realm runs natively (`NativeBuiltinFunctionDependencies.algorithms`), by
+ * the family whose realm holds them: a call of one is the kernel's own call of the built-in.
+ */
+export const NATIVE_GETTER_IDS: readonly (readonly [RealmFamily, readonly string[]])[] = [
+  ["collection", SIZED_COLLECTIONS.map(({ name }) => collectionSizeGetterId(name))],
+  ["buffer", BUFFER_GETTER_IDS],
+  ["typedArray", TYPED_ARRAY_GETTER_IDS],
+  ["regexp", REGEXP_GETTER_IDS],
+  ["symbol", [SYMBOL_DESCRIPTION_GETTER_ID]],
+];
 /**
  * (#8138) Whether a realm holds %GeneratorFunction%, by the families it `holds`: both the Function family (its
  * [[Prototype]], %Function%) and the generator family (its `prototype`, %GeneratorFunction.prototype%). The
@@ -394,6 +413,8 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set([
 export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, UNHELD_ACCESS, WRAPPER_DATA };
 /** (#7932) The buffer family's constructors, and what each DataView accessor does. */
 export { BUFFER_CONSTRUCTORS };
+/** (#8142) The wrapper constructors, which a value may hold (`dynamic-held-constructors.ts`). */
+export { NATIVE_WRAPPER_CONSTRUCTORS };
 /** (#7978) The TypedArray constructors the realm holds, and those of later editions it does not. */
 export { TYPED_ARRAY_CONSTRUCTORS, UNHELD_TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor };
 /** (#8083) %TypedArray.prototype%, whose default `@@iterator` the realm omits. */
@@ -599,6 +620,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   string: NATIVE_STRING_PROTOTYPE_ALGORITHMS,
   number: NUMBER_DECIMAL_FORMAT_METHODS,
   conversions: ["toString", "valueOf"],
+  localeString: "toLocaleString",
   dateTime: DATE_TIME_METHODS,
   dataView: DATA_VIEW_METHODS,
   typedArray: TYPED_ARRAY_METHODS,

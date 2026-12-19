@@ -246,6 +246,12 @@ export interface ProgramObjects {
    * CreateListFromArrayLike the built-in caller's element read serves (`withArgumentList`).
    */
   readonly reflectLists?: true;
+  /**
+   * (#8157) The source may read a property descriptor (`getOwnPropertyDescriptor` of `Object` or `Reflect`, called,
+   * read as a value or reached through an escaping `Object`): the read of the realm's ones that answers an accessor's
+   * getter as a value.
+   */
+  readonly readsDescriptors?: true;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
   /**
@@ -269,7 +275,8 @@ export interface ProgramObjects {
    * (#7557) The names of the built-ins a value may be (`VALUE_BUILTIN_NAMES`) that the source reads as a value: spelled
    * anywhere but as the `m` of a call `x.m(…)`, which answers at its own site (`dynamicPrototypeMethodCall`), or of a
    * definition (`{ m: v }`, `x.m = v`). No other read reaches such a built-in, so only these can be called through a
-   * value.
+   * value. (#8142) It also names the wrapper constructors (`String`, `Number`, `Boolean`) the source reads as a value
+   * (`var S = String`, `[].map(String)`), which are held for the same reason (`dynamic-held-constructors.ts`).
    */
   readonly methodValues: ReadonlySet<string>;
   /**

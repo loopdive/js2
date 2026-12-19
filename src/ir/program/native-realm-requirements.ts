@@ -1,10 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { KEYED_COLLECTIONS, collectionSizeGetterId } from "../../shared/contracts/keyed-collections.js";
+import {
+  KEYED_COLLECTIONS,
+  SIZED_COLLECTIONS,
+  collectionSizeGetterId,
+} from "../../shared/contracts/keyed-collections.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./builtin-prototype-keys.js";
+import { bindsRealm } from "./startup.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
@@ -306,7 +311,6 @@ const COLLECTION_PROTOTYPES: readonly PinnedPrototype[] = KEYED_COLLECTIONS.map(
   creates: (use) => use.feature === "js.object.create-collection" && use.selector === selector,
   always: [],
 }));
-const SIZED_COLLECTIONS = KEYED_COLLECTIONS.filter(({ weak }) => !weak);
 /** (#7699) The contracts that create a RegExp: a literal's, and a constructed one. */
 const REGEXP_CREATING: ReadonlySet<string> = new Set(["js.object.create-regexp", "js.object.construct-regexp"]);
 /** Uses that create an array or need its prototype (arguments objects hold the intrinsic Array.prototype.values). */
@@ -851,11 +855,16 @@ function calculate(
     ...new Set([...program.startup.flatMap((plan) => plan.createdProperties ?? []), ...evalPropertyKeys]),
   ].filter((key) => !scriptProperties.includes(key));
   if (scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
-  const startupScripts = program.startup.filter(({ invocation }) => invocation.kind !== "called");
-  const declared = startupScripts.length === 1 ? startupScripts[0]!.declaredProperties : undefined;
+  // (#8143) A literal Function body's source is no Script: its declaration-only unit binds nothing of the realm.
+  const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called" && bindsRealm(plan));
+  const script = startupScripts.length === 1 ? startupScripts[0]! : undefined;
+  // (#8143) Where a for-in walks it or code may read a key its declarations do not name, a key neither they nor the
+  // realm's globals name is an own miss.
   const globalEnumeration =
-    declared && held.has(GLOBAL_OBJECT_ID) && access.uses.some(({ feature }) => feature === "js.object.for-in-keys")
-      ? globalObjectEnumeration(declared)
+    script?.declaredProperties &&
+    held.has(GLOBAL_OBJECT_ID) &&
+    (script.readsUndeclaredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
+      ? globalObjectEnumeration(script.declaredProperties)
       : undefined;
   if (
     !selectedSource &&

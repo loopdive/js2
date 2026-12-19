@@ -36,45 +36,5 @@
     "harnessPlacement": "standalone",
     "inputMode": "runtime-dynamic",
     "compilerPath": "prepared-ir"
-  },
-  {
-    "name": "clsx · standalone · compile-time static",
-    "path": "dist/clsx.mjs#standalone",
-    "wasmUs": 0.10207831398838248,
-    "jsUs": 0.012816438291136111,
-    "wasmStdUs": 0.00033945700870824255,
-    "jsStdUs": 0.0002510308492469583,
-    "ratioStd": 0.002530634918182429,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "op_two_strings.length (driver compiled to Wasm)",
-    "harnessPlacement": "standalone",
-    "inputMode": "compile-time-static",
-    "compilerPath": "prepared-ir"
-  },
-  {
-    "name": "clsx · standalone · runtime dynamic",
-    "path": "dist/clsx.mjs#standaloneDynamic",
-    "wasmUs": 0.27368587659600035,
-    "jsUs": 0.04210671016368362,
-    "wasmStdUs": 0.0016290114872284066,
-    "jsStdUs": 0.0017087861871001658,
-    "ratioStd": 0.006420497229194721,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "op_two_strings.length (runtime-generated arguments; driver compiled to Wasm)",
-    "harnessPlacement": "standalone",
-    "inputMode": "runtime-dynamic",
-    "compilerPath": "prepared-ir"
   }
 ]

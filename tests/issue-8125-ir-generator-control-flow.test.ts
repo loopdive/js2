@@ -34,7 +34,8 @@ function produced(code: string) {
   const body = lowerFunctionAstToIr(fn, {
     ownerUnitId: identities.next(fn.name!.text).unitId,
     paramTypeOverrides: [irVal({ kind: "f64" })],
-    ...generatorLoweringOption(true, TEST_GENERATOR_HOME),
+    ...generatorLoweringOption(true),
+    ownFunctionObject: TEST_GENERATOR_HOME,
   }).lifted.find((unit) => unit.funcKind === "generator")!;
   const prepared = prepareLinearSuspendingIrFunction(
     legalizeDynamicValues(body, new AllocSiteRegistry()),
@@ -67,7 +68,8 @@ describe("#8125 the generator producer's native frame shapes", () => {
       ownerUnitId: identities.next("g").unitId,
       paramTypeOverrides: [irVal({ kind: "f64" })],
       allocRegistry: allocations,
-      ...generatorLoweringOption(true, TEST_GENERATOR_HOME),
+      ...generatorLoweringOption(true),
+      ownFunctionObject: TEST_GENERATOR_HOME,
     }).lifted.find((unit) => unit.funcKind === "generator")!;
     const sites = prepareLinearSuspendingIrFunction(
       legalizeDynamicValues(body, allocations),

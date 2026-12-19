@@ -32,7 +32,8 @@ function plan(code: string) {
   const body = lowerFunctionAstToIr(fn, {
     ownerUnitId: identities.next(fn.name!.text).unitId,
     paramTypeOverrides: [irVal({ kind: "f64" })],
-    ...generatorLoweringOption(true, TEST_GENERATOR_HOME),
+    ...generatorLoweringOption(true),
+    ownFunctionObject: TEST_GENERATOR_HOME,
   }).lifted.find((unit) => unit.funcKind === "generator")!;
   const prepared = prepareLinearSuspendingIrFunction(
     legalizeDynamicValues(body, new AllocSiteRegistry()),

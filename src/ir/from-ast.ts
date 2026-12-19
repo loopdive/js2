@@ -422,12 +422,7 @@ import {
   type WrapperAmbience,
   type WrapperConstruction,
 } from "./wrapper-construction.js";
-import {
-  collectPatternBindingNames,
-  mappedArgumentNames,
-  readsOwnArgumentsEntry,
-  resolvesToSourceBinding,
-} from "./analysis/ast-scope.js";
+import { collectPatternBindingNames, readsOwnArgumentsEntry, resolvesToSourceBinding } from "./analysis/ast-scope.js";
 import * as argumentObject from "./arguments-object.js";
 import * as argumentElement from "./arguments-element-read.js";
 import {
@@ -825,7 +820,7 @@ export interface IrFromAstResolver
    * target without an output provider defers before claiming a call.
    */
   nativeConsoleOutputAvailable?(): boolean;
-  /** (#7137) No-host lanes recover native i32/u32 class-field domains; gc keeps its bytes. */
+  /** (#7137) Does this lane recover native i32/u32 class-field domains? */
   nativeNumericDomains?(): boolean;
   /**
    * (#2955 slice 5) Strategy query: how does this mode iterate a
@@ -926,13 +921,6 @@ export interface IrFromAstResolver
    * (`hostExternCapability`) already made the selector defer those functions.
    */
   getHostGlobalInfo?(name: string): { importName: string; className: string } | undefined;
-  /**
-   * (#7091) The platform-extern lane (JS environment, native regime): true for
-   * an extern class that is a platform capability (DOM, declared external
-   * API). Its native-string / closure arguments cross as carriers the
-   * runtime's platform-arg marshal converts. Absent off the lane.
-   */
-  platformExternClass?(className: string): boolean;
   /**
    * #4576 — exact source-node authorization for the standalone dom@1
    * provider. Absence never falls back to a name/type guess.
@@ -1496,6 +1484,11 @@ export interface AstToIrOptions extends functionObjects.FunctionValueLoweringPla
   readonly numericThrow?: "number-boundary";
   /** (#7364) No selector claimed the unit (the Prepared producer): see `refuseUnselected`. */
   readonly unselected?: true;
+  /**
+   * (#8038, #8151) A top-level declaration's own function object, held by an unwritten home: what its generator start
+   * hands out and its arguments object's `callee` is.
+   */
+  readonly ownFunctionObject?: ModuleBindingGlobal;
   /** Authoritative identity for the main artifact and exact feature-plan owner. */
   readonly ownerUnitId: IrUnitId;
   /**
@@ -2097,8 +2090,6 @@ export function lowerFunctionAstToIr(
     scope.set("this", { kind: "local", value: constructorInitSelf, type: selfType });
   }
   if (options.resolver?.abortedBody?.(fn)) return { main: abortBody(builder), lifted: [], liftedUnitProvenance: [] };
-  argumentObject.refuseArgumentsObjectUse(fn, options.unselected, name);
-
   builder.openBlock();
 
   // Parameters enter the function as SSA values, but a parameter that is
@@ -2150,7 +2141,7 @@ export function lowerFunctionAstToIr(
     builder,
     argumentsFrame: options.moduleInitUnit
       ? undefined
-      : argumentObject.functionArgumentsFrame(fn, parameterValues, options, builder),
+      : argumentObject.declarationArgumentsFrame(fn, parameterValues, options, builder, scope, name),
     booleanReturnBuilder: options.booleanReturnBoundary === fn ? builder : undefined,
     ...(options.functionCodeStrict === undefined ? {} : { functionCodeStrict: options.functionCodeStrict }),
     scope,
@@ -2236,7 +2227,7 @@ export function lowerFunctionAstToIr(
   }
 
   // (#7106 S1e) The count is read at entry, before a nested call can replace it (legacy's prologue).
-  if (cx.argumentsFrame) cx.argumentsFrame.count = builder.emitDynArgumentsLength(fn.parameters.length);
+  if (cx.argumentsFrame) cx.argumentsFrame.count ??= builder.emitDynArgumentsLength(fn.parameters.length);
   // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry; (#7840) a class member's too.
   if (options.ambientThisStrict !== undefined) bindEntryThis(scope, builder, options.ambientThisStrict);
   lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
@@ -2247,7 +2238,7 @@ export function lowerFunctionAstToIr(
     lowerGeneratorClosureStart(
       stmts,
       undefined,
-      functionObject ?? lowerResolvedModuleBindingRead(name, generatorHome(options, name), cx),
+      functionObject ?? lowerResolvedModuleBindingRead(name, generatorHome(options.ownFunctionObject, name), cx),
       cx,
     );
   else if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
@@ -4132,6 +4123,12 @@ function dynamicPatternHost<Leaf>(
   };
 }
 
+/** (#8159) The class value's host in `cx`: its computed keys lower as the pattern walk's defaults do. */
+const classValueHost = (cx: LowerCtx) => ({
+  ...cx,
+  lowerDynamic: (e: ts.Expression) => lowerDynamicStoreOperand(e, cx),
+});
+
 /** The plan of a pattern selection admitted through `isPhase1BindingPattern`. */
 function admittedReads<Read>(plan: SourceReadPlan<Read> | null): SourceReadPlan<Read> {
   if (plan === null) {
@@ -4821,11 +4818,7 @@ function laneModuleBinding(id: ts.Identifier, cx: LowerCtx): ScopeBinding | unde
 function lowerResolvedModuleBindingTdzCheck(name: string, binding: ModuleBindingGlobal, cx: LowerCtx): void {
   requireMatchingModuleBindingOwner(binding, cx.ownerUnitId, cx.funcName);
   if (binding.type.kind === "extern") {
-    assertNotDeferred(
-      domSurfaceCapability(false, binding.capability === "dom"),
-      `module-scope extern binding "${name}"`,
-      cx,
-    );
+    assertNotDeferred(domSurfaceCapability(binding.capability === "dom"), `module-scope extern binding "${name}"`, cx);
   }
   if (binding.tdzGlobalRef && binding.omitTdzReadCheck !== true) {
     const tdz = cx.builder.emitGlobalGet(binding.tdzGlobalRef, irVal({ kind: "i32" }));
@@ -5109,7 +5102,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   if (ts.isObjectLiteralExpression(expr)) {
     return lowerObjectLiteral(expr, cx, hint);
   }
-  if (ts.isClassExpression(expr) && functionObjects.onPreparedDynamicLane(cx.resolver)) return emitClassValue(cx, expr);
+  if (ts.isClassExpression(expr) && functionObjects.onPreparedDynamicLane(cx.resolver))
+    return emitClassValue(classValueHost(cx), expr);
   // #3522 returned-closure ownership. A literal produced in expression
   // position retains the internal closure carrier until an exact callable
   // boundary requests it. Function results use that boundary, so pack the
@@ -5151,11 +5145,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
         // The `global_<name>` handle import, typed as the global's extern class so member access dispatches
         // through the extern arms; the capability gate keeps host-free modes from claiming it.
         const { global } = read;
-        assertNotDeferred(
-          domSurfaceCapability(platformExternAdmits(cx, global.className), read.certifiedDom),
-          `host global "${expr.text}"`,
-          cx,
-        );
+        assertNotDeferred(domSurfaceCapability(read.certifiedDom), `host global "${expr.text}"`, cx);
         return cx.builder.emitCall(irImportFuncRef("env", global.importName), [], {
           kind: "extern",
           className: global.className,
@@ -6236,11 +6226,7 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
     const className = recvType.className;
     const standaloneDomRead = cx.resolver?.standaloneDomOperation?.(expr);
     const exactStandaloneDomRead = standaloneDomRead?.kind === "member-get" && standaloneDomRead.access === expr;
-    assertNotDeferred(
-      domSurfaceCapability(platformExternAdmits(cx, className), exactStandaloneDomRead),
-      `extern property read .${propName}`,
-      cx,
-    );
+    assertNotDeferred(domSurfaceCapability(exactStandaloneDomRead), `extern property read .${propName}`, cx);
     const resolved = cx.resolver?.resolveExternMember?.(className, propName, "property", expr);
     if (resolved?.property) {
       if (exactStandaloneDomRead && `${resolved.importPrefix}_get_${propName}` !== standaloneDomRead.importName) {
@@ -7386,12 +7372,6 @@ function lowerImportedCall(
         boxConcreteToDynamic(value, actual, expr.arguments[i]!, cx),
       );
       actual = cx.builder.typeOf(value);
-      // (#7091) A native-string lane plans an ambient host `string` param as
-      // the externref carrier; the string crosses as `extern.convert_any`.
-      if (plan.source === "ambient-host" && actual.kind === "string" && asVal(expected)?.kind === "externref") {
-        value = cx.builder.emitCoerceToExternref(value);
-        actual = cx.builder.typeOf(value);
-      }
       if (!irTypeAssignable(actual, expected)) {
         demoteToLegacy(
           "imported-call-planning-unsupported",
@@ -8338,21 +8318,6 @@ function emitDefaultExternArg(cx: LowerCtx, expected: ValType): IrValueId {
         `ir/from-ast: cannot pad default arg of type ${expected.kind} (${cx.funcName})`,
       );
   }
-}
-
-/**
- * (#7091) Is `className` a platform capability the extern surface admits? Feeds
- * the same `domSurfaceCapability` asserts the selector's claim was gated on, so
- * a drift stays an invariant, not a fallback; an admitted call's arguments
- * cross as Wasm carriers the marshal converts.
- */
-function platformExternAdmits(cx: LowerCtx, className: string): boolean {
-  return cx.resolver?.platformExternClass?.(className) === true;
-}
-
-/** (#7091) The native-string carrier boundary for one platform-lane argument. */
-function platformStringBoundary(cx: LowerCtx, className: string): "native-string" | undefined {
-  return platformExternAdmits(cx, className) ? "native-string" : undefined;
 }
 
 function coerceToExpectedExtern(
@@ -9533,10 +9498,8 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
       );
     }
     const arity = expr.arguments.length;
-    // (#7106 Stage 4) Off the host lanes a built-in method name (and any wider
-    // call) takes the call's [[Get]] plus legacy's brand dispatch, wrapped per
-    // (method, arity). The selector admits a built-in on the generic call only
-    // where `host-dynamic-method-call` holds.
+    // (#7106 Stage 4) A built-in method name (and any wider call) takes the
+    // call's [[Get]] plus legacy's brand dispatch, wrapped per (method, arity).
     const wrapped =
       irDynamicMethodCallNeedsWrapper(methodName, arity) &&
       cx.resolver?.dynamicMethodCallWrapper?.(methodName, arity) === true;
@@ -9676,11 +9639,7 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
   if (recvType.kind === "extern") {
     const standaloneDomCall = cx.resolver?.standaloneDomOperation?.(expr);
     const exactStandaloneDomCall = standaloneDomCall?.kind === "member-call" && standaloneDomCall.call === expr;
-    assertNotDeferred(
-      domSurfaceCapability(platformExternAdmits(cx, recvType.className), exactStandaloneDomCall),
-      `extern method call .${methodName}`,
-      cx,
-    );
+    assertNotDeferred(domSurfaceCapability(exactStandaloneDomCall), `extern method call .${methodName}`, cx);
     const className = recvType.className;
     const chained = cx.resolver?.resolveExternMember?.(className, methodName, "method", expr);
     const flatInfo = cx.resolver?.getExternClassInfo?.(className);
@@ -9726,12 +9685,7 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
         }
         const closure = lowerHostVoidCallbackExpression(hostCallbackArrow, hostCallbackPlan, cx);
         const packed = cx.builder.emitCallablePack(closure, hostCallbackPlan.signature);
-        if (
-          (exactStandaloneDomCall && standaloneDomCall.argumentBoundaries[i] === "native-callback-zero-void") ||
-          platformExternAdmits(cx, recvType.className)
-        ) {
-          // (#7091) On the platform lane the packed closure IS the carrier:
-          // the runtime's platform-arg marshal bridges it to a JS function.
+        if (exactStandaloneDomCall && standaloneDomCall.argumentBoundaries[i] === "native-callback-zero-void") {
           args.push(packed);
           continue;
         }
@@ -9754,12 +9708,11 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
         continue;
       }
       const argVal = lowerExpr(argument, cx, irVal(expected));
-      const boundary =
-        coercibleStandaloneDomArgumentBoundary(
-          exactStandaloneDomCall ? standaloneDomCall : undefined,
-          i,
-          cx.funcName,
-        ) ?? platformStringBoundary(cx, recvType.className);
+      const boundary = coercibleStandaloneDomArgumentBoundary(
+        exactStandaloneDomCall ? standaloneDomCall : undefined,
+        i,
+        cx.funcName,
+      );
       args.push(coerceToExpectedExtern(argVal, expected, cx, `arg ${i} of ${definingClass}.${methodName}`, boundary));
     }
     // (#2856) Pad missing OPTIONAL args with default sentinels: the host
@@ -10280,11 +10233,7 @@ function lowerPropertyAssignment(expr: ts.BinaryExpression, cx: LowerCtx, receiv
       standaloneDomSet?.kind === "member-set" &&
       standaloneDomSet.assignment === expr &&
       standaloneDomSet.access === lhs;
-    assertNotDeferred(
-      domSurfaceCapability(platformExternAdmits(cx, recvType.className), exactStandaloneDomSet),
-      `extern property write .${fieldName}`,
-      cx,
-    );
+    assertNotDeferred(domSurfaceCapability(exactStandaloneDomSet), `extern property write .${fieldName}`, cx);
     const resolved = cx.resolver?.resolveExternMember?.(recvType.className, fieldName, "property", lhs);
     if (!resolved?.property) {
       demoteToLegacy(
@@ -10305,7 +10254,7 @@ function lowerPropertyAssignment(expr: ts.BinaryExpression, cx: LowerCtx, receiv
       resolved.property.type,
       cx,
       `value of .${fieldName}`,
-      exactStandaloneDomSet ? standaloneDomSet.valueBoundary : platformStringBoundary(cx, recvType.className),
+      exactStandaloneDomSet ? standaloneDomSet.valueBoundary : undefined,
     );
     cx.builder.emitExternPropSet(resolved.importPrefix, fieldName, recv, coerced);
     return newValue;
@@ -12446,7 +12395,7 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
     return;
   }
   if (ts.isEmptyStatement(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) return;
-  if (ts.isClassDeclaration(stmt) && lowerClassDeclaration(stmt, cx)) return;
+  if (ts.isClassDeclaration(stmt) && lowerClassDeclaration(stmt, classValueHost(cx))) return;
   if (ts.isBlock(stmt)) {
     const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
     annexB.instantiateBlockFunctions(stmt, annexBHost(childCx));
@@ -16636,12 +16585,9 @@ function liftClosureBody(
   // slot a top-level function's reassigned parameter gets, seeded from its entry value, or (#7909) the body entry's
   // cell when a function inside shares it (`functionMutations`). Any other closure keeps its parameters immutable.
   const { mutatedLets, mutableParameter } = hoisting.functionMutations(expr, { ...cx, functionCodeStrict });
-  const mappedNames =
-    cx.unselected && writtenParameterSlots && functionCodeStrict === false && mappedArgumentNames(expr);
   /** A reassigned parameter's slot, seeded from its value once (#7926) its entry binding has run. */
   const storeMutableParameter = (parameter: ts.ParameterDeclaration): void => {
     if (!(functionMemberClosure || writtenParameterSlots)) return;
-    if (mappedNames && ts.isIdentifier(parameter.name) && mappedNames.has(parameter.name.text)) return;
     if (!ts.isIdentifier(parameter.name) || !mutableParameter(parameter, parameter.name.text)) return;
     const binding = scope.get(parameter.name.text);
     if (binding?.kind !== "local") demoteToLegacy("body-shape-rejected", "function-member closure parameter binding");
@@ -16659,11 +16605,10 @@ function liftClosureBody(
   // (#7106 S1e, #7717) As a declaration's entry: the frame takes the extras before the count consumes them.
   const objectFrame =
     cx.unselected && writtenParameterSlots
-      ? argumentObject.closureArgumentsObject(
+      ? argumentObject.entryArgumentsObject(
           expr,
           functionCodeStrict,
-          selfV,
-          signature,
+          () => builder.emitCallablePack(selfV, signature),
           parameterValues,
           builder,
           scope,

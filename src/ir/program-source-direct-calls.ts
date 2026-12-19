@@ -15,10 +15,11 @@ import type { IrFunction } from "./core/nodes.js";
 import { irDynamic, type IrType } from "./core/types.js";
 import type { IrDirectCallSignature, IrDirectCallLoweringPlan } from "./ast-lowering-plans.js";
 import { irUnitFuncRef } from "./callable-bindings.js";
-import { isClassMemberDeclaration } from "./class-values.js";
+import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
 import type { IrUnitId } from "../shared/contracts/ir-identity.js";
 import { makeIrIdentityImportedFunctionResolver } from "./imported-functions.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
+import { preparedModuleInitPopulation } from "./module-init.js";
 import { IrUnsupportedError } from "./outcomes.js";
 import type { buildIrPlanningIdentityContext, IrPlanningDiagnosticOwner } from "./planning-identity.js";
 import type { IrModuleInitPlan } from "./program/startup.js";
@@ -113,9 +114,14 @@ export function prepareSourceDirectCalls(
   /** `inClosure`: the node lies in a closure of the unit, whose calls the call graph does not plan. */
   const visit = (ownerUnitId: IrUnitId, node: ts.Node, inClosure: boolean): void => {
     if (ts.isFunctionDeclaration(node) && node.parent.kind === ts.SyntaxKind.SourceFile) return;
-    // (#7961) A class member that is a unit is planned under that unit (below), not the code its class is defined in.
+    // (#7961) A class member that is a unit is planned under that unit (below), not the code its class is defined in;
+    // (#8159) its computed key is that code's, which evaluates it.
     const memberUnitId = isClassMemberDeclaration(node) ? identity.unitIdByDeclaration.get(node) : undefined;
-    if (memberUnitId !== undefined && identity.terminalByUnitId.has(memberUnitId)) return;
+    if (memberUnitId !== undefined && identity.terminalByUnitId.has(memberUnitId)) {
+      const { name } = node as ClassMemberDeclaration;
+      if (name && ts.isComputedPropertyName(name)) visit(ownerUnitId, name, inClosure);
+      return;
+    }
     const closure = inClosure || ts.isFunctionLike(node);
     if (closure && ts.isCallExpression(node)) plan(ownerUnitId, node);
     ts.forEachChild(node, (child) => visit(ownerUnitId, child, closure));
@@ -124,7 +130,9 @@ export function prepareSourceDirectCalls(
     if (!startupPlan.unitId) continue;
     diagnostic.active = startupPlan.unitId;
     const source = identity.sourceFileBySourceId.get(startupPlan.sourceId)!;
-    for (const statement of identity.moduleInitPopulationBySourceFile.get(source) ?? [])
+    // (#8159) With the class statements, whose definition evaluates computed keys.
+    const population = identity.moduleInitPopulationBySourceFile.get(source) ?? [];
+    for (const statement of preparedModuleInitPopulation(source, population))
       visit(startupPlan.unitId, statement, true);
   }
   for (const unit of identity.inventory.terminalUnits) {
@@ -133,7 +141,9 @@ export function prepareSourceDirectCalls(
     const member = isClassMemberDeclaration(declaration);
     if (unit.kind === "module-init" || !declaration || !(ts.isFunctionDeclaration(declaration) || member)) continue;
     diagnostic.active = unit.id;
-    ts.forEachChild(declaration, (child) => visit(unit.id, child, member));
+    ts.forEachChild(declaration, (child) => {
+      if (!member || child !== declaration.name) visit(unit.id, child, member);
+    });
   }
   for (const { ownerUnitId, target } of directCalls.values()) {
     const declaration =
