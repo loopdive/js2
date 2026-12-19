@@ -182,6 +182,9 @@ function ownFunctionName(fn: FunctionObjectSource): string {
   return (ts.isGetAccessor(fn) ? "get " : ts.isSetAccessor(fn) ? "set " : "") + key;
 }
 
+/** The name a function object is created with: a constant, or (#8159) a native string computed at run time. */
+export type FunctionObjectName = string | IrValueId;
+
 /**
  * (#7354 F1b) A Prepared source function is a function object from its creation on: `js.object.init-function` gives
  * the fresh `closure`'s bag its `length` (OrdinaryFunctionCreate, the §15.1.5 count the legacy metadata uses), `name`
@@ -200,14 +203,14 @@ function ownFunctionName(fn: FunctionObjectSource): string {
  * `caller` with the accessor's TypeError.
  *
  * (#7487) `name`, when given, is the name SetFunctionName gives instead of the function's own: a dynamic function's
- * is `"anonymous"`.
+ * is `"anonymous"`; (#8159) a class element's under a computed key is the native string its key's value names.
  */
 export function emitFunctionObjectInit(
   builder: IrFunctionBuilder,
   closure: IrValueId,
   fn: FunctionObjectSource,
   resolver: Pick<IrFromAstResolver, "closureCodeStrictness"> | undefined,
-  name: string = ownFunctionName(fn),
+  name: FunctionObjectName = ownFunctionName(fn),
 ): void {
   const type = builder.typeOf(closure);
   // invariant (producer-promise): callers pass the value `closure.new` just produced — #4502.
@@ -218,7 +221,7 @@ export function emitFunctionObjectInit(
     irIntrinsicFuncRef(identity ? "js.object.init-ascii-method" : "js.object.init-function"),
     [
       builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature)),
-      builder.emitCoerceToExternref(builder.emitStringConst(name)),
+      builder.emitCoerceToExternref(typeof name === "string" ? builder.emitStringConst(name) : name),
       builder.emitConst(
         { kind: "f64", value: expectedArgumentCountOfParams(functionParameters(fn)) },
         irVal({ kind: "f64" }),

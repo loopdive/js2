@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { proxiesOf } from "./dynamic-proxy.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
-import { unheldSymbolKeyOwners } from "./dynamic-symbol.js";
+import { dynamicKeyFunctionName, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 
 /**
  * (#7354 D1) Dynamic-value legalization for the Prepared standalone WasmGC source program.
@@ -65,6 +65,7 @@ import {
 import {
   dynamicHasProperty,
   dynamicObjectStatic,
+  dynamicPropertyKey,
   objectStaticOfHelper,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
@@ -96,6 +97,8 @@ import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue, typedArrayElementWrite } from "./dynamic-typed-array.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import {
+  KEY_FUNCTION_NAME_HELPER,
+  PROPERTY_KEY_HELPER,
   REALM_BUILTIN_CALL_HELPER,
   REALM_DRAIN_JOBS_HELPER,
   isArrayLiteralCall,
@@ -208,6 +211,8 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
+  [PROPERTY_KEY_HELPER, dynamicPropertyKey],
+  [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
 ]);
 
 /**

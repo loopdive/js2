@@ -5109,7 +5109,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   if (ts.isObjectLiteralExpression(expr)) {
     return lowerObjectLiteral(expr, cx, hint);
   }
-  if (ts.isClassExpression(expr) && functionObjects.onPreparedDynamicLane(cx.resolver)) return emitClassValue(cx, expr);
+  if (ts.isClassExpression(expr) && functionObjects.onPreparedDynamicLane(cx.resolver))
+    return emitClassValue(cx, expr, (key) => lowerDynamicStoreOperand(key, cx));
   // #3522 returned-closure ownership. A literal produced in expression
   // position retains the internal closure carrier until an exact callable
   // boundary requests it. Function results use that boundary, so pack the
@@ -12446,7 +12447,8 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
     return;
   }
   if (ts.isEmptyStatement(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) return;
-  if (ts.isClassDeclaration(stmt) && lowerClassDeclaration(stmt, cx)) return;
+  if (ts.isClassDeclaration(stmt) && lowerClassDeclaration(stmt, cx, (key) => lowerDynamicStoreOperand(key, cx)))
+    return;
   if (ts.isBlock(stmt)) {
     const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
     annexB.instantiateBlockFunctions(stmt, annexBHost(childCx));

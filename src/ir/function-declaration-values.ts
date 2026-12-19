@@ -33,7 +33,7 @@ import type { IrBindingId, IrSourceId, IrUnitId } from "./identity.js";
 import { liftFunction, type LiftedFunctionHost } from "./lifted-helper-function.js";
 import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from "./nodes.js";
 import { IrUnsupportedError } from "./outcomes.js";
-import { emitFunctionObjectInit } from "./function-object-lowering.js";
+import { emitFunctionObjectInit, type FunctionObjectName } from "./function-object-lowering.js";
 import { isSyncGeneratorDeclaration } from "./generator-selection.js";
 import type { IrModuleInitBindingIntent, IrModuleInitPlan } from "./program/startup.js";
 import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "./planning-identity.js";
@@ -427,7 +427,11 @@ export function emitFunctionDeclarationValues(
  * (`emitFunctionObjectInit`, named `name` when given). (#7487) A literal `Function` site makes one per evaluation;
  * (#7840) a class definition one for its constructor and one per method.
  */
-export function emitSourceCallableObject(cx: FunctionValueHost, unit: SourceCallableUnit, name?: string): IrValueId {
+export function emitSourceCallableObject(
+  cx: FunctionValueHost,
+  unit: SourceCallableUnit,
+  name?: FunctionObjectName,
+): IrValueId {
   const signature: IrClosureSignature = { params: unit.contract.params, returnType: DYNAMIC };
   const closure = cx.builder.emitClosureNew(liftTrampoline(cx, unit, signature), signature, [], []);
   emitFunctionObjectInit(cx.builder, closure, unit.declaration, cx.resolver, name);
