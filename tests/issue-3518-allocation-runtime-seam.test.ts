@@ -279,7 +279,7 @@ assert.equal(restored.allocations.resolve(site).type, restored.data.shared);
 assert.equal(restored.allocations.size, 1);
 assert.equal(copyIrPreparationData({ value: 42 }).value, 42);
 await assert.rejects(import("./src/ir/alloc-registry.ts"), /forbidden allocation dependency: src\\/ir\\/alloc-registry.ts/);
-await assert.rejects(import("./src/ir/program.ts"), /forbidden allocation dependency: src\\/ir\\/program.ts/);
+await assert.rejects(import("./src/ir/prepared-program/program.ts"), /forbidden allocation dependency: src\\/ir\\/prepared-program\\/program.ts/);
 assert.ok(visited.has("src/ir/analysis/alloc-registry.ts"));
 console.log(JSON.stringify({ visited: [...visited].sort(), sites: restored.allocations.size, forbiddenControls: 2 }));
 `;

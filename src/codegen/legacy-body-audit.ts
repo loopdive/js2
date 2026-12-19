@@ -11,7 +11,7 @@ import {
   type IrCodegenGenerator,
   type IrCompileRoute,
   type IrCompileRouteManifestEntry,
-} from "../ir/host/standalone-route-manifest.js";
+} from "../ir/standalone-route-manifest.js";
 import type { CompileTargetProfile } from "../target-profile.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
 

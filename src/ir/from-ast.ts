@@ -59,7 +59,7 @@ import { lowerArrayTailRead } from "./arrays/array-tail-lowering.js";
 import { carrierOperand } from "./functions/function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
-import { expressionIsDefinitelyBoolean } from "./control-flow/definitely-boolean-expression.js";
+import { expressionIsDefinitelyBoolean } from "./numeric/definitely-boolean-expression.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { constBindingNumber, isStaticArrayIndex, staticElementKey } from "../shared/array-index-key.js";
 import {
@@ -386,7 +386,7 @@ import {
   prefixOpCapability,
   stringElementReadLowerable,
   stringMemberReadLowerable,
-} from "./host/capability.js";
+} from "./capability.js";
 import type { IrStandaloneDomOperation } from "./dom/dom-capability-plan.js";
 import type { IrNativeBufferOperation } from "./arrays/native-buffer-surface.js";
 import { lowerNativeBufferOperation } from "./arrays/native-buffer-lowering.js"; // (#7274)
@@ -548,7 +548,7 @@ import {
   lowerAmbientGlobalFunctionCall,
   type IrAmbientGlobalFunctionCapability,
   type IrAmbientGlobalFunctionName,
-} from "./functions/ambient-global-function-call.js";
+} from "./realm/ambient-global-function-call.js";
 import { lowerBuiltinProtoMember, type BuiltinProtoMemberLane } from "./realm/builtin-proto-member.js";
 import {
   IR_HOLEY_ARRAY_ELEM_SET,

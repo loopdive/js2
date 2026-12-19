@@ -2146,7 +2146,7 @@
       "to": "src/ir/core/type-binding-keys.ts"
     },
     {
-      "from": "src/ir/prepared-program/program-abi-contracts.ts",
+      "from": "src/ir/program-abi-contracts.ts",
       "to": "src/ir/program/abi-signatures.ts"
     },
     {
@@ -13218,7 +13218,7 @@
       "nextBoundary": "AST-only class classifiers (a class definition with code, its executable constructor), shared by the codegen front end (ast-modifiers re-export) and the IR's class values (#7840); moves with the AST inventory to frontend/ts."
     },
     {
-      "path": "src/ir/functions/ambient-global-function-call.ts",
+      "path": "src/ir/realm/ambient-global-function-call.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13274,7 +13274,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/host/capability-abi-validation.ts",
+      "path": "src/ir/prepared-program/capability-abi-validation.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13290,7 +13290,7 @@
       "nextBoundary": "The three unchanged declarations live in core/capability-provenance.ts with canonical F0 identity types. Retain this one-way compatibility export until consumers migrate."
     },
     {
-      "path": "src/ir/host/capability.ts",
+      "path": "src/ir/capability.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13930,7 +13930,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/realm/intrinsics.ts",
+      "path": "src/ir/intrinsics.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -15138,7 +15138,7 @@
       "nextBoundary": "TS-AST helper split out of the legacy selector (#8179) because the Prepared path uses it; move behind the frontend-ts boundary with its users."
     },
     {
-      "path": "src/ir/control-flow/definitely-boolean-expression.ts",
+      "path": "src/ir/numeric/definitely-boolean-expression.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
@@ -15202,7 +15202,7 @@
       "nextBoundary": "Option types both pipelines pass to shared IR code, split out of the legacy selector (#8179); shrink to what Prepared code reads once the ordinary pipeline retires."
     },
     {
-      "path": "src/ir/prepared-program/semantic-declaration-snapshot.ts",
+      "path": "src/ir/semantic-declaration-snapshot.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -15210,7 +15210,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/host/standalone-route-manifest.ts",
+      "path": "src/ir/standalone-route-manifest.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",

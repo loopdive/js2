@@ -44,7 +44,7 @@ import { generateModule } from "../src/codegen/index.js";
 import { ASYNC_HOST_CAPABILITY_RECORDS, asAsyncHostAdapter } from "../src/ir/async-runtime-providers.js";
 import { irRuntimeFuncRef } from "../src/ir/callable-bindings.js";
 import { prepareIrRuntimeManifest, preparedStringEqProvider } from "../src/ir/intrinsic-support.js";
-import { EXTERNREF_PAIR_TO_I32_INTRINSIC_SIGNATURE, INTRINSIC_SIGNATURE_VERSION } from "../src/ir/realm/intrinsics.js";
+import { EXTERNREF_PAIR_TO_I32_INTRINSIC_SIGNATURE, INTRINSIC_SIGNATURE_VERSION } from "../src/ir/intrinsics.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
 import {
   asBlockId,

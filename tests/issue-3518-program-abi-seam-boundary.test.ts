@@ -26,7 +26,7 @@ function fixture() {
     writeFileSync(resolve(root, path), content);
   };
   for (const path of clean) put(path, readFileSync(resolve(repository, path), "utf8"));
-  const debt = ["src/ir/identity.ts", "src/ir/prepared-program/program-abi.ts"];
+  const debt = ["src/ir/identity.ts", "src/ir/program-abi.ts"];
   put(debt[0], "export interface IrUnitInventory { readonly source: unknown; }\n");
   put(debt[1], 'export { ProgramAbiMap } from "./program/abi.js";\n');
   put(
@@ -57,14 +57,7 @@ function fixture() {
         minModules: 3,
       },
       { id: "core", status: "active", roots: ["src/ir/core"], required: true, entries: [core], minModules: 1 },
-      {
-        id: "program",
-        status: "active",
-        roots: ["src/ir/prepared-program/program"],
-        required: true,
-        entries: program,
-        minModules: 2,
-      },
+      { id: "program", status: "active", roots: ["src/ir/program"], required: true, entries: program, minModules: 2 },
       { id: "legacy", status: "debt", roots: debt },
     ],
     files: [

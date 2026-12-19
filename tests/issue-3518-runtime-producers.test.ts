@@ -636,7 +636,7 @@ describe("#3518 complete-program runtime producers", () => {
   it("reattaches the runtime in a fresh process with frontend imports blocked", () => {
     const input = numericAwaitProgram();
     const loader = `export async function load(url, context, next) {
-      if (/\\/src\\/(?:ts-api|ir\\/(?:async-prepare|async-linear-prepare|from-ast)|codegen\\/async-(?:ir|linear)-planning)\\.ts(?:\\?|$)|\\/node_modules\\/typescript\\//.test(url)) {
+      if (/\\/src\\/(?:ts-api|ir\\/(?:async-prepare|async\\/async-linear-prepare|from-ast)|codegen\\/async-(?:ir|linear)-planning)\\.ts(?:\\?|$)|\\/node_modules\\/typescript\\//.test(url)) {
         throw new Error('blocked frontend: ' + url);
       }
       return next(url, context);

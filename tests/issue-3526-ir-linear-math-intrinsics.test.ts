@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
-import { type IntrinsicId, PURE_MATH_INTRINSIC_IDS } from "../src/ir/realm/intrinsics.js";
+import { type IntrinsicId, PURE_MATH_INTRINSIC_IDS } from "../src/ir/intrinsics.js";
 import { irVal, type IrFunction } from "../src/ir/nodes.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 

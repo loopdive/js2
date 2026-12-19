@@ -56,7 +56,7 @@ import type { IrCountedStringAppendSiteId } from "./strings/counted-string-appen
 import { defaultTagDomain } from "./producer.js";
 import type { TagDomain, TagId } from "./tag-domain.js";
 import type { IrStringConcatMode, IrStringEncoding } from "./string-runtime.js";
-import { INTRINSIC_DEFINITIONS, type IntrinsicId } from "./realm/intrinsics.js";
+import { INTRINSIC_DEFINITIONS, type IntrinsicId } from "./intrinsics.js";
 
 type CapturedBuilderSite = Extract<IrSiteId, { readonly origin: IrSourceMapOrigin }>;
 

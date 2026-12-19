@@ -39,12 +39,12 @@ import { generateModule } from "../src/codegen/index.js";
 import { ASYNC_HOST_CAPABILITY_RECORDS, asAsyncHostAdapter } from "../src/ir/async-runtime-providers.js";
 import { irIntrinsicFuncRef } from "../src/ir/callable-bindings.js";
 import { prepareIrRuntimeManifest, preparedStringConcatProvider } from "../src/ir/intrinsic-support.js";
-import * as intrinsics from "../src/ir/realm/intrinsics.js";
+import * as intrinsics from "../src/ir/intrinsics.js";
 import {
   EXTERNREF_PAIR_TO_REF_EXTERN_INTRINSIC_SIGNATURE,
   INTRINSIC_SIGNATURE_VERSION,
   type IntrinsicSignature,
-} from "../src/ir/realm/intrinsics.js";
+} from "../src/ir/intrinsics.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
 import {
   asBlockId,

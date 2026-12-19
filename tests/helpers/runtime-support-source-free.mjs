@@ -9,7 +9,7 @@ if (!packetFile || !censusFile || !["replay", "probe"].includes(mode))
 const patterns = [
   /\/src\/(checker|frontend|codegen|codegen-linear|legacy|stdlib)\//,
   /\/src\/(ts-api|compiler|index)\.[cm]?[jt]s$/,
-  /\/src\/ir\/(from-ast|async-from-ast|identity|program-source|program-preparation|program-middleend)\.[cm]?[jt]s$/,
+  /\/src\/ir\/(from-ast|async\/async-from-ast|identity|prepared-program\/program-source|prepared-program\/program-preparation|prepared-program\/program-middleend)\.[cm]?[jt]s$/,
   /\/node_modules\/(typescript|typescript7)\//,
 ];
 const loader = `data:text/javascript,${encodeURIComponent(`

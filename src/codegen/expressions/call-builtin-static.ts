@@ -1982,7 +1982,7 @@ export function compileBuiltinStaticCall(
 
     // Test262's original top-level harness is not yet IR-claimed. Keep this
     // compatibility adapter thin: the semantic classification remains owned
-    // by ir/object-integrity and is shared with selector + AST→IR lowering.
+    // by ir/objects/object-integrity and is shared with selector + AST→IR lowering.
     if (
       method === "isFrozen" &&
       isPristineEs5IntrinsicIsFrozenCall(expr, (node) => isGlobalBuiltinIdentifier(ctx, fctx, node))

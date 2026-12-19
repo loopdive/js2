@@ -10,7 +10,7 @@ const repository = resolve(import.meta.dirname, "..");
 const startup = "src/ir/program/startup.ts";
 const foundation = ["src/shared/contracts/ir-identity.ts", "src/shared/contracts/source-origin.ts"];
 const clean = [...foundation, startup];
-const old = "src/ir/modules/module-init-plan.ts";
+const old = "src/ir/module-init-plan.ts";
 const roots: string[] = [];
 
 afterEach(() => {
@@ -53,14 +53,7 @@ function fixture() {
         entries: foundation,
         minModules: 2,
       },
-      {
-        id: "program",
-        status: "active",
-        roots: ["src/ir/prepared-program/program"],
-        required: true,
-        entries: [startup],
-        minModules: 1,
-      },
+      { id: "program", status: "active", roots: ["src/ir/program"], required: true, entries: [startup], minModules: 1 },
       { id: "legacy", status: "debt", roots: [old] },
     ],
     files: [
@@ -196,6 +189,8 @@ describe("#3518 startup contract: actual D0 boundary enforcement", () => {
     const program = policy.files.find((file: { path: string }) => file.path === "src/ir/prepared-program/program.ts");
     expect(program.state).toBe("unmigrated");
     expect(program.nextBoundary).toContain("src/ir/program/index.ts");
-    expect(policy.files.find((file: { path: string }) => file.path === old).state).toBe("unmigrated");
+    expect(
+      policy.files.find((file: { path: string }) => file.path === "src/ir/modules/module-init-plan.ts").state,
+    ).toBe("unmigrated");
   });
 });

@@ -16,7 +16,7 @@ import {
   collectStringLiteralLens,
   stringElementReadLowerable,
   stringMemberReadLowerable,
-} from "../../../ir/host/capability.js";
+} from "../../../ir/capability.js";
 import {
   nullComparedOperand,
   nullComparisonFolds,

@@ -20,7 +20,7 @@
 // proof-voiding shape still demotes.
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { stringElementReadLowerable } from "../src/ir/host/capability.js";
+import { stringElementReadLowerable } from "../src/ir/capability.js";
 import { compile, type CompileResult } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 

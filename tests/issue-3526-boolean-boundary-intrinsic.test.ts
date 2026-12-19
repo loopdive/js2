@@ -61,7 +61,7 @@ import {
   INTRINSIC_SIGNATURE_VERSION,
   NUMBER_BOUNDARY_INTRINSIC_IDS,
   NUMBER_BOUNDARY_RUNTIME_FEATURES,
-} from "../src/ir/realm/intrinsics.js";
+} from "../src/ir/intrinsics.js";
 import {
   asBlockId,
   asValueId,

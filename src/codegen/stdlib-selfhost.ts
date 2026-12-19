@@ -67,7 +67,7 @@ import { buildInlineNativeStringLiteral } from "../runtime/wasmgc/values/string-
 import type { SelfHostedFuncDef } from "../frontend/builtins/contracts.js";
 import type { IrFunction } from "../ir/nodes.js";
 import { IR_VEC_ELEM_SET_PREFIX, parseIrVectorRuntimeElement } from "../ir/vector-runtime.js";
-import { isIntrinsicId } from "../ir/realm/intrinsics.js";
+import { isIntrinsicId } from "../ir/intrinsics.js";
 import type { Instr, ValType } from "../ir/types.js";
 import { ensureNativeCharCodeAtHelper, NATIVE_CHARCODEAT_FN } from "./char-code-at-helpers.js";
 import { ensureVecElemSet, ensureVecElemSetForElement } from "./vec-elem-set.js";

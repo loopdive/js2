@@ -29,7 +29,7 @@ import {
   type RuntimeProviderDefinition,
   type RuntimeProviderPlan,
 } from "./runtime-manifest.js";
-import { INTRINSIC_DEFINITIONS } from "./realm/intrinsics.js";
+import { INTRINSIC_DEFINITIONS } from "./intrinsics.js";
 import { resolveRuntimeHostCapabilityFuncRecord } from "./runtime-host-capabilities.js";
 import type { LinearPreparedAllocationFacts } from "./analysis/linear-memory-plan.js";
 import { sameDetachedValue, verifyLinearPreparedAllocationFacts } from "./analysis/linear-memory-plan.js";

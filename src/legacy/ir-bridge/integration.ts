@@ -70,7 +70,7 @@ import {
 import { isIrNativeBufferRuntimeSymbol } from "../../shared/contracts/native-buffer-adapters.js";
 import { irBackendCapabilityQuery } from "../../ir/backend/legality.js";
 import type { StringBuilderLowering } from "../../backend/wasmgc/lowering/wasm-string-builder.js";
-import { nativeBufferSurfaceCapability } from "../../ir/host/capability.js";
+import { nativeBufferSurfaceCapability } from "../../ir/capability.js";
 
 import {
   ensureAnyHelpers,
@@ -458,7 +458,7 @@ import {
   type ExternBoundaryIntrinsicId,
   type IntrinsicId,
   type NumberBoundaryIntrinsicId,
-} from "../../ir/realm/intrinsics.js";
+} from "../../ir/intrinsics.js";
 import { materializePreparedMathProviders, preparedMathProviderIndex } from "./math-runtime-providers.js";
 import { materializePreparedAsyncRuntime } from "../../codegen/ir-async-runtime-adapters.js";
 import type {

@@ -12,7 +12,7 @@ import {
   type IntrinsicId,
   type IntrinsicUse,
   type RuntimeFeature,
-} from "../src/ir/realm/intrinsics.js";
+} from "../src/ir/intrinsics.js";
 import { asValueId, irVal, type IrInstr } from "../src/ir/nodes.js";
 import {
   ASYNC_RUNTIME_FEATURES,

@@ -2,7 +2,7 @@
 
 import type { IrBindingId } from "../identity.js";
 import type { IrCallableBinding } from "../nodes.js";
-import type { ProgramAbiIntent } from "../prepared-program/program-abi.js";
+import type { ProgramAbiIntent } from "./program-abi.js";
 
 interface RequiredBindingEntry {
   readonly requested: { readonly id: IrBindingId; readonly slotPolicy: string };

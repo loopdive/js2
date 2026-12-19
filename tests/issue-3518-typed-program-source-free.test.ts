@@ -83,10 +83,14 @@ describe("fresh-process typed preparation boundary", () => {
         expect(report.ownedObjectCount).toBeGreaterThan(packet.ir.functions.length + packet.globals.length);
         for (const path of ["program/input.ts", "program/data.ts", "program/errors.ts", "analysis/alloc-registry.ts"])
           expect(report.loaded.some((row: { url: string }) => row.url.endsWith(`/src/ir/${path}`))).toBe(true);
-        expect(report.loaded.some((row: { url: string }) => row.url.endsWith("/src/ir/program-prepare-ir.ts"))).toBe(
-          false,
-        );
-        expect(report.loaded.some((row: { url: string }) => row.url.endsWith("/src/ir/program-codec.ts"))).toBe(false);
+        expect(
+          report.loaded.some((row: { url: string }) =>
+            row.url.endsWith("/src/ir/prepared-program/program-prepare-ir.ts"),
+          ),
+        ).toBe(false);
+        expect(
+          report.loaded.some((row: { url: string }) => row.url.endsWith("/src/ir/prepared-program/program-codec.ts")),
+        ).toBe(false);
         expect(report.runtime.node).toBe(process.version);
         if (probe) {
           expect(child.status).toBe(1);
@@ -189,10 +193,14 @@ describe("fresh-process typed preparation boundary", () => {
       expect(report.encoded).toBe(expected);
       expect(report.sourceUnits).toBe(2);
       expect(report.bodies).toBeGreaterThanOrEqual(2);
-      expect(report.loaded.some((row: { url: string }) => row.url.endsWith("/src/ir/program-prepare-ir.ts"))).toBe(
-        true,
-      );
-      expect(report.loaded.some((row: { url: string }) => row.url.endsWith("/src/ir/program-codec.ts"))).toBe(true);
+      expect(
+        report.loaded.some((row: { url: string }) =>
+          row.url.endsWith("/src/ir/prepared-program/program-prepare-ir.ts"),
+        ),
+      ).toBe(true);
+      expect(
+        report.loaded.some((row: { url: string }) => row.url.endsWith("/src/ir/prepared-program/program-codec.ts")),
+      ).toBe(true);
       expect(report.runtime.node).toBe(process.version);
       if (probe) {
         expect(child.status).toBe(1);

@@ -2,7 +2,7 @@
 /** The ambient `Math` methods the IR lowers to semantic intrinsics, shared by selection, call-graph closure and the AST→IR builder. */
 import { NUMERIC_MATH_METHODS } from "../../shared/contracts/math-methods.js";
 import { ts } from "../../ts-api.js";
-import type { IntrinsicId } from "./intrinsics.js";
+import type { IntrinsicId } from "../intrinsics.js";
 import type { IrIntrinsicBackendComposite, IrIntrinsicBackendSequence } from "../nodes.js";
 
 export type IrMathMethodPlan =

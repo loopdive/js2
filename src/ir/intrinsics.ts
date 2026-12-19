@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { IntrinsicDefinition } from "../runtime/contracts/intrinsics.js";
-import type { IntrinsicId } from "../core/intrinsic-vocabulary.js";
-import { INTRINSIC_DEFINITIONS as canonicalIntrinsicDefinitions } from "../core/intrinsics.js";
+import type { IntrinsicDefinition } from "./runtime/contracts/intrinsics.js";
+import type { IntrinsicId } from "./core/intrinsic-vocabulary.js";
+import { INTRINSIC_DEFINITIONS as canonicalIntrinsicDefinitions } from "./core/intrinsics.js";
 export {
   PURE_MATH_RUNTIME_FEATURES,
   NUMERIC_COERCION_RUNTIME_FEATURES,
@@ -12,7 +12,7 @@ export {
   DYNAMIC_VALUE_RUNTIME_FEATURES,
   INTRINSIC_RUNTIME_FEATURES,
   PURE_MATH_HOST_CAPABILITIES,
-} from "../runtime/contracts/intrinsics.js";
+} from "./runtime/contracts/intrinsics.js";
 export type {
   PureMathRuntimeFeature,
   NumericCoercionRuntimeFeature,
@@ -28,7 +28,7 @@ export type {
   IntrinsicDefinition,
   IntrinsicVerificationCode,
   IntrinsicVerificationFailure,
-} from "../runtime/contracts/intrinsics.js";
+} from "./runtime/contracts/intrinsics.js";
 export {
   PURE_MATH_INTRINSIC_IDS,
   NUMERIC_COERCION_INTRINSIC_IDS,
@@ -38,7 +38,7 @@ export {
   DYNAMIC_VALUE_INTRINSIC_IDS,
   INTRINSIC_IDS,
   INTRINSIC_SIGNATURE_VERSION,
-} from "../core/intrinsic-vocabulary.js";
+} from "./core/intrinsic-vocabulary.js";
 export type {
   NumberBoundaryIntrinsicId,
   BooleanBoundaryIntrinsicId,
@@ -46,7 +46,7 @@ export type {
   DynamicValueIntrinsicId,
   IntrinsicId,
   IntrinsicSignatureVersion,
-} from "../core/intrinsic-vocabulary.js";
+} from "./core/intrinsic-vocabulary.js";
 export {
   F64_TO_EXTERNREF_INTRINSIC_SIGNATURE,
   EXTERNREF_TO_F64_INTRINSIC_SIGNATURE,
@@ -62,8 +62,8 @@ export {
   F64_BINARY_INTRINSIC_SIGNATURE,
   RUN_TIME_ABORT_INTRINSICS,
   isIntrinsicId,
-} from "../core/intrinsics.js";
-export { IntrinsicEffectEvidence, intrinsicEffectEvidence, verifyIntrinsicUse } from "../analysis/intrinsics.js";
+} from "./core/intrinsics.js";
+export { IntrinsicEffectEvidence, intrinsicEffectEvidence, verifyIntrinsicUse } from "./analysis/intrinsics.js";
 
 /** Historical runtime-feature view of the single canonical semantic table. */
 export const INTRINSIC_DEFINITIONS: Readonly<Record<IntrinsicId, IntrinsicDefinition>> = canonicalIntrinsicDefinitions;

@@ -5,7 +5,7 @@ import { IrBodyRouteAuditSession } from "../src/codegen/legacy-body-audit.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import type { IrObservedOutcome } from "../src/ir/outcomes.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
-import type { IrBodyRouteAuditPipeline, IrCompileRoute } from "../src/ir/host/standalone-route-manifest.js";
+import type { IrBodyRouteAuditPipeline, IrCompileRoute } from "../src/ir/standalone-route-manifest.js";
 import { ts } from "../src/ts-api.js";
 
 const ROUTES = [

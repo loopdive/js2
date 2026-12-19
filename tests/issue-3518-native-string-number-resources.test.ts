@@ -514,7 +514,7 @@ describe("actual owned native-string → flatten → scanner → unbox execution
 const deniedPatterns = [
   /\/src\/(checker|frontend|codegen|codegen-linear|legacy|compiler)\//,
   /\/src\/(ts-api|compiler|index)\.[cm]?[jt]s$/,
-  /\/src\/ir\/(from-ast|async-from-ast|identity|program-source|program-preparation|program-middleend|program-middleend-ir|program-native-async-source|program-logical-types)\.[cm]?[jt]s$/,
+  /\/src\/ir\/(from-ast|async\/async-from-ast|identity|prepared-program\/program-source|prepared-program\/program-preparation|prepared-program\/program-middleend|prepared-program\/program-middleend-ir|prepared-program\/program-native-async-source|prepared-program\/program-logical-types)\.[cm]?[jt]s$/,
   /\/src\/ir\/passes\/gvn\.[cm]?[jt]s$/,
   /\/node_modules\/(typescript|typescript7)\//,
 ];

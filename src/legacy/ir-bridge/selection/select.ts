@@ -125,7 +125,7 @@ import {
   mathCallee,
   type IrMathMethodPlan,
 } from "../../../ir/realm/math-method-table.js";
-import { admitAmbientGlobalFunctionCall } from "../../../ir/functions/ambient-global-function-call.js";
+import { admitAmbientGlobalFunctionCall } from "../../../ir/realm/ambient-global-function-call.js";
 import { admittedBuiltinProtoMember, type BuiltinProtoMemberLane } from "../../../ir/realm/builtin-proto-member.js";
 import * as objectStatics from "../../../ir/objects/object-statics.js";
 import {
@@ -166,7 +166,7 @@ export {
   MODULE_INIT_UNIT_NAME,
 } from "../../../ir/modules/module-init.js";
 
-import { binaryOpCapability, hostExternCapability, prefixOpCapability } from "../../../ir/host/capability.js";
+import { binaryOpCapability, hostExternCapability, prefixOpCapability } from "../../../ir/capability.js";
 import {
   nativeStaticRegExpBuilt,
   regExpLiteralBuilt,
@@ -13050,7 +13050,7 @@ export function extendsParentName(stmt: ts.ClassDeclaration | ts.ClassExpression
 }
 
 // #2135 — the operator predicates consume the shared capability table
-// (`src/ir/host/capability.ts`), the SAME source `from-ast.ts`'s lowering dispatch
+// (`src/ir/capability.ts`), the SAME source `from-ast.ts`'s lowering dispatch
 // asserts against. "claim-partial" is selector-accepted (the builder owns the
 // documented residual fallback); "defer" is selector-rejected up-front. The
 // former slice-11 "shape-only acceptance" block (`%` / `**` / `in` /

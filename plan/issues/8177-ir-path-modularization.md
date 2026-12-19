@@ -44,8 +44,8 @@ Measured on 3cdc3d84 (2026-12-19):
      smaller mixed files, then move the selector and the Linear glue to `src/legacy/ir-bridge/` too.
 3. [#8180](./8180-side-backends-to-src-experimental.md): the Porffor and bytecode side backends move to
    `src/experimental/` (lead decision: keep, do not delete). Unwired native building blocks stay in their layers.
-4. [#8181](./8181-ir-topic-subdirectories.md): 206 flat `src/ir` files move into 17 topic sub-directories; the entry
-   points and the 41 re-export files stay at the top.
+4. [#8181](./8181-ir-topic-subdirectories.md): 202 flat `src/ir` files move into 17 topic sub-directories; the entry
+   points and the 38 re-export files stay at the top.
 5. Split `from-ast.ts`, `lowerIrFunctionBody` and `IrFunctionBuilder` by concern.
 
 Children 2–5 get their own issue when they start. Each is a move or a split without a behaviour change: the proof

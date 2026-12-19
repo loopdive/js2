@@ -29,7 +29,7 @@ import {
   capabilityGlobalIntentMatches,
   externalCallableIntentMatches,
   hasExactRequiredCapabilityGlobal,
-} from "../host/capability-abi-validation.js";
+} from "./capability-abi-validation.js";
 import {
   buildPreparedComponentOwnershipIndex,
   terminalInventoryUnit,

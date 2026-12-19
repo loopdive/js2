@@ -48,8 +48,8 @@
 // Anything NOT in a table defaults to "defer" — new syntax is legacy-only
 // until a row (plus a lowering) claims it.
 
-import { ts, forEachChild } from "../../ts-api.js";
-import { demoteToLegacy } from "../../shared/contracts/ir-preparation-errors.js";
+import { ts, forEachChild } from "../ts-api.js";
+import { demoteToLegacy } from "../shared/contracts/ir-preparation-errors.js";
 
 export type IrOpCapability = "claim" | "claim-partial" | "defer";
 
@@ -246,7 +246,7 @@ export function assertNotDeferred(
   // legitimately: it is that selector's refusal, by name.
   if (cx.unselected) demoteToLegacy("body-shape-rejected", `${what} is capability-deferred in ${cx.funcName}`);
   throw new Error(
-    `ir/from-ast: internal capability violation — ${what} is capability-deferred (see src/ir/host/capability.ts) yet reached the builder post-claim in ${cx.funcName}. The selector and the capability table disagree; this is a compiler bug, not a fallback.`,
+    `ir/from-ast: internal capability violation — ${what} is capability-deferred (see src/ir/capability.ts) yet reached the builder post-claim in ${cx.funcName}. The selector and the capability table disagree; this is a compiler bug, not a fallback.`,
   );
 }
 

@@ -173,7 +173,7 @@ describe("typed GVN transaction diagnostics", () => {
       }});
       const { duplicateFunction } = await import('./tests/helpers/typed-middleend-fixtures.ts');
       const { createGvnCounters } = await import('./src/ir/passes/gvn-core.ts');
-      const { runHygienePassesIr } = await import('./src/ir/program-middleend-ir.ts');
+      const { runHygienePassesIr } = await import('./src/ir/prepared-program/program-middleend-ir.ts');
       const counters = createGvnCounters();
       runHygienePassesIr(duplicateFunction(), undefined, 'on', counters);
       assert.equal(counters.merged, 1);

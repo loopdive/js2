@@ -16,7 +16,7 @@ import {
   EXTERNREF_GLOBAL_INTRINSIC_SIGNATURE,
   INTRINSIC_DEFINITIONS,
   INTRINSIC_SIGNATURE_VERSION,
-} from "../src/ir/realm/intrinsics.js";
+} from "../src/ir/intrinsics.js";
 import {
   asBlockId,
   asValueId,

@@ -7,7 +7,7 @@ import { compile, type CompileResult, type IrObservedOutcome } from "../src/inde
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
-import { PURE_MATH_INTRINSIC_IDS, type IntrinsicId } from "../src/ir/realm/intrinsics.js";
+import { PURE_MATH_INTRINSIC_IDS, type IntrinsicId } from "../src/ir/intrinsics.js";
 import { forEachInstrDeep, irVal, type IrFunction, type IrInstrIntrinsic } from "../src/ir/nodes.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
 import { verifyIrFunction } from "../src/ir/verify.js";

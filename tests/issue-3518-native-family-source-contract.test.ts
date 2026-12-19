@@ -70,14 +70,14 @@ function callCensus(input: Parameters<typeof runtimeCallables.prepareIrProgramRu
 const ESTABLISHED_SOURCE_FREE_FORBIDDEN = [
   /\/src\/(checker|frontend|codegen|codegen-linear|legacy)\//,
   /\/src\/(ts-api|compiler|index)\.[cm]?[jt]s$/,
-  /\/src\/ir\/(from-ast|async-from-ast|identity|program-source|program-preparation|program-middleend)\.[cm]?[jt]s$/,
+  /\/src\/ir\/(from-ast|async\/async-from-ast|identity|prepared-program\/program-source|prepared-program\/program-preparation|prepared-program\/program-middleend)\.[cm]?[jt]s$/,
   /\/src\/ir\/passes\/gvn\.[cm]?[jt]s$/,
   /\/node_modules\/(typescript|typescript7)\//,
 ];
 const SOURCE_FREE_FORBIDDEN = [
   ...ESTABLISHED_SOURCE_FREE_FORBIDDEN,
   /\/src\/compiler\//,
-  /\/src\/ir\/(program-logical-types|program-native-async-source)\.[cm]?[jt]s$/,
+  /\/src\/ir\/(prepared-program\/program-logical-types|prepared-program\/program-native-async-source)\.[cm]?[jt]s$/,
 ];
 const SOURCE_FREE_GUARD = `data:text/javascript,${encodeURIComponent(`
   import {appendFileSync} from "node:fs";
@@ -440,7 +440,7 @@ describe("complete native family logical source preparation", () => {
       .map((line) => JSON.parse(line));
     expect(loaded.length).toBeGreaterThan(10);
     expect(loaded.every((row) => row.denied === false)).toBe(true);
-    expect(loaded.some((row) => row.url.includes("/src/ir/program-prepare-ir.ts"))).toBe(true);
+    expect(loaded.some((row) => row.url.includes("/src/ir/prepared-program/program-prepare-ir.ts"))).toBe(true);
   });
 
   it("retains every established preparation exclusion before adding the two source producers", () => {
@@ -464,8 +464,8 @@ describe("complete native family logical source preparation", () => {
     "../node_modules/typescript/lib/typescript.js",
     "../src/ir/prepared-program/program-logical-types.ts",
     "../src/ir/prepared-program/program-native-async-source.ts",
-    "../src/ir/program-logical-types.ts?admission-guard",
-    "../src/ir/program-native-async-source.ts#admission-guard",
+    "../src/ir/prepared-program/program-logical-types.ts?admission-guard",
+    "../src/ir/prepared-program/program-native-async-source.ts#admission-guard",
   ])("denies the actual forbidden import %s with exact URL/error/census attribution", (path) => {
     const url = new URL(path, import.meta.url).href;
     // Plain Node preserves suffixes before the exact guard rejects the requested URL.
