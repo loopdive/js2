@@ -74,7 +74,9 @@ destination `frontend-ts`, owner 8169, a module-specific `nextBoundary`):
   holds a handle (a family, or a union with a family member). It gets typed `capability-extern` storage when it
   is `let x: <family> | null = null` and every write is `null` or a certified producer result and every other
   use is a strict null comparison or a hand-off to a certified operation.
-- `src/ir/dom-certification.ts` — the plan type and `certifyIrStandaloneDomProgram`: census, interaction mode,
+- `src/ir/dom-capability-plan.ts` (round 2) — the type-only plan contract (destination `ir-core`) that
+  selection, lowering and codegen consume.
+- `src/ir/dom-certification.ts` — `certifyIrStandaloneDomProgram`: census, interaction mode,
   the closed-component check, slots. An unprovable slot refuses an interaction plan (one closed authority) and
   keeps ordinary storage in a dom@1 plan (the provider's subtree check guards its reads at run time, as on the
   base, where dom@1 never certified a slot).
@@ -113,7 +115,52 @@ table row; one source for lib-interface families; no new import cycle (one grant
 | 9 | Naming | `IrStandaloneDomFamily`, `exactDomFamily`, operation fields `receiverFamily`/`resultFamily`. |
 | 10 | Duplicated lib.dom path test | The detector calls `isLibDomSurfaceDeclaration`, which shares `libraryFile` with `isLibraryDeclaration`. |
 
+## Review round 2 (2026-12-19, verdict FAIL) — outcome per finding
+
+| # | Finding | Outcome |
+|---|---|---|
+| 1 (high) | The census certified listeners the dispatcher drops: click trapped `unreachable` | **Fixed.** `argumentFits` (`dom-operation-census.ts`) accepts a `native-callback-zero-void` argument only when `makeIrHostVoidCallbackResolver` (`host-extern.ts`) serves the call, the same resolver both front ends lower with, so the plan is the one authority root. `collectStandaloneDomCallbackAuthorityPlans` now throws on a plan listener the resolver refuses instead of skipping it. Refusal tests: empty body, expression body, parameter, value-returning, async. |
+| 2 (medium) | A top-level binding spelled like a provider import was certified; the binary failed provider validation | **Fixed.** `certifyIrStandaloneDomProgram` refuses when any top-level binding (function, class, enum, namespace, variable incl. destructuring, import) of a plan source is in the dom@1 or dom-interaction import-name set. The #3523 typed-DOM-ABI occupant test now asserts the refusal: only `env::__date_now` is imported, every DOM-touching terminal is refused at select with no prepared component, the four DOM-free helpers stay IR-emitted. The `it.fails` → `it` flip still holds. Note: this also refuses occupants that were served before (`function global_document()`, a used `let Element_set_innerHTML`, `class Node_appendChild`); an unused `let` occupant is dropped by the front end before certification and still renders. |
+| 3 | Layering | New type-only contract module `src/ir/dom-capability-plan.ts` (boundary row, destination `ir-core`): `IrStandaloneDomFamily`, `IrStandaloneDomArgumentBoundary`, `IrStandaloneDomOperation`, `DomModuleBindingCertifier`, `IrStandaloneDomCapabilityPlan`. `select.ts`, `from-ast.ts`, `dom-boundary.ts`, `calendar-resolvers.ts`, `integration.ts` and the codegen import the types from it. The duplicate argument-boundary union in `dom-boundary.ts` is folded in. Codegen reaches certification only through `dom-certification.ts` (`control-flow.ts` included, via a re-export of `conditionRequiresDocumentPresence`). The `dom-capability.ts` boundary row now matches its siblings (frontend-ts, owner 8169). |
+| 4 | `factoryResultFamily` checked one return, not every path | **Fixed.** The one `return` must be the body's last statement. `factoryFallOff` refuses. |
+| 5 | Unreachable `materialized` branch; redundant re-check | `existing.materialized` is an invariant throw; the post-merge `hasReservedStandaloneDomCallbackDispatch` re-check is gone. |
+| 6 | Always-true `name.text === row.member` | Removed. Calls are checked only by their resolved signature; `memberIsDeclaredByRow` applies to gets and sets. |
+| 7 | Nits | `8117` count for issue-3523 is 6. Follow-up [#8175](./8175-rename-calendar-named-dom-capability-seam.md) for the Calendar-named generic seam (touches `codegen/index.ts` and `integration.ts`, which the open host-removal slice #8262 also edits). The mixed IR on/off test asserts that IR on keeps Calendar's `main` (and IR off does not), that `extra` is legacy-compiled, and that a Calendar click changes the render. |
+
+**Probes `.tmp/rv2`** (mock DOM, every listener clicked; base = `80b3ebe1a2`, round 1 = `5949a18289`, round 2 = this head; IR on and off give the same verdict in every row):
+
+| Probe | Base | Round 1 | Round 2 |
+|---|---|---|---|
+| c1 `cbParam`, `cbReturn`, `cbAsync` | refused | click traps `unreachable` | refused |
+| c1 `factoryFallOff` | refused | run-time authority violation | refused |
+| c1 `ok`, `localListener`, `factoryShadow`, `exported2` | refused | renders, clicks dispatch | same as round 1 |
+| c1 forged receivers (`castRecv`, `anyRecv`, `paramForge`, `forgeChild`, `guardHide2`) | refused | run-time authority violation (the provider guard) | same as round 1 |
+| c1 other 15 | refused | refused | refused |
+| c2 (11 cases) | refused | renders / authority violation / refused | same as round 1 |
+| c3 `cal` | renders | renders | renders |
+| c3 `calOcc` | refused | provider validation fails | refused |
+| c3 `calCbParam` | click traps | click traps | refused |
+| c4 `occApp` | refused | IR on renders, IR off provider validation fails | refused |
+| c4 `occDoc` | refused | renders | refused |
+| c4 `occVar` (unused) | refused | renders | renders |
+| c5 `mixed` | refused | renders, clicks dispatch | same |
+| c6 `braced`, `unbracedIf` | refused | renders, clicks dispatch | same |
+| c6 `emptyBody`, `exprBody` | refused | click traps | refused |
+| c7 `occVarUsed`, `occClass` (new) | refused | renders | refused |
+
 ## Result
+
+**Round 2 (2026-12-19, head after merging main `f9ceb4379d`).** Calendar and Builtins standalone sha256, IR on and
+off, are unchanged (the four hashes below) and identical to main `f9ceb4379d`. `npm run -s check:prepared-bytes`:
+identical to main `f9ceb4379d` (805 lines). Tests: `tests/issue-8169-dom-program-certification.test.ts` 23/23
+(9 new: an interaction control, five callback refusals, a fall-off factory, two import-name occupants; all 8
+refusals fail on the round-1 head), `tests/issue-3523-ir-calendar-retirement.test.ts` passes, 9 further DOM
+acceptance files 95/95, `tests/issue-4576-standalone-dom-builtins.test.ts` fails the same 14 tests as main.
+Gates: typecheck, the ratchet chain (one `loc-budget-allow` for `src/ir/integration.ts` +1, see frontmatter),
+dead-exports, import cycles (the round-1 grant, unchanged), compiler-boundaries (inventory valid; no new
+enforced edge).
+
+**Round 1:**
 
 Measured 2026-12-19 on this branch against its base `80b3ebe1a2` and the pre-fix branch head `3b59e31513`; after merging
 main `a447ae8b9e`, bytes, `check:prepared-bytes`, the probes and the tests were re-run against that main.
