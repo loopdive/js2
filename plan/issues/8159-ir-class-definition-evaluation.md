@@ -15,7 +15,7 @@ area: ir
 goal: ir-full-coverage
 sprint: current
 parent: 7838
-depends_on: [7840, 7961, 8124, 8214]
+depends_on: [7840, 7961, 8109, 8124]
 related: [7488, 7928]
 loc-budget-allow:
   - src/ir/from-ast.ts
@@ -38,7 +38,7 @@ The not-passing files by select refusal:
 | "evaluates a computed key at its definition" | 13 |
 | generator method frame "cannot hold value N of type closure" | 12 |
 
-The rest-element refusal dates from #7961, before array rest elements were lowered (#8214,
+The rest-element refusal dates from #7961, before array rest elements were lowered (#8109,
 `dynamic-binding-pattern.ts` `arrayRest`); only an object rest element (ES2018) is still refused there.
 `extends` needs derived constructors, `super` and OrdinaryCreateFromConstructor of realm constructors: its own issue.
 
