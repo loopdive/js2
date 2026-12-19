@@ -151,10 +151,11 @@ export const methodAbort =
     b.abort(instr, `${method} ${detail}`, r);
 
 /**
- * (#7826) The RegExp protocol of a realm RegExp `regexp` is %RegExp.prototype%'s, whose properties no program changes
- * (the kernel aborts the write: `NativeRealmIntrinsic.fixed`), where `regexp`'s only own property is `lastIndex`: so
- * its `exec`, `constructor` and flags are the realm's and the realm's matcher answers for them. Then `then` with the
- * realm's i32 `js.object.regexp-global` answer, else the abort: any other own property may shadow one of them.
+ * (#7826) The RegExp protocol of a realm RegExp `regexp` is %RegExp.prototype%'s while no write has changed that
+ * object ((#8150) the realm's answer reads its guard mark: `NativeRealmIntrinsic.guarded`) and `regexp`'s only own
+ * property is `lastIndex`: so its `exec`, `constructor` and flags are the realm's and the realm's matcher answers for
+ * them. Then `then` with the realm's i32 `js.object.regexp-global` answer, else the abort: any other own property, or
+ * a changed prototype, may shadow one of them.
  */
 export function ownProtocol(
   b: ObjectStaticBuilders,

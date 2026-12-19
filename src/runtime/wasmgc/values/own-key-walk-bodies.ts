@@ -98,7 +98,10 @@ export function abortAtPartialReceivers(
 /** What the for-in snapshot reads beyond the walk: the kernel's carriers, chain and SameValue, and the string type. */
 export interface ForInKeysOperands extends BuiltinFunctionPrototypeOperands, OwnKeyWalkOperands {
   readonly anyStrTypeIdx: number;
-  /** (#8045) Where an object carries `globalEnumeration`: the kernel's list of its stored keys. */
+  /**
+   * (#8045) Where an object carries `globalEnumeration` or (#8150) the realm holds a partially materialized prototype:
+   * the kernel's list of its stored keys.
+   */
   readonly storedOwnKeys?: FuncHandle;
 }
 
@@ -116,7 +119,8 @@ export interface ForInKeysOperands extends BuiltinFunctionPrototypeOperands, Own
  * own properties are user additions only: the specification's are all non-enumerable, and nothing lies beyond it.
  *
  * (#8045) The Script's global object (`globalEnumeration`), as the walked object itself, lists its declared keys,
- * hides its hidden ones, then walks the keys it stores (a created or eval-instantiated property among them).
+ * hides its hidden ones, then walks the keys it stores (a created or eval-instantiated property among them). (#8150) So
+ * does a partially materialized prototype ({@link shapeLevel}), anywhere on the chain, without declared keys.
  */
 export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefinition {
   const [result, seen, cursor, next, keys, index, key, word, probe, hidden, atGlobal] = [
@@ -136,7 +140,11 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
     ]),
     get(hidden),
   ];
-  const global = globalLevel(d, { result, seen, cursor, key, atGlobal }, push);
+  const objectList = shapeLevel(d, { cursor, key }, () => push(seen), [
+    get(cursor),
+    { op: "call", funcIdx: d.ownKeys },
+  ]);
+  const global = globalLevel(d, { result, seen, cursor, key, atGlobal }, push, objectList);
   // A string key not seen on the way: it hides any later one of its name, and is listed when enumerable.
   const visit: Instr[] = [
     get(key),
@@ -234,10 +242,50 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
 }
 
 /**
+ * (#8150) The own-key list of the object at `cursor` where it is a partially materialized prototype (a
+ * `partialObjectShapes` row not seeded whole), else `otherwise`. Its hidden keys are built-in properties the realm does
+ * not store, each non-enumerable (§18: a built-in's properties are, unless specified otherwise), so the walk marks
+ * them seen (each hides a later key of its name) and lists the keys it stores.
+ */
+function shapeLevel(
+  d: ForInKeysOperands,
+  { cursor, key }: { readonly cursor: number; readonly key: number },
+  markSeen: () => Instr[],
+  otherwise: readonly Instr[],
+): Instr[] {
+  return d.partialObjectShapes.reduceRight<Instr[]>(
+    (rest, { singleton, hiddenKeys, whole }) =>
+      whole
+        ? rest
+        : [
+            { op: "local.get", index: cursor },
+            { op: "global.get", index: singleton },
+            { op: "call", funcIdx: d.sameValue },
+            {
+              op: "if",
+              blockType: { kind: "val", type: { kind: "externref" } },
+              then: [
+                ...hiddenKeys.flatMap((hidden): Instr[] => [
+                  ...structuredClone(hidden),
+                  { op: "local.set", index: key },
+                  ...markSeen(),
+                ]),
+                { op: "local.get", index: cursor },
+                { op: "call", funcIdx: d.storedOwnKeys! },
+              ],
+              else: rest,
+            },
+          ],
+    [...otherwise],
+  );
+}
+
+/**
  * (#8045) The for-in walk's handling of the global object `globalEnumeration` describes, where the realm holds it: the
  * own-key list of the object at `cursor`, which for the global object first lists its declared keys and marks its
  * hidden ones seen, and the abort of a stored array index `key` of the global object, which would precede them. A
- * global object reached as a prototype aborts: its declared keys would skip the seen test.
+ * global object reached as a prototype aborts: its declared keys would skip the seen test. Any other object's list is
+ * `objectList`.
  */
 function globalLevel(
   d: ForInKeysOperands,
@@ -249,12 +297,13 @@ function globalLevel(
     readonly atGlobal: number;
   },
   push: (list: number) => Instr[],
+  objectList: readonly Instr[],
 ): { readonly ownKeyList: Instr[]; readonly storedKey: Instr[]; readonly locals: readonly string[] } {
   const { result, seen, cursor, key, atGlobal } = locals;
   const get = (local: number): Instr => ({ op: "local.get", index: local });
   const ownKeys = (funcIdx: FuncHandle): Instr[] => [get(cursor), { op: "call", funcIdx }];
   const enumerated = enumeratedGlobal(d);
-  if (!enumerated) return { ownKeyList: ownKeys(d.ownKeys), storedKey: [], locals: [] };
+  if (!enumerated) return { ownKeyList: [...objectList], storedKey: [], locals: [] };
   const listed = (names: readonly string[], lists: readonly number[]): Instr[] =>
     names.flatMap((name) => [...d.text(name), { op: "local.set", index: key }, ...lists.flatMap(push)]);
   const atLevel = (flag: number): Instr[] => [
@@ -280,7 +329,7 @@ function globalLevel(
           ...atLevel(1),
           ...ownKeys(d.storedOwnKeys!),
         ],
-        else: [...atLevel(0), ...ownKeys(d.ownKeys)],
+        else: [...atLevel(0), ...objectList],
       },
     ],
     storedKey: [
