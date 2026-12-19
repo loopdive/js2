@@ -247,8 +247,9 @@ export interface ProgramObjects {
    */
   readonly reflectLists?: true;
   /**
-   * (#8157) The source reads a property descriptor (`getOwnPropertyDescriptor` of `Object` or `Reflect`), the only
-   * value that holds a realm accessor's getter.
+   * (#8157) The source may read a property descriptor (`getOwnPropertyDescriptor` of `Object` or `Reflect`, called,
+   * read as a value or reached through an escaping `Object`): the read of the realm's ones that answers an accessor's
+   * getter as a value.
    */
   readonly readsDescriptors?: true;
   readonly realmFamilies: ReadonlySet<RealmFamily>;

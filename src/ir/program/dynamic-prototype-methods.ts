@@ -138,12 +138,12 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
 
 /** The rung of the one function object `id`, answering `algorithm` where the callee is it. */
 const identityRung = (
-  id: string,
+  id: string | readonly string[],
   algorithm: Algorithm,
   named: Pick<BuiltinRung, "name" | "thisless" | "realmCalls">,
 ): BuiltinRung => ({
   ...named,
-  ids: [id],
+  ids: typeof id === "string" ? [id] : id,
   test: (b, call) => identityTest(b, call.instr, id, call.callee, (r) => algorithm(b, call, r)),
 });
 
@@ -171,6 +171,12 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
 const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
   realmCall("js.object.call-getter", [callee, receiver], result),
 ];
+
+/** (#8157) One rung for every native getter of the program's families: one membership test, one call. */
+function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
+  const ids = NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held);
+  return ids.length === 0 ? [] : [identityRung(ids, nativeGetter, {})];
+}
 
 /** (#8083) Array's statics: IsArray reads no `this`, `from` and `of` construct theirs. */
 const ARRAY_STATIC_ALGORITHMS = { isArray, from: arrayFrom, of: arrayOf };
@@ -351,12 +357,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "stringIterator") && objects.iteratorKey
       ? [identityRung(STRING_ITERATOR_ID, stringIteratorMethod, {})]
       : []),
-    // (#8157) The native getters, which only a descriptor's `get` read as a value reaches.
-    ...(objects.readsDescriptors
-      ? NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, ids]) =>
-          ids.map((id) => identityRung(id, nativeGetter, {})),
-        )
-      : []),
+    // (#8157) The native getters, held as values through a property descriptor's `get`.
+    ...(objects.readsDescriptors ? nativeGetterRungs(program) : []),
     // (#8071) `then` and `catch`, and the resolving functions' built-ins, which only the realm's caller reaches.
     ...(holdsFamily(program, "promise")
       ? PROMISE_ALGORITHMS.map(({ id, algorithm, ...named }) => identityRung(id, algorithm, named))

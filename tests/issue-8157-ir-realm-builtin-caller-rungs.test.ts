@@ -4,11 +4,25 @@
 // `flags` and `source` getters, Symbol's `description`), called through a value read from its property descriptor:
 // the realm's built-in caller answers it with the kernel's own call. Each program is checked against node
 // (tests/helpers/prepared-node-agreement.ts).
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { NATIVE_GETTER_IDS } from "../src/ir/program/builtin-prototype-keys.js";
+import { NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
+import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../src/shared/contracts/realm-species.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions(), freshRealmOut);
+
+describe("#8157 — the caller's native getters", () => {
+  it("are every catalog getter with a native algorithm but the species getters (not in this slice)", () => {
+    const species = new Set(SPECIES_CONSTRUCTORS.map(speciesGetterId));
+    const native = NATIVE_REALM_CATALOG.intrinsics
+      .filter(({ callable }) => callable?.implementation === "native" && callable.initialName.startsWith("get "))
+      .map(({ id }) => id)
+      .filter((id) => !species.has(id));
+    expect(NATIVE_GETTER_IDS.flatMap(([, ids]) => ids).sort()).toEqual(native.sort());
+  });
+});
 
 describe("#8157 — native getters called through a value agree with node", () => {
   it.each([
@@ -39,6 +53,8 @@ var out = (get(DataView.prototype, "buffer").call(dv) === b) + "|" + get(DataVie
   + te(function () { return get(DataView.prototype, "buffer").call(b); })
   + te(function () { return get(DataView.prototype, "buffer").call(ta); });`,
     ],
+    // `flags` reads its flag getters in the spec's order (…, unicode, unicodeSets, sticky); Node 22 reads `sticky`
+    // before `unicodeSets`, so no program here logs a read of both.
     [
       "RegExp getters: a RegExp, RegExp.prototype, flags over an ordinary object's own getters",
       `function te(g) { try { return String(g()); } catch (e) { return e instanceof TypeError ? "TE" : "other"; } }
@@ -48,6 +64,15 @@ var o = { get global() { log += "g"; return 1; }, get sticky() { log += "y"; ret
 var out = get("global").call(/a/g) + "|" + get("global").call(/a/) + "|" + get("global").call(RegExp.prototype)
   + "|" + get("source").call(/ab+/) + "|" + get("flags").call(/a/gim) + "|" + get("flags").call(o) + log
   + te(function () { return get("global").call({}); }) + te(function () { return get("flags").call(1); });`,
+    ],
+    [
+      "a descriptor read through an alias of Object and through a computed member of it",
+      `var O = Object;
+var m = new Map(); m.set(1, 1);
+var g = O.getOwnPropertyDescriptor(Map.prototype, "size").get;
+var k = "getOwnPropertyDescriptor";
+var h = Object[k](Map.prototype, "size").get;
+var out = g.call(m) + "|" + h.call(m);`,
     ],
     [
       "Symbol.prototype.description and a getter read through Reflect",
