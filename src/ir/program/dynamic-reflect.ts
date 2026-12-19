@@ -29,7 +29,7 @@ import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from 
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { ownKeyList, unlessUnheldOwnKey } from "./own-property-guards.js";
-import { computedMemberAccess, constantArgumentOf } from "./dynamic-member-access.js";
+import { computedMemberAccess, constantArgumentOf, type ProxyArms } from "./dynamic-member-access.js";
 
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /**
@@ -133,53 +133,90 @@ const construct: Algorithm = (b, call, result) => {
 };
 
 /**
- * §28.1.3 Reflect.defineProperty: ToPropertyKey, ToPropertyDescriptor and [[DefineOwnProperty]], answering `true`.
- * The realm's define throws where the operation fails, so where it could answer `false` (a target that is not
- * extensible or is an array, or an own property that is not configurable) the call is the run-time abort.
+ * §28.1.3 Reflect.defineProperty: ToPropertyKey, ToPropertyDescriptor and [[DefineOwnProperty]], its Boolean
+ * answered ({@link ordinaryDefine}); (#8166) a proxy's is its trap's.
  */
 const defineProperty: Steps = (b, { instr }, target, operands, result) => {
   const [key, attributes] = operands as [IrValueId, IrValueId];
   const property = b.fresh();
-  const define: Arm = (r) => {
-    const [extensible, array, ordinary, descriptor, absent, open, both, certain] = Array.from({ length: 8 }, b.fresh);
-    const configurable = (s: IrValueId): IrInstr[] => {
-      const value = b.fresh();
-      const read = getNamed(b, descriptor, "configurable", value);
-      return [...read.instrs, read.get, b.intrinsic(instr, "js.value.to_boolean", [value], s)];
-    };
-    const isArray = (kind: CarrierKind, s: IrValueId) => arrayBrandOfKind(b, target, kind)(s);
-    return [
-      realmCall("js.object.is-extensible", [target], extensible),
-      ...b.kindChain(instr, target, array, isArray, b.kinds.kindsOf(target), BOOLEAN),
-      { kind: "unary", op: "i32.eqz", rand: array, result: ordinary, resultType: BOOLEAN },
-      realmCall("js.object.own-descriptor", [target, property], descriptor),
-      ...b.kindTest(instr, "undefined", descriptor, absent),
-      b.branch(absent, (s) => [booleanConst(true, s)], configurable, open, BOOLEAN),
-      { kind: "binary", op: "i32.and", lhs: extensible, rhs: ordinary, result: both, resultType: BOOLEAN },
-      { kind: "binary", op: "i32.and", lhs: both, rhs: open, result: certain, resultType: BOOLEAN },
-      b.branch(
-        certain,
+  const ordinary =
+    (object: IrValueId): Arm =>
+    (r) =>
+      b.splitKinds(
+        instr,
+        attributes,
+        (kind) => IS_OBJECT[kind],
         (s) => [
-          realmCall("js.object.descriptor-define", [target, property, attributes]),
+          ...ordinaryDefine(b, instr, object, property, attributes, key)(b.fresh()),
           ...boxedBoolean(b, instr, (t) => [booleanConst(true, t)], s),
         ],
-        (s) => b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s),
+        () => (s) => typeErrorAnswer(b, instr, "Property description must be an object", s),
         r,
         CARRIER,
-      ),
-    ];
-  };
-  const described = b.splitKinds(
-    instr,
-    attributes,
-    (kind) => IS_OBJECT[kind],
-    unlessUnheldOwnKey(b, instr, b.program, target, constantArgumentOf(b.definitions, key), define, property),
-    () => (r) => typeErrorAnswer(b, instr, "Property description must be an object", r),
-    result,
-    CARRIER,
-  );
-  return [...toPropertyKey(b, instr, key, property), ...described];
+      );
+  const proxied =
+    (proxies: ProxyArms, proxy: IrValueId): Arm =>
+    (r) =>
+      boxedBoolean(
+        b,
+        instr,
+        (s) => proxies.internal(instr, "defineProperty", proxy, [property, attributes, "answer"], s),
+        r,
+      );
+  return [
+    ...toPropertyKey(b, instr, key, property),
+    ...withProxies(b, instr, target, proxied, ordinary, CARRIER)(result),
+  ];
 };
+
+/**
+ * [[DefineOwnProperty]](property, ToPropertyDescriptor(attributes)) of `target`, no proxy, where it answers `true`,
+ * its value unread. The realm's define throws where the operation fails, so where it could answer `false` (a target
+ * that is not extensible or is an array, or an own property that is not configurable) it is the run-time abort.
+ * `operand` is the value the key was converted from.
+ */
+export const ordinaryDefine =
+  (
+    b: ObjectStaticBuilders,
+    instr: IrInstr,
+    target: IrValueId,
+    property: IrValueId,
+    attributes: IrValueId,
+    operand: IrValueId = property,
+  ): Arm =>
+  (result) => {
+    const define: Arm = (r) => {
+      const [extensible, array, ordinary, descriptor, absent, open, both, certain] = Array.from({ length: 8 }, b.fresh);
+      const configurable = (s: IrValueId): IrInstr[] => {
+        const value = b.fresh();
+        const read = getNamed(b, descriptor, "configurable", value);
+        return [...read.instrs, read.get, b.intrinsic(instr, "js.value.to_boolean", [value], s)];
+      };
+      const isArray = (kind: CarrierKind, s: IrValueId) => arrayBrandOfKind(b, target, kind)(s);
+      return [
+        realmCall("js.object.is-extensible", [target], extensible),
+        ...b.kindChain(instr, target, array, isArray, b.kinds.kindsOf(target), BOOLEAN),
+        { kind: "unary", op: "i32.eqz", rand: array, result: ordinary, resultType: BOOLEAN },
+        realmCall("js.object.own-descriptor", [target, property], descriptor),
+        ...b.kindTest(instr, "undefined", descriptor, absent),
+        b.branch(absent, (s) => [booleanConst(true, s)], configurable, open, BOOLEAN),
+        { kind: "binary", op: "i32.and", lhs: extensible, rhs: ordinary, result: both, resultType: BOOLEAN },
+        { kind: "binary", op: "i32.and", lhs: both, rhs: open, result: certain, resultType: BOOLEAN },
+        b.branch(
+          certain,
+          (s) => [
+            realmCall("js.object.descriptor-define", [target, property, attributes]),
+            b.unreadAnswer(instr, s, CARRIER),
+          ],
+          (s) => b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s),
+          r,
+          CARRIER,
+        ),
+      ];
+    };
+    const known = constantArgumentOf(b.definitions, operand);
+    return unlessUnheldOwnKey(b, instr, b.program, target, known, define, property)(result);
+  };
 
 /** §28.1.4 Reflect.deleteProperty: [[Delete]] (`computedMemberAccess`, the sloppy `delete`'s), its Boolean answered. */
 const deleteProperty: Steps = (b, { instr }, target, [key], r) =>

@@ -100,6 +100,7 @@ import {
 import {
   buildDescriptorDefineDefinition,
   buildDescriptorsDefineDefinition,
+  buildDescriptorFieldsDefinition,
   buildOwnDescriptorDefinition,
   buildSetIntegrityDefinition,
   buildTestIntegrityDefinition,
@@ -1131,6 +1132,17 @@ const ROWS = {
     literals: DESCRIPTOR_RECORD_LITERALS,
     body: (dependencies, tx, helpers) =>
       buildDescriptorsDefineDefinition(objectStaticOperands(dependencies, tx), helpers!.toPropertyDescriptor),
+  },
+  "js.object.descriptor-fields": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [] },
+    readsDescriptors: true,
+    literals: DESCRIPTOR_RECORD_LITERALS,
+    body: (dependencies, tx, helpers) =>
+      buildDescriptorFieldsDefinition(
+        objectStaticOperands(dependencies, tx),
+        helpers!.toPropertyDescriptor,
+        dependencies.descriptors.defineData.handle,
+      ),
   },
   "js.object.call-getter": { binds: ({ kernel }) => kernel.functions.method0 },
   "js.object.is-extensible": { binds: ({ kernel }) => kernel.functions.isExtensible },

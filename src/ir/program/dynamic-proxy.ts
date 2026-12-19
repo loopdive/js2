@@ -16,6 +16,7 @@ import type { IrType } from "../core/types.js";
 import { PROXY_LENGTH, type ObjectTrap, type ProxyTrap } from "../../shared/contracts/proxy.js";
 import {
   byProxy,
+  definePropertyOrThrow,
   hasProperty,
   paddedArguments,
   toPropertyKey,
@@ -47,6 +48,7 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { unlessUnheldOwnKey } from "./own-property-guards.js";
+import { ordinaryDefine } from "./dynamic-reflect.js";
 
 type WriteMode = Extract<MemberSite["mode"], { readonly kind: "write" }>;
 
@@ -137,6 +139,8 @@ interface InternalMethod {
   readonly called: (target: IrValueId, answer: IrValueId, result: IrValueId) => IrInstr[];
   /** The trap's arguments after the target. */
   readonly operands: readonly IrValueId[];
+  /** (#8166) The steps of the operation that precede the trap's lookup (Object.defineProperty's ToPropertyDescriptor). */
+  readonly before?: readonly IrInstr[];
   /** The internal method of the target (no proxy). */
   readonly forward: (target: IrValueId) => Arm;
 }
@@ -265,7 +269,11 @@ function internalMethod(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueI
         ...b.kindChain(instr, trap.value, r, call, b.kinds.kindsOf(trap.value), resultType),
       ];
     };
-  return (r) => [...chain.instrs, ...byProxy(b, instr, chain.reached, trapped, method.forward, resultType)(r)];
+  return (r) => [
+    ...(method.before ?? []),
+    ...chain.instrs,
+    ...byProxy(b, instr, chain.reached, trapped, method.forward, resultType)(r),
+  ];
 }
 
 /** The TypeError `'trap' on proxy: …` where the Boolean `violated` is true, else nothing; its value is unread. */
@@ -352,6 +360,36 @@ function unless(
     b.branch(set, (s) => [booleanConst(false, s)], when, result, BOOLEAN),
   ];
 }
+
+/** `when` where the descriptor object has the field `field` and it is false, else `false`, into the Boolean `result`. */
+function whereSetFalse(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  descriptor: IrValueId,
+  field: string,
+  when: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const [value, unset] = [b.fresh(), b.fresh()];
+  const read = getNamed(b, descriptor, field, value);
+  return [
+    ...read.instrs,
+    read.get,
+    ...b.kindTest(instr, "undefined", value, unset),
+    b.branch(
+      unset,
+      (s) => [booleanConst(false, s)],
+      (s) => unless(b, instr, descriptor, field, when, s),
+      result,
+      BOOLEAN,
+    ),
+  ];
+}
+
+/** `present` where the Boolean `absent` (the target's own property is) is false, else `absentAnswer`. */
+const unlessAbsent =
+  (b: ObjectStaticBuilders, absent: IrValueId, present: Arm, absentAnswer: boolean): Arm =>
+  (result) => [b.branch(absent, (s) => [booleanConst(absentAnswer, s)], present, result, BOOLEAN)];
 
 /**
  * §10.5.8 step 10 and §10.5.9 step 10: a non-configurable own property of the target fixes what the trap may answer.
@@ -749,25 +787,8 @@ function reportedDescriptor(
     (r) => {
       const [extensible, scratch, completed] = [b.fresh(), b.fresh(), b.fresh()];
       const [absent, unconfigurable, unwritable] = [b.fresh(), b.fresh(), b.fresh()];
-      const unlessAbsent =
-        (when: Arm, absentAnswer: boolean): Arm =>
-        (s) => [b.branch(absent, (t) => [booleanConst(absentAnswer, t)], when, s, BOOLEAN)];
-      const writableField = (s: IrValueId): IrInstr[] => {
-        const [writable, unset] = [b.fresh(), b.fresh()];
-        const read = getNamed(b, completed, "writable", writable);
-        return [
-          ...read.instrs,
-          read.get,
-          ...b.kindTest(instr, "undefined", writable, unset),
-          b.branch(
-            unset,
-            (t) => [booleanConst(false, t)],
-            (t) => unless(b, instr, completed, "writable", (u) => flag(b, instr, current, "writable", u), t),
-            s,
-            BOOLEAN,
-          ),
-        ];
-      };
+      const writableField: Arm = (s) =>
+        whereSetFalse(b, instr, completed, "writable", (t) => flag(b, instr, current, "writable", t), s);
       return [
         realmCall("js.object.is-extensible", [ordinary], extensible),
         realmCall("js.object.create-null", [], scratch),
@@ -780,11 +801,11 @@ function reportedDescriptor(
           instr,
           completed,
           "configurable",
-          unlessAbsent((s) => flag(b, instr, current, "configurable", s), true),
+          unlessAbsent(b, absent, (s) => flag(b, instr, current, "configurable", s), true),
           unconfigurable,
         ),
         invariant(b, instr, "getOwnPropertyDescriptor", unconfigurable),
-        ...unless(b, instr, completed, "configurable", unlessAbsent(writableField, false), unwritable),
+        ...unless(b, instr, completed, "configurable", unlessAbsent(b, absent, writableField, false), unwritable),
         invariant(b, instr, "getOwnPropertyDescriptor", unwritable),
         carried(completed, r),
       ];
@@ -838,11 +859,96 @@ const getOwnPropertyDescriptor: ObjectTrapMethods["getOwnPropertyDescriptor"] = 
   forward: (target) => ownDescriptor(b, instr, target, key, (descriptor) => (r) => [carried(descriptor, r)]),
 });
 
+/**
+ * §10.5.6 steps 10-16 for a trap's `true` answer, against the target's own property `current` and IsExtensible of the
+ * target, read after the trap: `record` (Desc) compatible with `current`; a non-configurable Desc needs a
+ * non-configurable own property, (ES2020) a non-writable one a property that is not a writable, non-configurable
+ * data property.
+ */
+function definedOnTarget(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  target: IrValueId,
+  key: IrValueId,
+  record: IrValueId,
+): IrInstr[] {
+  const check =
+    (ordinary: IrValueId) =>
+    (current: IrValueId): Arm =>
+    (r) => {
+      const [extensible, absent, unconfigurable, unwritable] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+      const writableData: Arm = (s) =>
+        unless(b, instr, current, "configurable", (t) => flag(b, instr, current, "writable", t), s);
+      return [
+        realmCall("js.object.is-extensible", [ordinary], extensible),
+        ...b.kindTest(instr, "undefined", current, absent),
+        ...compatible(b, key, current, absent, extensible, record),
+        ...whereSetFalse(
+          b,
+          instr,
+          record,
+          "configurable",
+          unlessAbsent(b, absent, (s) => flag(b, instr, current, "configurable", s), true),
+          unconfigurable,
+        ),
+        invariant(b, instr, "defineProperty", unconfigurable),
+        ...whereSetFalse(b, instr, record, "writable", unlessAbsent(b, absent, writableData, false), unwritable),
+        invariant(b, instr, "defineProperty", unwritable, r),
+      ];
+    };
+  const read = (ordinary: IrValueId) => ownDescriptor(b, instr, ordinary, key, check(ordinary));
+  return ordinaryTarget(b, instr, target, read, CARRIER)(b.fresh());
+}
+
+/**
+ * §10.5.6 [[DefineOwnProperty]](key, Desc): Desc is ToPropertyDescriptor(attributes), run before the trap's lookup and
+ * kept as a new object holding its fields alone (`record`); the trap gets FromPropertyDescriptor(Desc), another such
+ * object, and its `true` answer is checked against the target ({@link definedOnTarget}). Without a trap, the target's
+ * own [[DefineOwnProperty]], whose `false` is `failure`.
+ */
+const defineProperty: ObjectTrapMethods["defineProperty"] = (b, instr, [key, attributes, failure]) => {
+  const [record, descriptor] = [b.fresh(), b.fresh()];
+  const converted: Arm = (r) => {
+    const object = b.fresh();
+    return [
+      realmCall("js.object.create-null", [], object),
+      realmCall("js.object.descriptor-fields", [object, attributes]),
+      carried(object, r),
+    ];
+  };
+  const defined = (target: IrValueId): Arm =>
+    failure === "throw"
+      ? definePropertyOrThrow(b, instr, target, key, record, (r) => [b.unreadAnswer(instr, r, CARRIER)])
+      : ordinaryDefine(b, instr, target, key, record);
+  return {
+    trap: "defineProperty",
+    resultType: BOOLEAN,
+    before: [
+      ...b.splitKinds(
+        instr,
+        attributes,
+        (kind) => IS_OBJECT[kind],
+        converted,
+        () => (r) => typeErrorAnswer(b, instr, "Property description must be an object", r),
+        record,
+        CARRIER,
+      ),
+      realmCall("js.object.create-default", [], descriptor),
+      realmCall("js.object.descriptor-fields", [descriptor, record]),
+    ],
+    operands: [key, descriptor],
+    called: (target, answer, result) =>
+      booleanTrapResult(b, instr, answer, true, () => definedOnTarget(b, instr, target, key, record), result),
+    forward: (target) => (r) => [...defined(target)(b.fresh()), booleanConst(true, r)],
+  };
+};
+
 const OBJECT_TRAP_METHODS: ObjectTrapMethods = {
   getPrototypeOf,
   isExtensible,
   preventExtensions,
   getOwnPropertyDescriptor,
+  defineProperty,
 };
 
 /** (#8039) What a proxy answers (`MemberAccessBuilders.proxies`), where the program holds proxies. */
