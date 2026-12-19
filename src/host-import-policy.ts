@@ -59,15 +59,6 @@ const VALUE_ADAPTER_BUILTINS = new Set([
 const INSTANCE_LIFECYCLE_PREFIXES = ["__register_"] as const;
 
 /**
- * (#7091) Is this extern class an ECMAScript builtin rather than a platform
- * capability? The IR's platform-extern lane (JS environment, native regime)
- * admits only the classes `classifyHostImport` calls `platform-capability`.
- */
-export function isEcmascriptExternClass(className: string): boolean {
-  return ECMASCRIPT_EXTERN_CLASSES.has(className);
-}
-
-/**
  * (#6979) ECMAScript builtins. The native semantic regime owns them, so a host
  * extern-class import of one is a retired host-semantic import (compile error),
  * while any other declared class stays an embedder capability. RegExp, Date and

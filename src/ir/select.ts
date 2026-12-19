@@ -156,7 +156,7 @@ import {
   closureLiteralDefaultParamStart as plannedClosureDefaultStart,
   closureParameterTypeIsBuildable,
 } from "./select-closure-literal.js";
-import type { IrAmbientClassCallResolver, IrHostVoidCallbackResolver } from "./host-extern.js";
+import type { IrHostVoidCallbackResolver } from "./host-extern.js";
 import type { IrPromiseDelayResolver } from "./promise-delay.js";
 import type { IrRuntimeEvalFunctionAnswers } from "./runtime-eval-boundary-plan.js";
 import {
@@ -167,13 +167,8 @@ import {
 import { collectModuleInitPopulation, makeModuleInitSynthetic, MODULE_INIT_UNIT_NAME } from "./module-init.js";
 export { collectModuleInitPopulation, makeModuleInitSynthetic, MODULE_INIT_UNIT_NAME } from "./module-init.js";
 
-import { binaryOpCapability, domSurfaceCapability, hostExternCapability, prefixOpCapability } from "./capability.js";
-import {
-  hostRegExpBuilt,
-  nativeStaticRegExpBuilt,
-  regExpLiteralBuilt,
-  type RegExpBuildAnswers,
-} from "./regexp-literal-admission.js";
+import { binaryOpCapability, hostExternCapability, prefixOpCapability } from "./capability.js";
+import { nativeStaticRegExpBuilt, regExpLiteralBuilt, type RegExpBuildAnswers } from "./regexp-literal-admission.js";
 import { stringUseRefusal } from "./select-string-uses.js";
 import { nativeBufferOperationParts, type IrNativeBufferSurfacePlan } from "./native-buffer-surface.js";
 import type { IrStandaloneDomCapabilityPlan, IrStandaloneDomOperation } from "./dom-capability.js";
@@ -566,24 +561,6 @@ export interface IrSelectionOptions extends IrAsyncSelectionOptions, IrGenerator
    *  strictNoHostImports). Gates the host-extern capability. */
   readonly jsHostExterns?: boolean;
   /**
-   * (#7091) Platform-capability extern lane. Present only in a JavaScript
-   * environment whose module keeps the JS value bridge while the semantic
-   * provider regime is native (`jsHostExterns` stays false there: no implicit
-   * host SEMANTIC import). Platform capabilities — DOM and other declared
-   * external APIs, which `classifyHostImport` calls `platform-capability` —
-   * are still the environment's, and their native-string / closure arguments
-   * cross as carriers the runtime's platform-arg marshal converts. Answers
-   * whether one extern class name belongs to that lane; ECMAScript builtins
-   * and `console` never do (they keep their native / host-free-sink arms).
-   */
-  readonly platformExternClass?: (className: string) => boolean;
-  /**
-   * (#7091) The ambient globals whose `global_<name>` handle the platform lane
-   * registers (legacy `collectDeclaredGlobals`). A platform-class global
-   * outside it (`performance` — natively lowered in the regime) stays deferred.
-   */
-  readonly platformHostGlobal?: (name: string) => boolean;
-  /**
    * (#4576) Exact checker-owned standalone DOM subtree plan. This is a
    * provider capability, not permission to enable the generic host-extern
    * surface: `jsHostExterns` remains false. The plan is all-or-nothing for its
@@ -765,8 +742,6 @@ export interface IrSelectionOptions extends IrAsyncSelectionOptions, IrGenerator
   readonly forInHeadValueIsDynamicCarrier?: boolean;
   /** (#3214 A+B1) Checker-backed imports; omitted by host-free and bare selector callers. */
   readonly importedFunctions?: IrImportedFunctionResolver;
-  /** (#3657) Checker-certified class-member calls to same-file primitive host stubs. */
-  readonly ambientClassCalls?: IrAmbientClassCallResolver;
   /**
    * (#3214 B2) Checker-certified direct ambient `addEventListener` callback
    * sites. Omitted in host-free modes and bare selector callers so arrows do
@@ -1703,33 +1678,9 @@ function armHostGlobalResolvers(sourceFile: ts.SourceFile, options: IrSelectionO
   const resolver = options?.resolveHostGlobal ?? null;
   currentHostGlobalResolver = resolver && !deferred ? resolver : null;
   currentDeferredHostGlobalResolver = resolver && deferred ? resolver : null;
-  // (#7091) The platform lane splits the one resolver by class: platform
-  // capability globals (`document`, `window`, …) arm the live resolver, every
-  // other ambient global (`console`, ECMAScript-shaped ones) stays on the
-  // deferred one, so the host-free console sink and the honest
-  // `host-surface-unavailable` reason are unchanged for them.
-  const platform = deferred ? options?.platformExternClass : undefined;
-  const platformGlobal = options?.platformHostGlobal;
-  if (resolver && platform && platformGlobal) {
-    const admits = (node: ts.Identifier, className: string): boolean =>
-      platform(className) && platformGlobal(node.text);
-    currentHostGlobalResolver = (node) => {
-      const className = resolver(node);
-      return className !== undefined && admits(node, className) ? className : undefined;
-    };
-    currentDeferredHostGlobalResolver = (node) => {
-      const className = resolver(node);
-      return className !== undefined && !admits(node, className) ? className : undefined;
-    };
-  }
   const candidate = options?.standaloneDomCapability;
   currentStandaloneDomCapability =
-    candidate &&
-    candidate.sourceFile === sourceFile &&
-    domSurfaceCapability(jsHostExternsEnabled(options), true) !== "defer" &&
-    !jsHostExternsEnabled(options)
-      ? candidate
-      : null;
+    candidate && candidate.sourceFile === sourceFile && !jsHostExternsEnabled(options) ? candidate : null;
   currentNativeBufferSurface = options?.nativeBufferSurface ?? null;
 }
 
@@ -3175,16 +3126,13 @@ function concreteDynamicAssignmentOperandIsBuildable(candidate: ts.Expression): 
  * (#7117) Has `recv.<name>(…arity args)` on a dynamic receiver an exact
  * lowering on this lane? A user method name with at most one argument takes
  * the generic `__ir_dyn_method_call_N` → `__extern_method_call` (open
- * `$Object` / instance / closure dispatch). Off the host lanes a built-in
- * prototype method name — and any wider call — needs brand dispatch: the
- * native runtime answers `undefined` for a primitive or vec receiver
- * (`list.join(", ")` measured), so it takes the per-(method, arity) wrapper
- * built from legacy's emitters. A host lane keeps its generic JS call
- * (`host-dynamic-method-call`) for at most one argument.
+ * `$Object` / instance / closure dispatch). A built-in prototype method name —
+ * and any wider call — needs brand dispatch: the native runtime answers
+ * `undefined` for a primitive or vec receiver (`list.join(", ")` measured), so
+ * it takes the per-(method, arity) wrapper built from legacy's emitters.
  */
 function dynamicMethodCallIsAdmitted(name: string, arity: number): boolean {
-  if (!irDynamicMethodCallNeedsWrapper(name, arity) || dynamicMethodCallTakesWrapper(name, arity)) return true;
-  return arity <= 1 && currentSelectionOptions?.supportsBackendCapability?.("host-dynamic-method-call") === true;
+  return !irDynamicMethodCallNeedsWrapper(name, arity) || dynamicMethodCallTakesWrapper(name, arity);
 }
 
 /** (#7119) Does `recv.<name>(…arity args)` on a dynamic receiver lower through the brand-dispatch wrapper? */
@@ -9065,15 +9013,6 @@ const SELECTOR_REGEXP_LANE: RegExpBuildAnswers = {
   isLibOnlyBinding: selectorSeesLibOnlyBinding,
 };
 
-/**
- * Is the host RegExp (`env.RegExp_new`, the `RegExp` extern class) unavailable
- * on this lane? Every RegExp construct the IR would lower through it — a
- * literal, `new RegExp(…)`, a method on a RegExp value — refuses then.
- */
-function hostRegExpUnavailable(): boolean {
-  return !hostRegExpBuilt(SELECTOR_REGEXP_LANE);
-}
-
 /** (#7106 levers R2, S2) A read of a match result: an `.exec` call's, or a `regexp-match` slot's. */
 function isRegExpMatchRead(expr: ts.Expression): expr is ts.PropertyAccessExpression | ts.ElementAccessExpression {
   if (!ts.isPropertyAccessExpression(expr) && !ts.isElementAccessExpression(expr)) return false;
@@ -11895,7 +11834,7 @@ function phase1NewExpression(
     }
     return true;
   }
-  if (ctorName === "RegExp" && isAmbientConstructor && hostRegExpUnavailable()) {
+  if (ctorName === "RegExp" && isAmbientConstructor) {
     return (
       nativeStaticRegExpBuilt(expr, SELECTOR_REGEXP_LANE) ||
       capabilityNo("regexp-constructor-unsupported", "expr-new-regexp-target", expr)
@@ -11946,7 +11885,8 @@ function phase1NewExpression(
     if (!isAmbientConstructor) {
       return capabilityNo("constructor-resolution-unsupported", "expr-new-date-identity", expr.expression);
     }
-    if (currentSelectionOptions?.supportsBackendCapability?.("host-date-snapshot") === false) {
+    // The snapshot resolver is present exactly on a lane with a clock (the standalone clock capability).
+    if (!currentSelectionOptions?.hostDateSnapshots) {
       return capabilityNo("date-constructor-unsupported", "expr-new-date-target", expr);
     }
     if (currentSubjectIsModuleInit && !hostDateSnapshot) {
@@ -12870,10 +12810,7 @@ function isPhase1Expr(expr: ts.Expression, scope: ReadonlySet<string>, localClas
       // places it. (#7014) Every other method (`(/a/g).toString()`), a
       // non-string subject and all other shapes keep the target-capability
       // refusal; claimed, they hit from-ast's capability-violation assert.
-      if (
-        currentSelectionOptions?.isRegExpExpression?.(expr.expression.expression) === true &&
-        hostRegExpUnavailable()
-      ) {
+      if (currentSelectionOptions?.isRegExpExpression?.(expr.expression.expression) === true) {
         const call = matchRegExpCarrierCall(expr);
         if (
           call !== undefined &&
@@ -13185,8 +13122,6 @@ function isPhase1Expr(expr: ts.Expression, scope: ReadonlySet<string>, localClas
     if (isUnpreparedAsyncCallee(expr, scope, currentAsyncDeclNames, currentSelectionOptions)) {
       return shapeNo("expr-async-callee-not-awaited", expr);
     }
-    if (currentSelectionOptions?.ambientClassCalls?.(expr))
-      return expr.arguments.every((arg) => isPhase1Expr(arg, scope, localClasses));
     // (#3214 A+B1) A checker-certified imported direct call is a stable
     // in-module funcMap target, not an external call.  Bare top-level function
     // identifiers are accepted ONLY at the exact FunctionTypeNode argument

@@ -122,6 +122,12 @@ export function staticEarlyError(sourceFile: ts.SourceFile, goal: StaticEarlyErr
         }
       }
 
+      // (#8141) §14.11.1: a `with` statement in strict code; eval and `Function` texts both report it.
+      if (ts.isWithStatement(node)) {
+        error = "'with' statements are not allowed in strict mode code";
+        return;
+      }
+
       if (ts.isNumericLiteral(node)) {
         const raw = node.getText(sourceFile);
         if (/^0[0-9]+$/.test(raw) && !/^0[xXoObB]/.test(raw)) {

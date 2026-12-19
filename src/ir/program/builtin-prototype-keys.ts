@@ -154,6 +154,8 @@ export const NATIVE_STRING_METHOD_NAMES: ReadonlySet<string> = new Set(NATIVE_ST
 /** (#7354 G1) The catalog ids of `%Error%` and of `Error.prototype.toString`. */
 export const ERROR_ID = "%Error%";
 export const ERROR_TO_STRING_ID = realmMethodId("Error.prototype", "toString");
+/** §23.1.3.36 Array.prototype.toString, a conversion method (`dynamic-builtin-methods.ts`). */
+export const ARRAY_TO_STRING_ID = realmMethodId("Array.prototype", "toString");
 /**
  * (#7354 G1) The keys V8 gives an error or an Error constructor that the specification does not: `stack` (an own
  * accessor of every error), `captureStackTrace`, `stackTraceLimit`, `prepareStackTrace`. Where a value may be an
@@ -410,6 +412,8 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set([
 export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, UNHELD_ACCESS, WRAPPER_DATA };
 /** (#7932) The buffer family's constructors, and what each DataView accessor does. */
 export { BUFFER_CONSTRUCTORS };
+/** (#8142) The wrapper constructors, which a value may hold (`dynamic-held-constructors.ts`). */
+export { NATIVE_WRAPPER_CONSTRUCTORS };
 /** (#7978) The TypedArray constructors the realm holds, and those of later editions it does not. */
 export { TYPED_ARRAY_CONSTRUCTORS, UNHELD_TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor };
 /** (#8083) %TypedArray.prototype%, whose default `@@iterator` the realm omits. */
@@ -615,6 +619,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   string: NATIVE_STRING_PROTOTYPE_ALGORITHMS,
   number: NUMBER_DECIMAL_FORMAT_METHODS,
   conversions: ["toString", "valueOf"],
+  localeString: "toLocaleString",
   dateTime: DATE_TIME_METHODS,
   dataView: DATA_VIEW_METHODS,
   typedArray: TYPED_ARRAY_METHODS,

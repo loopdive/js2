@@ -2,17 +2,18 @@
 /**
  * (#7354 P1, #7352, #7557) The algorithms of the built-in methods a call answers by the callee's identity
  * (`dynamic-prototype-methods.ts` names them as rungs), each over a {@link BuiltinCall}: Object.prototype's
- * `hasOwnProperty`, `propertyIsEnumerable` and `isPrototypeOf`, `Array.isArray`, `Math.pow`, `Math.min`, `Math.max`
- * and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their steps (ToPropertyKey, ToString) can
- * call the program's code, which only the program can run (`stringOf`).
+ * `hasOwnProperty`, `propertyIsEnumerable`, `isPrototypeOf` and (#8142) `toLocaleString`, `Array.isArray`, `Math.pow`,
+ * `Math.min`, `Math.max` and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their steps
+ * (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
-import { receiverKinds } from "./dynamic-builtin-methods.js";
+import { builtinMethodChain, conversionMethodTests, receiverKinds } from "./dynamic-builtin-methods.js";
+import { arrayLikeObject } from "./dynamic-array-like.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { TO_OBJECT, argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { TO_OBJECT, argumentCount, callbackCall, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -184,6 +185,30 @@ export function prototypeOf(b: ObjectStaticBuilders, call: BuiltinCall, result: 
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
     kind === "function" || isOrdinaryObject(kind) ? onObject(kind, r) : boxedBoolean(b, instr, constant(false), r);
   return b.kindChain(instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
+}
+
+/**
+ * (#8142) §20.1.3.5 Object.prototype.toLocaleString: Invoke(this, "toString"), whose GetV reads ToObject(this) with
+ * `this` itself as the receiver and calls the method on `this`: a conversion method the realm holds in place, any other
+ * through the dispatcher.
+ */
+export function objectToLocaleString(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  const { instr, receiver, detached } = call;
+  const [object, method] = [b.fresh(), b.fresh()];
+  const key = namedKey(b, "toString");
+  const kinds = receiverKinds(b, receiver, detached);
+  const invoke = builtinMethodChain(
+    b,
+    conversionMethodTests(b, b.program, "toString", { instr, method, receiver, detached }),
+    (r) => callbackCall(b, instr, "Object.prototype.toLocaleString", method, receiver, [], r),
+    CARRIER,
+  );
+  return [
+    ...arrayLikeObject(b, instr, receiver, kinds, "Object.prototype.toLocaleString receiver", undefined, object),
+    ...key.instrs,
+    realmCall("js.object.get", [object, key.key, receiver], method),
+    ...invoke(result),
+  ];
 }
 
 /** Whether a carrier of the given kind has the realm's Array brand. */

@@ -27,7 +27,7 @@ import {
   nativeIntrinsicAbiBindings,
   nativeNumberBinding,
 } from "../backend/wasmgc/program/native-primitive-boundary-abi.js";
-import { planHostNumberBoundary, type HostNumberBoundarySetup } from "./program/host-number-boundary-setup.js";
+import { numberBoxDemandGap } from "./program/host-number-boundary-setup.js";
 import { planHostAsyncDynamicUnits, preparedHostAsyncDynamicCarrier } from "./program/host-async-dynamic.js";
 import { irGlobalBindingKey, irTypeBindingKey, irSupportGlobalRef, irSourceTypeRef } from "./abi-bindings.js";
 import {
@@ -229,7 +229,6 @@ export interface PhysicalSetupPlan {
   readonly functions: readonly PhysicalFunctionSlot[];
   readonly exports: readonly PhysicalExport[];
   readonly startup: PhysicalStartup;
-  readonly hostNumberBoundary?: HostNumberBoundarySetup;
 }
 
 export type PhysicalSetupOutcome =
@@ -1158,24 +1157,19 @@ function missingIntrinsicMaterialization(
   reserved: ReadonlySet<string>,
   projection: PreparedIrProgramRuntimeProjection,
   nativeStrings: PhysicalNativeStringSetup | undefined,
-  hostNumberBoundary: HostNumberBoundarySetup | undefined,
 ): boolean {
   return (
     !(
       provider.kind === "callable" &&
       reserved.has(irCallableBindingKey(provider.target.binding)) &&
-      ((nativeStrings &&
-        (instruction.id === "js.number.unbox" ||
-          (instruction.id === "js.number.box" && projection.prepared.manifest.policy.numberBoundary.box === "native") ||
-          nativeStrings.bindings.some(
-            (row) =>
-              row.reference.kind === "func" &&
-              irCallableBindingKey(row.reference.binding) === irCallableBindingKey(provider.target.binding),
-          ))) ||
-        (instruction.id === "js.number.box" &&
-          hostNumberBoundary?.imports.some(
-            (row) => row.referenceKey === irCallableBindingKey(provider.target.binding),
-          )))
+      nativeStrings &&
+      (instruction.id === "js.number.unbox" ||
+        (instruction.id === "js.number.box" && projection.prepared.manifest.policy.numberBoundary.box === "native") ||
+        nativeStrings.bindings.some(
+          (row) =>
+            row.reference.kind === "func" &&
+            irCallableBindingKey(row.reference.binding) === irCallableBindingKey(provider.target.binding),
+        ))
     ) &&
     provider.kind !== "backend-op" &&
     provider.kind !== "backend-sequence" &&
@@ -1247,20 +1241,14 @@ export function planPhysicalSetup(
     ...(sourceObjects.setup?.bindings ?? []),
   ];
   if (nativeBindings.length) sealNativeBindingPlan(program, nativeBindings);
-  const hostNumberOutcome = planHostNumberBoundary(
-    program,
-    projection,
-    preparedIrRuntimeAbiAnchor(program.inventory),
-    nativeBindings.map((row) => row.entry),
-  );
-  const hostNumberBoundary = hostNumberOutcome.kind === "planned" ? hostNumberOutcome.setup : undefined;
-  if (hostNumberOutcome.kind !== "planned") gaps.add(hostNumberOutcome.detail, hostNumberOutcome.unitId);
+  const numberBoxGap = numberBoxDemandGap(projection);
+  if (numberBoxGap) gaps.add(numberBoxGap.detail, numberBoxGap.unitId);
   const errorOwner = nativeErrorOwner(native?.realmRequirements, nativeInvocation);
   const asyncOutcome = planAsyncFrameSetup(
     program,
     options,
     projection,
-    [...nativeBindings.map((row) => row.entry), ...(hostNumberBoundary?.entries ?? [])],
+    nativeBindings.map((row) => row.entry),
     preparedIrRuntimeAbiAnchor(program.inventory),
   );
   const asyncFrames = acceptedFrameSetup(asyncOutcome, errorOwner, gaps);
@@ -1272,7 +1260,6 @@ export function planPhysicalSetup(
   const functions = planPhysicalFunctionSlots(physical, entries, convert, dynamic.units, gaps);
   const f64Leaves = planF64Leaves(program, projection, [
     ...nativeBindings.map((row) => row.entry),
-    ...(hostNumberBoundary?.entries ?? []),
     ...(asyncFrames?.entries ?? []),
   ]);
   const leafIds = new Set(f64Leaves.map((resource) => resource.entry.id));
@@ -1363,7 +1350,6 @@ export function planPhysicalSetup(
     }
     gaps.add(`support binding ${plan.id} (${contract.role}) needs runtime materialization`);
   }
-  appendPhysicalImports(hostNumberBoundary?.imports ?? [], importedFunctions);
   appendAsyncPhysicalResources(asyncFrames, importedFunctions, exports);
   const exportNames = new Set<string>(nativePublishedExportNames(nativeStrings));
   for (const { externalName: name } of exports)
@@ -1409,17 +1395,7 @@ export function planPhysicalSetup(
         // Provider attachment (`attachProvidersToBuffer`) throws on an intrinsic without one before the program freezes.
         const provider = instruction.provider!;
         const leaf = provider.kind === "callable" && leafKeys.has(irCallableBindingKey(provider.target.binding));
-        if (
-          !leaf &&
-          missingIntrinsicMaterialization(
-            instruction,
-            provider,
-            reserved,
-            projection,
-            nativeStrings,
-            hostNumberBoundary,
-          )
-        ) {
+        if (!leaf && missingIntrinsicMaterialization(instruction, provider, reserved, projection, nativeStrings)) {
           gaps.add(
             `body ${fn.name} intrinsic ${instruction.id} needs ${provider.kind} provider materialization`,
             diagnosticUnit,
@@ -1475,7 +1451,6 @@ export function planPhysicalSetup(
     ...(sourceObjects.setup ? { nativeSourceObjects: sourceObjects.setup } : {}),
     ...(native?.realmRequirements ? { nativeRealm: native.realmRequirements.description } : {}),
     ...(holdsFrames(asyncFrames) ? { asyncFrames } : {}),
-    ...(hostNumberBoundary?.imports.length ? { hostNumberBoundary } : {}),
     ...(nativeStrings ? { nativeStrings } : {}),
     ...(nativeNumberFormat ? { nativeNumberFormat } : {}),
     importedFunctions,
