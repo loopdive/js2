@@ -70,8 +70,11 @@ Measured yield (family list `.tmp/family.txt`, 35 files, base 8fabe1580): see Re
 
 Measured with `scripts/ir-census/prepared-census.mts --harness real --jobs 1`, family list `.tmp/family.txt` (35 ES5
 files), base main 8fabe1580 vs branch head 87d60cda7 (2026-12-18): **0 → 19 pass**. ES5 guard (1500 files) and
-ES2015 guard (600 files): 0 reproducible losses. Re-measured after the review fixes and the merge of main: see
-`## Review`.
+ES2015 guard (600 files): 0 reproducible losses.
+
+Re-measured 2026-12-19 after the review fixes and the merge of main b4e8d25a7 (same tool, `--jobs 2`): family base
+b4e8d25a7 0 / 35 → merged head 19 / 35; ES5 guard 1284 / 1500 and ES2015 guard 357 / 600 on the merged head, 0 lost
+against the base rows (`.tmp/es5/main.jsonl` da995e6f, `es2015-base600.jsonl`, the family base on 8fabe1580).
 
 Remaining gaps: for-in / delete over the identity-only %Date.prototype% / %Date% (needs @@toPrimitive modelled
 and the prototype's methods held whole), Date string parsing (`new Date(string)`, `new Date({})`, `Date.parse`),
