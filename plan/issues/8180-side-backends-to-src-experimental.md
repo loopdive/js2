@@ -105,18 +105,15 @@ Measured 2026-12-19 on this branch against its parent, the #8179 branch (e772035
 - Byte identity of compiler output was not re-run: no module either pipeline loads changed (the moved files are
   unreachable from the build entries, measured above; `contract-conformance.ts` is type-level plus a stub nothing in
   the compiler imports).
-- Tests: the 20 touched test files run on the parent and on this branch (181 cases): identical verdicts, 0 differences.
-  10 cases fail on both (among them 4 in `tests/issue-3288.test.ts`).
+- Tests: the 21 touched test files give the same verdict per case on the parent branch and on this one (181 cases).
+  Ten cases in four files were already red on main `8be6e50e`; they are marked `it.fails` with a `(#8117)` note (six of
+  them already by #8179) and listed in [#8117](./8117-root-tests-already-failing-before-gc-removal.md), because the
+  pre-push hook and the merge queue run every touched test file whole. All 21 files pass on Node 25 and Node 22.
 - Gates: typecheck, lint, format, loc/func budget, import cycles, layering, Prepared closure, dead exports, issue
   integrity, orphaned scripts, tracked-ignored, CLAUDE.md paths, kind neutrality, js-tag seam, compiler-boundaries
   inventory, and the new isolation gate.
 - Not run: the three Porffor workflows (they run on push to main and need the `vendor/Porffor` submodule, which is not
   initialised on this box), full test262 and vitest (merge queue).
-
-Tests: the 21 touched test files give the same verdict per case on the parent branch and on this one (181 cases).
-Ten of those cases in four files were already red on main `8be6e50e`; they are marked `it.fails` with a `(#8117)`
-note (six of them already by #8179) and listed in [#8117](./8117-root-tests-already-failing-before-gc-removal.md), because the pre-push hook runs
-every touched test file whole.
 
 ## Review
 
