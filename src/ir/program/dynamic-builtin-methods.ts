@@ -15,6 +15,7 @@ import type { IrType } from "../core/types.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { IR_CLOSURE_BOUND } from "../core/closure-invocation-callables.js";
 import {
+  ARRAY_TO_STRING_ID,
   ERROR_TO_STRING_ID,
   WRAPPER_DATA,
   WRAPPER_OF_PRIMITIVE,
@@ -38,6 +39,8 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { arrayToString } from "./dynamic-array-join.js";
 import { objectTagOf } from "./dynamic-object-tag.js";
 import { numberToStringRadix, type RadixArgument } from "./number-to-string-radix.js";
 import { bigintMethodAnswer } from "./dynamic-bigint.js";
@@ -53,10 +56,11 @@ export interface BuiltinMethodTest {
   readonly answer: Arm;
 }
 
-/** The legalization's builders the tests are written with: the chains and the program's ToString. */
-export type BuiltinMethodBuilders = ChainBuilders & {
-  readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
-};
+/**
+ * The legalization's builders the tests are written with: the chains, the program's conversions and the function's
+ * slots, which (§23.1.3.36) Array.prototype.toString's join loops over.
+ */
+export type BuiltinMethodBuilders = ObjectStaticBuilders;
 
 const PRIMITIVES = Object.keys(WRAPPER_OF_PRIMITIVE) as CarrierKind[];
 
@@ -331,6 +335,17 @@ export function conversionMethods(program: LegalizationProgram, name: string): C
           },
         };
       }),
+    ...(name === "toString" && holdsFamily(program, "array")
+      ? [
+          {
+            ids: [ARRAY_TO_STRING_ID],
+            test: (b: BuiltinMethodBuilders, call: ConversionCall) =>
+              identityTest(b, call.instr, ARRAY_TO_STRING_ID, call.method, (r) =>
+                arrayToString(b, call.instr, call.receiver, thisValueKinds(b, call), r),
+              ),
+          },
+        ]
+      : []),
     ...(holdsFamily(program, "object")
       ? [
           {
