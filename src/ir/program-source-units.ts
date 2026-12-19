@@ -20,7 +20,7 @@ import {
   type ProgramDynamicContracts,
   type RefusalOwners,
 } from "./source-dynamic-contracts.js";
-import { generatorLoweringOption, isSyncGeneratorDeclaration } from "./generator-selection.js";
+import { generatorLoweringOption } from "./generator-selection.js";
 import type { IrDerivedUnitProvenance } from "./identity.js";
 import type { LiftedFunctionHost } from "./lifted-helper-function.js";
 import type { ProgramAbiDerivedUnitRecord } from "./program/abi.js";
@@ -258,9 +258,7 @@ function lowerUnitOnce(
   if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
   const sourceRoots = population ?? declaration;
-  const generatorHome = isSyncGeneratorDeclaration(declaration)
-    ? lowering.globalByDeclaration.get(declaration)
-    : undefined;
+  const home = ts.isFunctionDeclaration(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
   Object.assign(resolver, prepareSourceBuiltinResolvers(input, sourceRoots, dynamicContracts));
   const signature = lowering.signatures.get(unit.id);
   const lowered = lowerFunctionAstToIr(declaration, {
@@ -283,11 +281,9 @@ function lowerUnitOnce(
     numericThrow: "number-boundary",
     unselected: true,
     // (#7874) A generator that owns a refusal gets no frame: it is lowered as before, the abort its whole body.
-    // (#8038) Its call reads its own function object, held by an unwritten home.
-    ...generatorLoweringOption(
-      nativeDynamicLane(input.policy) && !abortBodies?.has(declaration),
-      generatorHome && !generatorHome.identity.mutable ? unitBinding(generatorHome) : undefined,
-    ),
+    ...generatorLoweringOption(nativeDynamicLane(input.policy) && !abortBodies?.has(declaration)),
+    // (#8038) A generator's call and (#8151) an arguments object read its own function object, held by an unwritten home.
+    ...(home && !home.identity.mutable ? { ownFunctionObject: unitBinding(home) } : {}),
     ...(lowering.promiseDelaysBySource ? { promiseDelays: lowering.promiseDelaysBySource.get(source) } : {}),
     ...(family ? { logicalVectorTypes: family.logicalVectorTypes } : {}),
     ...(moduleInit
