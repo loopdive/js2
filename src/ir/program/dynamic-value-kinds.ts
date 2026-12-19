@@ -236,6 +236,8 @@ export interface ProgramObjects {
   readonly iteratorKey?: true;
   /** (#8139) A sync generator delegates (`yield*`): a generator's `next` may answer its inner iterator's result. */
   readonly delegatesYield?: true;
+  /** (#8167) A class has a heritage other than `null`: a constructor's [[Prototype]] may be a program function. */
+  readonly derivedClasses?: true;
   readonly mathOwnProperties?: boolean;
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;

@@ -74,6 +74,7 @@ import type { OrdinaryObjectRuntimeFeature, OwnKeyListContract } from "../../../
 import {
   buildSourceObjectCreateDefinition,
   buildSourceObjectCreateWithPrototypeDefinition,
+  buildSourceObjectSetPrototypeLinkDefinition,
   buildSourceObjectGetPrototypeOfDefinition,
   buildSourceObjectInheritsDefinition,
   buildSourceObjectSetDefinition,
@@ -87,6 +88,7 @@ import {
   type SourceObjectDefinition,
 } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import {
+  buildLinkConstructorHeritageDefinition,
   buildSourceFunctionInitDefinition,
   buildSourceFunctionIsConstructorDefinition,
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
@@ -976,6 +978,10 @@ const ROWS = {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: (dependencies) => buildSourceObjectCreateWithPrototypeDefinition(createOperands(dependencies)),
   },
+  "js.object.set-prototype-link": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [] },
+    body: (dependencies) => buildSourceObjectSetPrototypeLinkDefinition(createOperands(dependencies)),
+  },
   "js.object.create-null": { binds: ({ storage }) => storage.createNull },
   "js.object.define-data": { binds: ({ descriptors }) => descriptors.defineData },
   "js.object.define-accessor": { binds: ({ descriptors }) => descriptors.defineAccessor },
@@ -1079,6 +1085,14 @@ const ROWS = {
     body: (dependencies, tx) => {
       if (!dependencies.asciiMethodBag) fail("missing ASCII method authorization bag");
       return sourceFunctionInit(dependencies, tx, tx.physicalIndex(dependencies.asciiMethodBag));
+    },
+  },
+  "js.object.link-constructor-heritage": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [] },
+    body: ({ kernel }, tx) => {
+      const operands = nativeBuiltinFunctionOperands(tx, kernel);
+      if (operands.derivedConstructorBag === undefined) fail("missing derived constructor bag");
+      return buildLinkConstructorHeritageDefinition(operands, operands.derivedConstructorBag);
     },
   },
   "js.object.has-source-closure-layout": {

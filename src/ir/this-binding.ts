@@ -30,6 +30,7 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
 import { irDynamic, type IrType, type IrValueId } from "./nodes.js";
 import { JS_TAG_IDS } from "./js-tag-domain.js";
 import { demoteToLegacy, IrInvariantError } from "./outcomes.js";
+import { derivedFrameParameters, derivedThisRecord, derivedThisRead } from "./derived-constructors.js";
 
 interface LocalThis {
   readonly kind: "local";
@@ -65,7 +66,7 @@ type EntryScope = { set(name: string, binding: LocalThis): unknown };
 /**
  * (#7844) Whether `fn`'s unit takes its `new.target` as a leading parameter: on the Prepared lane (`lane`), an
  * observer without a `__self` of its own, a top-level function declaration or a class constructor. The one ABI rule
- * its contract (`newTargetContract`), its lowering (`leadingNewTarget`) and its presentation read.
+ * its contract (`newTargetContract`), its lowering (`leadingEnvironment`) and its presentation read.
  */
 export function newTargetParameter(fn: ts.Node, lane: boolean): boolean {
   return lane && isNewTargetObserver(fn) && (ts.isConstructorDeclaration(fn) || ts.isSourceFile(fn.parent));
@@ -77,16 +78,24 @@ export function newTargetContract(fn: ts.Node, lane: boolean): { readonly leadin
 }
 
 /**
- * (#7844) A unit's leading `new.target` parameter, where it has one: the scope entry that binds it, which a function's
- * scope starts with (the parameter comes first, before any other).
+ * A unit's leading environment parameters, which come first, before any other: the scope entries that bind them, which
+ * a function's scope starts with. (#7844) Its `new.target`, where it has one; (#8167) a derived constructor's frame.
  */
-export function leadingNewTarget(
+export function leadingEnvironment(
   fn: ts.Node,
   resolver: LaneResolver,
   builder: IrFunctionBuilder,
+  derivedFrame: boolean,
 ): readonly (readonly [string, LocalThis])[] {
-  if (!newTargetParameter(fn, onPreparedDynamicLane(resolver))) return [];
-  return [[NEW_TARGET, { kind: "local", value: builder.addParam("__new_target", irDynamic()), type: irDynamic() }]];
+  const newTarget = (): LocalThis => ({
+    kind: "local",
+    value: builder.addParam("__new_target", irDynamic()),
+    type: irDynamic(),
+  });
+  return [
+    ...(newTargetParameter(fn, onPreparedDynamicLane(resolver)) ? [[NEW_TARGET, newTarget()] as const] : []),
+    ...(derivedFrame ? derivedFrameParameters(builder) : []),
+  ];
 }
 
 /**
@@ -213,7 +222,10 @@ function newTargetOwner(expr: ts.Expression): ts.Node | undefined {
   );
 }
 
-/** The value of the `this` expression `expr`, from the binding `scope` holds or the script's global object. */
+/**
+ * The value of the `this` expression `expr`, from the binding `scope` holds ((#8167) a derived constructor's through
+ * its record) or the script's global object.
+ */
 function lowerThis(
   expr: ts.Expression,
   cx: {
@@ -223,6 +235,8 @@ function lowerThis(
     readonly funcName: string;
   },
 ): IrValueId {
+  const record = derivedThisRecord(cx.scope);
+  if (record !== undefined) return derivedThisRead(cx.builder, record);
   const bound = cx.scope.get("this");
   if (bound === undefined) {
     const goal = cx.resolver?.topLevelThis?.(expr);

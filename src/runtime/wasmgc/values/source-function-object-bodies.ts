@@ -170,6 +170,38 @@ function generatorOr(
   ];
 }
 
+/**
+ * (#8167) `js.object.link-constructor-heritage(closure, heritage)`: ClassDefinitionEvaluation's link of a derived
+ * class's constructor to its heritage, a constructor (§15.7.14 steps 8.h and 13): the closure's bag becomes a
+ * `$DerivedConstructorBag` of the same own properties that holds the heritage as the closure's [[Prototype]].
+ */
+export function buildLinkConstructorHeritageDefinition(
+  kernel: BuiltinFunctionPrototypeOperands,
+  bagType: number,
+): SourceObjectDefinition {
+  const bag = 2;
+  const closure: Instr[] = [get(0), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: kernel.rootTypeIdx }];
+  return {
+    locals: [{ name: "bag", type: { kind: "ref_null", typeIdx: kernel.objectTypeIdx } }],
+    body: [
+      ...closure,
+      ...closure,
+      { op: "struct.get", typeIdx: kernel.rootTypeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
+      { op: "any.convert_extern" },
+      { op: "ref.cast", typeIdx: kernel.objectTypeIdx },
+      { op: "local.set", index: bag },
+      ...Object.values(OBJECT_FIELD).flatMap((fieldIdx): Instr[] => [
+        get(bag),
+        { op: "struct.get", typeIdx: kernel.objectTypeIdx, fieldIdx },
+      ]),
+      get(1),
+      { op: "struct.new", typeIdx: bagType },
+      { op: "extern.convert_any" },
+      { op: "struct.set", typeIdx: kernel.rootTypeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
+    ],
+  };
+}
+
 /** (#7354 O2) `js.object.is-constructor(function) -> i32`: IsConstructor of a function object, its bag's bit. */
 export function buildSourceFunctionIsConstructorDefinition(
   kernel: BuiltinFunctionPrototypeOperands,

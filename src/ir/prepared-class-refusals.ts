@@ -20,7 +20,7 @@ import { ts } from "../ts-api.js";
 import { isNonReferenceName, isTypePosition, outermostParenthesized } from "../shared/binding-writes.js";
 import { ownArgumentsObjectUse } from "./analysis/ast-scope.js";
 import { isDirectEvalCall } from "../shared/body-references-own-this.js";
-import { isMetaPropertyName } from "../shared/new-target-reads.js";
+import { isMetaPropertyName, isNewTargetMeta } from "../shared/new-target-reads.js";
 import type { IrUnsupportedCode } from "../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
@@ -29,11 +29,11 @@ import { isClassDefinition } from "../shared/class-syntax.js";
 import type { IrClassId } from "./identity.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { entryBindingRefusal } from "./parameter-entry-bindings.js";
+import { classHeritage, isDerivedConstructor } from "./derived-constructors.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
 
 const EVALUATED = {
   decorator: "a decorator",
-  extends: "its extends clause",
   "computed-key": "a computed key",
 } as const;
 
@@ -52,10 +52,11 @@ type EvaluatingExpression = ClassDefinitionExpression & { readonly kind: keyof t
 
 /**
  * An expression the definition runs that no lowering takes: (#8159) the class's value evaluates the computed key of a
- * method or an accessor (`class-values.ts`), not one of a field.
+ * method or an accessor (`class-values.ts`), not one of a field, and (#8167) its heritage, which `heritageRefusal`
+ * rules on.
  */
 function runsCode(entry: ClassDefinitionExpression): entry is EvaluatingExpression {
-  if (entry.kind === "implements") return false;
+  if (entry.kind === "implements" || entry.kind === "extends") return false;
   if (entry.kind !== "computed-key") return true;
   return evaluatedKey(entry.name) !== undefined && !isClassMemberDeclaration(entry.member);
 }
@@ -146,6 +147,8 @@ function classRefusal(
     return unsupported("is read in a script that runs no top-level code, which makes no class value");
   const member = node.members.map(memberRefusal).find(Boolean);
   if (member) return unsupported(`has ${member}, which the Prepared path does not define yet`);
+  const heritage = heritageRefusal(program.checker, file, node);
+  if (heritage) return unsupported(heritage);
   if (reads.written) return unsupported("has a binding the program writes (#7842)");
   const early = ts.isClassDeclaration(node) ? reads.reads.find((read) => !readsAfterDefinition(read, node)) : undefined;
   if (early)
@@ -187,7 +190,7 @@ function bindingReads(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): C
 }
 
 const membersOnly = (node: ts.ClassLikeDeclaration): ClassBindingReads | undefined =>
-  node.members.some(isClassMemberDeclaration) ? { reads: [], written: false } : undefined;
+  node.members.some(isClassMemberDeclaration) || classHeritage(node) ? { reads: [], written: false } : undefined;
 
 /** Where the class is, when that is not a top-level declaration or an expression outside every function. */
 function misplaced(node: ts.ClassLikeDeclaration): string | undefined {
@@ -231,7 +234,8 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
 function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   const parameter = entryBindingRefusal(member.parameters, member.body!);
   if (parameter) return parameter;
-  if (holds(member, (node) => node.kind === ts.SyntaxKind.SuperKeyword)) return "a `super` reference (#7488)";
+  const derived = derivedConstructorRefusal(member);
+  if (derived) return derived;
   if (ownArgumentsObjectUse(member) !== "none") return "an `arguments` use";
   if (holds(member, isDirectEvalCall)) return "a direct `eval` call";
   return undefined;
@@ -246,17 +250,17 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
 
 /**
  * A read that runs after the class statement. Inside the class's own body, every read does (its code runs only once
- * the class exists) except (#8159) one in a computed key, which the definition itself evaluates. Outside the body, a
- * read does when it is in a later top-level statement and not inside a function declaration, which hoisting may call
- * earlier.
+ * the class exists) except (#8159) one in a computed key or (#8167) the heritage, which the definition itself
+ * evaluates. Outside the body, a read does when it is in a later top-level statement and not inside a function
+ * declaration, which hoisting may call earlier.
  */
 function readsAfterDefinition(read: ts.Node, declaration: ts.ClassDeclaration): boolean {
   if (ts.findAncestor(read, (ancestor) => ancestor === declaration))
-    return !declaration.members.some(
-      (member) =>
-        member.name &&
-        ts.isComputedPropertyName(member.name) &&
-        ts.findAncestor(read, (ancestor) => ancestor === member.name),
+    return ![...declaration.members.map((member) => member.name), ...(declaration.heritageClauses ?? [])].some(
+      (evaluated) =>
+        evaluated &&
+        (ts.isComputedPropertyName(evaluated) || ts.isHeritageClause(evaluated)) &&
+        ts.findAncestor(read, (ancestor) => ancestor === evaluated),
     );
   if (ts.findAncestor(read, ts.isFunctionDeclaration)) return false;
   const statement = ts.findAncestor(read, (ancestor) => ts.isSourceFile(ancestor.parent))!;
@@ -288,4 +292,59 @@ function symbolReads(
   };
   visit(root);
   return reads;
+}
+
+/**
+ * (#8167) The `super` and `this` uses a member's lowering takes: a derived constructor's own `super(…)` call and its
+ * own `this`, read through its record (`derived-constructors.ts`). A spread argument of that call, a `super`
+ * property (the home object), a `super` or `this` inside a nested function or arrow of a derived constructor (its
+ * record is no capture), and any other `super` are refused.
+ */
+function derivedConstructorRefusal(member: ClassMemberDeclaration): string | undefined {
+  const derived = isDerivedConstructor(member);
+  const ownCall = (node: ts.Node) => ts.isCallExpression(node.parent) && node.parent.expression === node;
+  const nested = (node: ts.Node) => ts.findAncestor(node.parent, ts.isFunctionLike) !== member;
+  if (holds(member, (node) => node.kind === ts.SyntaxKind.SuperKeyword && (!derived || !ownCall(node) || nested(node))))
+    return "a `super` reference other than a derived constructor's own `super(…)` call (#8167)";
+  const spread = (node: ts.Node) =>
+    node.kind === ts.SyntaxKind.SuperKeyword && (node.parent as ts.CallExpression).arguments.some(ts.isSpreadElement);
+  if (holds(member, spread)) return "a spread argument in `super(…)` (#8167)";
+  if (derived && holds(member, (node) => node.kind === ts.SyntaxKind.ThisKeyword && nested(node)))
+    return "a closure over a derived constructor's `this` (#8167)";
+  return undefined;
+}
+
+/** The realm's `Object`: the one built-in heritage whose [[Construct]] for a derived new.target is the new object. */
+const OBJECT_HERITAGE = "Object";
+
+/**
+ * (#8167) A heritage the class value does not take: one that makes a function (the inventory owns it by the class),
+ * a realm built-in other than `Object` (its instances are no ordinary objects), and a program that reads `new.target`,
+ * which a parent's [[Construct]] would answer as itself (the construct record names the callee alone). `undefined`
+ * and any other non-constructor is ClassDefinitionEvaluation's TypeError at run time.
+ */
+function heritageRefusal(
+  checker: ts.TypeChecker,
+  file: ts.SourceFile,
+  node: ts.ClassLikeDeclaration,
+): string | undefined {
+  const heritage = classHeritage(node);
+  if (!heritage) return undefined;
+  if (anyNode(heritage, (child) => ts.isFunctionLike(child) || ts.isClassLike(child)))
+    return "has a heritage that makes a function, which no unit lifts (#8167)";
+  if (heritage.kind === ts.SyntaxKind.NullKeyword) return undefined;
+  if (ts.isIdentifier(heritage) && heritage.text !== OBJECT_HERITAGE) {
+    const declarations = checker.getSymbolAtLocation(heritage)?.declarations ?? [];
+    if (declarations.length > 0 && declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile))
+      return `extends the realm global \`${heritage.text}\`, whose instances the Prepared path does not make (#8167)`;
+  }
+  if (anyNode(file, isNewTargetMeta))
+    return "is in a program that reads `new.target`, which `super(…)` does not pass on yet (#8167)";
+  return undefined;
+}
+
+/** Whether `root` or any node under it, nested functions and classes included, is one `test` accepts. */
+function anyNode(root: ts.Node, test: (node: ts.Node) => boolean): boolean {
+  const visit = (child: ts.Node): boolean => test(child) || (ts.forEachChild(child, visit) ?? false);
+  return visit(root);
 }

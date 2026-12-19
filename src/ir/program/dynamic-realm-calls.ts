@@ -251,6 +251,14 @@ export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
  */
 export const PROPERTY_KEY_HELPER = "__ir_property_key";
 export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
+/**
+ * (#8167) The front end's helper symbols of a derived class (`dynamic-class-heritage.ts`): its heritage's checks and
+ * its `prototype`'s link (`class-values.ts`), the parent's [[Construct]] of `super(…)` and the check of a derived
+ * constructor's completion value (`derived-constructors.ts`).
+ */
+export const CLASS_HERITAGE_HELPER = "__ir_class_heritage";
+export const SUPER_CONSTRUCT_HELPER = "__ir_super_construct";
+export const DERIVED_RESULT_HELPER = "__ir_derived_result";
 
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
