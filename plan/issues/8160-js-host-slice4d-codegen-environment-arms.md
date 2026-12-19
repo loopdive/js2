@@ -96,8 +96,12 @@ become constant are removed, not passed as literals.
   case tables were delta-encoded against the hosted ones;
   `scripts/gen-case-tables.mjs` now writes them in full (regenerated with
   Node 25 / Unicode 17.0; values identical, checked by import).
-- Not in this slice: row E (`nativeStrings: false`, `wasm:js-string`),
-  row G (`runtime.ts` resolveImport arms, target-profile type narrowing).
+- Not in this slice: row E (`nativeStrings: false`, `wasm:js-string`, the
+  "host lane" comments), row G (`runtime.ts` resolveImport arms,
+  target-profile type narrowing). For row G: with
+  `codegen/init-marshal-helpers.ts` deleted, `src/runtime/init-marshal-registry.ts`
+  may have no emitter left; check whether any compiled module still registers
+  the start-section marshalling helpers before keeping it.
 
 Code-quality acceptance: no new helper; each deleted arm takes its now-unused
 parameters, fields and imports with it; no literal `true`/`undefined` left
@@ -129,6 +133,28 @@ standing in for a removed option.
     the default, standalone, strict no-host and linear contexts. 13/13 pass.
   - `issue-7135-native-dynamic-in`: dropped the `environment: "javascript"`
     row, a profile that can no longer be built, and the environment column
-    the predicate no longer reads.
+    the predicate no longer reads. That folds the WASI externref row into the
+    standalone one: the predicate no longer reads the environment, so the two
+    rows were the same case.
+  - `issue-4104-ir-async-plan-runtime-consumer`: the deleted host-adapter
+    "scans semantic async states" case is ported to a native (standalone)
+    preparation, keeping its control check that the same body as an ordinary
+    function is `blocked` with `implicit-support-reference-unavailable`.
+  - `issue-7136-native-dynamic-console`: dropped the vacuous "JavaScript
+    environment" row. The provider fixture used `environment: "standalone"`,
+    which no profile builds, so the two "available sink" rows were red on
+    main; it now uses `"none"` (and `"wasi"` for the WASI rows) and all 71
+    rows pass.
+  - `issue-6685` still names `hostFreeEnvironment` in a comment; it is left
+    alone because two of its JS-environment rows are red on main and the
+    pre-push hook would run the whole file.
+- Adversarial review follow-up: the `__boundary_object_*` registration was
+  the only one (nothing in `src/codegen`, `src/runtime` or the linked-provider
+  path registers those names), so the arms that looked them up were dead
+  too: the closure-apply arm (`object-runtime.ts`), the typeof callable-kind
+  bit, the `Reflect.construct` IsConstructor arm, the Proxy construct
+  callability test, `__extern_get_idx`'s `foreignIndexedGet` and the
+  iterator's `boundaryHostObjects`. Both option fields are gone, and
+  `constructBoundaryPairs` became `constructPeerPair` (one family).
 - Equivalence: `SHARD=1..8/8 node scripts/equivalence-gate.mjs`, all eight
   shards "No new equivalence regressions".

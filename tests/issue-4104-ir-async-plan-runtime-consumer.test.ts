@@ -10,6 +10,8 @@ import {
   getPreparedAsyncDrivePromiseTypeIdx,
   materializePreparedAsyncRuntime,
 } from "../src/codegen/ir-async-runtime-adapters.js";
+import { planProgramAbiCallableImports } from "../src/codegen/program-abi-import-planning.js";
+import { ProgramAbiSession } from "../src/codegen/program-abi-session.js";
 import {
   asAsyncStateId,
   assertPreparedIrAsyncRuntimeCurrent,
@@ -28,6 +30,7 @@ import { attachIrExternSupport } from "../src/ir/extern-support.js";
 import { buildIrUnitInventory, type IrTerminalUnitRecord } from "../src/ir/identity.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { asBlockId, asValueId, irVal, type IrFunction } from "../src/ir/nodes.js";
+import { derivePreparedComponentDependencies } from "../src/ir/prepared-component-dependencies.js";
 import {
   RUNTIME_BACKEND_REQUIREMENTS,
   RuntimeManifestInvariantError,
@@ -238,6 +241,24 @@ function settleOnlyIrFunction(unit: IrTerminalUnitRecord): IrFunction {
     ],
     valueCount: 1,
     asyncPlan: plan,
+  };
+}
+
+/** Replace the pre-transform body with an `await` block the async transform discards. */
+function withDiscardedAwaitBlock(fn: IrFunction): IrFunction {
+  const promise = fn.params[0]!.value;
+  return {
+    ...fn,
+    blocks: [
+      {
+        id: asBlockId(0),
+        blockArgs: [],
+        blockArgTypes: [],
+        instrs: [{ kind: "await", operand: promise, result: asValueId(9), resultType: F64 }],
+        terminator: { kind: "return", values: [promise] },
+      },
+    ],
+    valueCount: 10,
   };
 }
 
@@ -745,6 +766,44 @@ describe("#4104 IR async plan runtime consumer", () => {
     const promiseTypeIdx = getPreparedAsyncDrivePromiseTypeIdx(ctx);
     expect(promiseTypeIdx).toBeGreaterThanOrEqual(0);
     expect(module.types[promiseTypeIdx]).toMatchObject({ kind: "struct", name: "$Promise" });
+  });
+
+  it("scans semantic async states instead of the discarded pre-transform await block", () => {
+    const { inventory, unit } = fixture("-discarded-block");
+    const module = createEmptyModule();
+    const session = new ProgramAbiSession(inventory, module);
+    const ctx = createCodegenContext(module, {} as ts.TypeChecker, { standalone: true }, session);
+    const prepared = prepareForTarget(withDiscardedAwaitBlock(irFunction(unit)), "standalone");
+    materializePreparedAsyncRuntime(ctx, prepared.functions);
+    planProgramAbiCallableImports(ctx);
+    const dependencies = (functions: readonly IrFunction[]) =>
+      derivePreparedComponentDependencies({
+        module: { functions },
+        terminalUnitIds: new Set([unit.id]),
+        inventory,
+        abi: {
+          get: (id) => session.getDraft(id),
+          bindingIdsForStructuralReference: (key) => session.bindingIdsForStructuralReference(key),
+        },
+      }).components[0];
+    expect(dependencies(prepared.functions)).toMatchObject({ status: "complete", failures: [] });
+
+    // The same body as an ordinary function has no async runtime to resolve its `await`.
+    const ordinary = {
+      ...prepared.functions[0]!,
+      funcKind: "regular" as const,
+      asyncPlan: undefined,
+      asyncRuntime: undefined,
+    };
+    expect(dependencies([ordinary])).toMatchObject({
+      status: "blocked",
+      failures: [
+        expect.objectContaining({
+          code: "implicit-support-reference-unavailable",
+          detail: expect.stringContaining("await resolves async runtime support"),
+        }),
+      ],
+    });
   });
 
   it("preserves frozen attachment evidence across the trusted extern-state copy-on-write pass", () => {

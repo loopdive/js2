@@ -434,10 +434,6 @@ interface ObjCarrierDeps {
   objectTypeIdx: number;
   /** `$Proxy` struct typeIdx — Proxy iterators use the same property path. */
   proxyTypeIdx?: number;
-  /** (#6980) JS value boundary: an admitted caller-owned object (non-null,
-   *  outside every GC heap subhierarchy) also takes the property path —
-   *  `__extern_get` answers it through `__boundary_object_get`. */
-  boundaryHostObjects?: boolean;
   /** `__sget_value(externref) -> externref` — closed-struct `{value,done}` step
    *  results (an object-literal `next()` result often pre-shapes into a closed
    *  struct, which `__extern_get` cannot read). Optional: absent when the
@@ -495,26 +491,6 @@ function objCarrierTest(deps: ObjCarrierDeps, load: () => Instr[]): Instr[] {
     ...(deps.proxyTypeIdx === undefined
       ? []
       : [...load(), { op: "ref.test", typeIdx: deps.proxyTypeIdx } satisfies Instr, { op: "i32.or" } satisfies Instr]),
-    ...(deps.boundaryHostObjects ? boundaryHostObjectTest(load) : []),
-  ];
-}
-
-/** (#6980) `∨ (nonnull ∧ ¬struct ∧ ¬array ∧ ¬i31)` — an admitted host object. */
-function boundaryHostObjectTest(load: () => Instr[]): Instr[] {
-  return [
-    ...load(),
-    { op: "ref.is_null" },
-    ...load(),
-    { op: "ref.test", typeIdx: HEAP_TYPE_STRUCT },
-    { op: "i32.or" },
-    ...load(),
-    { op: "ref.test", typeIdx: HEAP_TYPE_ARRAY },
-    { op: "i32.or" },
-    ...load(),
-    { op: "ref.test", typeIdx: HEAP_TYPE_I31 },
-    { op: "i32.or" },
-    { op: "i32.eqz" },
-    { op: "i32.or" },
   ];
 }
 
@@ -2836,7 +2812,6 @@ export function fillNativeIteratorLateArms(ctx: CodegenContext): void {
       boxSymbolIdx,
       objectTypeIdx,
       proxyTypeIdx: ctx.objectRuntimeTypes?.proxyTypeIdx,
-      boundaryHostObjects: ctx.funcMap.has("__boundary_object_get") || undefined,
       isTruthyIdx,
       applyClosureIdx: reserveApplyClosure(ctx),
       sgetValueIdx: ctx.funcMap.get("__sget_value"),

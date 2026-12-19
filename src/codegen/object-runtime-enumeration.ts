@@ -740,7 +740,6 @@ export function buildObjectEnumerationHelpers(ctx: CodegenContext, s: ObjectEnum
       // (#7082) `s?.[0]` on an `any` string reached this helper and missed.
       anyStrTypeIdx: objArrayLikeArms && ctx.anyStrTypeIdx >= 0 ? ctx.anyStrTypeIdx : undefined,
       vecArms: [],
-      foreignIndexedGet: ctx.funcMap.has("__boundary_object_get"),
       // (#2106 S1) OOB / non-indexable miss = undefined under the singleton
       // regime (`arr[oob] === undefined`), consistent with the `$Object` arm
       // which delegates to the (flipped) `__extern_get`. Legacy: null.

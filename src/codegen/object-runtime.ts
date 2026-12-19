@@ -6417,32 +6417,6 @@ export function fillApplyClosure(ctx: CodegenContext): void {
     body.unshift(...buildClosureApplyProxyGuard(proxyGuardTypeIdx, proxyApplyIdx));
   }
 
-  // Native-first keeps a caller-owned JavaScript function as that exact
-  // admitted object. Only this positive callable-kind guard crosses the
-  // boundary; every Wasm closure/Proxy/bound-function continues through the
-  // native carrier ladder below.
-  const boundaryCallableKindIdx = ctx.funcMap.get("__boundary_object_callable_kind");
-  const boundaryApplyIdx = ctx.funcMap.get("__boundary_object_apply");
-  if (boundaryCallableKindIdx !== undefined && boundaryApplyIdx !== undefined) {
-    body.unshift(
-      { op: "local.get", index: 0 },
-      { op: "call", funcIdx: boundaryCallableKindIdx },
-      { op: "i32.const", value: 1 },
-      { op: "i32.and" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          { op: "local.get", index: 0 },
-          { op: "local.get", index: 1 },
-          { op: "local.get", index: 2 },
-          { op: "call", funcIdx: boundaryApplyIdx },
-          { op: "return" },
-        ],
-      },
-    );
-  }
-
   // (#6420) A standalone linked peer knows whether a foreign value has
   // [[Call]]. Route a positive peer-owned callable before the local closure
   // dispatcher: that dispatcher returns the legacy null sentinel for an
@@ -7318,11 +7292,6 @@ interface ExternGetIdxBodyParams {
   anyStrTypeIdx?: number;
   /** Pre-built per-`__vec_<k>` dispatch arms (empty at registration time). */
   vecArms: Instr[];
-  /** (#6981) A JS-environment native regime admits host objects through the
-   *  export boundary: a non-null value that is no native carrier is read with
-   *  the same `Get(O, ToString(i))` as the `$Object` arm, whose `__extern_get`
-   *  owns the boundary-object fallback. False keeps the historical miss. */
-  foreignIndexedGet?: boolean;
   /** (#2106 S1) Factory for the miss ("index absent") result instrs. A FACTORY
    *  — not a shared array — because the miss appears in several branches and
    *  shared Instr objects get double-remapped by the finalize walks (see
@@ -7344,27 +7313,6 @@ interface ExternGetIdxBodyParams {
  * The typed-vec arms sit BEFORE the `$ObjVec` test because a `__vec_<k>` is not
  * a `$ObjVec`; placing them first keeps the `$ObjVec` fast path unchanged.
  */
-/** (#6981) The `foreignIndexedGet` arm: non-null → `__extern_get(v, ToString(i))`. */
-function foreignIndexedGetInstrs(p: ExternGetIdxBodyParams): Instr[] {
-  if (!p.foreignIndexedGet || !p.objArrayLikeArms) return [];
-  return [
-    { op: "local.get", index: 2 },
-    { op: "ref.is_null" },
-    { op: "i32.eqz" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index: 0 },
-        { op: "local.get", index: 1 },
-        { op: "call", funcIdx: p.numberToStringIdx },
-        { op: "call", funcIdx: p.externGetIdx },
-        { op: "return" },
-      ],
-    },
-  ];
-}
-
 export function buildExternGetIdxBody(p: ExternGetIdxBodyParams): Instr[] {
   const { objArrayLikeArms, objectTypeIdx, objVecTypeIdx, objVecArrTypeIdx } = p;
   const objIdxArm: Instr[] = objArrayLikeArms
@@ -7417,7 +7365,7 @@ export function buildExternGetIdxBody(p: ExternGetIdxBodyParams): Instr[] {
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: [...foreignIndexedGetInstrs(p), ...p.missInstrs(), { op: "return" }],
+      then: [...p.missInstrs(), { op: "return" }],
     },
     // vec = cast<$ObjVec>(any) ; i = i32(idx)
     { op: "local.get", index: 2 },
