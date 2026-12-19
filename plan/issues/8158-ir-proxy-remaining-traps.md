@@ -4,8 +4,8 @@ title: "Prepared IR path: the Proxy traps the Object statics and Reflect run (ge
 status: done
 assignee: ttraenkler/claude-ir-proxy-remaining-traps
 created: 2026-12-18
-updated: 2026-12-18
-completed: 2026-12-18
+updated: 2026-12-19
+completed: 2026-12-19
 priority: high
 horizon: m
 feasibility: medium
@@ -96,7 +96,9 @@ programs (none names Proxy) identical.
 Refused by name (run-time abort), unchanged or new:
 
 - a trap whose invariant check needs the internal method of a target that is itself a proxy:
-  `a Proxy whose target is a Proxy` (the check would recurse); forwarding through such a target is answered;
+  `a Proxy whose target is a Proxy` (the check would recurse), at the step where the check first reads the target,
+  so an answer the spec never checks (`has` → true, `deleteProperty` → false, a non-object from `getPrototypeOf`)
+  is answered; forwarding through such a target is answered;
 - a handler that is a proxy: `a Proxy whose handler is a Proxy`;
 - a getOwnPropertyDescriptor trap that answers a proxy: the chains' `call of a Proxy` (its ToPropertyDescriptor
   would read the proxy as an ordinary object);
@@ -110,4 +112,18 @@ FromPropertyDescriptor(ToPropertyDescriptor(attributes))), ownKeys (25; CreateLi
 invariants, then Object.keys through [[GetOwnProperty]]), apply/construct (29; a callable proxy kind),
 Proxy.revocable (~20), `instanceof` through [[GetPrototypeOf]] (2).
 
-Tests: `tests/issue-8158-ir-proxy-remaining-traps.test.ts`, 4 cases, all pass.
+Follow-up, code size: in a program that holds a proxy, every static site of a trapped internal method inlines the
+whole trap machinery (forwarding walk, trap call, invariant checks). `.tmp/rv/size2.mts`, 2026-12-19, binary bytes
+of `var p = new Proxy({}, {}); var o = {};` plus the sites (base main bedad052d → branch): no site 25,948 → 25,948;
+one `Object.getPrototypeOf(o)` 26,778 → 28,989; two 26,943 → 29,548 (+559 per further site, base +165); one
+`Object.getOwnPropertyDescriptor(o, "x")` 27,867 → 31,213; three 28,255 → 33,134 (+961 per further site, base
++194). A program without a proxy is unchanged. One shared function per trap would need the legalization to emit
+program-level helper functions, which it does not do today: a follow-up issue, not this slice.
+
+Adversarial review (fresh context, FIX-FIRST), resolved here: getOwnPropertyDescriptor read the target's own
+property and IsExtensible(target) after ToPropertyDescriptor ran the answer's getters (§10.5.5 steps 10 and 12 come
+first); the target-is-a-proxy abort fired after every trap call; preventExtensions re-implemented
+`booleanTrapResult`; the is-extensible branching of `whereLocked` and `reportedAbsent` and the `undefined` test of
+`current` were written twice; the trap operands were untyped (non-null assertions).
+
+Tests: `tests/issue-8158-ir-proxy-remaining-traps.test.ts`, 5 cases, all pass.

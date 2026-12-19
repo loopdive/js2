@@ -122,6 +122,29 @@ var out = parts.join("|");`,
 );
 
 it(
+  "the target's own property and extensibility are read before the trap's descriptor runs its getters (§10.5.5)",
+  async () =>
+    agreesWithNode(
+      `${CHECK}
+function show(d) { return d === undefined ? "none" : [d.value, d.writable, d.enumerable, d.configurable].join(","); }
+function reported(t, d) { return show(Object.getOwnPropertyDescriptor(new Proxy(t, { getOwnPropertyDescriptor: function () { return d; } }), "zz")); }
+var a = {}, b = {}, c = Object.preventExtensions({ zz: 1 });
+check(function () { return reported(a, { get configurable() { Object.preventExtensions(a); return true; }, value: 1 }); });
+check(function () { return reported(b, { get configurable() { Object.defineProperty(b, "zz", { value: 1 }); return false; }, value: 1 }); });
+check(function () { return reported(c, { get configurable() { delete c.zz; return true; }, value: 1, writable: true, enumerable: true }); });
+var inner = new Proxy({}, {});
+check(function () { return "x" in new Proxy(inner, { has: function () { return true; } }); });
+check(function () { return delete new Proxy(inner, { deleteProperty: function () { return false; } }).x; });
+check(function () { return Object.getPrototypeOf(new Proxy(inner, { getPrototypeOf: function () { return 1; } })); });
+check(function () { return Reflect.preventExtensions(new Proxy(inner, { preventExtensions: function () { return false; } })); });
+var out = parts.join("|");`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it(
   "an operation a proxy does not answer yet, and a trap's check against a proxy target, are the run-time abort by name",
   async () => {
     await abortsAtRunTime(`var k = Object.keys(new Proxy({}, {}));`, runnerOptions(), "call of a Proxy");

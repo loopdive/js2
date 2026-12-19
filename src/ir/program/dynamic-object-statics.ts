@@ -181,7 +181,7 @@ export function withProxies(
 }
 
 /**
- * (#8039) `proxied` with the once-evaluated `value` as a proxy, else `other` with it as a value of its other kinds:
+ * (#8158) `proxied` with the once-evaluated `value` as a proxy, else `other` with it as a value of its other kinds:
  * the dispatch of a site that answers a proxy by its internal method.
  */
 export function byProxy(
@@ -320,21 +320,20 @@ function proxyStatic(
   instr: Call,
   trap: ObjectTrap,
   proxy: IrValueId,
-  [operand]: readonly IrValueId[],
+  operands: readonly IrValueId[],
   proxies: ProxyArms,
 ): Arm {
-  const internal = (operands: readonly IrValueId[], r: IrValueId) => proxies.internal(instr, trap, proxy, operands, r);
   switch (trap) {
     case "getPrototypeOf":
-      return (r) => internal([], r);
+      return (r) => proxies.internal(instr, trap, proxy, [], r);
     case "isExtensible":
-      return (r) => boxedBoolean(b, instr, (s) => internal([], s), r);
+      return (r) => boxedBoolean(b, instr, (s) => proxies.internal(instr, trap, proxy, [], s), r);
     case "preventExtensions":
       // §20.1.2.18 step 3: a `false` answer is the TypeError.
       return (r) => {
         const done = b.fresh();
         return [
-          ...internal([], done),
+          ...proxies.internal(instr, trap, proxy, [], done),
           b.branch(
             done,
             (s) => [carried(proxy, s)],
@@ -346,8 +345,10 @@ function proxyStatic(
       };
     case "getOwnPropertyDescriptor":
       return (r) => {
+        // The arguments are padded to the static's `length`, 2.
+        const [operand] = operands as readonly [IrValueId];
         const key = b.fresh();
-        return [...toPropertyKey(b, instr, operand!, key), ...internal([key], r)];
+        return [...toPropertyKey(b, instr, operand, key), ...proxies.internal(instr, trap, proxy, [key], r)];
       };
   }
 }

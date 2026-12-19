@@ -146,14 +146,19 @@ export interface MemberAccessBuilders
 export interface ProxyArms {
   readonly access: (site: MemberSite, result: IrValueId, throwTypeError: ThrowTypeError) => IrInstr[];
   readonly has: (instr: IrInstr, proxy: IrValueId, operand: IrValueId, result: IrValueId) => IrInstr[];
-  readonly internal: (
+  readonly internal: <T extends ObjectTrap>(
     instr: IrInstr,
-    trap: ObjectTrap,
+    trap: T,
     proxy: IrValueId,
-    operands: readonly IrValueId[],
+    operands: ObjectTrapOperands[T],
     result: IrValueId,
   ) => IrInstr[];
 }
+
+/** (#8158) The operands of an `Object` trap's internal method after the proxy: [[GetOwnProperty]]'s property key. */
+export type ObjectTrapOperands = {
+  readonly [T in ObjectTrap]: T extends "getOwnPropertyDescriptor" ? readonly [key: IrValueId] : readonly [];
+};
 
 type MemberGet = Extract<IrInstr, { kind: "dyn.member_get" }>;
 type MemberSet = Extract<IrInstr, { kind: "dyn.member_set" }>;
