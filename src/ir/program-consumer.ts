@@ -599,7 +599,7 @@ function prepareNativeEmission(accepted: AcceptedPreparedIrProgram, plan: Physic
       emissionFailed("formatter resources or scratch join changed");
   }
   let abi: ProgramAbiMap | undefined;
-  if (native || plan.asyncFrames || plan.hostNumberBoundary || plan.f64Leaves.length) {
+  if (native || plan.asyncFrames || plan.f64Leaves.length) {
     // Native supplemental ABI is accepted planning data, sealed before even
     // the first physical reservation. Reused semantic entries stay unchanged.
     abi = new ProgramAbiMap(program.inventory, program.derivedUnits);
@@ -609,7 +609,6 @@ function prepareNativeEmission(accepted: AcceptedPreparedIrProgram, plan: Physic
       ...(native?.bindings ?? []).map((binding) => binding.entry),
       ...(plan.nativeNumberFormat?.bindings ?? []).map((binding) => binding.entry),
       ...plannedNativeCallBindings(plan).map((binding) => binding.entry),
-      ...(plan.hostNumberBoundary?.entries ?? []),
       ...(plan.asyncFrames?.entries ?? []),
       ...plan.f64Leaves.map((leaf) => leaf.entry),
     ]) {

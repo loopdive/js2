@@ -69,6 +69,8 @@ import {
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
+import { sharedArrayToString } from "./dynamic-array-join.js";
+import { ARRAY_TO_STRING_HELPER } from "./to-primitive-variants.js";
 import {
   IR_DYN_FOR_OF_ARRAY,
   IR_DYN_ITERATOR_CLOSE,
@@ -94,6 +96,7 @@ import { dynamicWithObject } from "./dynamic-object-constructors.js";
 import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue, typedArrayElementWrite } from "./dynamic-typed-array.js";
+import { constructHeldThroughValue } from "./dynamic-held-constructors.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import {
   REALM_BUILTIN_CALL_HELPER,
@@ -208,6 +211,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
+  [ARRAY_TO_STRING_HELPER, sharedArrayToString],
 ]);
 
 /**
@@ -229,7 +233,8 @@ export function legalizeDynamicValues(
   const builders = chainBuilders(fn, allocations, kinds, admitted, abortSite);
   const { intrinsic, fresh, kindTest, anyKind, text, kindChain } = builders;
   const errors = holdsFamily(program, "error");
-  const conversions = conversionBuilders(builders, program);
+  // The conversions' built-in methods are written with the whole function's builders (`objectStatics`, below).
+  const conversions = conversionBuilders(builders, program, (): ObjectStaticBuilders => objectStatics);
   const { stringOf, keyTextOf, toNumber } = conversions;
   const addition = additionBuilder(builders, conversions);
   const boxedNumber = (value: IrValueId): IrValueId | undefined => {
@@ -388,7 +393,7 @@ export function legalizeDynamicValues(
         return typeofs.consumed.has(instr.result!) ? [] : builders.typeofText(instr, instr.value, instr.result!);
       // (#7354 M1, B-tag) `Object.prototype.toString.call(v)`, which from-ast intercepts (`dynamic-object-tag.ts`).
       case "dyn.object_tag":
-        return dynamicObjectTag({ ...builders, stringOf }, program, instr);
+        return dynamicObjectTag(objectStatics, program, instr);
       case "string.const":
         return typeofs.consumed.has(instr.result!) ? [] : [instr];
       case "dyn.undefined":
@@ -415,12 +420,16 @@ export function legalizeDynamicValues(
         const ctor = realmConstructorOf(instr.callee, definitions);
         if (ctor !== undefined) return dynamicRealmConstruction(objectStatics, instr, ctor, instr.args);
         const candidate = guardSourceEntries ? sourceEntryCandidate(definitions.get(instr.callee)) : undefined;
-        // (#7978) A TypedArray constructor reached through a value is constructed as one named in the source.
-        return holdsFamily(program, "typedArray") && kinds.kindsOf(instr.callee).includes("function")
-          ? constructTypedArrayThroughValue(objectStatics, instr, (r) =>
-              dynamicConstruct(functionOperations, { ...instr, result: r }, candidate),
-            )
-          : dynamicConstruct(functionOperations, instr, candidate);
+        const ordinary = (r: IrValueId) => dynamicConstruct(functionOperations, { ...instr, result: r }, candidate);
+        // (#7978) A TypedArray constructor reached through a value is constructed as one named in the source, (#8142)
+        // and so is a held wrapper constructor.
+        return constructHeldThroughValue(
+          objectStatics,
+          instr,
+          holdsFamily(program, "typedArray") && kinds.kindsOf(instr.callee).includes("function")
+            ? (r) => constructTypedArrayThroughValue(objectStatics, { ...instr, result: r }, ordinary)
+            : ordinary,
+        );
       }
       case "dyn.instanceof":
         return dynamicInstanceOf(functionOperations, instr);

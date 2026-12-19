@@ -11,6 +11,7 @@
 import { varMayHoldNonClosure } from "./var-non-closure-writes.js";
 import { liveResultBridge, liveResultBridgeable } from "./dispatch-extern-result-bridge.js";
 import { ts } from "../../ts-api.js";
+import { JS_HOST_MODE_BRANCH } from "../../target-profile.js";
 import { widenJsDefaultGuessSlot } from "../js-default-param-type-guess.js";
 import {
   captureSourceSlot,
@@ -699,12 +700,8 @@ function compileBoundIdentifierCall(
     fctx.body.push({ op: "call", funcIdx: applyIdx });
     return { kind: "externref" };
   }
-  // #1491 — non-WASI fs.readFileSync / writeFileSync as JS-host imports.
-  // Gated behind `--allow-fs` (CompileOptions.allowFs) to prevent accidental
-  // capability leakage. The corresponding host imports are bound at runtime via
-  // the `node_builtin_fn` ImportIntent. Initial scope: 2-arg shapes only —
-  // readFileSync(path, "utf-8") returns string, writeFileSync(path, data)
-  // returns void. Buffer-shaped reads are deferred to a follow-up.
+  // #1491 — a non-WASI fs.readFileSync / writeFileSync has no file system to
+  // call: the JS-host `node:fs` imports (`--allow-fs`) left main with #8057.
   if (
     !ctx.wasi &&
     ts.isIdentifier(expr.expression) &&
@@ -718,65 +715,19 @@ function compileBoundIdentifierCall(
       fctx.body.push(...buildThrowJsErrorInstrs(ctx, "Error", fsThrowMessage, { flush: fctx }));
       return fnName === "writeFileSync" ? VOID_RESULT : { kind: "externref" };
     }
-    if (!ctx.allowFs) {
-      const { line, character } = expr.getSourceFile().getLineAndCharacterOfPosition(expr.getStart());
-      ctx.errors.push({
-        message:
-          `'node:fs' call to '${fnName}' requires the --allow-fs flag (or { allowFs: true } ` +
-          `in CompileOptions) for non-WASI targets (#1491). Refusing to emit the host import ` +
-          `to prevent accidental capability leakage.`,
-        line: line + 1,
-        column: character + 1,
-        severity: "error",
-      });
-      // Drop args, emit a safe placeholder so codegen can continue.
-      for (const arg of expr.arguments) {
-        const t = compileExpression(ctx, fctx, arg);
-        if (t) fctx.body.push({ op: "drop" });
-      }
-      if (fnName === "writeFileSync") return VOID_RESULT;
-      fctx.body.push({ op: "ref.null.extern" });
-      return { kind: "externref" };
-    }
-
-    // Lazily register the host import. Both fns are (externref, externref) -> externref|void.
-    // Use ensureLateImport so late additions correctly shift existing function
-    // indices (export tables, call instructions, etc.) — calling raw addImport
-    // here would otherwise misalign the exported function indices.
-    const importName = `__node_fs_${fnName}`;
-    const params: ValType[] = [{ kind: "externref" }, { kind: "externref" }];
-    const results: ValType[] = fnName === "writeFileSync" ? [] : [{ kind: "externref" }];
-    const funcIdx = ensureLateImport(ctx, importName, params, results);
-    if (funcIdx === undefined) {
-      // Should be unreachable — emit a defensive placeholder.
-      for (const arg of expr.arguments) {
-        const t = compileExpression(ctx, fctx, arg);
-        if (t) fctx.body.push({ op: "drop" });
-      }
-      if (fnName === "writeFileSync") return VOID_RESULT;
-      fctx.body.push({ op: "ref.null.extern" });
-      return { kind: "externref" };
-    }
-    flushLateImportShifts(ctx, fctx);
-
-    // Compile 2 args as externref (pad missing with ref.null.extern so the call
-    // typechecks even when the user under-supplied args).
-    const argCount = Math.min(2, expr.arguments.length);
-    for (let i = 0; i < argCount; i++) {
-      compileExpression(ctx, fctx, expr.arguments[i]!, { kind: "externref" });
-    }
-    for (let i = argCount; i < 2; i++) {
-      fctx.body.push({ op: "ref.null.extern" });
-    }
-    // Drop extra args (e.g. callback overload) without emitting them — Initial
-    // scope is sync 2-arg shapes only.
-    for (let i = 2; i < expr.arguments.length; i++) {
-      const t = compileExpression(ctx, fctx, expr.arguments[i]!);
-      if (t) fctx.body.push({ op: "drop" });
-    }
-
-    fctx.body.push({ op: "call", funcIdx });
+    const { line, character } = expr.getSourceFile().getLineAndCharacterOfPosition(expr.getStart());
+    ctx.errors.push({
+      message:
+        `'node:fs' call to '${fnName}' requires the --allow-fs flag of the JS host mode (branch ` +
+        `${JS_HOST_MODE_BRANCH}); --target wasi has its own node:fs lowering (#1491, #8057).`,
+      line: line + 1,
+      column: character + 1,
+      severity: "error",
+    });
+    // Drop args, emit a safe placeholder so codegen can continue.
+    for (const arg of expr.arguments) compileDiscardedArgument(ctx, fctx, arg);
     if (fnName === "writeFileSync") return VOID_RESULT;
+    fctx.body.push({ op: "ref.null.extern" });
     return { kind: "externref" };
   }
 

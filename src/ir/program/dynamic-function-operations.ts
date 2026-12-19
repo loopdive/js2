@@ -50,7 +50,8 @@ import { toObjectOf } from "./dynamic-object-constructors.js";
 import { unlessSymbolProtocol } from "./dynamic-symbol.js";
 
 type CurrentThis = Extract<IrInstr, { kind: "dyn.current_this" }>;
-type Construct = Extract<IrInstr, { kind: "dyn.construct" }>;
+/** A `new` of a dynamic callee; (#7978, #8142) a constructor reached through a value is tested before it. */
+export type Construct = Extract<IrInstr, { kind: "dyn.construct" }>;
 type InstanceOf = Extract<IrInstr, { kind: "dyn.instanceof" }>;
 type ArgumentsCount = Extract<IrInstr, { kind: "dyn.arguments_length" | "dyn.publish_argc" }>;
 

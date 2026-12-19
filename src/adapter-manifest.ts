@@ -32,18 +32,12 @@ export interface JavaScriptAdapterManifestInput {
 }
 
 function validateTargetProfileCoherence(profile: CompileTargetProfile): readonly string[] {
-  if (!(["gc", "linear", "wasi", "standalone"] as readonly string[]).includes(profile.target)) {
+  // (#8057) A gc (JS host) manifest is unsupported: that mode left main.
+  if (!(["linear", "wasi", "standalone"] as readonly string[]).includes(profile.target)) {
     return [`unsupported target profile '${String(profile.target)}'`];
   }
   const expectedBackend = profile.target === "linear" ? "linear" : "wasmgc";
-  const expectedEnvironment =
-    profile.target === "gc"
-      ? "javascript"
-      : profile.target === "wasi"
-        ? "wasi"
-        : profile.target === "standalone"
-          ? "none"
-          : "unknown";
+  const expectedEnvironment = profile.target === "wasi" ? "wasi" : profile.target === "standalone" ? "none" : "unknown";
   const diagnostics: string[] = [];
   if (profile.backend !== expectedBackend || profile.environment !== expectedEnvironment) {
     diagnostics.push(
@@ -74,13 +68,11 @@ function validateTargetProfileCoherence(profile: CompileTargetProfile): readonly
   if (profile.nativeStringsRequiredByPolicy !== nativeStringsRequired) {
     diagnostics.push("incoherent target profile native-string policy");
   }
-  const validHostValueInterop =
-    profile.environment === "javascript"
-      ? profile.hostValueInterop === "required" || profile.hostValueInterop === "off"
-      : profile.hostValueInterop === "enabled" || profile.hostValueInterop === "off";
-  if (!validHostValueInterop) diagnostics.push("incoherent target profile host-value interop policy");
-  // (#6978) Accelerators exist only for a JS environment.
-  if (profile.accelerators !== undefined && profile.accelerators.length > 0 && profile.environment !== "javascript") {
+  if (profile.hostValueInterop !== "enabled" && profile.hostValueInterop !== "off") {
+    diagnostics.push("incoherent target profile host-value interop policy");
+  }
+  // (#6978, #8110) Accelerators need the JS host mode, which left main.
+  if (profile.accelerators !== undefined && profile.accelerators.length > 0) {
     diagnostics.push("incoherent target profile host accelerators");
   }
   return diagnostics;
@@ -179,11 +171,7 @@ export function validateJavaScriptAdapterManifest(manifest: JavaScriptAdapterMan
     }
   }
   for (const descriptor of manifest.imports) {
-    const policy = classifyHostImport(
-      descriptor,
-      manifest.targetProfile.environment,
-      manifest.targetProfile.accelerators,
-    );
+    const policy = classifyHostImport(descriptor, manifest.targetProfile.environment);
     if (policy.classification !== "platform-capability") continue;
     const key = `${descriptor.module}\0${descriptor.name}\0${descriptor.kind}`;
     const owners = capabilityImportOwners.get(key);

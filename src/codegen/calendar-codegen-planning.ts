@@ -15,6 +15,7 @@ import {
 } from "../ir/ast-lowering-plans.js";
 import { makeIrHostVoidCallbackResolver, type IrHostVoidCallbackResolver } from "../ir/host-extern.js";
 import { makeIrHostDateSnapshotResolver, type IrHostDateSnapshotResolver } from "../ir/host-date.js";
+import type { IrCalendarResolverPlan } from "../ir/calendar-resolvers.js";
 import { buildIrUnitInventory, type BuildIrUnitInventoryOptions, type IrUnitId } from "../ir/identity.js";
 import { collectModuleInitPopulation } from "../ir/module-init.js";
 import { IrInvariantError } from "../ir/outcomes.js";
@@ -341,39 +342,6 @@ export function planMultiCalendar(
       ),
     "standalone DOM callback dispatcher could not reserve its exact multi-source certified plan population",
   );
-}
-
-export interface IrCalendarResolverPlan {
-  readonly supportsDateSnapshots: boolean;
-  readonly hostVoidCallback?: IrHostVoidCallbackResolver;
-  readonly hostDateSnapshot?: IrHostDateSnapshotResolver;
-}
-
-/** Share the exact host/standalone resolver selection used by claim and plan. */
-export function planIrCalendarResolvers(
-  checker: ts.TypeChecker,
-  jsHostExterns: boolean,
-  supportsHostDateSnapshots: boolean,
-  standaloneDomCapability: IrStandaloneDomCapabilityPlan | undefined,
-  supportsStandaloneClockSnapshots: boolean,
-): IrCalendarResolverPlan {
-  const supportsStandaloneDomInteraction = standaloneDomCapability?.requiresInteraction === true;
-  const baseCallback =
-    jsHostExterns || supportsStandaloneDomInteraction ? makeIrHostVoidCallbackResolver(checker) : undefined;
-  const hostVoidCallback = baseCallback
-    ? jsHostExterns
-      ? baseCallback
-      : (call: ts.CallExpression) =>
-          standaloneDomCapability?.operation(call)?.importName === "HTMLElement_addEventListener"
-            ? baseCallback(call)
-            : undefined
-    : undefined;
-  const supportsDateSnapshots = supportsHostDateSnapshots || supportsStandaloneClockSnapshots;
-  return {
-    supportsDateSnapshots,
-    ...(hostVoidCallback ? { hostVoidCallback } : {}),
-    ...(supportsDateSnapshots ? { hostDateSnapshot: makeIrHostDateSnapshotResolver(checker) } : {}),
-  };
 }
 
 export interface IrCalendarLoweringPlans {
