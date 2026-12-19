@@ -18,7 +18,7 @@
 
 import { describe, expect, it } from "vitest";
 import { ts } from "../../src/ts-api.js";
-import { planIrCompilation } from "../../src/ir/select.js";
+import { planIrCompilation } from "../../src/legacy/ir-bridge/selection/select.js";
 
 function parseSource(src: string): ts.SourceFile {
   return ts.createSourceFile("test.ts", src, ts.ScriptTarget.ES2022, true);

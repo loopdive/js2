@@ -34,7 +34,7 @@ import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } fro
 import { irVal, type IrFunction, type IrInstr, type IrType } from "../src/ir/nodes.js";
 import { deadCode } from "../src/ir/passes/dead-code.js";
 import { renameInstrOperands } from "../src/ir/passes/inline-small.js";
-import { attachIrStringSupport } from "../src/ir/string-support.js";
+import { attachIrStringSupport } from "../src/legacy/ir-bridge/string-support.js";
 import {
   IR_COUNTED_STRING_REPEAT_I32_MAX,
   IR_STRING_REPEAT_COUNTED_NATIVE_FN,

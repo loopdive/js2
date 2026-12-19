@@ -14,7 +14,7 @@ import type { IrIntegrationReport } from "../legacy/ir-bridge/integration.js";
 import type { IrIntegrationLoweringPlans } from "../ir/ast-lowering-plans.js";
 import { asVal } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";
-import type { IrSelection } from "../ir/select.js";
+import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import type { Instr } from "../ir/types.js";
 import { ts } from "../ts-api.js";
 import { hasExportModifier } from "./ast-modifiers.js";

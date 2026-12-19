@@ -10,10 +10,10 @@ import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-bi
 import { globalObjectEscapesAt, KEYED_OBJECT_STATICS, mayBeGlobalFunctionThis } from "./global-object-escape.js";
 import { PROPERTY_DESCRIPTOR_FIELDS } from "./descriptor-literal.js";
 import { mayReadDescriptorOperand, type RealmGlobals } from "./realm-static-call.js";
-import { literalFieldName } from "./fnctor-field-writes.js";
+import { literalFieldName } from "./literal-field-name.js";
 import { moduleInitBindings } from "./module-init-vars.js";
 import { BUILTIN_RUNG_NAMES, OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
-import { moduleDeclares } from "./select-planned-closure-operands.js";
+import { moduleDeclares } from "./module-declares.js";
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
 

@@ -37,7 +37,7 @@ vi.mock("../src/ir/planning-identity.js", async (importOriginal) => {
 });
 
 import { compile, compileMulti } from "../src/index.js";
-import { getLastLinearIrReport } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
 import { type IrObservedOutcome, nonExecutableOutcomeDefect } from "../src/ir/outcomes.js";
 
 /**

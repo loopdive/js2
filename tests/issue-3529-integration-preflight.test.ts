@@ -8,7 +8,7 @@ import type { CodegenOptions } from "../src/codegen/context/types.js";
 import { compileIrPathFunctions } from "../src/legacy/ir-bridge/integration.js";
 import { collectModuleInitPopulation } from "../src/ir/module-init.js";
 import { evaluateIrOutcomePolicy, type IrObservedOutcome, type IrPreparationFailure } from "../src/ir/outcomes.js";
-import type { IrSelection } from "../src/ir/select.js";
+import type { IrSelection } from "../src/legacy/ir-bridge/selection/select.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { ts } from "../src/ts-api.js";
 

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { ts, forEachChild } from "../ts-api.js";
-import type { IrCountedStringAppendPlan } from "./analysis/counted-string-append.js";
+import { ts, forEachChild } from "../../../ts-api.js";
+import type { IrCountedStringAppendPlan } from "../../../ir/analysis/counted-string-append.js";
 import {
   isIrNestedClassFieldCallProofCurrent,
   isIrNestedClassFieldCallProofSidecarForInventory,
@@ -23,23 +23,23 @@ import {
   type IrTerminalUnitRecord,
   type IrUnitId,
   type IrUnitRecord,
-} from "./identity.js";
-import { sourceOwnsModuleInitUnit } from "./module-init.js";
+} from "../../../ir/identity.js";
+import { sourceOwnsModuleInitUnit } from "../../../ir/module-init.js";
 import {
   IrPlanningIdentityInvariantError,
   requireIrPlanningSourceId,
   type IrPlanningIdentityContext,
   type IrPlanningIdentityInvariantCode,
-} from "./planning-identity.js";
-import type { IrFnctorAdmission, IrUnitTypeMap, TypeMap, TypeMapEntry } from "./propagate.js";
-import type { IrRecursiveTypeEvidence } from "./type-evidence.js";
-import type { IrClassMethodDescriptor } from "./nodes.js";
+} from "../../../ir/planning-identity.js";
+import type { IrFnctorAdmission, IrUnitTypeMap, TypeMap, TypeMapEntry } from "../../../ir/propagate.js";
+import type { IrRecursiveTypeEvidence } from "../type-evidence.js";
+import type { IrClassMethodDescriptor } from "../../../ir/nodes.js";
 import {
   retainIrFnctorArgumentProjections,
   type IrFnctorArgumentProjection,
   type IrFnctorArgumentProjectionAuthority,
-} from "./fnctor-argument-projection.js";
-import { claimPreparedTimerShims } from "./injected-timer-shim.js";
+} from "../../../ir/fnctor-argument-projection.js";
+import { claimPreparedTimerShims } from "../../../ir/injected-timer-shim.js";
 import { demoteOnLegacyCallerPolicy } from "./legacy-caller-policy.js";
 import {
   exactPreparedAccessorSyntaxKey,
@@ -48,7 +48,7 @@ import {
   nestedOrdinaryClassBodyHasNestedExecutable,
   nestedOrdinaryClassLexicalBindingName,
   dynamicDescriptorAbiEvidence,
-} from "./class-accessor-safety.js";
+} from "../../../ir/class-accessor-safety.js";
 import {
   assessIrImplicitConstructorSubject,
   assessIrStructuralSelectorSubject,
@@ -60,13 +60,15 @@ import {
   localClassHasKnownProjectionGap,
   phase1MethodName,
   phase1MemberName,
-  referencesSuper,
   type IrFallback,
   type IrFallbackReason,
   type IrSelection,
+} from "./select.js";
+import {
   type IrSelectionOptions,
   type IrStructuralSelectorAccessorAbiEvidence,
-} from "./select.js";
+} from "../../../ir/selection-options.js";
+import { referencesSuper } from "../../../ir/function-body-shape.js";
 
 interface IrIdentityUnitLabel {
   readonly unitId: IrUnitId;

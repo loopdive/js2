@@ -27,10 +27,10 @@
  * Known limit: a method invoked through an element access (`obj["m"](h)`,
  * `obj[k](h)`) is not attributed to its slot.
  */
-import { forEachChild, ts } from "../ts-api.js";
-import { isNonReferenceName, isTypePosition } from "../shared/binding-writes.js";
-import { identifierIndex } from "../shared/callee-name-index.js";
-import { closureSignatureEquals, irTypeEquals, type IrClosureSignature, type IrType } from "./nodes.js";
+import { forEachChild, ts } from "../../../ts-api.js";
+import { isNonReferenceName, isTypePosition } from "../../../shared/binding-writes.js";
+import { identifierIndex } from "../../../shared/callee-name-index.js";
+import { closureSignatureEquals, irTypeEquals, type IrClosureSignature, type IrType } from "../../../ir/nodes.js";
 
 export interface ClosureSignatureFlowHooks {
   /** The slot's IR signature; must be the selector's own `irClosureSignatureFromFunctionTypeNode`. */
@@ -228,7 +228,7 @@ function lexicalDeclaration(id: ts.Identifier): ts.Declaration | undefined {
 }
 
 /**
- * Same primitive mapping as the selector's `primitiveClosureTypeFromTypeNode`
+ * Same primitive mapping as `primitiveClosureTypeFromTypeNode` (ir/closure-signature-from-type-node.ts)
  * (number→f64, boolean→i32, string→string). The SLOT side always goes through
  * the selector's own helper (`hooks.slotSignature`); a value-side divergence
  * can only make this module answer "may differ", never the reverse.

@@ -24,7 +24,7 @@ function fixture(transform: (source: string) => string | undefined) {
     put(path, readFileSync(resolve(repository, path), "utf8"));
   const original = readFileSync(resolve(repository, contract), "utf8");
   // Even a valid old-location union must not mask a broken canonical owner.
-  put("src/ir/select.ts", original);
+  put("src/legacy/ir-bridge/selection/select.ts", original);
   const source = transform(original);
   if (source !== undefined) put(contract, source);
   symlinkSync(resolve(repository, "node_modules"), resolve(root, "node_modules"));

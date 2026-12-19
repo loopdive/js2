@@ -20,7 +20,7 @@ import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
 import { IrInvariantError } from "../ir/outcomes.js";
 import type { IrIntegrationError, IrIntegrationReport } from "../legacy/ir-bridge/integration-report.js";
 import { collectModuleInitPopulation } from "../ir/module-init.js";
-import type { IrSelection } from "../ir/select.js";
+import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import type { GlobalDef, Instr, ValType, WasmFunction } from "../ir/types.js";
 import { ts } from "../ts-api.js";
 import {

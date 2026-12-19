@@ -41,7 +41,7 @@ import {
   sourceModuleExportsSymbol,
 } from "./module-bindings.js";
 import { IrUnsupportedError } from "./outcomes.js";
-import { moduleDeclares } from "./select-planned-closure-operands.js";
+import { moduleDeclares } from "./module-declares.js";
 
 /**
  * The `scriptVarHome` and (#7831) `lexicalHome` resolver options of a pipeline whose IR owns every top-level

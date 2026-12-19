@@ -37,7 +37,7 @@ import { realmConstantRead } from "./realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
 import { isAssignedByPatternOrForOfHead } from "./destructuring-pattern-shape.js";
 import { isInWithBody } from "../shared/var-declaration-lists.js";
-import { syntacticAnnotation } from "./select-expression-structure.js";
+import { syntacticAnnotation } from "./effective-type-annotations.js";
 
 type Carries = (expression: ts.Expression) => boolean;
 /**

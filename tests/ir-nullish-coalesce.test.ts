@@ -19,7 +19,7 @@
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 const ENV_STUB = {

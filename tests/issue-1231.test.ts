@@ -22,8 +22,8 @@ import {
   type LatticeType,
   type TypeMapEntry,
 } from "../src/ir/propagate.js";
-import { planIrCompilationByIdentity } from "../src/ir/select-identity.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilationByIdentity } from "../src/legacy/ir-bridge/selection/select-identity.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
 

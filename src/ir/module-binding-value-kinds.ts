@@ -151,7 +151,7 @@ export function isIrModuleStructValueKind(valueKind: IrModuleBindingValueKind): 
  * carriers are reference-shaped too. The hazard this predicate exists to stop
  * — a scalar arm claiming a shape whose lowering was never proven — is already
  * stopped for `dynamic` at the site that matters: `moduleScalarExpressionFamily`
- * (`src/ir/select.ts`) returns `undefined` for a dynamic binding rather than
+ * (`src/legacy/ir-bridge/selection/select.ts`) returns `undefined` for a dynamic binding rather than
  * falling through to the initializer's static family. That is the "test the
  * kind at the site" discipline this comment asks for, already applied. Widening
  * here instead would change every existing #4208 retype binding's consumer

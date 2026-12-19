@@ -4,7 +4,7 @@ import type { ts } from "../../ts-api.js";
 import type { IrBindingId, IrUnitId } from "../../ir/identity.js";
 import type { IrIntegrationLoweringPlans } from "../../ir/ast-lowering-plans.js";
 import type { IrClassShape, IrType } from "../../ir/nodes.js";
-import type { IrSelection } from "../../ir/select.js";
+import type { IrSelection } from "./selection/select.js";
 import type {
   PendingPreparedProgramComponentReceipt,
   PreparedComponentModuleCallableAliasDescriptor,

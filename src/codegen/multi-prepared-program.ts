@@ -17,7 +17,7 @@ import type { IrIntegrationReport } from "../legacy/ir-bridge/integration-report
 import { requireValidPreparedCountedStringAppendReceipt } from "../ir/counted-string-append-provenance.js";
 import { IrInvariantError, PreparedProgramAbiCommitError, type IrObservedOutcome } from "../ir/outcomes.js";
 import type { IrLegacyUnitProjectionEntry, IrPlanningIdentityContext } from "../ir/planning-identity.js";
-import type { IrSelection } from "../ir/select.js";
+import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import type { Instr, WasmFunction, WasmModule } from "../ir/types.js";
 import type { PendingPreparedProgramComponentReceipt } from "../legacy/ir-bridge/prepared-component-publication.js";
 import { ts } from "../ts-api.js";
@@ -349,7 +349,7 @@ interface RouteSnapshot<Plan extends MultiPreparedScalarLeafPlan> {
   readonly componentId: string;
   readonly preparedReport: IrIntegrationReport;
   readonly preparedFreeFunctions: PreparedIrFreeFunctionBodies;
-  readonly preparedSelection: import("../ir/select.js").IrSelection;
+  readonly preparedSelection: import("../legacy/ir-bridge/selection/select.js").IrSelection;
   readonly requestedProjection: object;
   readonly completedBodies: object;
   readonly skipBodies: object;

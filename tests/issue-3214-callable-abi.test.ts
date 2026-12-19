@@ -21,7 +21,7 @@ import { irTypeEquals, irVal, type IrClosureSignature, type IrType } from "../sr
 import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } from "../src/ir/lower.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { buildTypeMap } from "../src/ir/propagate.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 type CompileOptions = NonNullable<Parameters<typeof compile>[1]>;

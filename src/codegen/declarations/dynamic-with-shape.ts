@@ -3,7 +3,7 @@
  * Compatibility adapter from declaration collection to the IR-owned W1 `with`
  * target planner.
  *
- * The planner deliberately lives in `ir/with-environment.ts`: it describes the
+ * The planner deliberately lives in `legacy/ir-bridge/selection/with-environment.ts`: it describes the
  * language-level reason a target needs an identity-bearing open object, without
  * choosing a host or standalone carrier. This adapter adds the one codegen-only
  * proof needed before allocation: the `with` target must resolve to this exact
@@ -13,7 +13,7 @@ import {
   irWithTargetIdentifier,
   planIrWithTarget,
   withBodyBareIdentifierWriteNames,
-} from "../../ir/with-environment.js";
+} from "../../legacy/ir-bridge/selection/with-environment.js";
 import { forEachChild, ts } from "../../ts-api.js";
 
 /** Function/class bodies run under a separate declaration scan. */

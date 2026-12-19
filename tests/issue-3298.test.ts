@@ -19,7 +19,7 @@ import {
   type IrObjectShape,
   type IrType,
 } from "../src/ir/index.js";
-import { getLastLinearIrReport } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
 import { bindLinearStringRuntime } from "../src/ir/analysis/linear-string-runtime.js";
 import { computeClassLayout } from "../src/codegen-linear/layout.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";

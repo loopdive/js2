@@ -1,15 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { ts } from "../ts-api.js";
-import { irUnitFuncRef } from "./callable-bindings.js";
-import { isBoundedPreparedNestedFieldCallInitializer } from "./class-accessor-safety.js";
+import { ts } from "../../../ts-api.js";
+import { irUnitFuncRef } from "../../../ir/callable-bindings.js";
+import { isBoundedPreparedNestedFieldCallInitializer } from "../../../ir/class-accessor-safety.js";
 import {
   getIrNestedClassFieldCallInventoryCandidates,
   type IrNestedClassFieldCallFieldCandidate,
   type IrNestedClassFieldCallInventoryCandidate,
   type IrUnitId,
-} from "./identity.js";
-import type { IrIdentityImportedFunctionResolver, IrIdentityResolvedFunctionTarget } from "./imported-functions.js";
+} from "../../../ir/identity.js";
+import type {
+  IrIdentityImportedFunctionResolver,
+  IrIdentityResolvedFunctionTarget,
+} from "../../../ir/imported-functions.js";
 import {
   closureSignatureEquals,
   irTypeEquals,
@@ -17,8 +20,8 @@ import {
   type IrClosureSignature,
   type IrFuncRef,
   type IrType,
-} from "./nodes.js";
-import { requireIrPlanningOwnerUnitId, type IrPlanningIdentityContext } from "./planning-identity.js";
+} from "../../../ir/nodes.js";
+import { requireIrPlanningOwnerUnitId, type IrPlanningIdentityContext } from "../../../ir/planning-identity.js";
 import { irClosureSignatureFromFunctionDeclaration } from "./select.js";
 
 export interface IrNestedClassFieldCallArgumentProjection {

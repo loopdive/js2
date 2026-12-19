@@ -8,7 +8,7 @@ import {
   collectLinearBackendResourceDemand,
   getLastLinearIrReport,
   validateLinearBackendResourceDemand,
-} from "../src/ir/backend/linear-integration.js";
+} from "../src/legacy/ir-bridge/linear-integration.js";
 import { LinearEmitter } from "../src/ir/backend/linear-emitter.js";
 import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
 import { irImportGlobalRef } from "../src/ir/abi-bindings.js";

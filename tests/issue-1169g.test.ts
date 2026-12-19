@@ -30,7 +30,7 @@ import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
 import { irFallbacks } from "./helpers/ir-fallbacks.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
 
 const ENV_STUB = {

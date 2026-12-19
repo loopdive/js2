@@ -10,6 +10,7 @@ on:
     branches: [main]
     paths:
       - "src/ir/**"
+      - "src/legacy/ir-bridge/**"
       - "src/codegen-linear/**"
       - "src/compiler.ts"
       - "src/index.ts"

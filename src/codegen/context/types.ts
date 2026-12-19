@@ -1181,7 +1181,7 @@ export interface FunctionContext {
         // into a local; bare names matching a field route to direct struct
         // get/set.
         kind: "static";
-        /** Hidden by-reference closure capture selected by ir/with-environment. */
+        /** Hidden by-reference closure capture selected by the `with` environment planner (legacy/ir-bridge/selection/with-environment.ts). */
         captureName: string;
         localIdx: number;
         structTypeIdx: number;
@@ -1194,7 +1194,7 @@ export interface FunctionContext {
         // HasBinding gate (`__extern_has`) + `Get` (`emitDynGet`), falling back
         // to the outer lexical lowering when absent.
         kind: "dynamic";
-        /** Hidden by-reference closure capture selected by ir/with-environment. */
+        /** Hidden by-reference closure capture selected by the `with` environment planner (legacy/ir-bridge/selection/with-environment.ts). */
         captureName: string;
         localIdx: number;
         blockedNames: Set<string>;
@@ -4473,7 +4473,7 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
    * (`await` = per-lane unwrap/identity, returns unwrapped; the #1796
    * call-site consumption contract owns Promise wrapping).
    *
-   * Read by `src/ir/select.ts` `isAsyncIrReady`; threaded via
+   * Read by `src/legacy/ir-bridge/selection/select.ts` `isAsyncIrReady`; threaded via
    * `planIrOverlay` (codegen/index.ts) into `IrSelectionOptions`.
    */
   supportsAsyncIr: boolean;

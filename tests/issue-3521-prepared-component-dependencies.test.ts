@@ -44,7 +44,7 @@ import {
   type PreparedComponentAbiLookup,
 } from "../src/ir/prepared-component-dependencies.js";
 import { attachIrStringCarrier } from "../src/legacy/ir-bridge/string-carrier.js";
-import { attachIrStringSupport } from "../src/ir/string-support.js";
+import { attachIrStringSupport } from "../src/legacy/ir-bridge/string-support.js";
 import {
   IR_STRING_CHAR_AT_FN,
   IR_STRING_CHAR_CODE_AT_FN,

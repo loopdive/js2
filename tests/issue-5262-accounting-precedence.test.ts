@@ -29,7 +29,7 @@ import { buildIrUnitInventory, type IrUnitId } from "../src/ir/identity.js";
 import type { IrIntegrationReport, IrIntegrationTerminalEvidence } from "../src/legacy/ir-bridge/integration.js";
 import type { IrObservedOutcome } from "../src/ir/outcomes.js";
 import { buildIrPlanningIdentityContext, type IrPlanningIdentityContext } from "../src/ir/planning-identity.js";
-import type { IrSelection } from "../src/ir/select.js";
+import type { IrSelection } from "../src/legacy/ir-bridge/selection/select.js";
 import { ts } from "../src/ts-api.js";
 
 type TerminalSelection = Pick<IrSelection, "funcs" | "classMembers" | "moduleInit">;

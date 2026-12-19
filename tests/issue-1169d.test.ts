@@ -257,7 +257,7 @@ describe("#1169d — slice 4 functions reach the IR path without errors", () => 
 // back to legacy for everything).
 // ---------------------------------------------------------------------------
 
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { buildTypeMap } from "../src/ir/propagate.js";
 import ts from "typescript";
 

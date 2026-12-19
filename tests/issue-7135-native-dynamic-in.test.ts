@@ -5,7 +5,7 @@ import { parameterHasDynamicExternrefAbi } from "../src/codegen/declarations/ir-
 import type { CodegenContext } from "../src/codegen/context/types.js";
 import type { ValType } from "../src/ir/types.js";
 import { ts } from "../src/ts-api.js";
-import { jsDocParamIsExternrefCandidate } from "../src/ir/select.js";
+import { jsDocParamIsExternrefCandidate } from "../src/legacy/ir-bridge/selection/select.js";
 
 async function build(source: string, experimentalIR: boolean, target: "standalone" | "wasi") {
   const result = await compile(source, {

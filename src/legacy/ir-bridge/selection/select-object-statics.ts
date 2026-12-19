@@ -18,21 +18,21 @@
  * what a callee returns.
  */
 
-import { outermostParenthesized, stripParens } from "../shared/binding-writes.js";
-import { ts } from "../ts-api.js";
-import { producesCarrier, type CarrierLeaves } from "./analysis/carrier-expression.js";
+import { outermostParenthesized, stripParens } from "../../../shared/binding-writes.js";
+import { ts } from "../../../ts-api.js";
+import { producesCarrier, type CarrierLeaves } from "../../../ir/analysis/carrier-expression.js";
 import {
   isEqualityOperator,
   isStrictEqualityOperator,
   isUndefinedCompareOperand,
   nullComparisonFolds,
-} from "./analysis/operand-admissibility.js";
-import type { IrBackendTargetCapability } from "./backend/legality.js";
-import { localIsRewritten } from "./lattice-param-facts.js";
-import { objectCreateDescriptorMap } from "./object-create-call.js";
-import type { IrPrimitiveExpressionFamily } from "./module-bindings.js";
-import * as objectStatics from "./object-statics.js";
-import { OBJECT_PROTOTYPE_KEYS } from "./program/builtin-prototype-keys.js";
+} from "../../../ir/analysis/operand-admissibility.js";
+import type { IrBackendTargetCapability } from "../../../ir/backend/legality.js";
+import { localIsRewritten } from "../../../ir/lattice-param-facts.js";
+import { objectCreateDescriptorMap } from "../../../ir/object-create-call.js";
+import type { IrPrimitiveExpressionFamily } from "../../../ir/module-bindings.js";
+import * as objectStatics from "../../../ir/object-statics.js";
+import { OBJECT_PROTOTYPE_KEYS } from "../../../ir/program/builtin-prototype-keys.js";
 
 type Capability = Extract<
   IrBackendTargetCapability,

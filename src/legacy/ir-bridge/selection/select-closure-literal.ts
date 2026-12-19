@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { ts } from "../ts-api.js";
-import { collectBindingPatternNames } from "./analysis/ast-scope.js";
-import { isPhase1BindingPattern } from "./binding-pattern-plan.js";
-import type { IrFunctionMemberClosurePlan } from "./function-member-closure-plan.js";
+import { ts } from "../../../ts-api.js";
+import { collectBindingPatternNames } from "../../../ir/analysis/ast-scope.js";
+import { isPhase1BindingPattern } from "../../../ir/binding-pattern-plan.js";
+import type { IrFunctionMemberClosurePlan } from "../../../ir/function-member-closure-plan.js";
 
 type Literal = ts.ArrowFunction | ts.FunctionExpression | ts.MethodDeclaration;
 interface ClosureSelectorHost<Projection> {

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { ts } from "../ts-api.js";
-import { asVal, type IrType } from "./nodes.js";
-import type { ValType } from "./types.js";
+import { ts } from "../../../ts-api.js";
+import { asVal, type IrType } from "../../../ir/nodes.js";
+import type { ValType } from "../../../ir/types.js";
 
 type ImplicitNumericVecPredicate = (parameter: ts.ParameterDeclaration) => boolean;
 type MutableSlotResolvedKind = "f64" | "bool" | "string" | "object" | "void" | "closure" | "dynamic";

@@ -31,7 +31,7 @@ import { irBool } from "./boolean-brand.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
 import { carrierStringFamily, lowerPrimitiveToString } from "./primitive-to-string.js";
 import { OBJECT_PROTOTYPE_KEYS } from "./program/builtin-prototype-keys.js";
-import type { IrSelectionOptions } from "./select.js";
+import type { IrSelectionOptions } from "./selection-options.js";
 
 /** One constructor: its name and the primitive family it wraps. */
 export interface WrapperRow {

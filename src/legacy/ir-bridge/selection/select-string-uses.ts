@@ -11,13 +11,21 @@
  *     `null` does not lower beside it (`nullValueAdmissible`).
  * A local and a module string take the same rules.
  */
-import { ts } from "../ts-api.js";
-import { collectStringLiteralLens, stringElementReadLowerable, stringMemberReadLowerable } from "./capability.js";
-import { nullComparedOperand, nullComparisonFolds, nullValueAdmissible } from "./analysis/operand-admissibility.js";
-import { countedLoopProvesElementRead } from "./fixed-literal-loop-proof.js";
-import { collectModuleInitPopulation, makeModuleInitSynthetic } from "./module-init.js";
-import { outermostParenthesized } from "../shared/binding-writes.js";
-import type { IrFallbackReason } from "../shared/contracts/ir-preparation-failure.js";
+import { ts } from "../../../ts-api.js";
+import {
+  collectStringLiteralLens,
+  stringElementReadLowerable,
+  stringMemberReadLowerable,
+} from "../../../ir/capability.js";
+import {
+  nullComparedOperand,
+  nullComparisonFolds,
+  nullValueAdmissible,
+} from "../../../ir/analysis/operand-admissibility.js";
+import { countedLoopProvesElementRead } from "../../../ir/fixed-literal-loop-proof.js";
+import { collectModuleInitPopulation, makeModuleInitSynthetic } from "../../../ir/module-init.js";
+import { outermostParenthesized } from "../../../shared/binding-writes.js";
+import type { IrFallbackReason } from "../../../shared/contracts/ir-preparation-failure.js";
 
 export interface StringUseRefusal {
   readonly reason: IrFallbackReason;

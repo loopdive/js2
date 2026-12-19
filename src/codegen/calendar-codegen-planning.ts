@@ -22,7 +22,7 @@ import {
   requireIrPlanningOwnerUnitId,
   type IrPlanningIdentityContext,
 } from "../ir/planning-identity.js";
-import type { IrSelection } from "../ir/select.js";
+import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import type { CodegenContext } from "./context/types.js";
 import { publishStandaloneDomStringBoundary } from "./dom-string-boundary.js";
 import { requireIrOverlayFunctionUnitId, type IrOverlayIdentityPlan } from "./ir-overlay-identity.js";

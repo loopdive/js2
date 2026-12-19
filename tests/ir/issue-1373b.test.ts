@@ -30,7 +30,7 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { ts } from "../../src/ts-api.js";
-import { isAsyncIrReady, planIrCompilation } from "../../src/ir/select.js";
+import { isAsyncIrReady, planIrCompilation } from "../../src/legacy/ir-bridge/selection/select.js";
 import { compile } from "../../src/index.js";
 import { buildImports } from "../../src/runtime.js";
 

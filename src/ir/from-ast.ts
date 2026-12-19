@@ -59,7 +59,7 @@ import { lowerArrayTailRead } from "./array-tail-lowering.js";
 import { carrierOperand } from "./function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./conditional-carrier-join.js";
 import { abortBody, owningRefusals } from "./abort-bodies.js";
-import { expressionIsDefinitelyBoolean } from "./select-expression-structure.js";
+import { expressionIsDefinitelyBoolean } from "./definitely-boolean-expression.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { constBindingNumber, isStaticArrayIndex, staticElementKey } from "../shared/array-index-key.js";
 import {
@@ -128,7 +128,6 @@ import {
   type PrimitiveProof,
 } from "./analysis/operand-admissibility.js"; // (#7144)
 import { type CarrierLeaves, mayYieldCarrier, producesCarrier } from "./analysis/carrier-expression.js";
-import { annotationUnder } from "./select-expression-structure.js";
 import { IR_CLOSURE_UNDEFINED } from "./core/closure-invocation-callables.js";
 import {
   fixedClosureParameters,
@@ -452,17 +451,15 @@ import * as objectEnvironments from "./lowering/object-environment.js";
 import { emitLogicalSelect, literalLogicalTruth } from "./logical-select.js";
 import { isRepeatedVarBinding } from "./function-local-var.js";
 import { objectIntegrityCallFold } from "./object-integrity.js";
+import { thenArmTerminates } from "./function-body-shape.js";
+import { annotationUnder, effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "./effective-type-annotations.js";
+import { admittedOpenCarrierHome, admittedOwnPropertyCallMethod } from "./selection-admissions.js";
+import { irClosureSignatureFromFunctionTypeNode } from "./closure-signature-from-type-node.js";
+import { expressionStatementMutatesAtTopLevel, peelAssignmentChain } from "./assignment-statement-shape.js";
 import {
   mixedPrimitiveConditionalArms,
   type MixedPrimitiveConditionalArms as MixedPrimitiveConditionalProof,
-  effectiveIrParamTypeNode,
-  effectiveIrReturnTypeNode,
-  expressionStatementMutatesAtTopLevel,
-  irClosureSignatureFromFunctionTypeNode,
-  peelAssignmentChain,
-  admittedOpenCarrierHome,
-  admittedOwnPropertyCallMethod,
-} from "./select.js";
+} from "./mixed-primitive-conditional.js";
 import type { OwnPropertyMethod } from "./dynamic-home-open-object.js";
 import { lowerObjectCreateDescriptorMapCall } from "./object-create-call.js";
 import {
@@ -2295,31 +2292,6 @@ export function lowerImplicitConstructorAstToIr(
     project: (node) => context.project(syntheticNodes.has(node) ? declaration : node),
   };
   return lowerFunctionAstToIr(synthetic, { ...options, sourceMap });
-}
-
-/**
- * Does `stmt` unconditionally terminate its control flow (return / throw, or a
- * block / if-else whose every path does)? Used by the mid-body `if (cond)
- * <then>; <rest>` rewrite: the "early-return" structural reinterpretation
- * (`if (cond) <then> else { <rest> }`) is only sound when the then-arm
- * terminates — otherwise `<rest>` must still run after a true-branch
- * side effect. (#1979)
- */
-function thenArmTerminates(stmt: ts.Statement): boolean {
-  if (ts.isReturnStatement(stmt) || ts.isThrowStatement(stmt)) {
-    return true;
-  }
-  if (ts.isBlock(stmt)) {
-    const last = stmt.statements[stmt.statements.length - 1];
-    return last !== undefined && thenArmTerminates(last);
-  }
-  if (ts.isIfStatement(stmt)) {
-    // An `if` terminates only when it has an else and BOTH arms terminate.
-    return (
-      stmt.elseStatement !== undefined && thenArmTerminates(stmt.thenStatement) && thenArmTerminates(stmt.elseStatement)
-    );
-  }
-  return false;
 }
 
 /**
@@ -12421,7 +12393,7 @@ function lowerDefaultExport(stmt: ts.ExportAssignment, cx: LowerCtx): void {
 
 /**
  * Slice 6 part 2 (#1181): body-statement dispatcher. Mirrors the
- * `isPhase1BodyStatement` selector arm in `src/ir/select.ts` —
+ * `isPhase1BodyStatement` selector arm in `src/legacy/ir-bridge/selection/select.ts` —
  * accepts Block (recurses), VariableStatement, identifier-LHS /
  * property-LHS / compound-assignment ExpressionStatements, bare
  * CallExpression, and nested ForOfStatement.

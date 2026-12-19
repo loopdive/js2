@@ -26,15 +26,15 @@ import {
   irVal,
   irTypeEquals,
   lowerIrFunctionToWasm,
-  planIrCompilation,
   verifyIrFunction,
   type IrFunction,
   type IrLowerResolver,
   type IrUnionLowering,
   type IrType,
 } from "../src/ir/index.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { _internals, lowerTypeToIrType, type LatticeType } from "../src/ir/propagate.js";
-import { UnionStructRegistry, UNION_TAG_F64, UNION_TAG_I32 } from "../src/ir/passes/tagged-union-types.js";
+import { UnionStructRegistry, UNION_TAG_F64, UNION_TAG_I32 } from "../src/legacy/ir-bridge/tagged-union-types.js";
 import type { StructTypeDef, ValType } from "../src/ir/types.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 

@@ -49,7 +49,7 @@ import {
 import { ts } from "../../ts-api.js";
 import type { IrIntegrationOptions } from "./integration-options.js";
 export type { IrIntegrationOptions } from "./integration-options.js";
-import { acceptsStaticNumericArrayParam, staticNumericArrayGlobalMatches } from "../../ir/select-vector-slots.js";
+import { acceptsStaticNumericArrayParam, staticNumericArrayGlobalMatches } from "./selection/select-vector-slots.js";
 import { makeIrHostDateSnapshotResolver } from "../../ir/host-date.js";
 import { planIrCalendarResolvers } from "./calendar-resolvers.js";
 import { irBool } from "../../ir/boolean-brand.js";
@@ -346,7 +346,7 @@ import {
 } from "./prepared-callable-resolution.js";
 export { exactPreparedUnitCallableBindingId } from "./prepared-callable-resolution.js";
 import { prepareIrVectorSupport } from "./prepared-vector-support.js";
-import { makeIrArrayElementFamilyClassifier } from "../../ir/array-methods/selection.js";
+import { makeIrArrayElementFamilyClassifier } from "../../ir/array-methods/element-family.js";
 import {
   bigIntOperandOption,
   makeIrCheckerSelectionOptions,
@@ -412,7 +412,7 @@ import { runHygienePasses } from "../../ir/program-middleend.js";
 import { batchStringConcat } from "../../ir/passes/batch-string-concat.js";
 import { inlineSmall } from "../../ir/passes/inline-small.js";
 import { monomorphize } from "../../ir/passes/monomorphize.js";
-import { UnionStructRegistry } from "../../ir/passes/tagged-union-types.js";
+import { UnionStructRegistry } from "./tagged-union-types.js";
 import { runTaggedUnions } from "../../ir/passes/tagged-unions.js";
 import type { IrFnctorShape } from "../../ir/fnctor-abi.js";
 import {
@@ -421,7 +421,7 @@ import {
   MODULE_INIT_UNIT_NAME,
   planIrCompilation,
   type IrSelection,
-} from "../../ir/select.js";
+} from "./selection/select.js";
 import { verifyIrFunction } from "../../ir/verify.js";
 import { programAbiModuleDeclarations } from "../../codegen/program-abi-declared-globals.js";
 import {
@@ -558,11 +558,7 @@ import {
 import { emitExternrefDynamicToNumber } from "./dynamic-number-lowering.js";
 import type { PreparedIrPendingPatch } from "./prepared-lowering-patch.js";
 import { attachIrStringCarrier } from "./string-carrier.js";
-import {
-  attachIrStringConstStorage,
-  attachIrStringLengthProvider,
-  attachIrStringSupport,
-} from "../../ir/string-support.js";
+import { attachIrStringConstStorage, attachIrStringLengthProvider, attachIrStringSupport } from "./string-support.js";
 import { attachIrPhysicalRefTypeRefs } from "./physical-ref-support.js";
 import {
   IR_ASYNC_CONSOLE_LOG_STRING_FN,

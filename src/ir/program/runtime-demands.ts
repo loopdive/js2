@@ -104,7 +104,7 @@ export function irStringLenDemand(fns: readonly IrFunction[]): boolean {
  * A `string.concat` instruction-kind scan like `irStringLenDemand`, but it
  * returns a PAIR: the seam has two feature rows and the producer maps
  * `concatMode` onto one of two callable symbols
- * (`src/ir/string-support.ts`'s `irStringCallableProviderRef`), so this mirrors
+ * (`src/legacy/ir-bridge/string-support.ts`'s `irStringCallableProviderRef`), so this mirrors
  * that mapping exactly — `instr.concatMode ?? "immutable"`. A module with no
  * builder loop then freezes no `owned-append` row at all.
  *

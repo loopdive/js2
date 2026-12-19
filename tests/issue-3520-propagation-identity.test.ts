@@ -13,7 +13,7 @@ import {
   type IrUnitTypeMap,
   type TypeMapEntry,
 } from "../src/ir/propagate.js";
-import { buildIrRecursiveTypeEvidence } from "../src/ir/type-evidence.js";
+import { buildIrRecursiveTypeEvidence } from "../src/legacy/ir-bridge/type-evidence.js";
 import { ts } from "../src/ts-api.js";
 
 const A_SOURCE = `
