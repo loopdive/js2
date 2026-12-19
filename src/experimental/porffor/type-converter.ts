@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { IrType } from "../../nodes.js";
-import { asVal } from "../../nodes.js";
-import type { TypeConverter } from "../contract.js";
+import type { IrType } from "../../ir/nodes.js";
+import { asVal } from "../../ir/nodes.js";
+import type { TypeConverter } from "../../ir/backend/contract.js";
 
 /**
  * Symbolic Porffor value slots used above the unstable numeric T.* enum.

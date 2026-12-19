@@ -61,10 +61,15 @@
 
 import { describe, expect, it } from "vitest";
 
-import { BytecodeEmitter, BytecodeSink, BytecodeTypeConverter, OP } from "../src/ir/backend/bytecode-emitter.js";
+import {
+  BytecodeEmitter,
+  BytecodeSink,
+  BytecodeTypeConverter,
+  OP,
+} from "../src/experimental/bytecode/bytecode-emitter.js";
 import type { IrDynamicLowering } from "../src/ir/backend/handles.js";
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
-import { type FuncEntry, type Program, runProgram } from "../src/ir/backend/bytecode-vm.js";
+import { type FuncEntry, type Program, runProgram } from "../src/experimental/bytecode/bytecode-vm.js";
 import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
 import type { JsTag } from "../src/ir/js-tag.js";
 import { JS_TAG_IDS } from "../src/ir/js-tag-domain.js";

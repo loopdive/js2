@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { BytecodeEmitter, BytecodeSink, BytecodeTypeConverter, OP } from "../src/ir/backend/bytecode-emitter.js";
-import { runSink } from "../src/ir/backend/bytecode-vm.js";
+import {
+  BytecodeEmitter,
+  BytecodeSink,
+  BytecodeTypeConverter,
+  OP,
+} from "../src/experimental/bytecode/bytecode-emitter.js";
+import { runSink } from "../src/experimental/bytecode/bytecode-vm.js";
 import type { IrObjectStructLowering } from "../src/ir/backend/handles.js";
 import { irUnitFuncRef } from "../src/ir/callable-bindings.js";
 import { type IrFunction, type IrLowerResolver, asBlockId, asValueId, irVal } from "../src/ir/index.js";

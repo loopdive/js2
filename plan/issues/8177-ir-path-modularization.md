@@ -42,7 +42,8 @@ Measured on 3cdc3d84 (2026-12-19):
      `src/legacy/ir-bridge/`.
    - b. [#8179](./8179-ir-selector-out-of-src-ir.md): extract what Prepared code uses out of `select.ts` and five
      smaller mixed files, then move the selector and the Linear glue to `src/legacy/ir-bridge/` too.
-3. Move code only tests reach into an `experimental/` folder (lead decision: keep, do not delete).
+3. [#8180](./8180-side-backends-to-src-experimental.md): the Porffor and bytecode side backends move to
+   `src/experimental/` (lead decision: keep, do not delete). Unwired native building blocks stay in their layers.
 4. Group the flat `src/ir` files into sub-directories.
 5. Split `from-ast.ts`, `lowerIrFunctionBody` and `IrFunctionBuilder` by concern.
 

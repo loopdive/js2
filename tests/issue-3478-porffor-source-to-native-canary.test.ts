@@ -17,9 +17,9 @@ import {
   porfforRendererOutputText,
   type PorfforNode,
   type PorfforRendererInput,
-} from "../src/ir/backend/porffor/compat.js";
-import { lowerIrModuleToPorffor } from "../src/ir/backend/porffor/integration.js";
-import { loadOptionalPorffor } from "../src/ir/backend/porffor/loader.js";
+} from "../src/experimental/porffor/compat.js";
+import { lowerIrModuleToPorffor } from "../src/experimental/porffor/integration.js";
+import { loadOptionalPorffor } from "../src/experimental/porffor/loader.js";
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
 import { forEachInstrDeep, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import { verifyIrFunction } from "../src/ir/verify.js";

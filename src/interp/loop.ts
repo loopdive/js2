@@ -8,7 +8,7 @@
 // ── Frame-stack machine (doc §"calls", constraint 3 — suspension-ready) ───────
 // interp→interp calls do NOT recurse the host stack: a `Call` to an interpreted
 // callee pushes a `$Frame` and swaps the loop's cached state, exactly as
-// `src/ir/backend/bytecode-vm.ts::runProgram` does (save/restore code+consts+
+// `src/experimental/bytecode/bytecode-vm.ts::runProgram` does (save/restore code+consts+
 // regs+pc on Call/Return; call-site-PC rescan on Throw). Only the host boundary
 // (host→interp entry, interp→host builtin/callback) uses host recursion. This is
 // the shape #2929 suspends by writing pc+regs into the heap `$Frame`.

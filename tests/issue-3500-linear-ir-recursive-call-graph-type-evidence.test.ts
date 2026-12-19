@@ -9,9 +9,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
 import { getLastLinearIrReport, type LinearIrResult } from "../src/legacy/ir-bridge/linear-integration.js";
-import { porfforRendererOutputText, type PorfforRendererInput } from "../src/ir/backend/porffor/compat.js";
-import { lowerIrModuleToPorffor } from "../src/ir/backend/porffor/integration.js";
-import { loadOptionalPorffor } from "../src/ir/backend/porffor/loader.js";
+import { porfforRendererOutputText, type PorfforRendererInput } from "../src/experimental/porffor/compat.js";
+import { lowerIrModuleToPorffor } from "../src/experimental/porffor/integration.js";
+import { loadOptionalPorffor } from "../src/experimental/porffor/loader.js";
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 

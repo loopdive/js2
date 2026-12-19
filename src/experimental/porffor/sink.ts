@@ -1,17 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { AllocSiteId, IrBinop, IrInstr, IrType, IrUnop } from "../../nodes.js";
-import { asVal } from "../../nodes.js";
-import type { LinearAllocationSitePlan } from "../../analysis/linear-memory-plan.js";
-import type { LinearStringRuntimeBinding, LinearStringRuntimeRequest } from "../../analysis/linear-string-runtime.js";
-import type { IrStringConcatMode, IrStringEncoding } from "../../string-runtime.js";
-import type { BlockType, Instr } from "../../types.js";
+import type { AllocSiteId, IrBinop, IrInstr, IrType, IrUnop } from "../../ir/nodes.js";
+import { asVal } from "../../ir/nodes.js";
+import type { LinearAllocationSitePlan } from "../../ir/analysis/linear-memory-plan.js";
+import type {
+  LinearStringRuntimeBinding,
+  LinearStringRuntimeRequest,
+} from "../../ir/analysis/linear-string-runtime.js";
+import type { IrStringConcatMode, IrStringEncoding } from "../../ir/string-runtime.js";
+import type { BlockType, Instr } from "../../ir/types.js";
 import type {
   BackendEmitter,
   BackendI32BitwiseOp,
   BackendNumericConversionOp,
   BackendScalarConstType,
-} from "../emitter.js";
+} from "../../ir/backend/emitter.js";
 import type {
   IrClassLowering,
   IrClosureLowering,
@@ -20,7 +23,7 @@ import type {
   IrVecLowering,
   LinearVecLowering,
   PlannedObjectLowering,
-} from "../handles.js";
+} from "../../ir/backend/handles.js";
 import type { PorfforValueSlot } from "./type-converter.js";
 
 /** Frozen Porffor FX bits, kept on symbolic nodes until final assembly. */

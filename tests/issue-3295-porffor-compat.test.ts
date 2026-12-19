@@ -16,8 +16,8 @@ import {
   assertPorfforRendererInput,
   porfforRendererOutputText,
   type PorfforRendererInput,
-} from "../src/ir/backend/porffor/compat.js";
-import { loadOptionalPorffor } from "../src/ir/backend/porffor/loader.js";
+} from "../src/experimental/porffor/compat.js";
+import { loadOptionalPorffor } from "../src/experimental/porffor/loader.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const localPorfforRoot = join(here, "../vendor/Porffor");

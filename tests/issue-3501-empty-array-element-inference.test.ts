@@ -20,15 +20,15 @@ import {
 import { LINEAR_ARRAY_FORWARDING } from "../src/ir/analysis/linear-memory-plan.js";
 import { irIntrinsicFuncRef, irUnitFuncRef } from "../src/ir/callable-bindings.js";
 import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
-import { PorfforModuleAssembler } from "../src/ir/backend/porffor/assembler.js";
+import { PorfforModuleAssembler } from "../src/experimental/porffor/assembler.js";
 import {
   PORFFOR_KIND_NAMES,
   porfforRendererOutputText,
   type PorfforNode,
   type PorfforRendererInput,
-} from "../src/ir/backend/porffor/compat.js";
-import { lowerIrModuleToPorffor } from "../src/ir/backend/porffor/integration.js";
-import { loadOptionalPorffor } from "../src/ir/backend/porffor/loader.js";
+} from "../src/experimental/porffor/compat.js";
+import { lowerIrModuleToPorffor } from "../src/experimental/porffor/integration.js";
+import { loadOptionalPorffor } from "../src/experimental/porffor/loader.js";
 import { asBlockId, forEachInstrDeep, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";

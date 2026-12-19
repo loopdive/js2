@@ -46,7 +46,7 @@ export class PorfforUnavailableError extends Error {
   }
 }
 
-const DEFAULT_PORFFOR_ROOT = fileURLToPath(new URL("../../../../vendor/Porffor/", import.meta.url));
+const DEFAULT_PORFFOR_ROOT = fileURLToPath(new URL("../../../vendor/Porffor/", import.meta.url));
 
 /**
  * Load Porffor only when an adapter tool explicitly requests it.

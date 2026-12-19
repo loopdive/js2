@@ -205,6 +205,14 @@ only the first 20. 69 more cases in 21 files are red on main `8be6e50e` under No
 - `tests/issue-3053-u2-claim-flip.test.ts` (4)
 - `tests/issue-3142.test.ts` (3)
 - `tests/issue-3497-linear-jsdoc-landing-signatures.test.ts` (1)
+
+## Added 2026-12-19 by #8180
+
+4 more cases in 1 file, red on main `8be6e50e` (Node 22, 2026-12-19) and found when the side-backend move
+([#8180](./8180-side-backends-to-src-experimental.md)) repointed its imports. Same marking, same plan. (Six more
+cases in three files that this move also touches are in the #8179 list above.)
+
+- `tests/issue-3288.test.ts` (4)
 - `tests/issue-3499-porffor-typed-bitwise-composites.test.ts` (2)
 - `tests/issue-3500-linear-ir-recursive-call-graph-type-evidence.test.ts` (3, one loop)
 - `tests/issue-3502-string-contract.test.ts` (1)

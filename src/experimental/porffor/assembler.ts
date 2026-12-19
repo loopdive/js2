@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { ModuleLayout } from "../../../emit/resolve-layout.js";
-import { irGlobalBindingKey } from "../../abi-bindings.js";
+import type { ModuleLayout } from "../../emit/resolve-layout.js";
+import { irGlobalBindingKey } from "../../ir/abi-bindings.js";
 import {
   LINEAR_ARRAY_FORWARDING,
   LINEAR_STACK_ARENA_BYTES,
@@ -10,12 +10,12 @@ import {
   type LinearMemoryPlan,
   type LinearRuntimeOperation,
   type LinearStorageKind,
-} from "../../analysis/linear-memory-plan.js";
+} from "../../ir/analysis/linear-memory-plan.js";
 import {
   bindLinearStringRuntime as bindSharedLinearStringRuntime,
   type LinearStringRuntimeBinding,
   type LinearStringRuntimeRequest,
-} from "../../analysis/linear-string-runtime.js";
+} from "../../ir/analysis/linear-string-runtime.js";
 import {
   irVal,
   type AllocSiteId,
@@ -25,13 +25,18 @@ import {
   type IrGlobalRef,
   type IrObjectShape,
   type IrTypeRef,
-} from "../../nodes.js";
-import type { IrLoweredBody, IrLowerResolver } from "../../lower.js";
-import { compareIrIdentity, type IrUnitId } from "../../identity.js";
-import { IR_VEC_ELEM_SET_PREFIX, parseIrVectorRuntimeElement } from "../../vector-runtime.js";
-import type { FuncHandle, FuncTypeDef, GlobalHandle, TypeHandle, ValType } from "../../types.js";
-import type { ModuleAssembler } from "../contract.js";
-import type { IrVecLowering, LinearMemoryFieldLowering, LinearVecLowering, PlannedObjectLowering } from "../handles.js";
+} from "../../ir/nodes.js";
+import type { IrLoweredBody, IrLowerResolver } from "../../ir/lower.js";
+import { compareIrIdentity, type IrUnitId } from "../../ir/identity.js";
+import { IR_VEC_ELEM_SET_PREFIX, parseIrVectorRuntimeElement } from "../../ir/vector-runtime.js";
+import type { FuncHandle, FuncTypeDef, GlobalHandle, TypeHandle, ValType } from "../../ir/types.js";
+import type { ModuleAssembler } from "../../ir/backend/contract.js";
+import type {
+  IrVecLowering,
+  LinearMemoryFieldLowering,
+  LinearVecLowering,
+  PlannedObjectLowering,
+} from "../../ir/backend/handles.js";
 import {
   PORFFOR_EFFECT_ENTRIES,
   PORFFOR_KIND_NAMES,

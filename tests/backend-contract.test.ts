@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sideBackendEmittersConform } from "../src/experimental/side-backend-conformance.js";
 import { StubModuleAssembler, emittersConform, makeStubBackend } from "../src/ir/backend/contract-conformance.js";
 import { legalityFor } from "../src/ir/backend/contract.js";
 import { IR_FORMAT_VERSION } from "../src/ir/contract.js";
@@ -84,6 +85,7 @@ describe("ModuleAssembler index identity (#3029-S4 invariants)", () => {
 describe("five-part contract surface (#3029-S1)", () => {
   it("compile-time emitter conformance is banked", () => {
     expect(emittersConform).toBe(true);
+    expect(sideBackendEmittersConform).toBe(true);
   });
 
   it("the stub backend assembles all five parts and its emitter drives a foreign sink", () => {
