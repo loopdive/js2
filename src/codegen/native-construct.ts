@@ -73,7 +73,7 @@ import {
   builtinCollectionConstructArm,
   fillBuiltinCollectionDynConstruct,
 } from "./builtin-collection-dyn-construct.js"; // (#6720)
-import { constructBoundaryPairs } from "./standalone-link-boundary.js"; // (#5383 S2f R12, #6748)
+import { constructPeerPair } from "./standalone-link-boundary.js"; // (#5383 S2f R12, #6748)
 import { arrayCtorThisCallSeen, objectConstructArm } from "./array/array-ctor-this.js"; // (#6771 S7)
 import { buildOrdinaryConstructCall, unwrapRuntimeEvalCarrierCallee } from "./construct-under-application.js"; // (#6738)
 import { CLASS_CONSTRUCT_DISPATCH, ensureStandaloneClassConstructDispatch } from "./standalone-class-construct.js"; // (#5383 S2g)
@@ -383,13 +383,11 @@ function fillArgvConstructDriver(ctx: CodegenContext): void {
   }
 
   // (#5383 S2f R12 twin) A class the PROVIDER owns, reached across the link.
-  // (#6748) Each family as a coherent pair, peer first.
-  for (const { callableKind: boundaryCallableKindIdx, construct: boundaryConstructIdx } of constructBoundaryPairs(
-    ctx,
-  )) {
+  const peerPair = constructPeerPair(ctx); // (#6748) a coherent pair
+  if (peerPair !== undefined) {
     body.push(
       { op: "local.get", index: 0 },
-      { op: "call", funcIdx: boundaryCallableKindIdx },
+      { op: "call", funcIdx: peerPair.callableKind },
       { op: "i32.const", value: 2 },
       { op: "i32.and" },
       {
@@ -399,7 +397,7 @@ function fillArgvConstructDriver(ctx: CodegenContext): void {
           { op: "local.get", index: 0 },
           { op: "local.get", index: 2 },
           { op: "ref.null.extern" },
-          { op: "call", funcIdx: boundaryConstructIdx },
+          { op: "call", funcIdx: peerPair.construct },
           { op: "return" },
         ],
       },
@@ -513,7 +511,7 @@ export function fillNativeConstructDrivers(ctx: CodegenContext): void {
     // reaches this already-correct arm instead of falling into the ordinary
     // tail, where `Object.create(<foreign>.prototype)` and a module-local
     // closure dispatch cannot see the peer's constructor at all.
-    const boundaryPairs = constructBoundaryPairs(ctx); // (#6748) coherent pairs, peer first
+    const peerPair = constructPeerPair(ctx); // (#6748) a coherent pair
     const protoKeyInstrs = ctx.nativeConstructProtoKey.get(arity);
     if (externGetIdx === undefined || objectCreateIdx === undefined || protoKeyInstrs === undefined) {
       driver.body = [{ op: "ref.null.extern" }];
@@ -686,12 +684,10 @@ export function fillNativeConstructDrivers(ctx: CodegenContext): void {
     }
 
     const canBoundaryConstruct = objVecNewIdx !== undefined && objVecPushIdx !== undefined;
-    for (const { callableKind: boundaryCallableKindIdx, construct: boundaryConstructIdx } of canBoundaryConstruct
-      ? boundaryPairs
-      : []) {
+    if (peerPair !== undefined && canBoundaryConstruct) {
       body.push(
         { op: "local.get", index: 0 },
-        { op: "call", funcIdx: boundaryCallableKindIdx },
+        { op: "call", funcIdx: peerPair.callableKind },
         { op: "i32.const", value: 2 },
         { op: "i32.and" },
         {
@@ -701,11 +697,11 @@ export function fillNativeConstructDrivers(ctx: CodegenContext): void {
             ...buildArgsVec(),
             { op: "local.get", index: 0 },
             { op: "local.get", index: argsVecLocal },
-            // Null asks the boundary adapter to use the actual constructor as
-            // NewTarget. This keeps caller JS identity intact and is the exact
-            // ordinary-forward result when no distinct NewTarget is exposed.
+            // Null asks the peer to use the actual constructor as NewTarget:
+            // the exact ordinary-forward result when no distinct NewTarget is
+            // exposed.
             { op: "ref.null.extern" },
-            { op: "call", funcIdx: boundaryConstructIdx },
+            { op: "call", funcIdx: peerPair.construct },
             { op: "return" },
           ],
         },

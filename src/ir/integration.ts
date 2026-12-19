@@ -61,7 +61,8 @@ import {
   ensureStandaloneClockCapabilityImport,
   standaloneClockCapabilityImport,
 } from "../codegen/standalone-clock-capability.js";
-import { makeIrStandaloneDomCapabilityPlan, type IrStandaloneDomCapabilityPlan } from "./dom-capability.js";
+import type { IrStandaloneDomCapabilityPlan } from "./dom-capability-plan.js";
+import { certifyIrStandaloneDomProgram } from "./dom-certification.js";
 import { makeIrNativeBufferSurfacePlan, type IrNativeBufferSurfacePlan } from "./native-buffer-surface.js";
 import { isIrNativeBufferRuntimeSymbol } from "../shared/contracts/native-buffer-adapters.js";
 import { irBackendCapabilityQuery } from "./backend/legality.js";
@@ -364,7 +365,6 @@ import {
   type IrStaticNumericArrayPlan,
   type IrStaticRegExpTestPlan,
 } from "./module-bindings.js";
-import { generatorSelectionOption } from "./generator-selection.js";
 import { collectPatternBindingNames } from "./analysis/ast-scope.js";
 import { moduleInitBindings } from "./module-init-vars.js";
 import {
@@ -452,7 +452,7 @@ import {
   type NumberBoundaryIntrinsicId,
 } from "./intrinsics.js";
 import { materializePreparedMathProviders, preparedMathProviderIndex } from "./math-runtime-providers.js";
-import { materializePreparedAsyncHostAdapters } from "../codegen/ir-async-runtime-adapters.js";
+import { materializePreparedAsyncRuntime } from "../codegen/ir-async-runtime-adapters.js";
 import type {
   BooleanBoundaryPolicy,
   ExternIsUndefinedPolicy,
@@ -1548,7 +1548,7 @@ function prepareBuiltFnRuntimeManifest(
   const lengthAttached = prepareStringLength(ctx, preparedEntries, runtime);
   const constAttached = prepareStringConst(ctx, lengthAttached, runtime);
   materializePreparedMathProviders(ctx, runtime);
-  materializePreparedAsyncHostAdapters(ctx, runtime.functions);
+  materializePreparedAsyncRuntime(ctx, runtime.functions);
   return { entries: constAttached, runtime };
 }
 
@@ -2412,7 +2412,7 @@ export function compileIrPathFunctions(
     !ctx.wasi &&
     ctx.nativeStrings &&
     ctx.targetProfile.environment === "none"
-      ? makeIrStandaloneDomCapabilityPlan(ctx.checker, sourceFile)
+      ? certifyIrStandaloneDomProgram(ctx.checker, [sourceFile])
       : undefined;
   const nativeBufferSurface = planIrNativeBufferSurface(ctx, sourceFile); // (#7274)
   const supportsBackendCapability = irBackendCapabilityQuery(ctx);
@@ -2592,8 +2592,8 @@ export function compileIrPathFunctions(
       ...(calendarResolvers.hostDateSnapshot ? { hostDateSnapshots: calendarResolvers.hostDateSnapshot } : {}),
       resolveModuleBinding: moduleBindingResolver,
       ...makeIrCheckerSelectionOptions(ctx.checker),
-      ...bigIntOperandOption(ctx.checker, ctx.targetProfile.environment !== "javascript"), // (#7525) host-free
-      ...generatorSelectionOption(ctx.targetProfile.environment !== "javascript"), // (#7857)
+      ...bigIntOperandOption(ctx.checker), // (#7525)
+      refusesGeneratorFunctions: true, // (#7857)
       jsonParseFoldsAtCompileTime: (call: ts.CallExpression) => jsonParseTextFoldsAtCompileTime(ctx, call),
       classifyArrayElementFamily,
       nativeRegExpCompiles: staticRegExpPairCompiles, // (#7106 lever R)
@@ -7208,7 +7208,7 @@ function makeFromAstResolver(
       return plan ? resolveRetainedFunctionMethod(ctx, plan) : null;
     },
     nativeRegExpCompiles: staticRegExpPairCompiles,
-    ...bigIntOperandOption(ctx.checker, ctx.targetProfile.environment !== "javascript"), // (#7525) the selector's
+    ...bigIntOperandOption(ctx.checker), // (#7525) the selector's
     isNativeRegExpReceiver(receiver: ts.Expression) {
       return (
         supportsBackendCapability("native-regexp") &&
@@ -7450,8 +7450,7 @@ function makeFromAstResolver(
     nativeConsoleOutputAvailable(): boolean {
       return nativeConsoleOutputAvailable(ctx);
     },
-    // `hostFreeEnvironment(ctx)`, read in place: a value import of codegen/context/types grows the import SCC.
-    nativeNumericDomains: () => ctx.targetProfile.environment !== "javascript",
+    nativeNumericDomains: () => true,
     // (#2955 slice 5) String for-of strategy — the LAST from-ast mode read,
     // relocated. Native strings iterate via the `__str_charAt` counter loop;
     // host strings feed the `__iterator` host protocol (already

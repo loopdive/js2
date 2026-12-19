@@ -19,8 +19,10 @@
 import { defaultDerivedConstruction, derivedConstruction } from "./derived-constructors.js";
 import { readsAmbientThisGlobal } from "../shared/body-references-own-this.js";
 import { identifierValueSymbol } from "../shared/binding-writes.js";
+import { isResolvedBinding, type ModuleExports } from "./module-export-resolution.js";
 import { isValueReference } from "../shared/intrinsic-prototype-writes.js";
 import { isLeafModule } from "./module-init-vars.js";
+import { isModuleInitDefaultExport } from "./module-init.js";
 import { withBodyReferenceSymbol } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 import { IR_DYN_CALL_BOX_FN } from "../shared/contracts/dynamic-call-helpers.js";
@@ -36,6 +38,7 @@ import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from 
 import { IrUnsupportedError } from "./outcomes.js";
 import { emitFunctionObjectInit, type FunctionObjectName } from "./function-object-lowering.js";
 import { isSyncGeneratorDeclaration } from "./generator-selection.js";
+import { materializesStableArguments } from "./analysis/ast-scope.js";
 import type { IrModuleInitBindingIntent, IrModuleInitPlan } from "./program/startup.js";
 import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "./planning-identity.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
@@ -101,9 +104,9 @@ export function exportsAsValue(
 
 /**
  * (#7840) A top-level declaration whose binding holds its value in a home: a function declaration read as a value, or
- * a class declaration.
+ * a class declaration, or (#8093) an `export default <expression>` another module reads, whose binding is `*default*`.
  */
-export type ValueDeclaration = ts.FunctionDeclaration | ts.ClassDeclaration;
+export type ValueDeclaration = ts.FunctionDeclaration | ts.ClassDeclaration | ts.ExportAssignment;
 
 /** (#7840) A named top-level class declaration with code: its binding holds its constructor's function object. */
 export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclaration {
@@ -111,8 +114,8 @@ export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclarat
 }
 
 /**
- * (#7833) A declaration's binding: its name, or for an anonymous `export default function` the module's
- * `*default*` binding (§16.2.1.6.4), which no source name can spell.
+ * (#7833) A declaration's binding: its name, or for an anonymous `export default function` (and (#8093) an
+ * `export default <expression>`) the module's `*default*` binding (§16.2.1.6.4), which no source name can spell.
  */
 export function valueBindingName(declaration: ValueDeclaration): string {
   return declaration.name?.text ?? "*default*";
@@ -134,19 +137,29 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
  * (`declarationValues`), not by its export's join. (#7737) A Script's declaration that reads its own receiver and is
  * called by name, in the Script or in a certified dynamic source, needs its value too: the dispatcher binds `this`
  * for that call (OrdinaryCallBindThis), which a direct call does not. (#8038) So does a sync generator: each of its
- * calls reads its function object's `prototype` (`generatorFunctionObject` in from-ast).
+ * calls reads its function object's `prototype` (`ownFunctionObject` in from-ast), and (#8151) so may one whose entry
+ * builds its arguments object, whose `callee` it is. (#8093) In a Module graph, so does a leaf's
+ * `export default <expression>` that an importer reads. Its home has no TDZ slot: a read that may run before the
+ * statement refuses (`prepared-import-refusals.ts`).
  */
 export function declarationsReadAsValues(
   checker: ts.TypeChecker,
   startupSources: readonly ts.SourceFile[],
   sourceFiles: readonly ts.SourceFile[],
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
+  moduleExports: ModuleExports,
   supportsModuleHome: (declaration: ts.FunctionDeclaration) => boolean,
   exportedAsValue: (declaration: ts.FunctionDeclaration) => boolean,
 ): readonly ValueDeclaration[] {
   const multiple = startupSources.length > 1;
   const modules = startupSources.every(ts.isExternalModule);
   if (multiple && !modules) return [];
+  // (#8151) An entry that builds its arguments object reads its function object, the object's `callee`. Its home is
+  // optional: a declaration that could have none (`declarationValues` would refuse it) keeps its body's refusal.
+  const buildsArgumentsWithHome = (declaration: ts.FunctionDeclaration): boolean =>
+    materializesStableArguments(declaration, true) &&
+    supportsModuleHome(declaration) &&
+    !hasSecondDeclaration(checker, declaration);
   const owners = multiple
     ? startupSources.filter((source) => isLeafModule(source, resolvedDependencies))
     : startupSources;
@@ -174,6 +187,11 @@ export function declarationsReadAsValues(
         if (declaration && startup) (callee ? called : read).add(declaration);
       }
     }
+    // (#8093) `ns.x` of a namespace import reads (or, as a callee, calls) the binding its export resolves to.
+    if (modules && startup && ts.isPropertyAccessExpression(node)) {
+      const member = moduleExports.namespaceMember(node);
+      if (member && isResolvedBinding(member)) (isCallee(node) ? called : read).add(member);
+    }
     ts.forEachChild(node, (child) => visit(child, startup));
   };
   // A Script's certified dynamic sources share its bindings: their calls of a name can need its receiver binding.
@@ -185,11 +203,13 @@ export function declarationsReadAsValues(
     source.statements.filter(
       (statement): statement is ValueDeclaration =>
         (isClassValueDeclaration(statement) && (read.has(statement) || called.has(statement))) ||
+        (multiple && isModuleInitDefaultExport(statement) && read.has(statement)) ||
         (ts.isFunctionDeclaration(statement) &&
           (!multiple || supportsModuleHome(statement)) &&
           ((statement.name !== undefined &&
             (read.has(statement) ||
               isSyncGeneratorDeclaration(statement) ||
+              buildsArgumentsWithHome(statement) ||
               (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)) ||
               annexBWritesScriptBinding(source, statement.name.text))) ||
             (exported.has(statement) && exportedAsValue(statement)))),
@@ -212,8 +232,8 @@ function readsValue(identifier: ts.Identifier): boolean {
   );
 }
 
-const isCallee = (identifier: ts.Identifier): boolean =>
-  ts.isCallExpression(identifier.parent) && identifier.parent.expression === identifier;
+const isCallee = (callee: ts.Expression): boolean =>
+  ts.isCallExpression(callee.parent) && callee.parent.expression === callee;
 
 /**
  * The startup bindings of the homes, numbered after the script's declarations (`firstOrdinal`). A function
@@ -221,7 +241,8 @@ const isCallee = (identifier: ts.Identifier): boolean =>
  * code). (#7840) A class's is declared as its home is built: initialized where its statement runs (§15.7.15
  * InitializeBoundName), with no TDZ slot since select admits no read that may precede that, and not mutable since
  * select admits no write either (`prepared-class-refusals.ts`). The source binding is `let`-like; #7842, which admits
- * a write and an earlier read, gives it both.
+ * a write and an earlier read, gives it both. (#8093) A `*default*` binding is initialized at its statement too, and
+ * no identifier writes it; a read that may precede the statement refuses (`prepared-import-refusals.ts`).
  */
 export function declarationValueBindings(
   sourceFile: ts.SourceFile,
@@ -232,7 +253,7 @@ export function declarationValueBindings(
 ): IrModuleInitBindingIntent[] {
   return declarations.map((declaration, index) => {
     const ordinal = firstOrdinal + index;
-    const lexical = ts.isClassDeclaration(declaration);
+    const lexical = !ts.isFunctionDeclaration(declaration);
     return Object.freeze({
       declarationOrdinal: ordinal,
       names: Object.freeze([valueBindingName(declaration)]),
@@ -282,7 +303,7 @@ export interface FunctionDeclarationValue extends SourceCallableUnit {
 export type DeclarationValue =
   | (FunctionDeclarationValue & { readonly global: FunctionValueGlobal })
   | {
-      readonly declaration: ts.ClassDeclaration;
+      readonly declaration: ts.ClassDeclaration | ts.ExportAssignment;
       readonly home: ModuleBindingGlobal;
       readonly global: FunctionValueGlobal;
     };
@@ -331,7 +352,8 @@ export interface FunctionValueGlobal {
  * Each declaration's home on the startup binding its script's plan holds for it, and a function declaration's value.
  * A function name with a second declaration (whose last-wins and Annex B semantics are not modelled), or a unit whose
  * contract the trampoline cannot carry, refuses by name, owned by the declaration's unit (`diagnostic`). (#7840) A
- * class binding no identifier writes (select refuses a write) holds its function object from its statement on.
+ * class binding no identifier writes (select refuses a write) holds its function object from its statement on, and
+ * (#8093) a `*default*` binding the value of its `export default` expression.
  */
 export function declarationValues(
   checker: ts.TypeChecker,
@@ -346,24 +368,16 @@ export function declarationValues(
     const sourceId = identity.sourceIdBySourceFile.get(declaration.getSourceFile());
     const plan = startup.find((row) => row.sourceId === sourceId)!;
     const binding = plan.bindings.find((row) => row.names[0] === name && row.start === declaration.getStart())!;
-    if (ts.isClassDeclaration(declaration)) {
+    if (!ts.isFunctionDeclaration(declaration)) {
       const global = moduleInitDynamicHome(plan.unitId!, plan.sourceId, binding.globalBindingId!, name, {
-        type: irDynamic(JS_TAG_IDS.Function),
+        type: irDynamic(ts.isClassDeclaration(declaration) ? JS_TAG_IDS.Function : undefined),
         mutable: false,
       });
       return { declaration, home: global.binding, global };
     }
     diagnostic.active = identity.unitIdByDeclaration.get(declaration)!;
-    // A JS symbol also lists the member stores of its function (`f.x = 1`), which declare no binding.
-    // (#7372 2a-3) An Annex B block function the checker binds to the file is no second declaration: it has its own
-    // block binding and writes this home (`annexb-block-function-values.ts`). (#7833) An anonymous `export default
-    // function` is its binding's only declaration, and no identifier writes the binding.
+    if (hasSecondDeclaration(checker, declaration)) refuse(declaration, "has a second declaration");
     const own = declaration.name;
-    const declarations = own
-      ? checker.getSymbolAtLocation(own)!.declarations!.filter(ts.isFunctionDeclaration)
-      : [declaration];
-    if (declarations.filter((other) => annexBDeclaringRange(other) === null).length > 1)
-      refuse(declaration, "has a second declaration");
     const rewritten = own !== undefined && preparedBindingRewritten(checker, own);
     const unit = sourceCallableUnit(identity, signatures, declaration);
     // A script without top-level code has no module-init to make the value: nothing of it runs.
@@ -379,6 +393,19 @@ export function declarationValues(
     });
     return { ...unit, declaration, home: global.binding, global };
   });
+}
+
+/**
+ * Another function declaration shares this one's binding, so its home has no single body. A JS symbol also lists the
+ * member stores of its function (`f.x = 1`), which declare no binding. (#7372 2a-3) An Annex B block function the
+ * checker binds to the file is no second declaration: it has its own block binding and writes this home
+ * (`annexb-block-function-values.ts`). (#7833) An anonymous `export default function` is its binding's only
+ * declaration, and no identifier writes the binding.
+ */
+function hasSecondDeclaration(checker: ts.TypeChecker, declaration: ts.FunctionDeclaration): boolean {
+  if (!declaration.name) return false;
+  const declarations = checker.getSymbolAtLocation(declaration.name)!.declarations!.filter(ts.isFunctionDeclaration);
+  return declarations.filter((other) => annexBDeclaringRange(other) === null).length > 1;
 }
 
 /**

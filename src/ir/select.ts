@@ -85,7 +85,6 @@ import {
 } from "./async-selection.js";
 export { isAsyncIrReady } from "./async-selection.js";
 import { generatorSelectionRefusal, type IrGeneratorSelectionOptions } from "./generator-selection.js";
-export { generatorSelectionOption } from "./generator-selection.js";
 import { collectIrSafeVarDeclarationLists } from "./function-local-var.js";
 import { isInLoopOfOwnFunction, isModuleInitVarList } from "../shared/var-declaration-lists.js";
 import { carrierLeafReads, collectIrSafeModuleVarDeclarationLists } from "./module-init-vars.js";
@@ -171,7 +170,7 @@ import { binaryOpCapability, hostExternCapability, prefixOpCapability } from "./
 import { nativeStaticRegExpBuilt, regExpLiteralBuilt, type RegExpBuildAnswers } from "./regexp-literal-admission.js";
 import { stringUseRefusal } from "./select-string-uses.js";
 import { nativeBufferOperationParts, type IrNativeBufferSurfacePlan } from "./native-buffer-surface.js";
-import type { IrStandaloneDomCapabilityPlan, IrStandaloneDomOperation } from "./dom-capability.js";
+import type { IrStandaloneDomCapabilityPlan, IrStandaloneDomOperation } from "./dom-capability-plan.js";
 import { isDirectStandaloneDomMemberCall } from "./dom-boundary.js";
 import { hostFreeConsoleArgument, isHostFreeConsoleCallReceiver } from "./host-free-runtime.js";
 import { objectIntegrityCallFold } from "./object-integrity.js";
@@ -638,7 +637,7 @@ export interface IrSelectionOptions extends IrAsyncSelectionOptions, IrGenerator
    * standalone codegen instead of selecting the host-extern IR ABI.
    */
   readonly isRegExpExpression?: (expr: ts.Expression) => boolean;
-  /** (#7525) An operand whose static type has a BigInt member (`bigIntOperandOption`); host-free lanes only. */
+  /** (#7525) An operand whose static type has a BigInt member (`bigIntOperandOption`). */
   readonly isBigIntOperand?: (expr: ts.Expression) => boolean;
   /** (#7106 lever R) Legacy's static RegExp compiler builds this pair (`staticRegExpPairCompiles`). */
   readonly nativeRegExpCompiles?: (pattern: string, flags: string) => boolean;
@@ -1680,7 +1679,7 @@ function armHostGlobalResolvers(sourceFile: ts.SourceFile, options: IrSelectionO
   currentDeferredHostGlobalResolver = resolver && deferred ? resolver : null;
   const candidate = options?.standaloneDomCapability;
   currentStandaloneDomCapability =
-    candidate && candidate.sourceFile === sourceFile && !jsHostExternsEnabled(options) ? candidate : null;
+    candidate && candidate.sourceFiles.includes(sourceFile) && !jsHostExternsEnabled(options) ? candidate : null;
   currentNativeBufferSurface = options?.nativeBufferSurface ?? null;
 }
 

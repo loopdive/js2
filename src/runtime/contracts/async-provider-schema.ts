@@ -21,7 +21,7 @@ export type AsyncHostCapabilityId = (typeof ASYNC_HOST_CAPABILITY_IDS)[number];
 
 /**
  * (#3526 F1-S1) The async projection keeps this NARROWED value-type union on
- * purpose. `materializePreparedAsyncHostAdapters` maps every non-`i32` row to
+ * purpose: the retired prepared host-adapter lowering mapped every non-`i32` row to
  * externref, so admitting the central `f64` rows here would silently mislower
  * the number-boundary records. Never re-export the widened central union under
  * an async name.
@@ -43,7 +43,7 @@ export type AsyncCallbackExceptionPolicy = HostCallbackExceptionPolicy;
  *
  * (#3526 F2-S2) Retargeted to the FUNC arm of the now kind-discriminated
  * central record. Every async capability is a callable host import; typing the
- * adapter on the union would have handed `materializePreparedAsyncHostAdapters`
+ * adapter on the union would have handed the host-adapter lowering
  * a record with no `params`/`results` at all.
  */
 export type AsyncHostAdapter = RuntimeHostCapabilityFuncRecord<AsyncHostCapabilityId, AsyncHostAdapterValueType>;

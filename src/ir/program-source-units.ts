@@ -20,7 +20,7 @@ import {
   type ProgramDynamicContracts,
   type RefusalOwners,
 } from "./source-dynamic-contracts.js";
-import { generatorLoweringOption, isSyncGeneratorDeclaration } from "./generator-selection.js";
+import { generatorLoweringOption } from "./generator-selection.js";
 import type { IrDerivedUnitProvenance } from "./identity.js";
 import type { LiftedFunctionHost } from "./lifted-helper-function.js";
 import type { ProgramAbiDerivedUnitRecord } from "./program/abi.js";
@@ -31,7 +31,8 @@ import { lowerFunctionAstToIr, type IrFromAstResolver, type IrFunctionSourceMapC
 import type { IrUnitId } from "../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../shared/contracts/ir-unit-inventory.js";
 import type { buildIrPlanningIdentityContext } from "./planning-identity.js";
-import { makeModuleInitSynthetic, preparedModuleInitPopulation } from "./module-init.js";
+import { makeModuleInitSynthetic } from "./module-init.js";
+import { isResolvedBinding, type ModuleExports } from "./module-export-resolution.js";
 import { bigIntOperandOption, bindingDeclarationCandidates, type IrModuleBindingIdentity } from "./module-bindings.js";
 import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction } from "./runtime/contracts/prepared.js";
@@ -81,6 +82,10 @@ export interface SourceUnitLowering {
   }[];
   readonly globalByDeclaration: ReadonlyMap<ts.Declaration, SourceUnitLowering["globals"][number]>;
   readonly postStartupUnits: ReadonlySet<IrUnitId>;
+  /** Each source's Prepared module-init statements (`preparedModuleInitPopulations`). */
+  readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
+  /** The program's export resolution (`createModuleExports`). */
+  readonly moduleExports: ModuleExports;
   readonly exportedUnits: ReadonlySet<IrUnitId>;
   readonly closureInvocations: ReadonlyMap<ts.CallExpression, SourceClosureInvocationPlan>;
   readonly closureCallableParameters: ReadonlySet<ts.Node | undefined>;
@@ -169,6 +174,16 @@ function lowerUnitOnce(
     sourceClosureInvocation: (expression) => lowering.closureInvocations.get(expression),
     sourceClosureCallableParameter: (node) => lowering.closureCallableParameters.has(node),
     resolveModuleBinding: resolveBinding,
+    resolveNamespaceExport: (access) => {
+      const declaration = lowering.moduleExports.namespaceMember(access);
+      const global =
+        declaration && isResolvedBinding(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
+      return global && unitBinding(global);
+    },
+    defaultExportHome: (statement) => {
+      const global = lowering.globalByDeclaration.get(statement);
+      return global && unitBinding(global);
+    },
     ownsScriptVarProperty: dynamicContracts.scriptVarProperties?.owns,
     readsScriptVarProperty: (node) =>
       dynamicContracts.evalGlobalNames.has(node.text) || dynamicContracts.scriptVarProperties?.resolves(node) === true,
@@ -253,14 +268,12 @@ function lowerUnitOnce(
   // (#7840) The module-init also evaluates the class statements; their code is their members', each its own unit's.
   const population = moduleInit ? (identity.moduleInitPopulationBySourceFile.get(source) ?? []) : undefined;
   const declaration = population
-    ? makeModuleInitSynthetic(preparedModuleInitPopulation(source, population))
+    ? makeModuleInitSynthetic(lowering.moduleInitStatements.get(source)!)
     : identity.declarationByUnitId.get(unit.id)!;
   if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
   const sourceRoots = population ?? declaration;
-  const generatorHome = isSyncGeneratorDeclaration(declaration)
-    ? lowering.globalByDeclaration.get(declaration)
-    : undefined;
+  const home = ts.isFunctionDeclaration(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
   Object.assign(resolver, prepareSourceBuiltinResolvers(input, sourceRoots, dynamicContracts));
   const signature = lowering.signatures.get(unit.id);
   const lowered = lowerFunctionAstToIr(declaration, {
@@ -283,11 +296,9 @@ function lowerUnitOnce(
     numericThrow: "number-boundary",
     unselected: true,
     // (#7874) A generator that owns a refusal gets no frame: it is lowered as before, the abort its whole body.
-    // (#8038) Its call reads its own function object, held by an unwritten home.
-    ...generatorLoweringOption(
-      nativeDynamicLane(input.policy) && !abortBodies?.has(declaration),
-      generatorHome && !generatorHome.identity.mutable ? unitBinding(generatorHome) : undefined,
-    ),
+    ...generatorLoweringOption(nativeDynamicLane(input.policy) && !abortBodies?.has(declaration)),
+    // (#8038) A generator's call and (#8151) an arguments object read its own function object, held by an unwritten home.
+    ...(home && !home.identity.mutable ? { ownFunctionObject: unitBinding(home) } : {}),
     ...(lowering.promiseDelaysBySource ? { promiseDelays: lowering.promiseDelaysBySource.get(source) } : {}),
     ...(family ? { logicalVectorTypes: family.logicalVectorTypes } : {}),
     ...(moduleInit
@@ -424,7 +435,7 @@ function prepareSourceBuiltinResolvers(
             (PREPARED_LANE_CAPABILITIES.has(capability) &&
               supportsIrBackendTargetCapability(PREPARED_LANE, capability)),
           nativeRegExpCompiles: staticRegExpPairEngineCompiles,
-          ...bigIntOperandOption(input.checker, true), // (#7525) refuse it by name
+          ...bigIntOperandOption(input.checker), // (#7525) refuse it by name
         }
       : {}),
   };

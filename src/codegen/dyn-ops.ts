@@ -18,7 +18,6 @@ import {
 } from "../shared/contracts/dynamic-operator-helpers.js";
 import { ensureExternLooseEqHelper } from "./helpers/loose-equality-to-primitive.js";
 import type { CodegenContext } from "./context/types.js";
-import { jsValueBoundary } from "./context/types.js";
 import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { makeHelperFctx, reservePlaceholder } from "./helpers/reserved-helper-funcs.js";
 import { emitAnyAddFromExternTemps } from "./native-addition.js";
@@ -274,27 +273,6 @@ function ensureDynamicCallBoundaryExtern(ctx: CodegenContext): number {
         op: "if",
         blockType: { kind: "empty" },
         then: [
-          // (#6686) With a JS value boundary a JS-owned object reaches tag 6
-          // as a non-eq host ref parked in the externval slot (refval null);
-          // hand that externref back instead of a null receiver.
-          ...(jsValueBoundary(ctx)
-            ? ([
-                { op: "local.get", index: 0 },
-                { op: "ref.as_non_null" },
-                { op: "struct.get", typeIdx: ctx.anyValueTypeIdx, fieldIdx: 3 },
-                { op: "ref.is_null" },
-                {
-                  op: "if",
-                  blockType: { kind: "empty" },
-                  then: [
-                    { op: "local.get", index: 0 },
-                    { op: "ref.as_non_null" },
-                    { op: "struct.get", typeIdx: ctx.anyValueTypeIdx, fieldIdx: 4 },
-                    { op: "return" },
-                  ],
-                },
-              ] satisfies Instr[])
-            : []),
           { op: "local.get", index: 0 },
           { op: "ref.as_non_null" },
           { op: "struct.get", typeIdx: ctx.anyValueTypeIdx, fieldIdx: 3 },

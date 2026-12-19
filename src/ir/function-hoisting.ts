@@ -15,7 +15,7 @@ import {
   withBodyReferenceSymbol,
 } from "../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead } from "./destructuring-pattern-shape.js";
-import { argumentsUsePlan, collectPatternBindingNames } from "./analysis/ast-scope.js";
+import { argumentsUsePlan, collectPatternBindingNames, mappedArgumentNames } from "./analysis/ast-scope.js";
 import { patternLeaves } from "./binding-pattern-plan.js";
 import { isUndefinedCompareOperand } from "./analysis/operand-admissibility.js";
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "./from-ast.js";
@@ -354,9 +354,12 @@ export function functionMutations(
     }
   }
   const hoistedBody = onPreparedDynamicLane(options.resolver) && options.constructorInitClassShape === undefined;
+  // A formal a sloppy arguments object maps lives in its cell (`entryArgumentsObject`), not in a slot.
+  const objectMapped = options.unselected && options.functionCodeStrict === false && mappedArgumentNames(fn);
   return {
     mutatedLets,
     mutableParameter(parameter: ts.ParameterDeclaration, name: string): boolean {
+      if (objectMapped && objectMapped.has(name)) return false;
       if (!mapped.has(name) && !mutatedLets.has(name)) return false;
       const inCell = mapped.has(name) || hoistedBody;
       return !inCell || !options.checker || !sharesCell(parameter, options.checker);

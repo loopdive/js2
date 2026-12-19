@@ -3,24 +3,24 @@
  * Host built-in compilation: console, Date, Math, and WASI output.
  */
 import { ts } from "../../ts-api.js";
-import { isBooleanType, isNumberType, isStringType } from "../../checker/type-mapper.js";
+import { isStringType } from "../../checker/type-mapper.js";
 import type { Instr, ValType, WasmFunction } from "../../ir/types.js";
 import { popBody, pushBody } from "../context/bodies.js";
 import { resolveArrayInfo } from "../array-methods.js";
 import { definedFuncHandleOf, mintDefinedFunc, pushDefinedFunc } from "../func-space.js"; // (#1916 S3b) stable-regime minting
-import { buildDateDaysFromCivil } from "../../runtime/wasmgc/values/date-calendar-bodies.js";
+import {
+  buildDateCivilFromDays,
+  buildDateDaysFromCivil,
+  emitPackedMmdd,
+  emitPackedYear,
+} from "../../runtime/wasmgc/values/date-calendar-bodies.js";
 import { INVALID_DATE_TIME, storeDateTimeClip } from "../../runtime/wasmgc/values/date-time-clip.js";
 import { allocLocal, allocTempLocal, releaseTempLocal } from "../context/locals.js";
 import { buildSpreadArgList } from "../spread-arg-list.js"; // (#5361)
-import { type CodegenContext, type FunctionContext, hostFreeEnvironment } from "../context/types.js";
+import type { CodegenContext, FunctionContext } from "../context/types.js";
 import { ensureLateImport, flushLateImportShifts } from "../expressions/late-imports.js";
 import { addFuncType, ensureWasiWriteAnyStringHelper } from "../index.js";
-import {
-  emitScalarToNativeString,
-  emitStandaloneStdoutAppendValue,
-  ensureNativeStringBoundaryBridge,
-  ensureNativeStringExternBridge,
-} from "../native-strings.js";
+import { emitScalarToNativeString, emitStandaloneStdoutAppendValue } from "../native-strings.js";
 import {
   planProgramAbiEntrySourceSupportCallable,
   PROGRAM_ABI_CALLABLE_ROLE,
@@ -34,7 +34,6 @@ import { emitThrowRangeError, emitThrowTypeError } from "./helpers.js";
 import { isStaticNaN, tryStaticToNumber } from "./misc.js";
 import { sourceOverridesMethodOnReceiver } from "./member-override-scan.js";
 import { objectCoercionPreservesDate } from "../object-ctor-primitive-receiver.js";
-import { expressionHasWidenedStaticType } from "../strict-eq-stale-type.js";
 
 // ── Builtins ─────────────────────────────────────────────────────────
 
@@ -57,113 +56,37 @@ function compileConsoleCall(
   // trailing newline). The runner reads that back host-free via
   // `__stdout_prepare`/`__stdout_char`, so the test262 async completion marker
   // (`$DONE → print → console.log("Test262:AsyncTestComplete")`) is observable.
-  if (hostFreeEnvironment(ctx)) {
-    const appendName = "__stdout_append";
-    // Append a native-string literal (arg separator / trailing newline) to the
-    // sink. `__stdout_append` is re-read by name because the per-arg render
-    // (`emitStandaloneStdoutAppendValue`) can insert a late import that shifts
-    // every function index (#2642).
-    const appendLiteral = (s: string): void => {
-      compileStringLiteral(ctx, fctx, s);
-      const idx = ctx.funcMap.get(appendName);
-      if (idx !== undefined) fctx.body.push({ op: "call", funcIdx: idx });
-    };
-    if (ctx.funcMap.get(appendName) === undefined) {
-      // The sink helper was not minted (native strings unavailable, or the
-      // pre-body flag was not set) — fall back to the original no-op drop.
-      for (const arg of expr.arguments) {
-        const res = compileExpression(ctx, fctx, arg);
-        if (res !== null) fctx.body.push({ op: "drop" });
-      }
-      return VOID_RESULT;
-    }
-    let first = true;
+  const appendName = "__stdout_append";
+  // Append a native-string literal (arg separator / trailing newline) to the
+  // sink. `__stdout_append` is re-read by name because the per-arg render
+  // (`emitStandaloneStdoutAppendValue`) can insert a late import that shifts
+  // every function index (#2642).
+  const appendLiteral = (s: string): void => {
+    compileStringLiteral(ctx, fctx, s);
+    const idx = ctx.funcMap.get(appendName);
+    if (idx !== undefined) fctx.body.push({ op: "call", funcIdx: idx });
+  };
+  if (ctx.funcMap.get(appendName) === undefined) {
+    // The sink helper was not minted (native strings unavailable, or the
+    // pre-body flag was not set) — fall back to the original no-op drop.
     for (const arg of expr.arguments) {
-      if (!first) appendLiteral(" ");
-      first = false;
-      // The per-arg render (ValType dispatch + `__any_to_string`) lives in
-      // native-strings.ts, the coercion-engine-sanctioned owner of that helper,
-      // so this call site holds no hand-rolled coercion vocabulary (#2108 gate).
-      const argType = compileExpression(ctx, fctx, arg);
-      const isBoolean = argType !== null && argType.kind === "i32" && ctx.oracle.isBooleanProducing(arg);
-      emitStandaloneStdoutAppendValue(ctx, fctx, argType, isBoolean);
+      const res = compileExpression(ctx, fctx, arg);
+      if (res !== null) fctx.body.push({ op: "drop" });
     }
-    appendLiteral("\n");
     return VOID_RESULT;
   }
-
+  let first = true;
   for (const arg of expr.arguments) {
-    const argType = ctx.checker.getTypeAtLocation(arg);
-    // An alias write can invalidate the checker type; match the collector
-    // and preserve the runtime value through the externref console import.
-    const stale = expressionHasWidenedStaticType(ctx, arg);
-
-    if (!stale && isStringType(argType)) {
-      compileExpression(ctx, fctx, arg);
-      // Fast mode: flatten + marshal native string to externref before passing to host
-      if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
-        ensureNativeStringExternBridge(ctx);
-        flushLateImportShifts(ctx, fctx);
-        const strFlattenIdx = ctx.nativeStrHelpers.get("__str_flatten");
-        if (strFlattenIdx !== undefined) {
-          fctx.body.push({ op: "call", funcIdx: strFlattenIdx });
-        }
-        const toExternIdx = ctx.nativeStrHelpers.get("__str_to_extern");
-        if (toExternIdx !== undefined) {
-          fctx.body.push({ op: "call", funcIdx: toExternIdx });
-        }
-      }
-      const funcIdx = ctx.funcMap.get(`console_${method}_string`);
-      if (funcIdx !== undefined) {
-        fctx.body.push({ op: "call", funcIdx });
-      }
-    } else if (!stale && isBooleanType(argType)) {
-      // (#2788) Coerce the argument to the console import's param ValType (i32).
-      // The static-type-selected variant fixes the import signature; passing the
-      // expected ValType makes compileExpression reconcile any mismatch (e.g. a
-      // boxed value) to i32 rather than leaving an invalid-typed operand.
-      compileExpression(ctx, fctx, arg, { kind: "i32" });
-      const funcIdx = ctx.funcMap.get(`console_${method}_bool`);
-      if (funcIdx !== undefined) {
-        fctx.body.push({ op: "call", funcIdx });
-      }
-    } else if (!stale && isNumberType(argType)) {
-      // (#2788) Coerce to f64 — fixes `console.log(a[i])` where the bounds-checked
-      // element read (#2760) widened a `number[]` element to an `externref`
-      // (OOB→undefined) but the `console_${method}_number` import expects f64.
-      compileExpression(ctx, fctx, arg, { kind: "f64" });
-      const funcIdx = ctx.funcMap.get(`console_${method}_number`);
-      if (funcIdx !== undefined) {
-        fctx.body.push({ op: "call", funcIdx });
-      }
-    } else {
-      // externref: DOM objects, class instances, anything else.
-      const res = compileExpression(ctx, fctx, arg);
-      // (#2788) When `f`'s TS return type is `any` this externref variant is
-      // selected, but the compiled function may return a primitive scalar
-      // (f64/i32/i64) — e.g. a recursive boolean/numeric kernel whose return TS
-      // can't resolve (mutual recursion → implicit any). A raw scalar operand to
-      // `console_${method}_externref` (externref param) is invalid wasm, so box
-      // it to externref here. (#7145) So is an abstract `anyref`/`eqref` (`Map.get`):
-      // the late call-arg repair cannot see past an inlined `block (result anyref)`.
-      // Ref results must NOT be re-coerced via an `expectedType` hint: that would
-      // route an array through `__make_iterable` and change the printed output.
-      if (res && typeof res === "object" && "kind" in res) {
-        const k = (res as ValType).kind;
-        if (k === "f64" || k === "i32" || k === "i64" || k === "anyref" || k === "eqref") {
-          coerceType(ctx, fctx, res as ValType, { kind: "externref" });
-        }
-      }
-      // (#6685) Native regime: a dynamic arg may be a Wasm-owned string; export
-      // the bridge so the console capability hands the host a JS string.
-      ensureNativeStringBoundaryBridge(ctx);
-      flushLateImportShifts(ctx, fctx);
-      const funcIdx = ctx.funcMap.get(`console_${method}_externref`);
-      if (funcIdx !== undefined) {
-        fctx.body.push({ op: "call", funcIdx });
-      }
-    }
+    if (!first) appendLiteral(" ");
+    first = false;
+    // The per-arg render (ValType dispatch + `__any_to_string`) lives in
+    // native-strings.ts, the coercion-engine-sanctioned owner of that helper,
+    // so this call site holds no hand-rolled coercion vocabulary (#2108 gate).
+    const argType = compileExpression(ctx, fctx, arg);
+    const isBoolean = argType !== null && argType.kind === "i32" && ctx.oracle.isBooleanProducing(arg);
+    emitStandaloneStdoutAppendValue(ctx, fctx, argType, isBoolean);
   }
+  appendLiteral("\n");
   return VOID_RESULT;
 }
 
@@ -221,69 +144,6 @@ export function ensureDateStruct(ctx: CodegenContext): number {
   return typeIdx;
 }
 
-// ─── Packed civil-date decode (negative-year safe) ──────────────────────────
-//
-// `__date_civil_from_days` returns `packed = year*10000 + month*100 + day`
-// with month ∈ [1,12], day ∈ [1,31] (so the low four digits `month*100+day`
-// are always in [101, 1231], i.e. strictly positive). For years < 0 the whole
-// packed value is negative, and Wasm's `i64.div_s` / `i64.rem_s` truncate
-// toward zero — which corrupts the low digits (e.g. packed=-9899 for year -1
-// gives `-9899/10000 = 0` and `-9899%100 = -99`). Spec years run from about
-// -271821 to 275760 (§21.4.1.1), so negative years are reachable.
-//
-// The fix is floor semantics: `year = floor(packed/10000)` and
-// `mmdd = packed - year*10000` (guaranteed in [101, 1231]); `month = mmdd/100`,
-// `day = mmdd%100`. These emitters produce that decode given `packed` already
-// on the stack (consumed) and write the requested field. They assume the value
-// is `__date_civil_from_days`'s output so `mmdd` is non-negative.
-
-/**
- * Emit `floor(packed / 10000)` (the calendar year) from a packed civil value
- * on the stack. `tmpLocal` is a scratch i64 local. Leaves the year i64 on the
- * stack.
- */
-export function emitPackedYear(out: Instr[], tmpLocal: number): void {
-  // tmp = packed
-  out.push({ op: "local.tee", index: tmpLocal });
-  // q = packed / 10000  (trunc toward zero)
-  out.push({ op: "i64.const", value: 10000n }, { op: "i64.div_s" });
-  // if packed < 0 and packed % 10000 != 0, subtract 1 to floor.
-  // correction = (packed % 10000 != 0) && (packed < 0) ? 1 : 0
-  out.push(
-    // q is on the stack; compute the correction and subtract it.
-    { op: "local.get", index: tmpLocal }, // packed
-    { op: "i64.const", value: 10000n },
-    { op: "i64.rem_s" }, // packed % 10000
-    { op: "i64.const", value: 0n },
-    { op: "i64.ne" }, // hasRem (i32)
-    { op: "local.get", index: tmpLocal },
-    { op: "i64.const", value: 0n },
-    { op: "i64.lt_s" }, // isNeg (i32)
-    { op: "i32.and" }, // correction (i32: 0/1)
-    { op: "i64.extend_i32_s" },
-    { op: "i64.sub" }, // q - correction = floor(packed/10000)
-  );
-}
-
-/**
- * Emit `packed - floor(packed/10000)*10000` (the `month*100+day` low part,
- * always in [101, 1231]) from a packed civil value on the stack. `tmpLocal`
- * holds the packed value; `yearTmp` is a scratch i64 local for the floored
- * year. Leaves the `mmdd` i64 on the stack.
- */
-function emitPackedMmdd(out: Instr[], tmpLocal: number, yearTmp: number): void {
-  emitPackedYear(out, tmpLocal); // floor year on stack; packed in tmpLocal
-  out.push({ op: "local.set", index: yearTmp });
-  // mmdd = packed - year*10000
-  out.push(
-    { op: "local.get", index: tmpLocal },
-    { op: "local.get", index: yearTmp },
-    { op: "i64.const", value: 10000n },
-    { op: "i64.mul" },
-    { op: "i64.sub" },
-  );
-}
-
 /**
  * Ensure the __date_civil_from_days helper function exists.
  * Signature: (i64 days_since_epoch) -> (i64 packed)
@@ -310,171 +170,12 @@ export function ensureDateCivilHelper(ctx: CodegenContext): number {
     ctx.funcMap.set("__date_civil_from_days", funcIdx);
   }
 
-  const body: Instr[] = [];
-
-  // z += 719468  (shift epoch from 1970-01-01 to 0000-03-01)
-  body.push(
-    { op: "local.get", index: 0 },
-    { op: "i64.const", value: 719468n },
-    { op: "i64.add" },
-    { op: "local.set", index: 0 },
-  );
-
-  // era = (z >= 0 ? z : z - 146096) / 146097
-  // We use i64.div_s which floors toward zero, so we need the adjustment
-  body.push(
-    { op: "local.get", index: 0 },
-    { op: "i64.const", value: 0n },
-    { op: "i64.ge_s" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i64" } },
-      then: [{ op: "local.get", index: 0 }],
-      else: [{ op: "local.get", index: 0 }, { op: "i64.const", value: 146096n }, { op: "i64.sub" }],
-    },
-    { op: "i64.const", value: 146097n },
-    { op: "i64.div_s" },
-    { op: "local.set", index: 1 }, // era
-  );
-
-  // doe = z - era * 146097  (day of era, [0, 146096])
-  body.push(
-    { op: "local.get", index: 0 },
-    { op: "local.get", index: 1 },
-    { op: "i64.const", value: 146097n },
-    { op: "i64.mul" },
-    { op: "i64.sub" },
-    { op: "local.set", index: 2 }, // doe
-  );
-
-  // yoe = (doe - doe/1460 + doe/36524 - doe/146096) / 365
-  body.push(
-    { op: "local.get", index: 2 }, // doe
-    { op: "local.get", index: 2 },
-    { op: "i64.const", value: 1460n },
-    { op: "i64.div_s" },
-    { op: "i64.sub" },
-    { op: "local.get", index: 2 },
-    { op: "i64.const", value: 36524n },
-    { op: "i64.div_s" },
-    { op: "i64.add" },
-    { op: "local.get", index: 2 },
-    { op: "i64.const", value: 146096n },
-    { op: "i64.div_s" },
-    { op: "i64.sub" },
-    { op: "i64.const", value: 365n },
-    { op: "i64.div_s" },
-    { op: "local.set", index: 3 }, // yoe
-  );
-
-  // y = yoe + era * 400
-  body.push(
-    { op: "local.get", index: 3 },
-    { op: "local.get", index: 1 },
-    { op: "i64.const", value: 400n },
-    { op: "i64.mul" },
-    { op: "i64.add" },
-    { op: "local.set", index: 6 }, // y (still March-based)
-  );
-
-  // doy = doe - (365*yoe + yoe/4 - yoe/100)
-  body.push(
-    { op: "local.get", index: 2 }, // doe
-    { op: "i64.const", value: 365n },
-    { op: "local.get", index: 3 },
-    { op: "i64.mul" },
-    { op: "local.get", index: 3 },
-    { op: "i64.const", value: 4n },
-    { op: "i64.div_s" },
-    { op: "i64.add" },
-    { op: "local.get", index: 3 },
-    { op: "i64.const", value: 100n },
-    { op: "i64.div_s" },
-    { op: "i64.sub" },
-    { op: "i64.sub" },
-    { op: "local.set", index: 4 }, // doy
-  );
-
-  // mp = (5*doy + 2) / 153
-  body.push(
-    { op: "i64.const", value: 5n },
-    { op: "local.get", index: 4 },
-    { op: "i64.mul" },
-    { op: "i64.const", value: 2n },
-    { op: "i64.add" },
-    { op: "i64.const", value: 153n },
-    { op: "i64.div_s" },
-    { op: "local.set", index: 5 }, // mp
-  );
-
-  // d = doy - (153*mp + 2)/5 + 1
-  body.push(
-    { op: "local.get", index: 4 },
-    { op: "i64.const", value: 153n },
-    { op: "local.get", index: 5 },
-    { op: "i64.mul" },
-    { op: "i64.const", value: 2n },
-    { op: "i64.add" },
-    { op: "i64.const", value: 5n },
-    { op: "i64.div_s" },
-    { op: "i64.sub" },
-    { op: "i64.const", value: 1n },
-    { op: "i64.add" },
-    { op: "local.set", index: 8 }, // d
-  );
-
-  // m = mp < 10 ? mp + 3 : mp - 9
-  body.push(
-    { op: "local.get", index: 5 },
-    { op: "i64.const", value: 10n },
-    { op: "i64.lt_s" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i64" } },
-      then: [{ op: "local.get", index: 5 }, { op: "i64.const", value: 3n }, { op: "i64.add" }],
-      else: [{ op: "local.get", index: 5 }, { op: "i64.const", value: 9n }, { op: "i64.sub" }],
-    },
-    { op: "local.set", index: 7 }, // m (1-12)
-  );
-
-  // y += (m <= 2) ? 1 : 0
-  body.push(
-    { op: "local.get", index: 6 },
-    { op: "local.get", index: 7 },
-    { op: "i64.const", value: 2n },
-    { op: "i64.le_s" },
-    { op: "i64.extend_i32_s" },
-    { op: "i64.add" },
-    { op: "local.set", index: 6 }, // y (adjusted)
-  );
-
-  // return y * 10000 + m * 100 + d
-  body.push(
-    { op: "local.get", index: 6 },
-    { op: "i64.const", value: 10000n },
-    { op: "i64.mul" },
-    { op: "local.get", index: 7 },
-    { op: "i64.const", value: 100n },
-    { op: "i64.mul" },
-    { op: "i64.add" },
-    { op: "local.get", index: 8 },
-    { op: "i64.add" },
-  );
+  const { body, locals } = buildDateCivilFromDays();
 
   const func: WasmFunction = {
     name: "__date_civil_from_days",
     typeIdx: funcTypeIdx,
-    locals: [
-      // 0: z (param), 1: era, 2: doe, 3: yoe, 4: doy, 5: mp, 6: y, 7: m, 8: d
-      { name: "$era", type: { kind: "i64" } },
-      { name: "$doe", type: { kind: "i64" } },
-      { name: "$yoe", type: { kind: "i64" } },
-      { name: "$doy", type: { kind: "i64" } },
-      { name: "$mp", type: { kind: "i64" } },
-      { name: "$y", type: { kind: "i64" } },
-      { name: "$m", type: { kind: "i64" } },
-      { name: "$d", type: { kind: "i64" } },
-    ],
+    locals,
     body,
     exported: false,
   };

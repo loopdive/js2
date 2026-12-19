@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { IrStandaloneDomOperation } from "./dom-capability.js";
+import type { IrStandaloneDomOperation } from "./dom-capability-plan.js";
 import { IrInvariantError } from "./outcomes.js";
-
-export type IrStandaloneDomArgumentBoundary = "native-string" | "dom-handle" | "native-callback-zero-void" | "nullish";
 
 export function isDirectStandaloneDomMemberCall(
   operation: IrStandaloneDomOperation | undefined,

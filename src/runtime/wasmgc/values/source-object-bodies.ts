@@ -13,7 +13,7 @@ import {
 import { inheritedSetCheck } from "./ordinary-set-absent-chain.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
-  abortWhereFixed,
+  beforeEffectiveWrite,
   abortWhereMarked,
   buildAccessorCall,
   findInStorage,
@@ -284,7 +284,7 @@ type SourceObjectSetOperands = Pick<
  * read-only data property (a function's own `length` or `name`, a property `Object.defineProperty` made read only)
  * or a setter-less accessor answers `false`; (#7354 O2) an accessor's setter is called with the receiver and the
  * value (`buildAccessorCall`, the getter's call too), answering `true`. (#7580) A write about to take effect on a
- * fixed bag aborts (`abortWhereFixed`). Creating a property on a non-extensible receiver answers false; the check is
+ * fixed bag aborts (`beforeEffectiveWrite`). Creating a property on a non-extensible receiver answers false; the check is
  * emitted only where the program can make an object non-extensible (`nonExtensibleObjects`).
  */
 export function buildSourceObjectSetDefinition(
@@ -419,7 +419,7 @@ export function buildSourceObjectSetDefinition(
         blockType: { kind: "empty" },
         then: [
           ...requireWritable,
-          ...abortWhereFixed(d, storageObject),
+          ...beforeEffectiveWrite(d, storageObject),
           ...define(flags.hasValue, ownDataStore),
           { op: "return" },
         ],

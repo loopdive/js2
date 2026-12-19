@@ -75,6 +75,8 @@ export interface NativeBuiltinObject {
   readonly identityOnly?: true;
   /** (#7826) An object holding a property no program may change (`NativeRealmIntrinsic.fixed`). */
   readonly fixed?: true;
+  /** (#8150) An object holding a property the realm's RegExp VM relies on (`NativeRealmIntrinsic.guarded`). */
+  readonly guarded?: true;
   readonly scriptProperties?: readonly string[];
   /** (#7372 slice 3) Keys of the global object no realm property answers: a miss of one is an ordinary miss. */
   readonly createdProperties?: readonly string[];
@@ -111,6 +113,8 @@ export interface NativeBuiltinFunctionRequirements {
   readonly completeOwnKeys?: true;
   /** The program can make an object non-extensible (`Object.preventExtensions`, `freeze`, `seal`). */
   readonly nonExtensibleObjects?: true;
+  /** (#8150) The program takes for-in key snapshots, which walk a partially materialized prototype too. */
+  readonly forInKeys?: true;
   readonly key: string;
   readonly intrinsics: readonly NativeBuiltinFunctionRequirement[];
   /** (#7354 G1) The held families' ordinary objects, each after the object it links to. */
@@ -201,7 +205,7 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
   dataTree(input);
   if (typeof input.key !== "string" || !input.key || !Array.isArray(input.intrinsics) || !input.intrinsics.length)
     fail("invalid key or empty intrinsic population");
-  const flags = ["completeOwnNames", "completeOwnKeys", "nonExtensibleObjects"] as const;
+  const flags = ["completeOwnNames", "completeOwnKeys", "nonExtensibleObjects", "forInKeys"] as const;
   if (Object.keys(input).some((key) => !["key", "intrinsics", "objects", "root", ...flags].includes(key)))
     fail("unknown requirement field");
   for (const flag of flags) if (input[flag] !== undefined && input[flag] !== true) fail("invalid " + flag + " request");

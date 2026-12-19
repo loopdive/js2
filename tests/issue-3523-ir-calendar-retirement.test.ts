@@ -902,7 +902,6 @@ describe("#3523 Calendar final ten-body retirement gate", () => {
       "callback maker",
       `type i32 = number; function __make_callback(_id: i32, capture: object): object { return capture; }`,
     ],
-    ["typed DOM ABI", `function Document_createElement(): number { return 1; }`],
   ])("rejects a real source-level %s import occupant before prepared routing", async (label, prefix) => {
     const result = await compileCalendarFresh(
       `${prefix}\n${SOURCE}`,
@@ -921,6 +920,38 @@ describe("#3523 Calendar final ten-body retirement gate", () => {
     }
     const terminalNames = new Set<string>(FUNCTION_TERMINALS);
     expect((result.irFirstSkipped ?? []).filter((name) => terminalNames.has(name))).toEqual([]);
+    const derivedNames = new Set<string>(STATIC_DERIVED_CALLBACK_NAMES);
+    expect(
+      parseWatFunctions(result.wat)
+        .map(({ name }) => name)
+        .filter((name) => derivedNames.has(name)),
+    ).toEqual([]);
+  });
+
+  // #8169: a source function spelled like a DOM provider import displaced the
+  // import (the binary failed provider validation), so DOM certification now
+  // refuses the program: no provider import is emitted and every DOM-touching
+  // terminal is refused at select, while the DOM-free helpers stay IR-claimed.
+  it("refuses a real source-level typed DOM ABI import occupant before prepared routing", async () => {
+    const result = await compileCalendarFresh(
+      `function Document_createElement(): number { return 1; }\n${SOURCE}`,
+      true,
+      "website/playground/examples/dom/calendar-real-typed-DOM-ABI-collision.ts",
+    );
+    expectSuccess(result);
+    expect(
+      WebAssembly.Module.imports(new WebAssembly.Module(result.binary)).map(({ module, name }) => `${module}::${name}`),
+    ).toEqual(["env::__date_now"]);
+    const domFree = new Set<string>(["mname", "dimOf", "fdow", "priceOf"]);
+    for (const terminal of ALL_TERMINALS) {
+      const observed = outcome(result, terminal.unitKind, terminal.displayName);
+      if (domFree.has(terminal.displayName)) {
+        expect(observed).toMatchObject({ kind: "emitted", irBodyEmitted: true });
+      } else {
+        expect(observed).toMatchObject({ kind: "unsupported", stage: "select", legacyBodyEmitted: true });
+        expect(observed.preparedComponentId).toBeUndefined();
+      }
+    }
     const derivedNames = new Set<string>(STATIC_DERIVED_CALLBACK_NAMES);
     expect(
       parseWatFunctions(result.wat)

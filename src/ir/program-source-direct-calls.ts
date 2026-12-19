@@ -17,9 +17,10 @@ import type { IrDirectCallSignature, IrDirectCallLoweringPlan } from "./ast-lowe
 import { irUnitFuncRef } from "./callable-bindings.js";
 import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
 import type { IrUnitId } from "../shared/contracts/ir-identity.js";
-import { makeIrIdentityImportedFunctionResolver } from "./imported-functions.js";
+import { makeIrIdentityImportedFunctionResolver, resolveNamespaceMemberFunctionTarget } from "./imported-functions.js";
+import type { ModuleExports } from "./module-export-resolution.js";
+import { functionLikeReferencesOwnThis } from "../shared/body-references-own-this.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
-import { preparedModuleInitPopulation } from "./module-init.js";
 import { IrUnsupportedError } from "./outcomes.js";
 import type { buildIrPlanningIdentityContext, IrPlanningDiagnosticOwner } from "./planning-identity.js";
 import type { IrModuleInitPlan } from "./program/startup.js";
@@ -64,7 +65,9 @@ function unsupported(detail: string): never {
 export function prepareSourceDirectCalls(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
+  moduleExports: ModuleExports,
   identity: ReturnType<typeof buildIrPlanningIdentityContext>,
+  moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>,
   startup: readonly IrModuleInitPlan[],
   signatures: ReadonlyMap<IrUnitId, IrDirectCallSignature>,
   uses: ReturnType<typeof buildIrProgramCallableBindingGraph>["uses"],
@@ -98,10 +101,14 @@ export function prepareSourceDirectCalls(
   }
   const callableResolver = makeIrIdentityImportedFunctionResolver(checker, sourceFiles, identity);
   const plan = (ownerUnitId: IrUnitId, call: ts.CallExpression): void => {
-    if (directCalls.has(call) || !ts.isIdentifier(call.expression)) return;
-    const target =
-      callableResolver.resolveImportedFunctionTarget(call.expression) ??
-      callableResolver.resolveTopLevelFunctionValueTarget(call.expression);
+    if (directCalls.has(call) || call.questionDotToken) return;
+    const callee = call.expression;
+    const target = ts.isIdentifier(callee)
+      ? (callableResolver.resolveImportedFunctionTarget(callee) ??
+        callableResolver.resolveTopLevelFunctionValueTarget(callee))
+      : ts.isPropertyAccessExpression(callee)
+        ? resolveNamespaceMemberFunctionTarget(moduleExports, identity, callee)
+        : undefined;
     if (!target || requiresBindingCall(target.targetUnitId)) return;
     const signature = signatures.get(target.targetUnitId);
     if (!signature) unsupported(`startup call ${target.targetUnitId} has no complete declared contract`);
@@ -130,10 +137,7 @@ export function prepareSourceDirectCalls(
     if (!startupPlan.unitId) continue;
     diagnostic.active = startupPlan.unitId;
     const source = identity.sourceFileBySourceId.get(startupPlan.sourceId)!;
-    // (#8159) With the class statements, whose definition evaluates computed keys.
-    const population = identity.moduleInitPopulationBySourceFile.get(source) ?? [];
-    for (const statement of preparedModuleInitPopulation(source, population))
-      visit(startupPlan.unitId, statement, true);
+    for (const statement of moduleInitStatements.get(source) ?? []) visit(startupPlan.unitId, statement, true);
   }
   for (const unit of identity.inventory.terminalUnits) {
     const declaration = identity.declarationByUnitId.get(unit.id);
@@ -145,16 +149,16 @@ export function prepareSourceDirectCalls(
       if (!member || child !== declaration.name) visit(unit.id, child, member);
     });
   }
-  for (const { ownerUnitId, target } of directCalls.values()) {
+  for (const [call, { ownerUnitId, target }] of directCalls) {
     const declaration =
       target.binding.kind === "unit" ? identity.declarationByUnitId.get(target.binding.unitId) : undefined;
+    if (!declaration || !ts.isFunctionDeclaration(declaration)) continue;
     diagnostic.active = ownerUnitId;
-    if (
-      declaration &&
-      ts.isFunctionDeclaration(declaration) &&
-      codeStrictness(declaration).ambientThisStrict !== undefined
-    )
+    if (codeStrictness(declaration).ambientThisStrict !== undefined)
       unsupported(`a direct call of ${target.name} installs no receiver for its 'this'`);
+    // (#8093) `ns.f()` binds `this` to the namespace object (§13.3.6.1 EvaluateCall), which a direct call has not.
+    if (ts.isPropertyAccessExpression(call.expression) && functionLikeReferencesOwnThis(declaration))
+      unsupported(`a namespace member call of ${target.name} passes no namespace object as its 'this'`);
   }
   return directCalls;
 }

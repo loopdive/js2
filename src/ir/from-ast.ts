@@ -379,7 +379,7 @@ import {
   stringElementReadLowerable,
   stringMemberReadLowerable,
 } from "./capability.js";
-import type { IrStandaloneDomOperation } from "./dom-capability.js";
+import type { IrStandaloneDomOperation } from "./dom-capability-plan.js";
 import type { IrNativeBufferOperation } from "./native-buffer-surface.js";
 import { lowerNativeBufferOperation } from "./native-buffer-lowering.js"; // (#7274)
 import { IR_CONSOLE_METHODS, IR_NUMBER_TO_STRING_NATIVE_FN } from "./host-free-runtime.js";
@@ -422,12 +422,7 @@ import {
   type WrapperAmbience,
   type WrapperConstruction,
 } from "./wrapper-construction.js";
-import {
-  collectPatternBindingNames,
-  mappedArgumentNames,
-  readsOwnArgumentsEntry,
-  resolvesToSourceBinding,
-} from "./analysis/ast-scope.js";
+import { collectPatternBindingNames, readsOwnArgumentsEntry, resolvesToSourceBinding } from "./analysis/ast-scope.js";
 import * as argumentObject from "./arguments-object.js";
 import * as argumentElement from "./arguments-element-read.js";
 import {
@@ -826,7 +821,7 @@ export interface IrFromAstResolver
    * target without an output provider defers before claiming a call.
    */
   nativeConsoleOutputAvailable?(): boolean;
-  /** (#7137) No-host lanes recover native i32/u32 class-field domains; gc keeps its bytes. */
+  /** (#7137) Does this lane recover native i32/u32 class-field domains? */
   nativeNumericDomains?(): boolean;
   /**
    * (#2955 slice 5) Strategy query: how does this mode iterate a
@@ -1059,6 +1054,8 @@ export interface IrFromAstResolver
    * module declarations return undefined.
    */
   resolveModuleBinding?(node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined;
+  /** (#8093) `ns.x` of a namespace import `ns`: the home of the export `x` names (§10.4.6.8 [[Get]]). */
+  resolveNamespaceExport?(access: ts.PropertyAccessExpression): ModuleBindingGlobal | undefined;
   ownsScriptVarProperty?(node: ts.VariableDeclaration): boolean;
   ownsEvalVar?(node: ts.Node): boolean;
   readsEvalGlobalProperty?(node: ts.Identifier): boolean;
@@ -1490,6 +1487,11 @@ export interface AstToIrOptions extends functionObjects.FunctionValueLoweringPla
   readonly numericThrow?: "number-boundary";
   /** (#7364) No selector claimed the unit (the Prepared producer): see `refuseUnselected`. */
   readonly unselected?: true;
+  /**
+   * (#8038, #8151) A top-level declaration's own function object, held by an unwritten home: what its generator start
+   * hands out and its arguments object's `callee` is.
+   */
+  readonly ownFunctionObject?: ModuleBindingGlobal;
   /** Authoritative identity for the main artifact and exact feature-plan owner. */
   readonly ownerUnitId: IrUnitId;
   /**
@@ -2091,8 +2093,6 @@ export function lowerFunctionAstToIr(
     scope.set("this", { kind: "local", value: constructorInitSelf, type: selfType });
   }
   if (options.resolver?.abortedBody?.(fn)) return { main: abortBody(builder), lifted: [], liftedUnitProvenance: [] };
-  argumentObject.refuseArgumentsObjectUse(fn, options.unselected, name);
-
   builder.openBlock();
 
   // Parameters enter the function as SSA values, but a parameter that is
@@ -2144,7 +2144,7 @@ export function lowerFunctionAstToIr(
     builder,
     argumentsFrame: options.moduleInitUnit
       ? undefined
-      : argumentObject.functionArgumentsFrame(fn, parameterValues, options, builder),
+      : argumentObject.declarationArgumentsFrame(fn, parameterValues, options, builder, scope, name),
     booleanReturnBuilder: options.booleanReturnBoundary === fn ? builder : undefined,
     ...(options.functionCodeStrict === undefined ? {} : { functionCodeStrict: options.functionCodeStrict }),
     scope,
@@ -2230,7 +2230,7 @@ export function lowerFunctionAstToIr(
   }
 
   // (#7106 S1e) The count is read at entry, before a nested call can replace it (legacy's prologue).
-  if (cx.argumentsFrame) cx.argumentsFrame.count = builder.emitDynArgumentsLength(fn.parameters.length);
+  if (cx.argumentsFrame) cx.argumentsFrame.count ??= builder.emitDynArgumentsLength(fn.parameters.length);
   // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry; (#7840) a class member's too.
   // (#8167) A derived constructor's `this` is its frame's record, not the receiver.
   if (options.ambientThisStrict !== undefined && !isDerivedConstructor(fn))
@@ -2243,7 +2243,7 @@ export function lowerFunctionAstToIr(
     lowerGeneratorClosureStart(
       stmts,
       undefined,
-      functionObject ?? lowerResolvedModuleBindingRead(name, generatorHome(options, name), cx),
+      functionObject ?? lowerResolvedModuleBindingRead(name, generatorHome(options.ownFunctionObject, name), cx),
       cx,
     );
   else if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
@@ -2558,7 +2558,7 @@ function lowerStatementListPrefix(stmts: readonly ts.Statement[], i: number, cx:
       // (`host.appendChild(box);`, `console.log("…");`). Expression
       // position keeps throwing on void — only this flag differs.
       if (ts.isPropertyAccessExpression(s.expression.expression) && !s.expression.questionDotToken) {
-        lowerStatementMethodCall(s.expression, cx);
+        lowerStatementMethodCall(s.expression, s.expression.expression, cx);
         return false;
       }
       // The result SSA value is unused; DCE strips it if pure.
@@ -2788,7 +2788,7 @@ function lowerDiscardedExpression(expr: ts.Expression, cx: LowerCtx): void {
     const hostDateGetter = lowerHostDateGetterCall(expr, cx);
     if (hostDateGetter !== undefined) return;
     if (ts.isPropertyAccessExpression(expr.expression) && !expr.questionDotToken) {
-      lowerStatementMethodCall(expr, cx);
+      lowerStatementMethodCall(expr, expr.expression, cx);
       return;
     }
     const callee = expr.expression;
@@ -5101,9 +5101,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       `ir/from-ast: bare 'null' in non-reference context (${describeIrType(hint)}) is not supported in IR (${cx.funcName})`,
     );
   }
-  if (ts.isPropertyAccessExpression(expr)) {
-    return lowerPropertyAccess(expr, cx);
-  }
+  if (ts.isPropertyAccessExpression(expr)) return lowerNamespaceExportRead(expr, cx) ?? lowerPropertyAccess(expr, cx);
   if (ts.isObjectLiteralExpression(expr)) {
     return lowerObjectLiteral(expr, cx, hint);
   }
@@ -6037,6 +6035,12 @@ function lowerPreparedOrdinaryPropertyRead(expr: ts.PropertyAccessExpression, cx
     return cx.builder.emitIntrinsic("js.number.unbox", [value]);
   }
   return null;
+}
+
+/** (#8093) `ns.x` of a namespace import: the binding of the export `x` names, read live (§10.4.6.8 [[Get]]). */
+function lowerNamespaceExportRead(expr: ts.PropertyAccessExpression, cx: LowerCtx): IrValueId | undefined {
+  const binding = cx.resolver?.resolveNamespaceExport?.(expr);
+  return binding && lowerResolvedModuleBindingRead(expr.name.text, binding, cx);
 }
 
 function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): IrValueId {
@@ -7632,6 +7636,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   if (builtinProtoDescriptor !== null) return builtinProtoDescriptor;
   // Member calls use their existing source-bound plan.
   if (ts.isPropertyAccessExpression(expr.expression)) {
+    const namespaceCall = cx.directCalls?.get(expr);
+    if (namespaceCall) return lowerDirectCall(expr, namespaceCall, expr.expression.name.text, cx, statementPosition);
     const r = lowerMethodCallWithSourcePlan(expr, cx);
     if (r === null) {
       // Unreachable: in expression position (statementPosition=false) every
@@ -7710,6 +7716,17 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
       `ir/from-ast: direct call to "${calleeName}" has no exact AST-site plan in ${cx.funcName}`,
     );
   }
+  return lowerDirectCall(expr, direct, calleeName, cx, statementPosition);
+}
+
+/** A call the call graph planned (`cx.directCalls`): by name, or (#8093) of a namespace import's member (`ns.f(…)`). */
+function lowerDirectCall(
+  expr: ts.CallExpression,
+  direct: IrDirectCallLoweringPlan,
+  calleeName: string,
+  cx: LowerCtx,
+  statementPosition: boolean,
+): IrValueId | null {
   requireMatchingLoweringPlanOwner("direct call", direct.ownerUnitId, cx.ownerUnitId, cx.funcName);
   const calleeSig = direct.signature;
   const fnctorBoundary = cx.fnctorNativeStringBoundaries?.get(expr);
@@ -8882,7 +8899,10 @@ function tryLowerObjectCreateDescriptorMapCall(expr: ts.CallExpression, cx: Lowe
  * `lowerMethodCallWithSourcePlan` directly rather than through `lowerExpr`,
  * so a certified native-buffer call (a DataView setter) is matched here.
  */
-function lowerStatementMethodCall(expr: ts.CallExpression, cx: LowerCtx): void {
+function lowerStatementMethodCall(expr: ts.CallExpression, callee: ts.PropertyAccessExpression, cx: LowerCtx): void {
+  // (#8093) A namespace import's member the call graph planned (`ns.f();`) is a direct call.
+  const direct = cx.directCalls?.get(expr);
+  if (direct) return void lowerDirectCall(expr, direct, callee.name.text, cx, /* statementPosition */ true);
   if (tryLowerNativeBufferOperation(expr, cx) === undefined) {
     void lowerMethodCallWithSourcePlan(expr, cx, /* statementPosition */ true);
   }
@@ -12388,6 +12408,16 @@ function inferVecDataValTypeFromContext(valTy: ValType, _cx: LowerCtx): ValType 
 }
 
 /**
+ * (#8093) `export default <expression>` (§16.2.3.7): its value initializes the `*default*` home an importer reads. The
+ * Prepared module-init holds the statement only when it has one (`preparedModuleInitPopulations`).
+ */
+function lowerDefaultExport(stmt: ts.ExportAssignment, cx: LowerCtx): void {
+  const home = cx.resolver?.defaultExportHome?.(stmt);
+  if (!home) throw new IrInvariantError("selection-preparation-mismatch", "build", "export default has no home");
+  cx.builder.emitGlobalSet(home.globalRef, lowerCarrierOperand(stmt.expression, "export default", cx));
+}
+
+/**
  * Slice 6 part 2 (#1181): body-statement dispatcher. Mirrors the
  * `isPhase1BodyStatement` selector arm in `src/ir/select.ts` —
  * accepts Block (recurses), VariableStatement, identifier-LHS /
@@ -12405,6 +12435,7 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
   }
   if (ts.isEmptyStatement(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) return;
   if (ts.isClassDeclaration(stmt) && lowerClassDeclaration(stmt, classValueHost(cx))) return;
+  if (ts.isExportAssignment(stmt)) return void lowerDefaultExport(stmt, cx);
   if (ts.isBlock(stmt)) {
     const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
     annexB.instantiateBlockFunctions(stmt, annexBHost(childCx));
@@ -16594,12 +16625,9 @@ function liftClosureBody(
   // slot a top-level function's reassigned parameter gets, seeded from its entry value, or (#7909) the body entry's
   // cell when a function inside shares it (`functionMutations`). Any other closure keeps its parameters immutable.
   const { mutatedLets, mutableParameter } = hoisting.functionMutations(expr, { ...cx, functionCodeStrict });
-  const mappedNames =
-    cx.unselected && writtenParameterSlots && functionCodeStrict === false && mappedArgumentNames(expr);
   /** A reassigned parameter's slot, seeded from its value once (#7926) its entry binding has run. */
   const storeMutableParameter = (parameter: ts.ParameterDeclaration): void => {
     if (!(functionMemberClosure || writtenParameterSlots)) return;
-    if (mappedNames && ts.isIdentifier(parameter.name) && mappedNames.has(parameter.name.text)) return;
     if (!ts.isIdentifier(parameter.name) || !mutableParameter(parameter, parameter.name.text)) return;
     const binding = scope.get(parameter.name.text);
     if (binding?.kind !== "local") demoteToLegacy("body-shape-rejected", "function-member closure parameter binding");
@@ -16617,11 +16645,10 @@ function liftClosureBody(
   // (#7106 S1e, #7717) As a declaration's entry: the frame takes the extras before the count consumes them.
   const objectFrame =
     cx.unselected && writtenParameterSlots
-      ? argumentObject.closureArgumentsObject(
+      ? argumentObject.entryArgumentsObject(
           expr,
           functionCodeStrict,
-          selfV,
-          signature,
+          () => builder.emitCallablePack(selfV, signature),
           parameterValues,
           builder,
           scope,

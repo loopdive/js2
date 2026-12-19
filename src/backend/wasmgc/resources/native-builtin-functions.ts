@@ -65,6 +65,7 @@ import {
   assertBuiltinFunctionDataRecord,
   NATIVE_BUILTIN_FUNCTION_LITERALS,
   type NativeBuiltinFunctionRequests,
+  type NativeBuiltinObject,
 } from "./native-builtin-function-requests.js";
 import {
   nativeClosureReservationInventory,
@@ -181,7 +182,10 @@ export interface NativeBuiltinFunctionReservations {
   readonly entries: readonly Entry[];
   readonly functions: Readonly<Record<FunctionRole, FunctionReservation>>;
   readonly stringVirtualOwn?: FunctionReservation;
-  /** (#8045) Where a for-in can walk the global object: `ownKeys` without the identity-only refusal. */
+  /**
+   * (#8045) Where a for-in can walk the global object or (#8150) a partially materialized prototype: `ownKeys` without
+   * the identity-only refusal.
+   */
   readonly storedOwnKeys?: FunctionReservation;
   readonly indexKey?: FunctionReservation;
   readonly globals: {
@@ -382,9 +386,29 @@ const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: Native
     ...partialOwnKeys,
   ]),
 ];
-/** (#8045) Whether a for-in can walk the realm's global object (`NativeBuiltinObject.globalEnumeration`). */
-const enumeratesGlobal = (requests: NativeBuiltinFunctionRequests): boolean =>
-  requests.requirements.objects?.some((row) => row.globalEnumeration) === true;
+/**
+ * The known initial shape of a held object the realm materializes partially (`partialObjectShapes`): the initial string
+ * keys it does not store, and (#8138) whether it is `whole` (its row lists every own key and it stores each). (#8045) An
+ * enumerated global object's prototype is known too; its storage misses only the keys it lists.
+ */
+function partialShape(
+  row: NativeBuiltinObject,
+): { readonly hidden: readonly string[]; readonly whole: boolean } | undefined {
+  const initialKeys = row.globalEnumeration
+    ? Object.values(row.globalEnumeration).flat()
+    : row.identityOnly && row.ordinaryProperties && initialObjectStringKeys(row.id);
+  if (!initialKeys) return undefined;
+  const hidden = initialKeys.filter((name) => !row.properties.some(({ key }) => key === name));
+  return { hidden, whole: listsEveryOwnKey(row.id) && !hidden.length };
+}
+/**
+ * Whether a for-in walks the keys an object stores: (#8045) the realm's global object
+ * (`NativeBuiltinObject.globalEnumeration`), or (#8150) a partial shape not seeded whole (`shapeLevel`).
+ */
+const enumeratesStoredKeys = ({ requirements }: NativeBuiltinFunctionRequests): boolean =>
+  requirements.objects?.some(
+    (row) => row.globalEnumeration || (requirements.forInKeys && partialShape(row)?.whole === false),
+  ) === true;
 function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
   const key = requests.requirements.key;
   return [
@@ -392,7 +416,7 @@ function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: bool
     ...["realm", "object-prototype", "state", "realm-ready"].map((role) => key + ":global:" + role),
     ...functionRoles.map((role) => key + ":function:" + role),
     ...(holdsString ? [key + ":function:stringVirtualOwn"] : []),
-    ...(enumeratesGlobal(requests) ? [key + ":function:storedOwnKeys"] : []),
+    ...(enumeratesStoredKeys(requests) ? [key + ":function:storedOwnKeys"] : []),
     ...requests.requirements.intrinsics.flatMap((row) =>
       ["type", "singleton", "algorithm", "lifted", "getter"].map((role) => key + ":" + row.id + ":" + role),
     ),
@@ -515,7 +539,7 @@ export function reserveNativeBuiltinFunctionResources(
         results: [{ kind: "ref_null", typeIdx: entryRef.typeIdx }],
       })
     : undefined;
-  const storedOwnKeys = enumeratesGlobal(d.requests)
+  const storedOwnKeys = enumeratesStoredKeys(d.requests)
     ? tx.reserveFunction(key + ":function:storedOwnKeys", key + ":storedOwnKeys", signature("ownKeys"))
     : undefined;
   const globals = Object.freeze({ realm, objectPrototype, state, realmReady });
@@ -720,17 +744,13 @@ function operands(
       initialName: literal(pack.requests.requirements.intrinsics[index]!.initialName, false),
     })),
     partialObjectShapes: requirementObjects.flatMap((row, index) => {
-      // (#8045) An enumerated global object's prototype is known too; its storage misses only the keys it lists.
-      const initialKeys = row.globalEnumeration
-        ? Object.values(row.globalEnumeration).flat()
-        : row.identityOnly && row.ordinaryProperties && initialObjectStringKeys(row.id);
-      if (!initialKeys) return [];
-      const omitted = initialKeys.filter((name) => !row.properties.some(({ key }) => key === name));
+      const shape = partialShape(row);
+      if (!shape) return [];
       return [
         {
           singleton: tx.physicalIndex(pack.objects[index]!.global),
-          hiddenKeys: omitted.map((name) => literal(name)),
-          ...(listsEveryOwnKey(row.id) && !omitted.length ? { whole: true as const } : {}),
+          hiddenKeys: shape.hidden.map((name) => literal(name)),
+          ...(shape.whole ? { whole: true as const } : {}),
         },
       ];
     }),

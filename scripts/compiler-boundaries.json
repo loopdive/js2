@@ -3026,11 +3026,6 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/shared/contracts/hosted-case-tables.ts",
-      "state": "clean",
-      "layer": "foundation"
-    },
-    {
       "path": "src/shared/contracts/standalone-case-tables.ts",
       "state": "clean",
       "layer": "foundation"
@@ -6546,14 +6541,6 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
-      "path": "src/codegen/expressions/host-call-fallback.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
       "path": "src/codegen/expressions/identifier-assignment.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7890,14 +7877,6 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
-      "path": "src/codegen/init-marshal-helpers.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
       "path": "src/codegen/instance-props.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -8739,14 +8718,6 @@
     },
     {
       "path": "src/codegen/native-construct.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
-      "path": "src/codegen/helpers/native-string-memory-reader.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
@@ -13439,9 +13410,49 @@
       "path": "src/ir/dom-capability.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8169",
+      "nextBoundary": "Per-source DOM authority detector of the standalone DOM capability (#4576, #8169): a pure checker reader over the lib.dom facts that moves to frontend-ts with the TS wrapper."
+    },
+    {
+      "path": "src/ir/dom-capability-plan.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
       "destination": "ir-core",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+      "owner": "8169",
+      "nextBoundary": "Contract of the standalone DOM capability plan (#8169): the operation, family and plan types selection, lowering and codegen planning consume; type-only, so it moves to ir-core once the ts node types reach it through the frontend contract."
+    },
+    {
+      "path": "src/ir/dom-certification.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8169",
+      "nextBoundary": "Checker-driven DOM capability plan (#8169): composes the operation census, the slot provenance and the interaction component's terminal census from the frontend unit inventory; imports the TS wrapper, so it moves with the other checker analyses when the frontend inventory is split from ir-core."
+    },
+    {
+      "path": "src/ir/dom-handle-family.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8169",
+      "nextBoundary": "lib.dom facts of the standalone DOM capability (#8169): library-owned declarations, handle families and the DOM-surface interfaces, derived from the dom-capability-ops table; a pure checker reader that moves to frontend-ts with the TS wrapper."
+    },
+    {
+      "path": "src/ir/dom-operation-census.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8169",
+      "nextBoundary": "Operation census of the standalone DOM capability (#8169): maps every DOM member use to one dom-capability-ops row; a pure checker reader that moves to frontend-ts with the TS wrapper."
+    },
+    {
+      "path": "src/ir/dom-slot-provenance.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8169",
+      "nextBoundary": "Module-slot provenance of the standalone DOM capability (#8169): certifies typed capability-extern storage from the operation census; a pure checker reader that moves to frontend-ts with the TS wrapper and the module-binding value kinds."
     },
     {
       "path": "src/ir/native-buffer-surface.ts",
@@ -14274,6 +14285,22 @@
       "destination": "frontend-ts",
       "owner": "7106",
       "nextBoundary": "Frontend source-shape classifier for the top-level `var` lists the module initializer models and the bindings they declare (#7106 S5); move with the other source-admission helpers when the frontend inventory is split from ir-core."
+    },
+    {
+      "path": "src/ir/module-export-resolution.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8093",
+      "nextBoundary": "Pure TypeScript-AST export-graph resolver (ResolveExport over the program's source files, #8093/#8164); depends only on ts-api. Move with the frontend inventory when it is split from ir-core."
+    },
+    {
+      "path": "src/ir/prepared-import-refusals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8093",
+      "nextBoundary": "Frontend source-shape classifier that refuses unsupported import-binding shapes at select for the Prepared path (#8093); move with the other source-admission helpers when the frontend inventory is split from ir-core."
     },
     {
       "path": "src/shared/var-declaration-lists.ts",
@@ -19003,6 +19030,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/date-components.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/regexp-unicode-ranges.ts",
       "state": "clean",
       "layer": "foundation"
@@ -19055,6 +19087,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/date-time-clip.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/date-component-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -19362,14 +19399,6 @@
     },
     {
       "path": "src/codegen/helpers/anyvalue-to-number.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
-      "path": "src/codegen/expressions/import-meta-url-native.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",

@@ -53,7 +53,12 @@ import {
 } from "../../../runtime/wasmgc/values/bigint-realm-bodies.js";
 import type { NativeBigIntReservations } from "./native-bigint.js";
 import type { BigIntCarrierTypes } from "../../../runtime/wasmgc/values/bigint-carrier-body.js";
-import { buildDateDaysFromCivil, buildDateUTC } from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
+import {
+  buildDateCivilFromDays,
+  buildDateDaysFromCivil,
+  buildDateUTC,
+} from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
+import { buildDateComponent } from "../../../runtime/wasmgc/values/date-component-body.js";
 import {
   buildBuiltinFunctionGet,
   buildComputedPropertyKnown,
@@ -630,6 +635,17 @@ const ROWS = {
       },
     ],
     body: (_dependencies, _tx, _helpers, [daysFromCivil]): SourceObjectDefinition => buildDateUTC(daysFromCivil!),
+  },
+  "js.object.date-component": {
+    signature: { params: [F64, I32], results: [F64] },
+    own: [
+      {
+        name: "civil-from-days",
+        signature: { params: [I64], results: [I64] },
+        body: (): SourceObjectDefinition => buildDateCivilFromDays(),
+      },
+    ],
+    body: (_dependencies, _tx, _helpers, [civilFromDays]): SourceObjectDefinition => buildDateComponent(civilFromDays!),
   },
   // (#7732) The BigInt family's rows over the realm's carriers (`bigint-realm-bodies.ts`).
   "js.object.bigint-from-string": {
