@@ -43,7 +43,7 @@ count check. New `pushRaw` sites without a tag are a review reject.
 - Removing/re-typing a frozen member: breaking — needs an issue + wave.
 - A new backend implements the five interfaces (in-tree) or consumes the
   serialized IR (#3030, out-of-tree). Never a fourth hand-rolled path.
-- Conformance: `contract-conformance.ts` must keep compiling — it proves
+- Conformance: `src/experimental/contract-conformance.ts` must keep compiling — it proves
   the three emitters satisfy `BackendEmitter<Sink>` with their own sinks
   and that a from-scratch stub can implement all five parts.
 

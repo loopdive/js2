@@ -22,9 +22,9 @@ import {
   type IrModule,
   type IrObjectShape,
 } from "../src/ir/index.js";
-import { PORFFOR_KIND_NAMES, porfforRendererOutputText, type PorfforNode } from "../src/ir/backend/porffor/compat.js";
-import { lowerIrModuleToPorffor } from "../src/ir/backend/porffor/integration.js";
-import { loadOptionalPorffor } from "../src/ir/backend/porffor/loader.js";
+import { PORFFOR_KIND_NAMES, porfforRendererOutputText, type PorfforNode } from "../src/experimental/porffor/compat.js";
+import { lowerIrModuleToPorffor } from "../src/experimental/porffor/integration.js";
+import { loadOptionalPorffor } from "../src/experimental/porffor/loader.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
 const identities = createTestIrFunctionIdentityFactory("issue-3297");

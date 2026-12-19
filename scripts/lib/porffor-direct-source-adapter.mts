@@ -11,7 +11,7 @@ import {
   assertPorfforRendererInput,
   porfforRendererOutputText,
   type PorfforRendererInput,
-} from "../../src/ir/backend/porffor/compat.js";
+} from "../../src/experimental/porffor/compat.js";
 import {
   PORFFOR_DIRECT_AB_FUNCTION,
   findExactFunction,

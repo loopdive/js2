@@ -31,7 +31,7 @@
 //     as the canonical name rather than duplicating it (duplication would
 //     drift; see the per-part notes below).
 //
-// Conformance: src/ir/backend/contract-conformance.ts compiles a stub
+// Conformance: src/experimental/contract-conformance.ts compiles a stub
 // backend against every interface here (tsc-enforced via the `quality`
 // gate's `pnpm run typecheck`; tsconfig covers src/**). Runtime smoke lives
 // in tests/backend-contract.test.ts.

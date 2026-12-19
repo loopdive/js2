@@ -2063,6 +2063,10 @@
   ],
   "nonModules": [
     {
+      "path": "src/experimental/README.md",
+      "reason": "Folder documentation; not implementation or type code."
+    },
+    {
       "path": "src/ir/backend/README.md",
       "reason": "Backend documentation; not implementation or type code."
     },
@@ -12982,7 +12986,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/backend/bytecode-emitter.ts",
+      "path": "src/experimental/bytecode/bytecode-emitter.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -12990,7 +12994,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/backend/bytecode-vm.ts",
+      "path": "src/experimental/bytecode/bytecode-vm.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -12998,7 +13002,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/backend/contract-conformance.ts",
+      "path": "src/experimental/contract-conformance.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13070,7 +13074,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/backend/porffor/assembler.ts",
+      "path": "src/experimental/porffor/assembler.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13078,7 +13082,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/backend/porffor/compat.ts",
+      "path": "src/experimental/porffor/compat.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13086,7 +13090,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/backend/porffor/integration.ts",
+      "path": "src/experimental/porffor/integration.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13094,7 +13098,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/backend/porffor/loader.ts",
+      "path": "src/experimental/porffor/loader.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13102,7 +13106,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/backend/porffor/sink.ts",
+      "path": "src/experimental/porffor/sink.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13110,7 +13114,7 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/backend/porffor/type-converter.ts",
+      "path": "src/experimental/porffor/type-converter.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",

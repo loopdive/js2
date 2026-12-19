@@ -2,10 +2,10 @@
 
 import { describe, expect, it } from "vitest";
 
-import { StubEmitter } from "../src/ir/backend/contract-conformance.js";
+import { StubEmitter } from "../src/experimental/contract-conformance.js";
 import { legalityFor } from "../src/ir/backend/contract.js";
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
-import { PorfforTypeConverter } from "../src/ir/backend/porffor/type-converter.js";
+import { PorfforTypeConverter } from "../src/experimental/porffor/type-converter.js";
 import {
   asBlockId,
   asValueId,

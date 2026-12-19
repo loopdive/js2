@@ -22,12 +22,12 @@
 // The stub is NOT a compilation path. Nothing in the compiler imports it.
 // ---------------------------------------------------------------------------
 
-import { irGlobalBindingKey, irTypeBindingKey } from "../abi-bindings.js";
-import { irCallableBindingKey } from "../callable-bindings.js";
-import type { AllocSiteId, IrFuncRef, IrFunction, IrGlobalRef, IrInstr, IrType, IrTypeRef } from "../nodes.js";
-import type { IrStringConcatMode, IrStringEncoding } from "../string-runtime.js";
-import type { BlockType, FuncHandle, FuncTypeDef, GlobalHandle, Instr, TypeHandle, ValType } from "../types.js";
-import type { ModuleLayout } from "../../emit/resolve-layout.js";
+import { irGlobalBindingKey, irTypeBindingKey } from "../ir/abi-bindings.js";
+import { irCallableBindingKey } from "../ir/callable-bindings.js";
+import type { AllocSiteId, IrFuncRef, IrFunction, IrGlobalRef, IrInstr, IrType, IrTypeRef } from "../ir/nodes.js";
+import type { IrStringConcatMode, IrStringEncoding } from "../ir/string-runtime.js";
+import type { BlockType, FuncHandle, FuncTypeDef, GlobalHandle, Instr, TypeHandle, ValType } from "../ir/types.js";
+import type { ModuleLayout } from "../emit/resolve-layout.js";
 import {
   type BackendContract,
   type BackendEmitter,
@@ -37,9 +37,9 @@ import {
   type ModuleAssembler,
   type TypeConverter,
   legalityFor,
-} from "./contract.js";
-import type { IrBinop, IrUnop } from "../nodes.js";
-import type { BackendI32BitwiseOp, BackendNumericConversionOp, BackendScalarConstType } from "./emitter.js";
+} from "../ir/backend/contract.js";
+import type { IrBinop, IrUnop } from "../ir/nodes.js";
+import type { BackendI32BitwiseOp, BackendNumericConversionOp, BackendScalarConstType } from "../ir/backend/emitter.js";
 import type {
   IrClassLowering,
   IrClosureLowering,
@@ -47,10 +47,10 @@ import type {
   IrRefCellLowering,
   IrVecLowering,
   LinearVecLowering,
-} from "./handles.js";
-import type { WasmGcEmitter } from "./wasmgc-emitter.js";
-import type { LinearEmitter } from "./linear-emitter.js";
-import type { BytecodeEmitter, BytecodeSink } from "./bytecode-emitter.js";
+} from "../ir/backend/handles.js";
+import type { WasmGcEmitter } from "../ir/backend/wasmgc-emitter.js";
+import type { LinearEmitter } from "../ir/backend/linear-emitter.js";
+import type { BytecodeEmitter, BytecodeSink } from "./bytecode/bytecode-emitter.js";
 import type { PorfforEmitter, PorfforSink } from "./porffor/sink.js";
 
 // ---------------------------------------------------------------------------

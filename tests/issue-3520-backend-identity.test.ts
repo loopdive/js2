@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-import { lowerIrModuleToPorffor } from "../src/ir/backend/porffor/integration.js";
-import { PORFFOR_KIND_NAMES, type PorfforNode } from "../src/ir/backend/porffor/compat.js";
+import { lowerIrModuleToPorffor } from "../src/experimental/porffor/integration.js";
+import { PORFFOR_KIND_NAMES, type PorfforNode } from "../src/experimental/porffor/compat.js";
 import { IrFunctionBuilder, irUnitFuncRef, irVal, type IrFunction } from "../src/ir/index.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 

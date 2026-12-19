@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { LinearMemoryPlan } from "../../analysis/linear-memory-plan.js";
-import type { IrUnitId } from "../../identity.js";
-import { forEachInstrDeep, type IrGlobalRef, type IrModule, type IrType } from "../../nodes.js";
-import { lowerIrFunctionBody } from "../../lower.js";
-import { verifyIrBackendLegality } from "../legality.js";
+import type { LinearMemoryPlan } from "../../ir/analysis/linear-memory-plan.js";
+import type { IrUnitId } from "../../ir/identity.js";
+import { forEachInstrDeep, type IrGlobalRef, type IrModule, type IrType } from "../../ir/nodes.js";
+import { lowerIrFunctionBody } from "../../ir/lower.js";
+import { verifyIrBackendLegality } from "../../ir/backend/legality.js";
 import type { PorfforRendererInput } from "./compat.js";
 import { PorfforModuleAssembler } from "./assembler.js";
 import { PorfforEmitter } from "./sink.js";

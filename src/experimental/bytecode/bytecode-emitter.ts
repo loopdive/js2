@@ -53,16 +53,16 @@
 // #1715 test. It does NOT touch `lower.ts`, `WasmGcEmitter`, or the default
 // compile pipeline, so it carries zero conformance risk (issue AC #5).
 
-import type { IrBinop, IrInstr, IrType, IrUnop } from "../nodes.js";
-import type { BlockType, Instr } from "../types.js";
-import type { TypeConverter } from "./contract.js";
+import type { IrBinop, IrInstr, IrType, IrUnop } from "../../ir/nodes.js";
+import type { BlockType, Instr } from "../../ir/types.js";
+import type { TypeConverter } from "../../ir/backend/contract.js";
 import type {
   BackendEmitter,
   BackendI32BitwiseOp,
   BackendNumericConversionOp,
   BackendScalarConstType,
-} from "./emitter.js";
-import type { IrClassLowering, IrObjectStructLowering } from "./handles.js";
+} from "../../ir/backend/emitter.js";
+import type { IrClassLowering, IrObjectStructLowering } from "../../ir/backend/handles.js";
 
 /** The proof VM carries every legal IR value in one JavaScript number slot. */
 export type BytecodeValueSlot = "number";

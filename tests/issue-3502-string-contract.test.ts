@@ -25,7 +25,7 @@ import {
 } from "../src/ir/analysis/string-evidence.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
-import { lowerIrModuleToPorffor } from "../src/ir/backend/porffor/integration.js";
+import { lowerIrModuleToPorffor } from "../src/experimental/porffor/integration.js";
 import { forEachInstrDeep, irVal, type IrInstr, type IrType } from "../src/ir/nodes.js";
 import { IR_STRING_RUNTIME, utf16CharAt, utf16CharCodeAt } from "../src/ir/string-runtime.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";

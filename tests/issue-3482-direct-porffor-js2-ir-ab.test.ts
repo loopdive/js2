@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { PORFFOR_IR_COMMIT } from "../src/ir/backend/porffor/compat.js";
+import { PORFFOR_IR_COMMIT } from "../src/experimental/porffor/compat.js";
 import {
   PORFFOR_DIRECT_AB_EXPECTED_CHECKSUM,
   PORFFOR_DIRECT_AB_EXPECTED_FIXED,
