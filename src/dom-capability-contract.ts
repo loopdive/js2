@@ -3,98 +3,48 @@
 import type { ImportDescriptor } from "./index.js";
 import type { CompileTargetProfile } from "./target-profile.js";
 
+import {
+  DOM_CAPABILITY_HEADERS,
+  DOM_CAPABILITY_IMPORT_NAMES,
+  DOM_INTERACTION_IMPORT_NAMES,
+  domCapabilityOps,
+  type DomCapabilityId,
+  type DomCapabilityImportName,
+  type DomCapabilityOp,
+} from "./shared/contracts/dom-capability-ops.js";
+
+export { DOM_CAPABILITY_IMPORT_NAMES, DOM_INTERACTION_IMPORT_NAMES };
+
 /** Exact standalone embedder ABI for the bounded DOM subtree capability. */
 export const DOM_CAPABILITY_ID = "dom" as const;
-export const DOM_CAPABILITY_ABI_NAMESPACE = "js2wasm:capability/dom" as const;
-export const DOM_CAPABILITY_ABI_VERSION = 1 as const;
+export const DOM_CAPABILITY_PERMISSIONS = DOM_CAPABILITY_HEADERS.dom.permissions;
 
-export const DOM_CAPABILITY_PERMISSIONS = Object.freeze([
-  "dom:subtree-read",
-  "dom:subtree-write",
-  "dom:create-element",
-] as const);
-
-export interface DomCapabilityImportContract {
-  readonly name:
-    | "global_document"
-    | "Document_createElement"
-    | "Document_get_body"
-    | "Element_set_innerHTML"
-    | "Element_set_textContent"
-    | "CSSStyleDeclaration_set_cssText"
-    | "HTMLElement_get_style"
-    | "Node_appendChild";
+interface DomImportContract<N extends DomCapabilityImportName> {
+  readonly name: N;
+  readonly kind: "func";
   readonly params: readonly string[];
   readonly results: readonly string[];
 }
 
-export const DOM_CAPABILITY_IMPORTS: readonly DomCapabilityImportContract[] = Object.freeze([
-  Object.freeze({ name: "global_document", params: Object.freeze([]), results: Object.freeze(["externref"]) }),
-  Object.freeze({
-    name: "Document_createElement",
-    params: Object.freeze(["externref", "externref", "externref"]),
-    results: Object.freeze(["externref"]),
-  }),
-  Object.freeze({
-    name: "Document_get_body",
-    params: Object.freeze(["externref"]),
-    results: Object.freeze(["externref"]),
-  }),
-  Object.freeze({
-    name: "Element_set_innerHTML",
-    params: Object.freeze(["externref", "externref"]),
-    results: Object.freeze([]),
-  }),
-  Object.freeze({
-    name: "Element_set_textContent",
-    params: Object.freeze(["externref", "externref"]),
-    results: Object.freeze([]),
-  }),
-  Object.freeze({
-    name: "CSSStyleDeclaration_set_cssText",
-    params: Object.freeze(["externref", "externref"]),
-    results: Object.freeze([]),
-  }),
-  Object.freeze({
-    name: "HTMLElement_get_style",
-    params: Object.freeze(["externref"]),
-    results: Object.freeze(["externref"]),
-  }),
-  Object.freeze({
-    name: "Node_appendChild",
-    params: Object.freeze(["externref", "externref"]),
-    results: Object.freeze(["externref"]),
-  }),
-]);
+export type DomCapabilityImportContract = DomImportContract<DomCapabilityImportName<"dom">>;
 
-export const DOM_CAPABILITY_IMPORT_NAMES = Object.freeze(DOM_CAPABILITY_IMPORTS.map(({ name }) => name));
+function importContracts<R extends DomCapabilityOp>(ops: readonly R[]): readonly DomImportContract<R["importName"]>[] {
+  return Object.freeze(
+    ops.map(({ importName, params, results }) =>
+      Object.freeze({ name: importName, kind: "func" as const, params, results }),
+    ),
+  );
+}
+
+export const DOM_CAPABILITY_IMPORTS = importContracts(domCapabilityOps("dom"));
 
 /** Frozen optional Calendar interaction ABI; base dom@1 remains unchanged. */
 export const DOM_INTERACTION_CAPABILITY_ID = "dom-interaction" as const;
-export const DOM_INTERACTION_CAPABILITY_ABI_NAMESPACE = "js2wasm:capability/dom-interaction" as const;
-export const DOM_INTERACTION_CAPABILITY_ABI_VERSION = 1 as const;
-export const DOM_INTERACTION_CAPABILITY_PERMISSIONS = Object.freeze(["dom:event-listen", "dom:style-write"] as const);
+export const DOM_INTERACTION_CAPABILITY_PERMISSIONS = DOM_CAPABILITY_HEADERS["dom-interaction"].permissions;
 
-export interface DomInteractionImportContract {
-  readonly name: "HTMLElement_addEventListener" | "CSSStyleDeclaration_set_background";
-  readonly params: readonly string[];
-  readonly results: readonly string[];
-}
+export type DomInteractionImportContract = DomImportContract<DomCapabilityImportName<"dom-interaction">>;
 
-export const DOM_INTERACTION_CAPABILITY_IMPORTS: readonly DomInteractionImportContract[] = Object.freeze([
-  Object.freeze({
-    name: "HTMLElement_addEventListener",
-    params: Object.freeze(["externref", "externref", "externref", "externref"]),
-    results: Object.freeze([]),
-  }),
-  Object.freeze({
-    name: "CSSStyleDeclaration_set_background",
-    params: Object.freeze(["externref", "externref"]),
-    results: Object.freeze([]),
-  }),
-]);
-
-export const DOM_INTERACTION_IMPORT_NAMES = Object.freeze(DOM_INTERACTION_CAPABILITY_IMPORTS.map(({ name }) => name));
+export const DOM_INTERACTION_CAPABILITY_IMPORTS = importContracts(domCapabilityOps("dom-interaction"));
 
 // Authority checks must never depend on a caller-mutable collection. The
 // exported tuple above is useful for manifests/tests; this private membership
@@ -110,27 +60,31 @@ export function isDomInteractionImportName(name: string): name is DomInteraction
   return DOM_INTERACTION_IMPORT_NAME_SET.has(name);
 }
 
+/** One key per exact descriptor surface; a declared global has no class. */
+const descriptorSurfaceKey = (name: string, className: string | null, action: string, member: string, arity: number) =>
+  `${name}:${className ?? ""}:${action}:${member}:${arity}`;
+
+function descriptorKey(descriptor: ImportDescriptor): string | undefined {
+  if (descriptor.module !== "env" || descriptor.kind !== "func") return undefined;
+  const { intent } = descriptor;
+  const arity = descriptor.paramCount ?? -1;
+  if (intent.type === "declared_global") {
+    return descriptorSurfaceKey(descriptor.name, null, "global", intent.name, arity);
+  }
+  if (intent.type !== "extern_class") return undefined;
+  return descriptorSurfaceKey(descriptor.name, intent.className, intent.action, intent.member ?? "", arity);
+}
+
 /** Exact typed descriptor surface authenticated by the standalone adapter. */
 export function isDomCapabilityImportDescriptor(descriptor: ImportDescriptor): boolean {
-  if (descriptor.module !== "env" || descriptor.kind !== "func") return false;
-  const { intent } = descriptor;
-  if (descriptor.name === "global_document") {
-    return intent.type === "declared_global" && intent.name === "document" && descriptor.paramCount === 0;
-  }
-  if (intent.type !== "extern_class") return false;
-  const key = `${descriptor.name}:${intent.className}:${intent.action}:${intent.member ?? ""}:${descriptor.paramCount ?? -1}`;
-  return DOM_CAPABILITY_DESCRIPTOR_KEYS.has(key);
+  const key = descriptorKey(descriptor);
+  return key !== undefined && DOM_CAPABILITY_DESCRIPTOR_KEYS.has(key);
 }
 
 /** Exact typed descriptor surface of the optional DOM-interaction extension. */
 export function isDomInteractionImportDescriptor(descriptor: ImportDescriptor): boolean {
-  if (descriptor.module !== "env" || descriptor.kind !== "func" || descriptor.intent.type !== "extern_class") {
-    return false;
-  }
-  const { intent } = descriptor;
-  return DOM_INTERACTION_DESCRIPTOR_KEYS.has(
-    `${descriptor.name}:${intent.className}:${intent.action}:${intent.member ?? ""}:${descriptor.paramCount ?? -1}`,
-  );
+  const key = descriptorKey(descriptor);
+  return key !== undefined && DOM_INTERACTION_DESCRIPTOR_KEYS.has(key);
 }
 
 /**
@@ -208,20 +162,16 @@ export function requiresExactDomInteractionCapabilityAdapter(
   );
 }
 
-const DOM_CAPABILITY_DESCRIPTOR_KEYS: ReadonlySet<string> = new Set([
-  "Document_createElement:Document:method:createElement:3",
-  "Document_get_body:Document:get:body:1",
-  "Element_set_innerHTML:Element:set:innerHTML:2",
-  "Element_set_textContent:Element:set:textContent:2",
-  "CSSStyleDeclaration_set_cssText:CSSStyleDeclaration:set:cssText:2",
-  "HTMLElement_get_style:HTMLElement:get:style:1",
-  "Node_appendChild:Node:method:appendChild:2",
-]);
+function descriptorKeys(capability: DomCapabilityId): ReadonlySet<string> {
+  return new Set(
+    domCapabilityOps(capability).map(({ importName, className, action, member, params }) =>
+      descriptorSurfaceKey(importName, className, action, member, params.length),
+    ),
+  );
+}
 
-const DOM_INTERACTION_DESCRIPTOR_KEYS: ReadonlySet<string> = new Set([
-  "HTMLElement_addEventListener:HTMLElement:method:addEventListener:4",
-  "CSSStyleDeclaration_set_background:CSSStyleDeclaration:set:background:2",
-]);
+const DOM_CAPABILITY_DESCRIPTOR_KEYS = descriptorKeys("dom");
+const DOM_INTERACTION_DESCRIPTOR_KEYS = descriptorKeys("dom-interaction");
 
 /** Collision-safe, compiler-owned native-string readout used only by dom@1. */
 export const DOM_STRING_PREPARE_EXPORT = "__\0js2_dom_string_prepare";

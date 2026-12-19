@@ -191,32 +191,10 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
     ],
   ),
   dom: capability("dom", DOM_CAPABILITY_PERMISSIONS, [
-    provider(
-      "embedder",
-      ["none"],
-      "env",
-      DOM_CAPABILITY_IMPORTS.map(({ name, params, results }) => ({
-        name,
-        kind: "func" as const,
-        params,
-        results,
-      })),
-      true,
-    ),
+    provider("embedder", ["none"], "env", DOM_CAPABILITY_IMPORTS, true),
   ]),
   "dom-interaction": capability("dom-interaction", DOM_INTERACTION_CAPABILITY_PERMISSIONS, [
-    provider(
-      "embedder",
-      ["none"],
-      "env",
-      DOM_INTERACTION_CAPABILITY_IMPORTS.map(({ name, params, results }) => ({
-        name,
-        kind: "func" as const,
-        params,
-        results,
-      })),
-      true,
-    ),
+    provider("embedder", ["none"], "env", DOM_INTERACTION_CAPABILITY_IMPORTS, true),
   ]),
   "module-loader": capability("module-loader", ["module:load"], [provider("js-host", ["javascript"], "env")]),
 });
