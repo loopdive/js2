@@ -2,11 +2,8 @@
 
 import { ts } from "../ts-api.js";
 import { irCapabilityImportFuncRef, irImportFuncRef } from "../ir/callable-bindings.js";
-import {
-  makeIrStandaloneDomCapabilityPlan,
-  sourceTouchesIrStandaloneDomSurface,
-  type IrStandaloneDomCapabilityPlan,
-} from "../ir/dom-capability.js";
+import { makeIrStandaloneDomCapabilityPlan, sourceTouchesIrStandaloneDomSurface } from "../ir/dom-capability.js";
+import type { IrStandaloneDomCapabilityPlan } from "../ir/dom-certification.js";
 import {
   type IrHostDateGetterLoweringPlan,
   type IrHostDateSnapshotGetter,
@@ -241,12 +238,9 @@ function collectMultiStandaloneDomCallbackAuthorityPlans(
 ): Map<ts.ArrowFunction, IrHostVoidCallbackLoweringPlan> {
   const callbacks = new Map<ts.ArrowFunction, IrHostVoidCallbackLoweringPlan>();
   for (const domPlan of domPlans) {
-    for (const [callback, plan] of collectStandaloneDomCallbackAuthorityPlans(
-      checker,
-      domPlan.sourceFile,
-      domPlan,
-      identityContext,
-    )) {
+    for (const [callback, plan] of domPlan.sourceFiles.flatMap((sourceFile) => [
+      ...collectStandaloneDomCallbackAuthorityPlans(checker, sourceFile, domPlan, identityContext),
+    ])) {
       if (callbacks.has(callback)) {
         throw new Error("standalone DOM callback certification repeated one exact multi-source callback node");
       }
@@ -319,7 +313,7 @@ export function planMultiCalendar(
   const domPlans = sourceFiles
     .map((sourceFile) => planStandaloneDomCapability(ctx, checker, sourceFile))
     .filter((plan): plan is IrStandaloneDomCapabilityPlan => plan !== undefined);
-  const plannedSources = new Set(domPlans.map(({ sourceFile }) => sourceFile));
+  const plannedSources = new Set(domPlans.flatMap(({ sourceFiles }) => sourceFiles));
   const domAuthorityClosed = sourceFiles.every(
     (sourceFile) => !sourceTouchesIrStandaloneDomSurface(checker, sourceFile) || plannedSources.has(sourceFile),
   );

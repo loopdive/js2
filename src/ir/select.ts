@@ -171,7 +171,7 @@ import { binaryOpCapability, hostExternCapability, prefixOpCapability } from "./
 import { nativeStaticRegExpBuilt, regExpLiteralBuilt, type RegExpBuildAnswers } from "./regexp-literal-admission.js";
 import { stringUseRefusal } from "./select-string-uses.js";
 import { nativeBufferOperationParts, type IrNativeBufferSurfacePlan } from "./native-buffer-surface.js";
-import type { IrStandaloneDomCapabilityPlan, IrStandaloneDomOperation } from "./dom-capability.js";
+import type { IrStandaloneDomCapabilityPlan, IrStandaloneDomOperation } from "./dom-certification.js";
 import { isDirectStandaloneDomMemberCall } from "./dom-boundary.js";
 import { hostFreeConsoleArgument, isHostFreeConsoleCallReceiver } from "./host-free-runtime.js";
 import { objectIntegrityCallFold } from "./object-integrity.js";
@@ -1680,7 +1680,7 @@ function armHostGlobalResolvers(sourceFile: ts.SourceFile, options: IrSelectionO
   currentDeferredHostGlobalResolver = resolver && deferred ? resolver : null;
   const candidate = options?.standaloneDomCapability;
   currentStandaloneDomCapability =
-    candidate && candidate.sourceFile === sourceFile && !jsHostExternsEnabled(options) ? candidate : null;
+    candidate && candidate.sourceFiles.includes(sourceFile) && !jsHostExternsEnabled(options) ? candidate : null;
   currentNativeBufferSurface = options?.nativeBufferSurface ?? null;
 }
 

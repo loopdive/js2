@@ -61,7 +61,7 @@ import {
   ensureStandaloneClockCapabilityImport,
   standaloneClockCapabilityImport,
 } from "../codegen/standalone-clock-capability.js";
-import { makeIrStandaloneDomCapabilityPlan, type IrStandaloneDomCapabilityPlan } from "./dom-capability.js";
+import { certifyIrStandaloneDomProgram, type IrStandaloneDomCapabilityPlan } from "./dom-certification.js";
 import { makeIrNativeBufferSurfacePlan, type IrNativeBufferSurfacePlan } from "./native-buffer-surface.js";
 import { isIrNativeBufferRuntimeSymbol } from "../shared/contracts/native-buffer-adapters.js";
 import { irBackendCapabilityQuery } from "./backend/legality.js";
@@ -2412,7 +2412,7 @@ export function compileIrPathFunctions(
     !ctx.wasi &&
     ctx.nativeStrings &&
     ctx.targetProfile.environment === "none"
-      ? makeIrStandaloneDomCapabilityPlan(ctx.checker, sourceFile)
+      ? certifyIrStandaloneDomProgram(ctx.checker, [sourceFile])
       : undefined;
   const nativeBufferSurface = planIrNativeBufferSurface(ctx, sourceFile); // (#7274)
   const supportsBackendCapability = irBackendCapabilityQuery(ctx);

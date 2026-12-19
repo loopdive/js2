@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { ts } from "../ts-api.js";
-import type { IrStandaloneDomCapabilityPlan } from "./dom-capability.js";
+import type { IrStandaloneDomCapabilityPlan } from "./dom-certification.js";
 import { makeIrHostDateSnapshotResolver, type IrHostDateSnapshotResolver } from "./host-date.js";
 import { makeIrHostVoidCallbackResolver, type IrHostVoidCallbackResolver } from "./host-extern.js";
 
