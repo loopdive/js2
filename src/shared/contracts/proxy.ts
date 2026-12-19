@@ -10,12 +10,13 @@ export const PROXY_LENGTH = 2;
 /** §28.2.2.1 Proxy.revocable: a function object without an algorithm yet (its call is the realm's named abort). */
 export const PROXY_STATICS = [["revocable", 2, ["ProxyCreate", "CreateBuiltinFunction"]]] as const;
 
-/** (#8158) The traps of the internal methods the `Object` statics and Reflect run on a proxy. */
+/** (#8158) The traps of the internal methods the `Object` statics and Reflect run on a proxy, (#8166) and Reflect's. */
 export const OBJECT_TRAPS = [
   "getPrototypeOf",
   "isExtensible",
   "preventExtensions",
   "getOwnPropertyDescriptor",
+  "defineProperty",
 ] as const;
 export type ObjectTrap = (typeof OBJECT_TRAPS)[number];
 
@@ -23,7 +24,7 @@ export type ObjectTrap = (typeof OBJECT_TRAPS)[number];
  * The traps whose internal methods the Prepared path answers: [[HasProperty]], [[Get]], [[Set]] and [[Delete]]
  * (§10.5.7-10.5.10), which the member access and the `in` operator run, and (#8158) the internal methods the `Object`
  * statics and Reflect run: [[GetPrototypeOf]], [[IsExtensible]], [[PreventExtensions]] and [[GetOwnProperty]]
- * (§10.5.1, §10.5.3-10.5.5).
+ * (§10.5.1, §10.5.3-10.5.5), (#8166) [[DefineOwnProperty]] (§10.5.6).
  */
 export const PROXY_TRAPS = ["has", "get", "set", "deleteProperty", ...OBJECT_TRAPS] as const;
 export type ProxyTrap = (typeof PROXY_TRAPS)[number];
