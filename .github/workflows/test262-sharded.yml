@@ -113,6 +113,10 @@ on:
         description: "Measure the full corpus through IR standalone, separately from legacy regression baselines."
         type: boolean
         default: false
+      measurement_max_parallel:
+        description: "(#8155) Shard concurrency of a full-corpus IR measurement; empty keeps 40. The per-merge site refresh (test262-ir-site-refresh.yml) passes 20 so it leaves runners to the merge queue."
+        type: string
+        default: ""
       compiler_path:
         description: "Requested compiler path, independent of IR_FIRST and execution proof."
         type: choice
@@ -1329,6 +1333,7 @@ jobs:
           MEASUREMENT_TARGET: ${{ inputs.measurement_target }}
           RUN_SHARDS: ${{ needs.changes.outputs.run_shards }}
           QUEUE_MEASURED: ${{ steps.probe.outputs.measured }}
+          MAX_PARALLEL: ${{ inputs.measurement_max_parallel }}
         run: |
           export CURRENT_EDITION="$(cat scripts/test262-current-edition.json)"
           node --input-type=module <<'NODE'
@@ -1360,7 +1365,9 @@ jobs:
           const matrix = JSON.stringify(Array.from({ length: chunks }, (_, i) => i + 1));
           // The daily full run shares ~120 runners with the legacy matrix (also 40) and the queue;
           // the per-merge edition run is small and on the critical path, so it is never throttled.
-          const maxParallel = scope === 'full' ? 40 : chunks;
+          // A dispatch may lower the full run's concurrency (#8155: the per-merge site refresh).
+          const requested = manual && /^[1-9][0-9]*$/.test(process.env.MAX_PARALLEL ?? '') ? Number(process.env.MAX_PARALLEL) : 40;
+          const maxParallel = scope === 'full' ? Math.min(requested, 40) : chunks;
           const { appendFileSync } = await import('node:fs');
           appendFileSync(process.env.GITHUB_OUTPUT,
             `run=${run}\nscope=${scope}\nedition=${edition}\nchunks=${chunks}\nmatrix=${matrix}\nmax_parallel=${maxParallel}\nartifact=${artifact}\n`);

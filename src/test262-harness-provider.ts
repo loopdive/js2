@@ -119,7 +119,6 @@ function providerOptionFingerprint(options: CompileOptions | undefined): string 
     nativeStrings: options?.nativeStrings === true,
     utf8Storage: options?.utf8Storage === true,
     hostBridge: options?.hostBridge ?? "auto",
-    ...(options?.hostAccelerators?.length ? { hostAccelerators: [...options.hostAccelerators].sort() } : {}),
     platform: options?.platform ?? "web",
   });
 }
