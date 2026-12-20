@@ -44,6 +44,15 @@ add(Math.sin(-0, n++)); add(Math.sin(+0)); add(Math.cos(-0)); add(Math.cos(0));
 add(Math.tan(-0)); add(Math.tan(0)); add(Math.sin(NaN)); add(Math.cos(-Infinity));
 add(Math.tan(Infinity)); add(Math.sin()); add(Math.cos()); add(Math.tan()); add(n);`,
   ],
+  [
+    "unary boundaries preserve signs, domains and trailing argument evaluation",
+    `${ADD}
+var n = 0;
+add(Math.asinh(-0, n++)); add(Math.sinh(-Infinity)); add(Math.cosh(-0)); add(Math.cosh(Number.NEGATIVE_INFINITY));
+add(Math.cbrt(-0)); add(Math.tanh(-Infinity)); add(Math.tanh(-0)); add(Math.expm1(-Infinity));
+add(Math.acosh(1)); add(Math.acosh(0.9)); add(Math.atanh(-1)); add(Math.atanh(+1)); add(Math.atanh(1.1));
+add(Math.log1p(-1)); add(Math.log1p(-0)); add(Math.log1p(Number.POSITIVE_INFINITY)); add(Math.sinh()); add(n);`,
+  ],
   ...INPUTS.map(
     (inputs, index) => [`the members on inputs, part ${index + 1}`, `${ADD}\nvar x;\n${calls(inputs)}`] as const,
   ),
@@ -144,6 +153,11 @@ describe("#7666 — what the library does not answer exactly is refused", () => 
   it.each([
     ["Math.sin (a legacy formula)", "var r = Math.sin(1);"],
     ["a shadowed infinity", "function f(Infinity) { return Math.sin(Infinity); } var r = f(1);"],
+    ["interior sinh", "var r = Math.sinh(1);"],
+    [
+      "shadowed Number",
+      "function f(Number) { return Math.sinh(Number.POSITIVE_INFINITY); } var r = f({ POSITIVE_INFINITY: 1 });",
+    ],
     ["Math.cos", "var r = Math.cos(1);"],
     ["Math.tan", "var r = Math.tan(1);"],
     ["a legacy member beside an exact one", "var r = Math.exp(1) + Math.cos(1);"],
@@ -158,6 +172,7 @@ describe("#7666 — replaced Math members use the current callable", () => {
       "a detached logarithm converts one operand after evaluating extras",
       'var log = Math.log; var r = ""; var x = {valueOf: function () { r += "v"; return 1; }}; function extra() { r += "e"; } var y = log(x, extra()); r += y + ":" + log();',
     ],
+    ["a replaced hyperbolic method", "Math.cosh = function () { return 7; }; var r = Math.cosh(0);"],
     ["a replaced sine at zero", "Math.sin = function () { return 7; }; var r = Math.sin(0);"],
     ["a replaced member", "Math.exp = function () { return 7; }; var r = Math.exp(1);"],
     ["a member replaced through an alias", "var M = Math; M.exp = function () { return 7; }; var r = Math.exp(1);"],
