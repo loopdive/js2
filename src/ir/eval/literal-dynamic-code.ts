@@ -47,7 +47,7 @@ import { readsBeforeAnyCode } from "../analysis/first-evaluation.js";
 import { hasOnlyLexicalEvalBindings, mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
 import { mayWriteGlobalKey } from "../realm/builtin-global-binding.js";
 import { identifierWritesOf, isCommaExpression } from "../../shared/binding-writes.js";
-import { planModuleInitChunks } from "../../shared/module-init-chunk-plan.js";
+import { moduleInitChunksRequired } from "../../shared/module-init-chunk-plan.js";
 import { resolvesBelowScript, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { isolatedEvalOwner, hasIsolatedEvalBindings, lexicalEvalBlockText } from "./isolated-activation-eval.js";
 import { MODULE_INIT_UNIT_NAME } from "../modules/module-init.js";
@@ -803,29 +803,28 @@ function isLexicalList(node: ts.Node): boolean {
 }
 
 /**
- * The text's completion value is what its called unit lowers (`lowerModuleInitBody`): the final expression statement's
- * value when every statement is one, else undefined. The unit's statements are the emitted source's, with a directive
- * injected for inherited strictness; that directive is no completion value, so it may not be the final statement.
- */
-function hasStaticCompletion({ sourceFile, statements }: ParsedEvalScript): boolean {
-  const lowered = sourceFile.statements;
-  return (
-    (lowered.every(ts.isExpressionStatement) && lowered.at(-1) === statements.at(-1)) || completesWithUndefined(lowered)
-  );
-}
-
-/**
  * A separate script that is also a Script, not a Module, that PerformEval runs without a SyntaxError, declares
  * nothing, and lowers as one init chunk.
  */
 function evalScriptText({ script, names, mayThrow }: LiteralEvalSite, needsCompletion: boolean): string | undefined {
-  return !mayThrow &&
-    isSeparateScript(script.sourceFile, undefined) &&
-    !ts.isExternalModule(script.sourceFile) &&
-    (!needsCompletion || hasStaticCompletion(script)) &&
-    names.varNames.size === 0 &&
-    names.blockFunctionNames.size === 0 &&
-    planModuleInitChunks(script.statements.map((node) => ({ node }))).length <= 1
-    ? script.sourceFile.text
-    : undefined;
+  const { sourceFile, statements } = script;
+  if (
+    mayThrow ||
+    !isSeparateScript(sourceFile, undefined) ||
+    ts.isExternalModule(sourceFile) ||
+    names.varNames.size !== 0 ||
+    names.blockFunctionNames.size !== 0 ||
+    moduleInitChunksRequired(statements.map((node) => ({ node })))
+  )
+    return undefined;
+  if (!needsCompletion || (statements.length > 0 && statements.every(ts.isExpressionStatement))) return sourceFile.text;
+  if (!completesWithUndefined(statements)) return undefined;
+  // Only the original statements determine completion. Keep the inherited strict directive for lowering,
+  // but give the called unit an explicit undefined result so the directive cannot supply a value.
+  // A line break ends a trailing line comment before the synthetic empty statement and final expression.
+  if (sourceFile.statements === statements) return sourceFile.text;
+  // The result expression is lowered separately. Its leading semicolon and the directive count toward the prefix.
+  const prefix = [...sourceFile.statements, ts.factory.createEmptyStatement()];
+  if (moduleInitChunksRequired(prefix.map((node) => ({ node })))) return undefined;
+  return sourceFile.text + "\n;void 0;";
 }
