@@ -67,7 +67,12 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
           if (property.kind !== "data" || property.value.kind !== "intrinsic") continue;
           if (property.key.value === "constructor" || property.key.value === "prototype") continue;
           const method = row(property.value.id),
-            hostMethod = hostOwner[property.key.value] as (...args: unknown[]) => unknown;
+            hostMethod = Reflect.get(
+              hostOwner,
+              property.key.kind === "symbol" && property.key.value === "Symbol.iterator"
+                ? Symbol.iterator
+                : property.key.value,
+            ) as (...args: unknown[]) => unknown;
           expect(method.heldWith).toBe(method.id);
           expect(method.prototype).toBe("%Function.prototype%");
           expect(method.constructible).toBe(false);
@@ -94,29 +99,38 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
           ? [
               "%String.prototype.charAt%",
               "%String.prototype.charCodeAt%",
+              "%String.prototype.concat%",
+              "%String.prototype.endsWith%",
+              "%String.prototype.includes%",
               "%String.prototype.indexOf%",
               "%String.prototype.lastIndexOf%",
               "%String.prototype.match%",
+              "%String.prototype.repeat%",
               "%String.prototype.replace%",
+              "%String.prototype.search%",
               "%String.prototype.slice%",
               "%String.prototype.split%",
+              "%String.prototype.startsWith%",
               "%String.prototype.substring%",
+              "%String.prototype.toLocaleLowerCase%",
+              "%String.prototype.toLocaleUpperCase%",
+              "%String.prototype.toLowerCase%",
             ]
           : []),
         // (#7007) the decimal formats
         ...(name === "Number" ? ["%Number.prototype.toFixed%", "%Number.prototype.toPrecision%"] : []),
         `%${name}.prototype.toString%`,
-        ...(name === "String" ? ["%String.prototype.trim%"] : []),
+        ...(name === "String" ? ["%String.prototype.toUpperCase%", "%String.prototype.trim%"] : []),
         `%${name}.prototype.valueOf%`,
         // Annex B's members follow the standard ones.
-        ...(name === "String" ? ["%String.prototype.substr%"] : []),
+        ...(name === "String" ? ["%String.prototype.substr%", "%String.prototype[@@iterator]%"] : []),
       ]);
       expect(modelledRow(prototype)).toBe(prototype);
       expect(modelledRow(ctor).properties.map(({ key }) => key.value)).toEqual(ctor.identityOnly);
     });
   }
 
-  it("Number's value properties are the host's {!w, !e, !c} numbers; a realm models B3a's five", () => {
+  it("the realm holds all eight immutable Number constants with the host descriptors", () => {
     const ctor = row("%Number%");
     const constants = ctor.properties.filter(
       (property) => property.kind === "data" && property.value.kind === "number" && property.key.value !== "length",
@@ -146,6 +160,9 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
       "NaN",
       "NEGATIVE_INFINITY",
       "POSITIVE_INFINITY",
+      "EPSILON",
+      "MAX_SAFE_INTEGER",
+      "MIN_SAFE_INTEGER",
       "prototype",
     ]);
     expect(row("%String%").identityOnly).toEqual(["length", "name", "fromCharCode", "prototype"]);
