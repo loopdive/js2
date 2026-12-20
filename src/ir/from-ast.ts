@@ -4689,6 +4689,23 @@ function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst:
     bindLocalName(d, name, cx.builder.emitDynUndefined(), false, cx);
     return;
   }
+  const home = cx.moduleBindings?.get(name);
+  if (
+    isLexical &&
+    !isConst &&
+    !d.type &&
+    home?.tdzGlobalRef &&
+    home.type.kind === "dynamic" &&
+    ts.isVariableStatement(d.parent.parent) &&
+    ts.isSourceFile(d.parent.parent.parent) &&
+    !ts.isExternalModule(d.getSourceFile()) &&
+    d.getSourceFile().flags & ts.NodeFlags.JavaScriptFile &&
+    functionObjects.onPreparedDynamicLane(cx.resolver)
+  ) {
+    requireMatchingModuleBindingOwner(home, cx.ownerUnitId, cx.funcName);
+    storeModuleBinding(name, home, cx.builder.emitDynUndefined(), cx);
+    return;
+  }
   if (isConst || isLexical || d.type || cx.moduleBindings?.has(name)) {
     demoteToLegacy(
       "body-shape-rejected",
