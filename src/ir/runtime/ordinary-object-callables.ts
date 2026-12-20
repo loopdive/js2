@@ -223,6 +223,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // DefinePropertyOrThrow (`Object.defineProperty`); ObjectDefineProperties over an object's own enumerable properties
   // (`Object.defineProperties`, `Object.create`'s second argument); FromPropertyDescriptor of an own property, or
   // `undefined` (`Object.getOwnPropertyDescriptor`).
+  "js.object.reflect-array-length": declaration(
+    "js.object.reflect-array-length",
+    [EXTERNAL, EXTERNAL, EXTERNAL],
+    [BOOLEAN],
+  ),
   "js.object.descriptor-define": declaration("js.object.descriptor-define", [EXTERNAL, EXTERNAL, EXTERNAL], []),
   "js.object.descriptors-define": declaration("js.object.descriptors-define", [EXTERNAL, EXTERNAL], []),
   // (#8166) FromPropertyDescriptor(ToPropertyDescriptor(attributes)) onto an object: only the fields it has.
@@ -408,6 +413,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
 const ACCESSOR_DEFINING: ReadonlySet<string> = new Set<OrdinaryObjectRuntimeFeature>([
   "js.object.define-accessor",
   "js.object.descriptor-define",
+  "js.object.reflect-array-length",
   "js.object.descriptors-define",
 ]);
 export const definesAccessors = (symbol: string): boolean => ACCESSOR_DEFINING.has(symbol);

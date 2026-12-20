@@ -439,6 +439,35 @@ function deleteTruncatedIndices(d: RealmArrayOperands): Instr[] {
   ];
 }
 
+// Length is a non-configurable, non-enumerable own data property. Check
+// incompatibilities before the throwing ordinary applier, after any coercion.
+function lengthRejection(d: RealmArrayOperands, hasValue: boolean): Instr[] {
+  const changed: Instr[] = hasValue ? [get(L.newLength), ...lengthOf(d, L.lengthEntry), { op: "f64.ne" }] : [i32(0)];
+  return [
+    get(L.throwing),
+    { op: "i32.eqz" },
+    {
+      op: "if",
+      blockType: empty,
+      then: [
+        ...wordBits(flags.getterSpecified | flags.setterSpecified | flags.configurable | flags.enumerable),
+        { op: "if", blockType: empty, then: reject(d) },
+        ...entryFlagIs(d, L.lengthEntry, flags.writable, false),
+        {
+          op: "if",
+          blockType: empty,
+          then: [
+            ...wordBits(flags.writable),
+            ...changed,
+            { op: "i32.or" },
+            { op: "if", blockType: empty, then: reject(d) },
+          ],
+        },
+      ],
+    },
+  ];
+}
+
 /**
  * §10.4.2.4 ArraySetLength, answering through `return`. Shrinking deletes the index properties at or above the new
  * length; a non-configurable one at index k stops it at k + 1 (the specification deletes from the top, so every index
@@ -449,9 +478,10 @@ function arraySetLength(d: RealmArrayOperands): Instr[] {
     // No [[Value]]: the ordinary define of `length`.
     ...wordBits(flags.hasValue),
     { op: "i32.eqz" },
-    { op: "if", blockType: empty, then: [...ordinary(d), i32(1), { op: "return" }] },
+    { op: "if", blockType: empty, then: [...lengthRejection(d, false), ...ordinary(d), i32(1), { op: "return" }] },
     ...lengthToNumber(d),
     ...requireArrayLength(d, L.newLength),
+    ...lengthRejection(d, true),
     get(L.newLength),
     ...lengthOf(d, L.lengthEntry),
     tee(L.length),
