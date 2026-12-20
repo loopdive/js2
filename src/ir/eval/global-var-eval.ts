@@ -89,7 +89,11 @@ function hasConflictingEvalVarUse(
   const sharesScriptVar = (name: ts.Identifier): boolean => {
     if (!scriptVars || functionNames.has(name.text)) return false;
     if (scriptVars.resolves(name)) return true;
-    return ts.isVariableDeclaration(name.parent) && name.parent.name === name && scriptVars.owns(name.parent);
+    return (
+      (ts.isVariableDeclaration(name.parent) || ts.isFunctionDeclaration(name.parent)) &&
+      name.parent.name === name &&
+      scriptVars.owns(name.parent)
+    );
   };
   return files.some((file) => {
     const published = owners.has(file);

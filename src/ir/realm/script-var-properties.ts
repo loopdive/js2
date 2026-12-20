@@ -5,6 +5,7 @@ import { scriptGlobalDeclarationKeys } from "../../shared/eval-declaration-names
 import { isNonReferenceName, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../../shared/always-undefined-binding.js";
 import { isModuleInitVarList, withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
+import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { ts } from "../../ts-api.js";
 import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-binding.js";
 import { globalObjectEscapesAt, KEYED_OBJECT_STATICS, mayBeGlobalFunctionThis } from "./global-object-escape.js";
@@ -101,8 +102,11 @@ export function scriptVarProperties(
             else receiverWrites.set(key, new Set([site]));
           } else if (scriptReceiverWrites) otherMemberUses.add(key);
         }
-      } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-        const name = skipOuterExpressions(node.left);
+      } else if (
+        (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) ||
+        (ts.isIdentifier(node) && isAssignedByPatternOrForOfHead(node))
+      ) {
+        const name = ts.isIdentifier(node) ? node : skipOuterExpressions(node.left);
         if (
           ts.isIdentifier(name) &&
           !excludedGlobalKey(name.text) &&
