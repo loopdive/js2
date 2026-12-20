@@ -15,39 +15,27 @@
 // arity<=N emitter).
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
 
 async function run(src: string): Promise<any> {
-  const result: any = await compile(src, { fileName: "acorn.mjs" });
+  // Standalone strings are opaque to JS. Compare the exact strings inside
+  // Wasm and enable the bridge for the explicit dispatcher checks below.
+  const result: any = await compile(src, { fileName: "acorn.mjs", hostBridge: "always" });
   expect(result.success).toBe(true);
   const importObject: any = result.importObject ?? {};
   const { instance } = await WebAssembly.instantiate(result.binary, importObject);
   importObject.__setExports?.(instance.exports);
-  // (#6419) Hand `wrapExports` the genuine `WebAssembly.Instance`, not its raw
-  // exports record. Only the instance carries the data-struct authority the
-  // boundary needs to DECODE a returned struct: with the bare exports record
-  // `__struct_field_names` cannot be trusted through the host-bridge export
-  // view, `_wasmToPlain` finds no fields, and a returned fnctor instance
-  // marshals to `{}` — which is how the acorn-shape row below read
-  // `ast.type === undefined` while the raw struct was perfectly well-formed
-  // (`__sget_type(raw) === "Program"`). Measured 2026-09-13: same module, same
-  // call, `wrapExports(instance, …)` answers `{type:"Program"}` and
-  // `wrapExports(instance.exports, …)` answers `{}`. That silent degradation
-  // of the raw-exports overload is a real runtime defect and is filed
-  // separately; this file's subject is closure dispatch, so it uses the
-  // documented preferred input.
-  return { exp: wrapExports(instance, { signatures: result.exportSignatures }), raw: instance.exports };
+  return instance.exports;
 }
 
 describe("#1712 — fnctor-capturing closure dispatch through the host bridge", () => {
   it("prototype method capturing another fnctor runs (was: null)", async () => {
-    const { exp } = await run(`
+    const raw = await run(`
       var Node = function Node(type) { this.type = type; };
       var Parser = function Parser(input) { this.input = String(input); };
       Parser.prototype.parse = function parse() { return typeof Node; };
-      export function parse(input) { return new Parser(input).parse(); }
+      export function parse(input) { return new Parser(input).parse() === "function" ? 1 : 0; }
     `);
-    expect(exp.parse("x")).toBe("function");
+    expect(raw.parse("x")).toBe(1);
   });
 
   // (#6979 S7-a) Re-pinned from the retired `host-assisted` profile to the
@@ -57,16 +45,16 @@ describe("#1712 — fnctor-capturing closure dispatch through the host bridge", 
   // profile, filed against #5385), which is a boundary question, not the
   // closure-dispatch subject of this file.
   it("prototype method returns a fnctor-instance node graph (acorn shape)", async () => {
-    const { exp } = await run(`
+    const raw = await run(`
       var Node = function Node(type) { this.type = type; };
       var Parser = function Parser(input) { this.input = String(input); };
       Parser.prototype.parse = function parse() {
         var n = new Node("Program");
         return n;
       };
-      export function parseType(input) { return new Parser(input).parse().type; }
+      export function parseType(input) { return new Parser(input).parse().type === "Program" ? 1 : 0; }
     `);
-    expect(exp.parseType("x")).toBe("Program");
+    expect(raw.parseType("x")).toBe(1);
   });
 
   // (#6979 S7-a) The host-assisted profile stored prototype methods through the
@@ -75,7 +63,7 @@ describe("#1712 — fnctor-capturing closure dispatch through the host bridge", 
   // read back through an export instead; the subject is unchanged: both
   // dispatchers reach a capturing arity-0 closure.
   it("__call_fn_1 dispatches an arity-0 capturing closure (arity <= N coverage)", async () => {
-    const { raw } = await run(`
+    const raw = await run(`
       var Node = function Node(type) { this.type = type; };
       var Parser = function Parser(input) { this.input = String(input); };
       Parser.prototype.parse = function parse() { return typeof Node === "function" ? 1 : 0; };
