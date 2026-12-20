@@ -419,8 +419,8 @@ export function programObjects(
   // concat's body needs. A read of the property alone still returns the builtin.
   if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
   if (mathOwnProperties) realmFamilies.add("math");
-  // (#7978) A TypedArray is a view on an ArrayBuffer, which `buffer` reads.
-  if (realmFamilies.has("typedArray")) realmFamilies.add("buffer");
+  // TypedArrays hold their buffer (#7978) and share Array.prototype.toString (#8187).
+  if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
   // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its
   // @@iterator, which is their `values` read as a value.
   if ((namesArrayIterationKind || iteratorKey) && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {
@@ -460,16 +460,7 @@ export function programObjects(
   if (namesRegExpStringMethod && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
   // RegExpBuiltinExec creates an Array for a successful exec, match or search.
   if (needsMatchArray && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");
-  // A borrowed array method boxes Boolean and Number receivers, which can escape through an inherited length accessor.
-  // (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value, though no
-  // call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan lacks. The
-  // two wrappers cost about 8 KB per such program (measured in the #7694 issue notes). It follows the Array family's
-  // last source (including RegExp.prototype.exec) so a borrowed call there still boxes.
-  if (BUILTIN_RUNG_NAMES.array.some((name) => methodValues.has(name)) && realmFamilies.has("array")) {
-    wrappers.add(WRAPPER_OF_PRIMITIVE.boolean);
-    wrappers.add(WRAPPER_OF_PRIMITIVE.number);
-    if (methodValues.has("concat")) wrappers.add(WRAPPER_OF_PRIMITIVE.string);
-  }
+  reserveArrayWrappers(realmFamilies, wrappers, memberNames, methodValues);
   // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
   // read its @@iterator), needs String.prototype held, but makes no String object.
   if (iteratesString) realmFamilies.add("stringIterator");
@@ -507,4 +498,29 @@ export function programObjects(
     createsFromPrototype,
     regexpUnbuiltMatchParts,
   };
+}
+
+function reserveArrayWrappers(
+  realmFamilies: Set<RealmFamily>,
+  wrappers: Set<NativeWrapperConstructor>,
+  memberNames: ReadonlySet<string>,
+  methodValues: ReadonlySet<string>,
+): void {
+  // Array.prototype.toLocaleString performs GetV on each live element. Its wrapper and the inherited
+  // Object.prototype.toLocaleString are observable even when the source names neither constructor.
+  if (realmFamilies.has("array") && memberNames.has(BUILTIN_RUNG_NAMES.localeString)) {
+    realmFamilies.add("object");
+    realmFamilies.add("wrapper");
+    Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
+  }
+  // A borrowed array method boxes Boolean and Number receivers, which can escape through an inherited length accessor.
+  // (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value, though no
+  // call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan lacks. The
+  // two wrappers cost about 8 KB per such program (measured in the #7694 issue notes). It follows the Array family's
+  // last source (including RegExp.prototype.exec) so a borrowed call there still boxes.
+  if (BUILTIN_RUNG_NAMES.array.some((name) => methodValues.has(name)) && realmFamilies.has("array")) {
+    wrappers.add(WRAPPER_OF_PRIMITIVE.boolean);
+    wrappers.add(WRAPPER_OF_PRIMITIVE.number);
+    if (methodValues.has("concat")) wrappers.add(WRAPPER_OF_PRIMITIVE.string);
+  }
 }

@@ -54,15 +54,12 @@ for (var i = 0; i < cs.length; i++) {
 );
 
 it(
-  "an unmodelled method and an iterable that is no Array are refused by name",
-  async () => {
-    await abortsAtRunTime(`function f(a) { a.sort(); } f(new Int8Array(2));`, runnerOptions());
-    await abortsAtRunTime(
-      `var o = {}; o[Symbol.iterator] = function () { return [][Symbol.iterator](); }; var a = new Int8Array(o);`,
-      runnerOptions(),
-      "the realm does not hold %Array.prototype%[Symbol.iterator]",
-    );
-  },
+  "sort mutates the receiver and construction consumes a user-supplied iterator",
+  async () =>
+    agrees(`function f(a) { return a.sort(); }
+var o = {}; o[Symbol.iterator] = function () { return [12, -3, 2][Symbol.iterator](); };
+var a = new Int8Array(o);
+var out = a.join() + "|" + (f(a) === a) + "|" + a.join();`),
   SLOW,
 );
 
