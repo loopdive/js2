@@ -308,6 +308,7 @@ export function fillNativeDynamicValueResources(
       // exact carrier equality, where a BigInt can reach the carrier; (#7354 T) the null reference takes the body's
       // null arm; (#7354 Str) the string arm compares code units whenever a native string can reach the carrier.
       body: buildObjectSameValueBody({
+        stringInputs: "any",
         typeofNumIdx: values.functions.isNumber.handle,
         typeofBoolIdx: booleans!.isBoolean.handle,
         unboxNumIdx: values.functions.unboxNumber.handle,
