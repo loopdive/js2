@@ -24,7 +24,13 @@ import {
   type FunctionObjectLoweringHost,
 } from "../functions/function-object-lowering.js";
 import { IrUnsupportedError } from "../outcomes.js";
-import { IR_MATH_METHOD_TABLE, mathCallee, mathParameters, mathPlanIsVariadic } from "./math-method-table.js";
+import {
+  type IrMathMethodPlan,
+  IR_MATH_METHOD_TABLE,
+  mathCallee,
+  mathParameters,
+  mathPlanIsVariadic,
+} from "./math-method-table.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { STRING_FROM_CHAR_CODE } from "../../runtime/contracts/native-realm-catalog.js";
@@ -268,6 +274,60 @@ function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (identifier:
   return IR_MATH_METHOD_TABLE[callee.method];
 }
 
+/** Only primitive, known inputs. Never run user conversion or an approximation at compile time. */
+function knownMathInput(input: ts.Expression | undefined, host: RealmGlobals): number | undefined {
+  if (!input) return NaN;
+  if (ts.isNumericLiteral(input)) return Number(input.text);
+  if (ts.isPropertyAccessExpression(input)) return realmConstantRead(input, host.isPristineGlobal);
+  if (ts.isIdentifier(input) && host.isPristineGlobal(input)) {
+    if (input.text === "Infinity") return Infinity;
+    if (input.text === "NaN" || input.text === "undefined") return NaN;
+  }
+  if (
+    ts.isPrefixUnaryExpression(input) &&
+    (input.operator === ts.SyntaxKind.MinusToken || input.operator === ts.SyntaxKind.PlusToken)
+  ) {
+    const x = knownMathInput(input.operand, host);
+    return x === undefined || input.operator === ts.SyntaxKind.PlusToken ? x : -x;
+  }
+  return undefined;
+}
+
+/** ECMA-262 §21.3.2. Interior inputs still require the regular provider. */
+function exactUnaryBoundary(intrinsic: IrMathMethodPlan["intrinsic"], x: number): number | undefined {
+  switch (intrinsic) {
+    case "math.sin":
+    case "math.cos":
+    case "math.tan":
+      if (!Number.isFinite(x)) return NaN;
+      return x === 0 ? (intrinsic === "math.cos" ? 1 : x) : undefined;
+    case "math.asinh":
+    case "math.sinh":
+    case "math.cbrt":
+      return x === 0 || !Number.isFinite(x) ? x : undefined;
+    case "math.cosh":
+      if (x === 0) return 1;
+      return Number.isFinite(x) ? undefined : Math.abs(x);
+    case "math.tanh":
+      return x === 0 || !Number.isFinite(x) ? Math.sign(x) : undefined;
+    case "math.expm1":
+      if (x === -Infinity) return -1;
+      return x === 0 || !Number.isFinite(x) ? x : undefined;
+    case "math.acosh":
+      if (x < 1 || Number.isNaN(x)) return NaN;
+      return x === 1 ? 0 : x === Infinity ? x : undefined;
+    case "math.atanh":
+      if (Math.abs(x) > 1 || Number.isNaN(x)) return NaN;
+      return Math.abs(x) === 1 ? x * Infinity : x === 0 ? x : undefined;
+    case "math.log1p":
+      if (x < -1 || Number.isNaN(x)) return NaN;
+      if (x === -1) return -Infinity;
+      return x === 0 || x === Infinity ? x : undefined;
+    default:
+      return undefined;
+  }
+}
+
 /**
  * Evaluate all arguments before ToNumber, including arguments after a NaN. `min` and `max` convert every argument;
  * any other method converts its parameters only, reading a missing one as `undefined` (NaN) and dropping an extra one
@@ -282,24 +342,10 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
     host.builder.emitIntrinsic(plan.intrinsic, operands, { line: position.line + 1, column: position.character });
   const f64 = (value: number) => host.builder.emitConst({ kind: "f64", value }, irVal({ kind: "f64" }));
   const toNumber = (v: IrValueId, i: number) => realmToNumber(v, call.arguments[i]!, host);
-  // The specified special cases need no approximation provider. Keep the
-  // evaluated input for odd functions so that its zero sign survives.
-  if (plan.intrinsic === "math.sin" || plan.intrinsic === "math.cos" || plan.intrinsic === "math.tan") {
-    const input = call.arguments[0];
-    if (!input) return f64(NaN);
-    const operand =
-      ts.isPrefixUnaryExpression(input) &&
-      (input.operator === ts.SyntaxKind.MinusToken || input.operator === ts.SyntaxKind.PlusToken)
-        ? input.operand
-        : input;
-    if (ts.isNumericLiteral(operand) && Number(operand.text) === 0)
-      return plan.intrinsic === "math.cos" ? f64(1) : toNumber(values[0]!, 0);
-    if (
-      ts.isIdentifier(operand) &&
-      (operand.text === "Infinity" || operand.text === "NaN") &&
-      host.isPristineGlobal(operand)
-    )
-      return f64(NaN);
+  if (plan.arity === 1) {
+    const input = knownMathInput(call.arguments[0], host);
+    const exact = input === undefined ? undefined : exactUnaryBoundary(plan.intrinsic, input);
+    if (exact !== undefined) return f64(exact);
   }
   if (!mathPlanIsVariadic(plan)) {
     return emit(mathParameters(plan, values.slice(0, plan.arity).map(toNumber), () => f64(NaN)));
