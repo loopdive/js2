@@ -64,6 +64,21 @@ interface PropertyGet {
   readonly prototype?: string;
 }
 
+/** An own property shadows a root accessor. Only [[Get]] invokes a user-defined getter. */
+export function readOwnBeforeAccessor(
+  b: MemberAccessBuilders,
+  recv: IrValueId,
+  key: IrValueId,
+  result: IrValueId,
+  missing: (s: IrValueId) => IrInstr[],
+): IrInstr[] {
+  const owns = b.fresh();
+  return [
+    ...b.selectorCall("js.object.has-own", [recv, key], 0, owns),
+    b.branch(owns, (s) => [realmCall("js.object.get", [recv, key, recv], s)], missing, result, b.carrier),
+  ];
+}
+
 /**
  * (#7354 C2) [[Get]] of the access's key on the chain from its base: a key Object.prototype holds is found by
  * `js.object.has` only on the object's own or source-built chain, which [[Get]] answers exactly; a miss means the
