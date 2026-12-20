@@ -282,6 +282,25 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
     host.builder.emitIntrinsic(plan.intrinsic, operands, { line: position.line + 1, column: position.character });
   const f64 = (value: number) => host.builder.emitConst({ kind: "f64", value }, irVal({ kind: "f64" }));
   const toNumber = (v: IrValueId, i: number) => realmToNumber(v, call.arguments[i]!, host);
+  // The specified special cases need no approximation provider. Keep the
+  // evaluated input for odd functions so that its zero sign survives.
+  if (plan.intrinsic === "math.sin" || plan.intrinsic === "math.cos" || plan.intrinsic === "math.tan") {
+    const input = call.arguments[0];
+    if (!input) return f64(NaN);
+    const operand =
+      ts.isPrefixUnaryExpression(input) &&
+      (input.operator === ts.SyntaxKind.MinusToken || input.operator === ts.SyntaxKind.PlusToken)
+        ? input.operand
+        : input;
+    if (ts.isNumericLiteral(operand) && Number(operand.text) === 0)
+      return plan.intrinsic === "math.cos" ? f64(1) : toNumber(values[0]!, 0);
+    if (
+      ts.isIdentifier(operand) &&
+      (operand.text === "Infinity" || operand.text === "NaN") &&
+      host.isPristineGlobal(operand)
+    )
+      return f64(NaN);
+  }
   if (!mathPlanIsVariadic(plan)) {
     return emit(mathParameters(plan, values.slice(0, plan.arity).map(toNumber), () => f64(NaN)));
   }

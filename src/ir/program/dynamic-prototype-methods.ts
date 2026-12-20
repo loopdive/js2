@@ -55,7 +55,7 @@ import {
   isArray,
   isView,
   jsonParse,
-  mathPow,
+  mathFixed,
   objectToLocaleString,
   mathExtrema,
   ownProperty,
@@ -129,7 +129,8 @@ type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId)
  * without one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
-  [realmMethodId("Math", "pow"), mathPow],
+  [realmMethodId("Math", "pow"), (b, call, r) => mathFixed(b, call, "math.pow", r)],
+  [realmMethodId("Math", "log"), (b, call, r) => mathFixed(b, call, "math.log", r)],
   ...MATH_EXTREMA_NAMES.map((name): [string, Algorithm] => [
     realmMethodId("Math", name),
     (b, call, r) => mathExtrema(b, call, name, r),
