@@ -203,3 +203,54 @@ describe("#1844 — IR verifier recurses into nested buffers", () => {
     expect(errors.some((e) => e.message.includes("before def"))).toBe(true);
   });
 });
+
+describe("#8196 — structural operand lookup", () => {
+  function returning(instrs: IrInstr[]): IrFunction {
+    return {
+      ...irIdentities.next("indexed"),
+      params: [],
+      resultTypes: [F64],
+      exported: false,
+      valueCount: 8,
+      blocks: [
+        {
+          id: asBlockId(0),
+          blockArgs: [],
+          blockArgTypes: [],
+          instrs,
+          terminator: { kind: "return", values: [asValueId(1)] },
+        },
+      ],
+    };
+  }
+  function returnMismatch(fn: IrFunction) {
+    return verifyIrFunction(fn).some((e) => e.message.includes("not assignable to declared result"));
+  }
+
+  it("uses the first typed definition even for malformed nested duplicates", () => {
+    const fn = returning([{ kind: "try", body: [constI32(1, 0)], result: null, resultType: null }, constF64(1, 0)]);
+    expect(returnMismatch(fn)).toBe(true);
+    expect(returnMismatch(returning([constF64(1, 0), constI32(1, 0)]))).toBe(false);
+  });
+
+  it("rebuilds the index after an edit to the same function", () => {
+    const body = [constF64(1, 0)];
+    const fn = returning(body);
+    expect(returnMismatch(fn)).toBe(false);
+    body[0] = constI32(1, 0);
+    expect(returnMismatch(fn)).toBe(true);
+  });
+
+  it("limits the argument fallback to the current block", () => {
+    const fn = returning([]);
+    const entry = fn.blocks[0]!;
+    const arg = { ...entry, blockArgs: [asValueId(1)], blockArgTypes: [I32] };
+    expect(returnMismatch({ ...fn, blocks: [arg] })).toBe(true);
+    expect(
+      returnMismatch({
+        ...fn,
+        blocks: [entry, { ...arg, id: asBlockId(1), terminator: { kind: "return", values: [] } }],
+      }),
+    ).toBe(false);
+  });
+});
