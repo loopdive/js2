@@ -1373,11 +1373,10 @@ export function prepareIrProgramSources(
     const readBaseOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const readBase = readBaseOrigin && { unitId: createDerivedIrUnitId(readBaseOrigin), name: "__property_read_base" };
-    const toPrimitiveOwner = identity.moduleInitUnitIdBySourceFile.get(input.entrySource);
     const contractOptions = {
       literalCode: code,
       numberFormatOwner: entryId,
-      toPrimitiveOwner,
+      conversionFallback: entryOwner?.id ?? inventory.terminalUnits[0]?.id,
       identity,
       propertyReadBase: readBase,
       moduleExports,
@@ -1573,6 +1572,7 @@ export function prepareIrProgramSources(
       });
     }
     nativeFamily?.assertCurrent();
+    const { toPrimitiveOwner } = dynamicContracts;
     if (toPrimitiveOwner) {
       diagnostic.active = toPrimitiveOwner;
       const shared = liftSourceToPrimitiveHelpers(units, toPrimitiveOwner, functions, derivedUnits);
