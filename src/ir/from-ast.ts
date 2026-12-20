@@ -155,7 +155,6 @@ import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee, mathParameters 
 import { lowerPreparedArrayLiteral } from "./arrays/prepared-array-literal.js";
 import { referencesNamed } from "./dynamic/dynamic-home-uses.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/contracts/dynamic-for-of-helper.js";
-import { FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
 
 import { checkerOracleOf, TsCheckerOracle, type TypeOracle } from "../checker/oracle.js";
 import { IR_DYN_ADD_FN } from "../shared/contracts/dynamic-operator-helpers.js";
@@ -226,7 +225,7 @@ import {
 } from "./analysis/i32-slots.js";
 import { IrFunctionBuilder } from "./builder.js";
 import { lowerDelete, lowerDeleteStatement } from "./objects/delete-lowering.js";
-import { emitDefineDataProperty } from "./objects/define-data-property.js";
+import { createLiteralObject, defineLiteralAccessor, defineLiteralData } from "./objects/literal-descriptors.js";
 import {
   type DynamicPatternHost,
   isObjectCatchPattern,
@@ -576,6 +575,7 @@ import {
 } from "./functions/this-binding.js";
 import { derivedSuperCall, takesDerivedFrame } from "./classes/derived-constructors.js";
 import type { TopLevelThisPlan } from "./functions/this-binding.js";
+import { ordinaryElementKey } from "./objects/element-key.js";
 import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./classes/class-values.js";
 import {
   generatorHome,
@@ -6475,51 +6475,30 @@ function lowerObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerCtx, hint
 function lowerOrdinaryObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerCtx): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerOrdinaryObjectLiteral(expr, cx));
-  const external = irVal({ kind: "externref" });
-  const object = cx.builder.emitCall(irIntrinsicFuncRef("js.object.create-default"), [], external);
-  if (object === null) throw new Error("ordinary object constructor returned no value");
+  const object = createLiteralObject(cx.builder);
+  const host = classValueHost(cx);
+  const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
   for (const property of expr.properties) {
     if (ts.isSpreadAssignment(property)) {
       demoteToLegacy("body-shape-rejected", "ordinary descriptor spread requires CopyDataProperties");
     }
-    const name = objectLiteralDataPropertyName(property.name);
-    if (name === null || (name === "__proto__" && ts.isPropertyAssignment(property))) {
-      demoteToLegacy("body-shape-rejected", "ordinary descriptor key/prototype requires an explicit evaluated plan");
-    }
-    const key = cx.builder.emitCoerceToExternref(cx.builder.emitStringConst(name));
+    const { value: key, functionName: runtimeName } = ordinaryElementKey(property, host, prepared);
     if (ts.isGetAccessorDeclaration(property) || ts.isSetAccessorDeclaration(property)) {
-      const closure = lowerClosureExpression(property, cx);
-      const type = cx.builder.typeOf(closure);
-      if (type.kind !== "closure") throw new Error("ordinary accessor did not produce a closure");
-      const callable = cx.builder.emitCoerceToExternref(cx.builder.emitCallablePack(closure, type.signature));
-      // Presence bits, not placeholder identity, decide whether the other half
-      // is supplied. A later getter/setter definition preserves its sibling.
-      const absent = cx.builder.emitConst({ kind: "null", ty: external }, external);
-      const getter = ts.isGetAccessorDeclaration(property);
-      const flags = cx.builder.emitConst({ kind: "f64", value: getter ? 310 : 566 }, IR_F64);
-      cx.builder.emitCall(
-        irIntrinsicFuncRef("js.object.define-accessor"),
-        [object, key, getter ? callable : absent, getter ? absent : callable, flags],
-        null,
-      );
+      const closure = lowerClosureExpression(property, cx, runtimeName);
+      defineLiteralAccessor(cx.builder, object, key, closure, ts.isGetAccessorDeclaration(property));
       continue;
     }
     let value: IrValueId;
-    if (ts.isMethodDeclaration(property)) value = lowerClosureExpression(property, cx);
-    else if (ts.isPropertyAssignment(property)) value = lowerExpr(property.initializer, cx, IR_F64);
-    else if (ts.isShorthandPropertyAssignment(property)) value = lowerExpr(property.name, cx, IR_F64);
+    if (ts.isMethodDeclaration(property)) value = lowerClosureExpression(property, cx, runtimeName);
+    else if (ts.isPropertyAssignment(property)) {
+      const rhs = peelParensExpr(property.initializer);
+      if (runtimeName !== undefined && ts.isClassExpression(rhs)) value = emitClassValue(host, rhs, runtimeName);
+      else if (runtimeName !== undefined && (ts.isArrowFunction(rhs) || ts.isFunctionExpression(rhs)))
+        value = lowerClosureExpression(rhs, cx, runtimeName);
+      else value = lowerExpr(property.initializer, cx, IR_F64);
+    } else if (ts.isShorthandPropertyAssignment(property)) value = lowerExpr(property.name, cx, IR_F64);
     else demoteToLegacy("body-shape-rejected", "unsupported ordinary descriptor member");
-    const type = cx.builder.typeOf(value);
-    const boxed = boundaryBox(value, type, cx, true);
-    if (type.kind === "closure") value = cx.builder.emitCallablePack(value, type.signature);
-    else if (boxed !== null) value = boxed;
-    else if (asVal(type)?.kind === "f64") value = cx.builder.emitBox(value, irDynamic(JS_TAG_IDS.NumberF64));
-    else if (type.kind === "val" && type.val.kind === "i32" && type.val.boolean === true)
-      value = cx.builder.emitBox(value, irDynamic(JS_TAG_IDS.Boolean));
-    else if (type.kind === "val" && type.val.kind !== "externref" && type.val.kind !== "ref_extern")
-      demoteToLegacy("body-shape-rejected", "ordinary descriptor value has no exact boxing contract");
-    value = cx.builder.emitCoerceToExternref(value);
-    emitDefineDataProperty(cx.builder, object, key, value, FULL_DATA_DESCRIPTOR);
+    defineLiteralData(cx.builder, object, key, value, boundaryBox(value, cx.builder.typeOf(value), cx, true));
   }
   return object;
 }
@@ -16077,20 +16056,29 @@ function annexBHost(cx: LowerCtx): annexB.BlockFunctionLoweringHost {
   return { builder: cx.builder, homesOf, functionValue, unbind: (name) => cx.scope.delete(name), scoped };
 }
 
-function lowerClosureExpression(expr: IrClosureLiteral, cx: LowerCtx): IrValueId {
+function lowerClosureExpression(expr: IrClosureLiteral, cx: LowerCtx, runtimeName?: IrValueId): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
-    return withNodeSourceSite(cx, expr, () => lowerClosureExpression(expr, cx));
+    return withNodeSourceSite(cx, expr, () => lowerClosureExpression(expr, cx, runtimeName));
   const memberPlan = ts.isFunctionExpression(expr) ? cx.functionMemberClosures?.resolve(expr) : undefined;
   if (memberPlan) {
     if (!memberPlan.isCurrent() || memberPlan.ownerUnitId !== cx.ownerUnitId)
       demoteToLegacy("body-shape-rejected", "function-member closure source proof is stale");
-    return lowerClosureExpressionWithSignature(expr, memberPlan.signature, new Set(), cx, {
-      functionMemberClosure: memberPlan,
-      ambientThisStrict: memberPlan.thisStrict,
-    });
+    return lowerClosureExpressionWithSignature(
+      expr,
+      memberPlan.signature,
+      new Set(),
+      cx,
+      {
+        functionMemberClosure: memberPlan,
+        ambientThisStrict: memberPlan.thisStrict,
+      },
+      runtimeName,
+    );
   }
-  const dynamicClosure = lowerDynamicClosure(expr, cx);
+  const dynamicClosure = lowerDynamicClosure(expr, cx, runtimeName);
   if (dynamicClosure !== null) return dynamicClosure;
+  if (runtimeName !== undefined)
+    demoteToLegacy("body-shape-rejected", "computed method requires the Prepared closure contract");
   // invariant (producer-promise): an admitted block function has the dynamic signature (`scriptBlockFunctions`).
   if (ts.isFunctionDeclaration(expr)) throw new Error(`ir/from-ast: block function without its signature`);
   // Inference is owned by the actual checker and confined to descriptor
@@ -16239,14 +16227,21 @@ function lowerHostVoidCallbackExpression(
  * (#7354 Fa) A function value with the Prepared lane's all-dynamic contract (`dynamicClosureSignature`), or `null`
  * when the lane gives it none. (L0c) A function declaration inside a function is one too.
  */
-function lowerDynamicClosure(expr: IrClosureLiteral, cx: LowerCtx): IrValueId | null {
+function lowerDynamicClosure(expr: IrClosureLiteral, cx: LowerCtx, runtimeName?: IrValueId): IrValueId | null {
   const signature = cx.resolver?.dynamicClosureSignature?.(expr);
   return signature
-    ? lowerClosureExpressionWithSignature(expr, signature, undefined, cx, {
-        writtenParameterSlots: true,
-        readsArgumentsEntry: readsOwnArgumentsEntry(expr),
-        ...cx.resolver?.closureCodeStrictness?.(expr),
-      })
+    ? lowerClosureExpressionWithSignature(
+        expr,
+        signature,
+        undefined,
+        cx,
+        {
+          writtenParameterSlots: true,
+          readsArgumentsEntry: readsOwnArgumentsEntry(expr),
+          ...cx.resolver?.closureCodeStrictness?.(expr),
+        },
+        runtimeName,
+      )
     : null;
 }
 
@@ -16256,10 +16251,11 @@ function lowerClosureExpressionWithSignature(
   expectedReadonlyCaptures: ReadonlySet<string> | undefined,
   cx: LowerCtx,
   exact?: ExactClosureLoweringOptions,
+  runtimeName?: IrValueId,
 ): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () =>
-      lowerClosureExpressionWithSignature(expr, signature, expectedReadonlyCaptures, cx, exact),
+      lowerClosureExpressionWithSignature(expr, signature, expectedReadonlyCaptures, cx, exact, runtimeName),
     );
   if (
     !isDynamicClosureSignature(signature) &&
@@ -16353,7 +16349,7 @@ function lowerClosureExpressionWithSignature(
     ...(exact?.domCallbackAuthority ? { domCallbackAuthority: exact.domCallbackAuthority } : {}),
   });
   if (functionObjects.isFunctionObject(cx.resolver, expr))
-    functionObjects.emitFunctionObjectInit(cx.builder, closure, expr, cx.resolver);
+    functionObjects.emitFunctionObjectInit(cx.builder, closure, expr, cx.resolver, runtimeName);
   return closure;
 }
 

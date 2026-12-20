@@ -71,6 +71,7 @@ import {
   heldPrototype,
   isSymbolDescription,
   objectRead,
+  readOwnBeforeAccessor,
   primitiveBase,
   primitiveRead,
   type Abort,
@@ -449,6 +450,22 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       b.branch(ordinary, sameReceiver, cold, base, b.carrier),
       realmCall("js.object.get", [base, instr.key, instr.recv], result),
     ];
+  }
+  // Keep the compile-time refusal when every kind needs an unavailable intrinsic. On a
+  // mixed site an own descriptor shadows the absent root accessor, including for a getter.
+  if (OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name) && kinds.includes("object") && kinds.some((k) => !access.missing(k))) {
+    return memberAccess(
+      b,
+      site,
+      {
+        ...access,
+        missing: (kind) => (kind === "object" ? undefined : access.missing(kind)),
+        object: (r, abort) =>
+          readOwnBeforeAccessor(b, instr.recv, instr.key, r, (s) => abort(refusal(access, ["object"]), s)),
+      },
+      result,
+      kinds,
+    );
   }
   return memberAccess(b, site, access, result);
 }

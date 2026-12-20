@@ -29,19 +29,15 @@ import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import type { DynamicPatternHost } from "../dynamic/dynamic-binding-pattern.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import {
-  CLASS_HERITAGE_HELPER,
-  KEY_FUNCTION_NAME_HELPER,
-  PROPERTY_KEY_HELPER,
-} from "../program/dynamic-realm-calls.js";
+import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
+import { emitComputedElementKey } from "../objects/element-key.js";
 import { classHeritage, derivedConstructorContract, isDerivedConstructor } from "./derived-constructors.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 const EXTERNAL = irVal({ kind: "externref" });
 const NUMBER = irVal({ kind: "f64" });
 const BOOLEAN = irVal({ kind: "i32", boolean: true });
-const STRING: IrType = Object.freeze({ kind: "string" });
 
 /**
  * A class member whose code is a unit of its own here: a method, an accessor or the constructor, with a body. The
@@ -103,12 +99,12 @@ export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHo
  * `prototype` or, when static, on the constructor itself (§15.7.14 steps 8, 13 and 29, ClassElementEvaluation of each
  * element).
  */
-export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration): IrValueId {
+export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
   const unitOf = cx.resolver!.sourceCallableUnit!;
   const b = cx.builder;
   const heritageExpression = classHeritage(node);
   const heritage = heritageExpression && cx.lowerDynamic(heritageExpression);
-  const classValue = emitSourceCallableObject(cx, unitOf(node), undefined, heritage);
+  const classValue = emitSourceCallableObject(cx, unitOf(node), name, heritage);
   const elements = node.members.filter(
     (member): member is ClassElementDeclaration =>
       isClassMemberDeclaration(member) && !ts.isConstructorDeclaration(member),
@@ -162,11 +158,7 @@ function elementKey(
   const b = cx.builder;
   const computed = evaluatedKey(member.name);
   if (!computed) return { value: text(b, propertyKeyFunctionName(member.name)!) };
-  const key = b.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [cx.lowerDynamic(computed)], DYNAMIC)!;
-  return {
-    value: b.emitCoerceToExternref(key),
-    functionName: b.emitCall(irRuntimeFuncRef(KEY_FUNCTION_NAME_HELPER), [key], STRING)!,
-  };
+  return emitComputedElementKey(cx, computed, true);
 }
 
 const text = (b: IrFunctionBuilder, value: string) => b.emitCoerceToExternref(b.emitStringConst(value));
