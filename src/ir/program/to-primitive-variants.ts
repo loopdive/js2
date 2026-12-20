@@ -48,6 +48,8 @@ export const NUMBER_FALLBACK_HELPER = "__ir_to_number_slow";
  * loop is shared as the variants are (`dynamic-array-join.ts`).
  */
 export const ARRAY_TO_STRING_HELPER = "__ir_array_to_string";
+/** Locale conversion can re-enter itself through a nested array. */
+export const ARRAY_TO_LOCALE_STRING_HELPER = "__ir_array_to_locale_string";
 
 const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(variant), variant]));
 
@@ -63,6 +65,7 @@ export function sharedConversionFunction(
   symbol: string,
 ): { readonly name: string; readonly number: boolean } | undefined {
   if (symbol === NUMBER_FALLBACK_HELPER) return { name: "__to_number_slow", number: true };
+  if (symbol === ARRAY_TO_LOCALE_STRING_HELPER) return { name: "__array_to_locale_string", number: false };
   if (symbol === ARRAY_TO_STRING_HELPER) return { name: "__array_to_string", number: false };
   const variant = VARIANT_OF_HELPER.get(symbol);
   return variant && { name: toPrimitiveName(variant), number: false };

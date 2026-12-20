@@ -8,10 +8,10 @@
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { DETACHED_BUFFER_MESSAGE, REALM_BRAND, isFamilyPrimitive } from "./builtin-prototype-keys.js";
 import { OBJECT_TAG, article, canMakeWrapper, type CarrierKind, holdsFamily } from "./dynamic-value-kinds.js";
-import { branded, receiverKinds } from "./dynamic-builtin-methods.js";
+import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { TO_OBJECT, getNamed, isStringObject, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
@@ -45,7 +45,7 @@ export const STRING_ELEMENTS = Symbol("string elements");
  */
 export function arrayLikeReceiver(
   b: ObjectStaticBuilders,
-  call: BuiltinCall,
+  call: InPlaceCall,
   method: string,
   onString: Arm | typeof STRING_ELEMENTS | undefined,
   body: (object: IrValueId) => Arm,
@@ -116,12 +116,39 @@ export interface Elements {
   readonly dense?: true;
 }
 /** The {@link Elements} of the receiver of `call` to the built-in `<prototype>.<method>`. */
-export type ElementsOf = (b: ObjectStaticBuilders, call: BuiltinCall, method: string) => Elements;
+export type ElementsOf = (b: ObjectStaticBuilders, call: InPlaceCall, method: string) => Elements;
 
 /** Array.prototype's: any array-like. */
 export const arrayLikeElements: ElementsOf = (b, call, method) => ({
   receive: (body, result, onString) => arrayLikeReceiver(b, call, method, onString, body, result),
   length: (object, result) => lengthOfArrayLike(b, call.instr, object, result).instrs,
+});
+
+export type ReceiverCheck = (
+  b: ObjectStaticBuilders,
+  call: InPlaceCall,
+  method: string,
+  whole: Arm,
+  result: IrValueId,
+) => IrInstr[];
+
+/** RequireInternalSlot ([[TypedArrayName]]) of the receiver of `call` to `method`, then `whole`, into `result`. */
+export const requireTypedArray: ReceiverCheck = (b, call, method, whole, result) =>
+  requireReceiverBrand(b, call, REALM_BRAND.typedArray, "%TypedArray%", method, whole, result);
+
+/** ValidateTypedArray (§23.2.4.4): {@link requireTypedArray}, then (#8168) the TypeError where it is out of bounds. */
+export const validateTypedArray: ReceiverCheck = (b, call, method, whole, result) =>
+  requireTypedArray(b, call, method, (r) => [...requireInBounds(b, call.receiver), ...whole(r)], result);
+
+/**
+ * A TypedArray receiver's elements, for the Array.prototype algorithms: its [[ArrayLength]] is the length. `receive`
+ * has no `onString` case, as ValidateTypedArray answers a String's TypeError before any element is read. (#8098) map
+ * and filter take it with their own visits, which create their result by TypedArraySpeciesCreate (§23.2.4.1).
+ */
+export const typedArrayElements: ElementsOf = (b, call, method) => ({
+  receive: (body, result) => validateTypedArray(b, call, method, body(call.receiver), result),
+  length: (object, result) => [arrayLength(object, result)],
+  dense: true,
 });
 
 /** (#8070) A TypedArray's [[ArrayLength]], a Number, into `result`: (#8168) 0 where it is out of bounds. */

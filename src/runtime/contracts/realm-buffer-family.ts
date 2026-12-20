@@ -129,11 +129,11 @@ export const bufferGetterId = (owner: BufferAccessorOwner, name: string) => `%ge
 export const BUFFER_UNMODELLED: Readonly<Record<BufferAccessorOwner, readonly string[]>> = {
   ArrayBuffer: ["slice", "transfer", "transferToFixedLength", "detached", "maxByteLength", "resizable"],
   DataView: ["getBigInt64", "getBigUint64", "getFloat16", "setBigInt64", "setBigUint64", "setFloat16"],
-  TypedArray: ["toString"],
+  TypedArray: [],
 };
 /**
  * (#8070) %TypedArray.prototype%'s methods (§23.2.3) and their `length`: each a function value of the realm, whose
- * call validates its receiver (ValidateTypedArray). `toString` is %Array.prototype.toString% itself, a key alone.
+ * call validates its receiver (ValidateTypedArray). `toString` is %Array.prototype.toString% itself, held by reference (#8187).
  */
 export const TYPED_ARRAY_METHOD_LENGTHS = Object.freeze({
   ...{ at: 1, copyWithin: 2, entries: 0, every: 1, fill: 1, filter: 1, find: 1, findIndex: 1, findLast: 1 },

@@ -403,6 +403,7 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "includes",
   "lastIndexOf",
   "join",
+  "toLocaleString",
   "forEach",
   "every",
   "some",
@@ -1680,10 +1681,8 @@ interface BufferConstructorRow {
   readonly aliases?: readonly string[];
 }
 /**
- * (#7932) §25.1.4-6 and §25.3.2-4, in `regexpRows`' shape: the constructor of `owner` (identity-only: `length`, `name`,
- * `prototype` and its statics), its prototype (`constructor`, the getters of {@link BUFFER_ACCESSORS} and `methods`;
- * any other string key of the specification is in `initialStringKeys` alone, so a read of it aborts instead of
- * missing) and one row per getter, method and static.
+ * §25.1.4-6 and §25.3.2-4. Derive prototype keys from the actual descriptors, including shared functions.
+ * Unmodelled keys appear only in initialStringKeys so reads abort instead of silently missing.
  */
 function bufferRows(
   owner: BufferAccessorOwner,
@@ -1691,8 +1690,13 @@ function bufferRows(
   methods: readonly Method[] = [],
 ) {
   const ctor = familyConstructor(owner, length, requires, statics);
-  const accessors = BUFFER_ACCESSORS[owner];
-  const modelled = [...accessors, ...methods.map(([method]) => method)];
+  const prototype = [
+    reference("constructor", intrinsicId(owner)),
+    ...BUFFER_ACCESSORS[owner].map((name) => accessor(name, bufferGetterId(owner, name))),
+    ...methodProperties(`${owner}.prototype`, methods),
+    ...(owner === "TypedArray" ? [reference("toString", realmMethodId("Array.prototype", "toString"))] : []),
+  ];
+  const keys = prototype.map(({ key }) => key.value);
   return [
     {
       ...ctor,
@@ -1700,15 +1704,11 @@ function bufferRows(
       identityOnly: [...ctor.identityOnly, ...statics.map(([name]) => name)],
     },
     {
-      ...familyPrototype(owner, {}, [
-        reference("constructor", intrinsicId(owner)),
-        ...accessors.map((accessorName) => accessor(accessorName, bufferGetterId(owner, accessorName))),
-        ...methodProperties(`${owner}.prototype`, methods),
-      ]),
-      identityOnly: ["constructor", ...modelled],
-      initialStringKeys: ["constructor", ...modelled, ...BUFFER_UNMODELLED[owner]],
+      ...familyPrototype(owner, {}, prototype),
+      identityOnly: keys,
+      initialStringKeys: [...keys, ...BUFFER_UNMODELLED[owner]],
     },
-    ...accessors.map((accessorName) =>
+    ...BUFFER_ACCESSORS[owner].map((accessorName) =>
       callable(
         bufferGetterId(owner, accessorName),
         `get ${accessorName}`,

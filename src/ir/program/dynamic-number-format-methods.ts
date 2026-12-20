@@ -22,7 +22,7 @@ const f64Constant = (value: number, result: IrValueId): IrInstr => ({
 export function numberDecimalFormat(
   b: ObjectStaticBuilders,
   call: BuiltinCall,
-  method: NativeNumberDecimalFormatMethod,
+  method: NativeNumberDecimalFormatMethod | "toLocaleString",
   result: IrValueId,
 ): IrInstr[] {
   const { instr, receiver } = call;
@@ -56,7 +56,7 @@ export function numberDecimalFormat(
 function formatDigits(
   b: ObjectStaticBuilders,
   { instr, args }: BuiltinCall,
-  method: NativeNumberDecimalFormatMethod,
+  method: NativeNumberDecimalFormatMethod | "toLocaleString",
   number: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
@@ -68,6 +68,8 @@ function formatDigits(
       carried(text, r),
     ];
   };
+  // The standalone realm has no Intl. Its locale-independent number rendering uses the ordinary decimal text.
+  if (method === "toLocaleString") return decimal(result);
   const argument = args[0];
 
   const withArgument: Arm = (r) => {

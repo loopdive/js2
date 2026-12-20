@@ -96,7 +96,7 @@ import { DOWN, UP } from "./dynamic-index-loop.js";
 import { arraySlice } from "./dynamic-array-slice.js";
 import { arrayFrom, arrayOf } from "./dynamic-array-from.js";
 import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
-import { arrayJoin } from "./dynamic-array-join.js";
+import { arrayJoin, arrayToLocaleString } from "./dynamic-array-join.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
 import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
@@ -198,6 +198,7 @@ const ARRAY_ALGORITHMS = {
   includes: arrayIncludes(arrayLikeElements),
   lastIndexOf: arrayLastIndexOf(arrayLikeElements),
   join: arrayJoin(arrayLikeElements),
+  toLocaleString: arrayToLocaleString,
   forEach: arrayCallback("forEach", arrayLikeElements),
   every: arrayCallback("every", arrayLikeElements),
   some: arrayCallback("some", arrayLikeElements),

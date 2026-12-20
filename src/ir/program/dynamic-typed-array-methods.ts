@@ -7,17 +7,23 @@
  * abort, after the validation.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { ITERATION_KINDS, REALM_BRAND, type TypedArrayMethod } from "./builtin-prototype-keys.js";
+import { ITERATION_KINDS, type TypedArrayMethod } from "./builtin-prototype-keys.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayCallback, callbackMethod } from "./dynamic-array-callback.js";
 import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
-import { arrayLength, requireInBounds, type ElementsOf } from "./dynamic-array-like.js";
+import {
+  arrayLength,
+  requireInBounds,
+  type ReceiverCheck,
+  requireTypedArray,
+  validateTypedArray,
+  typedArrayElements,
+} from "./dynamic-array-like.js";
 import { arrayReduce } from "./dynamic-array-reduce.js";
 import { reverseOf } from "./dynamic-array-reverse.js";
 import { typedArraySort } from "./dynamic-array-sort.js";
-import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { DOWN, indexLoop, UP } from "./dynamic-index-loop.js";
 import { relativeEnd, relativeIndex } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -28,33 +34,6 @@ import type { Arm } from "./dynamic-value-chains.js";
 import { carried, numberConst } from "./dynamic-value-types.js";
 
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
-
-type ReceiverCheck = (
-  b: ObjectStaticBuilders,
-  call: BuiltinCall,
-  method: string,
-  whole: Arm,
-  result: IrValueId,
-) => IrInstr[];
-
-/** RequireInternalSlot ([[TypedArrayName]]) of the receiver of `call` to `method`, then `whole`, into `result`. */
-const requireTypedArray: ReceiverCheck = (b, call, method, whole, result) =>
-  requireReceiverBrand(b, call, REALM_BRAND.typedArray, "%TypedArray%", method, whole, result);
-
-/** ValidateTypedArray (§23.2.4.4): {@link requireTypedArray}, then (#8168) the TypeError where it is out of bounds. */
-const validateTypedArray: ReceiverCheck = (b, call, method, whole, result) =>
-  requireTypedArray(b, call, method, (r) => [...requireInBounds(b, call.receiver), ...whole(r)], result);
-
-/**
- * A TypedArray receiver's elements, for the Array.prototype algorithms: its [[ArrayLength]] is the length. `receive`
- * has no `onString` case, as ValidateTypedArray answers a String's TypeError before any element is read. (#8098) map
- * and filter take it with their own visits, which create their result by TypedArraySpeciesCreate (§23.2.4.1).
- */
-const typedArrayElements: ElementsOf = (b, call, method) => ({
-  receive: (body, result) => validateTypedArray(b, call, method, body(call.receiver), result),
-  length: (object, result) => [arrayLength(object, result)],
-  dense: true,
-});
 
 /**
  * %TypedArray.prototype%.fill (§23.2.3.9): ToNumber of the value once, the relative start and end, (#8168) the
