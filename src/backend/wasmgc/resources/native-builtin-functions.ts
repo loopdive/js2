@@ -757,18 +757,19 @@ function operands(
     propertyStringType: input.strings.layout.anyStrTypeIdx,
     provenOwnMisses: pack.requests.requirements.intrinsics.flatMap((row, index) => {
       if (!row.identityOnly) return [];
-      const keys = pack.requests.requirements.intrinsics.filter(
-        (member) =>
-          member.behavior === "object-prototype-method" && provesConstructorOwnMiss(row.id, member.initialName),
-      );
-      return keys.length
-        ? [
-            {
-              singleton: tx.physicalIndex(pack.entries[index]!.singleton),
-              keys: keys.map(({ initialName }) => literal(initialName)),
-            },
-          ]
-        : [];
+      // The bag lookup has already missed. A seeded key can be absent after
+      // deletion even if other properties on this singleton are unmodelled.
+      const keys = new Set(["length", "name"]);
+      for (const { key, configurable } of row.properties ?? []) {
+        if (configurable && typeof key === "string") keys.add(key);
+      }
+      for (const member of pack.requests.requirements.intrinsics) {
+        if (member.behavior === "object-prototype-method" && provesConstructorOwnMiss(row.id, member.initialName))
+          keys.add(member.initialName);
+      }
+      return [
+        { singleton: tx.physicalIndex(pack.entries[index]!.singleton), keys: Array.from(keys, (key) => literal(key)) },
+      ];
     }),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,
     mapTypeIdx: lookup.layouts.propMap.typeIndex,
