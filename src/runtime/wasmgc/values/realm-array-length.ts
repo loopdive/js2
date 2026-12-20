@@ -105,8 +105,7 @@ function convert(d: RealmArrayOperands, l: Slots): Instr[] {
 // ArraySetLength compares ToUint32(value) with a fresh ToNumber(value).
 // The temporary length holds the first answer until both calls finish.
 export function objectLength(d: RealmArrayOperands, l: Slots): Instr[] {
-  // Only a realm with both source dispatchers can execute user methods.
-  if (!d.kernel.accessorCalls) return [{ op: "unreachable" }];
+  if (!d.kernel.accessorCalls && !d.kernel.wrapperAllocation) return [{ op: "unreachable" }];
   return [
     ...test(l.value, d.objectTypeIdx),
     { op: "i32.eqz" },
