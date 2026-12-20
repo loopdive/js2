@@ -86,30 +86,31 @@ function buildDefBlockMap(func: IrFunction): Map<IrValueId, number> {
  *
  * Every SSA value's type is taken from the `resultType` denormalized onto its
  * defining instruction (`nodes.ts`), plus params and per-block `blockArgTypes`.
- * The instruction-level type rules consult this O(1) map instead of
- * `operandIrType`, which re-scans the whole function per query (#1924 perf
- * note: that made any per-operand check quadratic). One build keeps total
- * verify cost O(n).
- *
- * A value may be absent (def has `resultType: null`, or is a void/effect-only
- * instruction) — callers treat `undefined` as "unknown type" and skip the
- * rule, matching `operandIrType`'s conservative null contract.
+ * Structural checks historically find the first typed definition in deep
+ * traversal order, then consider only the current block's arguments. Keep
+ * that precedence even on malformed SSA. The other type rules still see
+ * all block arguments and the last definition.
  */
-function buildDefTypeMap(func: IrFunction): Map<IrValueId, IrType> {
-  const m = new Map<IrValueId, IrType>();
-  for (const p of func.params) m.set(p.value, p.type);
+function buildDefTypeMaps(func: IrFunction) {
+  const typeOf = new Map<IrValueId, IrType>();
+  const operandTypes = new Map<IrValueId, IrType>();
+  function define(value: IrValueId, type: IrType): void {
+    typeOf.set(value, type);
+    if (!operandTypes.has(value)) operandTypes.set(value, type);
+  }
+  for (const p of func.params) define(p.value, p.type);
   for (const block of func.blocks) {
     for (let i = 0; i < block.blockArgs.length; i++) {
       const t = block.blockArgTypes[i];
-      if (t) m.set(block.blockArgs[i]!, t);
+      if (t) typeOf.set(block.blockArgs[i]!, t);
     }
     for (const instr of block.instrs) {
       forEachInstrDeep(instr, (inst) => {
-        if (inst.result !== null && inst.resultType) m.set(inst.result, inst.resultType);
+        if (inst.result !== null && inst.resultType) define(inst.result, inst.resultType);
       });
     }
   }
-  return m;
+  return { typeOf, operandTypes };
 }
 
 // #1850's private dominator-set computation moved to the shared, cached
@@ -478,10 +479,10 @@ export function verifyIrFunction(
 
   // #1924 — build the def→IrType map once (O(n)); reused by the per-instruction
   // type rules and the branch-arg type check below.
-  const typeOf = buildDefTypeMap(func);
+  const { typeOf, operandTypes } = buildDefTypeMaps(func);
 
   for (const block of func.blocks) {
-    verifyBlock(func, block, defs, errors, defBlock, dominance, domain);
+    verifyBlock(func, block, defs, errors, defBlock, dominance, domain, operandTypes);
   }
 
   // Check branch-arg arity AND types against target block signatures (#1924).
@@ -524,7 +525,7 @@ export function verifyIrFunction(
     }
     for (let i = 0; i < t.values.length; i++) {
       const declared = func.resultTypes[i]!;
-      const actual = operandIrType(func, block, t.values[i]!, new Set());
+      const actual = operandIrType(operandTypes, block, t.values[i]!);
       if (!actual) continue; // not locally visible — SSA-scope check reports it
       if (!returnTypeAssignable(actual, declared, options?.stringIsExternref)) {
         errors.push({
@@ -558,7 +559,7 @@ export function verifyIrFunction(
           return;
         }
         if (i.value === null) return;
-        const actual = operandIrType(func, block, i.value, new Set());
+        const actual = operandIrType(operandTypes, block, i.value);
         if (!actual) return; // not locally visible — SSA-scope check reports it
         if (!returnTypeAssignable(actual, func.resultTypes[0]!, options?.stringIsExternref)) {
           errors.push({
@@ -655,7 +656,7 @@ function describeKind(t: IrType): string {
  * contracts, switch shape rules, and the tagged-union box/unbox/dyn.*
  * operand checks. Extracted from the `walkBuffer` scope walk (#2952
  * slice 4) — these need only the instruction and its operand types
- * (`operandIrType` scans the whole function), none of the walk state
+ * (including block arguments), none of the walk state
  * (label envs, buffer position), so the walk calls this once per
  * instruction and stays a pure SSA/label-scope walker.
  */
@@ -663,7 +664,7 @@ function verifyInstrStructure(
   instr: IrInstr,
   func: IrFunction,
   block: IrBlock,
-  localDefs: ReadonlySet<IrValueId>,
+  operandTypes: ReadonlyMap<IrValueId, IrType>,
   errors: IrVerifyError[],
   // #3954 phase 3 (W3) — see `verifyIrFunction`.
   domain: TagDomain,
@@ -674,7 +675,7 @@ function verifyInstrStructure(
   // reaching this, but the verifier is the structural backstop — the
   // #1850 gap that let this through silently). (#1980)
   if (instr.kind === "while.loop" || instr.kind === "for.loop") {
-    const condT = operandIrType(func, block, instr.condValue, localDefs);
+    const condT = operandIrType(operandTypes, block, instr.condValue);
     if (condT && asVal(condT)?.kind !== "i32") {
       errors.push({
         message: `${instr.kind} condValue must be i32, got ${asVal(condT)?.kind ?? condT.kind}`,
@@ -686,7 +687,7 @@ function verifyInstrStructure(
 
   // #2952 slice 2 — if.stmt cond must be i32 (same backstop rationale).
   if (instr.kind === "if.stmt") {
-    const condT = operandIrType(func, block, instr.cond, localDefs);
+    const condT = operandIrType(operandTypes, block, instr.cond);
     if (condT && asVal(condT)?.kind !== "i32") {
       errors.push({
         message: `if.stmt cond must be i32, got ${asVal(condT)?.kind ?? condT.kind}`,
@@ -700,7 +701,7 @@ function verifyInstrStructure(
   // lowerer emits i32.eq / f64.eq against literal tests), the tests/bodies
   // arrays must be parallel, and at most one default.
   if (instr.kind === "switch") {
-    const discT = operandIrType(func, block, instr.disc, localDefs);
+    const discT = operandIrType(operandTypes, block, instr.disc);
     const discK = discT ? asVal(discT)?.kind : undefined;
     if (discT && discK !== "i32" && discK !== "f64") {
       errors.push({
@@ -763,7 +764,7 @@ function verifyInstrStructure(
       if (capture.hasTdzFlag) expectedCaptureTypes.push({ kind: "val", val: { kind: "i32" } });
     }
     for (let i = 0; i < expectedCaptureTypes.length && i < instr.captureArgs.length; i++) {
-      const actual = operandIrType(func, block, instr.captureArgs[i]!, localDefs);
+      const actual = operandIrType(operandTypes, block, instr.captureArgs[i]!);
       if (actual && !irTypeEquals(actual, expectedCaptureTypes[i]!)) {
         errors.push({
           message: `fnctor.new capture ${i} type does not match the nominal capture ABI`,
@@ -773,7 +774,7 @@ function verifyInstrStructure(
       }
     }
     for (let i = 0; i < instr.args.length && i < instr.shape.userParamTypes.length; i++) {
-      const actual = operandIrType(func, block, instr.args[i]!, localDefs);
+      const actual = operandIrType(operandTypes, block, instr.args[i]!);
       if (actual && !irTypeEquals(actual, instr.shape.userParamTypes[i]!)) {
         errors.push({
           message: `fnctor.new argument ${i} type does not match the nominal constructor ABI`,
@@ -813,7 +814,7 @@ function verifyInstrStructure(
         block: block.id as number,
       });
     }
-    const receiverType = operandIrType(func, block, instr.value, localDefs);
+    const receiverType = operandIrType(operandTypes, block, instr.value);
     if (receiverType && (receiverType.kind !== "fnctor" || !irFnctorShapeEquals(receiverType.shape, instr.shape))) {
       errors.push({
         message: "fnctor.get receiver is not the exact nominal fnctor shape",
@@ -833,7 +834,7 @@ function verifyInstrStructure(
       // provably redundant (the intended node is a move or an unbox) —
       // reject it so a producer bug surfaces here, not as a double-boxed
       // runtime value.
-      const operandIr = operandIrType(func, block, instr.value, localDefs);
+      const operandIr = operandIrType(operandTypes, block, instr.value);
       if (operandIr && operandIr.kind === "dynamic") {
         errors.push({
           message: `box operand is already dynamic — re-boxing a dynamic value is invalid (#2949)`,
@@ -849,7 +850,7 @@ function verifyInstrStructure(
       });
     } else {
       // box requires the operand's ValType to be a member of the union.
-      const operandT = operandValType(func, block, instr.value, localDefs);
+      const operandT = operandValType(operandTypes, block, instr.value);
       if (operandT && !unionContains(instr.toType.members, operandT)) {
         errors.push({
           // #1926 — members are IrTypes; describe each member's ValType kind.
@@ -861,7 +862,7 @@ function verifyInstrStructure(
     }
   }
   if (instr.kind === "unbox" || instr.kind === "tag.test") {
-    const operandIr = operandIrType(func, block, instr.value, localDefs);
+    const operandIr = operandIrType(operandTypes, block, instr.value);
     if (operandIr && operandIr.kind === "dynamic") {
       // #2949 R2/R3 — dynamic operands discriminate on the domain partition,
       // so `tagId` is REQUIRED (the ValType `tag` cannot distinguish
@@ -954,7 +955,7 @@ function verifyInstrStructure(
   }
   // #7104 — dyn.typeof is typeof over the boxed-any carrier: operand dynamic.
   if (instr.kind === "dyn.typeof") {
-    const operandIr = operandIrType(func, block, instr.value, localDefs);
+    const operandIr = operandIrType(operandTypes, block, instr.value);
     if (operandIr && operandIr.kind !== "dynamic") {
       errors.push({
         message: `dyn.typeof operand must be a dynamic IrType, got ${operandIr.kind} (#7104)`,
@@ -965,7 +966,7 @@ function verifyInstrStructure(
   }
   // #7106 S1c — dyn.object_tag classifies the boxed-any carrier: operand dynamic.
   if (instr.kind === "dyn.object_tag") {
-    const operandIr = operandIrType(func, block, instr.value, localDefs);
+    const operandIr = operandIrType(operandTypes, block, instr.value);
     if (operandIr && operandIr.kind !== "dynamic") {
       errors.push({
         message: `dyn.object_tag operand must be a dynamic IrType, got ${operandIr.kind} (#7106)`,
@@ -980,7 +981,7 @@ function verifyInstrStructure(
       ["receiver", instr.receiver],
       ["key", instr.key],
     ] as const) {
-      const operandIr = operandIrType(func, block, operand, localDefs);
+      const operandIr = operandIrType(operandTypes, block, operand);
       if (operandIr && operandIr.kind !== "dynamic") {
         errors.push({
           message: `dyn.own_property ${label} must be a dynamic IrType, got ${operandIr.kind} (#7106 S1g)`,
@@ -1044,7 +1045,7 @@ function verifyInstrStructure(
   }
   // #7106 S3c — dyn.instanceof_fn: operand dynamic, unit-bound target, result i32.
   if (instr.kind === "dyn.instanceof_fn") {
-    const operandIr = operandIrType(func, block, instr.value, localDefs);
+    const operandIr = operandIrType(operandTypes, block, instr.value);
     if (operandIr && operandIr.kind !== "dynamic") {
       errors.push({
         message: `dyn.instanceof_fn operand must be a dynamic IrType, got ${operandIr.kind} (#7106 S3c)`,
@@ -1070,7 +1071,7 @@ function verifyInstrStructure(
   // #7106 — dyn.instanceof: both operands dynamic, result i32.
   if (instr.kind === "dyn.instanceof") {
     for (const operand of [instr.value, instr.target]) {
-      const operandIr = operandIrType(func, block, operand, localDefs);
+      const operandIr = operandIrType(operandTypes, block, operand);
       if (operandIr && operandIr.kind !== "dynamic") {
         errors.push({
           message: `dyn.instanceof operand must be a dynamic IrType, got ${operandIr.kind} (#7106)`,
@@ -1089,7 +1090,7 @@ function verifyInstrStructure(
   }
   // #7106 S1c — dyn.string_carrier: operand dynamic, result string.
   if (instr.kind === "dyn.string_carrier") {
-    const operandIr = operandIrType(func, block, instr.value, localDefs);
+    const operandIr = operandIrType(operandTypes, block, instr.value);
     if (operandIr && operandIr.kind !== "dynamic") {
       errors.push({
         message: `dyn.string_carrier operand must be a dynamic IrType, got ${operandIr.kind} (#7106 S1c)`,
@@ -1111,7 +1112,7 @@ function verifyInstrStructure(
       ["callee", instr.callee] as const,
       ...instr.args.map((a, i) => [`arg${i}`, a] as const),
     ]) {
-      const operandIr = operandIrType(func, block, operand, localDefs);
+      const operandIr = operandIrType(operandTypes, block, operand);
       if (operandIr && operandIr.kind !== "dynamic") {
         errors.push({
           message: `dyn.construct ${label} must be a dynamic IrType, got ${operandIr.kind} (#7106 S3a)`,
@@ -1130,7 +1131,7 @@ function verifyInstrStructure(
   }
   // #7106 S1b — dyn.json_stringify serialises the boxed-any carrier: operand dynamic.
   if (instr.kind === "dyn.json_stringify") {
-    const operandIr = operandIrType(func, block, instr.value, localDefs);
+    const operandIr = operandIrType(operandTypes, block, instr.value);
     if (operandIr && operandIr.kind !== "dynamic") {
       errors.push({
         message: `dyn.json_stringify operand must be a dynamic IrType, got ${operandIr.kind} (#7106)`,
@@ -1141,7 +1142,7 @@ function verifyInstrStructure(
   }
   // #7106 S1 — dyn.to_string is ToString over the boxed-any carrier: operand dynamic.
   if (instr.kind === "dyn.to_string") {
-    const operandIr = operandIrType(func, block, instr.value, localDefs);
+    const operandIr = operandIrType(operandTypes, block, instr.value);
     if (operandIr && operandIr.kind !== "dynamic") {
       errors.push({
         message: `dyn.to_string operand must be a dynamic IrType, got ${operandIr.kind} (#7106)`,
@@ -1151,7 +1152,7 @@ function verifyInstrStructure(
     }
   }
   if (instr.kind === "dyn.truthy") {
-    const operandIr = operandIrType(func, block, instr.value, localDefs);
+    const operandIr = operandIrType(operandTypes, block, instr.value);
     if (operandIr && operandIr.kind !== "dynamic") {
       errors.push({
         message: `dyn.truthy operand must be a dynamic IrType, got ${operandIr.kind} (#2949)`,
@@ -1165,7 +1166,7 @@ function verifyInstrStructure(
   // inline and must not route through the carrier ToNumber helper). Result
   // is f64, consumed by the numeric-abstract relational compare.
   if (instr.kind === "dyn.to_number") {
-    const operandIr = operandIrType(func, block, instr.value, localDefs);
+    const operandIr = operandIrType(operandTypes, block, instr.value);
     if (operandIr && operandIr.kind !== "dynamic") {
       errors.push({
         message: `dyn.to_number operand must be a dynamic IrType, got ${operandIr.kind} (#2949)`,
@@ -1183,7 +1184,7 @@ function verifyInstrStructure(
   // carrier helper). Result is i32, satisfying downstream condValue rules.
   if (instr.kind === "dyn.eq") {
     for (const operand of [instr.lhs, instr.rhs]) {
-      const operandIr = operandIrType(func, block, operand, localDefs);
+      const operandIr = operandIrType(operandTypes, block, operand);
       if (operandIr && operandIr.kind !== "dynamic") {
         errors.push({
           message: `dyn.eq operand must be a dynamic IrType, got ${operandIr.kind} (#2949)`,
@@ -1204,7 +1205,7 @@ function verifyInstrStructure(
       ["recv", instr.recv],
       ["key", instr.key],
     ] as const) {
-      const operandIr = operandIrType(func, block, operand, localDefs);
+      const operandIr = operandIrType(operandTypes, block, operand);
       if (operandIr && operandIr.kind !== "dynamic") {
         errors.push({
           message: `dyn.member_get ${label} must be a dynamic IrType, got ${operandIr.kind} (#3053 U1)`,
@@ -1229,7 +1230,7 @@ function verifyInstrStructure(
       ["key", instr.key],
       ["value", instr.value],
     ] as const) {
-      const operandIr = operandIrType(func, block, operand, localDefs);
+      const operandIr = operandIrType(operandTypes, block, operand);
       if (operandIr && operandIr.kind !== "dynamic") {
         errors.push({
           message: `dyn.member_set ${label} must be a dynamic IrType, got ${operandIr.kind} (#3795)`,
@@ -1258,6 +1259,7 @@ function verifyBlock(
   // #3954 phase 3 (W3) — the tag domain this IR belongs to, threaded from
   // `verifyIrFunction` rather than reached as a global at the point of use.
   domain: TagDomain,
+  operandTypes: ReadonlyMap<IrValueId, IrType>,
 ): void {
   const here = block.id as number;
   // #1850 — cross-block dominance: a use whose value is defined in a *different*
@@ -1390,7 +1392,7 @@ function verifyBlock(
       // Per-instruction structural (type-system) rules — extracted so the
       // scope walk stays readable (#2952 slice 4; the checks need only the
       // instr + operand types, none of the walk state).
-      verifyInstrStructure(instr, func, block, localDefs, errors, domain);
+      verifyInstrStructure(instr, func, block, operandTypes, errors, domain);
 
       if (instr.result !== null) {
         if (defs.has(instr.result)) {
@@ -1693,50 +1695,16 @@ function collectUses(instr: IrBlock["instrs"][number]): readonly IrValueId[] {
   }
 }
 
-/**
- * Return the IrType of an SSA value within the given block context.
- * Scans params + earlier instructions (in any earlier block). Returns `null`
- * if the value isn't locally visible — the SSA-scope check reports that
- * separately, so we skip the type check silently.
- */
-function operandIrType(
-  func: IrFunction,
-  block: IrBlock,
-  v: IrValueId,
-  _localDefs: ReadonlySet<IrValueId>,
-): import("../core/types.js").IrType | null {
-  for (const p of func.params) {
-    if (p.value === v) return p.type;
-  }
-  // Scan all blocks — the SSA invariant allows earlier-defined values from
-  // predecessor blocks to be used here. A full dominator check is Phase-3.
-  // #1844: descend into nested if/try/loop/for-of buffers so a value defined
-  // inside one of them (e.g. an `if`-arm result feeding a `return`) is found
-  // here instead of returning `null` and silently bypassing the #1798
-  // return-type assignability gate.
-  let found: import("../core/types.js").IrType | null = null;
-  for (const b of func.blocks) {
-    for (const inst of b.instrs) {
-      forEachInstrDeep(inst, (i) => {
-        if (found === null && i.result === v && i.resultType) found = i.resultType;
-      });
-      if (found !== null) return found;
-    }
-  }
-  // Block args of the containing block carry types in `blockArgTypes`.
-  for (let i = 0; i < block.blockArgs.length; i++) {
-    if (block.blockArgs[i] === v) return block.blockArgTypes[i] ?? null;
-  }
-  return null;
+/** SSA scope and dominance are checked separately from operand types. */
+function operandIrType(operandTypes: ReadonlyMap<IrValueId, IrType>, block: IrBlock, v: IrValueId): IrType | null {
+  const type = operandTypes.get(v);
+  if (type !== undefined) return type;
+  const index = block.blockArgs.indexOf(v);
+  return index < 0 ? null : (block.blockArgTypes[index] ?? null);
 }
 
-function operandValType(
-  func: IrFunction,
-  block: IrBlock,
-  v: IrValueId,
-  localDefs: ReadonlySet<IrValueId>,
-): ValType | null {
-  const t = operandIrType(func, block, v, localDefs);
+function operandValType(operandTypes: ReadonlyMap<IrValueId, IrType>, block: IrBlock, v: IrValueId): ValType | null {
+  const t = operandIrType(operandTypes, block, v);
   if (!t) return null;
   if (t.kind === "val") return t.val;
   return null;
@@ -2063,8 +2031,8 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "vec.set_length": "checked",
 
   // --- checked-elsewhere (13) --------------------------------------------
-  // `verifyInstrStructure` owns these: it needs `operandIrType` (a whole-
-  // function scan) plus the block/localDefs walk state, which `checkInstr`
+  // `verifyInstrStructure` owns these: it needs the structural operand
+  // index and the current block, which `checkInstr`
   // does not have. Re-implementing them here would duplicate, not add.
   box: { skip: "checked-elsewhere: union-membership + no-re-box rules in verifyInstrStructure (#2949 R1)" },
   unbox: {
