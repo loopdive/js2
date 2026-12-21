@@ -46,7 +46,7 @@ export function assertPreparedIrClassLayouts(program: Pick<PreparedIrProgram, "a
       if (declared !== preparedIrClassLayoutKey(shape))
         invalid(`class ${shape.classId} contradicts its declared complete layout`);
     }
-    for (const key of keys) if (key !== "asyncRuntime") visit(field(key));
+    for (const key of keys) if (key !== "asyncRuntime") visit((value as Record<string, unknown>)[key]);
   };
   visit(program.ir);
   visit(program.abi.entries);

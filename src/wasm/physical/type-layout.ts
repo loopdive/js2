@@ -69,7 +69,10 @@ export function indexPhysicalTypes(types: readonly TypeDef[]): PhysicalTypeTable
   return { entries, recordRanges, explicitGroups };
 }
 
-/** The definition at one flattened type index, or undefined outside the index space. Reads the live records. */
+/**
+ * The definition at one flattened type index, or undefined outside the index space, without building the whole index.
+ * Reads the live records and does not check them: malformed records are {@link indexPhysicalTypes}'s to refuse.
+ */
 export function physicalTypeDefinition(
   types: readonly TypeDef[],
   typeIndex: number,

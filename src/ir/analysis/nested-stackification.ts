@@ -21,6 +21,7 @@ export interface NestedStackificationInput {
   readonly definitionPoints: ReadonlyMap<IrValueId, LexicalPoint>;
   readonly usePoints: ReadonlyMap<IrValueId, readonly LexicalUsePoint[]>;
   readonly instructionsByRegion: ReadonlyMap<number, readonly IrInstr[]>;
+  readonly effects: Map<IrInstr, IrEffects>;
 }
 
 export interface NestedPlacementInput {
@@ -69,8 +70,8 @@ export function stackifyMovableNestedValues(input: NestedStackificationInput): v
     definitionPoints,
     usePoints,
     instructionsByRegion,
+    effects,
   } = input;
-  const effects = new Map<IrInstr, IrEffects>();
   for (const value of [...crossBlock]) {
     const defPoint = definitionPoints.get(value);
     const uses = usePoints.get(value);

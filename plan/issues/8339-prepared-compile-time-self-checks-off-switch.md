@@ -1,7 +1,8 @@
 ---
 id: 8339
 title: "Prepared path: skip the remaining self-checks when they are switched off, and stop rebuilding the type table per reference"
-status: in-progress
+status: done
+completed: 2026-12-21
 sprint: current
 created: 2026-12-21
 updated: 2026-12-21
@@ -47,8 +48,13 @@ shows self-checks that ignore the `JS2WASM_VALIDATE_PREPARED` switch of #7380, a
 Acceptance criteria:
 
 1. Output bytes are unchanged, with the switch on and off.
-2. The existing tampering tests still fail closed with the switch on.
+2. The existing tampering tests give the same result as before with the switch on. (Five tests in
+   `tests/issue-3518-closure-coordinate-audits.test.ts` and two in `tests/issue-3518-typed-program-preparation.test.ts`
+   already fail on f7a235c5be.)
 3. Code quality: no new flag, no new cache with an invalidation rule, no check deleted.
+
+Left as is: `AllocSiteRegistry.restorePreparationData` now has one production caller, but the relocation tests pin its
+identity and joint restoration. Removing it belongs to #7380.
 
 ## Result
 

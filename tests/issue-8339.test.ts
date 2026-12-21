@@ -18,9 +18,10 @@ log.push(apply(function (v) { return v + 1; }, new Point(20).double()));
 if (log[0] !== 41) throw new Error("wrong result");
 `;
 
-async function binary(validate: boolean): Promise<Uint8Array> {
+function compileProgram(validate: boolean, options: { standaloneAllocationOwnerExport?: string } = {}) {
   setPreparedValidation(validate);
-  const result = await compile(SOURCE, {
+  return compile(SOURCE, {
+    ...options,
     wholeProgram: { kind: "prepared-program-required", version: 1 },
     allowJs: true,
     fileName: "test.js",
@@ -28,6 +29,10 @@ async function binary(validate: boolean): Promise<Uint8Array> {
     target: "standalone",
     scriptGoal: true,
   });
+}
+
+async function binary(validate: boolean): Promise<Uint8Array> {
+  const result = await compileProgram(validate);
   if (!result.success) throw new Error(JSON.stringify(result.errors));
   return result.binary;
 }
@@ -39,6 +44,16 @@ describe("#8339 Prepared compile time", () => {
     expect(checked.length).toBeGreaterThan(0);
     expect(Buffer.from(unchecked).equals(Buffer.from(checked))).toBe(true);
   }, 120_000);
+
+  it.each([true, false])(
+    "refuses allocation owner stamping by name with the self-checks %s",
+    async (validate) => {
+      const result = await compileProgram(validate, { standaloneAllocationOwnerExport: "__own" });
+      expect(result.success).toBe(false);
+      expect(JSON.stringify(result.errors)).toContain("allocation-owner-demand");
+    },
+    120_000,
+  );
 
   it("observes the module only with the self-checks on", () => {
     const module = { types: [] } as unknown as Parameters<typeof observeModuleData>[0];
