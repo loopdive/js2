@@ -1,10 +1,11 @@
 ---
 id: 8297
 title: "Prepared IR path: Date's strings — Date(), Date.prototype.toString, ToPrimitive of a Date, new Date(string | object)"
-status: in-progress
+status: done
 assignee: ttraenkler/claude-es5
 created: 2026-12-21
 updated: 2026-12-21
+completed: 2026-12-21
 priority: high
 horizon: s
 feasibility: medium
@@ -88,3 +89,65 @@ Acceptance:
 - Code quality: no second Date algorithm (one formatter, one parser, one ThisTimeValue); every new or moved function
   under 300 lines; the Date conversion arm in the same shape as its sibling family arms; no dead parameter or
   unreachable branch; no new abort reason.
+
+## Results
+
+Measured 2026-12-21 with local scoped runs: IR path (`TEST262_COMPILER_PATH=ir`), standalone, quickjs eval engine,
+`TEST262_ORACLE_MODE` unset (`tests/test262-chunk-dynamic.test.ts` with a path filter). Base = main `702ed062d0`;
+head = this branch: the first 180 files on `b295754d45`, the other 1233 and every recheck on `bf1a307488` (main
+`f266736ae8` merged, whose two PRs, #8327 and #8328, touch no Date code, and the parser's dead locals removed). The box
+ran at load 9 to 20 on 4 CPUs (other sessions' runs), so head's first pass hit 130 compile timeouts and base's 30.
+Every timeout on either side (142 files) was run again on both sides at the same time with a 120 s compile ceiling
+(`TEST262_COMPILE_TIMEOUT_MS=120000`); the counts use those rows. The relational set ran with the 120 s ceiling
+throughout.
+
+| set | base | head |
+| --- | --- | --- |
+| the 10 target files | 0 / 10 | **10 / 10** |
+| the five directories' ES5 and ES2015 files (1413) | 1312 pass, 70 fail, 31 compile error | **1333 pass**, 49 fail, 31 compile error |
+| relational and equality operators' ES5 and ES2015 files (225) | 219 pass, 6 compile error | 219 pass, 6 compile error (the same files) |
+
+- Neighbours: 21 fail → pass, no pass → not-pass. Beyond the ten targets: eleven ES2015 `built-ins/Date/value-*`
+  files (`new Date(object)` through ToPrimitive: `valueOf`, `toString` and `@@toPrimitive` calls, errors and results).
+- Compile time: the 142 files run on both sides at once compiled in the same time (median head/base ratio 1.003,
+  10th to 90th percentile 0.92 to 1.09), so the extra first-pass timeouts were load. One `propertyHelper.js` program
+  (`15.2.3.6-4-285.js`) compiles to the same binary on both sides (295,225 bytes, 614 functions).
+- Prepared byte identity (`scripts/prepared-byte-identity.mts`, 805 programs that hold no Date): identical to base.
+- Legacy compiler: with the IR inliner off (`JS2WASM_IR_INLINE=0`) the Date programs compile to the same binaries as
+  base except for the weekday bound below (`i32.const 4` → `5`). With the inliner on (the default), programs that
+  parse a Date string grow by 7 to 8 bytes (gc, standalone) or 127 to 128 bytes (WASI). Base's `__date_parse` reused
+  instruction arrays (its `skipSpaces` loop was spread into five places), and `ir-inline.ts` leaves a function with
+  shared arrays opaque. The shared builder emits a tree, so the inliner now inlines `__str_flatten` and
+  days-from-civil into it. Since #8057 the gc target compiles as standalone, so there is no separate JS-host output to
+  keep identical.
+- Fixed in both compilers: the parser's weekday test reads the code units at `i + 3` and `i + 4` but checked only
+  `i + 4 <= len`, so a four-code-unit string starting with a letter (`new Date("nope")`, `"Tue,"`) read past its end
+  and trapped. It now gives an Invalid Date, which also makes the last case of `tests/issue-2678.test.ts` pass (it
+  fails on main).
+- The parser's two dead locals (`ndig`, never used; `hasTime`, only written) are gone.
+- `tests/issue-3518-native-realm-requirements.test.ts`: the expected list gains `%Date.prototype.toString%`, plus three
+  intrinsics main's realm already holds but the list lacked (the test failed on main without them).
+
+Vitest: `issue-8297` (new, 4 cases), `issue-8154`, `issue-3518`, `issue-2164-rfc2822`, `issue-2164-formatters`,
+`issue-2164-negative-year`, `issue-2678` pass. `issue-2164-iso` passes 12 of 13: "toJSON returns null for an Invalid
+Date" fails identically on base.
+
+Not done:
+
+- A call of `Date.parse` still aborts on the Prepared path (#8154 asserts it). The realm now has the parser
+  (`js.object.date-parse`), so modelling the call is a small follow-up.
+- The parser reads ISO, RFC 2822 and `toString` forms only. `new Date("10/31/2010 08:00")` is an Invalid Date (Node:
+  a local time). The four `defineProperty` targets only store the Date, so they pass.
+- `new Date({ valueOf: function () { … } })` with the literal written inline is a front-end compile error (contextual
+  typing of the literal); a variable holding the object works.
+- Date.prototype's `@@toPrimitive` is still unmodelled. ToPrimitive tells a Date by its brand (ES5's Date object), so
+  an object that only inherits from Date.prototype converts in the numeric order.
+- The fresh-context adversarial review is still owed before the hold is released (see below).
+
+## Review
+
+Self-review against the plan's quality criteria, fixed on the branch: the Date contracts were listed twice (the
+requirements and the backend rows), now one `DATE_CONTRACTS`; a second brand check in `dynamic-date.ts`, now the shared
+`requireBrand`; the parser's dead locals; the weekday bound. The `code-review` skill run from this lane produced no
+report, and this lane cannot start a review agent, so the fresh-context adversarial review the IR quality rule asks
+for has not run yet.
