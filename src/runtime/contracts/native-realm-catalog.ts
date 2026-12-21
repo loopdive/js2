@@ -389,8 +389,10 @@ export const REALM_BRAND = {
   /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
   stringIterator: 0x8000000,
 } as const;
+export const STRING_FROM_CODE_POINT = "fromCodePoint" as const;
 export const STRING_RAW = "raw" as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
+export const NATIVE_STRING_STATICS: readonly string[] = [STRING_FROM_CHAR_CODE, STRING_FROM_CODE_POINT, STRING_RAW];
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
 export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
 /** The catalog id of `next` of the iterator objects of `kind`. */
@@ -562,7 +564,7 @@ const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
  */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Object: NATIVE_OBJECT_STATICS,
-  String: [STRING_FROM_CHAR_CODE, STRING_RAW],
+  String: NATIVE_STRING_STATICS,
   "Function.prototype": NATIVE_PROTOTYPE_METHODS["Function.prototype"],
   "Object.prototype": [...NATIVE_OBJECT_PROTOTYPE_METHODS, ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS],
   "Error.prototype": ["toString"],
@@ -627,6 +629,7 @@ const regexpMethods: readonly Method[] = [
   ["toString", 0, ["ToString"]],
 ];
 
+export const STRING_FROM_CODE_POINT_ID = realmMethodId("String", STRING_FROM_CODE_POINT);
 export const STRING_RAW_ID = realmMethodId("String", STRING_RAW);
 export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
 /** The catalog id of the intrinsic the global `name` names (`%Math%`). */
@@ -905,7 +908,7 @@ const WRAPPER_MEMBERS: Readonly<
   String: {
     statics: [
       [STRING_FROM_CHAR_CODE, 1, ["ToUint16"]],
-      ["fromCodePoint", 1, ["ToNumber", "IsIntegralNumber", "UTF16EncodeCodePoint"]],
+      [STRING_FROM_CODE_POINT, 1, ["ToNumber", "IsIntegralNumber", "UTF16EncodeCodePoint"]],
       [STRING_RAW, 1, ["ToObject", "LengthOfArrayLike", "ToString"]],
     ],
     methods: [
@@ -1110,6 +1113,7 @@ const originalValueIntrinsics: readonly string[] = [
   ...GENERATOR_METHOD_IDS,
   ...promiseRows().map(({ id }) => id),
   STRING_RAW_ID,
+  STRING_FROM_CODE_POINT_ID,
 ];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -1166,7 +1170,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     "length",
     "name",
     ...modelled.map((property) => property.key.value),
-    ...(name === "String" ? [STRING_FROM_CHAR_CODE, STRING_RAW] : []),
+    ...(name === "String" ? NATIVE_STRING_STATICS : []),
     "prototype",
   ];
   return [

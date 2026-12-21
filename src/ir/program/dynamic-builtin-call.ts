@@ -7,8 +7,11 @@
  * algorithms a method call writes at its site); any other built-in is the run-time abort, as it was before the caller
  * existed. None of them has a [[Construct]] ({@link heldNonConstructors}).
  */
+import { fromCodePoint } from "./dynamic-string-code-point.js";
 import { stringRaw } from "./dynamic-string-raw.js";
 import {
+  STRING_FROM_CODE_POINT,
+  STRING_FROM_CODE_POINT_ID,
   STRING_RAW,
   STRING_RAW_ID,
   STRING_FROM_CHAR_CODE,
@@ -34,6 +37,7 @@ const valueRungs = (program: LegalizationProgram): BuiltinRung[] =>
 // Variadic String statics consume the original argument vector.
 const stringStatics = [
   { name: STRING_FROM_CHAR_CODE, id: STRING_FROM_CHAR_CODE_ID, emit: fromCharCode },
+  { name: STRING_FROM_CODE_POINT, id: STRING_FROM_CODE_POINT_ID, emit: fromCodePoint },
   { name: STRING_RAW, id: STRING_RAW_ID, emit: stringRaw },
 ];
 const heldStringStatics = (program: LegalizationProgram) =>

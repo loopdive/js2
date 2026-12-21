@@ -64,8 +64,7 @@ import {
   isNativeNumberDecimalFormatMethod,
   REGEXP_EXEC_METHOD,
   STRING_MATCH_METHOD,
-  STRING_FROM_CHAR_CODE,
-  STRING_RAW,
+  NATIVE_STRING_STATICS,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
@@ -404,7 +403,7 @@ export function programObjects(
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
-      if (node.text === STRING_RAW || node.text === STRING_FROM_CHAR_CODE) stringStatics.add(node.text);
+      if (NATIVE_STRING_STATICS.includes(node.text)) stringStatics.add(node.text);
       namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
       if (VALUE_BUILTIN_NAMES.has(node.text) && !valueOfPresenceKeys?.has(node) && !isCalledOrDefinedMember(node)) {
