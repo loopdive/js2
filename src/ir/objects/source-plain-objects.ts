@@ -332,7 +332,7 @@ export function programObjects(
         mathOwnProperties ||= read.member !== "pow" || occurrenceIsWriteTarget(node.parent);
     }
     // (#7579) An array literal makes an array, as `Array(…)` does.
-    if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
+    if (ts.isArrayLiteralExpression(node) || ts.isTaggedTemplateExpression(node)) realmFamilies.add("array");
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
     derivedClasses ||=
