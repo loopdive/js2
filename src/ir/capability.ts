@@ -48,6 +48,7 @@
 // Anything NOT in a table defaults to "defer" — new syntax is legacy-only
 // until a row (plus a lowering) claims it.
 
+import { updatedIdentifier } from "../shared/binding-writes.js";
 import { ts, forEachChild } from "../ts-api.js";
 import { demoteToLegacy } from "../shared/contracts/ir-preparation-errors.js";
 
@@ -361,10 +362,8 @@ export function collectStringLiteralLens(
       }
     }
     if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
-      const op = node.operator;
-      if (op === ts.SyntaxKind.PlusPlusToken || op === ts.SyntaxKind.MinusMinusToken) {
-        if (ts.isIdentifier(node.operand)) disqualified.add(node.operand.text);
-      }
+      const target = updatedIdentifier(node);
+      if (target) disqualified.add(target.text);
     }
     forEachChild(node, visit); // deliberately DOES descend into nested functions
   };
