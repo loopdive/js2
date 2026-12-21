@@ -212,6 +212,10 @@ export function sourceDynamicProvenance(
     // operand, even where the checker types an assignment declaration by its left, and a function or class expression
     // is never checker `any`.
     if (yieldsRight(node)) return walk(node.right, question);
+    // Object literals and yield both reach the may-carry default. Asking TypeScript
+    // for a computed generator method's contextual type can recurse through
+    // the yield in its key back into the same object literal.
+    if (question === "may-carry" && (ts.isObjectLiteralExpression(node) || ts.isYieldExpression(node))) return true;
     // (#8349) A value the checker types with a BigInt member is the carrier: a BigInt has no other representation,
     // whichever operator or binding answers it.
     if (!isFunctionOrClassExpression(node)) {

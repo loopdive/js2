@@ -20086,6 +20086,14 @@
       "destination": "ir-core",
       "owner": "8349",
       "nextBoundary": "The front end's BigInt-carrying operators (#8349): the checker-backed route test and the helper calls over the dynamic carrier; the TypeScript half moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/dynamic/bigint-literal.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8335",
+      "nextBoundary": "The front end's BigInt literal lowering (#8335): the TypeScript literal node's digits, then one helper call on the dynamic carrier; the TypeScript half moves with from-ast's frontend half."
     }
   ]
 }

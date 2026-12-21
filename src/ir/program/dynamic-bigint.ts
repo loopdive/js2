@@ -62,8 +62,8 @@ function fromString(b: RealmConstructionBuilders, instr: IrInstr, value: IrValue
 }
 
 /**
- * (#8335) `BIGINT_LITERAL_HELPER(digits)`: the BigInt the literal's decimal `digits` spell, into the call's result.
- * StringToBigInt always answers for them, so the SyntaxError arm of {@link fromString} has no caller here.
+ * (#8335) `BIGINT_LITERAL_HELPER`'s expansion (`bigint-literal.ts`). A literal's digits always parse, so the
+ * SyntaxError arm of {@link fromString} has no caller here.
  */
 export function bigintLiteral(b: ChainBuilders, instr: Call): IrInstr[] {
   b.kinds.learn(instr.result!, ["bigint"]);

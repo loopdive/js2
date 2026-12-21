@@ -63,6 +63,19 @@ equality, `typeof`, ToString and ToBoolean. Removes nothing; no second parser, n
 Functions returning a literal, closures, object-literal members and module bindings need no change of their own: the
 literal is a dynamic value at its source, as an array literal is.
 
+### Out of scope (still refused or aborting, by name)
+
+A literal is covered where an untyped JavaScript value stands. Not covered here:
+
+- a position TypeScript annotates `bigint` or `number | bigint` (a typed parameter, variable or result);
+- a literal as a property key, `{ 1n: x }`, also in a destructuring pattern, and as an index, `"abc"[1n]`
+  (numeric-literal-like keys matter for test262: follow-up);
+- a class field initialised with a literal (follow-up, also in test262);
+- `0n ?? 7` and the logical assignments on a BigInt binding;
+- operators: `5n + 3n` and `~1n` compile and trap at run time at a named #7526 site, the others are refused at
+  build; arithmetic and comparison are #8349;
+- pre-existing, unrelated to the literal: `for (k in 5n)` traps without a named reason.
+
 ### Acceptance
 
 - Correctness: literals answer like node for `typeof`, strict equality, ToString (decimal, hex source, separators, a
@@ -70,7 +83,7 @@ literal is a dynamic value at its source, as an array literal is.
   with one wrong expectation, which must throw.
 - No pass lost on a 400-file sample of the files passing in the official run, on the ES5 sample and on the ES2018 /
   ES2026 passing lists.
-- Code quality: the lowering in its own module, the legalization beside `bigintOf`, one line in each table it joins;
+- Code quality: the lowering in its own module, classified in `scripts/compiler-boundaries.json`, the legalization beside `bigintOf`, one line in each table it joins;
   no new instruction kind, no special case in a shared switch, `from-ast.ts` grows by the arm and the import only.
 
 ## Result

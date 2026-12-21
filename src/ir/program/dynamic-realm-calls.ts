@@ -245,10 +245,7 @@ export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
   instr.target.binding.kind === "runtime" &&
   instr.target.binding.symbol === ARRAY_LITERAL_HELPER;
 
-/**
- * (#8335) The front end's helper symbol for a BigInt literal (`bigint-literal.ts`): its operand is the literal's value
- * in decimal digits, a string. The legalization writes it as the realm's exact BigInt (`bigintLiteral`).
- */
+/** (#8335) The front end's helper symbol for a BigInt literal (`bigint-literal.ts`). */
 export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
 
 /**
