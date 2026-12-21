@@ -756,6 +756,7 @@ function operands(
       ];
     }),
     propertyStringType: input.strings.layout.anyStrTypeIdx,
+    propertySymbolType: lookup.symbols.types.symbol.typeIndex,
     provenOwnMisses: pack.requests.requirements.intrinsics.flatMap((row, index) => {
       if (!row.identityOnly) return [];
       // The bag lookup has already missed. A seeded key can be absent after
@@ -765,7 +766,11 @@ function operands(
         if (configurable && typeof key === "string") keys.add(key);
       }
       for (const member of pack.requests.requirements.intrinsics) {
-        if (member.behavior === "object-prototype-method" && provesConstructorOwnMiss(row.id, member.initialName))
+        if (
+          (member.behavior === "object-prototype-method" ||
+            member.id === realmMethodId("Function.prototype", member.initialName)) &&
+          provesConstructorOwnMiss(row.id, member.initialName)
+        )
           keys.add(member.initialName);
       }
       return [
