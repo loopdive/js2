@@ -236,10 +236,10 @@ function catchRedeclarationWritesParameter(clause: ts.CatchClause, list: ts.Vari
   const parameter = simpleCatchParameter(clause)?.text;
   return (
     parameter !== undefined &&
-    (isForOfVarHeadList(list) ||
-      list.declarations.every(
-        (declaration) => ts.isIdentifier(declaration.name) || !bindingNames(declaration.name).includes(parameter),
-      ))
+    (list.declarations.every(
+      (declaration) => ts.isIdentifier(declaration.name) || !bindingNames(declaration.name).includes(parameter),
+    ) ||
+      isForOfVarHeadList(list))
   );
 }
 
