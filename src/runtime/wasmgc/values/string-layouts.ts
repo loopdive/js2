@@ -3,6 +3,8 @@
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { FieldDef, ArrayTypeDef } from "../../../wasm/model/module-records.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 
 type StringScalar = Exclude<ValType, { kind: "ref" | "ref_null" }>;
 interface StringStructShape<R, P> {
@@ -122,12 +124,17 @@ export const NATIVE_STR_FIELD_LEN = 0;
 export const NATIVE_STR_FIELD_OFF = 1;
 export const NATIVE_STR_FIELD_DATA = 2;
 
-/** Field `fieldIdx` of the `$NativeString` (type `nativeStrTypeIdx`) in local `local`, pushed. */
-export function nativeStrField(local: number, nativeStrTypeIdx: number, fieldIdx: number): Instr[] {
+/** Field `field` of the flat string (type `flatType`) in local `local`, pushed. */
+export function flatStringField(local: number, flatType: number, field: number): NeutralInstr[] {
   return [
     { op: "local.get", index: local },
-    { op: "struct.get", typeIdx: nativeStrTypeIdx, fieldIdx },
+    { op: "record.get", type: flatType, field },
   ];
+}
+
+/** `flatStringField` for a body that still names WasmGC instructions. */
+export function nativeStrField(local: number, nativeStrTypeIdx: number, fieldIdx: number): Instr[] {
+  return neutralToGc(flatStringField(local, nativeStrTypeIdx, fieldIdx));
 }
 
 /** `data = flat.data; start = flat.off; end = flat.off + flat.len`: the code units of the flat string in `flat`. */

@@ -22,6 +22,7 @@ import {
   buildStringCopyTreeDefinition,
   buildStringFlattenDefinition,
 } from "../src/runtime/wasmgc/values/string-flatten-bodies.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 import { buildStringUtf8ToFlatDefinition } from "../src/runtime/wasmgc/values/string-utf8-decode-bodies.js";
 import { projectFlattenAdapterStaging } from "../scripts/verify-native-scanner-source-preservation.mjs";
 import { emitBinary } from "../src/emit/binary.js";
@@ -219,7 +220,7 @@ function buildModule(importCount: number) {
     kind: "present",
     handle: pack.utf8Decoder!.handle,
   });
-  expect(pack.copyTree.object.body).toEqual(canonical.body);
+  expect(pack.copyTree.object.body).toEqual(neutralToGc(canonical.body));
   expect(pack.copyTree.object.locals).toEqual(canonical.locals);
   for (const entry of entries) {
     tx.fillFunction(entry.token, probeDefinition(entry.tree, entry.mode, state));
@@ -356,6 +357,7 @@ function legacy(utf8Storage: boolean, options: { stale?: boolean; throwDecoder?:
   const selections: unknown[] = [],
     worklists: number[] = [];
   const dependencies = {
+    neutralToGc,
     addFuncType: (...args: Parameters<typeof addFuncType>) => {
       events.push("type");
       return addFuncType(...args);

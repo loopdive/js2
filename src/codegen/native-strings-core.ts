@@ -19,6 +19,7 @@
  */
 import type { Instr, ValType } from "../ir/types.js";
 import type { WasmFunction } from "../wasm/model/module-records.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 import {
   buildStringCopyTreeDefinition,
   buildStringFlattenDefinition,
@@ -115,7 +116,7 @@ export function emitStrFlattenHelpers(shared: NativeStrShared): void {
       name: "__str_utf8_to_flat",
       typeIdx,
       locals: definition.locals,
-      body: definition.body,
+      body: neutralToGc(definition.body),
       exported: false,
     });
     utf8Decoder = { kind: "present", handle: funcIdx };
@@ -125,7 +126,7 @@ export function emitStrFlattenHelpers(shared: NativeStrShared): void {
   // A decoder construction failure propagates before any completion is claimed.
   const copyTreeDefinition = buildStringCopyTreeDefinition(ctx, copyTreeWorklistType, utf8Decoder);
   copyTreeFunction.locals = copyTreeDefinition.locals;
-  copyTreeFunction.body = copyTreeDefinition.body;
+  copyTreeFunction.body = neutralToGc(copyTreeDefinition.body);
 
   // --- $__str_flatten(s: ref $AnyString) -> ref $NativeString ---
   // If s is already a FlatString, returns it. Otherwise flattens the rope tree.
@@ -161,7 +162,7 @@ export function emitStrFlattenHelpers(shared: NativeStrShared): void {
       name: "__str_flatten",
       typeIdx,
       locals: definition.locals,
-      body: definition.body,
+      body: neutralToGc(definition.body),
       exported: false,
     });
   }

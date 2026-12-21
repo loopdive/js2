@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { castFlatReads, flattenLocals } from "./string-flat-params.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
@@ -9,11 +10,11 @@ export type StringEqualityLayout = Pick<
 >;
 
 /** Exact donor core, before the canonical flat-access cast wrapper. */
-export function buildStringEqualityBody(
+function buildStringEqualityBody(
   layout: StringEqualityLayout,
   lazy: boolean,
-  flattenPreamble: readonly Instr[],
-): Instr[] {
+  flattenPreamble: readonly NeutralInstr[],
+): NeutralInstr[] {
   const { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx, hashedStrTypeIdx } = layout;
   const lenTypeIdx = lazy ? layout.anyStrTypeIdx : strTypeIdx;
   return [
@@ -23,7 +24,7 @@ export function buildStringEqualityBody(
     // without touching the character data.
     { op: "local.get", index: 0 },
     { op: "local.get", index: 1 },
-    { op: "ref.eq" },
+    { op: "object.same" },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -31,13 +32,13 @@ export function buildStringEqualityBody(
     },
     // len = a.len
     { op: "local.get", index: 0 },
-    { op: "struct.get", typeIdx: lenTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: lenTypeIdx, field: 0 },
     { op: "local.set", index: 2 }, // len
 
     // if a.len != b.len return 0
     { op: "local.get", index: 2 },
     { op: "local.get", index: 1 },
-    { op: "struct.get", typeIdx: lenTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: lenTypeIdx, field: 0 },
     { op: "i32.ne" },
     {
       op: "if",
@@ -55,28 +56,28 @@ export function buildStringEqualityBody(
     ...(hashedStrTypeIdx >= 0
       ? ([
           { op: "local.get", index: 0 },
-          { op: "ref.test", typeIdx: hashedStrTypeIdx },
+          { op: "object.is", type: hashedStrTypeIdx },
           {
             op: "if",
             blockType: { kind: "empty" },
             then: [
               { op: "local.get", index: 1 },
-              { op: "ref.test", typeIdx: hashedStrTypeIdx },
+              { op: "object.is", type: hashedStrTypeIdx },
               {
                 op: "if",
                 blockType: { kind: "empty" },
                 then: [
                   { op: "local.get", index: 0 },
-                  { op: "ref.cast", typeIdx: hashedStrTypeIdx },
-                  { op: "struct.get", typeIdx: hashedStrTypeIdx, fieldIdx: 3 },
+                  { op: "object.as", type: hashedStrTypeIdx },
+                  { op: "record.get", type: hashedStrTypeIdx, field: 3 },
                   { op: "local.tee", index: 8 },
                   {
                     op: "if",
                     blockType: { kind: "empty" },
                     then: [
                       { op: "local.get", index: 1 },
-                      { op: "ref.cast", typeIdx: hashedStrTypeIdx },
-                      { op: "struct.get", typeIdx: hashedStrTypeIdx, fieldIdx: 3 },
+                      { op: "object.as", type: hashedStrTypeIdx },
+                      { op: "record.get", type: hashedStrTypeIdx, field: 3 },
                       { op: "local.tee", index: 9 },
                       {
                         op: "if",
@@ -98,7 +99,7 @@ export function buildStringEqualityBody(
               },
             ],
           },
-        ] satisfies Instr[])
+        ] satisfies NeutralInstr[])
       : []),
 
     // (#4157) Everything above answered without a flat buffer; the loop below
@@ -107,22 +108,22 @@ export function buildStringEqualityBody(
 
     // aOff = a.off
     { op: "local.get", index: 0 },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: strTypeIdx, field: 1 },
     { op: "local.set", index: 6 },
 
     // bOff = b.off
     { op: "local.get", index: 1 },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: strTypeIdx, field: 1 },
     { op: "local.set", index: 7 },
 
     // aData = a.data
     { op: "local.get", index: 0 },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
+    { op: "record.get", type: strTypeIdx, field: 2 },
     { op: "local.set", index: 4 },
 
     // bData = b.data
     { op: "local.get", index: 1 },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
+    { op: "record.get", type: strTypeIdx, field: 2 },
     { op: "local.set", index: 5 },
 
     // i = 0
@@ -149,12 +150,12 @@ export function buildStringEqualityBody(
             { op: "local.get", index: 6 },
             { op: "local.get", index: 3 },
             { op: "i32.add" },
-            { op: "array.get_u", typeIdx: strDataTypeIdx },
+            { op: "sequence.get_unsigned", type: strDataTypeIdx },
             { op: "local.get", index: 5 },
             { op: "local.get", index: 7 },
             { op: "local.get", index: 3 },
             { op: "i32.add" },
-            { op: "array.get_u", typeIdx: strDataTypeIdx },
+            { op: "sequence.get_unsigned", type: strDataTypeIdx },
             { op: "i32.ne" },
             {
               op: "if",
@@ -178,7 +179,7 @@ export function buildStringEqualityBody(
   ];
 }
 
-export function buildStringEqualityLocals(layout: StringEqualityLayout): LocalDef[] {
+function buildStringEqualityLocals(layout: StringEqualityLayout): LocalDef[] {
   return [
     { name: "len", type: { kind: "i32" } },
     { name: "i", type: { kind: "i32" } },
@@ -196,7 +197,7 @@ export function buildStringEqualityDefinition(
   layout: StringEqualityLayout,
   flattenHandle: number,
   lazy: boolean,
-): { locals: LocalDef[]; body: Instr[] } {
+): NeutralFunction {
   const flatten = flattenLocals(layout.nativeStrTypeIdx, flattenHandle, [0, 1]);
   const body = buildStringEqualityBody(layout, lazy, lazy ? flatten : []);
   return {

@@ -7,6 +7,7 @@ import {
   type StringEncoding,
 } from "../runtime/wasmgc/values/string-literal-bodies.js";
 export { nativeStringLiteralHash, type StringEncoding } from "../runtime/wasmgc/values/string-literal-bodies.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 import type { Instr, ValType } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
@@ -34,7 +35,7 @@ export function nativeStringLiteralMaterialization(
 ): NativeStringLiteralMaterialization {
   const plan = planNativeStringLiteral(ctx, ctx.utf8Storage, value, encoding);
   return plan.kind === "global"
-    ? { kind: "global", globalIdx: internNativeStringLiteral(ctx, plan.key, plan.refTypeIdx, plan.init) }
+    ? { kind: "global", globalIdx: internNativeStringLiteral(ctx, plan.key, plan.refTypeIdx, neutralToGc(plan.init)) }
     : { kind: "callable", funcIdx: ensureOversizedNativeStringLiteralHelper(ctx, plan) };
 }
 
@@ -100,7 +101,7 @@ function ensureOversizedNativeStringLiteralHelper(
     name: `__strlit_materialize_${helperOrdinal}`,
     typeIdx,
     locals,
-    body,
+    body: neutralToGc(body),
     exported: false,
   });
   ctx.nativeStrHelpers.set(cacheKey, funcIdx);
