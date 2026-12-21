@@ -528,7 +528,15 @@ function qualifyingSites(
 /** A discarded global eval with a fresh lexical environment and proven declaration effects. */
 function globalDeclarationEvalText(site: ts.CallExpression, publishing = false): string | undefined {
   const parsed = literalEvalSite(site);
-  if (!parsed || !discardsValue(site) || !runsInGlobalCode(site, parsed.direct) || parsed.text.startsWith("#!")) return;
+  // Indirect eval never inherits strictness. A strict caller is compatible
+  // with the called Script when the eval text has its own strict directive.
+  if (
+    !parsed ||
+    !discardsValue(site) ||
+    !runsInGlobalCode(site, parsed.direct || parsed.script.bodyIsStrict) ||
+    parsed.text.startsWith("#!")
+  )
+    return;
   if (!publishing && parsed.direct && parsed.script.evalIsStrict && parsed.names.varNames.size)
     return strictGlobalVarText(site.getSourceFile(), parsed);
   const { text, script, names } = parsed;
