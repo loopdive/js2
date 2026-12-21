@@ -947,7 +947,11 @@ function refuseImplicitDynamicFlows(
   globals: RealmGlobals,
   converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
   landingReturns: ReadonlySet<ts.SignatureDeclaration>,
+  sourceFiles: readonly ts.SourceFile[],
 ): void {
+  // Match preparedRealmLiteral. Only object and array literals owned by this program
+  // store each initializer as a boxed value, regardless of contextual typing.
+  const ownsLiterals = nativeDynamicLane(policy) && roots.every((root) => sourceFiles.includes(root.getSourceFile()));
   const any = checker.getAnyType();
   const visit = (node: ts.Node): void => {
     if ((ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && aborted(node)) return;
@@ -959,6 +963,14 @@ function refuseImplicitDynamicFlows(
       converted ||
       ((ts.isCallExpression(e) || ts.isNewExpression(e)) && converts(e)) ||
       realmBuiltinOperand(e, globals) ||
+      // A static property key is not a value read. Computed keys still visit their expressions.
+      (ts.isPropertyAssignment(parent) && parent.name === e) ||
+      (ownsLiterals && ts.isArrayLiteralExpression(parent) && sourceFiles.includes(parent.getSourceFile())) ||
+      (ownsLiterals &&
+        ts.isPropertyAssignment(parent) &&
+        parent.initializer === e &&
+        ts.isObjectLiteralExpression(parent.parent) &&
+        sourceFiles.includes(parent.getSourceFile())) ||
       isTypedByAssignmentPattern(e);
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {
       const contextual = checker.getContextualType(node) ?? inferredResult(checker, node);
@@ -1146,7 +1158,17 @@ function legalizeSourceDynamicValues(
       const owner = owners.declarationOf(fn.unitId);
       if (owner && ts.isFunctionLike(owner) && returnLands(checker, policy, fn, owner)) landingReturns.add(owner);
     }
-    refuseImplicitDynamicFlows(checker, policy, roots, carries, owners.aborted, globals, converts, landingReturns);
+    refuseImplicitDynamicFlows(
+      checker,
+      policy,
+      roots,
+      carries,
+      owners.aborted,
+      globals,
+      converts,
+      landingReturns,
+      sourceFiles,
+    );
   }
   legalizeDynamicAllocations(legalized, allocations);
   return legalized;
