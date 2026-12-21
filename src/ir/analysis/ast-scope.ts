@@ -593,21 +593,31 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   const mutates = writes.size + deletes.size > 0;
   if ((computedReads && (mutates || isNestedDeclaration(fn))) || (ts.isFunctionExpression(fn) && mutates))
     use = "other";
+  if (generatorArgumentsMethod(fn) && (computedReads || mutates)) use = "other";
   if (initializesArguments && use !== "none") use = "other";
   const plan = { use, writes, deletes, extras, computedReads };
   argumentsObjectUses.set(fn, plan);
   return plan;
 }
 
+/** Sync generator methods can carry their entry values into a suspended body. */
+export function generatorArgumentsMethod(fn: ts.SignatureDeclaration): boolean {
+  return (
+    ts.isMethodDeclaration(fn) &&
+    !!fn.asteriskToken &&
+    !fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)
+  );
+}
+
 /**
  * (#7717) The key of an element access on `fn`'s own `arguments` that its entry frame serves: a literal array index,
- * or `"computed"` for a key evaluated at run time. The frame belongs to a function declaration or expression with
+ * or `"computed"` for a key evaluated at run time. Functions and sync generator methods need
  * unique identifier formals and no rest element ((#7926) a default's list reads its frame unmapped: the incoming
  * arguments); a callee position (it observes the receiver) and a nested function's access are not served.
  */
 export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration): number | "computed" | undefined {
   if (
-    !(ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) ||
+    !(ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn) || generatorArgumentsMethod(fn)) ||
     !ts.isElementAccessExpression(access) ||
     access.questionDotToken ||
     !ts.isIdentifier(access.expression) ||
@@ -639,9 +649,9 @@ export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration)
   return index;
 }
 
-/** A Prepared function expression that consumes its caller's actual argument count (and extras) at entry. */
+/** A Prepared closure that consumes its caller's actual argument count (and extras) at entry. */
 export function readsOwnArgumentsEntry(fn: ts.SignatureDeclaration): boolean {
-  if (!ts.isFunctionExpression(fn)) return false;
+  if (!ts.isFunctionExpression(fn) && !generatorArgumentsMethod(fn)) return false;
   const use = ownArgumentsObjectUse(fn);
   return use === "length" || use === "indexed";
 }

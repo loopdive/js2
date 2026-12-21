@@ -10,6 +10,7 @@ import {
   argumentsLengthReceiver,
   argumentsObjectOwner,
   argumentsUsePlan,
+  generatorArgumentsMethod,
   ownArgumentsObjectUse,
   materializesStableArguments,
   mappedArgumentNames,
@@ -141,7 +142,7 @@ function requireDynamicIncoming(incoming: readonly IrValueId[], builder: IrFunct
 
 /**
  * Everything an indexed read takes at entry, before a nested call can replace it. (#7717) A function expression's
- * frame is a declaration's; a method or accessor takes none.
+ * frame is a declaration's. Sync generator methods also take a frame for length and literal indexed reads.
  *
  * The caller sets `count` (`emitDynArgumentsLength`) after this returns, never before: reading the count clears the
  * published extras (`__extra_args`) this frame takes. The count stays the caller's because a declaration reads it only
@@ -153,7 +154,7 @@ export function functionArgumentsFrame(
   options: Pick<AstToIrOptions, "unselected" | "functionCodeStrict" | "resolver">,
   builder: IrFunctionBuilder,
 ): ArgumentsFrame | undefined {
-  if (!ts.isFunctionDeclaration(fn) && !ts.isFunctionExpression(fn)) return undefined;
+  if (!ts.isFunctionDeclaration(fn) && !ts.isFunctionExpression(fn) && !generatorArgumentsMethod(fn)) return undefined;
   const { use, writes, deletes, extras, computedReads } = argumentsUsePlan(fn);
   if (use === "indexed" && options.unselected && options.functionCodeStrict !== undefined) {
     const slots = new Map<number, MutablePosition>();
