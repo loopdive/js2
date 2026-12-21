@@ -65,6 +65,7 @@ import {
   REGEXP_EXEC_METHOD,
   STRING_MATCH_METHOD,
   STRING_FROM_CHAR_CODE,
+  STRING_RAW,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
@@ -238,7 +239,7 @@ export function programObjects(
   let iterates = false;
   let iteratesString = false;
   let readsString = false;
-  let namesFromCharCode = false;
+  const stringStatics = new Set<string>();
   let valueOfPresenceKeys: Set<ts.Node> | undefined;
   let callsStringMethods = false;
   const realmFamilies = new Set<RealmFamily>();
@@ -403,7 +404,7 @@ export function programObjects(
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
-      namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
+      if (node.text === STRING_RAW || node.text === STRING_FROM_CHAR_CODE) stringStatics.add(node.text);
       namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
       if (VALUE_BUILTIN_NAMES.has(node.text) && !valueOfPresenceKeys?.has(node) && !isCalledOrDefinedMember(node)) {
@@ -449,7 +450,7 @@ export function programObjects(
   // program holds its family (`var log`).
   for (const [name, families] of gatedMethodValues)
     if (families.some((family) => realmFamilies.has(family))) methodValues.add(name);
-  if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
+  if (readsString) for (const name of stringStatics) methodValues.add(name);
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   if (methodValues.has("valueOf") && realmFamilies.has("object"))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
