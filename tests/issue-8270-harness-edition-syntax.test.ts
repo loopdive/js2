@@ -1,5 +1,5 @@
 // #8270 — a harness self-test (test/harness/, no edition marker in its
-// frontmatter) belongs to the edition of the newest syntax in it and in the
+// frontmatter) belongs to the first edition whose grammar accepts it and the
 // harness files it includes, not to ES5 by its path. Exercised on fixture
 // test262 trees through the classifier and the IR gate's own path list.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -37,7 +37,6 @@ describe("#8270 harness self-test edition", () => {
       "test/harness/async.js": header("description: async\nflags: [async]") + "async function f() { await 1; }\n",
       "test/harness/es2015-include.js":
         header("description: include\nincludes:\n  - es5Helper.js\n  - es2015Helper.js") + "var x = 1;\n",
-      "test/harness/missing-include.js": header("description: missing\nincludes: [absent.js]") + "var x = 1;\n",
       "test/harness/tagged.js": header("description: tagged\nfeatures: [Symbol]") + "async function f() {}\n",
       "test/language/untagged-const.js": header("description: const") + "const x = 1;\n",
       "test/language/untagged-var.js": header("description: var") + "var x = 1;\n",
@@ -45,7 +44,7 @@ describe("#8270 harness self-test edition", () => {
   });
 
   it("puts each self-test in the edition of its newest syntax, its includes' syntax counted", () => {
-    expect(editionPaths(root, 5)).toEqual(["test/harness/es5.js", "test/harness/missing-include.js"]);
+    expect(editionPaths(root, 5)).toEqual(["test/harness/es5.js"]);
     expect(editionPaths(root, 2015)).toEqual([
       "test/harness/const.js",
       "test/harness/es2015-include.js",
@@ -61,6 +60,24 @@ describe("#8270 harness self-test edition", () => {
   it("reads syntax only for harness self-tests", () => {
     expect(classifyTest262File(root, "test/language/untagged-const.js")).toBe(
       classifyTest262File(root, "test/language/untagged-var.js"),
+    );
+  });
+
+  it("fails on an include the checkout lacks instead of reading it as ES5", () => {
+    const broken = fixtureTree({
+      "test/harness/missing-include.js": header("description: missing\nincludes: [absent.js]") + "var x = 1;\n",
+    });
+    expect(() => classifyTest262File(broken, "test/harness/missing-include.js")).toThrow(/absent\.js/);
+  });
+
+  it("decides by the test262-relative path, wherever the checkout lives", () => {
+    const parent = fixtureTree({});
+    const nested = join(parent, "harness", "t262");
+    mkdirSync(join(nested, "test", "language"), { recursive: true });
+    writeFileSync(join(nested, "test", "language", "arrow.js"), header("description: arrow") + "var f = (a) => a;\n");
+    writeFileSync(join(nested, "test", "language", "var.js"), header("description: var") + "var x = 1;\n");
+    expect(classifyTest262File(nested, "test/language/arrow.js")).toBe(
+      classifyTest262File(nested, "test/language/var.js"),
     );
   });
 });
@@ -105,6 +122,13 @@ const CONSTRUCTS: [string, string, number][] = [
   ["public class field", "class C { x = 1; }", 2022],
   ["private class member", "class C { #x; }", 2022],
   ["class static block", "class C { static {} }", 2022],
+  ["trailing comma in parameters", "function f(a,) {}", 2017],
+  ["trailing comma in arguments", "function f() {} f(1,); new f(1,);", 2017],
+  ["hashbang", "#!/usr/bin/env node\nvar x = 1;", 2023],
+  ["let as an ES5 identifier", "var let = []; let[0] = 1;", 5],
+  ["regular-expression u flag", "var r = /a/u;", 2015],
+  ["binary literal", "var n = 0b1;", 2015],
+  ["numeric separator", "var n = 1_000;", 2021],
 ];
 
 describe("#8270 syntax read per construct", () => {
@@ -112,15 +136,16 @@ describe("#8270 syntax read per construct", () => {
   beforeAll(() => {
     root = fixtureTree(
       Object.fromEntries(
+        // Source first, so a hashbang is the file's first line.
         CONSTRUCTS.map(([, source], i) => [
           `test/harness/construct-${i}.js`,
-          header("description: row") + source + "\n",
+          `${source}\n${header("description: row")}`,
         ]),
       ),
     );
   });
 
-  it.each(CONSTRUCTS.map((row, i) => [...row, i] as const))("%s → %i", (_name, _source, edition, i) => {
+  it.each(CONSTRUCTS.map(([name, , edition], i) => [name, edition, i] as const))("%s → %i", (_name, edition, i) => {
     expect(classifyTest262File(root, `test/harness/construct-${i}.js`)).toBe(edition);
   });
 });
