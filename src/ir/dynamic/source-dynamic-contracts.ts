@@ -189,14 +189,15 @@ export const stringTypedOf =
     mayBeString(checker.getTypeAtLocation(node));
 
 /**
- * Whether `declaration`'s contracts are on the native lane, which is for synchronous functions no host calls: an
+ * Whether `declaration`'s contracts are on the native lane, which is for functions no host calls ((#8330) an async
+ * one too: its call answers its promise object): an
  * `export` modifier (also `export default`) leaves it here, unless (#7833) the export is the declaration's function
  * value or (#8050) the export does not leave the program. A function exported by name (`export { f }`) keeps the
  * native contract, and the presentation's export join refuses it unless its export is its value, since its slots are
  * not the host's.
  */
 function nativeContractLane(policy: LanePolicy, declaration: ts.FunctionDeclaration | undefined): boolean {
-  if (policy.backend !== "wasmgc" || hasModifier(declaration, ts.SyntaxKind.AsyncKeyword)) return false;
+  if (policy.backend !== "wasmgc") return false;
   const hostCalled = declaration !== undefined && policy.hostCalled(declaration);
   return policy.target === "standalone" && !hostCalled;
 }
@@ -233,6 +234,8 @@ function sourceDynamicResult(
   carries: Carries,
 ): IrType | undefined {
   if (!nativeContractLane(policy, declaration)) return undefined;
+  // (#8330) An async declaration's call answers its promise object, whatever its body returns.
+  if (hasModifier(declaration, ts.SyntaxKind.AsyncKeyword)) return { kind: "dynamic" };
   const signature = checker.getSignatureFromDeclaration(declaration);
   if (!signature) return undefined;
   const resultIsAny = checker.getReturnTypeOfSignature(signature) === checker.getAnyType();

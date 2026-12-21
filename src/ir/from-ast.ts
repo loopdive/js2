@@ -1960,8 +1960,16 @@ export function lowerFunctionAstToIr(
   // `unwrapPromiseType`); the #1796 call-site consumption contract owns the
   // Promise wrap for thenable consumers. Async METHODS are out of C-1 scope
   // (the selector never claims them), so the declaration-only check is safe.
+  // (#8330) An async declaration whose contract answers its promise object (the native lane) is a coroutine: its
+  // entry binds, and its body is its body unit's, as a generator's.
+  const isCoroutine =
+    ts.isFunctionDeclaration(fn) &&
+    isAsyncFunction(fn) &&
+    options.lowersGeneratorFunctions === true &&
+    options.returnTypeOverride?.kind === "dynamic";
+  const suspends = isGenerator || isCoroutine;
   const isAsync =
-    !isGenerator &&
+    !suspends &&
     !isCtor &&
     ts.isFunctionDeclaration(fn) &&
     !!fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword);
@@ -1981,7 +1989,7 @@ export function lowerFunctionAstToIr(
       (options.returnTypeOverride === undefined && effectiveReturnTypeNode?.kind === ts.SyntaxKind.VoidKeyword));
   const returnType: IrType | null = eagerGenerator
     ? irVal({ kind: "externref" })
-    : isGenerator
+    : suspends
       ? irDynamic()
       : // #3000-C: a constructor returns the constructed instance — `(ref $struct)`.
         isCtor
@@ -2162,7 +2170,7 @@ export function lowerFunctionAstToIr(
   const stmts = fn.body.statements;
   // Constructors, synchronous zero-result bodies and (#8038) a lowered generator's have valid empty
   // completion, as (#8167) a derived constructor's `undefined`. Value-returning and async contracts stay explicit.
-  const emptyVoidBody = (returnType === null && !isAsync) || isGenerator;
+  const emptyVoidBody = (returnType === null && !isAsync) || suspends;
   if (!isCtor && !emptyVoidBody && !derivedFrame && stmts.length < 1) {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: Phase 1 expects at least 1 statement in ${name}`);
   }
@@ -2175,7 +2183,7 @@ export function lowerFunctionAstToIr(
   const { i32Slots, emptyArrayInference } = planI32ArrayElements(
     fn,
     mutatedLets,
-    isGenerator,
+    suspends,
     options.oracle ?? (options.checker ? checkerOracleOf(options.checker) : undefined),
   );
   const cx: LowerCtx = {
@@ -2278,12 +2286,14 @@ export function lowerFunctionAstToIr(
     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
   });
   // (#8124) A class method receives its function object; a declaration reads its module home.
-  if (isGenerator)
+  if (isCoroutine) generatorClosures.refuseThrowingAsyncEntry(fn.parameters, name);
+  if (suspends)
     lowerGeneratorClosureStart(
       (body) => lowerStatementList(stmts, body),
       undefined,
       functionObject ?? lowerResolvedModuleBindingRead(name, generatorHome(options.ownFunctionObject, name), cx),
       cx,
+      isCoroutine,
     );
   else if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
   else lowerStatementList(stmts, cx);

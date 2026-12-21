@@ -69,13 +69,16 @@ export const isSyncGeneratorFunction = (
 export const isClassGeneratorMethod = (node: ts.Node): node is ts.MethodDeclaration =>
   ts.isMethodDeclaration(node) && ts.isClassLike(node.parent) && isSyncGeneratorFunction(node);
 
-/** (#8038) A sync `function*` declaration: a top-level one is a unit of its own, with a module home. */
-export const isSyncGeneratorDeclaration = (node: ts.Node): boolean =>
-  ts.isFunctionDeclaration(node) && isSyncGeneratorFunction(node);
-
 /**
  * (#8333) An async function that is no generator: a declaration, expression, arrow or method whose call answers a
  * promise, which the Prepared path admits as a function value over a coroutine (`generator-closures.ts`).
  */
 export const isAsyncFunction = (node: ts.Node): node is ts.FunctionLikeDeclaration =>
   ts.isFunctionLike(node) && !(node as ts.FunctionLikeDeclaration).asteriskToken && hasAsyncModifier(node);
+
+/**
+ * (#8038, #8330) A declaration whose call suspends, a sync generator's or an async function's: a top-level one is a
+ * unit of its own and always has its module home, since its body unit starts with its function object.
+ */
+export const isSuspendingDeclaration = (node: ts.Node): boolean =>
+  ts.isFunctionDeclaration(node) && (isSyncGeneratorFunction(node) || isAsyncFunction(node));

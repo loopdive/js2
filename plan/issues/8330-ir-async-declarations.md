@@ -15,6 +15,11 @@ language_feature: async-functions
 goal: ir-full-coverage
 sprint: current
 related: [8071, 8125, 8038, 7833, 7354]
+func-budget-allow:
+  - src/ir/from-ast.ts::lowerFunctionAstToIr
+  # 2026-12-21 (#8330): +10 lines. The coroutine predicate of an async declaration (its contract's result is the
+  # promise object) and its hand-over to the shared seam `lowerGeneratorClosureStart`, in the function that builds
+  # the declaration's entry; the walk itself stays in `generator-closures.ts`.
 ---
 
 # #8330 — async function declarations as function values on the Prepared path
@@ -77,17 +82,25 @@ depends on an unmerged PR). Nothing here changes `dynamic-async-functions.ts`, `
 | `src/ir/dynamic/source-dynamic-contracts.ts` (`nativeContractLane`, `sourceDynamicResult`, the `declarationValues` predicate) | An async declaration no host calls is on the native contract lane: dynamic parameters (defaults, patterns), a dynamic result (the promise). | the generator declaration's contract (#8125) |
 | `src/ir/functions/function-declaration-values.ts` (`declarationsReadAsValues`) | An async declaration always has its module home: its coroutine starts with its function object, as a generator's. One predicate for both (`isSuspendingDeclaration` beside `isSyncGeneratorDeclaration` in `generator-selection.ts`), not a second arm. | `isSyncGeneratorDeclaration`'s row |
 | `src/ir/from-ast.ts` (`lowerFunctionAstToIr`, the entry near the generator arm) | On the native dynamic lane an async declaration takes the generator declaration's route with `coroutine = true`: the entry binds, the body is the coroutine's unit. The typed async route (`funcKind: "async"`, the Promise-unwrapped result) stays for a host-called declaration. | `lowerGeneratorClosureStart` (#8333's signature), `generatorHome` |
-| `src/shared/contracts/function-constructor-kind.ts`, `src/ir/functions/function-object-lowering.ts` (`constructorKindOf`), `src/runtime/contracts/native-realm-catalog.ts`, the realm's `init-function` body | An async kind: no [[Construct]], no `prototype`, [[Prototype]] %AsyncFunction.prototype% with `Symbol.toStringTag` "AsyncFunction" and `constructor` %AsyncFunction% (whose call is the dynamic-code refusal, as %GeneratorFunction%'s). The catalog rows sit beside the generator function's and are built by the same row builder with the name as a parameter. | `dynamicFunctionConstructor`, the #8121/#8138 rows |
 
-Removed duplicate: the generator-function catalog rows and the async-function rows become one parameterised
-builder; the declaration-home predicate gets one name for both suspending kinds.
+Removed duplicate: the declaration-home predicate has one name for both suspending kinds
+(`isSuspendingDeclaration` replaces `isSyncGeneratorDeclaration`).
 
 ### Stages
 
-1. Presentation rule (finding 1): its own test first, on main's behaviour, since it does not need the frame.
+1. Presentation rule (finding 1).
 2. Contracts, module home and the declaration entry: `async function f() {}` called by name and read as a value.
-3. The async function object's kind and %AsyncFunction.prototype% (declarations and #8333's closures alike).
-4. Measure the 302 files, then group what remains.
+3. Measure the 302 files, then group what remains.
+
+Finding 2 (%AsyncFunction.prototype%) is **not in this PR**. It is not a declaration matter: #8333's closures need
+it alike, and the generator function's brand, which it mirrors, took three issues (#8121, #8130, #8138). The sites
+that read the generator-function brand and need the async one beside it: `function-constructor-kind.ts` (a kind
+bit), `functions/function-object-lowering.ts` (`constructorKindOf`), `runtime/contracts/native-realm-catalog.ts`
+(the rows; `dynamicFunctionConstructor` is reusable), `ir/program/native-realm-requirements.ts`,
+`dynamic-object-tag.ts`, `dynamic-function-operations.ts`, `builtin-prototype-keys.ts`,
+`backend/wasmgc/resources/native-builtin-functions.ts` and the runtime bodies `builtin-function-bodies.ts`
+(`sourceClosurePrototype`), `builtin-function-prototype-bodies.ts`, `hinted-data-get.ts`,
+`realm-family-bodies.ts`. It needs an issue of its own.
 
 ### Open with Session C (their files)
 

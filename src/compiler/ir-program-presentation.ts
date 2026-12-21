@@ -397,14 +397,20 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         const exported = node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
         // (#7844) A unit that leads with `new.target` presents no slot: its value's trampoline or a direct call fills it.
         const leadsWithNewTarget = newTargetParameter(node, createsFunctionObjects(input.policy));
-        const presented = leadsWithNewTarget ? undefined : primitiveSignature(input.checker, node);
+        const signature = leadsWithNewTarget ? undefined : primitiveSignature(input.checker, node);
         const loc = { sourceFile: source.fileName, start: node.getStart(source), end: node.end, name: node.name?.text };
-        // (#8038) A sync generator is a function value too: its call answers a generator object.
-        const synchronous = !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword);
         // (#7833) An export of a function value presents no slot of its own: the export is its home (`exportsAsValue`).
         // (#8050) Another source's export is internal linkage: its declaration follows the unexported rule.
         const hostExport = exported && exportLeavesProgram(node, input);
-        if (!presented && (hostExport ? exportsAsValue(input.checker, node, input) : synchronous))
+        // (#8330) A Promise result is a host export's presentation: inside the program its declaration is a function
+        // value whose call answers the promise object.
+        const presented = signature?.result === "promise" && !hostExport ? undefined : signature;
+        // (#8038) A sync generator is a function value too: its call answers a generator object; (#8330) so is an
+        // async function where the lane makes function objects.
+        const value =
+          createsFunctionObjects(input.policy) ||
+          !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword);
+        if (!presented && (hostExport ? exportsAsValue(input.checker, node, input) : value))
           declarations.push(Object.freeze({ ...loc, slots: "none" }));
         else if (!presented)
           gap(
