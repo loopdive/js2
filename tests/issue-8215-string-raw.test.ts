@@ -5,6 +5,8 @@ import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared
 afterEach(() => vi.restoreAllMocks());
 
 it.each([
+  `var out = String.raw({raw: 1}) + ":" + String.raw({raw: true});`,
+  `var out = String.raw({raw: "abc"}, 1, 2);`,
   `var raw = String.raw;
 var t = {raw:["a","b","c","d","e"]};
 var out = raw(t,undefined,2,3,4,5) + ":" + String.raw(t,1) + String.fromCharCode(33);`,

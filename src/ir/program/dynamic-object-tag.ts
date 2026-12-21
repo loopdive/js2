@@ -43,7 +43,7 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { CARRIER, STRING } from "./dynamic-value-types.js";
-import { unlessSymbolProtocol } from "./dynamic-symbol.js";
+import { readSymbolProperty, unlessSymbolProtocol, wellKnownSymbol } from "./dynamic-symbol.js";
 
 /**
  * The builtinTag of each realm brand that has one (§20.1.3.6 steps 5-13); (#7932) a buffer's tag is its prototype's
@@ -176,6 +176,32 @@ function objectTag(
     b.admitted.includes("symbol")
       ? (r) => unlessSymbolProtocol(b, instr, value, "toStringTag", answer, r, STRING, (s) => [b.text("", s)])
       : answer;
+  const ordinary = unlessTagged((r) => ownTag(b, program, instr, value, r));
+  // The actual @@toStringTag can be shadowed, replaced or deleted. Read it
+  // once with the original receiver. A TypedArray's builtinTag is Object.
+  const liveTag: Arm = (r) => {
+    const [branded, key, tag, string, text] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+    return [
+      ...b.selectorCall("js.object.has-brand", [value], REALM_BRAND.typedArray, branded),
+      b.branch(
+        branded,
+        (s) => [
+          ...wellKnownSymbol(b, "toStringTag", key),
+          ...readSymbolProperty(b, instr, value, key, ["string"], tag, string),
+          b.branch(
+            string,
+            (t) => [b.intrinsic(instr, "js.value.as_string", [tag], text), ...b.framed("[object ", text, "]", t)],
+            (t) => [b.text("[object Object]", t)],
+            s,
+            STRING,
+          ),
+        ],
+        ordinary,
+        r,
+        STRING,
+      ),
+    ];
+  };
   return tagged.reduceRight(
     (otherwise, { id, inherited, answer }) =>
       (r) => {
@@ -195,7 +221,7 @@ function objectTag(
           b.branch(same, answer, heir, r),
         ];
       },
-    unlessTagged((r) => ownTag(b, program, instr, value, r)),
+    holdsFamily(program, "typedArray") && b.admitted.includes("symbol") ? liveTag : ordinary,
   )(result);
 }
 

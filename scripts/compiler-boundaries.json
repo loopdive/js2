@@ -18247,6 +18247,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-descriptor-readers.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-primitive-wrapper-layouts.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -18883,6 +18888,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-string-raw.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-string-split.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19208,6 +19218,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/realm-array-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-array-length.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

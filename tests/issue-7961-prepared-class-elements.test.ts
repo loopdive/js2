@@ -14,6 +14,15 @@ const SLOW = 240_000;
 
 it.each([
   [
+    "direct defaults in methods throw only for undefined arguments",
+    `var count=0, b=42;
+ class C { m(a=b,b){count++;return a;} static s(a=a){count++;return a;} }
+ var c=new C(),log="";
+ try{c.m(undefined,1);}catch(e){log+=e.name;}
+ try{C.s();}catch(e){log+=e.name;}
+ var out=log+"|"+c.m(null,2)+"|"+C.s(0)+"|"+count;`,
+  ],
+  [
     "static methods are non-enumerable own properties of the constructor, called with it as `this`",
     `class C { static m(a) { return this === C ? a + 1 : -1; } static twice(a) { return this.m(a) * 2; } n() { return 2; } }
 var d = Object.getOwnPropertyDescriptor(C, "m");
@@ -121,8 +130,8 @@ it.each([
     "has an object rest element in a parameter pattern",
   ],
   [
-    "a TDZ read",
-    "class C { m(a = b, b) { return a; } }\nnew C().m(1, 2);",
+    "a nested TDZ read",
+    "class C { m(a = b + 1, b) { return a; } }\nnew C().m(1, 2);",
     "has a parameter that reads a binding in its TDZ",
   ],
   [

@@ -39,12 +39,13 @@ export type NativeBuiltinFunctionBehavior =
   | "object-prototype-method"
   | "native";
 /**
- * (#7354 G1) A property value the kernel seeds: a string, (#7350 B3a) a number, or the realm's entry or object with
+ * (#7354 G1) A property value the kernel seeds: a string, a number, a well-known symbol or the realm's entry or object with
  * that catalog id; (#7489) or an accessor whose getter and setter are realm entries (`writable` is then false and
  * unread), (#7739) a setter-less one without `set`.
  */
 export type NativeBuiltinPropertyValue =
   | { readonly kind: "undefined" }
+  | { readonly kind: "well-known-symbol"; readonly id: number }
   | { readonly kind: "string"; readonly value: string }
   | { readonly kind: "number"; readonly value: number }
   | { readonly kind: "intrinsic"; readonly id: string }

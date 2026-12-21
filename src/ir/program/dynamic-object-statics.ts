@@ -444,6 +444,7 @@ export const ordinaryDefine = (
   attributes: IrValueId,
   then: Arm,
   operand: IrValueId = key,
+  arrayResult?: Arm,
 ): Arm => {
   const define: Arm = (r) => {
     const [extensible, array, ordinary, descriptor, absent, open, both, certain] = Array.from({ length: 8 }, b.fresh);
@@ -453,6 +454,8 @@ export const ordinaryDefine = (
       return [...read.instrs, read.get, b.intrinsic(instr, "js.value.to_boolean", [value], s)];
     };
     const isArray = (kind: CarrierKind, s: IrValueId) => arrayBrandOfKind(b, object, kind)(s);
+    const unsupported: Arm = (s) =>
+      b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s);
     return [
       realmCall("js.object.is-extensible", [object], extensible),
       ...b.kindChain(instr, object, array, isArray, b.kinds.kindsOf(object), BOOLEAN),
@@ -465,7 +468,7 @@ export const ordinaryDefine = (
       b.branch(
         certain,
         (s) => [realmCall("js.object.descriptor-define", [object, key, attributes]), ...then(s)],
-        (s) => b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s),
+        arrayResult ? (s) => [b.branch(array, arrayResult, unsupported, s, CARRIER)] : unsupported,
         r,
         CARRIER,
       ),

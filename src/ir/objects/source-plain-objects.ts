@@ -98,7 +98,7 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
  * does `X` read as a value (`[].map(String)`), which is also called or constructed through that value.
  */
 function wrapperUse(node: ts.Identifier, member: string | undefined): "value" | "wrapper" | undefined {
-  if (!isInertIntrinsicUse(node)) return "value";
+  if (!isInertIntrinsicUse(node) || BUILTIN_RUNG_NAMES.call.some((name) => name === member)) return "value";
   const access = node.parent;
   return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "wrapper" : undefined;
 }
@@ -155,6 +155,13 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
 
 /** (#8129) Whether the source at `node` iterates a value `stringTyped` types as a string. */
 function iteratesStringAt(node: ts.Node, stringTyped: (node: ts.Expression) => boolean): boolean {
+  // A catch binding has no initializer to inspect. Any nested array pattern may receive a string.
+  if (ts.isArrayBindingPattern(node)) {
+    let owner: ts.Node = node.parent;
+    while (ts.isBindingElement(owner) || ts.isObjectBindingPattern(owner) || ts.isArrayBindingPattern(owner))
+      owner = owner.parent;
+    if (ts.isVariableDeclaration(owner) && ts.isCatchClause(owner.parent)) return true;
+  }
   const operand = iteratedOperand(node);
   return operand !== undefined && stringTyped(operand);
 }
@@ -451,8 +458,8 @@ export function programObjects(
   for (const [name, families] of gatedMethodValues)
     if (families.some((family) => realmFamilies.has(family))) methodValues.add(name);
   if (readsString) for (const name of stringStatics) methodValues.add(name);
-  // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
-  if (methodValues.has("valueOf") && realmFamilies.has("object"))
+  // valueOf wraps its receiver and String.raw wraps both the template and its raw value.
+  if ((methodValues.has("valueOf") && realmFamilies.has("object")) || methodValues.has(STRING_RAW))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;

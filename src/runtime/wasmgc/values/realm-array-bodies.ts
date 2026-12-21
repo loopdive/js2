@@ -9,6 +9,7 @@
  * boolean). The kernel's own seeding defines (a function's `length` / `name`, a family object's properties) never target
  * an array but %Array.prototype%, whose own `length` they create.
  */
+import { objectLength, type LengthConversion } from "./realm-array-length.js";
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
@@ -25,9 +26,16 @@ import {
 } from "./own-key-walk-bodies.js";
 
 /** The realm string literals the array bodies read. */
-export const REALM_ARRAY_LITERALS = Object.freeze(["Invalid array length", "Cannot redefine property: length"]);
+export const REALM_ARRAY_LITERALS = Object.freeze([
+  "Invalid array length",
+  "Cannot redefine property: length",
+  "number",
+  "valueOf",
+  "toString",
+  "Cannot convert object to primitive value",
+]);
 
-export interface RealmArrayOperands {
+export interface RealmArrayOperands extends LengthConversion {
   readonly objectTypeIdx: number;
   readonly entryTypeIdx: number;
   readonly mapTypeIdx: number;
@@ -228,6 +236,8 @@ const L = Object.freeze({
   cursor: 15,
   entry: 16,
   candidate: 17,
+  method: 18,
+  answer: 19,
 });
 
 /** The number the entry in `local` holds (an array's `length`). */
@@ -341,11 +351,7 @@ function lengthToNumber(d: RealmArrayOperands): Instr[] {
     { op: "ref.test", typeIdx: d.anyStringTypeIdx },
     { op: "i32.or" },
     { op: "i32.eqz" },
-    // Object conversion can run JavaScript twice; the primitive unboxer cannot perform it.
-    { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
-    value,
-    call(d.unboxNumber),
-    set(L.newLength),
+    { op: "if", blockType: empty, then: objectLength(d, L), else: [value, call(d.unboxNumber), set(L.newLength)] },
   ];
   return [
     value,
@@ -433,6 +439,35 @@ function deleteTruncatedIndices(d: RealmArrayOperands): Instr[] {
   ];
 }
 
+// Length is a non-configurable, non-enumerable own data property. Check
+// incompatibilities before the throwing ordinary applier, after any coercion.
+function lengthRejection(d: RealmArrayOperands, hasValue: boolean): Instr[] {
+  const changed: Instr[] = hasValue ? [get(L.newLength), ...lengthOf(d, L.lengthEntry), { op: "f64.ne" }] : [i32(0)];
+  return [
+    get(L.throwing),
+    { op: "i32.eqz" },
+    {
+      op: "if",
+      blockType: empty,
+      then: [
+        ...wordBits(flags.getterSpecified | flags.setterSpecified | flags.configurable | flags.enumerable),
+        { op: "if", blockType: empty, then: reject(d) },
+        ...entryFlagIs(d, L.lengthEntry, flags.writable, false),
+        {
+          op: "if",
+          blockType: empty,
+          then: [
+            ...wordBits(flags.writable),
+            ...changed,
+            { op: "i32.or" },
+            { op: "if", blockType: empty, then: reject(d) },
+          ],
+        },
+      ],
+    },
+  ];
+}
+
 /**
  * §10.4.2.4 ArraySetLength, answering through `return`. Shrinking deletes the index properties at or above the new
  * length; a non-configurable one at index k stops it at k + 1 (the specification deletes from the top, so every index
@@ -443,9 +478,10 @@ function arraySetLength(d: RealmArrayOperands): Instr[] {
     // No [[Value]]: the ordinary define of `length`.
     ...wordBits(flags.hasValue),
     { op: "i32.eqz" },
-    { op: "if", blockType: empty, then: [...ordinary(d), i32(1), { op: "return" }] },
+    { op: "if", blockType: empty, then: [...lengthRejection(d, false), ...ordinary(d), i32(1), { op: "return" }] },
     ...lengthToNumber(d),
     ...requireArrayLength(d, L.newLength),
+    ...lengthRejection(d, true),
     get(L.newLength),
     ...lengthOf(d, L.lengthEntry),
     tee(L.length),
@@ -507,7 +543,7 @@ function arraySetLength(d: RealmArrayOperands): Instr[] {
  * before updating an existing one.
  *
  * - `length` (its own entry, found as the key's): {@link arraySetLength}. ToNumber of a number, string, Boolean, `undefined` or
- *   `null` value is the realm's; an object needs the program's ToNumber / ToPrimitive, the run-time abort.
+ *   `null` value is the realm's; ordinary objects run both observable number conversions.
  *   A value that is no array length throws a RangeError.
  * - an array index at or above `length`: rejected where `length` is read only, else `length` becomes index + 1.
  * - any other key: the ordinary define.
@@ -527,6 +563,8 @@ export function buildArrayDefineDefinition(d: RealmArrayOperands): Definition {
       { name: "cursor", type: { kind: "i32" } },
       { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       { name: "candidate", type: { kind: "i64" } },
+      { name: "method", type: { kind: "externref" } },
+      { name: "answer", type: { kind: "externref" } },
     ],
     body: [
       get(L.object),

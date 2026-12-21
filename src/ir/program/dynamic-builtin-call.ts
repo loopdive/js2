@@ -79,7 +79,6 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
     )(r),
   ];
   const statics = heldStringStatics(b.program);
-  if (!statics.length) return fixed(instr.result!);
   return builtinMethodChain(
     b,
     statics.map(

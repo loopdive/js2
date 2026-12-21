@@ -15,6 +15,15 @@ const agrees = async (source: string) => {
 describe("#7980 literal dynamic-code admission", () => {
   it.each([
     [
+      "a primitive initializer before a Function site",
+      'var n = 0; var glob = Function("return this;")(); function put(o, k, v) { o[k] = v; } put(glob, "x", 1); if (glob.x !== 1) throw 1;',
+    ],
+    [
+      "fresh functions and their prototype before a try block",
+      'function log() {} var holder = { global: globalThis, f: logFn }; function logFn() {} logFn.check = function(){}; logFn.prototype.toString = log; try { var g = Function("return this;")(); } catch(e) { throw e; } function put(o, k, v){o[k] = v;} put({}, "x", 1); if (g !== this) throw 1;',
+    ],
+
+    [
       "a Function site before any code, beside a computed store",
       'var glob = Function("return this;")(); function put(o, k, v) { o[k] = v; } put({}, "x", 1);' +
         "if (glob !== this) throw 1;",
@@ -65,9 +74,20 @@ describe("#7980 literal dynamic-code admission", () => {
   ])("runs %s as node does", (_label, source) => agrees(source), 30000);
 
   it.each([
+    ...[
+      "function f(){} f.prototype = globalThis; f.prototype.Function = function(){};",
+      "function f(){} f.__proto__ = {set x(v){globalThis.Function=v;}}; f.x = function(){};",
+      "function f(){} var f = globalThis; f.Function = function(){};",
+      "function f(){} f[change()] = 1; function change(){return 'key';}",
+      "var x = { [change()]: 1 }; function change(){return 'key';}",
+    ].map((setup) => [
+      setup,
+      setup + ' var glob = Function("return this;"); function put(o,k,v){o[k]=v;} put({}, "x", 1);',
+      "the global Function is not pristine",
+    ]),
     [
-      "a Function site after code has run",
-      'var n = 0; var glob = Function("return this;")(); function put(o, k, v) { o[k] = v; } put(glob, "x", 1);',
+      "a Function site after a call",
+      'function change(){} var n = change(); var glob = Function("return this;")(); function put(o, k, v) { o[k] = v; } put(glob, "x", 1);',
       "the global Function is not pristine",
     ],
     [

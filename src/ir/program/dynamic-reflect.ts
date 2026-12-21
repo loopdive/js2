@@ -7,7 +7,7 @@
  * HasProperty, Function.prototype.apply's argument list and call, `new`'s [[Construct]], (#8005) the member access of
  * a computed key (`computedMemberAccess`: [[Get]], [[Set]], [[Delete]]) and the realm's own-key list. Where Reflect
  * answers the operation's Boolean and the realm's operation throws instead (`js.object.descriptor-define`), a case
- * that could answer `false` is the run-time abort. The functions that are not native (`REFLECT_METHODS`) have no
+ * that could answer `false` is the run-time abort except for array length. The functions that are not native (`REFLECT_METHODS`) have no
  * algorithm here: a call of one is the realm's named abort.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -26,7 +26,7 @@ import {
 } from "./dynamic-object-statics.js";
 import { reflectConstruct } from "./dynamic-function-operations.js";
 import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
-import { argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { argumentCount, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -142,8 +142,35 @@ const defineProperty: Steps = (b, { instr }, target, operands, result) => {
   const [key, attributes] = operands as [IrValueId, IrValueId];
   const property = b.fresh();
   const defined: Arm = (s) => boxedBoolean(b, instr, (t) => [booleanConst(true, t)], s);
-  const ordinary = (object: IrValueId): Arm =>
-    describedBy(b, instr, attributes, ordinaryDefine(b, instr, object, property, attributes, defined, key));
+  const ordinary = (object: IrValueId): Arm => {
+    const arrayResult: Arm = (r) => {
+      const length = namedKey(b, "length"),
+        same = b.fresh();
+      return [
+        ...length.instrs,
+        realmCall("js.object.same-value", [property, length.key], same),
+        b.branch(
+          same,
+          (s) =>
+            boxedBoolean(
+              b,
+              instr,
+              (t) => [realmCall("js.object.reflect-array-length", [object, property, attributes], t)],
+              s,
+            ),
+          (s) => b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s),
+          r,
+          CARRIER,
+        ),
+      ];
+    };
+    return describedBy(
+      b,
+      instr,
+      attributes,
+      ordinaryDefine(b, instr, object, property, attributes, defined, key, arrayResult),
+    );
+  };
   const proxied =
     (proxies: ProxyArms, proxy: IrValueId): Arm =>
     (r) =>

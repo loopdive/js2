@@ -12,12 +12,17 @@ export function someReturnedValue(body: ts.Block, predicate: (value: ts.Expressi
   return statementsThroughReturn(body.statements).some(visit);
 }
 
-/** Keep the full list if skipping the suffix could hide a binding visible before the return. */
+/** Only an unconditional exit of this list. Nested control flow owns its own continuation. */
+export const directFunctionExit = (statement: ts.Statement): boolean =>
+  ts.isReturnStatement(statement) || ts.isThrowStatement(statement);
+
+/** Keep the full list if skipping the suffix could hide a binding visible before the exit. */
 export function statementsThroughReturn(
   statements: readonly ts.Statement[],
   alreadyBound?: (declaration: ts.VariableDeclaration) => boolean,
+  exits: (statement: ts.Statement) => boolean = ts.isReturnStatement,
 ): readonly ts.Statement[] {
-  const index = statements.findIndex(ts.isReturnStatement);
+  const index = statements.findIndex(exits);
   if (index < 0 || index + 1 === statements.length) return statements;
   for (let i = index + 1; i < statements.length; i++) {
     if (declaresBinding(statements[i]!, alreadyBound)) return statements;

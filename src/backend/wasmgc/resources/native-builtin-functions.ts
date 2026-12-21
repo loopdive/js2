@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
+import { TYPED_ARRAY_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { COLLECTION_FIELD } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { REALM_REGEXP_MATCHER_FIELD } from "./native-realm-regexp.js";
@@ -92,7 +94,8 @@ import {
   listsEveryOwnKey,
   provesConstructorOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
-import { wrapperOfConstant } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
+import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
+import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { realmWrapperKinds, realmWrapperRepresentation, type NativeRealmWrappers } from "./native-realm-wrappers.js";
 
 export { declareNativeBuiltinFunctionRequests as declareNativeBuiltinFunctionResources };
@@ -755,6 +758,7 @@ function operands(
       ];
     }),
     propertyStringType: input.strings.layout.anyStrTypeIdx,
+    propertySymbolType: lookup.symbols.types.symbol.typeIndex,
     provenOwnMisses: pack.requests.requirements.intrinsics.flatMap((row, index) => {
       if (!row.identityOnly) return [];
       // The bag lookup has already missed. A seeded key can be absent after
@@ -764,12 +768,22 @@ function operands(
         if (configurable && typeof key === "string") keys.add(key);
       }
       for (const member of pack.requests.requirements.intrinsics) {
-        if (member.behavior === "object-prototype-method" && provesConstructorOwnMiss(row.id, member.initialName))
+        if (
+          (member.behavior === "object-prototype-method" ||
+            member.id === realmMethodId("Function.prototype", member.initialName)) &&
+          provesConstructorOwnMiss(row.id, member.initialName)
+        )
           keys.add(member.initialName);
       }
-      return [
-        { singleton: tx.physicalIndex(pack.entries[index]!.singleton), keys: Array.from(keys, (key) => literal(key)) },
-      ];
+      const misses: (readonly Instr[])[] = Array.from(keys, (key) => literal(key));
+      // %TypedArray% inherits @@hasInstance from Function.prototype. Its own storage
+      // has already been checked, including any getter installed by the program.
+      if (row.id === TYPED_ARRAY_ID)
+        misses.push([
+          { op: "i32.const", value: WELL_KNOWN_SYMBOL_IDS.hasInstance },
+          { op: "call", funcIdx: lookup.symbols.functions.box.handle },
+        ]);
+      return [{ singleton: tx.physicalIndex(pack.entries[index]!.singleton), keys: misses }];
     }),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,
     mapTypeIdx: lookup.layouts.propMap.typeIndex,
@@ -853,9 +867,25 @@ export function fillNativeBuiltinFunctionResources(
   for (const { abort } of pack.unmodelled?.rows ?? [])
     tx.fillFunction(abort, { locals: [], body: [{ op: "unreachable" }] });
   if (pack.errorCreate) tx.fillFunction(pack.errorCreate, buildErrorCreateDefinition(errorCreateOperands(d)));
+  // Select by intrinsic identity only. Calling an overridden method still
+  // goes through the normal lookup and source closure dispatcher.
+  const wrappers = owner.dependencies.wrappers;
+  const kinds = wrappers ? realmWrapperKinds(tx, wrappers) : [];
+  const representation =
+    wrappers &&
+    realmWrapperRepresentation(
+      owner.dependencies.descriptorDependencies.sameValueDependencies.values,
+      nativeBuiltinFunctionRequestDependencies(tx, pack.requests).strings.layout.anyStrTypeIdx,
+    );
   pack.entries.forEach((entry, index) => {
     tx.fillGlobal(entry.singleton, [{ op: "ref.null", typeIdx: entry.type.typeIndex }]);
-    tx.fillFunction(entry.algorithm, buildBuiltinFunctionAlgorithmDefinition(d, d.entries[index]!));
+    const wrapper = kinds.find((row) => entry.id === realmMethodId(row.kind + ".prototype", "valueOf"));
+    tx.fillFunction(
+      entry.algorithm,
+      wrapper && representation
+        ? { locals: [], body: wrapperThisValue(representation, wrapper, builtinFailure(d)) }
+        : buildBuiltinFunctionAlgorithmDefinition(d, d.entries[index]!),
+    );
     tx.fillFunction(entry.lifted, buildBuiltinFunctionLiftedDefinition(d, d.entries[index]!, index));
     tx.fillFunction(entry.getter, buildBuiltinFunctionSingletonDefinition(d, d.entries[index]!));
     tx.declareFunctionReference(entry.lifted);

@@ -37,6 +37,7 @@ import {
   type SpeciesConstructor,
 } from "../../shared/contracts/realm-species.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
+import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "./well-known-symbols.js";
 import {
   COLLECTION_DEFAULT_ITERATION,
   COLLECTION_ITERATOR_KINDS,
@@ -82,6 +83,7 @@ export type NativeRealmPropertyKey =
     };
 export type NativeRealmPropertyValue =
   | { readonly kind: "undefined" }
+  | { readonly kind: "well-known-symbol"; readonly id: number }
   | { readonly kind: "intrinsic"; readonly id: string }
   | { readonly kind: "string"; readonly value: string }
   | { readonly kind: "number"; readonly value: number };
@@ -1111,7 +1113,6 @@ const originalValueIntrinsics: readonly string[] = [
   ...GENERATOR_OBJECT_IDS,
   ...GENERATOR_METHOD_IDS,
   ...promiseRows().map(({ id }) => id),
-  STRING_RAW_ID,
 ];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -1441,11 +1442,26 @@ const bigintRows = (): NativeRealmIntrinsic[] =>
       ["valueOf", 0, ["ThisBigIntValue"]],
     ],
   );
-/**
- * (#7934) §20.4.1-3: Symbol (length 0) and %Symbol.prototype%. The well-known symbols are symbol values, which the
- * catalog's property values do not model (a read of one off the unchanged `Symbol` is the legalization's constant),
- * and the prototype's `@@toPrimitive` is a symbol key it does not model.
- */
+/** Initial own-key order of %Symbol% after its methods, independent of the carrier IDs. */
+const SYMBOL_VALUE_KEYS = [
+  "asyncIterator",
+  "hasInstance",
+  "isConcatSpreadable",
+  "iterator",
+  "match",
+  "matchAll",
+  "replace",
+  "search",
+  "species",
+  "split",
+  "toPrimitive",
+  "toStringTag",
+  "unscopables",
+  "dispose",
+  "asyncDispose",
+] as const satisfies readonly WellKnownSymbolName[];
+
+/** §20.4.1-3. The constructor's own keys are complete. Its prototype still lacks @@toPrimitive. */
 function symbolRows(): NativeRealmIntrinsic[] {
   const [ctor, ...rows] = familyRows(
     "Symbol",
@@ -1461,7 +1477,11 @@ function symbolRows(): NativeRealmIntrinsic[] {
     ],
     [["description", SYMBOL_DESCRIPTION_GETTER_ID, ["ThisSymbolValue"]]],
   );
-  return [{ ...ctor!, identityOnly: [...ctor!.identityOnly!, ...SYMBOL_STATICS] }, ...rows];
+  const { identityOnly: _whole, ...symbol } = ctor!;
+  const constants = SYMBOL_VALUE_KEYS.map((name) =>
+    data(name, { kind: "well-known-symbol", id: WELL_KNOWN_SYMBOL_IDS[name] }, false, false),
+  );
+  return [{ ...symbol, properties: [...symbol.properties, ...constants] }, ...rows];
 }
 
 /** RegExp identities used by native pattern allocation and ordinary method lookup. */
@@ -1691,11 +1711,14 @@ function bufferRows(
   const ctor = familyConstructor(owner, length, requires, statics);
   const prototype = [
     reference("constructor", intrinsicId(owner)),
-    ...BUFFER_ACCESSORS[owner].map((name) => accessor(name, bufferGetterId(owner, name))),
+    ...BUFFER_ACCESSORS[owner].map((name) => {
+      const property = accessor(name, bufferGetterId(owner, name));
+      return name === "Symbol.toStringTag" ? symbolKeyed(property, name) : property;
+    }),
     ...methodProperties(`${owner}.prototype`, methods),
     ...(owner === "TypedArray" ? [reference("toString", realmMethodId("Array.prototype", "toString"))] : []),
   ];
-  const keys = prototype.map(({ key }) => key.value);
+  const keys = prototype.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
   return [
     {
       ...ctor,
@@ -1710,10 +1733,10 @@ function bufferRows(
     ...BUFFER_ACCESSORS[owner].map((accessorName) =>
       callable(
         bufferGetterId(owner, accessorName),
-        `get ${accessorName}`,
+        accessorName === "Symbol.toStringTag" ? "get [Symbol.toStringTag]" : `get ${accessorName}`,
         0,
         `get ${owner}.prototype.${accessorName}`,
-        ["RequireInternalSlot"],
+        accessorName === "Symbol.toStringTag" ? [] : ["RequireInternalSlot"],
         [],
         false,
         "native",
@@ -1991,6 +2014,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("ArrayBuffer", ARRAY_BUFFER_IS_VIEW),
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
+  STRING_RAW_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
@@ -1998,7 +2022,7 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([...new 
 export const realmIntrinsicSelector = (id: string): number => NATIVE_INTRINSIC_SELECTORS.indexOf(id);
 
 /**
- * The three modelled Object.prototype methods are inherited on a partial constructor if its full own
+ * Modelled Object.prototype and Function.prototype methods are inherited on a partial constructor if its full own
  * property list lacks the name. Ordinary identity-only rows do not establish a complete own shape.
  */
 const PARTIAL_CONSTRUCTORS = new Map(
@@ -2010,7 +2034,8 @@ export function provesConstructorOwnMiss(id: string, name: string): boolean {
   const row = PARTIAL_CONSTRUCTORS.get(id);
   return (
     row !== undefined &&
-    NATIVE_OBJECT_PROTOTYPE_METHODS.some((method) => method === name) &&
+    (NATIVE_OBJECT_PROTOTYPE_METHODS.some((method) => method === name) ||
+      NATIVE_PROTOTYPE_METHODS["Function.prototype"].some((method) => method === name)) &&
     !row.properties.some(({ key }) => key.kind === "string" && key.value === name)
   );
 }

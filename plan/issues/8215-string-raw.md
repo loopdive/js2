@@ -42,3 +42,8 @@ The catalog knows the property but does not implement its algorithm.
 26 of 30 pass with verified IR. The four tagged template expressions need
 separate expression lowering. All 28 fromCharCode and fromCodePoint controls
 retain their verdicts. The three focused suites pass 43 tests.
+
+On 2026-12-21 against 5c4eaaf2ff97 the repaired catalog retains all 522
+prior selectors and adds String.raw at the end. Reserve the ToObject wrappers
+for primitive inputs. All 45 focused unit tests pass. String.raw remains
+26/30 on its own and passes 30/30 together with #8217 in a local build.

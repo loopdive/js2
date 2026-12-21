@@ -228,7 +228,7 @@ import { lowerDelete, lowerDeleteStatement } from "./objects/delete-lowering.js"
 import { createLiteralObject, defineLiteralAccessor, defineLiteralData } from "./objects/literal-descriptors.js";
 import {
   type DynamicPatternHost,
-  isObjectCatchPattern,
+  supportsCatchPattern,
   lowerDynamicAssignmentPattern,
   lowerDynamicBindingPattern,
 } from "./dynamic/dynamic-binding-pattern.js";
@@ -241,6 +241,7 @@ import {
   bindsInEntry,
   type PendingParameterBinding,
   refuseParameterTdzReads,
+  checkedParameterValue,
 } from "./functions/parameter-entry-bindings.js";
 import {
   denseArrayReductionPlan,
@@ -260,7 +261,7 @@ import type {
 import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./numeric/remainder-fast-path.js";
 import { lowerModuleInitBody, type ModuleInitResolver } from "./modules/module-init-chunk-lowering.js";
-import { isPreparedFallthroughTail, someReturnedValue, statementsThroughReturn } from "./functions/function-returns.js";
+import { isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
 import { describeIrType } from "./describe-ir-type.js";
 import { dynamicFunctionObject, enclosingFunctionBody } from "./functions/function-declaration-values.js";
 import * as hoisting from "./functions/function-hoisting.js";
@@ -366,6 +367,7 @@ import { lowerVecSearchOrJoinCall } from "./array-methods/vec-search-join.js";
 import { emitF64ToNumber, emitUndefinedStringOr, F64_UNDEFINED_BITS } from "./numeric/f64-undefined-marker.js";
 import {
   lowerStaticPredicateCall,
+  finiteNumberTest,
   staticPredicatePlan,
   type IrStaticPredicateHost,
 } from "./static-predicates/lowering.js";
@@ -448,7 +450,7 @@ import {
 } from "./bindings/binding-pattern-plan.js";
 import { lowerPatternPlan, readsNoSource, type PatternLoweringHost } from "./bindings/binding-pattern-lowering.js";
 import { literalLeafSource, patternLeafReadsElement, planLiteralPattern } from "./bindings/literal-pattern-plan.js";
-import { listBindsModuleInitGlobals } from "./modules/module-init-vars.js";
+import { isBareFunctionVar, listBindsModuleInitGlobals } from "./modules/module-init-vars.js";
 import {
   isInLoopOfOwnFunction,
   isModuleInitVarList,
@@ -1145,6 +1147,7 @@ export interface IrFromAstResolver
   preparedNumberCall?(call: ts.CallExpression): boolean;
   /** (#7354 T) Exact source-bound `isNaN` call: `Number(v)`'s conversion, then the NaN test. */
   preparedIsNaNCall?(call: ts.CallExpression): boolean;
+  preparedIsFiniteCall?(call: ts.CallExpression): boolean;
   /** (#7350 B3a) Exact source-bound `Boolean` call: ToBoolean of the first argument. */
   preparedBooleanCall?(call: ts.CallExpression): boolean;
   /** (#7697) Exact source-bound `parseInt` / `parseFloat` call: ToString of the first argument, then the parse. */
@@ -1828,10 +1831,15 @@ function lowerEntryParameterBindings(
   sourceScope: FrontendSourceScope | undefined,
   storeMutable: (bound: { parameter: ts.ParameterDeclaration; name: string; type: IrType; value: IrValueId }) => void,
 ): void {
-  for (const { parameter, rawValue, type } of pendingBindings) {
+  for (const { parameter, rawValue, type, tdzDefault } of pendingBindings) {
     const emit = () => {
       const { name, initializer } = parameter;
-      const value = initializer ? lowerParameterDefault(initializer, rawValue, type, cx) : rawValue;
+      const value =
+        tdzDefault !== undefined
+          ? checkedParameterValue(cx.builder, rawValue, tdzDefault)
+          : initializer
+            ? lowerParameterDefault(initializer, rawValue, type, cx)
+            : rawValue;
       if (!ts.isIdentifier(name)) return lowerBindingPattern(name, value, false, cx);
       cx.scope.set(name.text, { kind: "local", value, type });
       storeMutable({ parameter, name: name.text, type, value });
@@ -2087,7 +2095,11 @@ export function lowerFunctionAstToIr(
   const pendingDestructures: { pattern: ts.BindingPattern; value: IrValueId }[] = [];
   const pendingMutableParams: { name: string; type: IrType; value: IrValueId }[] = [];
   const pendingBindings: PendingParameterBinding[] = [];
-  refuseParameterTdzReads(fn.parameters, name);
+  const tdzDefaults = refuseParameterTdzReads(
+    fn.parameters,
+    name,
+    functionObjects.onPreparedDynamicLane(options.resolver) && params.every((p) => p.type.kind === "dynamic"),
+  );
   for (let i = 0; i < params.length; i++) {
     const p = params[i]!;
     const astParam = fn.parameters[i]!;
@@ -2096,7 +2108,7 @@ export function lowerFunctionAstToIr(
     if (bindsInEntry(astParam, p.type)) {
       // The `_init` ABI's constructor body does not run the entry bindings.
       if (isCtor) demoteToLegacy("param-shape-rejected", `ir/from-ast: constructor entry parameter binding (${name})`);
-      pendingBindings.push({ parameter: astParam, rawValue: v, type: p.type });
+      pendingBindings.push({ tdzDefault: tdzDefaults.get(astParam), parameter: astParam, rawValue: v, type: p.type });
       continue;
     }
     if (ts.isObjectBindingPattern(astParam.name) || ts.isArrayBindingPattern(astParam.name)) {
@@ -2354,10 +2366,7 @@ function lowerStatementList(statements: readonly ts.Statement[], cx: LowerCtx): 
 }
 
 function lowerStatementSequence(statements: readonly ts.Statement[], cx: LowerCtx): void {
-  const stmts = statementsThroughReturn(
-    statements,
-    (d) => hoisting.matchingVarBinding(d, cx.scope)?.bodyVar !== undefined,
-  );
+  const stmts = hoisting.executableStatements(statements, cx, false);
   if (stmts.length < 1) {
     // #7104 — an empty dynamic-return body returns the carrier's undefined.
     if (cx.returnType?.kind === "dynamic") {
@@ -4350,6 +4359,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
     return;
   }
+  if (functionObjects.onPreparedDynamicLane(cx.resolver) && isBareFunctionVar(d)) return;
   const redeclaredModuleVar = isRedeclaredModuleVar(d, name, cx);
   if (redeclaredModuleVar && !d.initializer) return;
   if (!d.initializer && !redeclaredModuleVar && bindUninitializedModuleVar(d, name, cx)) return;
@@ -7454,6 +7464,8 @@ function lowerPreparedConversionCall(expr: ts.CallExpression, cx: LowerCtx): IrV
     return lowerRealmParseCall(expr, functionObjectLoweringHost(cx), parse, (value, operand) =>
       toStringOfOperand(value, operand, cx),
     );
+  if (cx.resolver?.preparedIsFiniteCall?.(expr))
+    return finiteNumberTest(lowerPreparedNumberCall(expr, cx, NaN), cx.builder);
   return cx.resolver?.preparedIsNaNCall?.(expr) === true
     ? emitIsNaN(cx.builder, lowerPreparedNumberCall(expr, cx, NaN))
     : null;
@@ -9090,15 +9102,13 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     return cx.builder.emitUnary("f64.convert_i32_s", emitProvenCharReadI32(expr, provenCharRead, cx), IR_F64);
   }
 
-  // #4385 — ES5 §15.3.4. `%Function.prototype%` is a callable intrinsic
-  // object. Evaluate arguments left-to-right for effects, discard them, then
-  // call the symbolic zero-arg provider which returns the lane's real
-  // undefined carrier. Intercept before receiver lowering: ambient Function
-  // has no general IR value representation, and treating `prototype` as an
-  // instance method is the original category error.
+  // #4385, #8212 — ES5 §15.3.4. Prepared has a callable Function.prototype
+  // in its realm. Let ordinary method lowering evaluate the receiver and
+  // arguments there. Only the legacy lane needs the symbolic provider.
   if (
     receiverIdentifier?.text === "Function" &&
     methodName === "prototype" &&
+    !functionObjectLoweringHost(cx).createsFunctionObjects() &&
     isAmbientReceiver(receiverIdentifier, receiverIsDirectModuleBinding, cx)
   ) {
     if (expr.arguments.some(ts.isSpreadElement)) {
@@ -12553,7 +12563,7 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
  * the statements after it are dead, so lowering stops there (#7106).
  */
 function lowerBodyStatements(statements: readonly ts.Statement[], cx: LowerCtx): void {
-  for (const s of statements) {
+  for (const s of hoisting.executableStatements(statements, cx, true)) {
     lowerStmt(s, cx);
     if (cx.builder.activeBufferBranched()) return;
   }
@@ -16585,7 +16595,11 @@ function liftClosureBody(
 
   const pendingDestructures: { pattern: ts.BindingPattern; value: IrValueId }[] = [];
   const pendingBindings: PendingParameterBinding[] = [];
-  refuseParameterTdzReads(expr.parameters, liftedName);
+  const tdzDefaults = refuseParameterTdzReads(
+    expr.parameters,
+    liftedName,
+    functionObjects.onPreparedDynamicLane(cx.resolver) && signature.params.every((p) => p.kind === "dynamic"),
+  );
   const parameterValues: IrValueId[] = [];
   for (let i = 0; i < expr.parameters.length; i++) {
     const p = expr.parameters[i]!;
@@ -16593,7 +16607,8 @@ function liftClosureBody(
     const name = ts.isIdentifier(p.name) ? p.name.text : `__pattern_param_${i}`;
     const v = builder.addParam(name, t);
     parameterValues.push(v);
-    if (bindsInEntry(p, t)) pendingBindings.push({ parameter: p, rawValue: v, type: t });
+    if (bindsInEntry(p, t))
+      pendingBindings.push({ tdzDefault: tdzDefaults.get(p), parameter: p, rawValue: v, type: t });
     else if (ts.isIdentifier(p.name)) scope.set(name, { kind: "local", value: v, type: t });
     else pendingDestructures.push({ pattern: p.name, value: v });
   }
@@ -16905,7 +16920,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
     const name = declaration?.name;
     const catchIsCarrier = cx.resolver?.dynamicCarrierIsExternref?.() === true;
     const pattern = name && !ts.isIdentifier(name) ? name : undefined;
-    if (pattern && !(cx.unselected && catchIsCarrier && isObjectCatchPattern(pattern)))
+    if (pattern && !(cx.unselected && catchIsCarrier && supportsCatchPattern(pattern, cx.resolver)))
       demoteToLegacy("body-shape-rejected", `ir/from-ast: destructuring catch param not in slice 9 (${cx.funcName})`);
     const slotName = name && ts.isIdentifier(name) ? name.text : "pattern";
     const payloadSlot = name ? cx.builder.declareSlot(`__catch_${slotName}`, { kind: "externref" }) : -1;
