@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
@@ -39,6 +40,7 @@ import {
   SYMBOL_STATICS,
   FUNCTION_PROTOTYPE_ID,
   BUILTIN_RUNG_NAMES,
+  realmConstructorId,
   NATIVE_GETTER_IDS,
   GENERATOR_METHODS,
   REGEXP_EXEC_ID,
@@ -183,6 +185,14 @@ const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
 /** (#8157) One rung for every native getter of the program's families: one membership test, one call. */
 function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
   const ids = NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held);
+  // A descriptor can expose any held @@species getter. TypedArray is reached
+  // through the concrete constructors, not through a global of its own.
+  if (holdsFamily(program, "symbol")) {
+    for (const name of SPECIES_CONSTRUCTORS) {
+      const family = name === "TypedArray" ? "typedArray" : realmConstructorId(name)?.family;
+      if (family && holdsFamily(program, family)) ids.push(speciesGetterId(name));
+    }
+  }
   return ids.length === 0 ? [] : [identityRung(ids, nativeGetter, {})];
 }
 
