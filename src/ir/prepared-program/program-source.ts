@@ -45,7 +45,7 @@ import { createModuleExports } from "../modules/module-export-resolution.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
 import { moduleInitPlanFields, type IrModuleInitPlan } from "../program/startup.js";
-import { prepareSourceGlobals } from "./program-source-globals.js";
+import { prepareDeclarationValueGlobals, prepareSourceGlobals } from "./program-source-globals.js";
 import { makeIrIdentityModuleBindingResolver, type IrModuleBindingIdentity } from "../modules/module-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction, PreparedIrModule as IrModule } from "../runtime/contracts/prepared.js";
@@ -1484,10 +1484,7 @@ export function prepareIrProgramSources(
       signatures,
       diagnostic,
     );
-    for (const value of values) {
-      globalById.set(value.home.globalRef.binding.bindingId, value.global);
-      globalByDeclaration.set(value.declaration, value.global);
-    }
+    prepareDeclarationValueGlobals(values, globalById, globalByDeclaration);
     const functionValues = values.filter(isFunctionDeclarationValue);
     diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFiles[0]!);
     const blockFunctionHomes = scriptBlockFunctionHomes(

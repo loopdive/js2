@@ -1,0 +1,125 @@
+---
+id: 8300
+title: "Prepared path: one binding per Script function name (ES5 §10.5 declaration merging)"
+status: in-progress
+created: 2026-12-21
+updated: 2026-12-21
+priority: high
+horizon: s
+feasibility: medium
+task_type: implementation
+area: ir
+goal: ir-full-coverage
+sprint: current
+related: [8232, 7354, 7106]
+loc-budget-allow:
+  - src/ir/from-ast.ts
+assignee: "ttraenkler/claude-es5"
+---
+
+# Prepared path: one binding per Script function name
+
+GlobalDeclarationInstantiation (ES5 §10.5 steps 5 and 8; ES2015+ §16.1.7 steps 8–10
+and 16) gives a Script one binding per top-level function name. The binding holds
+the function object of the **last** declaration of the name before any code runs.
+An earlier declaration of the name never becomes a function object. A `var` of the
+same name creates no binding: its initializer, if any, is a store into the
+function's binding when its statement runs.
+
+The Prepared whole-program path refused every such program. The TypeScript checker
+models neither rule: it merges duplicate declarations into one symbol whose
+`valueDeclaration` is the **first** one (calls are typed by the first signature),
+and it gives each `var` declarator of the name a symbol of its own.
+
+## Measured baseline
+
+Cluster C-decl-merge of the ES5 residue: 9 files, all `compile_error` on main
+`702ed062d0` (2026-12-21, scoped run of `tests/test262-chunk-dynamic.test.ts`,
+`TEST262_COMPILER_PATH=ir`, `TEST262_TARGET=standalone`; result file
+`benchmarks/results/dm-base-results-dm-base.jsonl`, local):
+
+| Files | Refusal |
+| --- | --- |
+| `built-ins/Function/15.3.5.4_2-39gs`, `-40gs`, `-41gs` | `source declaration and prepared callable slots disagree` |
+| `language/reserved-words/unreserved-words`, `statements/function/S13_A19_T1` | `script var X shares its binding with a function declaration` |
+| `statements/function/S13_A6_T1` | `function declaration '__func' read as a value has a second declaration` |
+| `statements/function/S13_A6_T2`, `S14_A5_T1`, `S14_A5_T2` | `direct call to "__func" has no exact AST-site plan in <module-init>` |
+
+The three `15.3.5.4_2-*gs` files have a second, independent cause: `function f1()
+{ function f() {…} return f(); }`. The checker types `f1` as returning `void`, but
+its body returns a closure's call result, so the Prepared contract gives `f1` one
+dynamic result. The presentation's source-declaration join compared result counts
+(0 against 1) and refused.
+
+## Implementation Plan
+
+**Module.** A new module `src/ir/modules/script-function-bindings.ts` owns the
+Script's top-level function bindings, computed once per source file:
+
+- `liveFunctionDeclaration(declaration)`: the last declaration of the name;
+- `isRedeclaredScriptFunction(declaration)`: the name has more than one body;
+- `sharesFunctionBinding(node)`: a top-level identifier `var` of the name, which
+  has no storage of its own;
+- `functionVarStores(declaration)`: the initialized `var`s that store into the
+  function's binding.
+
+**Duplicate removed.** `isBareFunctionVar` (`module-init-vars.ts`, #8232) is moved
+into this module and generalized to initialized `var`s (`sharesFunctionBinding`).
+Its four consumers (`module-init-plan.ts`, `program-source-globals.ts`,
+`module-binding-script-var-home.ts`, `from-ast.ts`) ask the new predicate. No
+consumer re-derives "last declaration of the name" or "a var shares the binding".
+
+**What it reuses.** No new lowering mechanism and no new resolver hook:
+
+- A redeclared name, or one an initialized `var` writes, gets the existing value
+  home of function declarations read as values (#7354 Fa). Its calls go through
+  that home (the binding call that #7354 H2 uses for rewritten bindings), so no
+  direct call is planned for a name with several bodies.
+- `preparedBindingRewritten` counts a `var` store as a write, so the home is
+  mutable and the existing guards (direct calls, provenance) treat it as
+  rewritten.
+- A shared `var`'s initializer takes the existing store-only arm of
+  `lowerVariableDeclaration` (`from-ast.ts`), the arm a hoisted function-local
+  `var` already uses.
+- The source-dynamic provenance reads a call of a redeclared name as dynamic (the
+  checker types it by the first declaration).
+- `collectReassignedTopLevelFunctions` keeps one live seed per name (its live
+  declaration). Before, a redeclared name written by an assignment produced two
+  seeds and the `duplicate-live-seed` invariant threw, on both pipelines.
+- The presentation join (`checkAbiExports`, `ir-program-presentation.ts`) lets a
+  `void` source result be carried by one dynamic result, next to the existing
+  rule that lets any primitive slot be carried by the dynamic value.
+
+The shared resolvers that the ordinary pipeline also uses
+(`makeIrIdentityImportedFunctionResolver`, `makeCallableForSymbol`) are not
+changed. The new predicates answer only for a Script (not an ES module, where a
+duplicate is an early error), and every Prepared-only consumer is behind the
+`"with-for-in-of-heads"` model or the Prepared dynamic lane.
+
+**Code-quality acceptance criteria.**
+
+- One module answers every question about a Script function binding. The old
+  `isBareFunctionVar` is deleted, not kept next to the new predicate.
+- `from-ast.ts` grows only by the import and one condition on the existing
+  store-only arm (no second copy of the arm).
+- `prepareIrProgramSources` does not grow: the value-home registration moves into
+  `prepareDeclarationValueGlobals` next to `prepareSourceGlobals`.
+- No function crosses 300 lines; no new resolver hook or option.
+
+**Correctness acceptance criteria.**
+
+- The 9 cluster files pass on the Prepared path.
+- No pass → not-pass among the whole directories the files live in:
+  `test/built-ins/Function/`, `test/language/statements/function/`,
+  `test/language/reserved-words/`.
+- The pinned refusals that this change lifts are moved to agreement tests. The
+  `var` shapes that still have no sound home (a loop head, a nested `var`, a
+  pattern) keep their refusal.
+
+## Size budget
+
+`loc-budget-allow: src/ir/from-ast.ts` (2026-12-21): `from-ast.ts` is at its LOC
+ceiling. The change adds the import of the new module and folds one condition
+into the existing store-only arm of `lowerVariableDeclaration` (+4 lines). The
+branch has to be in the statement lowering, and the arm is shared rather than
+copied.

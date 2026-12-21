@@ -450,7 +450,8 @@ import {
 } from "./bindings/binding-pattern-plan.js";
 import { lowerPatternPlan, readsNoSource, type PatternLoweringHost } from "./bindings/binding-pattern-lowering.js";
 import { literalLeafSource, patternLeafReadsElement, planLiteralPattern } from "./bindings/literal-pattern-plan.js";
-import { isBareFunctionVar, listBindsModuleInitGlobals } from "./modules/module-init-vars.js";
+import { listBindsModuleInitGlobals } from "./modules/module-init-vars.js";
+import { sharesFunctionBinding } from "./modules/script-function-bindings.js";
 import {
   isInLoopOfOwnFunction,
   isModuleInitVarList,
@@ -4355,11 +4356,14 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     if (d.initializer) lowerScriptPropertyAssignment(d.name, d.initializer, cx);
     return;
   }
-  if (hoisting.matchingVarBinding(d, cx.scope)) {
+  if (
+    hoisting.matchingVarBinding(d, cx.scope) ||
+    // (#8232, #8300) A Script `var` of a function's name has no storage of its own: it stores into the function's.
+    (functionObjects.onPreparedDynamicLane(cx.resolver) && sharesFunctionBinding(d))
+  ) {
     if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
     return;
   }
-  if (functionObjects.onPreparedDynamicLane(cx.resolver) && isBareFunctionVar(d)) return;
   const redeclaredModuleVar = isRedeclaredModuleVar(d, name, cx);
   if (redeclaredModuleVar && !d.initializer) return;
   if (!d.initializer && !redeclaredModuleVar && bindUninitializedModuleVar(d, name, cx)) return;

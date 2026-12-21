@@ -508,12 +508,16 @@ function checkAbiExports(
       const declaration = unitId && captures.get(unitId);
       const joins = (slot: PresentationSlot, type: IrType | undefined) =>
         sourceSlotMatches(slot, type) || dynamic(type);
+      const resultsJoin = (results: readonly PresentationSlot[]) =>
+        results.length === contract.results.length
+          ? results.every((slot, index) => joins(slot, contract.results[index]))
+          : // (#8300) So may a void result: the body may return a value the checker types void (`return f()`).
+            results.length === 0 && contract.results.length === 1 && dynamic(contract.results[0]);
       if (
         declaration?.slots === "primitive" &&
         (contract.params.length !== declaration.params.length ||
-          contract.results.length !== declaration.results.length ||
           declaration.params.some((slot, index) => !joins(slot, contract.params[index])) ||
-          declaration.results.some((slot, index) => !joins(slot, contract.results[index])) ||
+          !resultsJoin(declaration.results) ||
           !promiseContractMatches(declaration, contract.promise))
       )
         gap("abi.callable", "signature-join", "source declaration and prepared callable slots disagree", {

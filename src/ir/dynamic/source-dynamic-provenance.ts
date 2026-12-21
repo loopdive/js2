@@ -28,6 +28,7 @@ import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
 import { isAmbientThis } from "../functions/this-binding.js";
 import { preparedBindingRewritten, scriptVarWrites } from "../modules/module-binding-script-var.js";
+import { isRedeclaredScriptFunction } from "../modules/script-function-bindings.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { heterogeneousAssignmentRetypesModuleBinding } from "../modules/heterogeneous-module-bindings.js";
 import { yieldsRight } from "../analysis/carrier-expression.js";
@@ -264,7 +265,8 @@ export function sourceDynamicProvenance(
 /**
  * The source function declaration with a body that `call` calls directly, if any. (#7354 H2) A call of a rewritten
  * declaration reads its binding, which may hold any value; (L0c) so does a call of a declaration inside a function,
- * whose binding is the carrier's cell.
+ * whose binding is the carrier's cell; (#8300) so does a call of a Script's redeclared one, whose binding holds its
+ * last declaration's function where the checker types the call by its first.
  */
 export function sourceFunctionCallee(
   checker: ts.TypeChecker,
@@ -275,7 +277,8 @@ export function sourceFunctionCallee(
     ts.isFunctionDeclaration(callee) &&
     ts.isSourceFile(callee.parent) &&
     callee.body !== undefined &&
-    !preparedBindingRewritten(checker, callee.name!)
+    !preparedBindingRewritten(checker, callee.name!) &&
+    !isRedeclaredScriptFunction(callee)
     ? callee
     : undefined;
 }

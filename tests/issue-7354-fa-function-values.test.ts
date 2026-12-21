@@ -130,18 +130,8 @@ describe("#7354 Fa — function values on the Prepared path", () => {
     // (#7354 H2) A second store into the binding is a store into its home: tests/issue-7354-h2-*.test.ts.
     // Function objects: `arguments` and properties (slice C). (#7354 C2) `this` binds: tests/issue-7354-c2-this.test.ts.
     // (#7680) `arguments.length` in a function expression reads the call's count: tests/issue-7562-prepared-arguments.test.ts.
-    // A var that shares its name with a function declaration: its home does not hold the hoisted function, and a
-    // direct call of the name would bind the declaration and ignore the var's store (review round 2, N1).
-    ...[
-      "var f = function (a) { return 1; }; function f(a) { return 2; } f(0);",
-      "function f(a) { return 2; } var f = function (a) { return 1; }; f(0);",
-      "var f = 1; function f(a) { return 2; } f(0);",
-      "function f(a) { return 2; } var f = 1; function h() { return f(0); } h();",
-    ].map((program) => [
-      `a var sharing its name with a function declaration: ${program}`,
-      program,
-      "script var f shares its binding with a function declaration",
-    ]),
+    // (#8300) A top-level `var` sharing its name with a function declaration stores into the function's home:
+    // tests/issue-8300-script-function-bindings.test.ts.
     // Literals without the all-dynamic contract keep the annotated-closure rule.
     [
       "a rest parameter",
@@ -321,6 +311,8 @@ describe("#7354 Fa — the closure contracts", () => {
       "rewritten through top-level `this`",
       ["var f = function (a) { return 1; }; this.f = function (a) { return 2; };"],
     ],
+    // (#7609) Where the global object escapes, the var is a property of it (`scriptVarProperties`).
+    ["in a source that lets the global object escape", ["var f = function (a) { return a; }; var g = globalThis;"]],
   ])("refuses a static closure to a var %s", (_, sources) => {
     const { resolver, f } = contractsOf(sources);
     expect(resolver.staticFunctionValue!(f)).toBe(false);
@@ -329,7 +321,6 @@ describe("#7354 Fa — the closure contracts", () => {
   // (#7354 H2) Only identifier writes, by checker identity, decline: every other route to the binding refuses or aborts
   // at its own site (tests/issue-7354-h2-script-binding-routes.test.ts), so the program never runs past it.
   it.each([
-    ["in a source that lets the global object escape", "var f = function (a) { return a; }; var g = globalThis;"],
     ["in a source that runs dynamic code", 'var f = function (a) { return a; }; eval("");'],
     ["rewritten through `this` in a function", "var f = function (a) { return 1; }; function w() { this.f = 0; }"],
     ["rewritten through `globalThis.f`", "var f = function (a) { return 1; }; globalThis.f = 0;"],
