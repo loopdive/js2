@@ -30,7 +30,7 @@ import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest
 /**
  * `typeof`'s answer for each kind. A `typeof` comparison with a literal no kind answers (a typo) is constant false;
  * `typeof null` and an object both answer "object"; (F1) a function value "function"; (#7732) a BigInt "bigint";
- * (#7934) a Symbol "symbol"; (#8039) a proxy "object" (its target is never callable yet).
+ * (#7934) a Symbol "symbol"; (#8039) typeof first follows proxies to their ultimate target.
  */
 export const TYPEOF_NAME = {
   number: "number",

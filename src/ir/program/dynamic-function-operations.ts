@@ -249,12 +249,13 @@ export const whereSourceClosure =
  * reads `prototype` once off `newTarget` (the callee, but (#7979) for `Reflect.construct`) and links the new object to
  * it, `invoke` runs the body with the new object as `this`, and an object result replaces the new object.
  */
-function ordinaryConstruct(
+export function ordinaryConstruct(
   b: Builders,
   instr: IrInstr,
   callee: IrValueId,
   invoke: Invoke,
   newTarget: IrValueId = callee,
+  readPrototype: (result: IrValueId) => IrInstr[] = (result) => getPrototype(b, newTarget, result),
 ): Arm {
   return (r) => {
     const [prototype, object, answer] = [b.fresh(), b.fresh(), b.fresh()];
@@ -264,7 +265,7 @@ function ordinaryConstruct(
         : b.abort(instr, `new with a 'prototype' that is ${article(kind)}, not an ordinary object`, s);
     const isObject = b.holds(instr, answer, b.objects);
     return [
-      ...getPrototype(b, newTarget, prototype),
+      ...readPrototype(prototype),
       // A primitive prototype always allocates with the realm default. Split
       // once, then retain the per-kind object decisions and proxy refusal.
       ...b.splitKinds(
