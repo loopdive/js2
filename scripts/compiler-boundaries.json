@@ -242,6 +242,7 @@
         "src/ir/program/runtime-support.ts",
         "src/ir/program/regexp-literal-support.ts",
         "src/ir/program/dynamic-regexp-test.ts",
+        "src/ir/program/dynamic-regexp-split.ts",
         "src/ir/program/dynamic-regexp-construction.ts",
         "src/ir/program/formatter-support.ts",
         "src/ir/program/native-number-format-requirements.ts",
@@ -18824,6 +18825,11 @@
     },
     {
       "path": "src/ir/program/dynamic-regexp-test.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-regexp-split.ts",
       "state": "clean",
       "layer": "ir-program"
     },

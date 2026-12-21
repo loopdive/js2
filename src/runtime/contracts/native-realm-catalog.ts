@@ -79,12 +79,7 @@ export type NativeRealmPropertyKey =
   | { readonly kind: "string"; readonly value: string }
   | {
       readonly kind: "symbol";
-      readonly value:
-        | "Symbol.hasInstance"
-        | "Symbol.toStringTag"
-        | "Symbol.species"
-        | "Symbol.iterator"
-        | "Symbol.split";
+      readonly value: `Symbol.${"hasInstance" | "toStringTag" | "species" | "iterator" | "split" | "search"}`;
     };
 export type NativeRealmPropertyValue =
   | { readonly kind: "undefined" }
@@ -627,6 +622,7 @@ export const realmMethodId = (parent: string, name: string) => `%${parent}.${nam
 export const ARRAY_ITERATOR_NEXT_ID = iteratorNextId("Array");
 const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map((name) => realmMethodId("IteratorPrototype", name));
 export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
+export const REGEXP_SEARCH_ID = "%RegExp.prototype[@@search]%";
 export const REGEXP_SPLIT_ID = "%RegExp.prototype[@@split]%";
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
@@ -1512,6 +1508,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
       ...familyPrototype("RegExp", {}, [
         reference("constructor", REGEXP_ID),
         ...methodProperties("RegExp.prototype", regexpMethods),
+        symbolKeyed(reference("", REGEXP_SEARCH_ID), "Symbol.search"),
         symbolKeyed(reference("", REGEXP_SPLIT_ID), "Symbol.split"),
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
       ]),
@@ -1523,6 +1520,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
       guarded: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
     ...members("RegExp.prototype", regexpMethods),
+    callable(REGEXP_SEARCH_ID, "[Symbol.search]", 1, "RegExp.prototype [ @@search ]", ["ToString", "RegExpExec"]),
     callable(REGEXP_SPLIT_ID, "[Symbol.split]", 2, "RegExp.prototype [ @@split ]", [
       "SpeciesConstructor",
       "RegExpExec",
@@ -2024,6 +2022,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
   REGEXP_SPLIT_ID,
+  REGEXP_SEARCH_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
