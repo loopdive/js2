@@ -311,7 +311,7 @@ describe("#7354 Fa — the closure contracts", () => {
       "rewritten through top-level `this`",
       ["var f = function (a) { return 1; }; this.f = function (a) { return 2; };"],
     ],
-    // (#7609) Where the global object escapes, the var is a property of it (`scriptVarProperties`).
+    // (#8143) Where the global object escapes, the var is a property of it (`scriptVarProperties`).
     ["in a source that lets the global object escape", ["var f = function (a) { return a; }; var g = globalThis;"]],
   ])("refuses a static closure to a var %s", (_, sources) => {
     const { resolver, f } = contractsOf(sources);

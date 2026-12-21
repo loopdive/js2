@@ -142,6 +142,16 @@ Measured on 2026-12-21 with scoped local runs of `tests/test262-chunk-dynamic.te
 | The 9 cluster files | 0 pass, 9 compile_error | 9 pass |
 | Neighbours: the 462 files directly in `built-ins/Function/`, `language/statements/function/` and `language/reserved-words/` | 358 pass, 38 fail, 60 compile_error, 6 compile_timeout | 367 pass, 37 fail, 51 compile_error, 7 compile_timeout |
 
+After the review fixes and a merge of main, both sides were re-measured with freshly
+built compiler and runtime bundles:
+
+| Set | Base `1aec7901c6` (main) | Branch head `1fcb7c93d8` |
+| --- | --- | --- |
+| The 9 cluster files | 0 pass, 9 compile_error | 9 pass |
+| The same 462 neighbours | 364 pass, 37 fail, 60 compile_error, 1 compile_timeout | 373 pass, 37 fail, 51 compile_error, 1 compile_timeout |
+
+The only transitions are the 9 cluster files (compile_error → pass).
+
 - **Transitions.** The 9 cluster files went from compile_error to pass. No file went
   from pass to another status. One more file changed: `built-ins/Function/prop-desc.js`
   timed out under load (fail → compile_timeout). Run alone on the branch it fails with
@@ -151,17 +161,40 @@ Measured on 2026-12-21 with scoped local runs of `tests/test262-chunk-dynamic.te
   (`scripts/byte-diff-corpus.mts --corpus sample`, `STRIDE=100`, 588 compiles in the
   `default` and `wasi` modes) between base and branch head is IDENTICAL: 483 identical
   binaries, 105 compiles that fail on both, 0 rows differ. The JS-host `gc` target left
-  main with #8057, so there is no gc output to compare. A redeclared name that an
-  assignment writes threw `live seed f occurs more than once` on base. It now compiles
-  on the ordinary standalone pipeline as well, and its result agrees with node.
+  main with #8057, so there is no gc output to compare.
+- **One shape changes on every target.** The live-seed fix is in shared code
+  (`collectReassignedTopLevelFunctions`, `module-init-plan.ts`), so the ordinary
+  pipeline changes too, on the `default` (JS environment), `wasi` and `standalone`
+  targets: a function declared twice whose name an assignment writes went from a
+  compile failure (`live seed f occurs more than once`, or the checker's `Cannot
+  assign to 'f' because it is a function.`) to compiled output. The review compiled
+  62 programs on the three targets at base `d8e33a88e7` and head `8ee31bcd55`: only
+  this shape (probes p12 and q22) differs, and every binary that compiled on base is
+  byte-identical. On the `default` target the newly compiled programs agree with
+  node, except one variant whose single-declaration form already disagreed on base.
 - **Tests.** The new `tests/issue-8300-script-function-bindings.test.ts` and the other
   three changed root test files pass (pre-push hook at `ad572b8217`). So do the related
   files `issue-7456`, `issue-3523`, `issue-3518`, `issue-7953`, `es5-a19`,
-  `issue-7354-l0c`, `issue-7354-h` and `issue-7354-x`. Three expectations in the Fa and
-  H2 test files already failed on base. They now pin the current behaviour, checked
-  against node. `issue-4182-annexb-global-blockfn` (9 tests) and
-  `issue-7372-nested-script-var` (2 tests) fail the same way on base and branch.
+  `issue-7354-l0c`, `issue-7354-h` and `issue-7354-x`. `issue-4182-annexb-global-blockfn`
+  (9 tests) and `issue-7372-nested-script-var` (2 tests) fail the same way on base and
+  branch.
+- **Three stale expectations re-pinned.** Three expectations in the Fa and H2 test
+  files failed on main before this change (found by `git bisect --first-parent`, one
+  test at a time, between `288fa0b65c` where they passed and `365267bb51`). They now pin
+  the current behaviour, checked against node, because the pre-push hook runs those
+  files in full:
+  - the sloppy function's `this` through the home: changed by #7737 (PR 7981,
+    `a364d3aed6`), which binds `this` for a named call through the home;
+  - the destructuring write of the name: changed by #8113 (PR 8217, `cefee057fe`),
+    which lowers destructuring assignment on the Prepared path;
+  - the var in a source where the global object escapes: changed by #8143 (PR 8247),
+    which makes such a var a property of the global object.
 - **Not covered.** A `var` of a function's name in a loop head, a nested block or a
   pattern still refuses. A read of the binding through the global object (`this.f`)
   aborts at run time (`js.value.unsupported`), like other global-object reads on this
-  path.
+  path. A declaration that a later one of the same name supersedes is still a terminal
+  unit: its body is compiled although nothing calls it, and its refusal still refuses
+  the program. `function* g(){ yield 1; } function g(){ return 2; }` refuses with
+  `generator g: its generator objects need its function object's prototype`. Leaving
+  superseded declarations out of the Prepared unit inventory touches the inventory,
+  its codec and the identity maps every planner reads, so it is a follow-up.
