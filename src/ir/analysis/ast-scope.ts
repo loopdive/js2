@@ -516,7 +516,7 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
 }
 
 /** (#8269) The entry builds `fn`'s arguments object as the binding its body's `var arguments` or `=` rebinds. */
-export function rebindsStableArguments(fn: ts.Node): fn is ts.FunctionExpression | ts.FunctionDeclaration {
+export function rebindsStableArguments(fn: ts.Node): boolean {
   return materializesStableArguments(fn, true) && argumentsUsePlan(fn).rebinds;
 }
 
