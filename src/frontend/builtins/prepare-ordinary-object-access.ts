@@ -69,6 +69,8 @@ export interface OrdinaryObjectAccessLane {
   readonly needsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
   /** (#8067) Whether the realm owns the program's literals: only the native dynamic lane has one. */
   readonly realmOwnsLiterals: boolean;
+  /** (#8369) Whether `literal` is laid out as a number vector, which the realm does not own. */
+  readonly isNumberVector: (literal: ts.ArrayLiteralExpression) => boolean;
 }
 
 /** Exact source intent only. The packet's actual object/descriptor/Get graph grants runtime authority. */
@@ -76,7 +78,7 @@ export function prepareOrdinaryObjectAccessResolver(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
   declarationOrStatements: ts.FunctionLikeDeclaration | readonly ts.Statement[],
-  { carries, needsDynamicCarrier, realmOwnsLiterals }: OrdinaryObjectAccessLane,
+  { carries, needsDynamicCarrier, realmOwnsLiterals, isNumberVector }: OrdinaryObjectAccessLane,
 ): {
   readonly preparedOrdinaryPropertyRead: (
     expression: ts.PropertyAccessExpression,
@@ -197,7 +199,12 @@ export function prepareOrdinaryObjectAccessResolver(
     // another lane the literal keeps its typed lowering, which refuses a literal the lane cannot represent (linear
     // has no struct or vec for it: `IrUnsupportedError` in `from-ast.ts`, the unit's abort body).
     preparedRealmLiteral(literal: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression) {
-      return realmOwnsLiterals && owned && sourceFiles.includes(literal.getSourceFile());
+      return (
+        realmOwnsLiterals &&
+        owned &&
+        sourceFiles.includes(literal.getSourceFile()) &&
+        !(ts.isArrayLiteralExpression(literal) && isNumberVector(literal))
+      );
     },
   });
 }

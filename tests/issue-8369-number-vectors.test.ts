@@ -1,0 +1,111 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * #8369: an empty array literal that provably only holds numbers and never leaves its function is a vector of
+ * unboxed numbers on the Prepared standalone path. Each program runs against the same source in the JS engine; the
+ * second table checks which programs keep the realm array, whose behaviour the vector could not reproduce.
+ */
+import { describe, expect, it } from "vitest";
+import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
+import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
+
+async function build(source: string) {
+  await yieldToRpc();
+  const result = await compilePreparedBenchmark(typedEntryProgram(source, [{ name: "run", arity: 0 }]), {
+    target: "standalone",
+  });
+  if (!result.ok) throw new Error(result.error);
+  const module = new WebAssembly.Module(result.binary as BufferSource);
+  const exports = new WebAssembly.Instance(module, {}).exports as Record<string, () => number>;
+  exports.__module_init?.();
+  // The realm's array methods are only in a module that allocates a realm array.
+  return { value: exports.run!(), vector: !Buffer.from(result.binary).includes("Array.prototype.push") };
+}
+
+/** The JS engine's answer, in a fresh realm: some programs change a prototype. */
+async function expected(source: string): Promise<number> {
+  const { createContext, runInContext } = await import("node:vm");
+  return Number(runInContext(`${source.replace("export function", "function")}\nrun()`, createContext({})));
+}
+
+const VECTORS: Record<string, string> = {
+  "fill and sum": `const a = []; for (let i = 0; i < 100; i++) a.push(i * 2); let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s;`,
+  "a store that reads the vector itself": `const a = []; a.push(1); for (let i = 1; i < 20; i++) a.push(0); for (let i = 1; i < 20; i++) a[i] = a[i - 1] + i; return a[19] + 0;`,
+  "a store past the end leaves missing elements": `const a = []; a.push(1); a[5] = 7; let n = 0; for (let i = 0; i < a.length; i++) if (a[i]) n++; return n * 100 + a.length;`,
+  "a missing element is NaN in arithmetic": `const a = []; a.push(1); a[3] = 2; const x = a[1] + 1; return x === x ? 1 : 2;`,
+  "a read out of range is NaN in arithmetic": `const a = []; a.push(1); const x = a[9] * 2; const y = a[-1] * 2; return (x === x ? 1 : 0) + (y === y ? 2 : 0);`,
+  "growth past the initial capacity": `const a = []; for (let i = 0; i < 5000; i++) a.push(i % 7); let s = 0; for (let i = 0; i < 5000; i++) s += a[i] * i; return s;`,
+  "a store at every index a loop counts to": `const N = 9; const a = []; for (let i = 0; i < N * N; i++) a.push(0); for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) a[i * N + j] = i - j; let s = 0; for (let i = 0; i < a.length; i++) s = s * 3 % 1009 + a[i]; return s;`,
+  "a store at a counter that starts and steps by another": `const N = 50; const a = []; for (let i = 0; i < N; i++) a.push(1); for (let i = 2; i * i < N; i++) for (let j = i * i; j < N; j += i) a[j] = 0; let n = 0; for (let i = 2; i < N; i++) if (a[i] === 1) n++; return n;`,
+  "a store at every index the vector has": `const a = []; for (let i = 0; i < 9; i++) a.push(i); for (let i = 0; i < a.length; i++) a[i] = a[i] * a[i]; return a[8] + a[2];`,
+  "compound stores": `const a = []; a.push(1); a.push(2); a[0] += 5; a[1] *= 7; a[0]++; --a[1]; a[4] += 1; const m = a[4] + 0; return a[0] * 100 + a[1] + (m === m ? 0.5 : 0);`,
+  "sums of two of its elements": `const a = []; a.push(1); a.push(1); for (let i = 2; i < 30; i++) a.push(a[i - 1] + a[i - 2]); return a[29] + 0;`,
+  "a running sum of the vector stored back": `const a = []; for (let i = 0; i < 10; i++) a.push(i); let s = 0; for (let i = 0; i < 10; i++) { s += a[i]; a[i] = s; } return a[9] + a[3];`,
+  "two vectors that read each other": `const a = []; const b = []; for (let i = 0; i < 5; i++) { a.push(i); b.push(9 - i); } let s = 0; for (let i = 0; i < 5; i++) s += a[i] * b[4 - i]; return s;`,
+  "a var": `var a = []; for (var i = 0; i < 5; i++) a.push(i); var s = 0; for (var j = 0; j < a.length; j++) s += a[j]; return s;`,
+  "a second name": `const a = []; const b = a; a.push(1); b.push(2); return a[1] * 10 + b.length;`,
+  "an element that surely exists, returned": `const a = []; for (let i = 0; i < 9; i++) a.push(i * i); return a[8];`,
+  "an element that surely exists, copied": `const a = []; for (let i = 0; i < 9; i++) a.push(i * i); let m = a[0]; for (let i = 0; i < a.length; i++) { const x = a[i]; if (x > m) m = x; } return m;`,
+  "one of two elements that surely exist": `const a = []; a.push(1); { a.push(3); } const m = a[0] > a[1] ? a[0] : a[1]; return m;`,
+  "elements a loop pushes at every second count": `const a = []; for (let i = 0; i < 5; i += 2) a.push(i); const x = a[2]; return x;`,
+  "a store that appends": `const a = []; a.push(4); a[1] = 5; const x = a[0]; return x + a.length;`,
+  "-0 and NaN survive": `const a = []; a.push(-0); a.push(NaN); return (1 / a[0] < 0 ? 1 : 0) + (a[1] === 1 ? 2 : 0);`,
+};
+
+const REALM_ARRAYS: Record<string, string> = {
+  "a negative index names a property": `const a = []; a.push(1); a[-1] = 5; return a[-1] + a.length;`,
+  "a fractional index names a property": `const a = []; a.push(1); const k = 1 / 2; a[k] = 5; return a[k] + a.length;`,
+  "an element compared with undefined": `const a = []; a.push(1); a[3] = 1; return a[1] === undefined ? 1 : 2;`,
+  "an element copied into a local": `const a = []; a.push(1); const x = a[4]; return typeof x === "undefined" ? 1 : 2;`,
+  "two missing elements are equal": `const a = []; a.push(1); a[5] = 1; return a[2] === a[3] ? 1 : 2;`,
+  "a replaced push": `Array.prototype.push = function (v) { this[this.length] = v + 1; }; const a = []; a.push(1); return a[0] + 0;`,
+  "an inherited element": `Array.prototype[1] = 9; const a = []; a.push(1); a[2] = 3; return a[1] + 0;`,
+  "an inherited element of Object.prototype": `const p = Object.getPrototypeOf({}); p[1] = 9; const a = []; a.push(1); return a[1] + 0;`,
+  "a prototype reached by a computed key": `const k = ["proto", "type"].join(""); Array[k][1] = 9; const a = []; a.push(1); return a[1] + 0;`,
+  "a vector that leaves the function": `const a = []; a.push(3); const f = (x) => x.length; return f(a);`,
+  "a vector a closure captures": `const a = []; a.push(3); const f = () => a.push(4); f(); return a.length;`,
+  "a string stored late": `const a = []; a.push(1); a.push("2"); return a[0] + a[1] === "12" ? 1 : 2;`,
+  "a value whose type depends on itself": `const a = []; a.push(1); a.push(1); for (let i = 2; i < 30; i++) { const next = a[i - 1] + a[i - 2]; a.push(next); } return a[29] + 0;`,
+  "two vectors, one of which holds a string": `const a = []; const b = []; a.push(1); b.push(2); b.push("3"); return a[0] + b[1] === "13" ? a[0] * b[0] : 0;`,
+  "a store at an index with no known bound": `const f = (n) => { const a = []; a.push(1); a[n] = 5; return a[n] + a.length; }; return f(-1) + f(0.5) + f(3);`,
+  "a store after the loop that counted the index": `const a = []; a.push(1); for (var i = 0; i < 3; i++) a.push(i); i = -1; a[i] = 5; return a[i] + a.length;`,
+  "a store at a counter another function changes": `const a = []; a.push(1); const f = () => { i = -1; }; for (var i = 0; i < 3; i++) { if (i === 2) { f(); a[i] = 5; i = 9; } } return a[-1] === undefined ? 1 : 2;`,
+  "a store far past the end": `const a = []; a.push(1); a[100000000] = 5; return a.length;`,
+  "a store at a fractional counter": `const a = []; a.push(1); a.push(2); for (let i = 0.5; i < a.length; i++) a[i] = 9; return a[0] * 10 + a[1];`,
+  "a value computed from a dynamic value through a local": `const v = ["1"][0]; const a = []; a.push(1); let s = 0; for (let i = 0; i < 2; i++) { s += a[0]; a.push(s); s = v; } return a[2] === "11" ? 1 : 2;`,
+  "a prototype reached by a computed constructor": `const k = ["con", "structor"].join(""); [][k].prototype[1] = 9; const a = []; a.push(1); return a[1] + 0;`,
+  "a parameter of unknown type": `const g = (v) => { const a = []; a.push(v); return a[0] + 1; }; return g("x") === "x1" ? 1 : 2;`,
+  "elements iterated with for-of": `const a = []; a.push(1); a[2] = 3; let n = 0; for (const x of a) if (x === undefined) n++; return n;`,
+  "a vector concatenated with a string": `const a = []; a.push(1); a.push(2); return a + "" === "1,2" ? 1 : 2;`,
+  "a name that takes one of two vectors": `const a = []; const b = []; a.push(1); b.push(2); let c = a; c.push(5); c = b; c.push(6); return a[1] * 10 + b[1] + c.length;`,
+  "a conditional that yields one of two vectors": `const a = []; const b = []; a.push(1); b.push(2); const c = a.length > 1 ? a : b; c.push(6); return a.length * 10 + b.length;`,
+  "a var declared twice": `var a = []; a.push(1); a.push(2); var a = []; a.push(3); var s = 0; s += a[0]; var s = "x"; return a.length + s.length;`,
+  "a var read before it is stored": `let r = 0; for (let i = 0; i < 2; i++) { if (i === 1) r = a.length; var a = []; a.push(1); a.push(2); } return r;`,
+  "a name without a first value": `let a; let r = 0; try { r = a.length; } catch (e) { r = 7; } a = []; a.push(1); return r + a.length;`,
+  "a copied element of an array with a gap": `const a = []; a.push(1); a[3] = 2; const x = a[0]; const y = a[1]; return y === undefined ? x : 2;`,
+  "a copied element a loop with break may not push": `const a = []; for (let i = 0; i < 5; i++) { if (i === 2) break; a.push(i); } const x = a[4]; return x === undefined ? 1 : 2;`,
+  "a copied element a loop with continue may not push": `const a = []; for (let i = 0; i < 5; i++) { if (i === 2) continue; a.push(i); } const x = a[4]; return x === undefined ? 1 : 2;`,
+  "a copied element one past the last push": `const a = []; for (let i = 0; i < 5; i += 2) a.push(i); const x = a[3]; return x === undefined ? 1 : 2;`,
+  "a copied element a conditional pushes": `const a = []; if (Math.max(0, 1) === 0) a.push(1); const x = a[0]; return x === undefined ? 1 : 2;`,
+  "a copied element a loop without iterations pushes": `const a = []; for (let i = 5; i < 5; i++) a.push(i); const x = a[0]; return x === undefined ? 1 : 2;`,
+  "a copied element that is a missing element of another": `const a = []; const b = []; a.push(b[0]); const x = a[0]; return x === undefined ? 1 : 2;`,
+  "a copied element read before the push": `const a = []; let n = 0; for (let i = 0; i < 2; i++) { const x = a[0]; if (x === undefined) n++; a.push(1); } return n;`,
+  "a copied element at a counter a pattern changes": `const a = []; a.push(1); for (let i = 0; i < a.length; i++) { [i] = [7]; const x = a[i]; return x === undefined ? 1 : 2; } return 3;`,
+  "a copy that later holds a string": `const a = []; a.push(4); let x = a[0]; x = "s"; return x === "s" ? 1 : 2;`,
+  "a written length": `const a = []; a.push(1); a.push(2); a.length = 1; return a.length;`,
+};
+
+const program = (body: string) => `export function run() { ${body} }\n`;
+
+describe("#8369 number vectors", () => {
+  it.each(Object.entries(VECTORS))("lays out %s as a vector", async (_, body) => {
+    const { value, vector } = await build(program(body));
+    expect(value).toBe(await expected(program(body)));
+    expect(vector).toBe(true);
+  });
+
+  it.each(Object.entries(REALM_ARRAYS))("keeps the realm array for %s", async (_, body) => {
+    const { value, vector } = await build(program(body));
+    expect(value).toBe(await expected(program(body)));
+    expect(vector).toBe(false);
+  });
+});

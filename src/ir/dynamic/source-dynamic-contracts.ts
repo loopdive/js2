@@ -669,7 +669,7 @@ export function programDynamicContracts(
       }
     : { ...source, functions };
   const provenance = sourceDynamicProvenance(
-    input,
+    { checker, oracle: input.oracle, sourceFiles },
     startupSources,
     globals.isPristineGlobal,
     nativeDynamicLane(policy),

@@ -24,7 +24,7 @@
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { collectPatternBindingNames, collectReferencedIdentifiers } from "./ast-scope.js";
-import { isLexicalBindingWrite } from "../../shared/binding-writes.js";
+import { identifierWritesOf, isLexicalBindingWrite, isStoreTarget } from "../../shared/binding-writes.js";
 
 /**
  * Detect integer loop counter pattern: for (let i = INT; i < EXPR; i++)
@@ -235,35 +235,22 @@ export function loopBodyMutatesIndexOrArray(body: ts.Statement, indexName: strin
   function visit(node: ts.Node): void {
     if (mutates) return;
 
-    // Direct assignment to index / array binding, or to arr.length
-    if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
-      const lhs = node.left;
-      if (ts.isIdentifier(lhs) && (lhs.text === indexName || lhs.text === arrayName)) {
-        mutates = true;
-        return;
-      }
-      // arr.length = …
-      if (
-        ts.isPropertyAccessExpression(lhs) &&
-        ts.isIdentifier(lhs.expression) &&
-        lhs.expression.text === arrayName &&
-        lhs.name.text === "length"
-      ) {
-        mutates = true;
-        return;
-      }
+    // Any store into the index / array binding: assignment, update, pattern, for-in/of head
+    if (identifierWritesOf(node).some(({ target }) => target.text === indexName || target.text === arrayName)) {
+      mutates = true;
+      return;
     }
 
-    // Pre/post-fix increment/decrement: i++, ++i, i--, --i, arr++, etc.
+    // arr.length = …
     if (
-      (ts.isPostfixUnaryExpression(node) || ts.isPrefixUnaryExpression(node)) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === arrayName &&
+      node.name.text === "length" &&
+      isStoreTarget(node)
     ) {
-      const op = node.operand;
-      if (ts.isIdentifier(op) && (op.text === indexName || op.text === arrayName)) {
-        mutates = true;
-        return;
-      }
+      mutates = true;
+      return;
     }
 
     // Any method call on `arr` — conservatively assume it could mutate length

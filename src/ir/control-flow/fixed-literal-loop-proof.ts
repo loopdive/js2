@@ -12,7 +12,7 @@ export function forInitsIndexNonNegative(stmt: ts.ForStatement, indexVar: string
       const initial = decl.initializer;
       if (initial && ts.isNumericLiteral(initial)) {
         const value = Number(initial.text.replace(/_/g, ""));
-        return Number.isFinite(value) && value >= 0;
+        return Number.isSafeInteger(value) && value >= 0;
       }
       return false;
     }

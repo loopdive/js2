@@ -22,12 +22,17 @@
  * own direct read inside the values it stores (`x = x + 1`: if every other value is typed, so is that one) and
  * the locals answered together (`source-dynamic-locals.ts`).
  */
-import type { TypeOracle } from "../../checker/oracle.js";
+import { checkerOracleOf, type TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
+import { isHoistedVar } from "../functions/function-hoisting.js";
 import { isAmbientThis } from "../functions/this-binding.js";
-import { preparedBindingRewritten, scriptVarWrites } from "../modules/module-binding-script-var.js";
+import {
+  preparedBindingRewritten,
+  preparedOtherWrites,
+  scriptVarWrites,
+} from "../modules/module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { heterogeneousAssignmentRetypesModuleBinding } from "../modules/heterogeneous-module-bindings.js";
 import { yieldsRight } from "../analysis/carrier-expression.js";
@@ -40,6 +45,7 @@ import type {
 } from "../modules/module-bindings.js";
 import { realmConstantRead } from "../realm/realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
+import { sourceNumberVectors, type SourceNumberVectors } from "./source-number-vectors.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
@@ -63,16 +69,22 @@ export interface SourceDynamicProvenance {
   readonly carries: Carries;
   /** (#7354 L0b, #7687) The resolver's `localNeedsDynamicCarrier` (`source-dynamic-locals.ts`). */
   readonly localNeedsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
+  /** (#8369) The program's number vectors: the empty array literals the realm does not own. */
+  readonly numberVectors: SourceNumberVectors;
 }
 
 /**
- * The provenance of a program, over its `startupSources` (see `irOwnedScriptVarHome`); `pristine` is the program's
- * `pristineBuiltinGlobal`, over every source. Without a `dynamicCarrier` on the lane no `var` gets the dynamic
+ * The provenance of a program of `sourceFiles`, over its `startupSources` (see `irOwnedScriptVarHome`); `pristine` is
+ * the program's `pristineBuiltinGlobal`, over every source. Without a `dynamicCarrier` on the lane no `var` gets the dynamic
  * home. `resultIsDynamic` is the unannotated-result contract, which asks `carries` of each returned value;
  * `parameterIsDynamic` the parameter contract.
  */
 export function sourceDynamicProvenance(
-  { checker, oracle }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle },
+  {
+    checker,
+    oracle,
+    sourceFiles,
+  }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle; readonly sourceFiles: readonly ts.SourceFile[] },
   startupSources: readonly ts.SourceFile[],
   pristine: (identifier: ts.Identifier) => boolean,
   dynamicCarrier: boolean,
@@ -211,6 +223,7 @@ export function sourceDynamicProvenance(
     // operand, even where the checker types an assignment declaration by its left, and a function or class expression
     // is never checker `any`.
     if (yieldsRight(node)) return walk(node.right, question);
+    if (numberVectors.isVector(node) || numberVectors.readsNumber(node)) return false;
     if (!isFunctionOrClassExpression(node) && checker.getTypeAtLocation(node) === any) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
@@ -253,9 +266,22 @@ export function sourceDynamicProvenance(
     }
   };
   const carries: Carries = (expression) => walk(expression, "may-carry");
+  const numberVectors = sourceNumberVectors(
+    dynamicCarrier
+      ? {
+          sourceFiles,
+          oracle: oracle ?? checkerOracleOf(checker),
+          // A vector's answer is memoised, so it must not rest on what is assumed of one `var`'s own stores.
+          carries: (expression) => answeringOwnStores(undefined, () => carries(expression)),
+          otherWrites: (name) => preparedOtherWrites(checker, name),
+          isHoisted: (declaration) => isHoistedVar(declaration, checker),
+        }
+      : undefined,
+  );
   return {
     bindingHomes: { scriptVarHome: bindingHome, lexicalHome: bindingHome },
     carries,
+    numberVectors,
     localNeedsDynamicCarrier: (declaration) =>
       !isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads") && locals.storage(declaration).carrier,
   };

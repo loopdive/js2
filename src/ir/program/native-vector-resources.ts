@@ -5,12 +5,13 @@ import { irCallableBindingKey } from "../core/callable-bindings.js";
 import { forEachInstrDeep, type IrFunction } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import {
-  VECTOR_CALLABLE_DECLARATION,
+  VECTOR_CALLABLE_DECLARATIONS,
   VECTOR_CALLABLE_RUNTIME_PROVIDERS,
   collectVectorCallableDemands,
   vectorProviderMismatch,
   vectorCallablePolicyMismatch,
   type IrVectorCallableDemand,
+  type VectorCallableElement,
 } from "../runtime/vector-callables.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
@@ -18,17 +19,24 @@ import type { PreparedIrAbiEntry } from "./prepared-contracts.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
 
-export type NativeVectorElement = "f64" | "externref";
+export type NativeVectorElement = VectorCallableElement;
+/** The canonical order of the element carriers a plan names. */
+export const NATIVE_VECTOR_ELEMENTS: readonly NativeVectorElement[] = Object.freeze(["f64", "externref"] as const);
+
+export interface NativeVectorHelperPlan {
+  readonly element: NativeVectorElement;
+  readonly bindingId: IrBindingId;
+  readonly referenceKey: string;
+  readonly name: string;
+}
+
 export interface NativeVectorResourcePlan {
   readonly anchor: string;
   readonly layouts: readonly NativeVectorElement[];
   /** Complete semantic owner population, including owners with no vector calls. */
   readonly demands: readonly IrVectorCallableDemand[];
-  readonly helper?: {
-    readonly bindingId: IrBindingId;
-    readonly referenceKey: string;
-    readonly name: string;
-  };
+  /** The grow/store helper of each element carrier a body stores through. */
+  readonly helpers: readonly NativeVectorHelperPlan[];
   readonly exceptionRequired: boolean;
 }
 
@@ -44,6 +52,45 @@ export interface NativeVectorResourceInput {
   readonly providers: readonly RuntimeProviderDefinition[];
   readonly backend: RuntimeManifestPolicy["backend"];
   readonly target: RuntimeManifestPolicy["target"];
+}
+
+/** The ABI entry of `element`'s grow/store helper, once its policy, provider and declaration are the canonical ones. */
+function vectorHelperPlan(element: NativeVectorElement, input: NativeVectorResourceInput): NativeVectorHelperPlan {
+  const declaration = VECTOR_CALLABLE_DECLARATIONS[element];
+  const policyError = vectorCallablePolicyMismatch(declaration.feature, input.policy);
+  if (policyError) fail(policyError);
+  const canonical = VECTOR_CALLABLE_RUNTIME_PROVIDERS.find(({ feature }) => feature === declaration.feature)!;
+  const providers = input.providers.filter(
+    (provider) =>
+      provider.feature === canonical.feature ||
+      provider.id === canonical.id ||
+      (provider.implementation.kind === "runtime-callable" &&
+        canonical.implementation.kind === "runtime-callable" &&
+        provider.implementation.symbol === canonical.implementation.symbol),
+  );
+  if (
+    providers.length !== 1 ||
+    providers[0]!.id !== canonical.id ||
+    providers[0]!.feature !== canonical.feature ||
+    vectorProviderMismatch(providers[0]!) !== undefined
+  )
+    fail("noncanonical selected vector provider");
+  const referenceKey = irCallableBindingKey(declaration.ref.binding);
+  const entries = input.abiEntries.filter(
+    (abi) => abi.contract.kind === "callable" && irCallableBindingKey(abi.contract.ref.binding) === referenceKey,
+  );
+  const abi = entries[0];
+  if (
+    entries.length !== 1 ||
+    !abi ||
+    abi.contract.kind !== "callable" ||
+    abi.plan.slotPolicy !== "required" ||
+    abi.plan.slotSpace !== "function" ||
+    preparedIrDataMismatch(declaration.params, abi.contract.params) !== undefined ||
+    preparedIrDataMismatch(declaration.results, abi.contract.results) !== undefined
+  )
+    fail("noncanonical vector callable ABI declaration");
+  return { element, bindingId: abi.plan.id, referenceKey, name: declaration.ref.name };
 }
 
 /** Pure bounded discovery, not program authentication or an emission acceptance capability. */
@@ -78,50 +125,18 @@ export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput)
       abi.contract.results.forEach(note);
     }
   }
-  let helper: NativeVectorResourcePlan["helper"];
-  if (supported && demands.some((owner) => owner.uses.length > 0)) {
-    const declaration = VECTOR_CALLABLE_DECLARATION;
-    const policyError = vectorCallablePolicyMismatch(declaration.feature, input.policy);
-    if (policyError) fail(policyError);
-    const canonical = VECTOR_CALLABLE_RUNTIME_PROVIDERS[0]!;
-    const providers = input.providers.filter(
-      (provider) =>
-        provider.feature === canonical.feature ||
-        provider.id === canonical.id ||
-        (provider.implementation.kind === "runtime-callable" &&
-          canonical.implementation.kind === "runtime-callable" &&
-          provider.implementation.symbol === canonical.implementation.symbol),
-    );
-    if (
-      providers.length !== 1 ||
-      providers[0]!.id !== canonical.id ||
-      providers[0]!.feature !== canonical.feature ||
-      vectorProviderMismatch(providers[0]!) !== undefined
-    )
-      fail("noncanonical selected vector provider");
-    const referenceKey = irCallableBindingKey(declaration.ref.binding);
-    const entries = input.abiEntries.filter(
-      (abi) => abi.contract.kind === "callable" && irCallableBindingKey(abi.contract.ref.binding) === referenceKey,
-    );
-    const abi = entries[0];
-    if (
-      entries.length !== 1 ||
-      !abi ||
-      abi.contract.kind !== "callable" ||
-      abi.plan.slotPolicy !== "required" ||
-      abi.plan.slotSpace !== "function" ||
-      preparedIrDataMismatch(declaration.params, abi.contract.params) !== undefined ||
-      preparedIrDataMismatch(declaration.results, abi.contract.results) !== undefined
-    )
-      fail("noncanonical vector callable ABI declaration");
-    helper = { bindingId: abi.plan.id, referenceKey, name: declaration.ref.name };
-    layouts.add("externref");
-  }
+  const used = new Set(demands.flatMap((owner) => owner.uses.map((use) => use.feature)));
+  const helpers = supported
+    ? NATIVE_VECTOR_ELEMENTS.filter((element) => used.has(VECTOR_CALLABLE_DECLARATIONS[element].feature)).map(
+        (element) => vectorHelperPlan(element, input),
+      )
+    : [];
+  helpers.forEach((helper) => layouts.add(helper.element));
   return freezePreparedIrValue({
     anchor: input.anchor,
-    layouts: (["f64", "externref"] as const).filter((element) => layouts.has(element)),
+    layouts: NATIVE_VECTOR_ELEMENTS.filter((element) => layouts.has(element)),
     demands,
-    ...(helper ? { helper } : {}),
-    exceptionRequired: helper !== undefined,
+    helpers,
+    exceptionRequired: helpers.length > 0,
   }) as NativeVectorResourcePlan;
 }
