@@ -5,7 +5,7 @@ status: done
 completed: 2026-12-21
 assignee: ttraenkler/claude-es2025
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
@@ -37,6 +37,11 @@ used that only for `%TypedArray%[@@hasInstance]`, as a hand-written special case
   realm holds a species accessor wherever the program can name `Symbol.species`, `heldSymbolKeyedValues`).
 - Its two callers (the own-property find, and `js.object.key-path-unresolved`) ask it unchanged.
 - `native-builtin-functions.ts`: the %TypedArray%[@@hasInstance] special case goes.
+- Review, 2026-12-22. A constructor that can now get an own `@@toStringTag` needs it read: `functionTag`
+  (`dynamic-object-tag.ts`) shares the live read TypedArrays had (`liveTag`), and its generator-function abort goes.
+- Review, 2026-12-22. `js.object.set` looked the key up on the function's bag, which hid whose key it is, and
+  `abortUnknownOwnMiss` skipped the rule where its other lists were empty: a write ended in a bare trap. `findInStorage`
+  takes the storage's owner, and the shortcut goes.
 - Code-quality criterion: no per-constructor list and no second predicate; one special case fewer than before.
 
 ## Acceptance criteria
@@ -59,3 +64,7 @@ later, at Function.prototype, whose own `@@hasInstance` property the realm does 
 Lost passes: 0 of 320 related passing files (census: 313 pass, 7 negative tests skipped). The official runner
 (`TEST262_COMPILER_PATH=ir`, standalone) on the 43 files plus 64 of the passing ones: 70 pass, 37 fail; the same six
 gained, none lost.
+
+Object.prototype.toString of a function reads its live @@toStringTag, a getter and an inherited one included, in every
+program that holds Symbols; a write of a Symbol key on a constructor takes effect. Not covered: a write of a Symbol key on
+%Function.prototype% keeps its named abort.

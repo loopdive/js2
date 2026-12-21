@@ -53,3 +53,45 @@ out += [delete Array[Symbol.species], has.call(Array, Symbol.species), Array[Sym
     ),
   SLOW,
 );
+
+it(
+  "a write creates a Symbol key on a constructor, whichever others the realm holds",
+  async () =>
+    agreesWithNode(
+      `var s = Symbol("own");
+Array[s] = 1;
+Object[s] = 2;
+String[s] = 3;
+var out = [Array[s], Object[s], String[s], Reflect.set(Map, s, 4), Map[s], delete Object[s]].join();`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  SLOW,
+);
+
+it(
+  "Object.prototype.toString reads a function's live @@toStringTag",
+  async () =>
+    agreesWithNode(
+      `var tag = Object.prototype.toString;
+var key = Symbol.toStringTag;
+function User() {}
+function* generator() {}
+class Tagged { static get [key]() { return "Tagged"; } }
+class Heir extends Tagged {}
+function Thrower() {}
+Object.defineProperty(Thrower, key, { get: function () { throw new TypeError("tag"); } });
+var out = [tag.call(Array), tag.call(User), tag.call(generator), tag.call(Heir)].join();
+Object.defineProperty(Array, key, { value: "AA", configurable: true });
+Object.defineProperty(Map, key, { get: function () { return this === Map ? "MM" : "no"; }, configurable: true });
+out += [tag.call(Array), tag.call(Map), delete Array[key], tag.call(Array)].join();
+User[key] = 3;
+out += tag.call(User);
+try { tag.call(Thrower); } catch (e) { out += e instanceof TypeError; }`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  SLOW,
+);

@@ -163,10 +163,11 @@ export type StorageLookupOperands = Pick<
 
 /**
  * The caller already resolved this bag. Only a marked bag or an actual String wrapper
- * needs the kernel to authenticate missing keys or provide virtual index descriptors.
+ * needs the kernel to authenticate missing keys or provide virtual index descriptors. (#8350) `owner` is the value whose
+ * storage it is: the kernel knows a function's missing Symbols by the function, not by its bag.
  */
-export function findInStorage(d: StorageLookupOperands, storage: number, key: number): Instr[] {
-  const validated = [get(storage), get(key), call(d.findOwn)];
+export function findInStorage(d: StorageLookupOperands, storage: number, key: number, owner = storage): Instr[] {
+  const validated = [get(owner), get(key), call(d.findOwn)];
   const object = (): Instr[] => [
     get(storage),
     { op: "any.convert_extern" },
@@ -311,8 +312,6 @@ export function createdKeyMiss(
 /** Skip the trap only for a proven (constructor singleton, own-missing key) pair or a created key. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
   const created = createdKeyMiss(d, 0, 1, 0);
-  if (!d.provenOwnMisses.length && !d.partialObjectShapes.length && !created.length)
-    return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, abortUnmodelledRow(d, storage));
   const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): Instr[] => [
     get(0),
     { op: "global.get", index: singleton },
