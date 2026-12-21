@@ -189,7 +189,7 @@ The shape itself, with fixed argument counts, agrees with node: the first row of
 
 ### Tests
 
-`tests/issue-8329-prepared-block-classes.test.ts` (8 agreement programs against node, 6 select refusals). Rows of
+`tests/issue-8329-prepared-block-classes.test.ts` (8 agreement programs against node, 7 select refusals). Rows of
 `issue-7840`, `issue-8159` and `issue-8192` that asserted the deleted refusals are removed or turned into agreement
 rows. `issue-7844`, `issue-7961`, `issue-8124`, `issue-8167` pass unchanged.
 
