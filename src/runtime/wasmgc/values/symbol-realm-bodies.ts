@@ -289,10 +289,17 @@ export function buildSymbolKeyForDefinition(d: Registry): Definition {
   return { locals: scan.locals, body: [...scan.body, { op: "ref.null.extern" }] };
 }
 
-/** An initial built-in property can only have a string or well-known Symbol key.
- * A program-created Symbol can still name an actual stored descriptor. */
-export function programSymbolOnPartialShape(
-  d: Pick<BuiltinFunctionPropertyOperands, "propertySymbolType" | "partialObjectShapes" | "sameValue">,
+/**
+ * `[] -> [i32]`: whether the key in local `key` is a Symbol the identity-only object in local `owner` is known to lack
+ * once its storage has missed it. A partial prototype may own a well-known Symbol the catalog omits, never one the
+ * program made. (#8350) A constructor's Symbol keys are listed whole and seeded wherever the program can name them
+ * (`heldSymbolKeyedValues`), so it lacks every other.
+ */
+export function knownSymbolMiss(
+  d: Pick<
+    BuiltinFunctionPropertyOperands,
+    "propertySymbolType" | "partialObjectShapes" | "sameValue" | "objectTypeIdx"
+  >,
   owner: number,
   key: number,
 ): Instr[] {
@@ -320,6 +327,11 @@ export function programSymbolOnPartialShape(
           { op: "i32.or" },
         ]),
         { op: "i32.and" },
+        get(owner),
+        { op: "any.convert_extern" },
+        { op: "ref.test", typeIdx: d.objectTypeIdx },
+        { op: "i32.eqz" },
+        { op: "i32.or" },
       ],
       else: [n(0)],
     },

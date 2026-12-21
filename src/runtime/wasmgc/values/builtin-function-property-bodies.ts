@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { programSymbolOnPartialShape } from "./symbol-realm-bodies.js";
+import { knownSymbolMiss } from "./symbol-realm-bodies.js";
 import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
 import {
@@ -366,7 +366,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       op: "block",
       blockType: empty,
       body: [
-        ...programSymbolOnPartialShape(d, 0, 1),
+        ...knownSymbolMiss(d, 0, 1),
         { op: "br_if", depth: 0 },
         ...proven,
         ...created,

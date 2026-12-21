@@ -10,7 +10,7 @@ import {
   ifArrayBrand,
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
-import { programSymbolOnPartialShape } from "./symbol-realm-bodies.js";
+import { knownSymbolMiss } from "./symbol-realm-bodies.js";
 import { inheritedSetCheck } from "./ordinary-set-absent-chain.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
@@ -227,7 +227,7 @@ export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands
         blockType: { kind: "empty" },
         body: [
           ...marked(BUILTIN_IDENTITY_ONLY_FLAG, [
-            ...programSymbolOnPartialShape(d, cursor, key),
+            ...knownSymbolMiss(d, cursor, key),
             { op: "i32.eqz" },
             { op: "if", blockType: { kind: "empty" }, then: ownOrUnknown },
           ]),
