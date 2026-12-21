@@ -13,7 +13,7 @@ task_type: analysis
 area: ir, runtime
 language_feature: Temporal
 goal: ir-full-coverage
-depends_on: [8329, 8337]
+depends_on: []
 related: [5383, 5407, 4628, 7354, 7842, 8167, 7696]
 assignee: "ttraenkler/claude-arch-8341"
 ---
@@ -27,6 +27,10 @@ assignee: "ttraenkler/claude-arch-8341"
 
 This issue is a design decision and a plan. It contains no product code. Its
 children implement it; the lead allocates their ids.
+
+It depends on #8329 (classes in a block or function) and #8337 (constructor
+spread). Neither has an issue file on main yet, so the frontmatter cannot name
+them.
 
 ## Decision
 
