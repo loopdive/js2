@@ -25,6 +25,8 @@
 import { exactGlobalEvalCall } from "../../eval-call-shape.js";
 import { constantStringValue, primitiveToStringValue } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
+import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
+import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
 import { foldedEvalDeclarationNames, type FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
 import {
   bindsOrEvaluates,
@@ -426,7 +428,11 @@ function syntaxErrorSites(
   const evalSites = new Set<ts.CallExpression>();
   const functionSites = new Set<ts.CallExpression | ts.NewExpression>();
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && rejectsLiteralEvalText(node)) evalSites.add(node);
+    if (ts.isCallExpression(node)) {
+      const site = literalEvalSite(node);
+      if (site && (evalTextCertainlyThrows(node, site.direct, site.script) || globalLexicalConflict(node, site)))
+        evalSites.add(node);
+    }
     if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && rejectsLiteralFunctionText(node))
       functionSites.add(node);
     ts.forEachChild(node, visit);
@@ -536,12 +542,32 @@ function qualifyingSites(
   return sites;
 }
 
+/**
+ * EvalDeclarationInstantiation rejects ordinary var and function declarations
+ * that collide with the Script lexical environment before evaluating the body.
+ * Do not erase the outer binding in the dead-binding pass. Its presence is what
+ * causes the throw. Annex B block functions only cancel publication.
+ */
+function globalLexicalConflict(call: ts.CallExpression, site: LiteralEvalSite): boolean {
+  if (
+    site.script.evalIsStrict ||
+    !site.names.varNames.size ||
+    !runsInGlobalCode(call, true) ||
+    ts.isExternalModule(site.script.sourceFile)
+  )
+    return false;
+  return scriptGlobalLexicalNames(call.getSourceFile()).some(
+    (name) => !isAmbientDeclaration(name) && site.names.varNames.has(name.text),
+  );
+}
+
 /** A discarded global eval with a fresh lexical environment and proven declaration effects. */
 function globalDeclarationEvalText(site: ts.CallExpression, publishing = false): string | undefined {
   const parsed = literalEvalSite(site);
   if (!parsed || !discardsValue(site) || !runsInGlobalCode(site, parsed.direct) || parsed.text.startsWith("#!")) return;
   const { text, script, names } = parsed;
   if (
+    globalLexicalConflict(site, parsed) ||
     (!publishing && (!names.blockFunctionNames.size || names.varNames.size > 0)) ||
     ts.isExternalModule(script.sourceFile) ||
     hasScriptOnlyEarlyError(script.sourceFile) ||
