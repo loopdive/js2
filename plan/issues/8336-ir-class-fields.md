@@ -1,10 +1,11 @@
 ---
 id: 8336
 title: "Prepared IR path: public class fields — instance fields in the constructor unit, static fields at the definition"
-status: in-progress
+status: done
 assignee: ttraenkler/claude-es2022-class-elements
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
