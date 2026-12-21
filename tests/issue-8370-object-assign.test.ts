@@ -1,0 +1,36 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { it } from "vitest";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+it("Object.assign sets each source's own enumerable properties on the target, in order", async () => {
+  await agreesWithNode(
+    `
+    var log = "";
+    var target = { a: 1, set s(v) { log += "set" + v; } };
+    var hidden = Object.defineProperty({ b: 6 }, "h", { value: 1, enumerable: false });
+    var result = Object.assign(target, { a: 5, s: 2, get g() { log += "get"; return 7; } }, null, undefined, 3, true, hidden);
+    var copied = Object.getOwnPropertyDescriptor(target, "g");
+    var out = (result === target) + Object.keys(target).join() + target.a + target.b + log + ("h" in target);
+    out += copied.writable + "" + (copied.get === undefined);
+  `,
+    true,
+    runnerOptions(),
+  );
+}, 180000);
+
+it("Object.assign throws for a nullish target and for a write the target refuses", async () => {
+  await agreesWithNode(
+    `
+    var out = "";
+    try { Object.assign(null, { a: 1 }); } catch (e) { out += (e instanceof TypeError); }
+    try { Object.assign(undefined); } catch (e) { out += (e instanceof TypeError); }
+    var frozen = Object.freeze({ a: 1 });
+    try { Object.assign(frozen, { a: 2 }); } catch (e) { out += (e instanceof TypeError) + "" + frozen.a; }
+    var partial = { before: 0 };
+    Object.defineProperty(partial, "stop", { value: 1, writable: false });
+    try { Object.assign(partial, { first: 1, stop: 2, after: 3 }); } catch (e) { out += Object.keys(partial).join(); }
+  `,
+    true,
+    runnerOptions(),
+  );
+}, 180000);
