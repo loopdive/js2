@@ -1,0 +1,40 @@
+---
+id: 8211
+title: "Support ordinary and proxy prototype changes in Prepared IR"
+status: done
+completed: 2026-12-21
+created: 2026-12-21
+updated: 2026-12-21
+priority: high
+horizon: s
+feasibility: medium
+task_type: implementation
+area: ir
+goal: ir-full-coverage
+sprint: current
+related: [7979, 8158, 8167]
+loc-budget-allow:
+  - src/runtime/contracts/native-realm-catalog.ts
+assignee: "ttraenkler/codex"
+---
+
+# Change ordinary prototype links through Object and Reflect
+
+The existing realm link writer supports ordinary objects and null. Validate
+the link before mutation, check identity before extensibility, preserve the
+immutable root and reject cycles. Use the same Boolean result for both APIs.
+Object throws on refusal and Reflect returns false.
+
+Run proxy handlers after argument validation. Check the actual prototype
+after a successful trap on a non-extensible target. Leave unrepresentable
+links and nested proxy invariant checks explicitly unsupported.
+
+The native realm catalog grows by one registration. The algorithm lives
+in the Prepared program builder.
+
+## Validation
+
+Compare live inheritance, arrays, locked objects, cycles, proxy forwarding,
+trap side effects and invalid arguments against Node. Replay the 71 ES2015
+failures mentioning setPrototypeOf plus the remaining references across
+editions on the standalone IR path.

@@ -17,6 +17,7 @@ export const OBJECT_TRAPS = [
   "preventExtensions",
   "getOwnPropertyDescriptor",
   "defineProperty",
+  "setPrototypeOf",
 ] as const;
 export type ObjectTrap = (typeof OBJECT_TRAPS)[number];
 

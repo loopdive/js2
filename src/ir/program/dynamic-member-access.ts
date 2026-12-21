@@ -162,11 +162,13 @@ export interface ProxyArms {
  * target's own [[DefineOwnProperty]] is: the TypeError (`Object.defineProperty`) or the answer (Reflect's).
  */
 export type ObjectTrapOperands = {
-  readonly [T in ObjectTrap]: T extends "getOwnPropertyDescriptor"
-    ? readonly [key: IrValueId]
-    : T extends "defineProperty"
-      ? readonly [key: IrValueId, attributes: IrValueId, failure: DefineFailure]
-      : readonly [];
+  readonly [T in ObjectTrap]: T extends "setPrototypeOf"
+    ? readonly [prototype: IrValueId]
+    : T extends "getOwnPropertyDescriptor"
+      ? readonly [key: IrValueId]
+      : T extends "defineProperty"
+        ? readonly [key: IrValueId, attributes: IrValueId, failure: DefineFailure]
+        : readonly [];
 };
 
 /** (#8166) A [[DefineOwnProperty]]'s `false`: DefinePropertyOrThrow's TypeError, or Reflect.defineProperty's answer. */

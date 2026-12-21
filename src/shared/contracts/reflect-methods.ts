@@ -22,7 +22,7 @@ export const REFLECT_METHODS = {
   ownKeys: { length: 1, requires: ["[[OwnPropertyKeys]]", "CreateArrayFromList"], native: true },
   preventExtensions: { length: 1, requires: ["[[PreventExtensions]]"], native: true },
   set: { length: 3, requires: ["ToPropertyKey", "[[Set]]"], native: true },
-  setPrototypeOf: { length: 2, requires: ["[[SetPrototypeOf]]"], native: false },
+  setPrototypeOf: { length: 2, requires: ["[[SetPrototypeOf]]"], native: true },
 } as const;
 export type ReflectMethod = keyof typeof REFLECT_METHODS;
 /** The functions the Prepared path answers. */

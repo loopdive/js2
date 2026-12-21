@@ -15,6 +15,7 @@ import { numberConst } from "./dynamic-value-types.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
+import { objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
@@ -339,6 +340,15 @@ function proxyStatic(
   proxies: ProxyArms,
 ): Arm {
   switch (trap) {
+    case "setPrototypeOf": {
+      const proto = operands[0]!;
+      return withPrototype(
+        b,
+        instr,
+        proto,
+        orThrow(b, instr, trap, proxy, (s) => proxies.internal(instr, trap, proxy, [proto], s)),
+      );
+    }
     case "getPrototypeOf":
       return (r) => proxies.internal(instr, trap, proxy, [], r);
     case "isExtensible":
@@ -592,6 +602,8 @@ function ordinaryObjectStatic(
         result,
       );
     }
+    case "setPrototypeOf":
+      return objectSetPrototype(b, instr, first, second, result);
     case "getPrototypeOf":
       // §20.1.2.12: ToObject(O).[[GetPrototypeOf]](); a primitive's wrapper links to the realm's wrapper prototype.
       return byKind(
