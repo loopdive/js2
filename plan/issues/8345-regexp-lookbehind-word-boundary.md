@@ -1,7 +1,8 @@
 ---
 id: 8345
 title: "RegExp VM: word boundary inside a lookbehind reads the wrong unit"
-status: in-review
+status: done
+completed: 2026-12-22
 sprint: current
 created: 2026-12-21
 updated: 2026-12-22
