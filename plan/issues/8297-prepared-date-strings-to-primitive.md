@@ -125,8 +125,10 @@ throughout.
   and trapped. It now gives an Invalid Date, which also makes the last case of `tests/issue-2678.test.ts` pass (it
   fails on main).
 - The parser's two dead locals (`ndig`, never used; `hasTime`, only written) are gone.
-- `tests/issue-3518-native-realm-requirements.test.ts`: the expected list gains `%Date.prototype.toString%`, plus three
-  intrinsics main's realm already holds but the list lacked (the test failed on main without them).
+- `tests/issue-3518-native-realm-requirements.test.ts`: the expected list gains `%Date.prototype.toString%`, plus four
+  intrinsics main's realm already holds but the list lacked (`%Array.prototype.toLocaleString%`, `%Symbol.for%`,
+  `%Symbol.keyFor%`, `%get TypedArray.prototype.Symbol.toStringTag%`); the test fails on base `702ed062d0` without
+  them.
 
 Vitest: `issue-8297` (new, 4 cases), `issue-8154`, `issue-3518`, `issue-2164-rfc2822`, `issue-2164-formatters`,
 `issue-2164-negative-year`, `issue-2678` pass. `issue-2164-iso` passes 12 of 13: "toJSON returns null for an Invalid
