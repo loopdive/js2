@@ -456,7 +456,6 @@ import {
   isModuleInitVarList,
   isVarDeclarationList,
   moduleInitContainsNestedVar,
-  namesSimpleCatchParameter,
   type ScriptVarModel,
 } from "../shared/var-declaration-lists.js";
 import { closedWithEnvironment } from "./lowering/with-statement.js";
@@ -4260,14 +4259,13 @@ function elementReader(source: IrValueId, cx: LowerCtx): (index: number) => IrVa
     );
 }
 
-/** (#7106) A first bare script `var x;`: the module-init prologue seeded the slot, so the declaration only brings
- * the slot into scope, unless (#8299) a simple catch parameter keeps the name there (`namesSimpleCatchParameter`). */
-function bindUninitializedModuleVar(d: ts.VariableDeclaration, name: ts.Identifier, cx: LowerCtx): boolean {
-  const binding = cx.moduleBindings?.get(name.text);
+/** (#7106) A first bare script `var x;`: the module-init prologue seeded the
+ * slot, so the declaration only brings the slot into scope. */
+function bindUninitializedModuleVar(d: ts.VariableDeclaration, name: string, cx: LowerCtx): boolean {
+  const binding = cx.moduleBindings?.get(name);
   if (!binding || (d.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0) return false;
   requireMatchingModuleBindingOwner(binding, cx.ownerUnitId, cx.funcName);
-  if (!namesSimpleCatchParameter(name))
-    cx.scope.set(name.text, { kind: "moduleGlobal", globalRef: binding.globalRef, type: binding.type });
+  cx.scope.set(name, { kind: "moduleGlobal", globalRef: binding.globalRef, type: binding.type });
   return true;
 }
 
@@ -4364,7 +4362,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   if (functionObjects.onPreparedDynamicLane(cx.resolver) && isBareFunctionVar(d)) return;
   const redeclaredModuleVar = isRedeclaredModuleVar(d, name, cx);
   if (redeclaredModuleVar && !d.initializer) return;
-  if (!d.initializer && !redeclaredModuleVar && bindUninitializedModuleVar(d, d.name, cx)) return;
+  if (!d.initializer && !redeclaredModuleVar && bindUninitializedModuleVar(d, name, cx)) return;
   if ((cx.scope.has(name) || (!cx.moduleBindings?.has(name) && isRepeatedVarBinding(d, name))) && !redeclaredModuleVar)
     demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${name}' in ${cx.funcName}`);
   if (!d.initializer) {
@@ -11120,7 +11118,7 @@ function forInHead(
   if (ts.isVariableDeclarationList(init)) {
     const { declaration, name, lexical } = forInDeclaration(stmt, init, !!cx.unselected, cx.funcName);
     if (lexical) return { name, target: undefined, lexical };
-    if (bindUninitializedModuleVar(declaration, name, cx))
+    if (hoisting.matchingVarBinding(declaration, cx.scope) || bindUninitializedModuleVar(declaration, name.text, cx))
       return { name, target: identifierWriteTarget(name, name, cx) };
     if (cx.unselected) {
       const binding = cx.scope.get(name.text);

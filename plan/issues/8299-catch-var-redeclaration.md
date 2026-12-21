@@ -13,10 +13,6 @@ area: ir
 goal: ir-full-coverage
 sprint: current
 related: [8282, 8245, 7377, 7106]
-# 2026-12-21: +2 lines in from-ast.ts: the import of the shared predicate and the guard in
-# bindUninitializedModuleVar, the one place a script var declaration brings its global into scope.
-loc-budget-allow:
-  - src/ir/from-ast.ts
 assignee: "ttraenkler/claude-es5"
 ---
 

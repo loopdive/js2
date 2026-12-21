@@ -108,9 +108,12 @@ export function isModuleInitVarList(node: ts.Node | undefined, model: ScriptVarM
     if (ts.isWithStatement(container)) {
       if (model !== "with-for-in-of-heads") return false;
     } else if (!SCRIPT_STATEMENT_CONTAINERS.has(container.kind)) return false;
-    if (ts.isCatchClause(container) && catchParameterIsRedeclared(container, node.declarations)) {
-      if (model !== "with-for-in-of-heads" || !resolvesToParameter(container, node)) return false;
-    }
+    if (
+      ts.isCatchClause(container) &&
+      catchParameterIsRedeclared(container, node.declarations) &&
+      (model !== "with-for-in-of-heads" || !catchRedeclarationWritesParameter(container, node))
+    )
+      return false;
   }
   return true;
 }
@@ -208,23 +211,35 @@ export function catchParameterIsRedeclared(
 ): boolean {
   const parameter = clause.variableDeclaration?.name;
   if (parameter === undefined) return false;
-  const names = (name: ts.BindingName): string[] =>
-    ts.isIdentifier(name)
-      ? [name.text]
-      : name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : names(element.name)));
-  const parameterNames = new Set(names(parameter));
-  return declarations.some((declaration) => names(declaration.name).some((name) => parameterNames.has(name)));
+  const parameterNames = new Set(bindingNames(parameter));
+  return declarations.some((declaration) => bindingNames(declaration.name).some((name) => parameterNames.has(name)));
+}
+
+function bindingNames(name: ts.BindingName): string[] {
+  return ts.isIdentifier(name)
+    ? [name.text]
+    : name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : bindingNames(element.name)));
+}
+
+/** The parameter of `clause` when it is simple, the only kind a `var` of the catch block may redeclare (B.3.5). */
+function simpleCatchParameter(clause: ts.CatchClause): ts.Identifier | undefined {
+  const name = clause.variableDeclaration?.name;
+  return name !== undefined && ts.isIdentifier(name) ? name : undefined;
 }
 
 /**
- * (#8299) Whether the Prepared lowering writes the parameter for each name of `list` that `clause`'s parameter binds:
- * a simple parameter, redeclared by identifier declarators or in a for-of head, which assigns through the scope. A
- * pattern declarator's leaf would write the script var's global instead.
+ * (#8299) Whether the Prepared lowering writes `clause`'s parameter wherever `list` redeclares it: the parameter is
+ * simple, and `list` is a for-of head or each declarator naming the parameter is an identifier. Both assign through
+ * the scope (`namesSimpleCatchParameter`); a pattern declarator's leaf would write the script var's global instead.
  */
-function resolvesToParameter(clause: ts.CatchClause, list: ts.VariableDeclarationList): boolean {
+function catchRedeclarationWritesParameter(clause: ts.CatchClause, list: ts.VariableDeclarationList): boolean {
+  const parameter = simpleCatchParameter(clause)?.text;
   return (
-    ts.isIdentifier(clause.variableDeclaration!.name) &&
-    (list.declarations.every((declaration) => ts.isIdentifier(declaration.name)) || isForOfVarHeadList(list))
+    parameter !== undefined &&
+    (isForOfVarHeadList(list) ||
+      list.declarations.every(
+        (declaration) => ts.isIdentifier(declaration.name) || !bindingNames(declaration.name).includes(parameter),
+      ))
   );
 }
 
@@ -239,8 +254,8 @@ export function namesSimpleCatchParameter(name: ts.Identifier): boolean {
     parent && !ts.isFunctionLike(parent) && !ts.isClassStaticBlockDeclaration(parent);
     child = parent, parent = child.parent
   ) {
-    const parameter = ts.isCatchClause(parent) && parent.block === child ? parent.variableDeclaration?.name : undefined;
-    if (parameter !== undefined && ts.isIdentifier(parameter) && parameter.text === name.text) return true;
+    if (ts.isCatchClause(parent) && parent.block === child && simpleCatchParameter(parent)?.text === name.text)
+      return true;
   }
   return false;
 }

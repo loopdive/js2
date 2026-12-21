@@ -27,7 +27,8 @@ import type { ObjectEnvironment } from "../lowering/object-environment.js";
 
 /**
  * The binding in `scope` that a `var` declarator writes where it stands: its function's hoisted var, or (#8299, B.3.5)
- * the simple catch parameter of the same name around it.
+ * the simple catch parameter of the same name around it. Not for `arguments`: in function code its `var` binding holds
+ * the arguments object, which function-entry hoisting does not model, so that declaration keeps its refusal.
  */
 export function matchingVarBinding(
   declaration: ts.VariableDeclaration,
@@ -38,7 +39,8 @@ export function matchingVarBinding(
     return undefined;
   const binding = scope.get(name.text);
   return (binding?.kind === "local" || binding?.kind === "slot" || binding?.kind === "mappedParameter") &&
-    (binding.bodyVar === enclosingFunctionBody(declaration) || namesSimpleCatchParameter(name))
+    (binding.bodyVar === enclosingFunctionBody(declaration) ||
+      (name.text !== "arguments" && namesSimpleCatchParameter(name)))
     ? binding
     : undefined;
 }
