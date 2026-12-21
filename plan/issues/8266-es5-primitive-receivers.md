@@ -12,7 +12,7 @@ task_type: implementation
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [7354, 7557, 7561, 7007]
+related: [7354, 7557, 7561, 7007, 8143]
 assignee: "ttraenkler/claude-es5"
 ---
 
@@ -40,21 +40,27 @@ Where the change lives:
 
 - `src/ir/functions/function-object-lowering.ts`, next to the existing carrier-route predicate
   `usesCarrierMethodCall`:
-  - `primitiveReceiver` (new, private): a string, number or Boolean receiver by its static type.
+  - `primitiveReceiverType` (new, private): a string, number or Boolean receiver by the oracle's static type
+    (`staticJsTypeOf`), for the method-name filter below and the number-format branch alike.
   - `primitiveRealmMethodCall` asks it for every method name, not only the realm's native string algorithms. A
     built-in the realm does not model still ends at the legalization's abort, as it does for a dynamic receiver today.
   - `usesCarrierMethodCall` also takes a raw externref receiver (an open-carrier object), through the same dynamic call
     protocol an element-access call (`s1["toString"]()`) already uses.
-  - `usesCarrierMemberRead` (new) is the read sibling: a raw externref, or on the Prepared lane a primitive.
+  - `usesCarrierMemberRead` (new) is the read sibling. Both ask one private classifier, `boxesReceiverOntoCarrier`: a
+    raw externref on every lane (the read has boxed it since #7106 S1c, so the JS-host output stays as it was), or on
+    the Prepared lane a primitive the access admits (every name for a read, `primitiveRealmMethodCall` for a call).
 - `src/ir/from-ast.ts`: the property-read arm and the element-read gate ask `usesCarrierMemberRead` instead of
-  `isRawExternrefReceiver`, and box the receiver with the existing `memberCarrier`, which refuses by name a value the
-  carrier has no box for (a value `void x`, an i32 that is not a Boolean). The throw arm lets `boundaryBox` box a
+  `isRawExternrefReceiver`, and box the receiver with the existing `memberCarrier`, which refuses by name (role
+  "member receiver") a value the carrier has no box for (a value `void x`, an i32 that is not a Boolean). The throw arm lets `boundaryBox` box a
   Boolean, as it already does for an ordinary object's member (`js.boolean.box`, a kind the legalization knows).
 
 Reused, not duplicated: `lowerDynamicMemberCall`, `memberCarrier`, `dynamicNamedPropertyRead`, `boundaryBox`, and the
-legalization's GetV. Because the planners (`dynamicLeaves.call` for `+` and mixed conditionals, `landsInCarrier` for
-the dynamic flow rule) already ask `usesCarrierMethodCall` / `primitiveRealmMethodCall`, a primitive method call is the
-carrier for lowering and planning alike.
+legalization's GetV. The planners (`dynamicLeaves.call` for `+` and mixed conditionals, `landsInCarrier` for the
+dynamic flow rule) ask `primitiveRealmMethodCall`, so a primitive's METHOD CALL is the carrier for lowering and planning
+alike. They plan from source types only: a raw externref, closure or dynamic receiver is known once lowered, and a
+primitive's member READ is the carrier only in the lowering. Planning has not modelled a raw externref's read as the
+carrier since #7106 S1c either. The lowering reads each operand's lowered type, so the disagreement changes no answer
+(probes below); aligning planning with it is a follow-up (below).
 
 Folded: the raw-externref read arm's own box and the string arm's separate non-`length` refusal (both now the shared
 read), and `boundaryBox`'s `admitsBoolean` parameter (both callers admit a Boolean).
@@ -67,9 +73,17 @@ Acceptance:
   Node agreement for thrown Booleans and primitive receivers (`tests/issue-8266-primitive-receivers.test.ts`); JS-host
   (gc) output byte-identical.
 
+`landsInCarrier` widens with the method-name filter: a value that may be dynamic, passed to any method of a primitive,
+no longer refuses as "a dynamic value flows into … without a conversion". It only exempts such a flow from that
+refusal; it chooses no binding's home. The call protocol takes every argument as the dynamic value, so no unchecked
+flow results.
+
 Out of scope: a program that holds no wrapper prototype (no sloppy `this`, no wrapper constructor) still refuses
 `true.toString()` by name ("member read 'toString' of a boolean needs Boolean.prototype's properties"): reserving the
-wrapper from a primitive member read is a census change in `source-plain-objects.ts`. Function-literal receivers
+wrapper from a primitive member read is a census change in `source-plain-objects.ts`. The same census reserves
+String.prototype only for the native string method names, so a string method outside them (`localeCompare`,
+`codePointAt`) now takes the carrier route but refuses by name where nothing else reserves the wrapper (compile error
+before and after). Function-literal receivers
 (`function(){}.toString()`, cluster C-fnproto) need Function.prototype's members.
 
 ## Results
@@ -100,3 +114,25 @@ after is the same base with this change.
   `Object.getPrototypeOf(globalThis)` is the realm's `Object.prototype`, which ES5 §15.1 allows. It now checks that
   answer instead of a run-time abort.
 
+### Review (fresh-context reviewer, 2026-12-21)
+
+- Semantics: 68 ES5 probes on the Prepared standalone path agree with node at the head; on a 289-file test262 sample
+  (the reviewer's own Prepared runner) base 234 pass, head 253, 0 pass → not-pass; gc and ordinary standalone binaries
+  of 72 files are byte-identical with base. After the fixes below and a merge of main 5c4eaaf2ff (my rerun): the same
+  253 and the same verdict for every one of the 289 files and every probe, and the same 72 × 2 binaries.
+- Quality fixes: one classifier for the read and the call route; `usesCarrierMethodCall` takes the lowered receiver
+  type (no optional parameter), and `dynamicLeaves.call` asks `primitiveRealmMethodCall`; the oracle answers the
+  primitive test for both branches of `primitiveRealmMethodCall`; `memberCarrier` refuses as "member receiver".
+- Probes on the planning gap, all agreeing with node at the head: `"a" + (5).x`, `"a" + s.x`, `"a" + (5).f()`,
+  `"a" + e.m` and `"a" + e.f()` on a catch binding (each with a value whose `valueOf` and `toString` differ), and
+  `c ? e.f() : "z"`, `c ? (5).x : "z"`.
+- The globalThis row of `tests/issue-7354-m-prototype-premise.test.ts` belongs to #8143 (done, PR #8247), which left
+  it red. This change must edit that file for its `(1).constructor` row, and the pre-push hook runs every changed root
+  test file, so the row is fixed here.
+
+### Follow-ups (not filed: the id allocator's open-PR scan was unavailable on 2026-12-21)
+
+- Planning: let the carrier leaves (`producesCarrier`) see a receiver the lowering boxes onto the carrier (a raw
+  externref, a primitive's member read, a closure's method call), so planning and lowering agree by construction.
+- Census: reserve String.prototype from a method call on a string receiver, not from the native-name set
+  (`source-plain-objects.ts`), together with the Boolean and Number wrappers named above.

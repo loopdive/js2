@@ -6683,10 +6683,12 @@ function boxDynamicStoreOperand(value: IrValueId, expr: ts.Expression, cx: Lower
 
 /**
  * A dynamic member access's receiver on the carrier, for a read and a write alike: a raw externref boxed
- * ({@link carrierReceiver}), a closure stored as its function value, a dynamic value as it is.
+ * ({@link carrierReceiver}), a closure stored as its function value, a dynamic value as it is, (#8266) a primitive
+ * boxed; one with no box (a value `void x`) refuses by name.
  */
 function memberCarrier(recv: IrValueId, source: ts.Expression, cx: LowerCtx): IrValueId {
-  return boxDynamicStoreOperand(carrierReceiver(recv, cx), source, cx);
+  const host = functionObjectLoweringHost(cx);
+  return functionObjects.dynamicStoreOperand(carrierReceiver(recv, cx), source, host, "member receiver");
 }
 
 /**
@@ -14646,11 +14648,11 @@ function expressionProducesDynamic(expr: ts.Expression, cx: LowerCtx): boolean {
 
 /** from-ast's carrier leaves: the bindings it lowered as the carrier, the calls that answer one. */
 function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
-  const canThrowUnresolvable = functionObjects.onPreparedDynamicLane(cx.resolver);
+  const preparedLane = functionObjects.onPreparedDynamicLane(cx.resolver);
   return {
     binding: (node) =>
       bindingHoldsDynamic(node, cx) ||
-      (canThrowUnresolvable && ts.isIdentifier(node) && classifyIdentifierRead(node, cx).kind === "unresolvable-read"),
+      (preparedLane && ts.isIdentifier(node) && classifyIdentifierRead(node, cx).kind === "unresolvable-read"),
     call: (call) => {
       if (ts.isIdentifier(call.expression)) {
         // (#7106 Stage 4) A call THROUGH a dynamic binding (`format(actual)`)
@@ -14660,7 +14662,8 @@ function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
         return cx.calleeTypes?.get(call.expression.text)?.returnType?.kind === "dynamic";
       }
       if (!ts.isPropertyAccessExpression(call.expression)) return false;
-      if (functionObjects.usesCarrierMethodCall(call.expression, cx)) return true;
+      // (#8266) A primitive's method call (`usesCarrierMethodCall`'s arm a source type decides) answers the carrier.
+      if (preparedLane && functionObjects.primitiveRealmMethodCall(call.expression, cx.checker)) return true;
       // (#7338) An admitted `Object` static answers the carrier; (#7339) the test row as its plan's answer says.
       const plan = objectStaticCallPlan(call, objectStaticsRealmOf(cx)); // (#7338) the selector's plan
       if (plan?.kind === "call") return true;

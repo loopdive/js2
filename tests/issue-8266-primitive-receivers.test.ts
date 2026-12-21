@@ -33,6 +33,12 @@ it.each([
       "try { (5).foo(); } catch (e) { out += e instanceof TypeError; }",
   ],
   [
+    "a string's index keys and a strict prototype method's `this`",
+    'var s = "abc"; var out = [s[-0], s["-0"], s[1.5], s["01"], s[1.0], s[3]].join("|");\n' +
+      'String.prototype.t = function () { "use strict"; return typeof this; };\n' +
+      'Number.prototype.u = function () { "use strict"; return this === 5; }; out += "x".t() + (5).u();',
+  ],
+  [
     "a primitive's method call in `+` and in conditionals",
     'var c = true; var out = "a" + true.toString() + (c ? (5).toFixed(1) : 1) + String(c ? true.toString() : 1)' +
       ' + String(c ? "abc"[1] : 0);',

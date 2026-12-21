@@ -39,6 +39,7 @@ import { describeIrType } from "../describe-ir-type.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { realmIntrinsicRead } from "../bindings/identifier-read.js";
 import { isRawExternrefReceiver } from "../dynamic/dynamic-member-keys.js";
+import { checkerOracleOf } from "../../checker/oracle.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
@@ -277,15 +278,19 @@ export function onPreparedDynamicLane(resolver: LaneResolver): boolean {
 }
 
 /**
- * (#8266) A string, number or Boolean receiver by its static type. Its member is GetV's (§7.3.3): ToObject's wrapper
- * owns no key but a string's indices and `length`, so the read reaches the realm's mutable wrapper prototype.
+ * (#8266) A string, number or Boolean receiver's type, by the oracle's static type. Its member is GetV's (§7.3.3):
+ * ToObject's wrapper owns no key but a string's indices and `length`, so the read reaches the realm's mutable wrapper
+ * prototype.
  */
-function primitiveReceiver(receiver: ts.Expression, checker: ts.TypeChecker): boolean {
-  const flags = checker.getTypeAtLocation(receiver).flags;
-  return (flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0;
+function primitiveReceiverType(
+  receiver: ts.Expression,
+  checker: ts.TypeChecker,
+): "string" | "number" | "boolean" | undefined {
+  const tag = checkerOracleOf(checker).staticJsTypeOf(receiver);
+  return tag === "string" || tag === "number" || tag === "boolean" ? tag : undefined;
 }
 
-/** Reads a primitive receiver's method ({@link primitiveReceiver}) through its mutable realm prototype. */
+/** Reads a primitive receiver's method ({@link primitiveReceiverType}) through its mutable realm prototype. */
 export function primitiveRealmMethodCall(
   access: ts.PropertyAccessExpression,
   checker: ts.TypeChecker | undefined,
@@ -294,9 +299,7 @@ export function primitiveRealmMethodCall(
   const method = access.name.text;
   if (isNativeNumberDecimalFormatMethod(method)) {
     if (receiverType) return asVal(receiverType)?.kind === "f64";
-    return (
-      checker !== undefined && (checker.getTypeAtLocation(access.expression).flags & ts.TypeFlags.NumberLike) !== 0
-    );
+    return checker !== undefined && primitiveReceiverType(access.expression, checker) === "number";
   }
   if (!checker) return false;
   // The new primitive-receiver route can run only the realm's default Unicode mapping.
@@ -309,7 +312,7 @@ export function primitiveRealmMethodCall(
       if (!ts.isVoidExpression(first) && !isUnshadowedUndefined(first)) return false;
     }
   }
-  return primitiveReceiver(access.expression, checker);
+  return primitiveReceiverType(access.expression, checker) !== undefined;
 }
 
 /** What the carrier-route predicates read: the lane, the string representation and the static types. */
@@ -319,32 +322,40 @@ type CarrierRouteContext = {
 };
 
 /**
+ * (#7106 S1c, #8266) A member access whose receiver is boxed onto the carrier: a raw externref (a catch binding, an
+ * open carrier), or a primitive the access admits (`primitive`). The raw externref is boxed on every lane, as the read
+ * has done since #7106 S1c, so the JS-host output stays as it was; a primitive only on the Prepared lane, whose realm
+ * holds the wrapper prototypes.
+ */
+function boxesReceiverOntoCarrier(receiverType: IrType, cx: CarrierRouteContext, primitive: () => boolean): boolean {
+  return isRawExternrefReceiver(receiverType, cx) || (createsFunctionObjects(cx.resolver) && primitive());
+}
+
+/**
  * The dynamic call protocol evaluates the receiver, reads its current property, then evaluates the arguments. On this
- * lane a dynamic, closure, (#8266) raw externref or primitive receiver's method call takes it.
+ * lane a dynamic, closure or carrier-boxed ({@link boxesReceiverOntoCarrier}) receiver's method call takes it. The
+ * planners know only the primitive arm (`primitiveRealmMethodCall`), the one a source type decides.
  */
 export function usesCarrierMethodCall(
   access: ts.PropertyAccessExpression,
   cx: CarrierRouteContext,
-  receiverType?: IrType,
+  receiverType: IrType,
 ): boolean {
   return (
     createsFunctionObjects(cx.resolver) &&
-    (receiverType?.kind === "dynamic" ||
-      receiverType?.kind === "closure" ||
-      (receiverType !== undefined && isRawExternrefReceiver(receiverType, cx)) ||
-      primitiveRealmMethodCall(access, cx.checker, receiverType))
+    (receiverType.kind === "dynamic" ||
+      receiverType.kind === "closure" ||
+      boxesReceiverOntoCarrier(receiverType, cx, () => primitiveRealmMethodCall(access, cx.checker, receiverType)))
   );
 }
 
-/**
- * (#7106 S1c, #8266) A member read (`recv.k`, `recv[k]`) whose receiver the dynamic reader takes on the carrier: a raw
- * externref, or on this lane a primitive ({@link primitiveReceiver}). The caller boxes it, or refuses by name a value
- * the carrier has no box for.
- */
+/** A member read (`recv.k`, `recv[k]`) the dynamic reader takes with its receiver carrier-boxed. */
 export function usesCarrierMemberRead(receiver: ts.Expression, receiverType: IrType, cx: CarrierRouteContext): boolean {
-  return (
-    isRawExternrefReceiver(receiverType, cx) ||
-    (createsFunctionObjects(cx.resolver) && cx.checker !== undefined && primitiveReceiver(receiver, cx.checker))
+  const { checker } = cx;
+  return boxesReceiverOntoCarrier(
+    receiverType,
+    cx,
+    () => checker !== undefined && primitiveReceiverType(receiver, checker) !== undefined,
   );
 }
 
@@ -464,6 +475,7 @@ export function dynamicStoreOperand(
   cx: FunctionObjectLoweringHost,
   role:
     | "member-store"
+    | "member receiver"
     | "construct argument"
     | "Object static argument"
     | "conversion operand"
