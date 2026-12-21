@@ -15,6 +15,7 @@
  */
 import { ts } from "../../ts-api.js";
 import { completesWithUndefined } from "../../frontend/eval/script.js";
+import { throwRealmError } from "../functions/function-object-lowering.js";
 import { IrFunctionBuilder } from "../builder.js";
 import {
   emitFunctionDeclarationValues,
@@ -37,6 +38,8 @@ import {
 
 /** The resolver's answers the `<module-init>` lowering reads (`IrFromAstResolver` extends it). */
 export interface ModuleInitResolver {
+  /** Restricted lexical binding that fails GlobalDeclarationInstantiation. */
+  restrictedGlobal?(): string | undefined;
   /** (#7106) Reserve one `<module-init>` chunk function's Wasm name in the module's name space. */
   moduleInitChunkName?(preferred: string): string;
   /** (#7354 F1b) The function declarations a script's module-init makes as values (`function-declaration-values.ts`). */
@@ -67,6 +70,11 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
   lowerStatement: (statement: ts.Statement, cx: C) => void,
   lowerCompletion?: (expression: ts.Expression, cx: C) => IrValueId,
 ): readonly IrValueId[] {
+  // Raise before any Script statement or declaration initializer. Still lower the
+  // unreachable body so every planned closure and chunk keeps its physical owner.
+  const restricted = cx.resolver?.restrictedGlobal?.();
+  if (restricted !== undefined)
+    throwRealmError("%SyntaxError%", "Identifier '" + restricted + "' has already been declared", cx.builder);
   if (!lowerCompletion) {
     lowerModuleInitStatements(statements, cx, lowerStatement);
     if (cx.resolver?.realmJobs?.() === true) cx.builder.emitCall(irRuntimeFuncRef(REALM_DRAIN_JOBS_HELPER), [], null);

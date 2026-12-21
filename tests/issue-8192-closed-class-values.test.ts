@@ -45,7 +45,20 @@ it.each(["class { m() { return x; } }", "class { m(y = x) {} }", "class { [x]() 
   180000,
 );
 
-it("refuses a closure-owned member before looking up its terminal signature", async () => {
-  const source = "var make = ({C = class { static name() {} }}) => C; var value = make({});";
+it("gives closure-owned defaults fresh methods and preserves an explicit static name", async () => {
+  await agreesWithNode(
+    `
+    var make = ({C = class { static name() { return 7; } m(x) { return x; } }}) => C;
+    var a = make({}), b = make({});
+    var out = "" + a.name() + "|" + (a !== b) + "|" + (a.name !== b.name) +
+      "|" + (a.prototype.m !== b.prototype.m) + "|" + new a().m(9) + "|" + (make({C: b}) === b);
+  `,
+    true,
+    runnerOptions(),
+  );
+}, 180000);
+
+it("does not lift a method that captures the surrounding closure parameter", async () => {
+  const source = "var make = (x) => class { static name() { return x; } }; var value = make(3);";
   expect(await refusal(source, runnerOptions())).toContain("defined inside a function or class");
 }, 180000);

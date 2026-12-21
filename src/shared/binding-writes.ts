@@ -382,12 +382,19 @@ function assignmentWrites(node: ts.BinaryExpression): readonly IdentifierWrite[]
   return out;
 }
 
-function updateWrites(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): readonly IdentifierWrite[] {
-  if (node.operator !== ts.SyntaxKind.PlusPlusToken && node.operator !== ts.SyntaxKind.MinusMinusToken) {
-    return NO_WRITES;
-  }
+/** Binding written by an update, including a parenthesized identifier. */
+export function updatedIdentifier(
+  node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression,
+): ts.Identifier | undefined {
+  if (node.operator !== ts.SyntaxKind.PlusPlusToken && node.operator !== ts.SyntaxKind.MinusMinusToken)
+    return undefined;
   const operand = skipOuterExpressions(node.operand);
-  return ts.isIdentifier(operand) ? [{ kind: "numeric", target: operand }] : NO_WRITES;
+  return ts.isIdentifier(operand) ? operand : undefined;
+}
+
+function updateWrites(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): readonly IdentifierWrite[] {
+  const target = updatedIdentifier(node);
+  return target ? [{ kind: "numeric", target }] : NO_WRITES;
 }
 
 /** Each iteration stores a key (for-in) or an element (for-of) into the head's binding(s). */

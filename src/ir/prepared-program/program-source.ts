@@ -1335,6 +1335,7 @@ export function prepareIrProgramSources(
     checker: input.checker,
     identity,
     functionObjects: createsFunctionObjects(input.policy),
+    scriptEntry: input.entrySourceGoal === "script" ? input.entrySource : undefined,
   });
   if (refused) return refused;
   const sourceMapCatalog =
@@ -1417,6 +1418,7 @@ export function prepareIrProgramSources(
           declarationValues: dynamicContracts.declarationValues.filter((node) => node.getSourceFile() === sourceFile),
           carrierExports: input,
           called: code.calledSources.has(sourceFile),
+          scriptEntry: input.entrySourceGoal === "script" && sourceFile === input.entrySource,
           scriptVarModel: "with-for-in-of-heads",
           scriptVarProperty: scriptVarProperties?.owns,
           evalVarProperty: code.publishingEvalSources.has(sourceFile),

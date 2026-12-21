@@ -76,6 +76,7 @@ import { bindLexicalForInKey, forInDeclaration, type LexicalForInHead } from "./
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
+  updatedIdentifier,
   isCommaExpression,
   isLexicalBindingWrite,
   isNonReferenceName,
@@ -3498,12 +3499,10 @@ function collectPotentialStringEncodingWrites(root: ts.Node): readonly Potential
       return;
     }
 
-    if (
-      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-      ts.isIdentifier(node.operand) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
-    ) {
-      writes.push({ name: node.operand.text, append: false });
+    const updated =
+      ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node) ? updatedIdentifier(node) : undefined;
+    if (updated) {
+      writes.push({ name: updated.text, append: false });
       return;
     }
 
@@ -10542,7 +10541,8 @@ function lowerUpdateTarget(
   cx: LowerCtx,
 ): UpdatedValues | null {
   if (expr.operator !== ts.SyntaxKind.PlusPlusToken && expr.operator !== ts.SyntaxKind.MinusMinusToken) return null;
-  if (ts.isIdentifier(expr.operand)) return lowerIncrementDecrement(expr.operand, expr, cx);
+  const operand = peelParensExpr(expr.operand);
+  if (ts.isIdentifier(operand)) return lowerIncrementDecrement(operand, expr, cx);
   return lowerMemberCompound(expr.operand, expr.operator, null, cx);
 }
 
@@ -12639,6 +12639,7 @@ function objectEnvironmentHost(cx: LowerCtx): objectEnvironments.ObjectEnvironme
     demoteToLegacy("body-shape-rejected", `ir/from-ast: ${reason} in ${cx.funcName}`);
   return {
     builder: cx.builder,
+    strict: cx.functionCodeStrict === true,
     lower: (expr, scope) => lowerDynamicStoreOperand(expr, past(scope)),
     put: (name, value, scope) => {
       // A write in a conditional arm cannot rebind an SSA value the code after the statement reads.
