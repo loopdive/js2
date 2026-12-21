@@ -108,7 +108,7 @@ export interface NativeRealmIntrinsic {
   readonly heldWith?: string;
   /**
    * (#7350 B3a) The realm models only this row's identity and the own properties named here (`length`, `name`,
-   * Number's five constants, (#7561) `prototype`): the rest of `properties` (the statics) is catalog data no realm
+   * Number's eight constants, (#7561) `prototype`): the rest of `properties` (the statics) is catalog data no realm
    * holds yet ({@link modelledRow}). A query that misses the modelled properties is unknown unless the full
    * constructor row proves its absence (see {@link provesConstructorOwnMiss}).
    */
@@ -889,9 +889,6 @@ const NUMBER_CONSTANTS: readonly (readonly [name: string, value: number])[] = [
   ["NaN", NaN],
   ["NEGATIVE_INFINITY", -Infinity],
   ["POSITIVE_INFINITY", Infinity],
-];
-/** (#7350 B3b-0) §21.1.2.1, .6, .8: Number's other value properties, {!w, !e, !c}, which no realm models yet. */
-const NUMBER_SAFE_CONSTANTS: readonly (readonly [name: string, value: number])[] = [
   ["EPSILON", Number.EPSILON],
   ["MAX_SAFE_INTEGER", Number.MAX_SAFE_INTEGER],
   ["MIN_SAFE_INTEGER", Number.MIN_SAFE_INTEGER],
@@ -1146,7 +1143,7 @@ const WRAPPER_REQUIRES: Readonly<Record<NativeWrapperConstructor, readonly strin
  * (#7350 B3a, B3b-0) §22.1.1-3, §21.1.1-3, §20.3.1-3, in `errorRows`' shape: a wrapper constructor (length 1; its
  * statics, own `prototype` {!w, !e, !c}, and Number's value properties), its prototype object (the primitive data,
  * `constructor` and the methods; [[Prototype]] %Object.prototype%) and one row per static and method. The constructor
- * stays identity-only: a realm models it, Number's five constants and (#7561) `prototype`, not its statics. (#7561)
+ * stays identity-only: a realm models it, Number's eight constants and (#7561) `prototype`, not its statics. (#7561)
  * Each row is held on its own (`heldWith` itself), so a realm holds the members its program reaches.
  */
 function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
@@ -1162,12 +1159,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     1,
     name,
     WRAPPER_REQUIRES[name],
-    [
-      ...modelled,
-      ...numberData(NUMBER_SAFE_CONSTANTS),
-      ...methodProperties(name, statics),
-      reference("prototype", prototype, false, false),
-    ],
+    [...modelled, ...methodProperties(name, statics), reference("prototype", prototype, false, false)],
     true,
     "native",
   );
