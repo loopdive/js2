@@ -37,6 +37,7 @@ import {
   type SpeciesConstructor,
 } from "../../shared/contracts/realm-species.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
+import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "./well-known-symbols.js";
 import {
   COLLECTION_DEFAULT_ITERATION,
   COLLECTION_ITERATOR_KINDS,
@@ -82,6 +83,7 @@ export type NativeRealmPropertyKey =
     };
 export type NativeRealmPropertyValue =
   | { readonly kind: "undefined" }
+  | { readonly kind: "well-known-symbol"; readonly id: number }
   | { readonly kind: "intrinsic"; readonly id: string }
   | { readonly kind: "string"; readonly value: string }
   | { readonly kind: "number"; readonly value: number };
@@ -1438,11 +1440,26 @@ const bigintRows = (): NativeRealmIntrinsic[] =>
       ["valueOf", 0, ["ThisBigIntValue"]],
     ],
   );
-/**
- * (#7934) §20.4.1-3: Symbol (length 0) and %Symbol.prototype%. The well-known symbols are symbol values, which the
- * catalog's property values do not model (a read of one off the unchanged `Symbol` is the legalization's constant),
- * and the prototype's `@@toPrimitive` is a symbol key it does not model.
- */
+/** Initial own-key order of %Symbol% after its methods, independent of the carrier IDs. */
+const SYMBOL_VALUE_KEYS = [
+  "asyncIterator",
+  "hasInstance",
+  "isConcatSpreadable",
+  "iterator",
+  "match",
+  "matchAll",
+  "replace",
+  "search",
+  "species",
+  "split",
+  "toPrimitive",
+  "toStringTag",
+  "unscopables",
+  "dispose",
+  "asyncDispose",
+] as const satisfies readonly WellKnownSymbolName[];
+
+/** §20.4.1-3. The constructor's own keys are complete. Its prototype still lacks @@toPrimitive. */
 function symbolRows(): NativeRealmIntrinsic[] {
   const [ctor, ...rows] = familyRows(
     "Symbol",
@@ -1458,7 +1475,11 @@ function symbolRows(): NativeRealmIntrinsic[] {
     ],
     [["description", SYMBOL_DESCRIPTION_GETTER_ID, ["ThisSymbolValue"]]],
   );
-  return [{ ...ctor!, identityOnly: [...ctor!.identityOnly!, ...SYMBOL_STATICS] }, ...rows];
+  const { identityOnly: _whole, ...symbol } = ctor!;
+  const constants = SYMBOL_VALUE_KEYS.map((name) =>
+    data(name, { kind: "well-known-symbol", id: WELL_KNOWN_SYMBOL_IDS[name] }, false, false),
+  );
+  return [{ ...symbol, properties: [...symbol.properties, ...constants] }, ...rows];
 }
 
 /** RegExp identities used by native pattern allocation and ordinary method lookup. */

@@ -28,6 +28,7 @@ import {
   REGEXP_GETTER_IDS,
   REGEXP_LEGACY_STATIC_IDS,
   SYMBOL_DESCRIPTION_GETTER_ID,
+  SYMBOL_ID,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
   MATH_ID,
@@ -711,7 +712,11 @@ function heldSymbolKeyedValues(uses: readonly Use[], held: ReadonlySet<string>):
   const read = new Set(
     uses.flatMap(({ feature, selector }) => (feature === "js.object.well-known-symbol" ? [selector] : [])),
   );
-  return SYMBOL_KEYED_VALUES.flatMap(([symbol, owner, value]) => (read.has(symbol) && held.has(owner) ? [value] : []));
+  // A computed read or a property descriptor on %Symbol% exposes the same key without a selector call.
+  const fromConstructor = held.has(SYMBOL_ID);
+  return SYMBOL_KEYED_VALUES.flatMap(([symbol, owner, value]) =>
+    (fromConstructor || read.has(symbol)) && held.has(owner) ? [value] : [],
+  );
 }
 /** A property whose value is an intrinsic outside `ids` is no property the realm seeds (`Array.prototype.map`). */
 const holdsValue =
