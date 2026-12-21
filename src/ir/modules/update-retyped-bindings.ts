@@ -8,6 +8,7 @@
  * Direct codegen consumes the same verdict when allocating the compatibility
  * module global, so an IR demotion cannot reintroduce the narrow-slot bug.
  */
+import { updatedIdentifier } from "../../shared/binding-writes.js";
 import { checkerOracleOf, type TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 
@@ -96,12 +97,10 @@ export function collectUpdateRetypedModuleBindings(
 
   const declarations = new Set<ts.VariableDeclaration>();
   const visit = (node: ts.Node): void => {
-    if (
-      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&
-      ts.isIdentifier(node.operand)
-    ) {
-      const bindingDeclarations = exactTopLevelDeclarations(oracle, node.operand, sourceFile);
+    const target =
+      ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node) ? updatedIdentifier(node) : undefined;
+    if (target) {
+      const bindingDeclarations = exactTopLevelDeclarations(oracle, target, sourceFile);
       // Sloppy-script `var` redeclarations are one binding. Test262 commonly
       // reuses `var x` for several checks in the same file, so a uniqueness
       // requirement would miss the exact conformance shape. If any declaration

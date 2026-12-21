@@ -358,7 +358,7 @@ export function chainBuilders(
   };
   const { kindChain, splitKinds } = kindChains(false);
   const answeringProxies = kindChains(true);
-  /** (#7354 Str2) `typeof value`'s answer string into `result`; (#8039) a proxy's is "object". */
+  /** (#7354 Str2) `typeof value`'s answer string into `result`; the caller first follows proxies to their targets. */
   const typeofText = (instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] =>
     answeringProxies.kindChain(instr, value, result, (kind, r) => [text(TYPEOF_NAME[kind], r)]);
   return {

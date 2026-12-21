@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { proxiesOf } from "./dynamic-proxy.js";
+import { proxyInvoke, proxyBase } from "./dynamic-proxy-invocation.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { dynamicKeyFunctionName, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 
@@ -235,6 +236,57 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
 ]);
 
+// `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
+const withSense = (
+  fresh: () => IrValueId,
+  instr: IrInstr,
+  negate: boolean,
+  positive: (result: IrValueId) => IrInstr[],
+): IrInstr[] => {
+  if (!negate) return positive(instr.result!);
+  const value = fresh();
+  return [
+    ...positive(value),
+    { kind: "unary", op: "i32.eqz", rand: value, result: instr.result, resultType: instr.resultType },
+  ];
+};
+
+// Wrap only calls whose saved callee can be a proxy. Nested ordinary arms
+// need the same carrier conversion as a top-level expansion.
+function expandInvocation(
+  objectStatics: ObjectStaticBuilders,
+  instr: IrInstr,
+  expand: (instr: IrInstr) => readonly IrInstr[],
+): readonly IrInstr[] {
+  const { admitted, kinds, answeringProxies } = objectStatics;
+  if (!admitted.includes("proxy")) return expand(instr);
+  if (
+    instr.kind === "dyn.construct" ||
+    (instr.kind === "call" && closureMethodArity(instr.target.name) !== undefined)
+  ) {
+    const callee = instr.kind === "dyn.construct" ? instr.callee : instr.args[1]!;
+    if (instr.result !== null && kinds.kindsOf(callee).includes("proxy")) {
+      const invoke = proxyInvoke(
+        objectStatics,
+        instr,
+        callee,
+        instr.kind === "dyn.construct" ? instr.args : instr.args.slice(2),
+        instr.kind === "dyn.construct" ? undefined : instr.args[0]!,
+      );
+      return answeringProxies.splitKinds(
+        instr,
+        callee,
+        (kind) => kind === "proxy",
+        invoke,
+        () => (r) => expand({ ...instr, result: r }).map(inCarrierForm),
+        instr.result,
+        CARRIER,
+      );
+    }
+  }
+  return expand(instr);
+}
+
 /**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's
  * registry: (#7354 Str2) ToString's literal arms are string allocation sites. (#7486) `abortSite` mints the id of each
@@ -323,16 +375,6 @@ export function legalizeDynamicValues(
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
   const { useCounts, sourceEntries, guardSourceEntries, indexOf } = valueUses(fn, definitions, program, boxedNumber);
   const typeofs = typeofComparisons(fn, useCounts);
-  // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
-  const withSense = (instr: IrInstr, negate: boolean, positive: (result: IrValueId) => IrInstr[]): IrInstr[] => {
-    if (!negate) return positive(instr.result!);
-    const value = fresh();
-    return [
-      ...positive(value),
-      { kind: "unary", op: "i32.eqz", rand: value, result: instr.result, resultType: instr.resultType },
-    ];
-  };
-
   /**
    * The carrier value of `kind` an entry (a box to the dynamic value, (#7354 Fa) the function-value projection) builds
    * from its raw `value`; a value of no kind refuses.
@@ -370,6 +412,8 @@ export function legalizeDynamicValues(
     }
   };
 
+  const typeofOperand = (instr: IrInstr, value: IrValueId) =>
+    kinds.kindsOf(value).includes("proxy") ? proxyBase(objectStatics, instr, value) : { base: value, instrs: [] };
   const expand = (instr: IrInstr): readonly IrInstr[] => {
     switch (instr.kind) {
       case "closure.new": {
@@ -408,11 +452,18 @@ export function legalizeDynamicValues(
               resultType: instr.resultType,
             },
           ];
-        return withSense(instr, comparison.negate, (result) => anyKind(instr, kinds, comparison.operand, result));
+        const checked = typeofOperand(instr, comparison.operand);
+        return [
+          ...checked.instrs,
+          ...withSense(fresh, instr, comparison.negate, (result) => anyKind(instr, kinds, checked.base, result)),
+        ];
       }
       // (#7354 Str2) A `typeof` read other than by a literal comparison is its answer string.
-      case "dyn.typeof":
-        return typeofs.consumed.has(instr.result!) ? [] : builders.typeofText(instr, instr.value, instr.result!);
+      case "dyn.typeof": {
+        if (typeofs.consumed.has(instr.result!)) return [];
+        const checked = typeofOperand(instr, instr.value);
+        return [...checked.instrs, ...builders.typeofText(instr, checked.base, instr.result!)];
+      }
       // (#7354 M1, B-tag) `Object.prototype.toString.call(v)`, which from-ast intercepts (`dynamic-object-tag.ts`).
       case "dyn.object_tag":
         return dynamicObjectTag(objectStatics, program, instr);
@@ -456,7 +507,7 @@ export function legalizeDynamicValues(
       case "dyn.instanceof":
         return dynamicInstanceOf(functionOperations, instr);
       case "dyn.eq":
-        return withSense(instr, instr.negate, (result) =>
+        return withSense(fresh, instr, instr.negate, (result) =>
           instr.loose
             ? comparisons.looseEquality(instr, [instr.lhs, instr.rhs], result)
             : comparisons.strictEquality(instr, [instr.lhs, instr.rhs], result),
@@ -515,7 +566,8 @@ export function legalizeDynamicValues(
         return instr.kind.startsWith("dyn.") ? gap(instr.kind) : [instr];
     }
   };
-  const lower = (instr: IrInstr): IrInstr[] => expand(mapNestedBuffers(instr, mapBuffer)).map(inCarrierForm);
+  const lower = (instr: IrInstr): IrInstr[] =>
+    expandInvocation(objectStatics, mapNestedBuffers(instr, mapBuffer), expand).map(inCarrierForm);
   // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
