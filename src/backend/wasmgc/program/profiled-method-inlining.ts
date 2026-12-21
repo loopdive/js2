@@ -323,15 +323,14 @@ function singleUseRisk(
   return { risk, tree };
 }
 
-/** Profiles rank sites; only the compiler's existing closure-tag guard authorizes the hit. */
-export function inlineProfiledMethods<M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots }>(
+function selectProfiledMethods<M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots }>(
   mod: M,
   direct: Direct | undefined,
   heat: ReturnType<typeof preparedGuardedCallHeat>,
   authenticated?: WeakMap<Instr, InlinedGuardSite>,
-): M {
+) {
   const sources = mod.invocationContext?.sourceMethods;
-  if (!heat?.size || !sources || mod.imports.length) return mod;
+  if (!heat?.size || !sources || mod.imports.length) return;
   const entries = indexPhysicalTypes(mod.types).entries;
   const target = (op: Instr | undefined) => (op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined);
   const units = new Map(sources.targets.map((source) => [physicalFunctionIndex(mod, source.handle), source.unitId]));
@@ -574,8 +573,21 @@ export function inlineProfiledMethods<M extends PhysicalModuleStorage & { invoca
     totals.set(owner, total);
     remaining[lane] = remaining[lane]! - cost;
   }
-  if (!byCaller.size) return mod;
 
+  if (byCaller.size) return { byCaller, signature };
+}
+
+/** Profiles rank sites; only the compiler's existing closure-tag guard authorizes the hit. */
+export function inlineProfiledMethods<M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots }>(
+  mod: M,
+  direct: Direct | undefined,
+  heat: ReturnType<typeof preparedGuardedCallHeat>,
+  authenticated?: WeakMap<Instr, InlinedGuardSite>,
+): M {
+  const selected = selectProfiledMethods(mod, direct, heat, authenticated);
+  if (!selected) return mod;
+  const { byCaller, signature } = selected;
+  type Selected = typeof byCaller extends Map<number, Map<Instr, infer T>> ? T : never;
   const copied = new Set<number>();
   for (const rows of byCaller.values()) for (const plan of rows.values()) copied.add(plan.method.entry);
   const outlined = outlineInlinedGuardMisses(mod, copied, (owner, op) => byCaller.get(owner)?.has(op) === true);

@@ -61,22 +61,18 @@ export function copyPropertyReadSlots(original: readonly TypeDef[], copy: readon
   if (slots) registerPropertyReadSlots(copy, slots);
 }
 
-/** Move the source read's receiver selection behind the ordinary data-descriptor fast path. */
-export function fusePropertyReads<M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots }>(
+function preparePropertyReads<M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots }>(
   original: M,
   closed: M,
   training?: PropertyReadTrainingRequest<M>,
   finalize: (mod: M, onNumberProjection?: (index: number) => void) => M = (mod) => mod,
-  compactRecordParentCache = false,
-  targetProfile?: CallTargetPlan,
-  inlineHeat?: ReturnType<typeof preparedGuardedCallHeat>,
-): M {
+) {
   const withoutSites = (mod: M = closed) => {
     const complete = finalize(mod);
     return training ? profileOwnDataReads(complete, training) : complete;
   };
   const slots = slotsByTypes.get(original.types);
-  if (!slots || closed.imports.length) return withoutSites();
+  if (!slots || closed.imports.length) return { kind: "complete", complete: withoutSites() } as const;
 
   const entries = indexPhysicalTypes(closed.types).entries;
   const signature = (index: number) => {
@@ -92,7 +88,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage & { invocation
     getterType.results.length !== 1 ||
     getterType.results[0]?.kind !== "anyref"
   )
-    return withoutSites();
+    return { kind: "complete", complete: withoutSites() } as const;
 
   // A direct Get retains its receiver and needs no normalization or diagnostic table.
   const receiverReads = (mod: M, layout: NativeReceiverSlots | undefined, fused?: number, trackParents = false) =>
@@ -119,7 +115,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage & { invocation
     );
     return withoutSites(receivers?.lowerReads(outlined) ?? outlined);
   };
-  if (!("guard" in slots)) return direct(slots.receiverLayout);
+  if (!("guard" in slots)) return { kind: "complete", complete: direct(slots.receiverLayout) } as const;
 
   const normalizeType = signature(slots.normalize);
   const message = normalizeType?.params[1];
@@ -133,7 +129,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage & { invocation
     otherMessage?.kind !== "ref_null" ||
     message.typeIdx !== otherMessage.typeIdx
   )
-    return withoutSites();
+    return { kind: "complete", complete: withoutSites() } as const;
 
   const [fast, ...slow] = getter.body;
   const guardBody = closed.functions[slots.guard]?.body;
@@ -145,7 +141,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage & { invocation
     guardBody?.length !== 2 ||
     fast?.op !== "block"
   )
-    return withoutSites();
+    return { kind: "complete", complete: withoutSites() } as const;
 
   // The hinted read exits its block before looking at properties unless its input is ordinary.
   const [, , , realmMiss, base, stash, test, invert, objectMiss] = fast.body;
@@ -161,13 +157,13 @@ export function fusePropertyReads<M extends PhysicalModuleStorage & { invocation
     objectMiss?.op !== "br_if" ||
     objectMiss.depth !== 0
   )
-    return withoutSites();
+    return { kind: "complete", complete: withoutSites() } as const;
 
   let fastUsesReceiver = false;
   walkInstructionDag([fast], (op) => {
     if (isLocalAccess(op) && op.index === 2) fastUsesReceiver = true;
   });
-  if (fastUsesReceiver) return withoutSites();
+  if (fastUsesReceiver) return { kind: "complete", complete: withoutSites() } as const;
 
   const helper = closed.functions.length;
   const tableType = entries.length;
@@ -252,9 +248,9 @@ export function fusePropertyReads<M extends PhysicalModuleStorage & { invocation
     };
     return { ...fn, body: rewrite(fn.body) };
   });
-  let layout =
+  const layout =
     slots.receiverLayout && objectTest.typeIdx === slots.receiverLayout.object ? slots.receiverLayout : undefined;
-  if (!diagnosticSlots.length) return direct(layout);
+  if (!diagnosticSlots.length) return { kind: "complete", complete: direct(layout) } as const;
 
   // Parameter two carries the diagnostic index. Its former receiver moves to the first local.
   const shift = (ops: Instr[]): Instr[] =>
@@ -311,6 +307,24 @@ export function fusePropertyReads<M extends PhysicalModuleStorage & { invocation
       },
     ],
   } satisfies M;
+
+  return { kind: "fused" as const, slots, helper, emitted, objectTest, receiverReads, layout, fast, getter, owners };
+}
+
+/** Move the source read's receiver selection behind the ordinary data-descriptor fast path. */
+export function fusePropertyReads<M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots }>(
+  original: M,
+  closed: M,
+  training?: PropertyReadTrainingRequest<M>,
+  finalize: (mod: M, onNumberProjection?: (index: number) => void) => M = (mod) => mod,
+  compactRecordParentCache = false,
+  targetProfile?: CallTargetPlan,
+  inlineHeat?: ReturnType<typeof preparedGuardedCallHeat>,
+): M {
+  const prepared = preparePropertyReads(original, closed, training, finalize);
+  if (prepared.kind === "complete") return prepared.complete;
+  const { slots, helper, emitted, objectTest, receiverReads, fast, getter, owners } = prepared;
+  let { layout } = prepared;
   const getters = [slots.get, helper, ...(slots.probes ?? [])];
   let identity: number | undefined;
   let builtinIdentity: number | undefined;

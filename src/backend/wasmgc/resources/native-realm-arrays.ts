@@ -1,4 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { buildArrayTail } from "../../../runtime/wasmgc/values/array-tail-read-body.js";
+import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
+import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
+import type { NativeSourceObjectRow as Row } from "./native-source-objects.js";
+import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 /**
  * (#7354 A1) The arrays of a realm that holds the Array family: ArrayCreate (`js.object.create-array`) and the one
  * ArrayDefineOwnProperty every realm define of an array goes through (`realm-array-bodies.ts`). Both are reserved
@@ -321,3 +326,146 @@ export function nativeRealmOwnKeyListDefinition(
     anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
   });
 }
+
+const I32 = { kind: "i32" } as const;
+const F64 = { kind: "f64" } as const;
+type Body = Extract<Row, { body: unknown }>["body"];
+function arrayOperation(kind: "read" | "pop" | "push" | "index" | "field"): Row {
+  const params = kind === "pop" ? [EXTERNREF] : [EXTERNREF, kind === "index" ? F64 : EXTERNREF];
+  const body: Body = ({ kernel, arrays, storage }, tx) => {
+    if (!arrays) return MISSED_ARRAY_READ;
+    const operands = nativeBuiltinFunctionOperands(tx, kernel);
+    if (kind !== "push") return buildArrayTail(operands, arrays.indexKey.handle, { kind });
+    return buildArrayTail(operands, arrays.indexKey.handle, {
+      kind,
+      arrayPrototype: nativeArrayPrototypeGlobal(operands.objects),
+      objectPrototype: operands.objectPrototype,
+      objGrowIdx: storage.grow.handle,
+      objInsertIdx: storage.insert.handle,
+    });
+  };
+  return { signature: { params, results: [EXTERNREF] }, body };
+}
+
+const MISSED_ARRAY_READ: SourceObjectDefinition = { locals: [], body: [{ op: "ref.null.extern" }] };
+
+const backwardArrayScanRow: Row = {
+  signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32, EXTERNREF], results: [EXTERNREF] },
+  own: [
+    {
+      name: "backward-scan-index",
+      signature: { params: [EXTERNREF, F64], results: [EXTERNREF] },
+      servedAs: "js.object.try-array-index-read",
+      body: () => MISSED_ARRAY_READ,
+    },
+    {
+      name: "backward-scan-field",
+      signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+      servedAs: "js.object.try-element-field-read",
+      body: () => MISSED_ARRAY_READ,
+    },
+  ],
+  body: ({ kernel, arrays }, tx, _records, [indexRead, fieldRead]) => {
+    if (!arrays || indexRead === undefined || fieldRead === undefined) return MISSED_ARRAY_READ;
+    return buildArrayTail(nativeBuiltinFunctionOperands(tx, kernel), arrays.indexKey.handle, {
+      kind: "scan",
+      indexRead,
+      fieldRead,
+    });
+  },
+};
+
+/** (#7574, #7710) The row of an own-key list `contract`, a fresh realm array of the object's keys. */
+const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  body: ({ kernel, arrays }, tx) => nativeRealmOwnKeyListDefinition(tx, kernel, arrays, contract),
+});
+
+export const ARRAY_ACCESS_ROWS: Record<
+  | "js.object.try-array-push-one"
+  | "js.object.try-array-pop"
+  | "js.object.try-array-tail-read"
+  | "js.object.try-array-backward-mask-scan"
+  | "js.object.try-scope-scan-guard"
+  | "js.object.try-array-index-read"
+  | "js.object.try-element-field-read",
+  Row
+> = {
+  "js.object.try-array-push-one": arrayOperation("push"),
+  "js.object.try-array-pop": arrayOperation("pop"),
+  "js.object.try-array-tail-read": arrayOperation("read"),
+  "js.object.try-array-backward-mask-scan": backwardArrayScanRow,
+  "js.object.try-scope-scan-guard": {
+    signature: {
+      params: [
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        I32,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        I32,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+      ],
+      results: [I32],
+    },
+    body: () => ({ locals: [], body: [{ op: "i32.const", value: 0 }] }),
+  },
+  "js.object.try-array-index-read": arrayOperation("index"),
+  "js.object.try-element-field-read": arrayOperation("field"),
+};
+
+export const KEY_LIST_ROWS: Record<
+  | "js.object.own-names"
+  | "js.object.own-enumerable-names"
+  | "js.object.own-keys"
+  | "js.object.for-in-keys"
+  | "js.object.key-list-length"
+  | "js.object.key-list-get",
+  Row
+> = {
+  "js.object.own-names": ownKeyListRow("js.object.own-names"),
+  "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
+  "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
+  "js.object.for-in-keys": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel }, tx) =>
+      buildForInKeysDefinition({
+        ...nativeBuiltinFunctionOperands(tx, kernel),
+        ownKeys: kernel.functions.ownKeys.handle,
+        ownDescriptor: kernel.functions.ownDescriptor.handle,
+        anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+        ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
+      }),
+  },
+  "js.object.key-list-length": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => ({
+      locals: [],
+      body: argumentVectorLength(nativeBuiltinFunctionOperands(tx, kernel), [{ op: "local.get", index: 0 }]),
+    }),
+  },
+  "js.object.key-list-get": {
+    signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
+    body: ({ kernel }, tx) => ({
+      locals: [],
+      body: argumentVectorElement(
+        nativeBuiltinFunctionOperands(tx, kernel),
+        [{ op: "local.get", index: 0 }],
+        [{ op: "local.get", index: 1 }],
+      ),
+    }),
+  },
+};

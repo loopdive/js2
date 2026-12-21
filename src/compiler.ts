@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "./ts-api.js";
-import { bundleArtifactHash } from "./bundle-manifest.js";
-import { finalizeInternalGcProgram } from "./backend/wasmgc/program/internal-gc-carriers.js";
-import { outlineColdRegions } from "./backend/wasmgc/program/outline-cold-regions.js";
-import { orderProfiledFields } from "./backend/wasmgc/program/profiled-field-order.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
   analyzeFiles,
@@ -41,6 +37,8 @@ import type { WasmModule } from "./ir/types.js";
 import type { AbortBodies } from "./ir/control-flow/abort-bodies.js";
 import {
   prepareIrProgramPresentation,
+  preparedBackendOptions,
+  finalizePreparedEncoding,
   beginPreparedPresentationFinalization,
   completePreparedPresentationFinalization,
   preparedPresentationWitView,
@@ -50,13 +48,9 @@ import {
   type IrProgramPresentationGap,
   type PreparedIrPipelinePresentationResult,
 } from "./compiler/ir-program-presentation.js";
-import {
-  freezePreparedIrValue,
-  PreparedIrProgramInvariantError,
-  type PreparedIrBackendOptions,
-} from "./ir/prepared-program/program.js";
+import { freezePreparedIrValue, PreparedIrProgramInvariantError } from "./ir/prepared-program/program.js";
 import type { IrWholeProgramPreparationInput } from "./ir/prepared-program/program-preparation.js";
-import { preparedNumberFormatOptions, preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
+import { preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
 import { preparedSourceOptions } from "./compiler/prepared-code-strictness.js";
 import { buildHostImportInventory, summarizeHostImportInventory } from "./host-import-policy.js";
 import { buildCapabilityRequirements, validatePlatformCapabilityRequirements } from "./capability-registry.js";
@@ -93,7 +87,7 @@ import {
   rewriteEvalSuperCallWithMap,
   withEngineRejectedIrOutcomes,
 } from "./compiler/validation.js";
-import { emitBinary, emitBinaryWithSourceMap, emittedFunctionBodies } from "./emit/binary.js";
+import { emitBinary, emitBinaryWithSourceMap } from "./emit/binary.js";
 import { emitObject } from "./emit/object.js";
 import {
   extractRuntimeGroup,
@@ -1205,22 +1199,7 @@ export function runPreparedIrPipelinePresentation(
   if (!multiAst && singleSourceHasHardTypeErrors(entryAst))
     return { kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(failResult(errors)) };
   const target = preparedBackendTarget(targetProfile.target);
-  const backendOptions: PreparedIrBackendOptions = {
-    backend: targetProfile.backend,
-    target,
-    sharedExceptionTag: options.sharedExceptionTag === true,
-    utf8Storage: options.utf8Storage === true,
-    sourceMap: options.sourceMap === true,
-    moduleName: options.moduleName ?? "module",
-    ...(options.truthinessProfiling && targetProfile.backend === "wasmgc" && target === "standalone"
-      ? { mapTruthinessSites: true as const }
-      : {}),
-    ...(options.callTargetProfiling && targetProfile.backend === "wasmgc" && target === "standalone"
-      ? { mapCallTargetSites: true as const }
-      : {}),
-    ...preparedNumberFormatOptions(targetProfile.backend, target),
-    ...(targetProfile.backend === "linear" ? { linear: buildLinearOptions(options, undefined) } : {}),
-  };
+  const backendOptions = preparedBackendOptions(options, targetProfile.backend, target);
   const prepared = prepareIrProgramPresentation({
     preparation: {
       // (#7363, #7487) A single-source program is its entry and the sources of its literal dynamic-code sites.
@@ -1422,34 +1401,7 @@ function finalizePipelineModule(
   let sourceMapJson: string | undefined;
   try {
     if (input.preparedStartup && targetProfile.target === "standalone" && targetProfile.backend === "wasmgc") {
-      const request = options.propertyReadProfiling;
-      encodingModule = finalizeInternalGcProgram(
-        mod,
-        request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(baseline)) },
-        options.experimentalCompactRecordParentCache !== false,
-      );
-      const profile = options.coldRegionProfile;
-      if (profile?.schema === "wasmgc-cold-if-v1" && !encodingModule.imports.length) {
-        const names = new Set(profile.functions.map(({ name }) => name));
-        const hashes = new Map<number, string>();
-        if (names.size) {
-          let index = 0;
-          for (const body of emittedFunctionBodies(emitBinary(encodingModule))) {
-            if (names.has(encodingModule.functions[index]!.name)) hashes.set(index, bundleArtifactHash(body));
-            index++;
-          }
-        }
-        encodingModule = outlineColdRegions(encodingModule, profile, hashes);
-      }
-      if (
-        options.fieldOrderProfile &&
-        !relocatableObject &&
-        !encodingModule.imports.length &&
-        request?.mode !== "instrument" &&
-        options.truthinessProfiling?.mode !== "map"
-      ) {
-        encodingModule = orderProfiledFields(encodingModule, options.fieldOrderProfile);
-      }
+      encodingModule = finalizePreparedEncoding(mod, options, relocatableObject);
     }
     if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));

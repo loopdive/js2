@@ -477,12 +477,10 @@ function rewriteFunction(
 
 /** Only the closed GC projection reaches this pass. No host code can obtain a descriptor
  * or supply a forged subtype. Bail out if structural type equivalence breaks that privacy. */
-export function specializeReceiverReads<M extends PhysicalModuleStorage>(
+function planReceiverLayout<M extends PhysicalModuleStorage>(
   mod: M,
   slots: NativeReceiverSlots,
   targets: ReceiverReadTargets,
-  children: Children,
-  trackParents = false,
 ) {
   const receiver = slots.receiver;
   if (receiver === undefined) return;
@@ -567,6 +565,66 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
     const plan = owner === undefined ? undefined : cursorDescriptorSites(block.body, slots, helper, owner, dispatch);
     if (plan) cursorPlans.set(id, { plan, ops: block.body });
   }
+
+  return {
+    slots,
+    receiver,
+    types,
+    object,
+    methods,
+    nested,
+    writers,
+    viewMap,
+    receiverType,
+    indices,
+    tail,
+    helpers,
+    writes,
+    replacementGroups,
+    copyGroups,
+    groups,
+    tailOwnKeys,
+    copyBatches,
+    tags,
+    markers,
+    dispatchId,
+    cursorPlans,
+  };
+}
+
+export function specializeReceiverReads<M extends PhysicalModuleStorage>(
+  mod: M,
+  slots: NativeReceiverSlots,
+  targets: ReceiverReadTargets,
+  children: Children,
+  trackParents = false,
+) {
+  const plan = planReceiverLayout(mod, slots, targets);
+  if (!plan) return;
+  slots = plan.slots;
+  const {
+    receiver,
+    types,
+    object,
+    methods,
+    nested,
+    writers,
+    viewMap,
+    receiverType,
+    indices,
+    tail,
+    helpers,
+    writes,
+    replacementGroups,
+    copyGroups,
+    groups,
+    tailOwnKeys,
+    copyBatches,
+    tags,
+    markers,
+    dispatchId,
+    cursorPlans,
+  } = plan;
   const storeCandidate =
     groups && slots.fieldTest && slots.records?.copy !== undefined && slots.records.replace !== undefined;
   const flagOwners =

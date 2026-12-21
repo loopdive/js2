@@ -576,9 +576,7 @@ export interface ProfiledReceiverCalls {
   finish(): void;
 }
 
-// Each adapted method retains its public ABI. Guarded callers forward only
-// the vector belonging to the very same receiver, never a cached field value.
-export function passReceiverArguments(mod: PhysicalModuleStorage, d: ReceiverArgumentLayout) {
+function analyzeReceiverArguments(mod: PhysicalModuleStorage, d: ReceiverArgumentLayout) {
   const functions = mod.functions;
   const normalizer = functions[d.receiver]?.body;
   if (mod.imports.length || normalizer?.length !== 1 || !local(normalizer[0], 0)) return;
@@ -620,12 +618,11 @@ export function passReceiverArguments(mod: PhysicalModuleStorage, d: ReceiverArg
   }
   const bridges = findBridges(functions, types, views, signature, target);
   if (!bridges.size) return;
-  let next = types.length;
-  const entries = new Map<number, number>(),
-    wrappers = new Map<number, number>(),
-    adapters = new Map<number, number>(),
-    cursors = new Map<number, number | undefined>();
-  const projected = new Map<number, Instr[]>();
+
+  return { functions, types, receiver, target, signature, views, bridges };
+}
+
+function receiverPairTracking(mod: PhysicalModuleStorage) {
   const pairs = new Map<number, ReceiverViewPair>();
   const knownCalls = new WeakMap<Instr, ReceiverPairCall>();
   const pairCall = (op: Extract<Instr, { op: "call" }>, caller: number, kind: ReceiverPairCall["kind"]) => {
@@ -665,6 +662,23 @@ export function passReceiverArguments(mod: PhysicalModuleStorage, d: ReceiverArg
         knownCalls.set(invoke, { ...proof, target: invoke.funcIdx });
     },
   };
+
+  return { pairs, knownCalls, pairCall, origins, pairTransfers };
+}
+
+// Each adapted method retains its public ABI. Guarded callers forward only
+// the vector belonging to the very same receiver, never a cached field value.
+export function passReceiverArguments(mod: PhysicalModuleStorage, d: ReceiverArgumentLayout) {
+  const analysis = analyzeReceiverArguments(mod, d);
+  if (!analysis) return;
+  const { functions, types, receiver, target, signature, views, bridges } = analysis;
+  const { pairs, knownCalls, pairCall, origins, pairTransfers } = receiverPairTracking(mod);
+  let next = types.length;
+  const entries = new Map<number, number>(),
+    wrappers = new Map<number, number>(),
+    adapters = new Map<number, number>(),
+    cursors = new Map<number, number | undefined>();
+  const projected = new Map<number, Instr[]>();
   const extensions = new Map<FuncTypeDef, number>();
   const extend = (sig: FuncTypeDef) => {
     const prev = extensions.get(sig);

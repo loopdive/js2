@@ -17,7 +17,7 @@ import { absoluteFuncIndex } from "../emit/resolve-layout.js";
 import { ts } from "../ts-api.js";
 import { checkPreparedPresentationProfile } from "./prepared-pipeline-boundary.js";
 import type { PipelineOutputContext } from "../compiler.js";
-import type { CompileResult } from "../index.js";
+import type { CompileOptions, CompileResult } from "../index.js";
 import type { IrWholeProgramPreparationInput } from "../ir/prepared-program/program-preparation.js";
 import {
   freezePreparedIrValue,
@@ -46,7 +46,13 @@ import { runIrProgramDriver } from "./ir-program-driver.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
 import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
-import { callableCarried, runtimeCensus, unjoinedSupport, type NativeSetupSlots } from "./prepared-provider-census.js";
+import {
+  preparedNumberFormatOptions,
+  callableCarried,
+  runtimeCensus,
+  unjoinedSupport,
+  type NativeSetupSlots,
+} from "./prepared-provider-census.js";
 import {
   finalizationFailure,
   observedWideningMembership,
@@ -68,6 +74,89 @@ import {
   registerCallTargetProfile,
   type GuardedCallFacts,
 } from "../backend/wasmgc/program/call-target-profile.js";
+
+import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
+import { outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
+import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
+import { emittedFunctionBodies } from "../wasm/code-immediates.js";
+import { emitBinary } from "../emit/binary.js";
+import { buildLinearOptions } from "./linear-options.js";
+
+export interface PreparedProfileOptions {
+  /** Map final Prepared ToBoolean sites or consume native Boolean training counts. */
+  truthinessProfiling?: import("../backend/wasmgc/program/truthiness-profile.js").TruthinessProfiling;
+  /** Profiled source targets for the guarded native Function.prototype.call path. */
+  callTargetProfiling?: import("../backend/wasmgc/program/call-target-profile.js").CallTargetProfile;
+  /** Train or consume a profile of guarded own data reads on the Prepared standalone WasmGC path. */
+  propertyReadProfiling?: import("../backend/wasmgc/program/property-read-profile.js").PropertyReadProfiling;
+  /** Outline closed arms observed cold in every replay of an exact raw Prepared WasmGC build. */
+  coldRegionProfile?: import("../backend/wasmgc/program/outline-cold-regions.js").ColdRegionProfile;
+  /** Order private fields after cold outlining in closed Prepared standalone WasmGC executables. */
+  fieldOrderProfile?: import("../backend/wasmgc/program/profiled-field-order.js").FieldOrderProfile;
+  /** Attach an offline Wasm branch profile after async optimization. Requires `optimize`.
+   * Compilation does not train the profile or instantiate the module. */
+  wasmBranchProfile?: import("../wasm/branch-hints.js").WasmBranchProfile;
+  /**
+   * Enable the two-prototype absence cache for eligible Prepared standalone WasmGC records.
+   * Enabled by default. Set to false to compile without the cache.
+   */
+  experimentalCompactRecordParentCache?: boolean;
+}
+
+export function preparedBackendOptions(
+  options: CompileOptions,
+  backend: PreparedIrBackendOptions["backend"],
+  target: PreparedIrBackendOptions["target"],
+): PreparedIrBackendOptions {
+  return {
+    backend,
+    target,
+    sharedExceptionTag: options.sharedExceptionTag === true,
+    utf8Storage: options.utf8Storage === true,
+    sourceMap: options.sourceMap === true,
+    moduleName: options.moduleName ?? "module",
+    ...(options.truthinessProfiling && backend === "wasmgc" && target === "standalone"
+      ? { mapTruthinessSites: true as const }
+      : {}),
+    ...(options.callTargetProfiling && backend === "wasmgc" && target === "standalone"
+      ? { mapCallTargetSites: true as const }
+      : {}),
+    ...preparedNumberFormatOptions(backend, target),
+    ...(backend === "linear" ? { linear: buildLinearOptions(options, undefined) } : {}),
+  };
+}
+
+export function finalizePreparedEncoding(mod: WasmModule, options: PreparedProfileOptions, relocatableObject: boolean) {
+  const request = options.propertyReadProfiling;
+  let encodingModule = finalizeInternalGcProgram(
+    mod,
+    request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(baseline)) },
+    options.experimentalCompactRecordParentCache !== false,
+  );
+  const profile = options.coldRegionProfile;
+  if (profile?.schema === "wasmgc-cold-if-v1" && !encodingModule.imports.length) {
+    const names = new Set(profile.functions.map(({ name }) => name));
+    const hashes = new Map<number, string>();
+    if (names.size) {
+      let index = 0;
+      for (const body of emittedFunctionBodies(emitBinary(encodingModule))) {
+        if (names.has(encodingModule.functions[index]!.name)) hashes.set(index, bundleArtifactHash(body));
+        index++;
+      }
+    }
+    encodingModule = outlineColdRegions(encodingModule, profile, hashes);
+  }
+  if (
+    options.fieldOrderProfile &&
+    !relocatableObject &&
+    !encodingModule.imports.length &&
+    request?.mode !== "instrument" &&
+    options.truthinessProfiling?.mode !== "map"
+  ) {
+    encodingModule = orderProfiledFields(encodingModule, options.fieldOrderProfile);
+  }
+  return encodingModule;
+}
 
 export interface IrProgramPresentationRequest {
   readonly preparation: IrWholeProgramPreparationInput;

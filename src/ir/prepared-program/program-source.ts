@@ -4,6 +4,7 @@ import { ts } from "../../ts-api.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
 import {
   createsFunctionObjects,
+  conversionOwners,
   programDynamicContracts,
   type DynamicSourceInput,
 } from "../dynamic/source-dynamic-contracts.js";
@@ -1371,31 +1372,14 @@ export function prepareIrProgramSources(
     const startupSources = sourceFiles.filter((source) => !code.sources.has(source));
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
-    const readBaseOrigin =
+    const readOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
-    const readBase = readBaseOrigin && { unitId: createDerivedIrUnitId(readBaseOrigin), name: "__property_read_base" };
-    // A re-export-only entry can have no initializer. A selected startup module
-    // can own the shared helpers without changing when any source code runs.
-    const initializers = identity.moduleInitUnitIdBySourceFile;
-    const helperSource = initializers.has(input.entrySource)
-      ? input.entrySource
-      : startupSources.find((source) => initializers.has(source));
-    // A functions-only graph can still need recursive conversion helpers.
-    // Use a real terminal as provenance without creating a startup call.
-    const initializer = helperSource && initializers.get(helperSource);
-    const recursiveOwner =
-      initializer ??
-      entryOwner?.id ??
-      inventory.terminalUnits.find((unit) =>
-        startupSources.some((source) => identity.sourceIdBySourceFile.get(source) === unit.sourceId),
-      )?.id;
     const contractOptions = {
       literalCode: code,
       numberFormatOwner: entryId,
-      toPrimitiveOwner: initializer,
-      recursiveOwner,
+      ...conversionOwners(input.entrySource, startupSources, identity, inventory.terminalUnits, entryOwner?.id),
       identity,
-      propertyReadBase: readBase,
+      propertyReadBase: readOrigin && { unitId: createDerivedIrUnitId(readOrigin), name: "__property_read_base" },
       moduleExports,
     };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
@@ -1579,11 +1563,11 @@ export function prepareIrProgramSources(
     // Asked before the ToPrimitive lift below, which retargets calls into new function objects: the demand is recorded
     // on the lowered ones.
     const sharedReadBase = dynamicContracts.propertyReadBase?.(functions);
-    if (entryOwner && readBaseOrigin && sharedReadBase) {
+    if (entryOwner && readOrigin && sharedReadBase) {
       diagnostic.active = entryOwner.id;
       functions.push(sharedReadBase);
       derivedUnits.push({
-        ...readBaseOrigin,
+        ...readOrigin,
         id: sharedReadBase.unitId,
         sourceId: entryId,
         terminalOwnerId: entryOwner.id,

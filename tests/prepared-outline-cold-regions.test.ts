@@ -3,7 +3,8 @@
 import { expect, it } from "vitest";
 import { outlineColdRegions, type ColdRegionProfile } from "../src/backend/wasmgc/program/outline-cold-regions.js";
 import { bundleArtifactHash } from "../src/bundle-manifest.js";
-import { emitBinary, emittedFunctionBodies } from "../src/emit/binary.js";
+import { emitBinary } from "../src/emit/binary.js";
+import { emittedFunctionBodies } from "../src/wasm/code-immediates.js";
 import { createEmptyModule, type WasmModule } from "../src/ir/types.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 import { buildStandardTryTable } from "../src/wasm/physical/exception-control.js";
@@ -28,6 +29,16 @@ const guardedValue: Instr[] = [
   { op: "i32.gt_s" },
   { op: "if", blockType: { kind: "val", type: eqref }, then: [n(1), { op: "ref.i31" }], else: [nil] },
 ];
+
+it("bounds profile bodies to their declared code section", () => {
+  const bodies = (...payload: number[]) => [
+    ...emittedFunctionBodies(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 10, payload.length, ...payload, 0, 0)),
+  ];
+  expect(bodies(1, 2, 0, 11)).toEqual([Uint8Array.of(0, 11)]);
+  expect(() => bodies(1, 3, 0, 11)).toThrow(/truncated/);
+  expect(() => bodies(1, 0x80)).toThrow(/truncated/);
+  expect(() => bodies(0, 11)).toThrow(/length/);
+});
 
 function fixture(body: Instr[]): WasmModule {
   const mod = createEmptyModule();

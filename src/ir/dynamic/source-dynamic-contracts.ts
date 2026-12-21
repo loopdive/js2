@@ -509,6 +509,29 @@ export interface DynamicSourceInput {
   };
 }
 
+export function conversionOwners(
+  entry: ts.SourceFile,
+  startupSources: readonly ts.SourceFile[],
+  identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile" | "sourceIdBySourceFile">,
+  terminals: readonly { readonly id: IrUnitId; readonly sourceId: IrSourceId }[],
+  entryOwner?: IrUnitId,
+) {
+  // A re-export-only entry can have no initializer. A selected startup module
+  // can own the shared helpers without changing when any source code runs.
+  const initializers = identity.moduleInitUnitIdBySourceFile;
+  const helperSource = initializers.has(entry) ? entry : startupSources.find((source) => initializers.has(source));
+  // A functions-only graph can still need recursive conversion helpers.
+  // Use a real terminal as provenance without creating a startup call.
+  const initializer = helperSource && initializers.get(helperSource);
+  const recursiveOwner =
+    initializer ??
+    entryOwner ??
+    terminals.find((unit) =>
+      startupSources.some((source) => identity.sourceIdBySourceFile.get(source) === unit.sourceId),
+    )?.id;
+  return { toPrimitiveOwner: initializer, recursiveOwner };
+}
+
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
  * the producer's: its checker, policy and the compiler's answer to the strictness of a piece of code. (#7363 A3)

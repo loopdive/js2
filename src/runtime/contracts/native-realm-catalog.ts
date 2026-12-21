@@ -1171,21 +1171,18 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
   ];
   return [
     { ...ctor, aliases: [id, name], identityOnly: identity },
-    {
-      ...familyPrototype(name, { primitiveData: WRAPPER_PRIMITIVE_DATA[name] }, [
-        // (#7561) §22.1.3: String.prototype is a String exotic object, so it owns StringCreate's `length` (0).
-        ...(name === "String" ? [data("length", { kind: "number", value: 0 }, false, false)] : []),
-        reference("constructor", id),
-        ...methodProperties(`${name}.prototype`, methods),
-        ...methodProperties(`${name}.prototype`, legacy).map(legacyProperty),
-        ...(name === "String"
-          ? STRING_TRIM_ALIASES.map(([alias, target]) =>
-              legacyProperty(reference(alias, realmMethodId("String.prototype", target))),
-            )
-          : []),
-      ]),
-      ...(name === "String" ? { guarded: ["charCodeAt", "slice", "indexOf"] } : {}),
-    },
+    familyPrototype(name, { primitiveData: WRAPPER_PRIMITIVE_DATA[name] }, [
+      // (#7561) §22.1.3: String.prototype is a String exotic object, so it owns StringCreate's `length` (0).
+      ...(name === "String" ? [data("length", { kind: "number", value: 0 }, false, false)] : []),
+      reference("constructor", id),
+      ...methodProperties(`${name}.prototype`, methods),
+      ...methodProperties(`${name}.prototype`, legacy).map(legacyProperty),
+      ...(name === "String"
+        ? STRING_TRIM_ALIASES.map(([alias, target]) =>
+            legacyProperty(reference(alias, realmMethodId("String.prototype", target))),
+          )
+        : []),
+    ]),
     ...members(name, statics),
     ...members(`${name}.prototype`, methods),
     ...members(`${name}.prototype`, legacy, true),
@@ -1209,6 +1206,7 @@ function familyPrototype(
     normativeOptional: false,
     legacy: false,
     ...exotic,
+    ...(name === "String" ? { guarded: ["charCodeAt", "slice", "indexOf"] } : {}),
     properties,
   };
 }

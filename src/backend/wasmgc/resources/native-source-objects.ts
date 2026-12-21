@@ -16,7 +16,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
-import { descriptorReaders } from "./native-descriptor-readers.js";
+import { descriptorReaders, guardedDataRows } from "./native-descriptor-readers.js";
 import {
   bindArgumentDefinition,
   argumentCellAccessDefinition,
@@ -73,7 +73,7 @@ import {
 } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { buildStringBuffer, buildStringBufferPut } from "../../../runtime/wasmgc/values/string-char-code-bodies.js";
 import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
-import type { OrdinaryObjectRuntimeFeature, OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
+import type { OrdinaryObjectRuntimeFeature } from "../../../ir/runtime/contracts/manifest.js";
 import {
   buildSourceObjectCreateDefinition,
   buildSourceObjectCreateWithPrototypeDefinition,
@@ -95,15 +95,7 @@ import {
   buildSourceFunctionInitDefinition,
   buildSourceFunctionIsConstructorDefinition,
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
-import {
-  buildOrdinaryDataGroup,
-  buildOrdinaryFourCopies,
-  buildOrdinaryOwnDataRead,
-} from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
-import { buildArrayTail } from "../../../runtime/wasmgc/values/array-tail-read-body.js";
-import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
-import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import {
   buildToPropertyDescriptorDefinition,
   DESCRIPTOR_RECORD_LITERALS,
@@ -114,8 +106,6 @@ import {
   buildTestIntegrityDefinition,
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
-import { buildSourceClosurePrototypeDataRead } from "../../../runtime/wasmgc/values/hinted-data-get.js";
-import { buildStringPrototypeDataRead } from "../../../runtime/wasmgc/values/string-prototype-data.js";
 import {
   buildAdvanceAsciiPrefixDefinition,
   buildScannerLookaheadDefinition,
@@ -129,7 +119,6 @@ import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values
 import { buildStringAffixDefinition, type StringAffix } from "../../../runtime/wasmgc/values/string-affix-body.js";
 import { buildStringRepeatDefinition } from "../../../runtime/wasmgc/values/string-repeat-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
-import { buildCursorSliceAdvance } from "../../../runtime/wasmgc/values/cursor-slice-advance.js";
 import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
 import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
 import {
@@ -176,9 +165,9 @@ import {
   buildHasBrandDefinition,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import {
-  nativeArrayPrototypeGlobal,
+  ARRAY_ACCESS_ROWS,
+  KEY_LIST_ROWS,
   nativePartialOwnKeyReceivers,
-  nativeRealmOwnKeyListDefinition,
   type NativeRealmArrays,
 } from "./native-realm-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
@@ -410,51 +399,17 @@ function sourceFunctionInit(
 const RECORD_SIGNATURES = {
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
 } as const;
-function arrayOperation(kind: "read" | "pop" | "push" | "index" | "field"): Row {
-  const params = kind === "pop" ? [EXTERNREF] : [EXTERNREF, kind === "index" ? F64 : EXTERNREF];
-  const body: Body = ({ kernel, arrays, storage }, tx) => {
-    const miss: SourceObjectDefinition = { locals: [], body: [{ op: "ref.null.extern" }] };
-    if (!arrays) return miss;
-    const operands = nativeBuiltinFunctionOperands(tx, kernel);
-    if (kind !== "push") return buildArrayTail(operands, arrays.indexKey.handle, { kind });
-    return buildArrayTail(operands, arrays.indexKey.handle, {
-      kind,
-      arrayPrototype: nativeArrayPrototypeGlobal(operands.objects),
-      objectPrototype: operands.objectPrototype,
-      objGrowIdx: storage.grow.handle,
-      objInsertIdx: storage.insert.handle,
-    });
-  };
-  return { signature: { params, results: [EXTERNREF] }, body };
+/** Scanner contracts take their reference operands first, then the integer controls. */
+function asciiRow(
+  kind: Parameters<typeof asciiCursorBody>[0],
+  references: number,
+  arity: number,
+  result: ValType,
+  literals: readonly string[],
+): Row {
+  const params = Array.from({ length: arity }, (_, i) => (i < references ? EXTERNREF : I32));
+  return { signature: { params, results: [result] }, literals, body: asciiCursorBody(kind) };
 }
-
-const MISSED_ARRAY_READ: SourceObjectDefinition = { locals: [], body: [{ op: "ref.null.extern" }] };
-
-const backwardArrayScanRow: Row = {
-  signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32, EXTERNREF], results: [EXTERNREF] },
-  own: [
-    {
-      name: "backward-scan-index",
-      signature: { params: [EXTERNREF, F64], results: [EXTERNREF] },
-      servedAs: "js.object.try-array-index-read",
-      body: () => MISSED_ARRAY_READ,
-    },
-    {
-      name: "backward-scan-field",
-      signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-      servedAs: "js.object.try-element-field-read",
-      body: () => MISSED_ARRAY_READ,
-    },
-  ],
-  body: ({ kernel, arrays }, tx, _records, [indexRead, fieldRead]) => {
-    if (!arrays || indexRead === undefined || fieldRead === undefined) return MISSED_ARRAY_READ;
-    return buildArrayTail(nativeBuiltinFunctionOperands(tx, kernel), arrays.indexKey.handle, {
-      kind: "scan",
-      indexRead,
-      fieldRead,
-    });
-  },
-};
 
 function asciiCursorBody(
   kind: "methods" | "switch" | "word" | "word-entry" | "dispatch" | "terminator" | "trivia" | "lookahead" | "radix",
@@ -579,11 +534,6 @@ const REGEXP_MATCH_LITERALS = [
   "RegExp exceeded the native step budget",
   "RangeError",
 ];
-/** (#7574, #7710) The row of an own-key list `contract`, a fresh realm array of the object's keys. */
-const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
-  signature: { params: [EXTERNREF], results: [EXTERNREF] },
-  body: ({ kernel, arrays }, tx) => nativeRealmOwnKeyListDefinition(tx, kernel, arrays, contract),
-});
 /** (#8056) startsWith's and endsWith's comparison at a clamped position, one body per anchor. */
 const stringAffixRow = (affix: StringAffix): Row => ({
   signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
@@ -868,128 +818,27 @@ const ROWS = {
   ...ITERATOR_STORAGE_ROWS,
   ...PROXY_ROWS,
   ...PROMISE_ROWS,
-  "js.object.try-ascii-token-region": {
-    signature: {
-      params: [
-        ...Array.from({ length: ASCII_TOKEN_REGION_BITMAP }, () => EXTERNREF),
-        ...Array.from({ length: ASCII_TOKEN_REGION_PARAMETERS - ASCII_TOKEN_REGION_BITMAP }, () => I32),
-      ],
-      results: [I32],
-    },
-    literals: ["charCodeAt"],
-    body: asciiCursorBody("dispatch"),
-  },
-  "js.object.scan-ascii-terminator": {
-    signature: {
-      params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, I32, I32, I32, I32],
-      results: [I32],
-    },
-    literals: ["charCodeAt"],
-    body: asciiCursorBody("terminator"),
-  },
-  "js.object.advance-ascii-prefix": {
-    signature: {
-      params: [
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-      ],
-      results: [I32],
-    },
-    literals: ["charCodeAt"],
-    body: asciiCursorBody("methods"),
-  },
-  "js.object.ascii-switch-exit": {
-    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32, I32, I32, I32, I32, I32, I32, I32], results: [I32] },
-    literals: ["charCodeAt"],
-    body: asciiCursorBody("switch"),
-  },
-  "js.object.scan-proven-trivia": {
-    signature: {
-      params: [
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-      ],
-      results: [I32],
-    },
-    literals: ["charCodeAt", "indexOf"],
-    body: asciiCursorBody("trivia"),
-  },
-  "js.object.scan-ascii-word": {
-    signature: {
-      params: [
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-      ],
-      results: [EXTERNREF],
-    },
-    literals: ["charCodeAt", "slice"],
-    body: asciiCursorBody("word"),
-  },
-  "js.object.try-ascii-radix-reduction": {
-    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, I32], results: [F64] },
-    literals: ["charCodeAt"],
-    body: asciiCursorBody("radix"),
-  },
-  "js.object.try-scanner-lookahead": {
-    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32, I32], results: [I32] },
-    literals: ["charCodeAt"],
-    body: asciiCursorBody("lookahead"),
-  },
-  "js.object.try-ascii-word-entry": {
-    signature: {
-      params: [
-        ...Array.from({ length: ASCII_WORD_ENTRY_BITMAP }, () => EXTERNREF),
-        ...Array.from({ length: ASCII_WORD_ENTRY_PARAMETERS - ASCII_WORD_ENTRY_BITMAP }, () => I32),
-      ],
-      results: [EXTERNREF],
-    },
-    literals: ["charCodeAt", "slice"],
-    body: asciiCursorBody("word-entry"),
-  },
+  "js.object.try-ascii-token-region": asciiRow(
+    "dispatch",
+    ASCII_TOKEN_REGION_BITMAP,
+    ASCII_TOKEN_REGION_PARAMETERS,
+    I32,
+    ["charCodeAt"],
+  ),
+  "js.object.scan-ascii-terminator": asciiRow("terminator", 4, 8, I32, ["charCodeAt"]),
+  "js.object.advance-ascii-prefix": asciiRow("methods", 7, 15, I32, ["charCodeAt"]),
+  "js.object.ascii-switch-exit": asciiRow("switch", 3, 11, I32, ["charCodeAt"]),
+  "js.object.scan-proven-trivia": asciiRow("trivia", 10, 18, I32, ["charCodeAt", "indexOf"]),
+  "js.object.scan-ascii-word": asciiRow("word", 9, 17, EXTERNREF, ["charCodeAt", "slice"]),
+  "js.object.try-ascii-radix-reduction": asciiRow("radix", 5, 6, F64, ["charCodeAt"]),
+  "js.object.try-scanner-lookahead": asciiRow("lookahead", 3, 5, I32, ["charCodeAt"]),
+  "js.object.try-ascii-word-entry": asciiRow(
+    "word-entry",
+    ASCII_WORD_ENTRY_BITMAP,
+    ASCII_WORD_ENTRY_PARAMETERS,
+    EXTERNREF,
+    ["charCodeAt", "slice"],
+  ),
   "js.object.string-char-code-at": {
     signature: { params: [EXTERNREF, I32], results: [F64] },
     body: ({ kernel, flatten }, tx) =>
@@ -1294,120 +1143,8 @@ const ROWS = {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) => buildSourceObjectGetPrototypeOfDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
-  "js.object.try-array-push-one": arrayOperation("push"),
-  "js.object.try-array-pop": arrayOperation("pop"),
-  "js.object.try-array-tail-read": arrayOperation("read"),
-  "js.object.try-array-backward-mask-scan": backwardArrayScanRow,
-  "js.object.try-scope-scan-guard": {
-    signature: {
-      params: [
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        I32,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        I32,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-      ],
-      results: [I32],
-    },
-    body: () => ({ locals: [], body: [{ op: "i32.const", value: 0 }] }),
-  },
-  "js.object.try-array-index-read": arrayOperation("index"),
-  "js.object.try-element-field-read": arrayOperation("field"),
-  "js.object.try-read-string-prototype-data": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel, flatten }, tx) => {
-      const operands = nativeBuiltinFunctionOperands(tx, kernel);
-      const prototype = operands.objects.find(({ id }) => id === "%String.prototype%");
-      return prototype
-        ? buildStringPrototypeDataRead(operands, flatten.stringPack.layout.anyStrTypeIdx, prototype.global)
-        : { locals: [], body: [{ op: "ref.null.extern" }] };
-    },
-  },
-  "js.object.try-cursor-slice-advance": {
-    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    literals: ["slice"],
-    own: [
-      {
-        name: "cursor-primitive-string-method",
-        signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-        servedAs: "js.object.try-read-string-prototype-data",
-        body: () => ({ locals: [], body: [{ op: "ref.null.extern" }] }),
-      },
-      {
-        name: "cursor-substring",
-        signature: { params: [EXTERNREF, I32, I32], results: [EXTERNREF] },
-        servedAs: "js.object.string-substring",
-        body: () => ({ locals: [], body: [{ op: "ref.null.extern" }] }),
-      },
-    ],
-    body: (dependencies, tx, _records, [probe, substring]) => {
-      const { kernel, flatten } = dependencies;
-      const id = realmMethodId("String.prototype", "slice");
-      if (!kernel.entries.some((entry) => entry.id === id) || probe === undefined || substring === undefined)
-        return { locals: [], body: [{ op: "ref.null.extern" }] };
-      return buildCursorSliceAdvance(
-        nativeBuiltinFunctionOperands(tx, kernel),
-        flatten.stringPack.layout.anyStrTypeIdx,
-        literalKey(tx, dependencies)("slice"),
-        nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle,
-        probe,
-        substring,
-      );
-    },
-  },
-  "js.object.try-read-function-prototype-data": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => buildSourceClosurePrototypeDataRead(nativeBuiltinFunctionOperands(tx, kernel)),
-  },
-  "js.object.try-read-own-data": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    body: (dependencies, tx) => {
-      const { kernel, unheld, flatten } = dependencies;
-      if (!unheld) return { locals: [], body: [{ op: "ref.null.extern" }] };
-      const literal = literalKey(tx, dependencies);
-      const excluded = new Map<number, (readonly Instr[])[]>();
-      for (const name of unheld.anyReceiver) {
-        const keys = excluded.get(name.length) ?? [];
-        keys.push(literal(name));
-        excluded.set(name.length, keys);
-      }
-      return buildOrdinaryOwnDataRead(
-        nativeBuiltinFunctionOperands(tx, kernel),
-        flatten.stringPack.layout.anyStrTypeIdx,
-        excluded,
-      );
-    },
-  },
-  "js.object.try-copy-own-data": {
-    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => buildOrdinaryDataGroup(nativeBuiltinFunctionOperands(tx, kernel), "copy"),
-  },
-  "js.object.try-copy-four-own-data": {
-    signature: {
-      params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF],
-      results: [I32],
-    },
-    body: ({ kernel }, tx) => buildOrdinaryFourCopies(nativeBuiltinFunctionOperands(tx, kernel)),
-  },
-  "js.object.try-replace-data-pair": {
-    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => buildOrdinaryDataGroup(nativeBuiltinFunctionOperands(tx, kernel), "replace"),
-  },
+  ...ARRAY_ACCESS_ROWS,
+  ...guardedDataRows(literalKey),
   "js.object.key-path-unresolved": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32], results: [I32] },
     body: ({ kernel }, tx) => buildSourceKeyPathUnresolved(nativeBuiltinFunctionOperands(tx, kernel)),
@@ -1569,38 +1306,7 @@ const ROWS = {
     body: ({ kernel }, tx) =>
       buildStringBufferPut(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
   },
-  "js.object.own-names": ownKeyListRow("js.object.own-names"),
-  "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
-  "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
-  "js.object.for-in-keys": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel }, tx) =>
-      buildForInKeysDefinition({
-        ...nativeBuiltinFunctionOperands(tx, kernel),
-        ownKeys: kernel.functions.ownKeys.handle,
-        ownDescriptor: kernel.functions.ownDescriptor.handle,
-        anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
-        ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
-      }),
-  },
-  "js.object.key-list-length": {
-    signature: { params: [EXTERNREF], results: [I32] },
-    body: ({ kernel }, tx) => ({
-      locals: [],
-      body: argumentVectorLength(nativeBuiltinFunctionOperands(tx, kernel), [{ op: "local.get", index: 0 }]),
-    }),
-  },
-  "js.object.key-list-get": {
-    signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => ({
-      locals: [],
-      body: argumentVectorElement(
-        nativeBuiltinFunctionOperands(tx, kernel),
-        [{ op: "local.get", index: 0 }],
-        [{ op: "local.get", index: 1 }],
-      ),
-    }),
-  },
+  ...KEY_LIST_ROWS,
 } as const satisfies Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, Row>>>;
 /** A contract the realm serves. */
 export type NativeSourceObjectFeature = keyof typeof ROWS;

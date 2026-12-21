@@ -291,38 +291,6 @@ export function emitBinary(mod: WasmModule): Uint8Array {
   return emitBinaryInternal(mod, "plain").binary;
 }
 
-/** Exact code bodies of an emitted module, without each body's size prefix. */
-export function* emittedFunctionBodies(binary: Uint8Array): IterableIterator<Uint8Array> {
-  let offset = 8;
-  function readU32(): number {
-    let value = 0;
-    for (let shift = 0; shift <= 28; shift += 7) {
-      const byte = binary[offset++];
-      if (byte === undefined) break;
-      value += (byte & 0x7f) * 2 ** shift;
-      if (!(byte & 0x80) && value <= 0xffffffff) return value;
-    }
-    throw new Error("Invalid emitted Wasm section length");
-  }
-  while (offset < binary.length) {
-    const kind = binary[offset++];
-    const length = readU32();
-    const end = offset + length;
-    if (end > binary.length) throw new Error("Invalid emitted Wasm section end");
-    if (kind === SECTION.code) {
-      for (let count = readU32(); count > 0; count--) {
-        const size = readU32();
-        if (offset + size > end) throw new Error("Invalid emitted Wasm body end");
-        const start = offset;
-        offset += size;
-        yield binary.subarray(start, offset);
-      }
-      return;
-    }
-    offset = end;
-  }
-}
-
 /**
  * Emit the same module bytes as `emitBinary`, except that every function,
  * global, tag and concrete type immediate in a body is a 5-byte padded LEB
@@ -1260,31 +1228,19 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       break;
     }
     case "br":
-      enc.byte(OP.br);
-      enc.u32(instr.depth);
-      break;
     case "br_if":
-      enc.byte(OP.br_if);
-      enc.u32(instr.depth);
-      break;
     case "br_on_non_null":
-      enc.byte(OP.br_on_non_null);
+      enc.byte(OP[instr.op]);
       enc.u32(instr.depth);
       break;
     case "return":
       enc.byte(OP.return);
       break;
-    case "call": {
-      const target = fIdx(instr.funcIdx);
-      if (valCtx) vIdx("function", target, valCtx.numFuncs);
-      enc.byte(OP.call);
-      indexImmediate(enc, RELOC.R_WASM_FUNCTION_INDEX_LEB, target);
-      break;
-    }
+    case "call":
     case "return_call": {
       const target = fIdx(instr.funcIdx);
       if (valCtx) vIdx("function", target, valCtx.numFuncs);
-      enc.byte(OP.return_call);
+      enc.byte(OP[instr.op]);
       indexImmediate(enc, RELOC.R_WASM_FUNCTION_INDEX_LEB, target);
       break;
     }
@@ -1304,34 +1260,17 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       enc.byte(OP.select);
       break;
     case "local.get":
-      // (#4134) name the opcode: a local breach needs the SITE, not just the frame.
-      if (valCtx && valCtx.maxLocals >= 0) vIdx(`local (${instr.op})`, instr.index, valCtx.maxLocals);
-      enc.byte(OP.local_get);
-      enc.u32(instr.index);
-      break;
     case "local.set":
-      // (#4134) name the opcode: a local breach needs the SITE, not just the frame.
-      if (valCtx && valCtx.maxLocals >= 0) vIdx(`local (${instr.op})`, instr.index, valCtx.maxLocals);
-      enc.byte(OP.local_set);
-      enc.u32(instr.index);
-      break;
     case "local.tee":
-      // (#4134) name the opcode: a local breach needs the SITE, not just the frame.
       if (valCtx && valCtx.maxLocals >= 0) vIdx(`local (${instr.op})`, instr.index, valCtx.maxLocals);
-      enc.byte(OP.local_tee);
+      enc.byte(instr.op === "local.get" ? OP.local_get : instr.op === "local.set" ? OP.local_set : OP.local_tee);
       enc.u32(instr.index);
       break;
-    case "global.get": {
-      const g = gIdx(instr.index);
-      if (valCtx) vIdx("global", g, valCtx.numGlobals);
-      enc.byte(OP.global_get);
-      indexImmediate(enc, RELOC.R_WASM_GLOBAL_INDEX_LEB, g);
-      break;
-    }
+    case "global.get":
     case "global.set": {
       const g = gIdx(instr.index);
       if (valCtx) vIdx("global", g, valCtx.numGlobals);
-      enc.byte(OP.global_set);
+      enc.byte(instr.op === "global.get" ? OP.global_get : OP.global_set);
       indexImmediate(enc, RELOC.R_WASM_GLOBAL_INDEX_LEB, g);
       break;
     }

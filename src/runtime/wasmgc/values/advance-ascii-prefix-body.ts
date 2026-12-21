@@ -549,34 +549,12 @@ function triviaAtCursor(
   );
 }
 
-/** A checked String/data prefix. The source planner supplies closed method bodies and a pure ASCII predicate. */
-export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: CursorMode): BuiltinFunctionDefinition {
+function cursorOperations(d: CursorOperands, mode: CursorMode, frame: ReturnType<typeof cursorLocals>) {
   const k = d.kernel;
-  const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = d.strings;
+  const { nativeStrDataTypeIdx } = d.strings;
   const { objectTypeIdx: obj, entryTypeIdx: entry } = k;
-  const frame = cursorLocals(mode, d.strings, obj, entry);
-  const {
-    raw,
-    receiver,
-    parent,
-    property,
-    position,
-    flat,
-    data,
-    start,
-    cursor,
-    length,
-    offset,
-    character,
-    consumed,
-    input,
-    context,
-    wordFlag,
-    dispatchOptions,
-    destination,
-    terminator,
-    locals,
-  } = frame;
+  const { raw, receiver, parent, property, position, data, cursor, length, offset, character, terminator, locals } =
+    frame;
   const find = (base: number, key: number): Instr[] => [
     get(base),
     { op: "ref.as_non_null" },
@@ -775,6 +753,66 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
       },
     ];
   };
+
+  return {
+    find,
+    cursorArgument,
+    stringProof,
+    verifyMethod,
+    verifySourceMethod,
+    charAtCursor,
+    scan,
+    publish,
+    ordinaryOperand,
+    checkedEntry,
+    readData,
+    falsy,
+  };
+}
+
+/** A checked String/data prefix. The source planner supplies closed method bodies and a pure ASCII predicate. */
+export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: CursorMode): BuiltinFunctionDefinition {
+  const k = d.kernel;
+  const { anyStrTypeIdx, nativeStrTypeIdx } = d.strings;
+  const { objectTypeIdx: obj, entryTypeIdx: entry } = k;
+  const frame = cursorLocals(mode, d.strings, obj, entry);
+  const {
+    raw,
+    receiver,
+    parent,
+    property,
+    position,
+    flat,
+    data,
+    start,
+    cursor,
+    length,
+    offset,
+    character,
+    consumed,
+    input,
+    context,
+    wordFlag,
+    dispatchOptions,
+    destination,
+    terminator,
+    locals,
+  } = frame;
+
+  const {
+    find,
+    cursorArgument,
+    stringProof,
+    verifyMethod,
+    verifySourceMethod,
+    charAtCursor,
+    scan,
+    publish,
+    ordinaryOperand,
+    checkedEntry,
+    readData,
+    falsy,
+  } = cursorOperations(d, mode, frame);
   const wordEntryGuards: Instr[] =
     mode.kind === "word-entry"
       ? [

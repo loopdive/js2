@@ -155,7 +155,6 @@ import {
   type PreparedIrProgram,
   type PreparedIrProgramRuntimeProjection,
 } from "./program.js";
-import { recordTruthinessCarrier } from "../../backend/wasmgc/program/truthiness-profile.js";
 import { createEmptyModule, type Instr, type ValType, type WasmFunction } from "../types.js";
 
 // ---------------------------------------------------------------------------
@@ -211,22 +210,17 @@ function selectProjection(
 
 /** Exact option data: optional physical policies are retained only when supplied. */
 function canonicalOptions(options: PreparedIrBackendOptions): PreparedIrBackendOptions {
+  const standalone = options.backend === "wasmgc" && options.target === "standalone";
   const base = {
     backend: options.backend,
     target: options.target,
     sharedExceptionTag: options.sharedExceptionTag,
     utf8Storage: options.utf8Storage,
-    ...(options.backend === "wasmgc" && options.target === "standalone"
-      ? { stringConcatEmptyIdentity: options.stringConcatEmptyIdentity ?? true }
-      : {}),
+    ...(standalone ? { stringConcatEmptyIdentity: options.stringConcatEmptyIdentity ?? true } : {}),
     sourceMap: options.sourceMap,
     moduleName: options.moduleName,
-    ...(options.mapTruthinessSites && options.backend === "wasmgc" && options.target === "standalone"
-      ? { mapTruthinessSites: true as const }
-      : {}),
-    ...(options.mapCallTargetSites && options.backend === "wasmgc" && options.target === "standalone"
-      ? { mapCallTargetSites: true as const }
-      : {}),
+    ...(standalone && options.mapTruthinessSites ? { mapTruthinessSites: true as const } : {}),
+    ...(standalone && options.mapCallTargetSites ? { mapCallTargetSites: true as const } : {}),
     ...(options.numberFormat === undefined
       ? {}
       : {
@@ -1385,26 +1379,8 @@ function materializePhysicalProgram(
     abi.sealPlan();
   }
   bindPhysicalAbi(abi, plan, { ...reconciliation, slots, vectorHelper });
-  if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory);
+  if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory, module, accepted.options);
   else if (strings) fillNativeStringLiteralResources(reservations, strings);
-  const strictEq = nativePack?.number?.dynamicValues?.strictEq;
-  const stringEquals = nativePack?.equality?.equals;
-  if (record.nativeStrings?.plan.dynamicValues?.strictEqStrings && strictEq && stringEquals && nativePack) {
-    module.literalStringEquality = {
-      strictEq: strictEq.handle,
-      equals: stringEquals.handle,
-      string: nativePack.strings.layout.anyStrTypeIdx,
-      hashedString: nativePack.strings.layout.hashedStrTypeIdx,
-    };
-  }
-
-  if (accepted.options.mapTruthinessSites && nativePack?.number?.dynamicValues?.toBoolean)
-    recordTruthinessCarrier(module.types, {
-      check: nativePack.number.dynamicValues.toBoolean.handle,
-      boxedBoolean: nativePack.number.values.types.boxedBoolean.typeIndex,
-      ordinaryObject: realmInventory?.ordinaryObject.typeIndex,
-    });
-
   const realmValues = realm && fillNativeRealmResources(reservations, realm);
   if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack, realmInventory?.arrayIndexKey);
   if (vectorHelper) fillNativeVectorHelper(reservations, vectorHelper);

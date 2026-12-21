@@ -486,55 +486,30 @@ export {
   type PropertyReadProfile,
 } from "./backend/wasmgc/program/property-read-profile.js";
 
-/**
- * Options controlling a compile: target backend, string representation,
- * optimization, diagnostics, host/platform surface, and output artifacts.
- * Every field is optional; the defaults produce a browser-oriented WasmGC
- * module.
- */
+import type { PreparedProfileOptions } from "./compiler/ir-program-presentation.js";
 export type { TruthinessProfile, TruthinessProfiling } from "./backend/wasmgc/program/truthiness-profile.js";
 export type { CallTargetProfile } from "./backend/wasmgc/program/call-target-profile.js";
 export type { ColdRegionProfile } from "./backend/wasmgc/program/outline-cold-regions.js";
 export type { FieldOrderProfile } from "./backend/wasmgc/program/profiled-field-order.js";
 export type { WasmBranchProfile } from "./wasm/branch-hints.js";
 
-export interface CompileOptions {
-  /** Map final Prepared ToBoolean sites or consume native Boolean training counts. */
-  truthinessProfiling?: import("./backend/wasmgc/program/truthiness-profile.js").TruthinessProfiling;
-  /** Profiled source targets for the guarded native Function.prototype.call path. */
-  callTargetProfiling?: import("./backend/wasmgc/program/call-target-profile.js").CallTargetProfile;
-  /** Train or consume a profile of guarded own data reads on the Prepared standalone WasmGC path. */
-  propertyReadProfiling?: import("./backend/wasmgc/program/property-read-profile.js").PropertyReadProfiling;
-  /** Outline closed arms observed cold in every replay of an exact raw Prepared WasmGC build. */
-  coldRegionProfile?: import("./backend/wasmgc/program/outline-cold-regions.js").ColdRegionProfile;
-  /** Order private fields after cold outlining in closed Prepared standalone WasmGC executables. */
-  fieldOrderProfile?: import("./backend/wasmgc/program/profiled-field-order.js").FieldOrderProfile;
-  /** Attach an offline Wasm branch profile after async optimization. Requires `optimize`.
-   * Compilation does not train the profile or instantiate the module. */
-  wasmBranchProfile?: import("./wasm/branch-hints.js").WasmBranchProfile;
-  /**
-   * Enable the two-prototype absence cache for eligible Prepared standalone WasmGC records.
-   * Enabled by default. Set to false to compile without the cache.
-   */
-  experimentalCompactRecordParentCache?: boolean;
+/**
+ * Options controlling a compile: target backend, string representation,
+ * optimization, diagnostics, host/platform surface, and output artifacts.
+ * Every field is optional; the defaults produce a browser-oriented WasmGC
+ * module.
+ */
+export interface CompileOptions extends PreparedProfileOptions {
   /** Emit WAT debug output (default: true) */
   emitWat?: boolean;
   /**
-   * (#4420, #6776) Gate the result on the host WebAssembly engine. Default:
-   * `true` — every compile validates its output.
+   * Validate the emitted binary by default (#4420, #6776). Invalid modules
+   * return `success: false`, an `invalid-module` error with the engine's
+   * diagnostic and the binary for inspection. Hosts without WebAssembly
+   * return a `validation-skipped` warning and preserve compilation success.
    *
-   * If `WebAssembly.validate` rejects the emitted binary, `success` is `false`
-   * and `errors` gains `{ severity: "error", code: "invalid-module", message }`
-   * carrying the engine's own complaint (from `new WebAssembly.Module`). The
-   * binary is still returned so the caller can dump or diff it. Without this,
-   * a type-confused lowering compiled "successfully" and only the engine
-   * noticed, at instantiate time. A host with no `WebAssembly` global cannot
-   * check; the compile then succeeds with a `"validation-skipped"` warning.
-   *
-   * Pass `validate: false` to opt out — validation costs a full engine decode
-   * of the module. Opt out when you measure compile time (benchmarks), when you
-   * validate the bytes yourself with richer reporting (the test262 workers),
-   * or when you deliberately inspect invalid output (WAT dumps, minimizers).
+   * Set `validate: false` to skip the extra decode when benchmarking,
+   * validating separately or inspecting intentionally invalid binaries.
    */
   validate?: boolean;
   /**

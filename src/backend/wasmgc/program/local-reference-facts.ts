@@ -455,8 +455,7 @@ function sameVariantValue(a: unknown, b: unknown, depth = 0): boolean {
   return fields.every((field) => Object.hasOwn(b, field) && sameVariantValue(left[field], right[field], depth + 1));
 }
 
-export function carryLocalReferenceFacts<M extends PhysicalModuleStorage>(mod: M, specializeContexts = false): M {
-  if (mod.imports.length) return mod;
+function referenceAnalysis(mod: PhysicalModuleStorage) {
   const types = indexPhysicalTypes(mod.types).entries;
   const definition = (index: number) => {
     const t = types[index]?.definition;
@@ -630,6 +629,581 @@ export function carryLocalReferenceFacts<M extends PhysicalModuleStorage>(mod: M
       }
     return next || updated !== old ? { ...updated, fields: next ?? old.fields } : old;
   }
+
+  return {
+    mod,
+    definition,
+    narrow,
+    excludes,
+    subtype,
+    refined,
+    globals,
+    signatures,
+    writesReference,
+    canWrite,
+    graph,
+    controls,
+    entries,
+    results,
+    exitFloors,
+    pending,
+    strengthen,
+    strengthenArgument,
+  };
+}
+type ReferenceAnalysis = ReturnType<typeof referenceAnalysis>;
+
+function functionFacts(
+  analysis: ReferenceAnalysis,
+  fn: WasmFunction,
+  id: number,
+  sig: FuncTypeDef,
+  emit: boolean,
+  redirects?: ReadonlyMap<Site, number>,
+) {
+  const { graph, controls, exitFloors, pending, strengthenArgument } = analysis;
+  const { writes } = controls[id]!;
+  const scanCalls = graph.functions[id]!;
+  const floor = exitFloors[id];
+  const collectResult = !emit && floor !== undefined && !!graph.callers[id]?.size;
+  let returned: Proof | undefined;
+  function result(value?: Proof) {
+    if (!collectResult) return;
+    const p = value ?? floor!;
+    returned = returned ? common(returned, p) : p;
+  }
+  const localType = (i: number) => (i < sig.params.length ? sig.params[i] : fn.locals[i - sig.params.length]?.type);
+  function local(s: State, i: number): Value | undefined {
+    const old = s.locals.get(i);
+    if (old) return old;
+    const value = reference(localType(i));
+    if (value) {
+      value.local = i;
+      s.locals.set(i, value);
+    }
+    return value;
+  }
+  function argumentsAt(site: Site | undefined, operands: readonly (Value | undefined)[], state: State) {
+    if (!site || !operands.length) return;
+    const params = graph.argumentTypes[site.target]!;
+    // Do not seed an incoming call from its target's inferred entry.
+    // Fields are read from the current state after evaluating all arguments.
+    const proved: Argument[] = site.arguments?.slice() ?? params.map((type) => reference(type)?.initial ?? empty);
+    let changed = false;
+    const start = params.length - operands.length;
+    for (let position = Math.max(0, start); position < params.length; position++) {
+      const operand = operands[position - start];
+      if (!operand || !reference(params[position])) continue;
+      const old = proved[position]!;
+      const row = state.fields.get(operand);
+      const fields = row && new Map<number, Field<Proof>>();
+      if (row && fields)
+        for (const [index, cell] of row) fields.set(index, { value: fact(state, cell.value), mutable: cell.mutable });
+      const next = strengthenArgument(old, fact(state, operand), fields);
+      if (next !== old) {
+        proved[position] = next;
+        changed = true;
+      }
+    }
+    if (changed) {
+      site.arguments = proved;
+      pending.add(site.target);
+    }
+  }
+  function weakened(s: State, ops: Instr[]) {
+    const out = copy(s);
+    forgetMutable(out);
+    for (const index of writes.get(ops)!) out.locals.delete(index);
+    return out;
+  }
+  const producers = new WeakMap<Value, FieldRead>();
+  const scratch: WasmFunction["locals"] = [];
+  function savedField(state: State, value: Value, type: ValType): number | undefined {
+    const saved = value.local;
+    if (
+      saved !== undefined &&
+      state.locals.get(saved) === value &&
+      sameReferenceType(type, localType(saved)) &&
+      (saved < sig.params.length || nullableReference(type))
+    )
+      return saved;
+    const source = producers.get(value);
+    if (!source || !sameReferenceType(type, source.type)) return;
+    if (source.local !== undefined) return source.local;
+    // Only patch a producer whose emission frame is still open. The field
+    // token proves the same original access on every reachable incoming path.
+    if (!source.frame.open || scratch.length >= MAX_FIELD_SCRATCH) return;
+    const index = sig.params.length + fn.locals.length + scratch.length;
+    scratch.push({ name: "field_cache", type });
+    (source.frame.tees ??= new Map()).set(source.position, index);
+    return (source.local = index);
+  }
+
+  return {
+    analysis,
+    emit,
+    redirects,
+    control: controls[id]!,
+    scanCalls,
+    result,
+    localType,
+    local,
+    argumentsAt,
+    weakened,
+    producers,
+    scratch,
+    savedField,
+    returned: () => returned,
+  };
+}
+type FunctionFacts = ReturnType<typeof functionFacts>;
+
+// Transfer a value-producing instruction or call. Branches and their label joins stay in scan.
+function transferReference(
+  ctx: FunctionFacts,
+  ops: Instr[],
+  i: number,
+  input: State,
+  top: Value | undefined,
+  operands: (Value | undefined)[] | undefined,
+  out: Instr[],
+  frame: FieldReadFrame,
+  at: Map<number, Site> | undefined | false,
+) {
+  const { mod, definition, narrow, globals, signatures, writesReference, canWrite, graph, results } = ctx.analysis;
+  const { emit, redirects, result, localType, local, argumentsAt, producers, savedField } = ctx;
+  let state: State | undefined = input;
+  const op = ops[i]!;
+  const previous = ops[i - 1];
+  let output = op;
+  let value: Value | undefined;
+  let signatureEffect: OperandEffect | undefined;
+  switch (op.op) {
+    case "local.get":
+      value = local(state, op.index);
+      break;
+    case "local.set":
+    case "local.tee": {
+      const type = reference(localType(op.index));
+      value = type ? (top ?? type) : undefined;
+      if (value) {
+        value.local = op.index;
+        state.locals.set(op.index, value);
+      } else state.locals.delete(op.index);
+      if (op.op === "local.set") value = undefined;
+      break;
+    }
+    case "global.get": {
+      const proof = globals[op.index];
+      if (proof) value = { initial: proof };
+      break;
+    }
+    case "ref.null":
+    case "ref.null.eq":
+    case "ref.null.extern":
+    case "ref.null.func":
+      value = { initial: { nonNull: false } };
+      break;
+    case "struct.new":
+    case "array.new":
+    case "array.new_fixed":
+    case "array.new_default":
+      value = { initial: { nonNull: true, type: op.typeIdx } };
+      if (operands && op.op === "struct.new") {
+        const type = definition(op.typeIdx);
+        if (type?.kind === "struct") signatureEffect = [type.fields.length, 1];
+      }
+      break;
+    case "ref.i31":
+      value = { initial: { nonNull: true, type: I31_HEAP_TYPE } };
+      break;
+    case "ref.func":
+      value = { initial: { nonNull: true } };
+      break;
+    case "ref.cast":
+    case "ref.cast_null":
+    case "ref.as_non_null": {
+      const old = top && fact(state, top);
+      const proof = {
+        ...old,
+        nonNull: op.op === "ref.cast_null" ? old?.nonNull : true,
+        type: op.op === "ref.as_non_null" ? old?.type : narrow(old?.type, op.typeIdx),
+      };
+      value = top ?? { initial: proof };
+      if (top) state.proofs.set(top, proof);
+      break;
+    }
+    case "struct.get":
+    case "array.len":
+    case "i31.get_s": {
+      const owner = top && fact(state, top);
+      if (top && owner?.nonNull !== true) state.proofs.set(top, { ...owner, nonNull: true });
+      if (op.op === "struct.get") {
+        const type = definition(op.typeIdx);
+        const field = type?.kind === "struct" ? type.fields[op.fieldIdx] : undefined;
+        value = reference(field?.type);
+        if (top && value && field) {
+          const cell = state.fields.get(top)?.get(op.fieldIdx);
+          if (cell) {
+            value = cell.value;
+            const saved = emit && owner?.nonNull === true ? savedField(state, value, field.type) : undefined;
+            if (saved !== undefined) {
+              if (referencePush(previous) && out.at(-1) === previous) out.pop();
+              else out.push({ op: "drop" }); // Keep a call, cast or tee on the owner.
+              output = { op: "local.get", index: saved, sourcePos: op.sourcePos };
+            } else if (emit && nullableReference(field.type) && !producers.has(value)) {
+              // The stored value can already be known on paths that
+              // skip this read. Only a fresh field token may certify
+              // the execution of this particular scratch producer.
+              value = { initial: fact(state, value) };
+              rememberField(state, top, op.fieldIdx, value, cell.mutable);
+              producers.set(value, { frame, position: out.length, type: field.type });
+            }
+          } else if (
+            rememberField(state, top, op.fieldIdx, value, field.mutable !== false) &&
+            emit &&
+            nullableReference(field.type)
+          )
+            producers.set(value, { frame, position: out.length, type: field.type });
+        }
+      }
+      break;
+    }
+    case "struct.set":
+    case "array.get":
+    case "array.get_u":
+    case "array.get_s": {
+      // Neither store operand is reconstructed from the current
+      // local: evaluating the RHS can overwrite the receiver local.
+      const receiver = operands?.at(-2);
+      if (op.op === "struct.set" && writesReference(op)) {
+        const current = state;
+        forgetMutable(current, (owner, slot) => canWrite(current, op, owner, slot));
+        if (receiver && top) {
+          const type = definition(op.typeIdx);
+          const field = type?.kind === "struct" ? type.fields[op.fieldIdx] : undefined;
+          if (field?.mutable && reference(field.type)) rememberField(state, receiver, op.fieldIdx, top, true);
+        }
+      }
+      // Without a tracked operand, this old adjacent pattern suffices
+      // only for non-nullness: the last push cannot reassign the owner.
+      const source = ops[i - 2];
+      const owner =
+        receiver ??
+        (simplePush(previous) && (source?.op === "local.get" || source?.op === "local.tee")
+          ? local(state, source.index)
+          : undefined);
+      if (owner) state.proofs.set(owner, { ...fact(state, owner), nonNull: true });
+      if (op.op === "array.get") {
+        const type = definition(op.typeIdx);
+        if (type?.kind === "array") value = reference(type.element);
+      }
+      break;
+    }
+    case "call_indirect":
+    case "call_ref":
+      forgetMutable(state);
+      break;
+    case "call":
+    case "return_call": {
+      const target = physicalFunctionIndex(mod, op.funcIdx);
+      const site = at ? at.get(i) : undefined;
+      if (site && redirects) {
+        const variant = redirects.get(site);
+        if (variant !== undefined) output = { ...op, funcIdx: variant };
+      }
+      if (operands) {
+        if (!emit) argumentsAt(site, operands, state);
+        const callee = signatures[target];
+        if (callee) signatureEffect = [callee.params.length, callee.results.length];
+      }
+      const written = graph.structWrites[target];
+      if (written === null) forgetMutable(state);
+      else if (written) {
+        const current = state;
+        forgetMutable(current, (owner, slot) => {
+          for (const write of written) if (canWrite(current, write, owner, slot)) return true;
+          return false;
+        });
+      }
+      const proof = results[target];
+      if (op.op === "return_call") {
+        result(proof);
+        state = undefined;
+      } else if (proof) value = { initial: proof };
+      break;
+    }
+  }
+  return { output, state, value, signatureEffect };
+}
+
+function referenceScanner(ctx: FunctionFacts) {
+  const { writes, shared, escapes, returns, referenceStores } = ctx.control;
+  const { excludes, subtype, refined, strengthen, globals } = ctx.analysis;
+  const { emit, redirects, scanCalls, result, weakened } = ctx;
+  const labels: Label[] = [];
+  const label = (depth: number) => labels[labels.length - 1 - depth];
+  function scan(ops: Instr[], input: State | undefined): { ops: Instr[]; state: State | undefined; last?: Value } {
+    if (!input) return { ops, state: undefined };
+    if (shared.has(ops) || labels.length > 96) {
+      const state = weakened(input, ops);
+      if (escapes.has(ops)) for (const target of labels) record(target, state);
+      if (escapes.has(ops) || returns.has(ops)) result();
+      return { ops, state };
+    }
+    let state: State | undefined = input;
+    let last: Value | undefined;
+    let beneath: Value | undefined;
+    let condition: Condition | undefined;
+    let dirty = false;
+    const out: Instr[] = [];
+    const frame: FieldReadFrame = { open: true };
+    const at = (!emit || redirects) && scanCalls.sites.get(ops);
+    const operands: (Value | undefined)[] | undefined = referenceStores.has(ops) || (!emit && at) ? [] : undefined;
+    for (let i = 0; i < ops.length; i++) {
+      if (!state) {
+        if (emit) for (; i < ops.length; i++) out.push(ops[i]!);
+        break;
+      }
+      const op = ops[i]!;
+      const previous = ops[i - 1];
+      // In non-store buffers, only argument analysis tracks the operand suffix.
+      // Use the same local proof in both analysis and emission.
+      const top = referenceStores.has(ops) && operands ? operands.at(-1) : last;
+      let output = op;
+      let value: Value | undefined;
+      let nextCondition: Condition | undefined;
+      let signatureEffect: OperandEffect | undefined;
+      switch (op.op) {
+        case "ref.eq": {
+          // Only a plain RHS push leaves the prior top in second place.
+          // In particular a call, tee or structured multi-result can never
+          // create a penultimate operand witness in this one-value scan.
+          if (!beneath || !last) break;
+          const left = fact(state, beneath);
+          const right = fact(state, last);
+          const same = beneath === last || (left.global !== undefined && left.global === right.global);
+          const different =
+            (left.nonNull === true || right.nonNull === true) &&
+            (left.nonNull === false ||
+              right.nonNull === false ||
+              excludes(left, right.type) ||
+              excludes(right, left.type));
+          if (!same && !different) break;
+          nextCondition = { known: same };
+          if (!emit || !referencePush(previous) || out.at(-1) !== previous) break;
+          out.pop(); // The plain right-hand read and its result are dead.
+          const producer = ops[i - 2];
+          if (referencePush(producer) && out.at(-1) === producer) out.pop();
+          else {
+            const source = ops[i - 3];
+            const nonNull = left.global !== undefined && globals[left.global]?.nonNull === true;
+            // ref.eq's RHS is already a valid eq reference, and we know
+            // the two operands are identical. A nullable EQ cast is total;
+            // a non-null guard still needs an independent non-null proof.
+            const total =
+              same &&
+              ((producer?.op === "ref.cast_null" && producer.typeIdx === EQ_HEAP_TYPE) ||
+                (nonNull &&
+                  (producer?.op === "ref.as_non_null" ||
+                    (producer?.op === "ref.cast" && producer.typeIdx === EQ_HEAP_TYPE))));
+            if (total && out.at(-1) === producer && out.at(-2) === source && referencePush(source)) out.splice(-2);
+            else out.push({ op: "drop" }); // Preserve a trap, store or call on the left.
+          }
+          output = { op: "i32.const", value: Number(same), sourcePos: op.sourcePos };
+          dirty = true;
+          break;
+        }
+        case "ref.is_null":
+        case "ref.test":
+        case "ref.test_null.eq": {
+          if (!last) break;
+          const p = fact(state, last);
+          const test = op.op === "ref.is_null" ? "null" : op.op === "ref.test" ? "type" : "nullable-type";
+          const type = op.op === "ref.test" ? op.typeIdx : op.op === "ref.test_null.eq" ? EQ_HEAP_TYPE : undefined;
+          const known =
+            test === "null"
+              ? p.nonNull === undefined
+                ? undefined
+                : !p.nonNull
+              : p.nonNull === false
+                ? test === "nullable-type"
+                : subtype(p.type, type) && (test === "nullable-type" || p.nonNull === true)
+                  ? true
+                  : excludes(p, type) && (test === "type" || p.nonNull === true)
+                    ? false
+                    : undefined;
+          nextCondition = { known, value: last, test, type };
+          const producer = out.at(-1);
+          if (
+            emit &&
+            known !== undefined &&
+            (producer === previous || (previous?.op === "struct.get" && producer?.op === "local.get")) &&
+            (producer?.op === "local.get" || producer?.op === "local.tee" || producer?.op === "struct.get")
+          ) {
+            // An unreplaced struct.get must still consume its receiver and may trap.
+            if (producer.op === "struct.get") out.push({ op: "drop" });
+            else {
+              out.pop();
+              if (producer.op === "local.tee") out.push({ ...producer, op: "local.set" });
+            }
+            output = { op: "i32.const", value: Number(known), sourcePos: op.sourcePos };
+            dirty = true;
+          }
+          break;
+        }
+        case "i32.const":
+          nextCondition = { known: (op.value | 0) !== 0 };
+          break;
+        case "i32.eqz":
+          if (condition)
+            nextCondition = {
+              ...condition,
+              inverted: !condition.inverted,
+              known: condition.known === undefined ? undefined : !condition.known,
+            };
+          break;
+        case "if":
+        case "block":
+        case "loop": {
+          const declared = op.blockType.kind === "val" ? reference(op.blockType.type) : undefined;
+          const target: Label = op.op === "loop" ? { loop: true } : { floor: declared?.initial };
+          // Merge fallthrough results and explicit label branches separately.
+          // A loop's label is its header, so only normal fallthrough produces
+          // the loop's result; backedges are already handled by weakened().
+          const exit: Label = target.loop ? { floor: declared?.initial } : target;
+          labels.push(target);
+          if (op.op === "if") {
+            const yes = scan(op.then, refined(state, condition, true));
+            const noState = refined(state, condition, false);
+            const no = op.else ? scan(op.else, noState) : { state: noState, ops: undefined, last: undefined };
+            record(exit, yes.state, yes.last, true);
+            record(exit, no.state, no.last, true);
+            if (yes.ops !== op.then || no.ops !== op.else)
+              output = { ...op, then: yes.ops, ...(no.ops && { else: no.ops }) };
+          } else {
+            const body = scan(op.body, op.op === "loop" ? weakened(state, op.body) : state);
+            record(exit, body.state, body.last, true);
+            if (body.ops !== op.body) output = { ...op, body: body.ops };
+          }
+          labels.pop();
+          state = exit.incoming;
+          if (declared) value = exit.result ? { initial: strengthen(declared.initial, exit.result) } : declared;
+          break;
+        }
+        case "br_if":
+        case "br_on_non_null": {
+          const c: Condition | undefined =
+            op.op === "br_if" ? condition : last && { value: last, test: "null", inverted: true };
+          const taken = refined(state, c, true);
+          if (taken) {
+            const target = label(op.depth);
+            // br_on_non_null transfers the tested reference itself. For
+            // br_if the condition was on top and the prior result is unknown.
+            const payload = op.op === "br_on_non_null" ? last : undefined;
+            if (target) record(target, taken, payload);
+            else result(payload && fact(taken, payload));
+          }
+          state = refined(state, c, false);
+          break;
+        }
+        case "br":
+        case "br_table":
+          for (const depth of op.op === "br" ? [op.depth] : [op.defaultDepth, ...op.targets]) {
+            const target = label(depth);
+            const payload = op.op === "br" ? last : undefined;
+            if (target) record(target, state, payload);
+            else result(payload && fact(state, payload));
+          }
+          state = undefined;
+          break;
+        case "try":
+        case "try_table": {
+          // Catchers can observe writes preceding a throw and try_table
+          // can leave an enclosing block. Do not assume normal entry facts.
+          forgetMutable(state);
+          let mayExit = op.op === "try_table";
+          walkChildren(op, (child) => {
+            for (const index of writes.get(child)!) state!.locals.delete(index);
+            mayExit ||= escapes.has(child);
+            if (returns.has(child)) result();
+          });
+          if (mayExit) result();
+          if (mayExit) for (const target of labels) record(target, state);
+          break;
+        }
+        case "return":
+          result(last && fact(state, last));
+          state = undefined;
+          break;
+        case "return_call_ref":
+          result();
+          state = undefined;
+          break;
+        case "throw":
+        case "rethrow":
+        case "unreachable":
+          state = undefined;
+          break;
+
+        default:
+          ({ output, state, value, signatureEffect } = transferReference(
+            ctx,
+            ops,
+            i,
+            state,
+            top,
+            operands,
+            out,
+            frame,
+            at,
+          ));
+      }
+      if (operands) {
+        const effect = signatureEffect ?? operandEffect(op);
+        if (!effect) {
+          operands.length = 0;
+          if (value) operands.push(value); // A known single result can start a new suffix.
+        } else {
+          const [pops, pushes] = effect;
+          operands.length = Math.max(0, operands.length - pops);
+          if (pushes === 1) operands.push(value);
+          else if (pushes > 1) {
+            for (let j = 0; j < Math.min(pushes, MAX_CALL_OPERANDS); j++) operands.push(undefined);
+          }
+          if (operands.length > MAX_CALL_OPERANDS) operands.splice(0, operands.length - MAX_CALL_OPERANDS);
+        }
+      }
+      if (emit) out.push(output);
+      dirty ||= output !== op;
+      beneath = referencePush(op) ? last : undefined;
+      last = value;
+      condition = nextCondition;
+    }
+    frame.open = false;
+    const tees = frame.tees;
+    if (tees) {
+      return {
+        ops: out.flatMap((op, position) => {
+          const index = tees.get(position);
+          return index === undefined ? [op] : [op, { op: "local.tee", index }];
+        }),
+        state,
+        last,
+      };
+    }
+    return { ops: dirty ? out : ops, state, last };
+  }
+
+  return scan;
+}
+
+export function carryLocalReferenceFacts<M extends PhysicalModuleStorage>(mod: M, specializeContexts = false): M {
+  if (mod.imports.length) return mod;
+
+  const analysis = referenceAnalysis(mod);
+  const { signatures, graph, controls, entries, results, exitFloors, pending, strengthen, strengthenArgument } =
+    analysis;
   function run(
     fn: WasmFunction,
     id: number,
@@ -638,477 +1212,10 @@ export function carryLocalReferenceFacts<M extends PhysicalModuleStorage>(mod: M
     entry: readonly Argument[] = entries[id]!,
     redirects?: ReadonlyMap<Site, number>,
   ) {
-    const { writes, shared, escapes, returns, referenceStores, optimize } = controls[id]!;
-    if (emit && !optimize && !redirects) return fn;
-    const scanCalls = graph.functions[id]!;
-    const floor = exitFloors[id];
-    const collectResult = !emit && floor !== undefined && !!graph.callers[id]?.size;
-    let returned: Proof | undefined;
-    function result(value?: Proof) {
-      if (!collectResult) return;
-      const p = value ?? floor!;
-      returned = returned ? common(returned, p) : p;
-    }
-    const localType = (i: number) => (i < sig.params.length ? sig.params[i] : fn.locals[i - sig.params.length]?.type);
-    function local(s: State, i: number): Value | undefined {
-      const old = s.locals.get(i);
-      if (old) return old;
-      const value = reference(localType(i));
-      if (value) {
-        value.local = i;
-        s.locals.set(i, value);
-      }
-      return value;
-    }
-    function argumentsAt(site: Site | undefined, operands: readonly (Value | undefined)[], state: State) {
-      if (!site || !operands.length) return;
-      const params = graph.argumentTypes[site.target]!;
-      // Do not seed an incoming call from its target's inferred entry.
-      // Fields are read from the current state after evaluating all arguments.
-      const proved: Argument[] = site.arguments?.slice() ?? params.map((type) => reference(type)?.initial ?? empty);
-      let changed = false;
-      const start = params.length - operands.length;
-      for (let position = Math.max(0, start); position < params.length; position++) {
-        const operand = operands[position - start];
-        if (!operand || !reference(params[position])) continue;
-        const old = proved[position]!;
-        const row = state.fields.get(operand);
-        const fields = row && new Map<number, Field<Proof>>();
-        if (row && fields)
-          for (const [index, cell] of row) fields.set(index, { value: fact(state, cell.value), mutable: cell.mutable });
-        const next = strengthenArgument(old, fact(state, operand), fields);
-        if (next !== old) {
-          proved[position] = next;
-          changed = true;
-        }
-      }
-      if (changed) {
-        site.arguments = proved;
-        pending.add(site.target);
-      }
-    }
-    function weakened(s: State, ops: Instr[]) {
-      const out = copy(s);
-      forgetMutable(out);
-      for (const index of writes.get(ops)!) out.locals.delete(index);
-      return out;
-    }
-    const producers = new WeakMap<Value, FieldRead>();
-    const scratch: WasmFunction["locals"] = [];
-    function savedField(state: State, value: Value, type: ValType): number | undefined {
-      const saved = value.local;
-      if (
-        saved !== undefined &&
-        state.locals.get(saved) === value &&
-        sameReferenceType(type, localType(saved)) &&
-        (saved < sig.params.length || nullableReference(type))
-      )
-        return saved;
-      const source = producers.get(value);
-      if (!source || !sameReferenceType(type, source.type)) return;
-      if (source.local !== undefined) return source.local;
-      // Only patch a producer whose emission frame is still open. The field
-      // token proves the same original access on every reachable incoming path.
-      if (!source.frame.open || scratch.length >= MAX_FIELD_SCRATCH) return;
-      const index = sig.params.length + fn.locals.length + scratch.length;
-      scratch.push({ name: "field_cache", type });
-      (source.frame.tees ??= new Map()).set(source.position, index);
-      return (source.local = index);
-    }
-    const labels: Label[] = [];
-    const label = (depth: number) => labels[labels.length - 1 - depth];
-    function scan(ops: Instr[], input: State | undefined): { ops: Instr[]; state: State | undefined; last?: Value } {
-      if (!input) return { ops, state: undefined };
-      if (shared.has(ops) || labels.length > 96) {
-        const state = weakened(input, ops);
-        if (escapes.has(ops)) for (const target of labels) record(target, state);
-        if (escapes.has(ops) || returns.has(ops)) result();
-        return { ops, state };
-      }
-      let state: State | undefined = input;
-      let last: Value | undefined;
-      let beneath: Value | undefined;
-      let condition: Condition | undefined;
-      let dirty = false;
-      const out: Instr[] = [];
-      const frame: FieldReadFrame = { open: true };
-      const at = (!emit || redirects) && scanCalls.sites.get(ops);
-      const operands: (Value | undefined)[] | undefined = referenceStores.has(ops) || (!emit && at) ? [] : undefined;
-      for (let i = 0; i < ops.length; i++) {
-        if (!state) {
-          if (emit) for (; i < ops.length; i++) out.push(ops[i]!);
-          break;
-        }
-        const op = ops[i]!;
-        const previous = ops[i - 1];
-        // In non-store buffers, only argument analysis tracks the operand suffix.
-        // Use the same local proof in both analysis and emission.
-        const top = referenceStores.has(ops) && operands ? operands.at(-1) : last;
-        let output = op;
-        let value: Value | undefined;
-        let nextCondition: Condition | undefined;
-        let signatureEffect: OperandEffect | undefined;
-        switch (op.op) {
-          case "local.get":
-            value = local(state, op.index);
-            break;
-          case "local.set":
-          case "local.tee": {
-            const type = reference(localType(op.index));
-            value = type ? (top ?? type) : undefined;
-            if (value) {
-              value.local = op.index;
-              state.locals.set(op.index, value);
-            } else state.locals.delete(op.index);
-            if (op.op === "local.set") value = undefined;
-            break;
-          }
-          case "global.get": {
-            const proof = globals[op.index];
-            if (proof) value = { initial: proof };
-            break;
-          }
-          case "ref.null":
-          case "ref.null.eq":
-          case "ref.null.extern":
-          case "ref.null.func":
-            value = { initial: { nonNull: false } };
-            break;
-          case "struct.new":
-          case "array.new":
-          case "array.new_fixed":
-          case "array.new_default":
-            value = { initial: { nonNull: true, type: op.typeIdx } };
-            if (operands && op.op === "struct.new") {
-              const type = definition(op.typeIdx);
-              if (type?.kind === "struct") signatureEffect = [type.fields.length, 1];
-            }
-            break;
-          case "ref.i31":
-            value = { initial: { nonNull: true, type: I31_HEAP_TYPE } };
-            break;
-          case "ref.func":
-            value = { initial: { nonNull: true } };
-            break;
-          case "ref.cast":
-          case "ref.cast_null":
-          case "ref.as_non_null": {
-            const old = top && fact(state, top);
-            const proof = {
-              ...old,
-              nonNull: op.op === "ref.cast_null" ? old?.nonNull : true,
-              type: op.op === "ref.as_non_null" ? old?.type : narrow(old?.type, op.typeIdx),
-            };
-            value = top ?? { initial: proof };
-            if (top) state.proofs.set(top, proof);
-            break;
-          }
-          case "struct.get":
-          case "array.len":
-          case "i31.get_s": {
-            const owner = top && fact(state, top);
-            if (top && owner?.nonNull !== true) state.proofs.set(top, { ...owner, nonNull: true });
-            if (op.op === "struct.get") {
-              const type = definition(op.typeIdx);
-              const field = type?.kind === "struct" ? type.fields[op.fieldIdx] : undefined;
-              value = reference(field?.type);
-              if (top && value && field) {
-                const cell = state.fields.get(top)?.get(op.fieldIdx);
-                if (cell) {
-                  value = cell.value;
-                  const saved = emit && owner?.nonNull === true ? savedField(state, value, field.type) : undefined;
-                  if (saved !== undefined) {
-                    if (referencePush(previous) && out.at(-1) === previous) out.pop();
-                    else out.push({ op: "drop" }); // Keep a call, cast or tee on the owner.
-                    output = { op: "local.get", index: saved, sourcePos: op.sourcePos };
-                  } else if (emit && nullableReference(field.type) && !producers.has(value)) {
-                    // The stored value can already be known on paths that
-                    // skip this read. Only a fresh field token may certify
-                    // the execution of this particular scratch producer.
-                    value = { initial: fact(state, value) };
-                    rememberField(state, top, op.fieldIdx, value, cell.mutable);
-                    producers.set(value, { frame, position: out.length, type: field.type });
-                  }
-                } else if (
-                  rememberField(state, top, op.fieldIdx, value, field.mutable !== false) &&
-                  emit &&
-                  nullableReference(field.type)
-                )
-                  producers.set(value, { frame, position: out.length, type: field.type });
-              }
-            }
-            break;
-          }
-          case "struct.set":
-          case "array.get":
-          case "array.get_u":
-          case "array.get_s": {
-            // Neither store operand is reconstructed from the current
-            // local: evaluating the RHS can overwrite the receiver local.
-            const receiver = operands?.at(-2);
-            if (op.op === "struct.set" && writesReference(op)) {
-              const current = state;
-              forgetMutable(current, (owner, slot) => canWrite(current, op, owner, slot));
-              if (receiver && top) {
-                const type = definition(op.typeIdx);
-                const field = type?.kind === "struct" ? type.fields[op.fieldIdx] : undefined;
-                if (field?.mutable && reference(field.type)) rememberField(state, receiver, op.fieldIdx, top, true);
-              }
-            }
-            // Without a tracked operand, this old adjacent pattern suffices
-            // only for non-nullness: the last push cannot reassign the owner.
-            const source = ops[i - 2];
-            const owner =
-              receiver ??
-              (simplePush(previous) && (source?.op === "local.get" || source?.op === "local.tee")
-                ? local(state, source.index)
-                : undefined);
-            if (owner) state.proofs.set(owner, { ...fact(state, owner), nonNull: true });
-            if (op.op === "array.get") {
-              const type = definition(op.typeIdx);
-              if (type?.kind === "array") value = reference(type.element);
-            }
-            break;
-          }
-          case "call_indirect":
-          case "call_ref":
-            forgetMutable(state);
-            break;
-          case "call":
-          case "return_call": {
-            const target = physicalFunctionIndex(mod, op.funcIdx);
-            const site = at ? at.get(i) : undefined;
-            if (site && redirects) {
-              const variant = redirects.get(site);
-              if (variant !== undefined) output = { ...op, funcIdx: variant };
-            }
-            if (operands) {
-              if (!emit) argumentsAt(site, operands, state);
-              const callee = signatures[target];
-              if (callee) signatureEffect = [callee.params.length, callee.results.length];
-            }
-            const written = graph.structWrites[target];
-            if (written === null) forgetMutable(state);
-            else if (written) {
-              const current = state;
-              forgetMutable(current, (owner, slot) => {
-                for (const write of written) if (canWrite(current, write, owner, slot)) return true;
-                return false;
-              });
-            }
-            const proof = results[target];
-            if (op.op === "return_call") {
-              result(proof);
-              state = undefined;
-            } else if (proof) value = { initial: proof };
-            break;
-          }
-          case "ref.eq": {
-            // Only a plain RHS push leaves the prior top in second place.
-            // In particular a call, tee or structured multi-result can never
-            // create a penultimate operand witness in this one-value scan.
-            if (!beneath || !last) break;
-            const left = fact(state, beneath);
-            const right = fact(state, last);
-            const same = beneath === last || (left.global !== undefined && left.global === right.global);
-            const different =
-              (left.nonNull === true || right.nonNull === true) &&
-              (left.nonNull === false ||
-                right.nonNull === false ||
-                excludes(left, right.type) ||
-                excludes(right, left.type));
-            if (!same && !different) break;
-            nextCondition = { known: same };
-            if (!emit || !referencePush(previous) || out.at(-1) !== previous) break;
-            out.pop(); // The plain right-hand read and its result are dead.
-            const producer = ops[i - 2];
-            if (referencePush(producer) && out.at(-1) === producer) out.pop();
-            else {
-              const source = ops[i - 3];
-              const nonNull = left.global !== undefined && globals[left.global]?.nonNull === true;
-              // ref.eq's RHS is already a valid eq reference, and we know
-              // the two operands are identical. A nullable EQ cast is total;
-              // a non-null guard still needs an independent non-null proof.
-              const total =
-                same &&
-                ((producer?.op === "ref.cast_null" && producer.typeIdx === EQ_HEAP_TYPE) ||
-                  (nonNull &&
-                    (producer?.op === "ref.as_non_null" ||
-                      (producer?.op === "ref.cast" && producer.typeIdx === EQ_HEAP_TYPE))));
-              if (total && out.at(-1) === producer && out.at(-2) === source && referencePush(source)) out.splice(-2);
-              else out.push({ op: "drop" }); // Preserve a trap, store or call on the left.
-            }
-            output = { op: "i32.const", value: Number(same), sourcePos: op.sourcePos };
-            dirty = true;
-            break;
-          }
-          case "ref.is_null":
-          case "ref.test":
-          case "ref.test_null.eq": {
-            if (!last) break;
-            const p = fact(state, last);
-            const test = op.op === "ref.is_null" ? "null" : op.op === "ref.test" ? "type" : "nullable-type";
-            const type = op.op === "ref.test" ? op.typeIdx : op.op === "ref.test_null.eq" ? EQ_HEAP_TYPE : undefined;
-            const known =
-              test === "null"
-                ? p.nonNull === undefined
-                  ? undefined
-                  : !p.nonNull
-                : p.nonNull === false
-                  ? test === "nullable-type"
-                  : subtype(p.type, type) && (test === "nullable-type" || p.nonNull === true)
-                    ? true
-                    : excludes(p, type) && (test === "type" || p.nonNull === true)
-                      ? false
-                      : undefined;
-            nextCondition = { known, value: last, test, type };
-            const producer = out.at(-1);
-            if (
-              emit &&
-              known !== undefined &&
-              (producer === previous || (previous?.op === "struct.get" && producer?.op === "local.get")) &&
-              (producer?.op === "local.get" || producer?.op === "local.tee" || producer?.op === "struct.get")
-            ) {
-              // An unreplaced struct.get must still consume its receiver and may trap.
-              if (producer.op === "struct.get") out.push({ op: "drop" });
-              else {
-                out.pop();
-                if (producer.op === "local.tee") out.push({ ...producer, op: "local.set" });
-              }
-              output = { op: "i32.const", value: Number(known), sourcePos: op.sourcePos };
-              dirty = true;
-            }
-            break;
-          }
-          case "i32.const":
-            nextCondition = { known: (op.value | 0) !== 0 };
-            break;
-          case "i32.eqz":
-            if (condition)
-              nextCondition = {
-                ...condition,
-                inverted: !condition.inverted,
-                known: condition.known === undefined ? undefined : !condition.known,
-              };
-            break;
-          case "if":
-          case "block":
-          case "loop": {
-            const declared = op.blockType.kind === "val" ? reference(op.blockType.type) : undefined;
-            const target: Label = op.op === "loop" ? { loop: true } : { floor: declared?.initial };
-            // Merge fallthrough results and explicit label branches separately.
-            // A loop's label is its header, so only normal fallthrough produces
-            // the loop's result; backedges are already handled by weakened().
-            const exit: Label = target.loop ? { floor: declared?.initial } : target;
-            labels.push(target);
-            if (op.op === "if") {
-              const yes = scan(op.then, refined(state, condition, true));
-              const noState = refined(state, condition, false);
-              const no = op.else ? scan(op.else, noState) : { state: noState, ops: undefined, last: undefined };
-              record(exit, yes.state, yes.last, true);
-              record(exit, no.state, no.last, true);
-              if (yes.ops !== op.then || no.ops !== op.else)
-                output = { ...op, then: yes.ops, ...(no.ops && { else: no.ops }) };
-            } else {
-              const body = scan(op.body, op.op === "loop" ? weakened(state, op.body) : state);
-              record(exit, body.state, body.last, true);
-              if (body.ops !== op.body) output = { ...op, body: body.ops };
-            }
-            labels.pop();
-            state = exit.incoming;
-            if (declared) value = exit.result ? { initial: strengthen(declared.initial, exit.result) } : declared;
-            break;
-          }
-          case "br_if":
-          case "br_on_non_null": {
-            const c: Condition | undefined =
-              op.op === "br_if" ? condition : last && { value: last, test: "null", inverted: true };
-            const taken = refined(state, c, true);
-            if (taken) {
-              const target = label(op.depth);
-              // br_on_non_null transfers the tested reference itself. For
-              // br_if the condition was on top and the prior result is unknown.
-              const payload = op.op === "br_on_non_null" ? last : undefined;
-              if (target) record(target, taken, payload);
-              else result(payload && fact(taken, payload));
-            }
-            state = refined(state, c, false);
-            break;
-          }
-          case "br":
-          case "br_table":
-            for (const depth of op.op === "br" ? [op.depth] : [op.defaultDepth, ...op.targets]) {
-              const target = label(depth);
-              const payload = op.op === "br" ? last : undefined;
-              if (target) record(target, state, payload);
-              else result(payload && fact(state, payload));
-            }
-            state = undefined;
-            break;
-          case "try":
-          case "try_table": {
-            // Catchers can observe writes preceding a throw and try_table
-            // can leave an enclosing block. Do not assume normal entry facts.
-            forgetMutable(state);
-            let mayExit = op.op === "try_table";
-            walkChildren(op, (child) => {
-              for (const index of writes.get(child)!) state!.locals.delete(index);
-              mayExit ||= escapes.has(child);
-              if (returns.has(child)) result();
-            });
-            if (mayExit) result();
-            if (mayExit) for (const target of labels) record(target, state);
-            break;
-          }
-          case "return":
-            result(last && fact(state, last));
-            state = undefined;
-            break;
-          case "return_call_ref":
-            result();
-            state = undefined;
-            break;
-          case "throw":
-          case "rethrow":
-          case "unreachable":
-            state = undefined;
-            break;
-        }
-        if (operands) {
-          const effect = signatureEffect ?? operandEffect(op);
-          if (!effect) {
-            operands.length = 0;
-            if (value) operands.push(value); // A known single result can start a new suffix.
-          } else {
-            const [pops, pushes] = effect;
-            operands.length = Math.max(0, operands.length - pops);
-            if (pushes === 1) operands.push(value);
-            else if (pushes > 1) {
-              for (let j = 0; j < Math.min(pushes, MAX_CALL_OPERANDS); j++) operands.push(undefined);
-            }
-            if (operands.length > MAX_CALL_OPERANDS) operands.splice(0, operands.length - MAX_CALL_OPERANDS);
-          }
-        }
-        if (emit) out.push(output);
-        dirty ||= output !== op;
-        beneath = referencePush(op) ? last : undefined;
-        last = value;
-        condition = nextCondition;
-      }
-      frame.open = false;
-      const tees = frame.tees;
-      if (tees) {
-        return {
-          ops: out.flatMap((op, position) => {
-            const index = tees.get(position);
-            return index === undefined ? [op] : [op, { op: "local.tee", index }];
-          }),
-          state,
-          last,
-        };
-      }
-      return { ops: dirty ? out : ops, state, last };
-    }
+    if (emit && !controls[id]!.optimize && !redirects) return fn;
+    const ctx = functionFacts(analysis, fn, id, sig, emit, redirects);
+    const { result, scratch } = ctx;
+    const scan = referenceScanner(ctx);
     const state = initial();
     for (const [i, proof] of entry.entries())
       if (hasProof(proof) || proof.fields) {
@@ -1123,7 +1230,9 @@ export function carryLocalReferenceFacts<M extends PhysicalModuleStorage>(mod: M
       }
     const next = scan(fn.body, state);
     if (next.state) result(next.last && fact(next.state, next.last));
-    if (collectResult && returned) {
+
+    const returned = ctx.returned();
+    if (returned) {
       const old = results[id]!;
       const proof = strengthen(old, returned);
       if (proof !== old) {

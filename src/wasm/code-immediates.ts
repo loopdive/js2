@@ -57,6 +57,21 @@ export class Reader {
   }
 }
 
+/** Bodies start at the locals vector and exclude their encoded size. */
+export function* emittedFunctionBodies(binary: Uint8Array): IterableIterator<Uint8Array> {
+  const sections = new Reader(binary);
+  sections.skip(8);
+  while (sections.pos < binary.length) {
+    const id = sections.byte();
+    const payload = sections.blob();
+    if (id !== 10) continue;
+    const code = new Reader(payload);
+    for (let count = code.u32(); count > 0; count--) yield code.blob();
+    if (code.pos !== payload.length) throw new Error("Invalid Wasm code section length");
+    return;
+  }
+}
+
 /** One immediate operand shape of the binary format. */
 type Operand =
   | ImmediateKind
