@@ -24,13 +24,13 @@ import {
   withProxies,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
-import { proxyInvoke } from "./dynamic-proxy-invocation.js";
 import { reflectConstruct } from "./dynamic-function-operations.js";
 import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
 import { argumentCount, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { proxyInvoke } from "./dynamic-proxy-invocation.js";
 import { ownKeyList } from "./own-property-guards.js";
 import { computedMemberAccess, type ProxyArms } from "./dynamic-member-access.js";
 
