@@ -77,6 +77,38 @@ import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
   parseRegExpLiteralText(text).flags.includes("d") ? ["indices"] : [];
 
+/** Unlike a normal member call, super passes the resolved value to a different receiver.
+ * A computed key may select any method available on the realm root. */
+function retainSuperMethods(
+  access: ts.Node,
+  member: string | undefined,
+  families: Set<RealmFamily>,
+  names: Set<string>,
+  values: Set<string>,
+): void {
+  const owner = ts.findAncestor(access, (node) => ts.isFunctionLike(node) && !ts.isArrowFunction(node));
+  if (!owner || !ts.isObjectLiteralExpression(owner.parent)) return;
+  families.add("object");
+  for (const name of member === undefined
+    ? [...BUILTIN_RUNG_NAMES.methods, ...BUILTIN_RUNG_NAMES.conversions]
+    : [member]) {
+    if (PROTOTYPE_METHOD_NAMES.has(name)) names.add(name);
+    if (VALUE_BUILTIN_NAMES.has(name)) values.add(name);
+  }
+}
+
+function literalMemberName(
+  memberRead: ts.PropertyAccessExpression | ts.ElementAccessExpression | undefined,
+): string | undefined {
+  return memberRead === undefined
+    ? undefined
+    : ts.isPropertyAccessExpression(memberRead)
+      ? memberRead.name.text
+      : ts.isStringLiteralLike(memberRead.argumentExpression)
+        ? memberRead.argumentExpression.text
+        : undefined;
+}
+
 /**
  * `node` spells a member the source calls or defines at that site, so reads no value there: the `m` of `x.m(…)`, of
  * `{ m: v }` or of `x.m = v`.
@@ -393,14 +425,9 @@ export function programObjects(
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
       (ts.isIdentifier(node) && readsScriptProperty(node));
     const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
-    const member =
-      memberRead === undefined
-        ? undefined
-        : ts.isPropertyAccessExpression(memberRead)
-          ? memberRead.name.text
-          : ts.isStringLiteralLike(memberRead.argumentExpression)
-            ? memberRead.argumentExpression.text
-            : undefined;
+    const member = literalMemberName(memberRead);
+    if (memberRead?.expression.kind === ts.SyntaxKind.SuperKeyword)
+      retainSuperMethods(memberRead, member, realmFamilies, prototypeMethodNames, methodValues);
     if (memberRead !== undefined && member !== undefined) {
       memberNames.add(member);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
