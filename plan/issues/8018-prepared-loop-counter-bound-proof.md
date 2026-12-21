@@ -1,8 +1,7 @@
 ---
 id: 8018
 title: "Prepared path: a for counter is int32 only when its bound and its writes prove it"
-status: done
-completed: 2026-12-21
+status: in-progress
 sprint: current
 created: 2026-12-15
 updated: 2026-12-21
@@ -161,5 +160,10 @@ Measured on the branch at `a78472446a` + this change (round-1 review fixes inclu
 | 7. Scoped test262 | Not run, for the same reason. |
 | 8. Quality | `check-loc-budget`, `check-func-budget`, `check-coercion-sites`, `check:oracle-ratchet`, `check:dead-exports` pass against the fork point. Against `origin/main` they fail only on files this change does not touch (main grew them after the fork point); re-run after the merge. `boundKeepsInt32` is defined once (`induction.ts`) with two callers (`conditionBounds`, `boundIsProven`). |
 
-Review round 1 (fresh context, head `f205ce4a3a`): SS1, QQ1-QQ5 fixed; QQ4's `char-read-loop` part and QQ7 rebutted
-(see the PR body).
+Review round 1 (fresh context, head `f205ce4a3a`): SS1, QQ1-QQ5 fixed; QQ4's `char-read-loop` part and QQ7 rebutted.
+
+Review round 2 (head `c4a4248d03`): QQ6 holds. Merging upstream main (`341c98131f`) conflicts in
+`src/ir/bindings/identifier-read.ts`, `src/ir/from-ast.ts`, `src/ir/modules/module-bindings.ts` and
+`src/ir/numeric/i32-pure-bitwise.ts`. Per the merge rule, that `src/**/*.ts` conflict is a `[CONFLICT]` task for a
+senior developer, not resolved here. Status stays `in-progress` until the merge is done, items 4-8 are re-run on the
+merged head, and the PR is open.
