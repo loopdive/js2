@@ -18,7 +18,13 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ast-lowering-plans.js";
 import type { IrFunctionMemberClosures } from "./function-member-closure-plan.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
-import { irClosureMethodReference } from "../core/closure-invocation-callables.js";
+import { iterateDynamic } from "../dynamic/dynamic-iteration.js";
+import { iterationArray } from "../dynamic/iteration-array.js";
+import {
+  IR_CLOSURE_ARGUMENT_LIST,
+  IR_CLOSURE_APPLY_ARGUMENTS,
+  irClosureMethodReference,
+} from "../core/closure-invocation-callables.js";
 import { functionInstanceName, propertyKeyFunctionName } from "../../shared/named-evaluation.js";
 import { expectedArgumentCountOfParams } from "../../shared/function-expected-argument-count.js";
 import {
@@ -620,7 +626,7 @@ const callsHostDetachEntry = (callee: ts.Identifier, resolver: Parameters<typeof
  * (`dynamic-buffer.ts`); it answers `undefined`.
  */
 function lowerHostDetachCall(expr: ts.CallExpression, cx: FunctionObjectLoweringHost): IrValueId {
-  refuseCallShape(expr, false, "call-resolution-unsupported", "spread argument of the host's detach entry", cx);
+  refuseCallShape(expr, false, "call-resolution-unsupported", "spread argument of the host's detach entry", cx, false);
   const [buffer = cx.builder.emitDynUndefined()] = expr.arguments.map((argument) =>
     dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "host entry argument"),
   );
@@ -677,16 +683,17 @@ export function lowerReceiverCall(
   return nativeClosureCall(callee, receiver, expr.arguments, cx);
 }
 
-/** An optional call, or (#7354 F2: by its own name on the Prepared lane) a spread argument, has no call through a value. */
+/** Only ordinary calls through Prepared values can collect a dynamic argument list. */
 function refuseCallShape(
   expr: ts.CallExpression,
   optionalAccess: boolean,
   reason: "method-call-unsupported" | "call-resolution-unsupported",
   text: string,
   cx: FunctionObjectLoweringHost,
+  allowSpread = createsFunctionObjects(cx),
 ): void {
   const spread = expr.arguments.some(ts.isSpreadElement);
-  if (!optionalAccess && !expr.questionDotToken && !spread) return;
+  if (!optionalAccess && !expr.questionDotToken && (!spread || allowSpread)) return;
   demoteToLegacy(
     reason,
     createsFunctionObjects(cx) && spread
@@ -809,6 +816,27 @@ function nativeClosureCall(
   prototypeMethod?: string,
 ): IrValueId {
   const { builder } = cx;
+  // (§13.3.8) GetValue of the callee precedes every argument. Exhaust a spread
+  // before evaluating the next expression, even when the callee is not callable.
+  if (argumentSources.some(ts.isSpreadElement)) {
+    const values = iterationArray(builder);
+    for (const arg of argumentSources) {
+      const expr = ts.isSpreadElement(arg) ? arg.expression : arg;
+      const value = functionObjectDynamicValue(cx.lowerExpression(expr), expr, cx);
+      if (ts.isSpreadElement(arg)) iterateDynamic(builder, value, values.consume);
+      else values.append(value);
+    }
+    const list = builder.emitCall(
+      irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT_LIST),
+      [builder.emitCoerceToExternref(values.array), values.length()],
+      irVal({ kind: "externref" }),
+    )!;
+    return builder.emitCall(
+      irIntrinsicFuncRef(IR_CLOSURE_APPLY_ARGUMENTS),
+      [builder.emitCoerceToExternref(callee), builder.emitCoerceToExternref(receiver), list],
+      irDynamic(),
+    )!;
+  }
   const args = argumentSources.map((argument) =>
     builder.emitCoerceToExternref(functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx)),
   );

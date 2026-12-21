@@ -955,6 +955,9 @@ function refuseImplicitDynamicFlows(
     const converted =
       (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression !== node && converts(parent);
     const exempt = (e: ts.Expression) =>
+      // (#8316) A literal property name is a key, not a value flowing to the
+      // property's contextual type. A computed key still evaluates its expression.
+      (ts.isPropertyAssignment(parent) && parent.name === e) ||
       passedOn(e) ||
       converted ||
       ((ts.isCallExpression(e) || ts.isNewExpression(e)) && converts(e)) ||
@@ -1079,6 +1082,17 @@ function landsInCarrier(
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
     return parent.right === value && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && carries(parent.left);
+  // (#8316) A contextual call signature (e.g. Iterator.next) does not give
+  // an ordinary literal a typed field. Its own data property stores the
+  // source function object, and the call site still dispatches that value.
+  if (
+    ts.isPropertyAssignment(parent) &&
+    parent.initializer === value &&
+    (ts.isFunctionExpression(value) || ts.isArrowFunction(value)) &&
+    ts.isObjectLiteralExpression(parent.parent) &&
+    checker.getContextualType(value)?.getCallSignatures().length
+  )
+    return true;
   if (destructuredValue(value)) return true;
   if (ts.isReturnStatement(parent)) {
     const owner = ts.findAncestor(parent, ts.isFunctionLike);
