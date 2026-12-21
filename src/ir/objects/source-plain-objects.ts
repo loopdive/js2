@@ -154,6 +154,13 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
 
 /** (#8129) Whether the source at `node` iterates a value `stringTyped` types as a string. */
 function iteratesStringAt(node: ts.Node, stringTyped: (node: ts.Expression) => boolean): boolean {
+  // A catch binding has no initializer to inspect. Any nested array pattern may receive a string.
+  if (ts.isArrayBindingPattern(node)) {
+    let owner: ts.Node = node.parent;
+    while (ts.isBindingElement(owner) || ts.isObjectBindingPattern(owner) || ts.isArrayBindingPattern(owner))
+      owner = owner.parent;
+    if (ts.isVariableDeclaration(owner) && ts.isCatchClause(owner.parent)) return true;
+  }
   const operand = iteratedOperand(node);
   return operand !== undefined && stringTyped(operand);
 }

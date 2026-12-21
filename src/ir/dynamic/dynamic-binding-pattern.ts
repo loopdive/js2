@@ -48,10 +48,11 @@ export interface DynamicPatternHost<Leaf> {
 }
 
 /** A caught value may be any iterable. Array patterns need its actual iterator. */
-export function isObjectCatchPattern(name: ts.BindingName): name is ts.ObjectBindingPattern {
+export function supportsCatchPattern(name: ts.BindingName, resolver?: { iteratesByProtocol?(): boolean }): boolean {
+  if (resolver?.iteratesByProtocol?.()) return true;
   return (
     ts.isObjectBindingPattern(name) &&
-    name.elements.every((element) => ts.isIdentifier(element.name) || isObjectCatchPattern(element.name))
+    name.elements.every((element) => ts.isIdentifier(element.name) || supportsCatchPattern(element.name))
   );
 }
 
