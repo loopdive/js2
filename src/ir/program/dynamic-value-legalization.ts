@@ -125,6 +125,7 @@ import {
   chainBuilders,
   conversionBuilders,
   knownKinds,
+  valueDefinitions,
   type AbortSite,
 } from "./dynamic-value-chains.js";
 import {
@@ -141,17 +142,6 @@ import { closureMethodArity } from "../core/closure-invocation-callables.js";
 import { containsDynamic, inCarrierForm, inCarrierTypes, needsDynamicLegalization } from "./dynamic-carrier-types.js";
 
 export { DynamicValueGap } from "./dynamic-value-gap.js";
-
-/** Each value's defining instruction, nested buffers included. */
-function valueDefinitions(fn: IrFunction): Map<IrValueId, IrInstr> {
-  const definitions = new Map<IrValueId, IrInstr>();
-  for (const block of fn.blocks)
-    for (const root of block.instrs)
-      forEachInstrDeep(root, (i) => {
-        if (i.result !== null && i.result !== undefined) definitions.set(i.result, i);
-      });
-  return definitions;
-}
 
 /** A value {@link carrierKindOf} has no kind for (through its coercions), as a refusal names it. */
 function unadmittedValue(
@@ -243,14 +233,6 @@ export function legalizeDynamicValues(
   const types = irValueTypes(fn);
   const definitions = valueDefinitions(fn);
   const admitted = admittedKinds(program);
-  const kinds = knownKinds(fn, types, definitions, admitted);
-  const builders = chainBuilders(fn, allocations, kinds, admitted, abortSite);
-  const { intrinsic, fresh, kindTest, anyKind, text, kindChain } = builders;
-  const errors = holdsFamily(program, "error");
-  // The conversions' built-in methods are written with the whole function's builders (`objectStatics`, below).
-  const conversions = conversionBuilders(builders, program, (): ObjectStaticBuilders => objectStatics);
-  const { stringOf, keyTextOf, toNumber } = conversions;
-  const addition = additionBuilder(builders, conversions);
   const boxedNumber = (value: IrValueId): IrValueId | undefined => {
     const box = definitions.get(value);
     if (box?.kind !== "box" || box.toType.kind !== "dynamic") return undefined;
@@ -261,6 +243,16 @@ export function legalizeDynamicValues(
       ? box.value
       : undefined;
   };
+  const { useCounts, sourceEntries, guardSourceEntries, indexOf } = valueUses(fn, definitions, program, boxedNumber);
+  const typeofs = typeofComparisons(fn, useCounts);
+  const kinds = knownKinds(fn, types, definitions, admitted, typeofs.comparisons);
+  const builders = chainBuilders(fn, allocations, kinds, admitted, abortSite);
+  const { intrinsic, fresh, kindTest, anyKind, text, kindChain } = builders;
+  const errors = holdsFamily(program, "error");
+  // The conversions' built-in methods are written with the whole function's builders (`objectStatics`, below).
+  const conversions = conversionBuilders(builders, program, (): ObjectStaticBuilders => objectStatics);
+  const { stringOf, keyTextOf, toNumber } = conversions;
+  const addition = additionBuilder(builders, conversions);
   const comparisons = comparisonBuilders(builders, conversions, boxedNumber);
   // (#7354 O4, O3, #7471) What a member read, write or delete is written with (`dynamic-member-access.ts`).
   const readBase = propertyReadBaseDemand(program.propertyReadBase);
@@ -313,8 +305,6 @@ export function legalizeDynamicValues(
     memberAccess,
   };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
-  const { useCounts, sourceEntries, guardSourceEntries, indexOf } = valueUses(fn, definitions, program, boxedNumber);
-  const typeofs = typeofComparisons(fn, useCounts);
   // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
   const withSense = (instr: IrInstr, negate: boolean, positive: (result: IrValueId) => IrInstr[]): IrInstr[] => {
     if (!negate) return positive(instr.result!);
@@ -390,17 +380,19 @@ export function legalizeDynamicValues(
       case "string.eq": {
         const comparison = typeofs.comparisons.get(instr.result!);
         if (comparison === undefined) return [instr];
-        const kinds = KINDS_OF_TYPEOF.get(comparison.literal)?.filter((kind) => admitted.includes(kind));
-        if (kinds === undefined || kinds.length === 0)
+        const held = kinds.kindsOf(comparison.operand);
+        const tested = KINDS_OF_TYPEOF.get(comparison.literal) ?? [];
+        const possible = held.filter((kind) => tested.includes(kind));
+        if (possible.length === 0 || possible.length === held.length)
           return [
             {
               kind: "const",
-              value: { kind: "bool", value: comparison.negate },
+              value: { kind: "bool", value: (possible.length !== 0) !== comparison.negate },
               result: instr.result,
               resultType: instr.resultType,
             },
           ];
-        return withSense(instr, comparison.negate, (result) => anyKind(instr, kinds, comparison.operand, result));
+        return withSense(instr, comparison.negate, (result) => anyKind(instr, possible, comparison.operand, result));
       }
       // (#7354 Str2) A `typeof` read other than by a literal comparison is its answer string.
       case "dyn.typeof":

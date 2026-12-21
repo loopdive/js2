@@ -9,7 +9,7 @@ import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/te
 import { ts } from "../src/ts-api.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { compileFixture, regionPlans, scanner } from "./helpers/prepared-ascii-scanner.js";
-import { counter, instrumentCursorProofs } from "./helpers/prepared-wasm-counter.js";
+import { counter, instrumentCursorProofs, type ForcedCursorMiss } from "./helpers/prepared-wasm-counter.js";
 
 const skip = `methods.skip = function() {
   done: while (this.pos < this.input.length) {
@@ -145,7 +145,7 @@ function run(mod: WebAssembly.Module, i: number) {
   return (key: string) => (exports[key] as WebAssembly.Global).value as number;
 }
 
-function observe(mod: WasmModule, forceMiss = false) {
+function observe(mod: WasmModule, forceMiss: ForcedCursorMiss = false) {
   const exit = mod.functions.findIndex((fn) => fn.name?.endsWith("js.object.ascii-switch-exit"));
   const region = mod.functions.find((fn) => fn.name?.endsWith("js.object.try-ascii-token-region"));
   if (exit < 0 || !region) throw new Error("Missing cursor helpers");
@@ -177,12 +177,24 @@ it("carries a checked skip cursor into dispatch and resumes the source on observ
     else expect(count("rejected"), setup).toBeGreaterThan(0);
   }
   const normal = run(mod, 0);
-  const displaced = run(observe(captured, true), 0);
-  for (const key of ["identity", "slot"]) {
+  for (const key of ["identity", "slot"] as const) {
+    const displaced = run(observe(structuredClone(captured), key), 0);
+    const unaffected = key === "identity" ? "slot" : "identity";
     expect(normal(key), key).toBeGreaterThan(0);
     expect(displaced(key), key).toBe(0);
     expect(displaced(key + "Miss"), key).toBeGreaterThan(normal(key + "Miss"));
+    expect(displaced(unaffected), unaffected).toBe(normal(unaffected));
+    if (key === "identity")
+      expect(displaced("identityFallbackAccepted") - normal("identityFallbackAccepted")).toBe(normal("identity"));
+    expect(displaced("original")).toBe(0);
+    expect(displaced("rejected")).toBe(0);
   }
-  expect(displaced("original")).toBe(0);
-  expect(displaced("rejected")).toBe(0);
+  const both = run(observe(captured, true), 0);
+  for (const key of ["identity", "slot"] as const) {
+    expect(both(key)).toBe(0);
+    expect(both(key + "Miss")).toBeGreaterThan(normal(key + "Miss"));
+  }
+  expect(both("identityFallbackAccepted") - normal("identityFallbackAccepted")).toBe(normal("identity"));
+  expect(both("original")).toBe(0);
+  expect(both("rejected")).toBe(0);
 }, 90_000);

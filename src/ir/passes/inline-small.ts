@@ -1,35 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// IR-to-IR inlining of small, non-recursive, single-block callees — spec #1167b.
+// IR-to-IR inlining of small, non-recursive callees — spec #1167b.
 //
-// First slice of Phase 3b. This pass runs after the Phase 3a hygiene pipeline
-// (CF → DCE → simplifyCFG) and before lowering to Wasm. It expands small
-// callee bodies into the caller's blocks, avoiding a `call` instruction at
-// lowering time.
+// Inlining runs after hygiene and before lowering. Prepared IR can also
+// structure small branch and return regions before splicing them.
 //
-// ## Scope: single-block callees with structured branches
-//
-// A callee is inlinable iff ALL of:
-//
-//   - `callee.blocks.length === 1` — multi-block inlining (multiple `return`
-//     terminators requiring continuation-block splicing + CFG rewrites) is
-//     deferred to a follow-up. Two-return shapes like
-//       if (x < 0) return -x;
-//       return x;
-//     fall out of this slice.
-//   - Sole block's terminator is `return <value>` (exactly one value).
-//   - Callee is non-recursive (not part of any SCC, including self-loops).
-//   - Callee body ≤ N instructions, including both arms of structured branches (N = 10 by default).
-//   - Callee body contains no `raw.wasm` — its `ops` may reference
-//     function-local Wasm indices (local.get, etc.) which would be invalid
-//     in a different caller's local frame. Plain SSA ops (const, binary,
-//     select, ...) are safe to splice.
-//   - A callee that crosses an external capability boundary (`extern.*` or a
-//     direct import call) has at most one local call site. Duplicating such a
-//     body at multiple sites grows every host-bound coercion/call sequence;
-//     keeping the shared helper preserves that boundary. Single-site helpers
-//     remain eligible, so this is a fan-out guard rather than a blanket ban on
-//     external operations.
+// Eligible bodies return exactly one value and contain no callee-relative
+// control, raw Wasm, or unsupported runtime state. An external capability
+// boundary remains shared when there is more than one local call site.
 //
 // ## Algorithm
 //
@@ -37,7 +15,7 @@
 // inlinable callee:
 //
 //   1. Allocate a fresh IrValueId for every value defined by the callee's
-//      block and its structured arms. Parameters map directly to the
+//      structured body and its arms. Parameters map directly to the
 //      caller's call-site argument values.
 //   2. Splice the callee's instructions into the caller's block at the
 //      call-site position, with operands + results rewritten through the
@@ -64,7 +42,7 @@
 // - `valueCount` reflects the new high-water mark (old count + freshly
 //   allocated inlined-value ids).
 // - `blocks.length` is unchanged (we only splice into existing blocks;
-//   single-block callees produce no new blocks).
+//   structured callees produce no new caller blocks).
 //
 // The caller (`integration.ts`) re-runs `constantFold` + `deadCode` on every
 // modified function afterwards so the inlined constants / unused args get
@@ -79,6 +57,7 @@ import {
   type IrBranch,
   type IrFunction,
   type IrInstr,
+  type IrInstrCall,
   type IrModule,
   type IrSiteId,
   type IrSlotDef,
@@ -88,6 +67,14 @@ import {
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import type { IrUnitId } from "../identity.js";
 import { forkAllocInInstr, retireAllocsIn } from "./alloc-discipline.js";
+import { planInlineCfg } from "../analysis/inline-cfg.js";
+import { directInlinePredicates } from "../analysis/prepared-return-facts.js";
+import {
+  isIntegerPredicate,
+  type InlinePredicateFold,
+  type IntegerTarget,
+} from "../analysis/prepared-integer-contexts.js";
+import type { preparedCallPlan } from "../analysis/prepared-call-plan.js";
 
 /** Preserve truthful source frames only where the removed call supplies one. */
 function inlineSourceSite(
@@ -123,6 +110,22 @@ function forkInlineAllocation(instr: IrInstr, registry: AllocSiteRegistry | unde
 
 const MAX_CALLEE_INSTRS = 10;
 const CALLER_SIZE_BUDGET_MULTIPLIER = 4;
+const MAX_PROFILED_CALLEE_INSTRS = 144;
+const MAX_PROFILED_CALLER_GROWTH = 320;
+const MAX_PROFILED_PROGRAM_GROWTH = 2200;
+
+function canRewriteCaller(fn: IrFunction) {
+  for (const block of fn.blocks) {
+    for (const instr of block.instrs) {
+      let hasNested = false;
+      forEachNestedBuffer(instr, () => {
+        hasNested = true;
+      });
+      if (hasNested) return false;
+    }
+  }
+  return true;
+}
 
 function hasCountedStringAppendProvenance(fn: IrFunction): boolean {
   const buffers = [
@@ -142,11 +145,23 @@ function hasCountedStringAppendProvenance(fn: IrFunction): boolean {
   return false;
 }
 
-/**
- * Inline small, non-recursive, single-block callees across the module.
- * Returns the same `IrModule` reference when no function changes.
- */
-export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry): IrModule {
+interface InlineBody {
+  readonly instrs: readonly IrInstr[];
+  readonly returnValue: IrValueId;
+  readonly size: number;
+  readonly hasPredicate: boolean;
+}
+
+/** Inline small, non-recursive exact calls. */
+export function inlineSmall(
+  mod: IrModule,
+  registry?: AllocSiteRegistry,
+  options?: {
+    readonly cfg?: boolean;
+    readonly integerPredicates?: boolean;
+    readonly hotCalls?: ReturnType<typeof preparedCallPlan>;
+  },
+): IrModule {
   const byUnitId = new Map<IrUnitId, IrFunction>();
   for (const fn of mod.functions) {
     if (byUnitId.has(fn.unitId)) {
@@ -155,33 +170,67 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry): IrModu
     byUnitId.set(fn.unitId, fn);
   }
 
-  const { edges, callSiteCounts: localUnitCallSiteCounts } = collectLocalUnitCalls(mod, byUnitId);
+  const targets = options?.integerPredicates && !options.hotCalls ? new Map<IrInstrCall, IntegerTarget>() : undefined;
+  const { edges, callSiteCounts: localUnitCallSiteCounts } = collectLocalUnitCalls(mod, byUnitId, targets);
+  const predicates = options?.hotCalls?.inlinePredicates ?? (targets && directInlinePredicates(targets));
   const recursiveSet = computeRecursiveSet(edges);
   const externalCapabilityBoundaryUnits = computeExternalCapabilityBoundaryUnits(mod);
   const provenanceBearingUnitIds = new Set(
     mod.functions.filter(hasCountedStringAppendProvenance).map((fn) => fn.unitId),
   );
 
-  const inlineSizes = new Map<IrUnitId, number | null>();
-  const getInlineSize = (callee: IrFunction): number | null => {
-    const cached = inlineSizes.get(callee.unitId);
+  const inlineBodies = new Map<IrUnitId, InlineBody | null>();
+  const largeBodies = new Map<IrUnitId, InlineBody | null>();
+  const getInlineBody = (callee: IrFunction, hot = false): InlineBody | null => {
+    const cache = hot ? largeBodies : inlineBodies;
+    const cached = cache.get(callee.unitId);
     if (cached !== undefined) return cached;
-    const size =
-      inlineBodySize(
+    const body =
+      inlineBody(
         callee,
         recursiveSet,
         localUnitCallSiteCounts,
         externalCapabilityBoundaryUnits,
         provenanceBearingUnitIds,
+        options?.cfg,
+        hot ? MAX_PROFILED_CALLEE_INSTRS : MAX_CALLEE_INSTRS,
       ) ?? null;
-    inlineSizes.set(callee.unitId, size);
-    return size;
+    cache.set(callee.unitId, body);
+    return body;
   };
+
+  const hotCalls = new Set<IrInstr>();
+  if (options?.hotCalls) {
+    const callerCosts = new Map<IrFunction, number>();
+    const allowed = new Map<IrFunction, boolean>();
+    let remaining = MAX_PROFILED_PROGRAM_GROWTH;
+    for (const edge of options.hotCalls.candidates) {
+      const { caller, call, target, heat, cost } = edge;
+      if (edge.kind !== "unit" || heat < 64 || cost > remaining || provenanceBearingUnitIds.has(caller.unitId))
+        continue;
+      const total = (callerCosts.get(caller) ?? 0) + cost;
+      if (total > MAX_PROFILED_CALLER_GROWTH) continue;
+      if (!allowed.has(caller)) allowed.set(caller, canRewriteCaller(caller));
+      const body = allowed.get(caller) && getInlineBody(target, true);
+      if (!body || body.size <= MAX_CALLEE_INSTRS) continue;
+      hotCalls.add(call);
+      callerCosts.set(caller, total);
+      remaining -= cost;
+    }
+  }
 
   const newFunctions: IrFunction[] = [];
   let anyChanged = false;
   for (const fn of mod.functions) {
-    const inlined = inlineIntoFunction(fn, byUnitId, getInlineSize, provenanceBearingUnitIds, registry);
+    const inlined = inlineIntoFunction(
+      fn,
+      byUnitId,
+      getInlineBody,
+      provenanceBearingUnitIds,
+      hotCalls,
+      predicates,
+      registry,
+    );
     if (inlined !== fn) anyChanged = true;
     newFunctions.push(inlined);
   }
@@ -196,8 +245,10 @@ export function inlineSmall(mod: IrModule, registry?: AllocSiteRegistry): IrModu
 function inlineIntoFunction(
   caller: IrFunction,
   byUnitId: ReadonlyMap<IrUnitId, IrFunction>,
-  getInlineSize: (callee: IrFunction) => number | null,
+  getInlineBody: (callee: IrFunction, hot: boolean) => InlineBody | null,
   provenanceBearingUnitIds: ReadonlySet<IrUnitId>,
+  hotCalls: ReadonlySet<IrInstr>,
+  predicates: ReturnType<typeof directInlinePredicates> | undefined,
   registry?: AllocSiteRegistry,
 ): IrFunction {
   // Moving a provenance-bearing repeat across terminal owners requires an
@@ -214,15 +265,7 @@ function inlineIntoFunction(
   // barrier cover for/while, if, try, and for-of together. It runs before any
   // fresh ids or allocation forks, so a rejected caller is byte-for-byte
   // unchanged. Newly copied arms instead use a complete callee rename map.
-  for (const block of caller.blocks) {
-    for (const instr of block.instrs) {
-      let hasNestedBuffer = false;
-      forEachNestedBuffer(instr, () => {
-        hasNestedBuffer = true;
-      });
-      if (hasNestedBuffer) return caller;
-    }
-  }
+  if (!canRewriteCaller(caller)) return caller;
 
   const originalSize = countInstrs(caller);
   let nextValueId = caller.valueCount;
@@ -269,27 +312,18 @@ function inlineIntoFunction(
 
       const binding = rewritten.target.binding;
       const callee = binding.kind === "unit" ? byUnitId.get(binding.unitId) : undefined;
-      const calleeSize = callee ? getInlineSize(callee) : null;
-      if (!callee || calleeSize === null) {
+      const hot = hotCalls.has(instr);
+      const body = callee ? getInlineBody(callee, hot) : null;
+      if (!callee || !body) {
         newInstrs.push(rewritten);
         continue;
       }
 
-      const body = callee.blocks[0]!;
       const budget = Math.max(CALLER_SIZE_BUDGET_MULTIPLIER * originalSize, originalSize + 2 * MAX_CALLEE_INSTRS);
-      if (currentSize + calleeSize > budget) {
+      if (!hot && currentSize + body.size > budget) {
         newInstrs.push(rewritten);
         continue;
       }
-
-      // Return terminator shape — already guarded by `inlineBodySize`, but assert
-      // locally so TypeScript narrows and we catch invariants slipping.
-      const term = body.terminator;
-      if (term.kind !== "return" || term.values.length !== 1) {
-        newInstrs.push(rewritten);
-        continue;
-      }
-      const returnValueId = term.values[0]!;
 
       // Build the callee-scope rename: params first (to call-site args),
       // then every instr result gets a fresh caller-scope id.
@@ -316,6 +350,7 @@ function inlineIntoFunction(
           if (nested.result !== null) calleeRename.set(nested.result, asValueId(nextValueId++));
         });
       }
+      const fold = body.hasPredicate && instr.kind === "call" ? predicates?.(caller, instr, callee) : undefined;
       for (const inst of body.instrs) {
         newInstrs.push(
           finishInlineClone(
@@ -325,13 +360,14 @@ function inlineIntoFunction(
             rewritten.site,
             caller.unitId,
             registry,
+            fold,
           ),
         );
       }
 
       // The call's result becomes the renamed return value for all downstream
       // uses in this block and its terminator.
-      const renamedReturn = calleeRename.get(returnValueId) ?? returnValueId;
+      const renamedReturn = mapId(calleeRename, body.returnValue);
       if (rewritten.result !== null) {
         callerRename.set(rewritten.result, renamedReturn);
       }
@@ -340,7 +376,7 @@ function inlineIntoFunction(
       // callee allocations. Retire it only after every inline bailout passed.
       retireAllocsIn(rewritten, registry);
 
-      currentSize += calleeSize;
+      currentSize += body.size;
       blockChanged = true;
       anyFuncChange = true;
     }
@@ -397,9 +433,10 @@ function finishInlineClone(
   callSite: IrSiteId | undefined,
   owner: IrUnitId,
   registry: AllocSiteRegistry | undefined,
+  fold: InlinePredicateFold | undefined,
 ): IrInstr {
-  const nested = mapNestedBuffers(instr, (buffer) =>
-    buffer.map((child) => finishInlineClone(child, rename, slotOffset, callSite, owner, registry)),
+  const nested = mapNestedBuffers(fold?.(instr) ?? instr, (buffer) =>
+    buffer.map((child) => finishInlineClone(child, rename, slotOffset, callSite, owner, registry, fold)),
   );
   const relocated =
     nested.kind === "slot.read" || nested.kind === "slot.write"
@@ -415,15 +452,16 @@ function finishInlineClone(
 // Inlinability check
 // ---------------------------------------------------------------------------
 
-function inlineBodySize(
+function inlineBody(
   callee: IrFunction,
   recursiveSet: ReadonlySet<IrUnitId>,
   localUnitCallSiteCounts: ReadonlyMap<IrUnitId, number>,
   externalCapabilityBoundaryUnits: ReadonlySet<IrUnitId>,
   provenanceBearingUnitIds: ReadonlySet<IrUnitId>,
-): number | undefined {
+  cfg = false,
+  limit = MAX_CALLEE_INSTRS,
+): InlineBody | undefined {
   if (
-    callee.blocks.length !== 1 ||
     provenanceBearingUnitIds.has(callee.unitId) ||
     recursiveSet.has(callee.unitId) ||
     callee.generatorBufferSlot !== undefined ||
@@ -436,23 +474,30 @@ function inlineBodySize(
   // Import/capability boundaries stay shared across multiple local call sites.
   if ((localUnitCallSiteCounts.get(callee.unitId) ?? 0) > 1 && externalCapabilityBoundaryUnits.has(callee.unitId))
     return;
-  const body = callee.blocks[0]!;
-  if (
-    body.instrs.length > MAX_CALLEE_INSTRS ||
-    body.terminator.kind !== "return" ||
-    body.terminator.values.length !== 1
-  )
-    return;
+  const entry = callee.blocks[0];
+  if (!entry || entry.instrs.length > limit) return;
+  const term = entry.terminator;
+  const body =
+    callee.blocks.length === 1
+      ? term.kind === "return" && term.values.length === 1
+        ? { instrs: entry.instrs, returnValue: term.values[0]! }
+        : undefined
+      : cfg
+        ? planInlineCfg(callee, limit, renameInstrOperands)
+        : undefined;
+  if (!body) return;
   let size = 0;
-  let supported = true;
+  let supported = true,
+    hasPredicate = false;
   for (const instr of body.instrs) {
     forEachInstrDeep(instr, (nested) => {
       size++;
       supported &&= inlineInstructionSupported(nested);
+      hasPredicate ||= isIntegerPredicate(nested);
     });
-    if (!supported || size > MAX_CALLEE_INSTRS) return;
+    if (!supported || size > limit) return;
   }
-  return size;
+  return { ...body, size, hasPredicate };
 }
 
 function inlineInstructionSupported(instr: IrInstr): boolean {
@@ -483,7 +528,11 @@ function inlineInstructionSupported(instr: IrInstr): boolean {
  * The call graph and fan-out count use the same local unit bindings. Calls
  * in nested buffers count even when the pass cannot rewrite their sites.
  */
-function collectLocalUnitCalls(mod: IrModule, byUnitId: ReadonlyMap<IrUnitId, IrFunction>) {
+function collectLocalUnitCalls(
+  mod: IrModule,
+  byUnitId: ReadonlyMap<IrUnitId, IrFunction>,
+  integerTargets?: Map<IrInstrCall, IntegerTarget>,
+) {
   const edges = new Map<IrUnitId, Set<IrUnitId>>();
   const callSiteCounts = new Map<IrUnitId, number>();
   for (const fn of mod.functions) {
@@ -495,6 +544,8 @@ function collectLocalUnitCalls(mod: IrModule, byUnitId: ReadonlyMap<IrUnitId, Ir
           const binding = nested.target.binding;
           if (binding.kind !== "unit" || !byUnitId.has(binding.unitId)) return;
           targets.add(binding.unitId);
+          if (integerTargets)
+            integerTargets.set(nested, { kind: "unit", target: byUnitId.get(binding.unitId)!, args: nested.args });
           callSiteCounts.set(binding.unitId, (callSiteCounts.get(binding.unitId) ?? 0) + 1);
         });
       }

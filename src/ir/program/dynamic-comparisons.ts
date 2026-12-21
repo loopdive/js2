@@ -13,8 +13,12 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { RELATIONAL_OPERATORS, type RelationalOperator } from "../../shared/contracts/dynamic-operator-helpers.js";
-import { I32, booleanConst, type ChainBuilders, type conversionBuilders } from "./dynamic-value-chains.js";
+import {
+  I31_DIFFERENCE_MISS,
+  RELATIONAL_OPERATORS,
+  type RelationalOperator,
+} from "../../shared/contracts/dynamic-operator-helpers.js";
+import { I32, booleanConst, i32Const, type ChainBuilders, type conversionBuilders } from "./dynamic-value-chains.js";
 import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 
 /** The relational operator the front-end helper `symbol` stands for, if it is one. */
@@ -137,7 +141,29 @@ export function comparisonBuilders(
   /** Preserve an SSA Number operand through IsLessThan when the other operand is also a Number. */
   const relational = (instr: IrInstr, operator: RelationalOperator, operands: Pair, result: IrValueId): IrInstr[] => {
     const [left, right] = operands.map(boxedNumber);
-    if (left === undefined && right === undefined) return generalRelational(instr, operator, operands, result);
+    if (left === undefined && right === undefined) {
+      if (!operands.every((value) => builders.kinds.kindsOf(value).includes("number")))
+        return generalRelational(instr, operator, operands, result);
+      const delta = fresh(),
+        miss = fresh(),
+        hit = fresh(),
+        zero = fresh();
+      return [
+        intrinsic(instr, "js.value.try_i31_difference", operands, delta),
+        i32Const(I31_DIFFERENCE_MISS, miss),
+        { kind: "binary", op: "i32.ne", lhs: delta, rhs: miss, result: hit, resultType: I32 },
+        branch(
+          hit,
+          (r) => [
+            i32Const(0, zero),
+            { kind: "binary", op: operator.sign, lhs: delta, rhs: zero, result: r, resultType: instr.resultType! },
+          ],
+          (r) => generalRelational(instr, operator, operands, r),
+          result,
+          instr.resultType!,
+        ),
+      ];
+    }
     const type = instr.resultType!;
     const order = (lhs: IrValueId, rhs: IrValueId, r: IrValueId): IrInstr => ({
       kind: "binary",

@@ -77,11 +77,18 @@ function observeSearch(binary: Uint8Array): Uint8Array {
     const emptyCaptures = emptyCaptureGlobal(wasm, capturesType!);
     const word = (slot: number) => wasm.array.get(program(), i32(slot), binaryen.i32, false);
     const recordEnd = () => wasm.i32.add(wasm.i32.add(i32(3), word(1)), wasm.i32.mul(word(2), i32(3)));
-    const globals = ["trailer", "captureCount", "reusedEmptyCaptures", "clearBuckets"];
+    const globals = ["trailer", "captureCount", "reusedEmptyCaptures", "clearBuckets", "indexedVisits"];
     for (const name of globals) {
       wasm.addGlobal(name, binaryen.i32, true, i32(name === "clearBuckets" ? 0 : -1));
       wasm.addGlobalExport(name, name);
     }
+    // The Boolean matcher is shared by search (with captures) and a direct
+    // test (without a capture parameter). Observe search's actual captures
+    // separately so an allocated array can never pass as a direct test.
+    const indexed = wasm.getFunction("__regexp_indexed_test");
+    const matcher = binaryen.getFunctionInfo(indexed);
+    expect(binaryen.expandType(matcher.params)).toHaveLength(4);
+    expect(binaryen.expandType(matcher.params)[0]).toBe(programType);
     const indexedTrailer = wasm.if(
       wasm.i32.ge_u(wasm.array.len(program()), i32(3)),
       wasm.if(
@@ -96,12 +103,23 @@ function observeSearch(binary: Uint8Array): Uint8Array {
       wasm.block(
         null,
         [
-          wasm.global.set("trailer", indexedTrailer),
           wasm.global.set("captureCount", wasm.array.len(captures())),
           wasm.global.set(
             "reusedEmptyCaptures",
             wasm.ref.eq(captures(), wasm.global.get(emptyCaptures, capturesType!)),
           ),
+          body,
+        ],
+        binaryen.i32,
+      ),
+    );
+    functionApi.setBody(
+      indexed,
+      wasm.block(
+        null,
+        [
+          wasm.global.set("indexedVisits", wasm.i32.add(wasm.global.get("indexedVisits", binaryen.i32), i32(1))),
+          wasm.global.set("trailer", indexedTrailer),
           // Removing the actual heads must make an indexed hit miss while leaving the FNV records intact.
           wasm.if(
             wasm.i32.and(
@@ -110,7 +128,7 @@ function observeSearch(binary: Uint8Array): Uint8Array {
             ),
             wasm.array.fill(program(), recordEnd(), i32(0), i32(64)),
           ),
-          body,
+          matcher.body,
         ],
         binaryen.i32,
       ),
@@ -165,15 +183,23 @@ it("uses the bounded buckets and reuses captures only for the built-in indexed B
 
   for (const name of names) {
     global("captureCount").value = -1;
+    global("reusedEmptyCaptures").value = -1;
+    global("indexedVisits").value = 0;
     const expected = Number(new Function(cases[name])());
     expect(run(name, false), name).toBe(expected);
     expect(run(name), name).toBe(expected);
     if (name === "custom" || name === "coercionThrows") {
       expect(observation("captureCount"), name).toBe(-1);
+      expect(observation("indexedVisits"), name).toBe(0);
       continue;
     }
     const fallback = name === "nonAscii" || name === "flags" || name === "group";
     const usesCaptures = fallback || name === "exec" || name === "split" || name === "replace";
+    expect(observation("indexedVisits"), name).toBe(fallback ? 0 : 1);
+    if (!usesCaptures && observation("captureCount") === -1) {
+      expect(observation("reusedEmptyCaptures"), name).toBe(-1);
+      continue;
+    }
     expect(observation("reusedEmptyCaptures"), name).toBe(Number(!usesCaptures));
     if (usesCaptures) expect(observation("captureCount"), name).toBeGreaterThanOrEqual(2);
     else expect(observation("captureCount"), name).toBe(0);

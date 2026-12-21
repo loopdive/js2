@@ -73,7 +73,7 @@ type Probe = NonNullable<ReturnType<typeof ownDataProbe>>;
 function inlineOwnDataReads(
   fn: WasmFunction,
   parameterCount: number,
-  helper: number,
+  helpers: ReadonlySet<number>,
   probe: Probe,
   rewriteChildren: RewriteChildren,
   nextSite: () => number,
@@ -99,7 +99,7 @@ function inlineOwnDataReads(
         key?.op !== "global.get" ||
         diag?.op !== "i32.const" ||
         call?.op !== "call" ||
-        call.funcIdx !== helper
+        !helpers.has(call.funcIdx)
       ) {
         out.push(rewriteChildren(receiver, rewrite));
         continue;
@@ -159,7 +159,7 @@ function inlineOwnDataReads(
 export interface OwnDataReadSites {
   readonly fast: Block;
   readonly getter: WasmFunction;
-  readonly helper: number;
+  readonly helpers: ReadonlySet<number>;
   readonly owners: ReadonlySet<number>;
   readonly rewriteChildren: RewriteChildren;
 }
@@ -200,7 +200,16 @@ export function profileOwnDataReads<M extends PhysicalModuleStorage>(
   const functions = fused.functions.map((fn, index) => {
     const type = entries[fn.typeIdx]?.definition;
     return reads && probe && reads.owners.has(index) && type?.kind === "func"
-      ? inlineOwnDataReads(fn, type.params.length, reads.helper, probe, reads.rewriteChildren, nextSite, selected, tick)
+      ? inlineOwnDataReads(
+          fn,
+          type.params.length,
+          reads.helpers,
+          probe,
+          reads.rewriteChildren,
+          nextSite,
+          selected,
+          tick,
+        )
       : fn;
   });
   if (request.mode === "use") {

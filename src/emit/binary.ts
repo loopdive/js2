@@ -291,6 +291,38 @@ export function emitBinary(mod: WasmModule): Uint8Array {
   return emitBinaryInternal(mod, "plain").binary;
 }
 
+/** Exact code bodies of an emitted module, without each body's size prefix. */
+export function* emittedFunctionBodies(binary: Uint8Array): IterableIterator<Uint8Array> {
+  let offset = 8;
+  function readU32(): number {
+    let value = 0;
+    for (let shift = 0; shift <= 28; shift += 7) {
+      const byte = binary[offset++];
+      if (byte === undefined) break;
+      value += (byte & 0x7f) * 2 ** shift;
+      if (!(byte & 0x80) && value <= 0xffffffff) return value;
+    }
+    throw new Error("Invalid emitted Wasm section length");
+  }
+  while (offset < binary.length) {
+    const kind = binary[offset++];
+    const length = readU32();
+    const end = offset + length;
+    if (end > binary.length) throw new Error("Invalid emitted Wasm section end");
+    if (kind === SECTION.code) {
+      for (let count = readU32(); count > 0; count--) {
+        const size = readU32();
+        if (offset + size > end) throw new Error("Invalid emitted Wasm body end");
+        const start = offset;
+        offset += size;
+        yield binary.subarray(start, offset);
+      }
+      return;
+    }
+    offset = end;
+  }
+}
+
 /**
  * Emit the same module bytes as `emitBinary`, except that every function,
  * global, tag and concrete type immediate in a body is a 5-byte padded LEB
@@ -1235,6 +1267,10 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       enc.byte(OP.br_if);
       enc.u32(instr.depth);
       break;
+    case "br_on_non_null":
+      enc.byte(OP.br_on_non_null);
+      enc.u32(instr.depth);
+      break;
     case "return":
       enc.byte(OP.return);
       break;
@@ -1610,6 +1646,11 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
     case "extern.convert_any":
       enc.byte(GC.prefix);
       enc.byte(GC.extern_convert_any);
+      break;
+    case "ref.test_null.eq":
+      enc.byte(GC.prefix);
+      enc.byte(GC.ref_test_null);
+      enc.byte(TYPE.eq);
       break;
     case "ref.test":
       if (valCtx) vHeapType(instr.typeIdx);

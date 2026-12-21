@@ -123,9 +123,10 @@ function measure(mod: WasmModule) {
   const factory = mod.functions.find((fn) => fn.name === "unrelated");
   if (layout < 0 || !factory) throw new Error("Missing receiver layout or record factory");
   const signature = entries[factory.typeIdx]!.definition;
-  if (signature.kind !== "func") throw new Error("Missing factory signature");
+  if (signature.kind !== "func" || signature.results.length !== 1) throw new Error("Missing factory signature");
   const tmp = signature.params.length + factory.locals.length;
-  factory.locals.push({ name: "observed", type: { kind: "anyref" } });
+  // Never widen the returned eqref to anyref while instrumenting the factory.
+  factory.locals.push({ name: "observed", type: signature.results[0]! });
   const plain = counter(mod, "plainRecords"),
     promoted = counter(mod, "promotedRecords");
   const result = factory.body.findIndex((op) => op.op === "return");

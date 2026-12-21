@@ -12,7 +12,7 @@ import type { Instr } from "../../../wasm/model/instructions.js";
 import { field } from "./compact-record-storage.js";
 import type { HelperLookup } from "./receiver-helper-lookup.js";
 import type { HelperSites } from "./receiver-helper-sites.js";
-import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 const empty = { kind: "empty" } as const;
 const miss: Instr = { op: "br_if", depth: 0 };
@@ -112,35 +112,36 @@ function warmPair(
   lookup: HelperLookup,
   view: number,
   reuse: boolean,
-  check?: Instr[],
+  parentValid: number,
+  check: Instr[] | undefined,
+  dispatchParent: number | undefined,
 ): Instr[] {
   const { owner, parent, key, cell, own, inherited } = pair;
-  const { receiver, resolved, slotOf } = lookup;
-  const load = (index: number): Instr[] => [get(view), n(index), { op: "array.get", typeIdx: slots.propMap }];
-  const first: Instr[] = reuse
-    ? [get(view), { op: "ref.is_null" }, miss]
-    : [get(owner), { op: "ref.test", typeIdx: receiver }, eqz, miss];
-  const loadView: Instr[] = reuse
-    ? []
-    : [get(owner), { op: "ref.cast", typeIdx: receiver }, field(receiver, resolved), set(view)];
-  const checkParent: Instr[] = reuse
-    ? []
-    : [
-        get(parent),
-        { op: "ref.is_null" },
-        miss,
-        get(parent),
-        field(slots.object, OBJECT_FIELD.flags),
-        miss,
-        get(owner),
-        field(slots.object, OBJECT_FIELD.proto),
-        get(parent),
-        same,
-        eqz,
-        miss,
-      ];
+  const { slotOf } = lookup;
+  const load = (index: number): Instr[] => [get(view), n(index), { op: "array.get", typeIdx: receiverViewType(slots) }];
+  const checkParent: Instr[] =
+    dispatchParent !== undefined
+      ? [get(dispatchParent), eqz, miss]
+      : reuse
+        ? [get(parentValid), eqz, miss]
+        : [
+            get(parent),
+            { op: "ref.is_null" },
+            miss,
+            get(parent),
+            field(slots.object, OBJECT_FIELD.flags),
+            miss,
+            get(owner),
+            field(slots.object, OBJECT_FIELD.proto),
+            get(parent),
+            same,
+            eqz,
+            miss,
+          ];
   return [
-    ...first,
+    get(view),
+    { op: "ref.is_null" },
+    miss,
     ...(own.proven
       ? []
       : ([
@@ -156,7 +157,6 @@ function warmPair(
           eqz,
           miss,
         ] as Instr[])),
-    ...loadView,
     ...load(slotOf(own)),
     { op: "ref.is_null" },
     eqz,
@@ -166,7 +166,32 @@ function warmPair(
     tee(cell),
     ...(check ?? [field(slots.propEntry, PROP_ENTRY_FIELD.flags), n(flags.tombstone), { op: "i32.and" } as Instr]),
     miss,
+    n(1),
+    set(parentValid),
     { op: "br", depth: 1 },
+  ];
+}
+
+type DescriptorUse = { check: Instr[]; slow: Instr[] };
+
+export function resolveInheritedPair(
+  pair: Pair,
+  lookup: HelperLookup,
+  rewrite: (ops: Instr[]) => Instr[],
+  use: DescriptorUse | undefined,
+): Instr[] {
+  const { owner, key, cell, own, arm } = pair;
+  // Only the two checked exits in the flat parent arm cross the new outer block.
+  const then = rewrite(arm.then).map((op) => (op.op === "br_if" ? { ...op, depth: op.depth + 1 } : op));
+  return [
+    get(owner),
+    { op: "ref.as_non_null" },
+    get(key),
+    ...lookup.resolve(own),
+    tee(cell),
+    { op: "ref.is_null" },
+    { ...arm, then },
+    ...(use?.slow.slice(1) ?? []),
   ];
 }
 
@@ -177,27 +202,24 @@ export function readInheritedPair(
   view: number,
   rewrite: (ops: Instr[]) => Instr[],
   reuse: boolean,
-  use?: { check: Instr[]; slow: Instr[] },
+  use: DescriptorUse | undefined,
+  parentValid: number,
+  dispatchParent?: number,
 ): Instr {
-  const { owner, key, cell, own, arm } = pair;
-  // Only the two checked exits in the flat parent arm cross the new outer block.
-  const then = rewrite(arm.then).map((op) => (op.op === "br_if" ? { ...op, depth: op.depth + 1 } : op));
+  const fallback = resolveInheritedPair(pair, lookup, rewrite, use);
   return {
     op: "block",
     blockType: empty,
     body: [
-      { op: "block", blockType: empty, body: warmPair(pair, slots, lookup, view, reuse, use?.check) },
+      {
+        op: "block",
+        blockType: empty,
+        body: warmPair(pair, slots, lookup, view, reuse, parentValid, use?.check, dispatchParent),
+      },
       // A slow own hit need not prove anything about the prototype.
-      { op: "ref.null", typeIdx: slots.propMap },
-      set(view),
-      get(owner),
-      { op: "ref.as_non_null" },
-      get(key),
-      ...lookup.resolve(own),
-      tee(cell),
-      { op: "ref.is_null" },
-      { ...arm, then },
-      ...(use?.slow.slice(1) ?? []),
+      n(0),
+      set(parentValid),
+      ...fallback,
     ],
   };
 }

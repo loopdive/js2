@@ -8,10 +8,10 @@ import {
   i32Const as n,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
-import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { HelperSites } from "./receiver-helper-sites.js";
 import type { HelperLookup } from "./receiver-helper-lookup.js";
-import { inheritedPair, readInheritedPair } from "./inherited-layout-pair.js";
+import { inheritedPair, resolveInheritedPair } from "./inherited-layout-pair.js";
 import { descriptorUse } from "./own-layout-read.js";
 import type { cursorMethodTags } from "./cursor-method-tags.js";
 import { field } from "./compact-record-storage.js";
@@ -57,6 +57,7 @@ export function methodGroup(
   mod: PhysicalModuleStorage,
   locals: readonly { type: ValType }[],
   rewrite: (ops: Instr[]) => Instr[],
+  dispatch?: { owner: number; parent: number; checked: number },
 ) {
   const first = match(ops, start, sites, slots, tags, fn);
   if (!first) return;
@@ -68,17 +69,12 @@ export function methodGroup(
     rows.push(r);
   }
   if (rows.length < 2) return;
-  const { receiver, resolved, slotOf } = lookup;
-  const load = (slot: number): Instr[] => [get(view), n(slot), { op: "array.get", typeIdx: slots.propMap }];
+  const { slotOf } = lookup;
+  const load = (slot: number): Instr[] => [get(view), n(slot), { op: "array.get", typeIdx: receiverViewType(slots) }];
   const warm: Instr[] = [
-    get(owner),
-    { op: "ref.test", typeIdx: receiver },
-    eqz,
+    get(view),
+    { op: "ref.is_null" },
     miss,
-    get(owner),
-    { op: "ref.cast", typeIdx: receiver },
-    field(receiver, resolved),
-    set(view),
     get(parent),
     { op: "ref.is_null" },
     miss,
@@ -108,12 +104,12 @@ export function methodGroup(
       get(view),
       n(ready),
       { op: "ref.null", typeIdx: slots.propEntry },
-      { op: "array.set", typeIdx: slots.propMap },
+      { op: "array.set", typeIdx: receiverViewType(slots) },
     ],
   });
   const exit: Instr[] = [];
   const initialSize = locals.length;
-  for (const [j, { pair, use, base, read, proof, raw }] of rows.entries()) {
+  for (const { pair, use, base, read, proof } of rows) {
     const { tag } = proof;
     // Same invariant as boundFieldValue. The sentinel, deleted entry and
     // accessor have a null payload. A sealed closure type proves non-null.
@@ -143,20 +139,18 @@ export function methodGroup(
     );
     // The rejection path should not emit the original fast probes again.
     // Keep the surrounding blocks so the existing rejection depths still apply.
-    const pairOp = readInheritedPair(pair, slots, lookup, view, rewrite, j !== 0, use);
+    const fallback = resolveInheritedPair(pair, lookup, rewrite, use);
     const [save, check] = proof.body;
     if (
       proof.body.length !== 2 ||
       locals.length !== initialSize ||
-      pairOp.op !== "block" ||
-      pairOp.body[0]?.op !== "block" ||
       save?.op !== "local.set" ||
       check?.op !== "block" ||
       check.body[0]?.op !== "block"
     )
       return;
     const slow: Instr[] = [
-      { ...pairOp, body: pairOp.body.slice(1) },
+      { op: "block", blockType: empty, body: fallback },
       base,
       read,
       save,
@@ -166,8 +160,11 @@ export function methodGroup(
     if (!member) return;
     exit.push(...member);
   }
+  const parentChecked =
+    dispatch && owner === dispatch.owner && parent === dispatch.parent ? dispatch.checked : undefined;
+  if (parentChecked !== undefined) warm.push(n(1), set(parentChecked));
   warm.push(get(temp), set(first.raw), ...first.proof.restore, { op: "br", depth: 1 });
 
   const op: Instr = { op: "block", blockType: empty, body: [{ op: "block", blockType: empty, body: warm }, ...exit] };
-  return { op, count: rows.length * 37 };
+  return { op, count: rows.length * 37, parentChecked };
 }

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
-import { walkChildren } from "../../../wasm/model/instruction-walk.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -10,7 +10,10 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 
-export type HelperSites = WeakMap<Instr[], Map<number, { key: number; owner?: number; proven?: boolean }>>;
+export type HelperSites = WeakMap<Instr[], Map<number, { key: number; owner?: number; proven?: boolean }>> & {
+  readonly provenKeys: ReadonlyMap<number, number>;
+  readonly storeKey?: (ops: Instr[], at: number) => number | undefined;
+};
 interface Probe {
   ops: Instr[];
   start: number;
@@ -24,16 +27,33 @@ interface Helper {
   keys: Map<number, number | null>;
 }
 
-// The method prologue normalizes its receiver once. Reads must also prove
-// the local is stable. A write checks the actual receiver at the store.
-export function savedReceiver(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, fn: WasmFunction) {
-  const [arg, receiver, save] = fn.body;
-  return arg?.op === "local.get" &&
-    receiver?.op === "call" &&
-    physicalFunctionIndex(mod, receiver.funcIdx) === slots.receiver &&
-    save?.op === "local.set"
-    ? save.index
-    : undefined;
+// Match the registered native receiver only. Before context forwarding it
+// loads the current receiver with no argument; the explicit form takes one
+// local. Neither ABI licenses substituting the argument for the call result.
+export function receiverPrologue(
+  mod: PhysicalModuleStorage,
+  slots: NativeReceiverSlots,
+  types = indexPhysicalTypes(mod.types).entries,
+) {
+  const target = slots.receiver;
+  const fn = target !== undefined && !mod.imports.length ? mod.functions[target] : undefined;
+  const sig = fn && types[fn.typeIdx]?.definition;
+  if (
+    sig?.kind !== "func" ||
+    sig.results.length !== 1 ||
+    sig.results[0]?.kind !== "anyref" ||
+    sig.params.length > 1 ||
+    sig.params.some((p) => p.kind !== "anyref")
+  )
+    return;
+  const arity = sig.params.length;
+  return ({ body }: WasmFunction) => {
+    if (arity === 1 && body[0]?.op !== "local.get") return;
+    const call = body[arity],
+      save = body[arity + 1];
+    if (call?.op === "call" && physicalFunctionIndex(mod, call.funcIdx) === target && save?.op === "local.set")
+      return { index: save.index, end: arity + 2 };
+  };
 }
 
 export function inspectReceiverSites(fn: WasmFunction, visit: (ops: Instr[], i: number, op: Instr) => void): void {
@@ -47,6 +67,42 @@ export function inspectReceiverSites(fn: WasmFunction, visit: (ops: Instr[], i: 
     }
   }
   scan(fn.body);
+}
+
+/** The native cursor authenticates its ordinary receiver in its guarded
+ * prologue. Only that saved local can share an always-initialized view. */
+export function nativeCursorReceiver(fn: WasmFunction, object: number): number | undefined {
+  const block = fn.body[0];
+  if (block?.op !== "block" || block.blockType.kind !== "empty") return;
+  for (let i = 0; i + 9 < block.body.length; i++) {
+    const [arg, raw, test, inverse, exit, reload, cast, save, flags, reject] = block.body.slice(i, i + 10);
+    if (
+      arg?.op !== "local.get" ||
+      arg.index !== 0 ||
+      raw?.op !== "local.tee" ||
+      test?.op !== "ref.test" ||
+      test.typeIdx !== object ||
+      inverse?.op !== "i32.eqz" ||
+      exit?.op !== "br_if" ||
+      exit.depth !== 0 ||
+      reload?.op !== "local.get" ||
+      reload.index !== raw.index ||
+      cast?.op !== "ref.cast" ||
+      cast.typeIdx !== object ||
+      save?.op !== "local.tee" ||
+      flags?.op !== "struct.get" ||
+      flags.typeIdx !== object ||
+      flags.fieldIdx !== OBJECT_FIELD.flags ||
+      reject?.op !== "br_if" ||
+      reject.depth !== 0
+    )
+      continue;
+    let writes = 0;
+    walkInstructionDag(fn.body, (op) => {
+      if ((op.op === "local.tee" || op.op === "local.set") && op.index === save.index) writes++;
+    });
+    if (writes === 1) return save.index;
+  }
 }
 
 function collectProbes(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, fn: WasmFunction, params: ValType[]) {
@@ -128,6 +184,48 @@ function observeCalls(mod: PhysicalModuleStorage, fn: WasmFunction, helpers: Map
   });
 }
 
+// A scanner keeps its resolved PropEntry in a nullable local. Its key is
+// immutable. Each definition must resolve the same proven literal through
+// the registered own lookup. The default null cannot complete a struct.set.
+function cursorStoreKeys(
+  fn: WasmFunction,
+  slots: NativeReceiverSlots,
+  helper: Helper,
+  keys: ReadonlyMap<number, number>,
+) {
+  const sources = new WeakMap<Instr[], Map<number, number>>();
+  for (const { ops, start, parameter } of helper.probes) {
+    const key = keys.get(parameter);
+    if (key === undefined) continue;
+    const assignments = sources.get(ops) ?? new Map<number, number>();
+    assignments.set(start + 4, key);
+    sources.set(ops, assignments);
+  }
+  const cells = new Map<number, number | undefined>();
+  inspectReceiverSites(fn, (ops, i, op) => {
+    if (op.op !== "local.set" && op.op !== "local.tee") return;
+    const type = fn.locals[op.index - helper.arity]?.type;
+    if (type?.kind !== "ref_null" || type.typeIdx !== slots.propEntry) return;
+    const key = sources.get(ops)?.get(i);
+    cells.set(op.index, cells.has(op.index) && cells.get(op.index) !== key ? undefined : key);
+  });
+  // Only accept the exact operand suffix in this sequence. A shared
+  // instruction object may have different operands in another arm.
+  return (ops: Instr[], at: number) => {
+    const store = ops[at];
+    if (store?.op !== "struct.set" || store.typeIdx !== slots.propEntry || store.fieldIdx !== PROP_ENTRY_FIELD.value)
+      return;
+    let i = at - 1;
+    if (ops[i]?.op === "ref.i31") {
+      i--;
+      if (ops[i]?.op === "i32.add" && ops[i - 1]?.op === "i32.const") i -= 2;
+      if (ops[i]?.op !== "local.get") return;
+    } else if (ops[i]?.op !== "global.get" && ops[i]?.op !== "local.get") return;
+    const cell = ops[i - 1];
+    if (cell?.op === "local.get") return cells.get(cell.index);
+  };
+}
+
 /** Only hints. The emitted consumer must check the actual key, receiver,
  * and (when applicable) the exact current prototype before using a descriptor. */
 export function receiverHelperSites(
@@ -144,7 +242,7 @@ export function receiverHelperSites(
     const sig = types[fn.typeIdx]?.definition;
     if (fn.exported || sig?.kind !== "func" || !sig.params.some((t) => t.kind === "anyref")) continue;
     const probes = collectProbes(mod, slots, fn, sig.params);
-    if (probes.length >= 2) {
+    if (probes.length >= (i === slots.cursor?.arrayScan ? 1 : 2)) {
       const uncertain = new Set<number>();
       inspectReceiverSites(fn, (_ops, _i, op) => {
         if (op.op === "local.set" || op.op === "local.tee") uncertain.add(op.index);
@@ -161,12 +259,20 @@ export function receiverHelperSites(
   }
   if (!helpers.size) return sites;
   for (const fn of mod.functions) observeCalls(mod, fn, helpers);
-  for (const [index, { probes, keys, uncertain }] of helpers) {
-    const byArray: HelperSites = new WeakMap();
+  for (const [index, helper] of helpers) {
+    const { probes, keys, uncertain } = helper;
+    const provenKeys = new Map<number, number>();
+    const storeKeys = slots.cursor?.functions.includes(index) ? new Map<number, number>() : undefined;
+    const byArray: HelperSites = Object.assign(new WeakMap(), { provenKeys });
     for (const { ops, start, parameter, owner } of probes) {
       const key = keys.get(parameter);
-      if (key == null || !indices.has(key)) continue;
+      if (key == null) continue;
       if (!literalPropertyKey(mod.globals[key], slots.hashedString)) continue;
+      if (!uncertain.has(parameter)) {
+        storeKeys?.set(parameter, key);
+        if (indices.has(key) || index === slots.cursor?.wordDispatch) provenKeys.set(parameter, key);
+      }
+      if (!indices.has(key)) continue;
       const matches = byArray.get(ops) ?? new Map();
       byArray.set(
         ops,
@@ -179,6 +285,8 @@ export function receiverHelperSites(
       sites.set(index, byArray);
       reserve?.(key, owner !== undefined);
     }
+    if (storeKeys?.size && sites.has(index))
+      Object.assign(byArray, { storeKey: cursorStoreKeys(mod.functions[index]!, slots, helper, storeKeys) });
   }
   return sites;
 }

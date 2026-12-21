@@ -28,8 +28,18 @@ import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-funct
 import {
   buildStringIndexKeyDefinition,
   SMALL_INDEX_KEY_COUNT,
+  CACHED_INDEX_KEY_LIMIT,
 } from "../../../runtime/wasmgc/values/string-index-key-body.js";
-import { buildNativeWtf16LiteralInitializer } from "../../../runtime/wasmgc/values/string-literal-bodies.js";
+import {
+  buildNativeWtf16LiteralInitializer,
+  selectNativeStringLiteral,
+} from "../../../runtime/wasmgc/values/string-literal-bodies.js";
+import { nativeStringLiteralReservationInventory, requireNativeStringLiteral } from "./native-string-literals.js";
+
+import {
+  NATIVE_OBJECT_INITIAL_CAPACITY,
+  nativeStringLiteralHash,
+} from "../../../shared/contracts/ordinary-record-layout.js";
 
 /**
  * The canonical index-key formatter and its cache of small keys, which array own-key lists and (#7350 B3c) a String
@@ -38,6 +48,7 @@ import { buildNativeWtf16LiteralInitializer } from "../../../runtime/wasmgc/valu
 export interface NativeIndexKeys {
   readonly indexKey: FunctionReservation;
   readonly indexCache: { readonly type: TypeReservation; readonly global: GlobalReservation };
+  readonly lazyIndexCache: { readonly type: TypeReservation; readonly global: GlobalReservation };
 }
 
 export interface NativeRealmArrays {
@@ -88,13 +99,29 @@ export function reserveNativeIndexKeys(
     { kind: "ref", typeIdx: type.typeIndex },
     false,
   );
-  return Object.freeze({ indexKey, indexCache: Object.freeze({ type, global }) });
+  const lazyType = tx.reserveType(key + ":arrays:lazy-index-cache-type", {
+    kind: "array",
+    name: "LazyArrayIndexKeys",
+    element: { kind: "ref_null", typeIdx: stringType },
+    mutable: true,
+  });
+  const lazyGlobal = tx.reserveGlobal(
+    key + ":arrays:lazy-index-cache",
+    "__lazy_array_index_keys",
+    { kind: "ref", typeIdx: lazyType.typeIndex },
+    false,
+  );
+  return Object.freeze({
+    indexKey,
+    indexCache: Object.freeze({ type, global }),
+    lazyIndexCache: Object.freeze({ type: lazyType, global: lazyGlobal }),
+  });
 }
 
 export const nativeIndexKeyInventory = (keys: NativeIndexKeys) => ({
   functions: [keys.indexKey],
-  types: [keys.indexCache.type],
-  globals: [keys.indexCache.global],
+  types: [keys.indexCache.type, keys.lazyIndexCache.type],
+  globals: [keys.indexCache.global, keys.lazyIndexCache.global],
 });
 
 export const nativeRealmArrayInventory = (arrays: NativeRealmArrays): readonly FunctionReservation[] => [
@@ -163,29 +190,70 @@ export function fillNativeRealmArrays(
     throwTypeError: (message) => builtinTypeError(d, d.text(message)),
     throwRangeError: realmRangeError(d, kernel),
   };
-  tx.fillFunction(arrays.create, buildArrayCreateDefinition(operands));
+  // The canonical ordinary factory returns a private, empty initial table.
+  // Only install the entry directly when the same literal is a typed hashed key.
+  const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
+  const length = requireNativeStringLiteral(tx, strings, "length");
+  const typeIdx = length.kind === "global" && length.global.object.type;
+  const make = length.kind === "global" && length.global.object.init.at(-1);
+  const freshLength =
+    length.kind === "global" &&
+    !length.global.object.mutable &&
+    typeIdx &&
+    typeIdx.kind === "ref" &&
+    make &&
+    make.op === "struct.new" &&
+    make.typeIdx === strings.layout.hashedStrTypeIdx
+      ? {
+          global: tx.physicalIndex(length.global),
+          slot: nativeStringLiteralHash(length.text) & (NATIVE_OBJECT_INITIAL_CAPACITY - 1),
+        }
+      : undefined;
+  tx.fillFunction(arrays.create, buildArrayCreateDefinition(operands, freshLength));
   tx.fillFunction(arrays.define, buildArrayDefineDefinition(operands));
 }
 
 export function fillNativeIndexKeys(
   tx: PhysicalModuleReservations,
-  { indexKey, indexCache }: NativeIndexKeys,
+  { indexKey, indexCache, lazyIndexCache }: NativeIndexKeys,
   kernel: NativeBuiltinFunctionReservations,
 ): void {
-  const { layout } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
-  const keys = Array.from({ length: SMALL_INDEX_KEY_COUNT }, (_, index) =>
-    buildNativeWtf16LiteralInitializer(layout, String(index)),
-  );
+  const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
+  const { layout } = strings;
+  const { globals } = nativeStringLiteralReservationInventory(tx, strings);
+  // Only private leaf literals of this owner can have the identical WTF-16
+  // initializer. Their shared slot hint is rechecked against each live table.
+  const literals = new Map(globals.map(({ cacheKey, global }) => [cacheKey, global]));
+  const cacheIndex = tx.physicalIndex(indexCache.global);
+  const keys = Array.from({ length: SMALL_INDEX_KEY_COUNT }, (_, index): Instr[] => {
+    const text = String(index);
+    const literal = literals.get(selectNativeStringLiteral(false, false, text).key);
+    if (!literal || literal.object.mutable) return buildNativeWtf16LiteralInitializer(layout, text);
+    const global = tx.physicalIndex(literal);
+    return global < cacheIndex
+      ? [{ op: "global.get", index: global }]
+      : buildNativeWtf16LiteralInitializer(layout, text);
+  });
   const arrayType = indexCache.type.typeIndex;
   tx.fillGlobal(indexCache.global, [
     ...keys.flat(),
     { op: "array.new_fixed", typeIdx: arrayType, length: keys.length },
   ]);
+  const lazyType = lazyIndexCache.type.typeIndex;
+  tx.fillGlobal(lazyIndexCache.global, [
+    { op: "i32.const", value: CACHED_INDEX_KEY_LIMIT },
+    { op: "array.new_default", typeIdx: lazyType },
+  ]);
   tx.fillFunction(
     indexKey,
     buildStringIndexKeyDefinition(layout.nativeStrTypeIdx, layout.nativeStrDataTypeIdx, {
       arrayType,
-      global: tx.physicalIndex(indexCache.global),
+      global: cacheIndex,
+      lazy: {
+        arrayType: lazyType,
+        global: tx.physicalIndex(lazyIndexCache.global),
+        hashedType: layout.hashedStrTypeIdx,
+      },
     }),
   );
 }

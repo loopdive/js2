@@ -13,6 +13,8 @@ import {
   planAsciiTerminatedLoop,
   planAsciiTokenRegion,
   planAsciiWordEnd,
+  planAsciiWordEntry,
+  type AsciiWordEntry,
   type AsciiTokenRegion,
   type PrefixPlan,
 } from "../analysis/ascii-prefix-loop.js";
@@ -24,6 +26,7 @@ import {
   type FunctionObjectLoweringHost,
   type LaneResolver,
 } from "../functions/function-object-lowering.js";
+import { emitAsciiRadixReduction } from "./ascii-radix-lowering.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
@@ -71,13 +74,64 @@ function emitWordExit(
     [...operands.source, word, chunkStart, ...operands.consume, ...ints(b, tail.exit)],
     EXTERNAL,
   )!;
+  emitWordReturn(b, result, returns, clear);
+}
+
+function emitWordReturn(b: IrFunctionBuilder, result: IrValueId, returns: IrType, clear?: () => void): void {
   const found = b.emitUnary("i32.eqz", b.emitRefIsNull(result), IR_BOOL);
   const finish = b.collectBodyInstrs(() => {
-    clear();
+    clear?.();
     const carried = returns.kind === "val" ? result : b.emitBox(result, irDynamic());
     b.emitEarlyReturn(returns.kind === "string" ? b.emitDynStringCarrier(carried) : carried);
   });
   b.emitIfStmt({ cond: found, then: finish, else: [] });
+}
+
+function emitWordEntry(b: IrFunctionBuilder, scanner: AsciiWordEntry, receiver: IrValueId, returns: IrType) {
+  const { prefix } = scanner;
+  const keys = [
+    prefix.position,
+    prefix.input,
+    prefix.forward,
+    prefix.forwardSource,
+    prefix.reader,
+    prefix.readerSource,
+    scanner.flag,
+    scanner.options,
+    scanner.version,
+  ];
+  const result = b.emitCall(
+    irIntrinsicFuncRef("js.object.try-ascii-word-entry"),
+    [
+      receiver,
+      ...keys.map((key) => b.emitCoerceToExternref(b.emitStringConst(key))),
+      ...ints(b, prefix.bitmap),
+      ...ints(b, scanner.exit),
+      zero(b),
+    ],
+    EXTERNAL,
+  )!;
+  emitWordReturn(b, result, returns);
+}
+
+/** Run the word transaction before the first source store. Its miss is
+ * private, leaving the full original statement list at its entry point. */
+export function emitAsciiWordEntryAt(statement: ts.Statement, cx: Parameters<typeof emitAsciiTokenRegionAt>[1]): void {
+  const { builder: b, returnType, scope, sourceMap, noEarlyReturn, resolver } = cx;
+  if (
+    !returnType ||
+    (returnType.kind !== "dynamic" && returnType.kind !== "string" && asVal(returnType)?.kind !== "externref") ||
+    sourceMap ||
+    noEarlyReturn ||
+    !createsFunctionObjects(resolver)
+  )
+    return;
+  const body = statement.parent;
+  if (!body || !ts.isBlock(body) || body.statements[0] !== statement) return;
+  const scanner = planAsciiWordEntry(body);
+  if (!scanner || scope.has(scanner.prefix.predicate)) return;
+  const receiver = readCarrier(b, scope.get("this"));
+  if (receiver !== undefined) emitWordEntry(b, scanner, receiver, returnType);
 }
 
 function hasLexicalCall(body: readonly IrInstr[], predicate: string): boolean {
@@ -286,15 +340,27 @@ export function emitAsciiTerminatedFor(
     scope,
     resolver,
     sourceMap,
+    checker,
+    allowRadix,
   }: {
     builder: IrFunctionBuilder;
     scope: ReadonlyMap<string, ScopeBinding>;
     resolver?: LaneResolver;
     sourceMap?: unknown;
+    checker?: ts.TypeChecker;
+    allowRadix?: boolean;
   },
   loop: Parameters<IrFunctionBuilder["emitForLoop"]>[0],
 ): void {
   const ordinary = () => b.emitForLoop(loop);
+  if (
+    allowRadix &&
+    checker &&
+    !sourceMap &&
+    createsFunctionObjects(resolver) &&
+    emitAsciiRadixReduction(statement, b, scope, checker, ordinary)
+  )
+    return;
   const plan = !sourceMap && createsFunctionObjects(resolver) && planAsciiTerminatedLoop(statement);
   if (!plan || scope.has(plan.predicate) || !hasLexicalCall(loop.body, plan.predicate)) {
     ordinary();

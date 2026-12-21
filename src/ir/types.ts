@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { InvocationContextSlots } from "../wasm/model/module-records.js";
+import type { InvocationContextSlots, LiteralStringEqualitySlots } from "../wasm/model/module-records.js";
 import type { FuncHandle, ValType } from "../wasm/model/instructions.js";
 export type {
   FuncHandle,
@@ -26,6 +26,7 @@ export interface ExternClassMeta {
 
 export interface WasmModule {
   invocationContext?: InvocationContextSlots;
+  literalStringEquality?: LiteralStringEqualitySlots;
   types: TypeDef[];
   /**
    * A retained, explicitly encoded recursive type group used by separately

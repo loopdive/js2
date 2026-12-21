@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
 import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
@@ -8,6 +7,7 @@ import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-functi
 import { tombstoneOwnEntry } from "./builtin-function-property-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
+import { buildOrdinaryObjectNewDataEntry } from "./ordinary-object-descriptor-data.js";
 import {
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
@@ -24,8 +24,17 @@ type Operands = Pick<
   "state" | "objectTypeIdx" | "entryTypeIdx" | "mapTypeIdx" | "findOrdinary" | "lengthKey"
 >;
 
-type Push = { kind: "push"; arrayPrototype: number; objectPrototype: number; defineData: FuncHandle };
-type TailMode = { kind: "read" | "pop" | "index" | "field" } | Push;
+type Push = {
+  kind: "push";
+  arrayPrototype: number;
+  objectPrototype: number;
+  objGrowIdx: FuncHandle;
+  objInsertIdx: FuncHandle;
+};
+type TailMode =
+  | { kind: "read" | "pop" | "index" | "field" }
+  | { kind: "scan"; indexRead: FuncHandle; fieldRead: FuncHandle }
+  | Push;
 
 /** Read or mutate the tail after proving the live Array descriptors. */
 export function buildArrayTail(
@@ -36,8 +45,8 @@ export function buildArrayTail(
   const popping = mode.kind === "pop";
   const pushing = mode.kind === "push";
   const reading = mode.kind === "read";
-  const first = popping ? 1 : 2;
-  const [value, object, entry, length, lengthEntry, prototype, map, key] = [
+  const first = mode.kind === "scan" ? 5 : popping ? 1 : 2;
+  const [value, object, entry, length, lengthEntry, prototype, capacity, key, load, sequence] = [
     first,
     first + 1,
     first + 2,
@@ -46,18 +55,21 @@ export function buildArrayTail(
     first + 5,
     first + 6,
     first + 7,
+    first + 8,
+    first + 9,
   ];
   const index = [get(length), n(1), { op: "i32.sub" }] satisfies Instr[];
   const objectField = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx });
   const entryField = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx });
-  const objectGuard: Instr[] = [
+  const atDepth = (depth: number): Instr => (depth === 0 ? miss : { op: "br_if", depth });
+  const objectGuard = (depth = 0, owner = object): Instr[] => [
     tee(value),
     { op: "ref.test", typeIdx: d.objectTypeIdx },
     { op: "i32.eqz" },
-    miss,
+    atDepth(depth),
     get(value),
     { op: "ref.cast", typeIdx: d.objectTypeIdx },
-    tee(object),
+    tee(owner),
     objectField(OBJECT_FIELD.flags),
   ];
   const find = (owner: number, property: readonly Instr[]): Instr[] => [
@@ -66,14 +78,14 @@ export function buildArrayTail(
     ...property,
     { op: "call", funcIdx: d.findOrdinary },
   ];
-  const ownData = (property: readonly Instr[], writable = false): Instr[] => [
-    ...find(object, property),
+  const ownData = (property: readonly Instr[], writable = false, owner = object, depth = 0): Instr[] => [
+    ...find(owner, property),
     tee(entry),
     { op: "ref.is_null" },
-    miss,
+    atDepth(depth),
     ...maskOwnDataEntryFlags(d.entryTypeIdx, entry, writable),
     ...(writable ? [n(flags.writable), { op: "i32.ne" } as const] : []),
-    miss,
+    atDepth(depth),
     get(entry),
     entryField(PROP_ENTRY_FIELD.value),
   ];
@@ -84,13 +96,103 @@ export function buildArrayTail(
     miss,
     get(0),
     { op: "any.convert_extern" },
-    ...objectGuard,
+    ...objectGuard(),
   ];
   const readLocals: LocalDef[] = [
     { name: "value", type: { kind: "anyref" } },
     { name: "object", type: { kind: "ref_null", typeIdx: d.objectTypeIdx } },
     { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
   ];
+  if (mode.kind === "scan") {
+    const array = lengthEntry,
+      mask = prototype;
+    const i31 = (local: number): Instr[] => [
+      get(local),
+      { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
+      { op: "i31.get_s" },
+    ];
+    const validI31 = (depth: number): Instr[] => [
+      tee(value),
+      { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+      { op: "i32.eqz" },
+      atDepth(depth),
+    ];
+    const element = capacity;
+    return {
+      locals: [
+        ...readLocals,
+        { name: "remaining", type: { kind: "i32" } },
+        { name: "array", type: { kind: "ref_null", typeIdx: d.objectTypeIdx } },
+        { name: "mask", type: { kind: "i32" } },
+        { name: "element", type: { kind: "externref" } },
+      ],
+      body: [
+        {
+          op: "block",
+          blockType: { kind: "empty" },
+          body: [
+            ...guardedReceiver,
+            miss,
+            ...ownData([get(1)]),
+            ...objectGuard(0, array),
+            n(flags.arrayExotic),
+            { op: "i32.ne" },
+            miss,
+            ...ownData(d.lengthKey, false, array),
+            ...validI31(0),
+            ...i31(value),
+            set(length),
+            get(3),
+            set(mask),
+            get(4),
+            { op: "any.convert_extern" },
+            tee(value),
+            { op: "ref.is_null" },
+            { op: "i32.eqz" },
+            {
+              op: "if",
+              blockType: { kind: "empty" },
+              then: [get(value), ...validI31(1), get(mask), ...i31(value), { op: "i32.or" }, set(mask)],
+            },
+            {
+              op: "loop",
+              blockType: { kind: "empty" },
+              body: [
+                get(length),
+                n(0),
+                { op: "i32.le_s" },
+                atDepth(1),
+                get(array),
+                { op: "extern.convert_any" },
+                get(length),
+                n(1),
+                { op: "i32.sub" },
+                tee(length),
+                { op: "f64.convert_i32_s" },
+                { op: "call", funcIdx: mode.indexRead },
+                tee(element),
+                { op: "ref.is_null" },
+                atDepth(1),
+                get(element),
+                get(2),
+                { op: "call", funcIdx: mode.fieldRead },
+                { op: "any.convert_extern" },
+                ...validI31(1),
+                get(mask),
+                ...i31(value),
+                { op: "i32.and" },
+                { op: "i32.eqz" },
+                miss,
+                get(element),
+                { op: "return" },
+              ],
+            },
+          ],
+        },
+        { op: "ref.null.extern" },
+      ],
+    };
+  }
   if (mode.kind === "index" || mode.kind === "field") {
     // Look up only the current own descriptor. A hole, accessor, JS null or
     // other failed proof leaves this single Get to the ordinary path.
@@ -163,8 +265,10 @@ export function buildArrayTail(
       ...(pushing
         ? [
             { name: "prototype", type: { kind: "ref_null" as const, typeIdx: d.objectTypeIdx } },
-            { name: "map", type: { kind: "ref_null" as const, typeIdx: d.mapTypeIdx } },
+            { name: "capacity", type: { kind: "i32" as const } },
             { name: "indexKey", type: { kind: "externref" as const } },
+            { name: "load", type: { kind: "i32" as const } },
+            { name: "sequence", type: { kind: "i32" as const } },
           ]
         : []),
     ],
@@ -175,7 +279,7 @@ export function buildArrayTail(
         body: [
           ...guardedReceiver,
           ...(reading
-            ? [miss, ...ownData([get(1)]), ...objectGuard]
+            ? [miss, ...ownData([get(1)]), ...objectGuard()]
             : [
                 n(flags.sealed | BUILTIN_FIXED_FLAG | BUILTIN_IDENTITY_ONLY_FLAG | (pushing ? flags.nonExtensible : 0)),
                 { op: "i32.and" } as const,
@@ -205,7 +309,7 @@ export function buildArrayTail(
                 d,
                 mode,
                 indexKey,
-                { value, object, length, lengthEntry, prototype, map, key },
+                { value, object, length, lengthEntry, prototype, capacity, key, load, sequence },
                 objectField,
                 find,
               )
@@ -230,16 +334,20 @@ function buildPushTail(
     length,
     lengthEntry,
     prototype,
-    map,
+    capacity,
     key,
+    load,
+    sequence,
   }: {
     value: number;
     object: number;
     length: number;
     lengthEntry: number;
     prototype: number;
-    map: number;
+    capacity: number;
     key: number;
+    load: number;
+    sequence: number;
   },
   objectField: (field: number) => Instr,
   find: (owner: number, property: readonly Instr[]) => Instr[],
@@ -270,26 +378,20 @@ function buildPushTail(
     { op: "ref.is_null" },
     { op: "i32.eqz" },
     miss,
-    // Existing Array indices are strictly below its length. With the
-    // live prototype chain checked, this Set creates an own data entry.
-    get(object),
-    objectField(OBJECT_FIELD.props),
-    set(map),
-    get(object),
-    { op: "extern.convert_any" },
-    get(key),
-    get(1),
-    { op: "f64.const", value: FULL_DATA_DESCRIPTOR },
-    { op: "call", funcIdx: mode.defineData },
-    { op: "drop" },
-    get(object),
-    objectField(OBJECT_FIELD.props),
-    get(map),
-    { op: "ref.eq" },
-    { op: "i32.eqz" },
-    // Rehashing re-creates entries. The old length still exists and
-    // remains writable, since neither the insert nor the grow runs JS.
-    { op: "if", blockType: { kind: "empty" }, then: [...find(object, d.lengthKey), set(lengthEntry)] },
+    // Existing Array indices are strictly below its length. Both inherited
+    // probes passed and the receiver is extensible. Neither grow nor native
+    // insertion runs JS, so no additional preflight or setter call is needed.
+    ...buildOrdinaryObjectNewDataEntry(
+      { objectTypeIdx: d.objectTypeIdx, objGrowIdx: mode.objGrowIdx, objInsertIdx: mode.objInsertIdx },
+      { object, capacity, load, sequence },
+      {
+        key: [get(key)],
+        value: [get(1), { op: "any.convert_extern" }],
+        attributes: [n(flags.writable | flags.enumerable | flags.configurable)],
+        // Rehashing may replace property cells. Refresh the live length before writing it.
+        onGrow: [...find(object, d.lengthKey), set(lengthEntry)],
+      },
+    ),
     get(lengthEntry),
     get(length),
     n(1),

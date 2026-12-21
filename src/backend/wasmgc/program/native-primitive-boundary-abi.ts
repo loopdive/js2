@@ -144,6 +144,7 @@ function nativeIntrinsicRows(input: NativeStringValueReservationInput): readonly
     canonicalRow("js.value.strict_eq", "strict-eq", true),
     canonicalRow("js.value.string_compare", "string-compare", true),
     canonicalRow("js.value.to_boolean", "to-boolean", true),
+    canonicalRow("js.value.try_i31_difference", "i31-difference", true),
     canonicalRow("js.value.undefined", "undefined-value", true),
     canonicalRow("js.value.unsupported", "unsupported", true),
     canonicalRow("js.value.unsupported_at", "unsupported-at", true),

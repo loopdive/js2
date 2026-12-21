@@ -24,8 +24,57 @@ export function proveHashedOwnAbsence(
   d: Pick<BuiltinFunctionPrototypeOperands, "entryTypeIdx" | "mapTypeIdx" | "hashedStringType">,
   { entry, map, hash, occupiedKey, occupiedHash, probe }: HashedProbeLocals,
   uncertainDepth: number,
+  lastOffset = 8,
 ): Instr {
   const { hashedStringType } = d;
+  const localTee = (index: number): Instr => ({ op: "local.tee", index });
+  const uncertain = (depth: number): Instr => ({ op: "br_if", depth });
+  const load = (index: Instr[]): Instr[] => [
+    get(map),
+    ...index,
+    get(map),
+    { op: "array.len" },
+    n(1),
+    { op: "i32.sub" },
+    { op: "i32.and" },
+    { op: "array.get", typeIdx: d.mapTypeIdx },
+    localTee(entry),
+    { op: "ref.is_null" },
+  ];
+  const unequalHash = (depth: number): Instr[] => [
+    ...entryField(d, entry, PROP_ENTRY_FIELD.key),
+    localTee(occupiedKey),
+    { op: "ref.test", typeIdx: hashedStringType },
+    { op: "i32.eqz" },
+    uncertain(depth),
+    get(occupiedKey),
+    { op: "ref.cast", typeIdx: hashedStringType },
+    { op: "struct.get", typeIdx: hashedStringType, fieldIdx: HASHED_STRING_HASH_FIELD },
+    localTee(occupiedHash),
+    { op: "i32.eqz" },
+    uncertain(depth),
+    get(hash),
+    get(occupiedHash),
+    { op: "i32.eq" },
+    uncertain(depth),
+  ];
+  if (lastOffset === 1) {
+    // The caller starts at the key hash. With no loop label, a miss is one
+    // level closer. A second occupied slot is always uncertain.
+    const miss = uncertainDepth - 1;
+    return {
+      op: "block",
+      blockType: empty,
+      body: [
+        ...load([get(probe)]),
+        { op: "br_if", depth: 0 },
+        ...unequalHash(miss),
+        ...load([get(probe), n(1), { op: "i32.add" }, localTee(probe)]),
+        { op: "i32.eqz" },
+        uncertain(miss),
+      ],
+    };
+  }
   return {
     op: "block",
     blockType: empty,
@@ -34,38 +83,15 @@ export function proveHashedOwnAbsence(
         op: "loop",
         blockType: empty,
         body: [
-          get(map),
-          get(probe),
-          get(map),
-          { op: "array.len" },
-          n(1),
-          { op: "i32.sub" },
-          { op: "i32.and" },
-          { op: "array.get", typeIdx: d.mapTypeIdx },
-          { op: "local.tee", index: entry },
-          { op: "ref.is_null" },
+          ...load([get(probe)]),
           { op: "br_if", depth: 1 },
           get(probe),
           get(hash),
-          n(8),
+          n(lastOffset),
           { op: "i32.add" },
           { op: "i32.eq" },
-          { op: "br_if", depth: uncertainDepth },
-          ...entryField(d, entry, PROP_ENTRY_FIELD.key),
-          { op: "local.tee", index: occupiedKey },
-          { op: "ref.test", typeIdx: hashedStringType },
-          { op: "i32.eqz" },
-          { op: "br_if", depth: uncertainDepth },
-          get(occupiedKey),
-          { op: "ref.cast", typeIdx: hashedStringType },
-          { op: "struct.get", typeIdx: hashedStringType, fieldIdx: HASHED_STRING_HASH_FIELD },
-          { op: "local.tee", index: occupiedHash },
-          { op: "i32.eqz" },
-          { op: "br_if", depth: uncertainDepth },
-          get(hash),
-          get(occupiedHash),
-          { op: "i32.eq" },
-          { op: "br_if", depth: uncertainDepth },
+          uncertain(uncertainDepth),
+          ...unequalHash(uncertainDepth),
           get(probe),
           n(1),
           { op: "i32.add" },

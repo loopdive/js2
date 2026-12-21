@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7777) A program's shared OrdinaryToPrimitive: one derived function of the entry's initializer per variant a
+ * (#7777) A program's shared OrdinaryToPrimitive: one derived function of a startup initializer per variant a
  * conversion site calls (`program/to-primitive-variants.ts`), `(value) -> primitive`, whose body the dynamic-value
  * legalization writes as the algorithm. The helpers are lifted once every unit is lowered, from the calls the units
  * hold: a variant no site calls has no function, so it asks nothing of the program (its algorithm calls through the

@@ -492,9 +492,31 @@ export {
  * Every field is optional; the defaults produce a browser-oriented WasmGC
  * module.
  */
+export type { TruthinessProfile, TruthinessProfiling } from "./backend/wasmgc/program/truthiness-profile.js";
+export type { CallTargetProfile } from "./backend/wasmgc/program/call-target-profile.js";
+export type { ColdRegionProfile } from "./backend/wasmgc/program/outline-cold-regions.js";
+export type { FieldOrderProfile } from "./backend/wasmgc/program/profiled-field-order.js";
+export type { WasmBranchProfile } from "./wasm/branch-hints.js";
+
 export interface CompileOptions {
+  /** Map final Prepared ToBoolean sites or consume native Boolean training counts. */
+  truthinessProfiling?: import("./backend/wasmgc/program/truthiness-profile.js").TruthinessProfiling;
+  /** Profiled source targets for the guarded native Function.prototype.call path. */
+  callTargetProfiling?: import("./backend/wasmgc/program/call-target-profile.js").CallTargetProfile;
   /** Train or consume a profile of guarded own data reads on the Prepared standalone WasmGC path. */
   propertyReadProfiling?: import("./backend/wasmgc/program/property-read-profile.js").PropertyReadProfiling;
+  /** Outline closed arms observed cold in every replay of an exact raw Prepared WasmGC build. */
+  coldRegionProfile?: import("./backend/wasmgc/program/outline-cold-regions.js").ColdRegionProfile;
+  /** Order private fields after cold outlining in closed Prepared standalone WasmGC executables. */
+  fieldOrderProfile?: import("./backend/wasmgc/program/profiled-field-order.js").FieldOrderProfile;
+  /** Attach an offline Wasm branch profile after async optimization. Requires `optimize`.
+   * Compilation does not train the profile or instantiate the module. */
+  wasmBranchProfile?: import("./wasm/branch-hints.js").WasmBranchProfile;
+  /**
+   * Enable the two-prototype absence cache for eligible Prepared standalone WasmGC records.
+   * Enabled by default. Set to false to compile without the cache.
+   */
+  experimentalCompactRecordParentCache?: boolean;
   /** Emit WAT debug output (default: true) */
   emitWat?: boolean;
   /**

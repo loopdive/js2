@@ -514,6 +514,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       ...REGEXP_CREATING,
       "js.object.is-regexp",
       "js.object.regexp-global",
+      "js.object.try-regexp-test",
       ...REGEXP_MATCH_CONTRACTS,
     ]),
     base: [REGEXP_ID, REGEXP_PROTOTYPE_ID, ...REGEXP_GETTER_IDS],
@@ -523,6 +524,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
         creates: (use) => REGEXP_CREATING.has(use.feature),
         always: ["exec"],
       },
+      { name: "RegExp", creates: (use) => use.feature === "js.object.try-regexp-test", always: ["test", "exec"] },
     ]),
   },
   // (#7932) The buffer family: both constructors and prototypes with the prototypes' getters; DataView.prototype's

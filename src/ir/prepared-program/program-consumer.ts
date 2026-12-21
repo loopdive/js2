@@ -155,6 +155,7 @@ import {
   type PreparedIrProgram,
   type PreparedIrProgramRuntimeProjection,
 } from "./program.js";
+import { recordTruthinessCarrier } from "../../backend/wasmgc/program/truthiness-profile.js";
 import { createEmptyModule, type Instr, type ValType, type WasmFunction } from "../types.js";
 
 // ---------------------------------------------------------------------------
@@ -220,6 +221,12 @@ function canonicalOptions(options: PreparedIrBackendOptions): PreparedIrBackendO
       : {}),
     sourceMap: options.sourceMap,
     moduleName: options.moduleName,
+    ...(options.mapTruthinessSites && options.backend === "wasmgc" && options.target === "standalone"
+      ? { mapTruthinessSites: true as const }
+      : {}),
+    ...(options.mapCallTargetSites && options.backend === "wasmgc" && options.target === "standalone"
+      ? { mapCallTargetSites: true as const }
+      : {}),
     ...(options.numberFormat === undefined
       ? {}
       : {
@@ -914,7 +921,12 @@ function fillPrimaryBody(
       ? { ...resolver, resolveDynamic: () => declared.dynamicCarrier! }
       : resolver;
     const ownerResolver: IrLowerResolver = nativePack
-      ? { ...scopedResolver, ...preparedNativeStringResolver(reservations, nativePack, fn.unitId) }
+      ? {
+          ...scopedResolver,
+          ...preparedNativeStringResolver(reservations, nativePack, fn.unitId),
+          ...(accepted.options.mapTruthinessSites ? { truthProfileUnit: fn.unitId } : {}),
+          ...(accepted.options.mapCallTargetSites ? { callTargetProfileUnit: fn.unitId } : {}),
+        }
       : scopedResolver;
     fillPreparedPrimaryUnit(
       reservations,
@@ -1375,6 +1387,24 @@ function materializePhysicalProgram(
   bindPhysicalAbi(abi, plan, { ...reconciliation, slots, vectorHelper });
   if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory);
   else if (strings) fillNativeStringLiteralResources(reservations, strings);
+  const strictEq = nativePack?.number?.dynamicValues?.strictEq;
+  const stringEquals = nativePack?.equality?.equals;
+  if (record.nativeStrings?.plan.dynamicValues?.strictEqStrings && strictEq && stringEquals && nativePack) {
+    module.literalStringEquality = {
+      strictEq: strictEq.handle,
+      equals: stringEquals.handle,
+      string: nativePack.strings.layout.anyStrTypeIdx,
+      hashedString: nativePack.strings.layout.hashedStrTypeIdx,
+    };
+  }
+
+  if (accepted.options.mapTruthinessSites && nativePack?.number?.dynamicValues?.toBoolean)
+    recordTruthinessCarrier(module.types, {
+      check: nativePack.number.dynamicValues.toBoolean.handle,
+      boxedBoolean: nativePack.number.values.types.boxedBoolean.typeIndex,
+      ordinaryObject: realmInventory?.ordinaryObject.typeIndex,
+    });
+
   const realmValues = realm && fillNativeRealmResources(reservations, realm);
   if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack, realmInventory?.arrayIndexKey);
   if (vectorHelper) fillNativeVectorHelper(reservations, vectorHelper);

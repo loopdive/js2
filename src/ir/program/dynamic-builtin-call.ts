@@ -7,16 +7,16 @@
  * algorithms a method call writes at its site); any other built-in is the run-time abort, as it was before the caller
  * existed. None of them has a [[Construct]] ({@link heldNonConstructors}).
  */
-import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { STRING_FROM_CHAR_CODE_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { functionMethodRungs, type CallerCall, type FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import { heldAsValue, heldBuiltinRungs, type BuiltinRung } from "./dynamic-prototype-methods.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
-import { argumentCount, argumentOf, realmCall } from "./dynamic-realm-calls.js";
-import { forEachArgument } from "./dynamic-index-loop.js";
-import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
+import { argumentOf } from "./dynamic-realm-calls.js";
+import { CARRIER } from "./dynamic-value-types.js";
+import { fromCharCode, holdsFromCharCode } from "./string-method-algorithms.js";
 
 /** The most arguments a held built-in reads (`Object.defineProperty`'s three). */
 const BUILTIN_ARGUMENTS = 3;
@@ -24,9 +24,6 @@ const BUILTIN_ARGUMENTS = 3;
 /** The rungs of the built-ins a value of `program` may be. */
 const valueRungs = (program: LegalizationProgram): BuiltinRung[] =>
   heldBuiltinRungs(program).filter((rung) => heldAsValue(program, rung));
-
-const holdsFromCharCode = (program: LegalizationProgram): boolean =>
-  program.objects.realmFamilies.has("wrapper") && program.objects.methodValues.has(STRING_FROM_CHAR_CODE);
 
 /**
  * The built-in functions a value of `program` may be that the caller answers: Function.prototype's methods the source
@@ -68,26 +65,8 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
   if (!holdsFromCharCode(b.program)) return fixed(instr.result!);
   return builtinMethodChain(
     b,
-    [() => identityTest(b, instr, STRING_FROM_CHAR_CODE_ID, callee, (r) => fromCharCode(b, instr, vector, r))],
+    [() => identityTest(b, instr, STRING_FROM_CHAR_CODE_ID, callee, (r) => fromCharCode(b, call, r))],
     fixed,
     CARRIER,
   )(instr.result!);
-}
-
-/** Convert the argument vector left to right into one preallocated UTF-16 array. */
-function fromCharCode(b: FunctionMethodBuilders, instr: Call, vector: IrValueId, result: IrValueId): IrInstr[] {
-  const [count, buffer, zero] = [b.fresh(), b.fresh(), b.fresh()];
-  return [
-    argumentCount(vector, count),
-    realmCall("js.object.string-buffer", [count], buffer),
-    numberConst(0, zero),
-    ...forEachArgument(b, "fromCharCode index", vector, zero, count, (argument, index) => {
-      const numeric = b.fresh();
-      return [
-        ...b.toNumber(instr, argument, numeric),
-        realmCall("js.object.string-buffer-put", [buffer, index, numeric]),
-      ];
-    }),
-    carried(buffer, result),
-  ];
 }

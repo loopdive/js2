@@ -5,10 +5,11 @@
 // record the level that produced the measured artifact. The optimizer names a
 // timeout and keeps the #4586 retry's own failure readable.
 
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { withFakeWasmOpt } from "./helpers/fake-wasm-opt.js";
 import { compile } from "../src/index.ts";
 import { optimizeBinaryAsync } from "../src/optimize.ts";
 import {
@@ -21,7 +22,7 @@ import {
   takeLanePhase,
   writeLanePhase,
 } from "../scripts/lib/npm-compat-opt-budget.mjs";
-import { O4_TRY_TABLE_FLATTEN_OMISSION } from "../scripts/lib/npm-compat-perf.mjs";
+import { O4_BR_ON_FLATTEN_OMISSION, O4_TRY_TABLE_FLATTEN_OMISSION } from "../scripts/lib/npm-compat-perf.mjs";
 
 const TRY_TABLE_SOURCE = `
 /** @param {*} value */
@@ -35,29 +36,55 @@ export function guarded(value) {
 }
 `;
 
-async function withFakeWasmOpt<T>(script: string, run: () => Promise<T>): Promise<T> {
-  const fakeRoot = mkdtempSync(join(tmpdir(), "js2-wasm-opt-6742-"));
-  const fakeWasmOpt = join(fakeRoot, "wasm-opt");
-  writeFileSync(
-    fakeWasmOpt,
-    `#!/usr/bin/env node
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-if (args.includes("--help")) { console.log("--disable-compact-imports"); process.exit(0); }
-${script}
-`,
-  );
-  chmodSync(fakeWasmOpt, 0o755);
-  const previousPath = process.env.PATH;
-  process.env.PATH = [fakeRoot, dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter);
-  try {
-    return await run();
-  } finally {
-    if (previousPath === undefined) Reflect.deleteProperty(process.env, "PATH");
-    else process.env.PATH = previousPath;
-    rmSync(fakeRoot, { recursive: true, force: true });
-  }
+describe("complete optimizer rounds", () => {
+  // A custom section with one payload byte. Changing just that byte must
+  // schedule the next round even though the byte length is unchanged.
+  const input = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 0, 3, 1, 120, 0]);
+  const step = `const data = fs.readFileSync(args[0]);
+if (!args.includes("-O4") || !args.includes("-g")) process.exit(2);
+const index = data.length - 1;
+data[index]++;
+fs.writeFileSync(args[args.indexOf("-o") + 1], data);`;
+  it("uses one round by default and passes each full result to the next round", async () => {
+    await withFakeWasmOpt(step, async () => {
+      const options = { level: 4, preserveNames: true } as const;
+      const one = await optimizeBinaryAsync(input, options);
+      const two = await optimizeBinaryAsync(input, { ...options, passes: 2 });
+      expect([input.at(-1), one.binary.at(-1), two.binary.at(-1)]).toEqual([0, 1, 2]);
+      expect(two.warning).toBeUndefined();
+    });
+  });
+  it("stops on identical bytes, even in a fresh output buffer", async () => {
+    const result = await withFakeWasmOpt(
+      `
+const marker = __filename + ".used";
+if (fs.existsSync(marker)) process.exit(2);
+fs.writeFileSync(marker, "");
+fs.copyFileSync(args[0], args[args.indexOf("-o") + 1]);`,
+      () => optimizeBinaryAsync(input, { level: 4, passes: 4 }),
+    );
+    expect(result.optimized).toBe(true);
+    expect(result.binary).toEqual(input);
+    expect(result.warning).toBeUndefined();
+  });
+  it("keeps validated output and the warning when the next round declines", async () => {
+    const result = await withFakeWasmOpt(
+      `
+if (fs.readFileSync(args[0]).at(-1) === 1) {
+  process.stderr.write("declined second round");
+  process.exit(1);
 }
+${step}`,
+      () => optimizeBinaryAsync(input, { level: 4, passes: 4, preserveNames: true }),
+    );
+    expect(result.optimized).toBe(true);
+    expect(result.binary.at(-1)).toBe(1);
+    expect(result.warning).toContain("declined second round");
+  });
+  it.each([0, -1, 1.5, Infinity, NaN])("rejects an invalid round count %s", async (passes) => {
+    await expect(optimizeBinaryAsync(input, { passes })).rejects.toThrow(RangeError);
+  });
+});
 
 describe("#6732 — optimizer failure text", () => {
   it("names a timeout at the caller's timeoutMs instead of an opaque failure", async () => {
@@ -72,6 +99,29 @@ fs.copyFileSync(args[0], args[args.indexOf("-o") + 1]);`,
     expect(result.warning).toBe("wasm-opt -O2 failed: wasm-opt timed out after 1500 ms");
     expect(result.binary).toEqual(raw);
   }, 30_000);
+
+  it("retries the exact BrOn flatten rejection at O4 and preserves unrelated diagnostics", async () => {
+    const raw = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
+    const diagnostic = "Fatal: Unsupported instruction for Flatten: BrOn";
+    const fake = (text: string) => `if (args.includes("--skip-pass=flatten")) {
+  fs.copyFileSync(args[0], args[args.indexOf("-o") + 1]);
+  process.exit(0);
+}
+process.stderr.write(${JSON.stringify(text)});
+process.exit(1);`;
+    const accepted = await withFakeWasmOpt(fake(diagnostic), () => optimizeBinaryAsync(raw, { level: 4 }));
+    expect(accepted.optimized).toBe(true);
+    expect(accepted.warning).toBe(O4_BR_ON_FLATTEN_OMISSION);
+    for (const [level, message] of [
+      [3, diagnostic],
+      [4, diagnostic + "Cast"],
+      [4, diagnostic + "\n[wasm-validator error] unrelated failure"],
+    ] as const) {
+      const rejected = await withFakeWasmOpt(fake(message), () => optimizeBinaryAsync(raw, { level }));
+      expect(rejected.optimized).toBe(false);
+      expect(rejected.warning).toContain(message);
+    }
+  });
 
   it("keeps the #4586 retry's own failure ahead of Binaryen.js's source dump", async () => {
     const raw = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
@@ -206,7 +256,7 @@ describe("#6742 — budget-aware standalone optimization level", () => {
     expect(metadata.optimizationAttempts.map((a: { outcome: string }) => a.outcome)).toEqual(["timeout", "optimized"]);
   });
 
-  it("accepts only the #4586 Flatten omission as an O4 success", async () => {
+  it("accepts both recognized Flatten omissions only at O4", async () => {
     const { metadata } = await optimizeStandaloneLaneBinary(raw, {
       requestedLevel: 4,
       optimize: async () => ({ binary: out, optimized: true, warning: O4_TRY_TABLE_FLATTEN_OMISSION }),
@@ -214,6 +264,12 @@ describe("#6742 — budget-aware standalone optimization level", () => {
     expect(metadata.optimizationLevel).toBe(4);
     expect(metadata.optimizationOmittedPasses).toEqual(["flatten"]);
     expect(metadata).not.toHaveProperty("optimizationLevelReason");
+
+    const brOn = await optimizeStandaloneLaneBinary(raw, {
+      requestedLevel: 4,
+      optimize: async () => ({ binary: out, optimized: true, warning: O4_BR_ON_FLATTEN_OMISSION }),
+    });
+    expect(brOn.metadata).toMatchObject({ optimizationLevel: 4, optimizationOmittedPasses: ["flatten"] });
 
     // (#8054, ported from the #3781 receipt test) The omission is an O4 receipt only: below O4 the same warning, and
     // at O4 any other warning, did not produce the measured artifact.

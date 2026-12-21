@@ -478,8 +478,11 @@ export function carrierKindOf(
   if (
     feature === "js.object.get" ||
     feature === "js.object.scan-ascii-word" ||
+    feature === "js.object.try-ascii-word-entry" ||
     feature === "js.object.try-array-index-read" ||
     feature === "js.object.try-element-field-read" ||
+    feature === "js.object.try-array-backward-mask-scan" ||
+    feature === "js.object.try-cursor-slice-advance" ||
     feature === "js.object.try-array-tail-read"
   )
     return "dynamic";

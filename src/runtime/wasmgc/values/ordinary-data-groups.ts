@@ -2,6 +2,7 @@
 
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
+import { testEachKey } from "./builtin-function-property-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { buildExactObjectKeyMatch, buildObjectHintedIndex } from "./object-key-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
@@ -49,6 +50,66 @@ const ownFlags = (d: BuiltinFunctionPrototypeOperands, entry: number, writable: 
   { op: "i32.ne" },
   { op: "br_if", depth },
 ];
+
+/** Resolve only existing data. The ordinary access owns every miss,
+ * including realm-wide excluded names and a data payload of JS null. */
+export function buildOrdinaryOwnDataRead(
+  d: BuiltinFunctionPrototypeOperands,
+  string: number,
+  excluded: ReadonlyMap<number, readonly (readonly Instr[])[]>,
+): { locals: LocalDef[]; body: Instr[] } {
+  const [owner, scratch, entry, length] = [2, 3, 4, 5];
+  return {
+    locals: [
+      { name: "owner", type: nullable(d.objectTypeIdx) },
+      { name: "scratch", type: { kind: "anyref" } },
+      { name: "entry", type: nullable(d.entryTypeIdx) },
+      ...(excluded.size ? [{ name: "length", type: { kind: "i32" } as const }] : []),
+    ],
+    body: [
+      {
+        op: "block",
+        blockType: empty,
+        body: [
+          ...admitOrdinaryReceiver(d, owner, scratch),
+          get(1),
+          { op: "any.convert_extern" },
+          tee(scratch),
+          { op: "ref.test", typeIdx: string },
+          { op: "i32.eqz" },
+          miss,
+          ...(excluded.size
+            ? ([
+                get(scratch),
+                { op: "ref.cast", typeIdx: string },
+                { op: "struct.get", typeIdx: string, fieldIdx: 0 },
+                set(length),
+                ...[...excluded].flatMap(([width, keys]): Instr[] => [
+                  get(length),
+                  i32(width),
+                  { op: "i32.eq" },
+                  { op: "if", blockType: empty, then: testEachKey(d.sameValue, 1, keys, [{ op: "br_if", depth: 1 }]) },
+                ]),
+              ] satisfies Instr[])
+            : []),
+          get(owner),
+          { op: "ref.as_non_null" },
+          get(1),
+          { op: "call", funcIdx: d.findOrdinary },
+          tee(entry),
+          { op: "ref.is_null" },
+          miss,
+          ...ownFlags(d, entry, false),
+          get(entry),
+          { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.value },
+          { op: "extern.convert_any" },
+          { op: "return" },
+        ],
+      },
+      { op: "ref.null.extern" },
+    ],
+  };
+}
 
 function admitOrdinaryTable(d: BuiltinFunctionPrototypeOperands, owner: number, map: number, mask: number): Instr[] {
   return [

@@ -1,0 +1,189 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+
+import { BUILTIN_IDENTITY_ONLY_FLAG } from "../../../runtime/wasmgc/values/builtin-function-layouts.js";
+import { i32Const as n, ifEmpty, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import { EQ_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
+import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import type { Instr } from "../../../wasm/model/instructions.js";
+import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
+import { addPrototypeRetirement } from "./compact-record-parents.js";
+import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+
+const global = (index: number): Instr => ({ op: "global.get", index });
+const put = (index: number): Instr => ({ op: "global.set", index });
+const eq: Instr = { op: "ref.eq" };
+const isNull: Instr = { op: "ref.is_null" };
+const eqz: Instr = { op: "i32.eqz" };
+const miss: Instr = { op: "br_if", depth: 0 };
+const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
+
+/** Match the exact ArrayPush prefix: the canonical index key and both live
+ * links, ending at Object.prototype's null prototype. Only own probes move. */
+function pushPrefix(
+  mod: PhysicalModuleStorage,
+  slots: NativeReceiverSlots,
+  push: NonNullable<NativeReceiverSlots["arrayPush"]>,
+  ops: Instr[],
+) {
+  const calls = directCallMatcher(mod);
+  const field = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: slots.object, fieldIdx });
+  const parent = (binding: number): Instr[] => [global(binding), { op: "ref.cast", typeIdx: slots.object }];
+  const link = (receiver: number, binding: number, scratch: number): Instr[] => [
+    get(receiver),
+    field(OBJECT_FIELD.proto),
+    ...parent(binding),
+    { op: "local.tee", index: scratch },
+    eq,
+    eqz,
+    miss,
+  ];
+  const ownAbsent = (object: Instr[], key: number, fail: Instr): Instr[] => [
+    ...object,
+    get(key),
+    call(slots.findOwn),
+    isNull,
+    eqz,
+    fail,
+  ];
+  for (let i = 1; i < ops.length; i++) {
+    if (!calls(ops[i], push.indexKey)) continue;
+    const length = ops[i - 1],
+      save = ops[i + 1],
+      receiver = ops[i + 2],
+      prototype = ops[i + 6];
+    if (
+      length?.op !== "local.get" ||
+      save?.op !== "local.set" ||
+      receiver?.op !== "local.get" ||
+      prototype?.op !== "local.tee" ||
+      new Set([length.index, save.index, receiver.index, prototype.index]).size !== 4
+    )
+      return;
+    const first = link(receiver.index, push.arrayPrototype, prototype.index);
+    const second = link(prototype.index, push.objectPrototype, prototype.index);
+    const root = [get(prototype.index), field(OBJECT_FIELD.proto), isNull, eqz, miss];
+    const current = [get(prototype.index), { op: "ref.as_non_null" } as const];
+    const expected = [
+      ...first,
+      ...ownAbsent(current, save.index, miss),
+      ...second,
+      ...ownAbsent(current, save.index, miss),
+      ...root,
+    ];
+    if (
+      !expected.every((op, offset) => {
+        const actual = ops[i + 2 + offset];
+        return op.op === "call"
+          ? calls(actual, op.funcIdx)
+          : actual && Object.entries(op).every(([key, value]) => Reflect.get(actual, key) === value);
+      })
+    )
+      return;
+    const bail: Instr = { op: "br_if", depth: 1 };
+    return {
+      start: i + 2,
+      end: i + 2 + expected.length,
+      length,
+      links: [...first, ...second, ...root],
+      absences: [...ownAbsent(parent(push.arrayPrototype), save.index, bail), ...ownAbsent(current, save.index, bail)],
+      normalParents: [
+        ...parent(push.arrayPrototype),
+        field(OBJECT_FIELD.flags),
+        n(flags.arrayExotic | BUILTIN_IDENTITY_ONLY_FLAG),
+        { op: "i32.and" } as const,
+        n(flags.arrayExotic),
+        { op: "i32.eq" } as const,
+        get(prototype.index),
+        field(OBJECT_FIELD.flags),
+        n(flags.nullPrototype | BUILTIN_IDENTITY_ONLY_FLAG),
+        { op: "i32.and" } as const,
+        n(flags.nullPrototype),
+        { op: "i32.eq" } as const,
+        { op: "i32.and" } as const,
+      ],
+    };
+  }
+}
+
+/** Cache a contiguous run of checked missing indices on this realm's two
+ * intrinsic prototypes. A gap never extends the proof. Only native structural
+ * writer coverage permits the cache, and each push still checks both links. */
+export function installArrayPushAbsence(
+  mod: PhysicalModuleStorage,
+  slots: NativeReceiverSlots,
+  retireParents: number,
+  children: (op: Instr, rewrite: (ops: Instr[]) => Instr[]) => Instr,
+): void {
+  const push = slots.arrayPush;
+  if (!push || mod.imports.length) return;
+  const bindings = [push.arrayPrototype, push.objectPrototype];
+  if (new Set(bindings).size !== bindings.length || bindings.some((index) => !mod.globals[index])) return;
+  if (mod.exports.some(({ desc }) => desc.kind === "global" && bindings.includes(desc.index))) return;
+  let privateBindings = true;
+  for (const [i, fn] of mod.functions.entries()) {
+    if (i === slots.initialize) continue;
+    walkInstructionDag(fn.body, (op) => {
+      if (op.op === "global.set" && bindings.includes(op.index)) privateBindings = false;
+    });
+  }
+  if (!privateBindings) return;
+  const fn = mod.functions[push.function]!;
+  const block = fn.body[0];
+  if (block?.op !== "block" || block.blockType.kind !== "empty") return;
+  const plan = pushPrefix(mod, slots, push, block.body);
+  if (!plan) return;
+  const frontier = mod.globals.length;
+  mod.globals.push({ name: "arrayPushAbsentEnd", type: { kind: "i32" }, mutable: true, init: [n(0)] });
+  const check: Instr[] = [
+    plan.length,
+    global(frontier),
+    { op: "i32.ge_u" },
+    ifEmpty([
+      ...plan.absences,
+      plan.length,
+      global(frontier),
+      { op: "i32.eq" },
+      ifEmpty([...plan.normalParents, ifEmpty([plan.length, n(1), { op: "i32.add" }, put(frontier)])]),
+    ]),
+  ];
+  mod.functions[push.function] = {
+    ...fn,
+    body: [
+      {
+        ...block,
+        body: [...block.body.slice(0, plan.start), ...plan.links, ...check, ...block.body.slice(plan.end)],
+      },
+      ...fn.body.slice(1),
+    ],
+  };
+  // Only an initialized pair can give a nonzero frontier. In that case the
+  // private globals have passed the original native object casts.
+  addPrototypeRetirement(
+    mod.functions,
+    slots,
+    retireParents,
+    [
+      global(frontier),
+      {
+        op: "if",
+        blockType: { kind: "val", type: { kind: "i32" } },
+        then: [
+          ...bindings.flatMap((binding): Instr[] => [
+            get(0),
+            global(binding),
+            { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
+            eq,
+          ]),
+          { op: "i32.or" },
+        ],
+        else: [n(0)],
+      },
+    ],
+    [n(0), put(frontier)],
+    children,
+    bindings,
+  );
+}

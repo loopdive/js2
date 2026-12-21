@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instructions.js";
+import { EQ_HEAP_TYPE, I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 
 /** Actual dependencies of the complete existing SameValue dispatch. No provider is inferred from a signature. */
 export type ObjectSameValueResources = PrimitiveEqualityResources & (BigIntEqualityArm | NoBigIntEqualityArm);
@@ -13,8 +14,14 @@ interface PrimitiveEqualityResources {
    * IsStrictlyEqual's Number::equal (`f64.eq`: `NaN !== NaN`, `+0 === -0`).
    */
   readonly numberEquality?: "number-equal";
+  /** The issued native Number boxing uses i31 for exact signed integers. */
+  readonly i31NumberEquality?: true;
+  /** Reserved native JS object roots, including their declared subtypes. Used only by strict equality. */
+  readonly identityCarriers?: { readonly ordinary: TypeHandle; readonly closure: TypeHandle };
   readonly anyStrTypeIdx: TypeHandle;
   readonly strFlattenIdx: FuncHandle | undefined;
+  /** The Prepared helper accepts AnyString and flattens before its character loop. */
+  readonly stringEqualsFlattens?: true;
   readonly strEqualsIdx: FuncHandle | undefined;
 }
 interface BigIntEqualityArm {
@@ -34,7 +41,6 @@ interface NoBigIntEqualityArm {
 export function buildObjectSameValueBody(resources: ObjectSameValueResources): Instr[] {
   const { typeofNumIdx, typeofBoolIdx, unboxNumIdx, unboxBoolIdx, anyStrTypeIdx, strFlattenIdx, strEqualsIdx } =
     resources;
-  const EQ_HEAP = -19; // WasmGC `eq` abstract heap type
 
   // params: a=0, b=1 ; locals: aa=2 (anyref), ba=3 (anyref)
   const get = (index: number): Instr => ({ op: "local.get", index });
@@ -48,9 +54,9 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): I
   // The anyref temporaries are materialized before the string and identity comparisons.
   const refEqual = (): Instr[] => [
     get(2),
-    { op: "ref.cast", typeIdx: EQ_HEAP },
+    { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
     get(3),
-    { op: "ref.cast", typeIdx: EQ_HEAP },
+    { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
     { op: "ref.eq" },
   ];
   const constant = (value: number): Instr => ({ op: "i32.const", value });
@@ -61,24 +67,24 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): I
     else: alternate,
   });
   const refIdentityArm: Instr[] = [
-    ...testRef(2, EQ_HEAP),
-    ...testRef(3, EQ_HEAP),
+    ...testRef(2, EQ_HEAP_TYPE),
+    ...testRef(3, EQ_HEAP_TYPE),
     { op: "i32.and" },
     choose(refEqual(), [constant(0)]),
   ];
-  // String SameValue = value equality (flatten both, __str_equals); else ref
-  // identity. `__str_flatten`/`__str_equals` are resolved at the top of this
-  // same `ensureObjectRuntime` pass (object-runtime helpers already call them,
-  // e.g. __obj_hash/__obj_find), so the call indices are regime-consistent.
+  // The legacy caller retains its donated flatten sequence. Prepared
+  // equality owns flattening and can reject unequal lengths first.
+  const flatten: Instr[] =
+    !resources.stringEqualsFlattens && strFlattenIdx !== undefined ? [{ op: "call", funcIdx: strFlattenIdx }] : [];
   const stringEqual: Instr[] | undefined =
-    strFlattenIdx !== undefined && strEqualsIdx !== undefined && anyStrTypeIdx >= 0
+    strEqualsIdx !== undefined && anyStrTypeIdx >= 0 && (resources.stringEqualsFlattens || strFlattenIdx !== undefined)
       ? [
           get(2),
           { op: "ref.cast", typeIdx: anyStrTypeIdx },
-          { op: "call", funcIdx: strFlattenIdx },
+          ...flatten,
           get(3),
           { op: "ref.cast", typeIdx: anyStrTypeIdx },
-          { op: "call", funcIdx: strFlattenIdx },
+          ...flatten,
           { op: "call", funcIdx: strEqualsIdx },
         ]
       : undefined;
@@ -123,6 +129,23 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): I
             ...refEqual(),
             choose([constant(1)], stringEqual),
           ])
+        : []),
+      // Only a pair of i31s is comparable by payload identity. The normal
+      // number comparison still handles mixed boxes, NaN and signed zero.
+      ...(resources.i31NumberEquality
+        ? answerWhen([...testRef(2, I31_HEAP_TYPE), ...testRef(3, I31_HEAP_TYPE), { op: "i32.and" }], refEqual())
+        : []),
+      // Objects compare only by identity, even when the right value is from another carrier family.
+      ...(resources.identityCarriers
+        ? family(
+            [
+              ...testRef(2, resources.identityCarriers.ordinary),
+              ...testRef(2, resources.identityCarriers.closure),
+              { op: "i32.or" },
+            ],
+            testRef(3, EQ_HEAP_TYPE),
+            refEqual(),
+          )
         : []),
       ...taggedFamily(typeofNumIdx, numberEqual),
       ...taggedFamily(typeofBoolIdx, boolEqual),

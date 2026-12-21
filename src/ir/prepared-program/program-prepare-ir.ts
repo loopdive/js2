@@ -4,6 +4,7 @@ import { compileRegExpLiteralTable } from "../../regexp-compiler/literal-table.j
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import { forEachInstrDeep, mapNestedBuffers, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
+import type { PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 import { ownTypedIrProgramInput, ownTypedIrProgramOptions } from "../program/input.js";
 import type { TypedIrProgramInput, TypedIrProgramOptions } from "../program/input-contracts.js";
 import { createGvnCounters, type GvnCounters } from "../passes/gvn-core.js";
@@ -62,6 +63,7 @@ export function prepareTypedIrProgram(
   input: TypedIrProgramInput,
   options: TypedIrProgramOptions,
   counters: GvnCounters = createGvnCounters(),
+  inlineHeat?: PreparedCallHeat,
 ): IrProgramPreparationResult {
   assertCounters(counters);
   const resolved = ownTypedIrProgramOptions(options);
@@ -107,6 +109,7 @@ export function prepareTypedIrProgram(
     resolved.controls,
     counters,
     resolved.runtimePolicies,
+    inlineHeat,
   );
   const finalSource = { ...source, ...optimized };
   if (finalSource.runtimeSupport !== undefined) {

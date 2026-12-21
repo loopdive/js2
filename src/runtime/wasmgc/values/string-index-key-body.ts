@@ -1,11 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { wrapNativeWtf16String } from "./string-literal-bodies.js";
 import type { GlobalHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 
 export const SMALL_INDEX_KEY_COUNT = 16;
+export const CACHED_INDEX_KEY_LIMIT = 512;
 
 interface IndexKeyCache {
   readonly arrayType: TypeHandle;
   readonly global: GlobalHandle;
+  readonly lazy: {
+    readonly arrayType: TypeHandle;
+    readonly global: GlobalHandle;
+    readonly hashedType: TypeHandle;
+  };
 }
 
 /** ToString for unsigned integer property indices. */
@@ -22,13 +29,34 @@ export function buildStringIndexKeyDefinition(
   const get = (index: number): Instr => ({ op: "local.get", index });
   const set = (index: number): Instr => ({ op: "local.set", index });
   const n = (value: number): Instr => ({ op: "i32.const", value });
+  const newKey: Instr[] = [get(2), n(0), get(4)];
+  const saved = 5;
+  const readCache = (index: number): Instr => ({ op: "global.get", index });
   return {
     locals: [
       ...["remaining", "digits", "cursor"].map((name): LocalDef => ({ name, type: { kind: "i32" } })),
       { name: "data", type: { kind: "ref", typeIdx: dataType } },
+      ...(cache ? [{ name: "cached key", type: { kind: "ref_null" as const, typeIdx: flatType } }] : []),
     ],
     body: [
-      ...(cache ? smallIndexKey(cache) : []),
+      ...(cache
+        ? [
+            ...smallIndexKey(cache),
+            ...whenCacheable([
+              readCache(cache.lazy.global),
+              get(0),
+              { op: "array.get", typeIdx: cache.lazy.arrayType },
+              { op: "local.tee", index: saved },
+              { op: "ref.is_null" },
+              { op: "i32.eqz" },
+              {
+                op: "if",
+                blockType: { kind: "empty" },
+                then: [get(saved), { op: "extern.convert_any" }, { op: "return" }],
+              },
+            ]),
+          ]
+        : []),
       get(0),
       set(1),
       n(0),
@@ -79,9 +107,21 @@ export function buildStringIndexKeyDefinition(
           { op: "br_if", depth: 0 },
         ],
       },
-      get(2),
-      n(0),
-      get(4),
+      ...(cache
+        ? whenCacheable([
+            ...newKey,
+            ...wrapNativeWtf16String({ nativeStrTypeIdx: flatType, hashedStrTypeIdx: cache.lazy.hashedType }, 0),
+            set(saved),
+            readCache(cache.lazy.global),
+            get(0),
+            get(saved),
+            { op: "array.set", typeIdx: cache.lazy.arrayType },
+            get(saved),
+            { op: "extern.convert_any" },
+            { op: "return" },
+          ])
+        : []),
+      ...newKey,
       { op: "struct.new", typeIdx: flatType },
       { op: "extern.convert_any" },
     ],
@@ -105,5 +145,16 @@ function smallIndexKey(cache: IndexKeyCache): Instr[] {
         { op: "return" },
       ],
     },
+  ];
+}
+
+/** The original parameter remains the unsigned decimal index. Small keys have
+ * already returned, so only 16 through 511 can reach the lazy array access. */
+function whenCacheable(then: Instr[]): Instr[] {
+  return [
+    { op: "local.get", index: 0 },
+    { op: "i32.const", value: CACHED_INDEX_KEY_LIMIT },
+    { op: "i32.lt_u" },
+    { op: "if", blockType: { kind: "empty" }, then },
   ];
 }

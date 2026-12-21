@@ -46,16 +46,22 @@ import {
 import { lowerNativeConsoleLine } from "./host/console-lowering.js";
 import { lowerPreparedIn, lowerRuntimeIn } from "./objects/native-in.js";
 import { prototypeMethodCandidate } from "./analysis/prototype-method-targets.js";
+import { planScopeScanGuards, scopeScanClosureHint } from "./analysis/scope-scan-guards.js";
+import { SCOPE_SCAN_GUARD, scopeScanGuardHint } from "../shared/contracts/scope-scan-guard.js";
 import { scriptProperty, scriptPropertyReference, throwIfUnresolvable } from "./realm/script-property-reference.js";
 import * as functionObjects from "./functions/function-object-lowering.js";
+import { planScannerLookahead } from "./analysis/scanner-lookahead.js";
 import { planAsciiSwitch } from "./analysis/ascii-prefix-loop.js";
 import {
   lowerAsciiSwitchPlan,
   emitAsciiPrefixPlan,
   emitAsciiTerminatedFor,
   emitAsciiTokenRegionAt,
+  emitAsciiWordEntryAt,
 } from "./strings/ascii-prefix-lowering.js";
 import { lowerArrayTailRead } from "./arrays/array-tail-lowering.js";
+import { emitBackwardArrayScan, prepareBackwardScanMask, type BackwardMaskBinding } from "./arrays/backward-array-scan.js";
+import { planCursorSliceAdvance } from "./strings/cursor-slice-advance.js";
 import { carrierOperand } from "./functions/function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
@@ -2369,6 +2375,8 @@ function lowerStatementSequence(statements: readonly ts.Statement[], cx: LowerCt
     terminateImplicitSourceReturn(cx, []);
     return;
   }
+  if (stmts.length === 3 && lowerCursorSliceAdvance(stmts, cx)) return;
+  if (stmts.length === 1) emitBackwardArrayScan(stmts[0]!, cx, (name) => backwardMaskBinding(name, cx));
   const denseReduction = denseArrayReductionPlan(stmts);
   if (denseReduction) {
     lowerVarDecl(denseReduction.accumulatorDeclaration, cx);
@@ -2393,7 +2401,16 @@ function lowerStatementSequence(statements: readonly ts.Statement[], cx: LowerCt
     lowerTail(denseReduction.returnStatement, cx);
     return;
   }
+  cx = scannerLookahead(stmts, cx);
   for (let i = 0; i < stmts.length - 1; i++) {
+    if (ts.isIfStatement(stmts[i]!)) {
+      const covered = lowerScopeScanGuards(stmts, i, cx);
+      if (covered) {
+        i += covered - 1;
+        continue;
+      }
+    }
+    if (i === 0) emitAsciiWordEntryAt(stmts[i]!, cx);
     emitAsciiTokenRegionAt(stmts[i]!, cx, () => functionObjectLoweringHost(cx));
     const done = cx.sourceMap
       ? withNodeSourceSite(cx, stmts[i]!, () => lowerStatementListPrefix(stmts, i, cx))
@@ -2401,6 +2418,150 @@ function lowerStatementSequence(statements: readonly ts.Statement[], cx: LowerCt
     if (done) return;
   }
   lowerTail(stmts[stmts.length - 1]!, cx);
+}
+
+function scannerLookahead(stmts: readonly ts.Statement[], cx: LowerCtx): LowerCtx {
+  if (cx.returnType?.kind !== "dynamic" || cx.sourceMap || cx.objectEnvironment || cx.noEarlyReturn ||
+    !functionObjects.onPreparedDynamicLane(cx.resolver)) return cx;
+  const plan = planScannerLookahead(stmts);
+  const receiver = cx.scope.get("this");
+  if (!plan || receiver?.kind !== "local" || receiver.type.kind !== "dynamic") return cx;
+  if ([plan.first.name, plan.second.name].some((name) => {
+    const binding = cx.scope.get(name);
+    return binding && (!("type" in binding) || binding.type.kind !== "dynamic");
+  })) return cx;
+  const b = cx.builder;
+  const i32 = irVal({ kind: "i32" });
+  const int = (value: number) => b.emitConst({ kind: "i32", value }, i32);
+  const key = (name: string) => b.emitCoerceToExternref(b.emitStringConst(name));
+  const pair = b.emitCall(irIntrinsicFuncRef("js.object.try-scanner-lookahead"), [
+    b.emitCoerceToExternref(receiver.value), key(plan.first.position), key(plan.first.input),
+    int(plan.first.offset), int(plan.second.offset),
+  ], i32)!;
+  const hit = b.emitBinary("i32.ne", pair, int(-1), irBool());
+  return { ...cx, scannerLookahead: { builder: b, first: plan.first.initializer, second: plan.second.initializer, pair, hit } };
+}
+
+function lowerScopeScanGuards(stmts: readonly ts.Statement[], start: number, cx: LowerCtx): number {
+  if (cx.sourceMap || cx.objectEnvironment || cx.noEarlyReturn || !functionObjects.onPreparedDynamicLane(cx.resolver))
+    return 0;
+  const plan = planScopeScanGuards(stmts, start);
+  const receiver = cx.scope.get("this");
+  if (!plan || receiver?.kind !== "local" || receiver.type.kind !== "dynamic") return 0;
+  const name = cx.scope.get(plan.first.name.text);
+  if (!name || (name.kind !== "local" && name.kind !== "slot")) return 0;
+
+  // The recorded getter and scanner bind their masks in this same module,
+  // outside every function. Do not substitute any shadowing local, TDZ access,
+  // or getter-based global. The getter masks are only checked for purity.
+  const moduleMask = (id: ts.Identifier) =>
+    cx.scope.has(id.text) && cx.scope.get(id.text)?.kind !== "moduleGlobal" ? undefined : backwardMaskBinding(id, cx);
+  const getterMasks = plan.getterMasks.map((operand) => {
+    if (!ts.isIdentifier(operand)) return true;
+    const binding = moduleMask(operand);
+    const type = binding && asVal(binding.type);
+    if (type?.kind === "f64" || (type?.kind === "i32" && !type.symbol)) return true;
+    if (binding?.type.kind === "dynamic") return binding;
+  });
+  if (getterMasks.some((mask) => mask === undefined)) return 0;
+  const include = prepareBackwardScanMask(plan.scan.operands, moduleMask);
+  const exclude = prepareBackwardScanMask(plan.extra?.exclude ?? [], moduleMask);
+  if (!include || !exclude) return 0;
+
+  const b = cx.builder;
+  const i32 = irVal({ kind: "i32" });
+  const bool = irBool();
+  const integral = (number: number) => b.emitConst({ kind: "i32", value: number }, i32);
+  const literal = (text: string) => b.emitCoerceToExternref(b.emitStringConst(text));
+  const ref = irVal({ kind: "externref" });
+  const nil = () => b.emitConst({ kind: "null", ty: ref }, ref);
+  const mainMask = include(b);
+  const excludedMask = exclude(b);
+  const valid = mainMask.valid === undefined ? excludedMask.valid :
+    excludedMask.valid === undefined ? mainMask.valid :
+    b.emitBinary("i32.and", mainMask.valid, excludedMask.valid, bool);
+  const probe = () => b.emitCall(
+    irIntrinsicFuncRef(SCOPE_SCAN_GUARD),
+    [
+      b.emitCoerceToExternref(receiver.value),
+      b.emitCoerceToExternref(lowerDynamicStoreOperand(plan.first.name, cx)),
+      literal(plan.first.field!), literal(plan.second.field!), literal(plan.method),
+      literal(plan.first.literals[0]!), literal(plan.second.literals[0]!), literal(plan.scan.array), literal(plan.scan.bits),
+      mainMask.mask ?? integral(0),
+      mainMask.carrier ?? nil(),
+      ...[0, 1].map((i) => {
+        const mask = getterMasks[i];
+        return mask && mask !== true ? b.emitCoerceToExternref(mask.read()) : nil();
+      }),
+      plan.extra ? literal(plan.extra.method) : nil(),
+      plan.extra ? literal(plan.extra.getter) : nil(),
+      plan.extra ? literal(plan.extra.literal) : nil(),
+      excludedMask.mask ?? integral(0),
+      excludedMask.carrier ?? nil(),
+      ...[2, 3].map((i) => {
+        const mask = getterMasks[i];
+        return mask && mask !== true ? b.emitCoerceToExternref(mask.read()) : nil();
+      }),
+    ],
+    bool,
+    scopeScanGuardHint(plan.targets),
+  )!;
+  const hit = valid === undefined
+    ? probe()
+    : b.emitIfElseValue(valid, probe, () => b.emitConst({ kind: "i32", value: 0 }, bool), bool);
+  const covered = plan.extra ? 4 : 2;
+  const slowCx = { ...cx, scope: new Map(cx.scope) };
+  const miss = b.collectBodyInstrs(() => {
+    for (let i = 0; i < covered; i++) lowerStatementListPrefix(stmts, start + i, slowCx);
+  });
+  b.emitIfStmt({ cond: b.emitUnary("i32.eqz", hit, bool), then: miss, else: [] });
+  joinScopeStringEncodingFacts(cx.scope, [slowCx.scope]);
+  return covered;
+}
+
+function lowerCursorSliceAdvance(stmts: readonly ts.Statement[], cx: LowerCtx): boolean {
+  if (cx.sourceMap || cx.objectEnvironment || cx.noEarlyReturn || !functionObjects.onPreparedDynamicLane(cx.resolver))
+    return false;
+  const plan = planCursorSliceAdvance(stmts);
+  if (!plan) return false;
+  const receiver = cx.scope.get("this");
+  if (receiver?.kind !== "local" || receiver.type.kind !== "dynamic") return false;
+  const result = hoisting.matchingVarBinding(plan.declaration, cx.scope);
+  if (result) {
+    if (result.kind !== "slot" || result.type.kind !== "dynamic" || result.i32Storage) return false;
+  } else if (
+    cx.scope.has(plan.name) ||
+    cx.mutatedLets.has(plan.name) ||
+    cx.moduleBindings?.has(plan.name) ||
+    cx.resolver?.ownsEvalVar?.(plan.declaration) ||
+    cx.resolver?.ownsScriptVarProperty?.(plan.declaration)
+  )
+    return false;
+  const b = cx.builder;
+  const carrier = irVal({ kind: "externref" });
+  const literal = (text: string) => b.emitCoerceToExternref(b.emitStringConst(text));
+  const amount = b.emitCoerceToExternref(lowerDynamicStoreOperand(plan.amount, cx));
+  const slice = b.emitCall(
+    irIntrinsicFuncRef("js.object.try-cursor-slice-advance"),
+    [b.emitCoerceToExternref(receiver.value), literal(plan.input), literal(plan.position), amount],
+    carrier,
+  )!;
+  const value = b.emitIfElseValue(
+    b.emitRefIsNull(slice),
+    () => {
+      // The binding is private and the write expression never reads it.
+      // Keep exactly the original slice and cursor update on a miss.
+      const slow = lowerDynamicStoreOperand(plan.initializer, cx);
+      lowerStatementListPrefix([plan.advance], 0, cx);
+      return slow;
+    },
+    () => b.emitBox(slice, irDynamic()),
+    irDynamic(),
+  );
+  if (result) b.emitSlotWrite(result.slotIndex, value);
+  else cx.scope.set(plan.name, { kind: "local", value, type: irDynamic() });
+  lowerTail(plan.finish, cx);
+  return true;
 }
 
 /**
@@ -3139,6 +3300,13 @@ interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLow
   readonly builder: IrFunctionBuilder;
   /** Builder identity prevents a main-body proof leaking into lifted/nested bodies. */
   readonly booleanReturnBuilder?: IrFunctionBuilder;
+  readonly scannerLookahead?: {
+    readonly builder: IrFunctionBuilder;
+    readonly first: ts.Expression;
+    readonly second: ts.Expression;
+    readonly pair: IrValueId;
+    readonly hit: IrValueId;
+  };
   readonly stringNumericCoercion?: AstToIrOptions["stringNumericCoercion"];
   readonly numericThrow?: AstToIrOptions["numericThrow"];
   readonly unselected?: AstToIrOptions["unselected"];
@@ -4841,6 +5009,33 @@ function lowerResolvedModuleBindingRead(name: string, binding: ModuleBindingGlob
   return cx.builder.emitGlobalGet(binding.globalRef, binding.type);
 }
 
+/** A speculative mask may only load local values or actual lexical module
+ * storage. In particular it cannot invoke a global getter or move a TDZ error. */
+function backwardMaskBinding(name: ts.Identifier, cx: LowerCtx): BackwardMaskBinding | undefined {
+  if (cx.objectEnvironment) return;
+  const read = classifyIdentifierRead(name, cx);
+  if (read.kind === "module-binding") {
+    const { binding } = read;
+    if (!ts.isExternalModule(name.getSourceFile()) || (binding.tdzGlobalRef && !binding.omitTdzReadCheck)) return;
+    return { type: binding.type, read: () => lowerResolvedModuleBindingRead(name.text, binding, cx) };
+  }
+  if (read.kind !== "scope") return;
+  const p = read.binding;
+  if (p.kind === "moduleGlobal" && ts.isExternalModule(name.getSourceFile()))
+    return { type: p.type, read: () => cx.builder.emitGlobalGet(p.globalRef, p.type) };
+  if (p.kind === "local") return { type: p.type, read: () => p.value };
+  if (p.kind === "slot")
+    return {
+      type: p.asType ?? p.type,
+      read: () =>
+        p.i32Storage
+          ? readPromotedI32Slot(p.slotIndex, cx)
+          : p.asType
+            ? cx.builder.emitSlotReadAs(p.slotIndex, p.asType)
+            : cx.builder.emitSlotRead(p.slotIndex),
+    };
+}
+
 function lowerHostDateSnapshotExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId | undefined {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerHostDateSnapshotExpression(expr, cx));
@@ -5016,6 +5211,22 @@ function lowerAwaitExpression(expr: ts.AwaitExpression, cx: LowerCtx, hint: IrTy
 function lowerExpr(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerExpr(expr, cx, hint));
+  const lookahead = cx.scannerLookahead;
+  if (lookahead?.builder === cx.builder && (expr === lookahead.first || expr === lookahead.second)) {
+    const b = cx.builder;
+    const i32 = irVal({ kind: "i32" });
+    const first = expr === lookahead.first;
+    return b.emitIfElseValue(
+      lookahead.hit,
+      () => {
+        const operand = b.emitConst({ kind: "i32", value: first ? 0xffff : 16 }, i32);
+        const value = b.emitBinary(first ? "js.bitand" : "js.shr_u", lookahead.pair, operand, i32);
+        return b.emitBox(b.emitUnary("f64.convert_i32_s", value, IR_F64), irDynamic(JS_TAG_IDS.NumberF64));
+      },
+      () => lowerDynamicStoreOperand(expr, { ...cx, scannerLookahead: undefined }),
+      irDynamic(),
+    );
+  }
   if (cx.logicalVectorTypes === undefined) return lowerExprUnchecked(expr, cx, hint);
   const fact = cx.logicalVectorTypes.get(expr);
   const value = lowerExprUnchecked(expr, cx, hint);
@@ -7476,6 +7687,19 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     requireOwner: (ownerUnitId) =>
       requireMatchingLoweringPlanOwner("top-level function value", ownerUnitId, cx.ownerUnitId, cx.funcName),
     lowerExpression: (source) => lowerExpr(source, cx, irDynamic()),
+    lowerPureStringCandidate: (source) => {
+      if (ts.isStringLiteralLike(source)) return cx.builder.emitStringConst(source.text);
+      if (!ts.isIdentifier(source) || cx.objectEnvironment) return;
+      const read = classifyIdentifierRead(source, cx);
+      if (read.kind !== "scope") return;
+      const binding = read.binding;
+      if (
+        (binding.kind === "local" || binding.kind === "slot") &&
+        (binding.type.kind === "dynamic" || binding.type.kind === "string")
+      ) {
+        return lowerExpr(source, cx, irDynamic());
+      }
+    },
     boxConcrete: (value, type, source) => boxConcreteToDynamic(value, type, source, cx),
   };
 }
@@ -11874,7 +12098,7 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
     return;
   }
 
-  emitAsciiTerminatedFor(stmt, loopCx, {
+  emitAsciiTerminatedFor(stmt, { ...loopCx, allowRadix: !bodyOverride && !loopCx.objectEnvironment }, {
     cond: condInstrs,
     condValue: condResult,
     body: bodyInstrs,
@@ -16348,7 +16572,7 @@ function lowerClosureExpressionWithSignature(
   recordSourceMapDerived(cx, liftedIdentity, expr);
 
   const closure = cx.builder.emitClosureNew(liftedTarget, signature, captureFieldTypes, captureArgs, {
-    ...(functionObjects.onPreparedDynamicLane(cx.resolver) && { prototypeMethod: prototypeMethodCandidate(expr) }),
+    ...(functionObjects.onPreparedDynamicLane(cx.resolver) && { prototypeMethod: prototypeMethodCandidate(expr) ?? (ts.isFunctionExpression(expr) ? scopeScanClosureHint(expr) : undefined) }),
     ...(exact?.hostOneShot === true ? { hostOneShot: true } : {}),
     ...(exact?.domCallbackAuthority ? { domCallbackAuthority: exact.domCallbackAuthority } : {}),
   });

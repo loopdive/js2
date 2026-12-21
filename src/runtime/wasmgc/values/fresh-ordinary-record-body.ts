@@ -123,13 +123,35 @@ export function guardRecordPrototypes(
   ];
 }
 
+/** The first insertion stores the canonical key and a data value, with no accessor halves. */
+export function freshOrdinaryDataEntry(
+  typeIdx: TypeHandle,
+  key: readonly Instr[],
+  value: readonly Instr[],
+  attributes: number,
+  sequence: number,
+): Instr[] {
+  return [
+    ...key,
+    ...value,
+    num(attributes),
+    num(sequence),
+    { op: "ref.null", typeIdx: flags.noneHeap },
+    { op: "ref.null", typeIdx: flags.noneHeap },
+    { op: "struct.new", typeIdx },
+  ];
+}
+
+export function publishFreshTableCount(typeIdx: TypeHandle, receiver: number, count: number): Instr[] {
+  return [OBJECT_FIELD.count, OBJECT_FIELD.nextSeq].flatMap((fieldIdx): Instr[] => [
+    get(receiver),
+    num(count),
+    { op: "struct.set", typeIdx, fieldIdx },
+  ]);
+}
+
 function initializeTable(d: Bindings, keys: readonly number[], values: readonly number[]): Instr[] {
   const mask = NATIVE_OBJECT_INITIAL_CAPACITY - 1;
-  const count = (fieldIdx: number): Instr[] => [
-    get(object),
-    num(keys.length),
-    { op: "struct.set", typeIdx: d.objectType, fieldIdx },
-  ];
   return [
     ...keys.flatMap((key, sequence): Instr[] => [
       get(table),
@@ -137,20 +159,16 @@ function initializeTable(d: Bindings, keys: readonly number[], values: readonly 
       ...(sequence === 0 ? [] : [num(sequence * FRESH_RECORD_SLOT_BITS), { op: "i32.shr_u" } as const]),
       num(mask),
       { op: "i32.and" },
-      get(key),
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
-      get(values[sequence]!),
-      { op: "any.convert_extern" },
-      num(flags.writable | flags.enumerable | flags.configurable),
-      num(sequence),
-      { op: "ref.null", typeIdx: flags.noneHeap },
-      { op: "ref.null", typeIdx: flags.noneHeap },
-      { op: "struct.new", typeIdx: d.entryType },
+      ...freshOrdinaryDataEntry(
+        d.entryType,
+        [get(key), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: EQ_HEAP_TYPE }],
+        [get(values[sequence]!), { op: "any.convert_extern" }],
+        flags.writable | flags.enumerable | flags.configurable,
+        sequence,
+      ),
       { op: "array.set", typeIdx: d.mapType },
     ]),
-    ...count(OBJECT_FIELD.count),
-    ...count(OBJECT_FIELD.nextSeq),
+    ...publishFreshTableCount(d.objectType, object, keys.length),
   ];
 }
 

@@ -716,6 +716,7 @@ export function fillNativeInvocationResources(
   owner.filled = true;
   return {
     globals: [state.currentThis, state.argc, state.extrasArgv],
+    typeError: { construct: failure.newTypeError, tag: exceptionTag },
     sourceMethods: {
       undefinedGlobal: state.undefinedGlobal,
       dispatchers: pack.methods.map((row) => ({ handle: row.function.handle, arity: row.arity })),
@@ -730,6 +731,7 @@ export function fillNativeInvocationResources(
           allocation: row.shape.type.typeIndex,
           self: row.signature.liftedSelfTypeIndex,
           arity: row.signature.info.paramTypes.length,
+          unitId: row.unitId,
         })),
     },
     argumentHelpers: [

@@ -46,6 +46,9 @@ export interface IrLowerResolver {
   resolveFunc(ref: IrFuncRef): number;
   /** Exact post-call carrier adaptation for a provider with a legacy ABI. */
   callResultAdapter?(ref: IrFuncRef): "native-string-from-externref" | undefined;
+  /** Record semantic ToBoolean sites only for an explicitly selected profile build. */
+  readonly truthProfileUnit?: string;
+  readonly callTargetProfileUnit?: string;
   /** A selected call whose physical provider can supply its constant realm value directly. */
   constantRealmIntrinsic?(call: IrInstrCall): readonly Instr[] | undefined;
   resolveGlobal(ref: IrGlobalRef): number;

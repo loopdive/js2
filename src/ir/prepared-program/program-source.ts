@@ -1373,11 +1373,26 @@ export function prepareIrProgramSources(
     const readBaseOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const readBase = readBaseOrigin && { unitId: createDerivedIrUnitId(readBaseOrigin), name: "__property_read_base" };
-    const toPrimitiveOwner = identity.moduleInitUnitIdBySourceFile.get(input.entrySource);
+    // A re-export-only entry can have no initializer. A selected startup module
+    // can own the shared helpers without changing when any source code runs.
+    const initializers = identity.moduleInitUnitIdBySourceFile;
+    const helperSource = initializers.has(input.entrySource)
+      ? input.entrySource
+      : startupSources.find((source) => initializers.has(source));
+    // A functions-only graph can still need recursive conversion helpers.
+    // Use a real terminal as provenance without creating a startup call.
+    const initializer = helperSource && initializers.get(helperSource);
+    const recursiveOwner =
+      initializer ??
+      entryOwner?.id ??
+      inventory.terminalUnits.find((unit) =>
+        startupSources.some((source) => identity.sourceIdBySourceFile.get(source) === unit.sourceId),
+      )?.id;
     const contractOptions = {
       literalCode: code,
       numberFormatOwner: entryId,
-      toPrimitiveOwner,
+      toPrimitiveOwner: initializer,
+      recursiveOwner,
       identity,
       propertyReadBase: readBase,
       moduleExports,
@@ -1573,6 +1588,7 @@ export function prepareIrProgramSources(
       });
     }
     nativeFamily?.assertCurrent();
+    const { toPrimitiveOwner } = dynamicContracts;
     if (toPrimitiveOwner) {
       diagnostic.active = toPrimitiveOwner;
       const shared = liftSourceToPrimitiveHelpers(units, toPrimitiveOwner, functions, derivedUnits);

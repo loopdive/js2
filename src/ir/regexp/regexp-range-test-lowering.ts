@@ -18,10 +18,19 @@ export function lowerRegExpLineTerminatorRange(
   ordinary: () => IrValueId,
 ): IrValueId {
   const keys = plan.keys.map((key) => b.emitStringConst(key));
+  return regexpBooleanProbe(
+    b, "js.object.try-regexp-line-terminator-range", [regexp, callee, receiver, ...keys], ordinary,
+  );
+}
+
+export function regexpBooleanProbe(
+  b: IrFunctionBuilder,
+  operation: "js.object.try-regexp-line-terminator-range" | "js.object.try-regexp-test",
+  args: readonly IrValueId[],
+  ordinary: () => IrValueId,
+): IrValueId {
   const result = b.emitCall(
-    irIntrinsicFuncRef("js.object.try-regexp-line-terminator-range"),
-    [regexp, callee, receiver, ...keys].map((value) => b.emitCoerceToExternref(value)),
-    i32,
+    irIntrinsicFuncRef(operation), args.map((value) => b.emitCoerceToExternref(value)), i32,
   )!;
   const zero = b.emitConst({ kind: "i32", value: 0 }, i32);
   const missed = b.emitBinary("i32.lt_s", result, zero, irBool());

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ASCII_TOKEN_REGION_BITMAP, ASCII_TOKEN_REGION_PARAMETERS } from "../../shared/contracts/ascii-token-region.js";
+import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../shared/contracts/ascii-word-entry.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
 import {
   FRESH_RECORD_OPERANDS,
@@ -73,8 +74,34 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-tail-read": declaration("js.object.try-array-tail-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.try-array-backward-mask-scan": declaration(
+    "js.object.try-array-backward-mask-scan",
+    [EXTERNAL, EXTERNAL, EXTERNAL, I32, EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.try-scope-scan-guard": declaration(
+    "js.object.try-scope-scan-guard",
+    [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, I32, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, I32, EXTERNAL, EXTERNAL, EXTERNAL],
+    [BOOLEAN],
+  ),
   "js.object.try-array-index-read": declaration("js.object.try-array-index-read", [EXTERNAL, FLAGS], [EXTERNAL]),
   "js.object.try-element-field-read": declaration("js.object.try-element-field-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.try-read-string-prototype-data": declaration(
+    "js.object.try-read-string-prototype-data",
+    [EXTERNAL, EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.try-cursor-slice-advance": declaration(
+    "js.object.try-cursor-slice-advance",
+    [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.try-read-function-prototype-data": declaration(
+    "js.object.try-read-function-prototype-data",
+    [EXTERNAL, EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.try-read-own-data": declaration("js.object.try-read-own-data", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-copy-own-data": declaration("js.object.try-copy-own-data", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-copy-four-own-data": declaration(
     "js.object.try-copy-four-own-data",
@@ -278,11 +305,31 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     ],
     [EXTERNAL],
   ),
+  "js.object.try-ascii-radix-reduction": declaration(
+    "js.object.try-ascii-radix-reduction", [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, I32], [FLAGS],
+  ),
+  "js.object.try-scanner-lookahead": declaration(
+    "js.object.try-scanner-lookahead", [EXTERNAL, EXTERNAL, EXTERNAL, I32, I32], [I32],
+  ),
+  "js.object.try-ascii-word-entry": declaration(
+    "js.object.try-ascii-word-entry",
+    [
+      ...Array.from({ length: ASCII_WORD_ENTRY_BITMAP }, () => EXTERNAL),
+      ...Array.from({ length: ASCII_WORD_ENTRY_PARAMETERS - ASCII_WORD_ENTRY_BITMAP }, () => I32),
+    ],
+    [EXTERNAL],
+  ),
   "js.object.ascii-switch-exit": declaration(
     "js.object.ascii-switch-exit",
     [EXTERNAL, EXTERNAL, EXTERNAL, I32, I32, I32, I32, I32, I32, I32, I32],
     [I32],
   ),
+  "js.object.can-skip-literal-regexp-replace": declaration(
+    "js.object.can-skip-literal-regexp-replace",
+    [EXTERNAL, EXTERNAL, EXTERNAL],
+    [BOOLEAN],
+  ),
+  "js.object.try-regexp-test": declaration("js.object.try-regexp-test", [EXTERNAL, EXTERNAL], [I32]),
   "js.object.try-regexp-line-terminator-range": declaration(
     "js.object.try-regexp-line-terminator-range",
     [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL],

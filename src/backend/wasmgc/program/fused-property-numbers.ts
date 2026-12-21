@@ -5,7 +5,7 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
-import { readIdentityComparison, receiverPaths } from "./receiver-paths.js";
+import { inlineReturnedIdentity, readIdentityComparison, receiverPaths } from "./receiver-paths.js";
 
 import type { NativeNumberSlots } from "./number-projection.js";
 
@@ -24,6 +24,8 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
   getters: readonly number[],
   object: number | undefined,
   children: (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr,
+  onObjectIdentity?: (index: number) => void,
+  onBuiltinIdentity?: (index: number) => void,
 ): M {
   const tests = new Set([slots.isNumber, ...slots.primitiveTests]);
   const index = (op: Extract<Instr, { op: "call" }>) => physicalFunctionIndex(mod, op.funcIdx);
@@ -121,7 +123,10 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
           if (identity && op.op === "call" && index(op) === identity.strictEq) {
             const type = mod.functions[identity.strictEq]!.typeIdx;
             if (right?.op === "call" && identity.getters.has(index(right)) && fromProperty(ops, i - 2)) {
-              builtin ??= append(readIdentityComparison(type, { kind: "proven" }));
+              if (builtin === undefined) {
+                builtin = append(readIdentityComparison(type, { kind: "proven" }));
+                onBuiltinIdentity?.(builtin);
+              }
               out.push({ ...op, funcIdx: builtin });
               continue;
             }
@@ -130,6 +135,20 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
             const sig = entries[fn.typeIdx]?.definition;
             const parameter =
               right?.op === "local.get" && sig?.kind === "func" && sig.params[right.index]?.kind === "anyref";
+            const left = ops[i - 2];
+            if (
+              object !== undefined &&
+              left?.op === "local.get" &&
+              right?.op === "local.get" &&
+              out.at(-2) === left &&
+              out.at(-1) === right &&
+              paths.returnedBase(ops, i - 2)
+            ) {
+              // No observable instruction lies between these loads. Keep
+              // the original order and target on the primitive edge.
+              out.splice(-2, 2, ...inlineReturnedIdentity(left, right, object, op));
+              continue;
+            }
             if (object !== undefined && (fromProperty(ops, i - 1) || (parameter && fromProperty(ops, i - 2)))) {
               field ??= append(readIdentityComparison(type, { kind: "guarded", object, strictEq: identity.strictEq }));
               out.push({ ...op, funcIdx: field });
@@ -221,5 +240,6 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
     }),
   };
   projected.functions.push(...extra);
+  if (field !== undefined) onObjectIdentity?.(field);
   return projected;
 }

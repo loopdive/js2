@@ -218,9 +218,11 @@ export function childLaneFailureDiagnostic(lane, child) {
   return `${lane} lane child exited ${status ?? signal ?? "abnormally"}: ${tail ?? "no output"}`;
 }
 
-/** The one tolerated O4 deviation (#4586): Flatten cannot read `try_table`. */
+/** Report unsupported constructs that omit only the O4 Flatten pass. */
 export const O4_TRY_TABLE_FLATTEN_OMISSION =
   "wasm-opt -O4 omitted Binaryen's unsupported flatten pass for standardized try_table output; all remaining O4 passes completed.";
+export const O4_BR_ON_FLATTEN_OMISSION =
+  "wasm-opt -O4 omitted Binaryen's unsupported flatten pass for br_on_non_null output; all remaining O4 passes completed.";
 
 /** (#8054) One package's perf record: the two standalone lanes, keyed `standalone` and `standaloneDynamic`. */
 export function packagePerfRecord(sampleOp, lanes) {

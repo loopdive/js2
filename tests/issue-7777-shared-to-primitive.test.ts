@@ -12,16 +12,20 @@ import { describe, expect, it } from "vitest";
 import { BIGINT_ABORT } from "../src/ir/program/dynamic-bigint.js";
 import {
   compile,
+  requiredPreparedAbortBodies,
   requiredPreparedAbortSites,
+  requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
 import {
   abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
+  preparedOptions,
   runnerOptions,
   yieldToRpc,
 } from "./helpers/prepared-node-agreement.js";
+import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { watCallTargets, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
@@ -140,6 +144,38 @@ out += ":" + trace;`;
       // No conversion, no helper: its algorithm would ask the program for the dispatcher.
       const quiet = "var o = { a: 1 };\nvar f = function () { return 1; };\nif (f() !== 1 || o.a !== 1) throw 1;";
       expect((await emitted(quiet)).helpers).toEqual([]);
+    },
+    SLOW,
+  );
+
+  it(
+    "shares conversions through a re-export-only entry with an initializing dependency",
+    async () => {
+      const result = await compileMultiAfterRpc(
+        {
+          "entry.ts": 'export { probe } from "./dependency";',
+          "dependency.ts": `
+            var calls = 0;
+            export function probe(): number {
+              var input = [[1, 2], { toString() { calls++; return "object"; } }, null];
+              return input.join("|") === "1,2|object|" ? calls : -1;
+            }
+          `,
+        },
+        "entry.ts",
+        { ...preparedOptions(), deferTopLevelInit: true, emitWat: true },
+      );
+      expect(result.errors.map(({ message }) => message)).toEqual([]);
+      expect(requiredPreparedEmission(result)?.target).toBe("standalone");
+      expect(requiredPreparedAbortBodies(result)).toEqual([]);
+      const helpers = watFunctionNames(result.wat!).filter((name) => name.startsWith("__to_primitive_"));
+      expect(helpers).toContain("__to_primitive_object_string");
+      expect(new Set(helpers).size).toBe(helpers.length);
+      const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(result.binary)));
+      (exports.__module_init as () => void)();
+      const probe = exports.probe as () => number;
+      expect(probe()).toBe(1);
+      expect(probe()).toBe(2);
     },
     SLOW,
   );

@@ -180,6 +180,7 @@ type InstrBase =
   | { op: "if"; blockType: BlockType; then: Instr[]; else?: Instr[] }
   | { op: "br"; depth: number }
   | { op: "br_if"; depth: number }
+  | { op: "br_on_non_null"; depth: number }
   // #2952 slice 4 — full payload (was a stub the encoder rejected, #1939):
   // pops an i32 selector; branches to targets[selector], or defaultDepth
   // when the selector is out of range. Field names match the depth-bump
@@ -187,7 +188,13 @@ type InstrBase =
   | { op: "br_table"; targets: number[]; defaultDepth: number }
   | { op: "return" }
   | { op: "end" }
-  | { op: "call"; funcIdx: FuncHandle; prototypeMethod?: string }
+  | {
+      op: "call";
+      funcIdx: FuncHandle;
+      prototypeMethod?: string;
+      truthProfile?: { unitId: string; value: number };
+      callTargetProfile?: { unitId: string; value: number };
+    }
   | { op: "return_call"; funcIdx: FuncHandle }
   | { op: "call_indirect"; typeIdx: TypeHandle; tableIdx: number }
   | { op: "drop" }
@@ -216,6 +223,7 @@ type InstrBase =
   | { op: "ref.cast"; typeIdx: TypeHandle }
   | { op: "ref.cast_null"; typeIdx: TypeHandle }
   | { op: "ref.test"; typeIdx: TypeHandle }
+  | { op: "ref.test_null.eq" }
   | { op: "ref.eq" }
   | { op: "ref.func"; funcIdx: FuncHandle }
   | { op: "call_ref"; typeIdx: TypeHandle }

@@ -9,7 +9,10 @@
  * protocol, `split`'s, and `concat`'s variadic arguments.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { NativeStringPrototypeAlgorithm } from "../../runtime/contracts/native-realm-catalog.js";
+import {
+  STRING_FROM_CHAR_CODE,
+  type NativeStringPrototypeAlgorithm,
+} from "../../runtime/contracts/native-realm-catalog.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { stringConcat } from "./dynamic-string-concat.js";
@@ -20,9 +23,33 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { regexpMatchOrSearch, regexpReplace, unlessIsRegExp } from "./dynamic-regexp-test.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
+import { callArguments } from "./dynamic-index-loop.js";
+import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, type Positions } from "./string-positions.js";
 import { argumentString } from "./string-operands.js";
+
+export function holdsFromCharCode(program: LegalizationProgram): boolean {
+  return program.objects.realmFamilies.has("wrapper") && program.objects.methodValues.has(STRING_FROM_CHAR_CODE);
+}
+
+/** Convert the arguments left to right into one preallocated UTF-16 array. Fixed calls use the scalar arguments. */
+export function fromCharCode(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  const [count, buffer] = [b.fresh(), b.fresh()];
+  const input = callArguments(b, "fromCharCode index", call, count);
+  return [
+    input.count,
+    realmCall("js.object.string-buffer", [count], buffer),
+    ...input.each((argument, index) => {
+      const numeric = b.fresh();
+      return [
+        ...b.toNumber(call.instr, argument, numeric),
+        realmCall("js.object.string-buffer-put", [buffer, index, numeric]),
+      ];
+    }),
+    carried(buffer, result),
+  ];
+}
 
 /** How a method converts an argument, and what it takes where the call passes none. */
 type Argument =

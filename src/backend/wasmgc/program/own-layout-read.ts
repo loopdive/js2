@@ -2,15 +2,9 @@
 
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as descriptor } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
-import {
-  localGet as get,
-  localSet as set,
-  localTee as tee,
-  i32Const as n,
-} from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { localGet as get, localTee as tee, i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
-import type { HelperLookup } from "./receiver-helper-lookup.js";
-import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 // Only fuse an adjacent non-null and descriptor check. No operation between
 // the raw lookup and the second check can mutate the descriptor or run JS.
@@ -45,32 +39,16 @@ export function descriptorUse(ops: Instr[], start: number, entry: number) {
 
 // Re-resolve a stale entry before assigning the original destination. It may alias the input.
 export function readOwnLayout(
-  base: Instr,
   slots: NativeReceiverSlots,
-  lookup: HelperLookup,
   slot: number,
   view: number,
   cell: number,
-  reuse: boolean,
   fallback: Instr[],
   use: ReturnType<typeof descriptorUse>,
+  initializedView = false,
 ): Instr {
   const empty = { kind: "empty" } as const;
   const miss: Instr = { op: "br_if", depth: 0 };
-  const init: Instr[] = reuse
-    ? []
-    : [
-        { op: "ref.null", typeIdx: slots.propMap },
-        set(view),
-        base,
-        { op: "ref.test", typeIdx: lookup.receiver },
-        { op: "i32.eqz" },
-        miss,
-        base,
-        { op: "ref.cast", typeIdx: lookup.receiver },
-        { op: "struct.get", typeIdx: lookup.receiver, fieldIdx: lookup.resolved },
-        set(view),
-      ];
   // With no consumer guard an absent cell is a valid result. Only a tombstone needs a fresh lookup.
   const check: Instr[] = use
     ? [miss, get(cell), ...use.check, miss, get(cell), use.save]
@@ -97,13 +75,10 @@ export function readOwnLayout(
         op: "block",
         blockType: empty,
         body: [
-          ...init,
-          get(view),
-          { op: "ref.is_null" },
-          miss,
+          ...(initializedView ? [] : [get(view), { op: "ref.is_null" } as const, miss]),
           get(view),
           n(slot),
-          { op: "array.get", typeIdx: slots.propMap },
+          { op: "array.get", typeIdx: receiverViewType(slots) },
           tee(cell),
           { op: "ref.is_null" },
           ...check,

@@ -142,12 +142,21 @@ const intEdges = [
   2 ** 32 + 1,
   -(2 ** 32),
   -(2 ** 32) - 1,
+  2 ** 63 - 1024,
+  -(2 ** 63 - 1024),
   2 ** 63,
+  -(2 ** 63),
   2 ** 63 + 2048,
+  -(2 ** 63 + 2048),
   2 ** 64 + 4096,
   2 ** 65 + 8192,
   -(2 ** 64) - 4096,
   2 ** 80,
+  2 ** 84 - 2 ** 31,
+  -(2 ** 84 - 2 ** 31),
+  2 ** 84,
+  -(2 ** 84),
+  2 ** 84 + 2 ** 32,
   1e20,
   -1e20,
   Number.MAX_VALUE,
@@ -210,30 +219,33 @@ describe("exact emitted integer operations", () => {
         expect(body.slice(-3)).toEqual([{ op: "local.get", index: 7 }, { op: "i32.mul" }, { op: "f64.convert_i32_s" }]);
     },
   );
-  it("retains independent bit decomposition constants, scratch indices and sign branches", () => {
+  it("guards saturating truncation with the i64 range and keeps the exact wide fallback", () => {
     const out: Instr[] = [];
     int32.emitWasmInt32Coercion(out, scratch);
-    expect(out.slice(0, 10)).toEqual([
+    expect(out.slice(0, 6)).toEqual([
       { op: "i64.reinterpret_f64" },
-      { op: "local.set", index: 3 },
-      { op: "local.get", index: 3 },
-      { op: "i64.const", value: 52n },
-      { op: "i64.shr_u" },
-      { op: "i64.const", value: 0x7ffn },
-      { op: "i64.and" },
-      { op: "i64.const", value: 1023n },
-      { op: "i64.sub" },
-      { op: "local.set", index: 4 },
+      { op: "local.tee", index: 3 },
+      { op: "f64.reinterpret_i64" },
+      { op: "f64.abs" },
+      { op: "f64.const", value: 2 ** 63 },
+      { op: "f64.lt" },
     ]);
-    expect(out.at(-1)).toEqual({
+    const choose = out.at(-1);
+    expect(choose?.op).toBe("if");
+    if (choose?.op !== "if") throw new Error("Missing range guard");
+    expect(choose.then).toEqual([
+      { op: "local.get", index: 3 },
+      { op: "f64.reinterpret_i64" },
+      { op: "i64.trunc_sat_f64_s" },
+      { op: "i32.wrap_i64" },
+    ]);
+    expect(choose.else).toContainEqual({ op: "local.tee", index: 4 });
+    expect(choose.else).toContainEqual({ op: "i64.const", value: 84n });
+    expect(choose.else?.at(-1)).toMatchObject({
       op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [{ op: "i32.const", value: 0 }, { op: "local.get", index: 6 }, { op: "i32.wrap_i64" }, { op: "i32.sub" }],
-      else: [{ op: "local.get", index: 6 }, { op: "i32.wrap_i64" }],
+      then: [{ op: "i32.const", value: 0 }],
+      else: expect.arrayContaining([{ op: "i64.shl" }, { op: "local.set", index: 6 }]),
     });
-    expect(out).toContainEqual({ op: "i64.const", value: 83n });
-    expect(out).toContainEqual({ op: "i64.const", value: 0xfffffffffffffn });
-    expect(out).toContainEqual({ op: "i64.const", value: 0x10000000000000n });
   });
   it("executes exact signed and unsigned low32 patterns through real Wasm", async () => {
     const invoke = await instantiate(integerBinary(int32, "coercion"));

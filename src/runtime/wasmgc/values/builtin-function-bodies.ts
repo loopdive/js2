@@ -240,6 +240,82 @@ export function branchOnBuiltinMetadata(d: Pick<BuiltinFunctionBodyOperands, "en
     { op: "br_if", depth: 0 },
   ]);
 }
+/** The immutable metadata id selects a bucket, never an ordinal. Keep the
+ * complete identity check and original order even for colliding ids. Limit
+ * branch depth independently of catalog size and the range of sparse ids. */
+function dispatchBuiltinOrdinal(d: BuiltinFunctionBodyOperands): Instr[] {
+  const size = 2 ** Math.min(6, Math.ceil(Math.log2(Math.max(1, d.entries.length))));
+  const buckets = Array.from({ length: size }, (): Instr[] => []);
+  const select: Instr[] = [];
+  for (const typeIdx of new Set(d.entries.map((entry) => entry.metadataTypeIdx))) {
+    select.push(
+      get(1),
+      { op: "ref.test", typeIdx },
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: [
+          get(1),
+          { op: "ref.cast", typeIdx },
+          { op: "struct.get", typeIdx, fieldIdx: BFN_ID_FIELD_IDX },
+          { op: "br", depth: 1 },
+        ],
+      },
+    );
+  }
+  // A closure without builtin metadata is a source function.
+  select.push({ op: "i32.const", value: sourceClosureOrdinal(d) }, { op: "return" });
+  let code: Instr[] = [
+    { op: "block", blockType: { kind: "val", type: { kind: "i32" } }, body: select },
+    { op: "i32.const", value: size - 1 },
+    { op: "i32.and" },
+    { op: "br_table", targets: buckets.map((_, i) => i), defaultDepth: size },
+  ];
+  for (const [index, entry] of d.entries.entries()) {
+    const checks: Instr[] = [
+      get(1),
+      { op: "ref.test", typeIdx: entry.typeIdx },
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: [
+          get(1),
+          { op: "ref.cast", typeIdx: entry.typeIdx },
+          { op: "struct.get", typeIdx: entry.typeIdx, fieldIdx: BFN_ID_FIELD_IDX },
+          { op: "i32.const", value: entry.metadataId },
+          { op: "i32.eq" },
+          get(1),
+          { op: "ref.cast", typeIdx: entry.typeIdx },
+          { op: "struct.get", typeIdx: entry.typeIdx, fieldIdx: BUILTIN_FUNCTION_REALM_FIELD },
+          global(d.realm),
+          { op: "ref.eq" },
+          { op: "i32.and" },
+          get(1),
+          { op: "ref.cast", typeIdx: entry.typeIdx },
+          global(entry.singleton),
+          { op: "ref.eq" },
+          { op: "i32.and" },
+          get(1),
+          { op: "ref.cast", typeIdx: entry.typeIdx },
+          { op: "struct.get", typeIdx: entry.typeIdx, fieldIdx: CLOSURE_FUNC_FIELD_IDX },
+          { op: "ref.test", typeIdx: entry.liftedTypeIdx },
+          { op: "i32.and" },
+          { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: index + 1 }, { op: "return" }] },
+        ],
+      },
+    ];
+    buckets[entry.metadataId & (size - 1)]!.push(...checks);
+  }
+  for (const bucket of buckets) {
+    code = [
+      { op: "block", blockType: { kind: "empty" }, body: code },
+      ...bucket,
+      { op: "i32.const", value: 0 },
+      { op: "return" },
+    ];
+  }
+  return [{ op: "block", blockType: { kind: "empty" }, body: code }];
+}
 /**
  * The function-object ordinal of a value: a builtin entry's (1..n) when it is that entry's own singleton of this
  * realm, {@link sourceClosureOrdinal} for a source closure, 0 otherwise. A source closure is the closure root without
@@ -257,44 +333,7 @@ export function buildBuiltinFunctionMatchDefinition(d: BuiltinFunctionBodyOperan
       { op: "ref.test", typeIdx: d.rootTypeIdx },
       { op: "i32.eqz" },
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
-      // Only a metadata carrier can be a builtin. Other closure layouts are ordinary source functions.
-      {
-        op: "block",
-        blockType: { kind: "empty" },
-        body: [...branchOnBuiltinMetadata(d, 1), { op: "i32.const", value: sourceClosureOrdinal(d) }, { op: "return" }],
-      },
-      ...d.entries.flatMap((entry, index): Instr[] => [
-        get(1),
-        { op: "ref.test", typeIdx: entry.typeIdx },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            get(1),
-            { op: "ref.cast", typeIdx: entry.typeIdx },
-            { op: "struct.get", typeIdx: entry.typeIdx, fieldIdx: BFN_ID_FIELD_IDX },
-            { op: "i32.const", value: entry.metadataId },
-            { op: "i32.eq" },
-            get(1),
-            { op: "ref.cast", typeIdx: entry.typeIdx },
-            { op: "struct.get", typeIdx: entry.typeIdx, fieldIdx: BUILTIN_FUNCTION_REALM_FIELD },
-            global(d.realm),
-            { op: "ref.eq" },
-            { op: "i32.and" },
-            get(1),
-            { op: "ref.cast", typeIdx: entry.typeIdx },
-            global(entry.singleton),
-            { op: "ref.eq" },
-            { op: "i32.and" },
-            get(1),
-            { op: "ref.cast", typeIdx: entry.typeIdx },
-            { op: "struct.get", typeIdx: entry.typeIdx, fieldIdx: CLOSURE_FUNC_FIELD_IDX },
-            { op: "ref.test", typeIdx: entry.liftedTypeIdx },
-            { op: "i32.and" },
-            { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: index + 1 }, { op: "return" }] },
-          ],
-        },
-      ]),
+      ...dispatchBuiltinOrdinal(d),
       { op: "i32.const", value: 0 },
     ],
   };

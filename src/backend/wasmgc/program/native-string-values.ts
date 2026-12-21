@@ -769,14 +769,17 @@ export function nativeStringValueReservationInventory(
   return ownerFor(pack).rows;
 }
 /**
- * `realm`, where the program has one: its closure wrapper root (the source closures', if any), which the function test
- * reads, and (#7732) its BigInt carriers, which the dynamic value's BigInt arms read.
+ * The realm supplies native object roots for equality and the function test, plus BigInt carriers.
  */
 export function fillNativeStringValueResources(
   tx: PhysicalModuleReservations,
   pack: NativeStringValueReservations,
   realm:
-    | { readonly closures: { readonly root: TypeReservation }; readonly bigints: NativeBigIntReservations }
+    | {
+        readonly closures: { readonly root: TypeReservation };
+        readonly ordinaryObject: TypeReservation;
+        readonly bigints: NativeBigIntReservations;
+      }
     | undefined,
 ): void {
   const owner = ownerFor(pack);
@@ -792,7 +795,13 @@ export function fillNativeStringValueResources(
     if (pack.number.booleanBoxes) fillNativeBooleanBoxResources(tx, pack.number.booleanBoxes);
     if (pack.number.booleans) fillNativeBooleanResources(tx, pack.number.booleans);
     if (pack.number.dynamicValues)
-      fillNativeDynamicValueResources(tx, pack.number.dynamicValues, realm?.closures.root, realm?.bigints);
+      fillNativeDynamicValueResources(
+        tx,
+        pack.number.dynamicValues,
+        realm?.closures.root,
+        realm?.bigints,
+        realm?.ordinaryObject,
+      );
   }
   if (pack.equality) fillNativeStringEqualityResources(tx, pack.equality);
   if (pack.output) fillNativeStringOutputResources(tx, pack.output);

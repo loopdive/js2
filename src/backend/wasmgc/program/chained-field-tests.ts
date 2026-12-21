@@ -5,6 +5,7 @@ import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { PhysicalTypeEntry } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { nestedFalseFields, type NestedReceiverPlan } from "./nested-receiver-fields.js";
 import { emitFalseFieldTests } from "./literal-field-tests.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { boundFieldValue, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -13,6 +14,42 @@ import { boundFieldValue, type NativeReceiverSlots } from "./receiver-layout-bod
 // fused Get, truth, if. A terminal run bounds both the search and the live-out proof.
 const CONDITION = 11;
 const MAX_GROUP = 4;
+
+type Block = Extract<Instr, { op: "block" }>;
+const guards = new WeakMap<Instr, { layout: number; scratch: readonly LocalDef[]; base: number; checks: Instr[] }>();
+
+// Physical map exposure reconstructs structured instructions even when their
+// checks are unchanged. Require all straight-line leaves and branch operands
+// to still be the original instructions.
+function sameCheck(original: Instr, current: Instr | undefined): boolean {
+  if (original === current) return true;
+  return (
+    original.op === "if" &&
+    current?.op === "if" &&
+    original.blockType.kind === "empty" &&
+    current.blockType.kind === "empty" &&
+    !original.else?.length &&
+    !current.else?.length &&
+    original.then.length === current.then.length &&
+    original.then.every((op, i) => sameCheck(op, current.then[i]))
+  );
+}
+
+/** This producer owns the entire check block and all of its scratch locals.
+ * A consumer can reuse the checks with a different return value. Keep the
+ * original block boundary, since failed checks target that boundary. */
+export function trailingFieldGuard(op: Instr | undefined) {
+  if (op?.op !== "block" || op.blockType.kind !== "empty" || !op.body[0]) return;
+  const guard = guards.get(op.body[0]);
+  if (
+    !guard ||
+    op.body.length !== guard.checks.length + 2 ||
+    !guard.checks.every((check, i) => sameCheck(check, op.body[i])) ||
+    op.body.at(-1)?.op !== "return"
+  )
+    return;
+  return { ...guard, block: op, answer: op.body.at(-2) };
+}
 
 /** The receiver pass already established the stable owners and literal root keys
  * in reads. Reuse its proof only on the straight-line edge where no arm executes.
@@ -24,6 +61,7 @@ export function trailingFieldTests(
   fused: number | undefined,
   ops: Instr[],
   reads: ReadonlyMap<number, number> | undefined,
+  nested?: NestedReceiverPlan,
 ) {
   const test = slots.fieldTest;
   if (!reads || !test || fused === undefined || ops.at(-1)?.op !== "return") return;
@@ -88,17 +126,20 @@ export function trailingFieldTests(
       // (retirement, accessor or null) misses before a binder or getter runs.
       // All miss branches leave this block. The original code stays at its
       // original branch depth and runs once, from the first outstanding Get.
-      return {
-        op: "block",
-        blockType: { kind: "empty" },
-        body: [
-          ...boundFieldValue(slots, localGet(layout), slot),
-          localSet(table.at.value),
-          ...emitFalseFieldTests(slots, test, table.at, keys),
-          answer,
-          { op: "return" },
-        ],
-      };
+      const checks = [
+        ...boundFieldValue(slots, localGet(layout), slot),
+        localSet(table.at.value),
+        ...emitFalseFieldTests(
+          slots,
+          test,
+          table.at,
+          keys,
+          nestedFalseFields(slots, nested, layout, slot, keys, table.at),
+        ),
+      ];
+      const block: Block = { op: "block", blockType: { kind: "empty" }, body: [...checks, answer, { op: "return" }] };
+      guards.set(checks[0]!, { layout, scratch: table.locals, base, checks });
+      return block;
     },
   };
 }

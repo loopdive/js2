@@ -10,7 +10,8 @@ import { describe, expect, it } from "vitest";
 
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.ts";
 import { compileMulti } from "../src/test262/test262-prepared-entry.ts";
-import { resolvedDriverProgram } from "../scripts/lib/npm-compat-driver-program.mjs";
+import { loadRuntimeInput } from "./dogfood/acorn-runtime-input.mjs";
+import { acornDriverProgram, resolvedDriverProgram } from "../scripts/lib/npm-compat-driver-program.mjs";
 import {
   buildNpmCompatPerfDriver,
   getNpmCompatPerfSpec,
@@ -51,6 +52,37 @@ describe("#8054 npm-compat perf lanes on the Prepared path", () => {
       expected += spec.nativeOperation(nativeClsx, spec.dynamicInput(spec.staticInput, 4381, index));
     }
     expect(await runLane("standalone-dynamic", 3, 4381)).toBe(expected);
+  });
+
+  it("loads the Acorn benchmark input after instantiation and replaces it without any suffix", async () => {
+    // Expose the exact length the parser received through the normal checksum.
+    const parser = "export function parse(text) { return { body: text }; } // unique-parser-marker";
+    const program = acornDriverProgram(parser);
+    expect(program.files["acorn.mjs"]).toBe(parser);
+    for (const [file, text] of Object.entries(program.files)) {
+      if (file !== "acorn.mjs") expect(text).not.toContain("unique-parser-marker");
+    }
+    const build = await compilePreparedBenchmark(program, { target: "standalone" });
+    if (!build.ok) throw new Error(`${build.stage}: ${build.error}`);
+    const { instance } = await WebAssembly.instantiate(build.binary, {});
+    const exports = instance.exports as Record<string, (...args: number[]) => number>;
+    exports.__module_init?.();
+    const batch = exports[NPM_COMPAT_PERF_BENCHMARK_EXPORT]!;
+    expect(batch.length).toBe(1);
+    expect(() => loadRuntimeInput({ [NPM_COMPAT_PERF_BENCHMARK_EXPORT]: batch }, parser)).toThrow(/resetSource/);
+    for (const text of ["x".repeat(511) + "🙂", parser, ""]) {
+      loadRuntimeInput(exports, text);
+      expect(batch(3)).toBe(3 * text.length);
+    }
+  });
+
+  it("skips the Acorn static lane and never builds an embedded self-parse", () => {
+    const source = readFileSync(join(__dirname, "..", "scripts", "generate-npm-compat-report.mjs"), "utf-8");
+    const acorn = source.slice(source.indexOf("async function perfAcorn("), source.indexOf("async function perfClsx("));
+    expect(acorn).toContain('skippedPerfLane("standalone", "compile-time-static")');
+    expect(acorn).toContain("loadRuntimeInput(exports, source)");
+    expect(acorn).toContain("parse(source, parseOptions)");
+    expect(acorn).not.toMatch(/runtimeSeed|chunkedStringArray|staticOperationExport|npm-compat-runtime/);
   });
 
   it("a package graph resolved on disk keeps its bare-specifier edges", async () => {

@@ -25,7 +25,7 @@ export const recordSlots = Array.from({ length: RECORD_WIDTH }, (_, i) => i);
 // value, move the last inline value into a private fixed-width tail. Below that
 // boundary even the last inline value can be any JS reference, including null.
 const inlineWidth = 7;
-const lastInline = inlineWidth - 1;
+export const lastInline = inlineWidth - 1;
 const inlineSlots = recordSlots.slice(0, inlineWidth);
 const tailSlots = recordSlots.slice(lastInline);
 export const nil = (typeIdx: number): Instr => ({ op: "ref.null", typeIdx });
@@ -38,9 +38,11 @@ export interface RecordLayout extends NativeReceiverSlots {
   readonly transition: number;
   readonly record: number;
   readonly offset: number;
+  readonly appendWitness?: true;
 }
 export const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
 export const store = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.set", typeIdx, fieldIdx });
+export const appendWitnessField = 3 + RECORD_WIDTH;
 export const shapeKey = (d: RecordLayout, index: number) => field(d.shape, 3 + index);
 export const readKey = (d: RecordLayout, index: number) => [field(d.record, d.offset), shapeKey(d, index)];
 const valueSlot = (d: RecordLayout, index: number) => d.offset + 1 + index;
@@ -121,6 +123,7 @@ export function shapeType(d: RecordLayout): StructTypeDef {
       { name: "added", type: nullable(d.hashedString), mutable: false },
       { name: "hash", type: { kind: "i32" }, mutable: false },
       ...recordSlots.map((i) => ({ name: "key" + i, type: nullable(d.hashedString), mutable: false })),
+      ...(d.appendWitness ? [{ name: "appendGeneration", type: { kind: "i32" } as const, mutable: true }] : []),
     ],
   };
 }
@@ -141,19 +144,24 @@ export function recordType(parent: StructTypeDef, d: RecordLayout): StructTypeDe
 
 /** The typed prototype has already been resolved. All JS-visible property storage stays
  * on this exact object, including when a later operation needs a regular dictionary. */
-export function allocateRecord(d: RecordLayout): Instr[] {
+export function allocateRecord(
+  d: RecordLayout,
+  prototype: number,
+  initial?: { readonly shape: number; readonly values: readonly Instr[][] },
+): Instr[] {
   return [
-    get(0),
+    get(prototype),
     { op: "ref.cast", typeIdx: d.object },
     nil(d.propMap),
+    n(initial?.values.length ?? 0),
     n(0),
     n(0),
-    n(0),
-    n(0),
-    { op: "global.get", index: d.emptyShape },
-    ...inlineSlots.map(() => nil(flags.noneHeap)),
+    n(initial?.values.length ?? 0),
+    ...(initial
+      ? [get(initial.shape), { op: "ref.as_non_null" } as const]
+      : [{ op: "global.get", index: d.emptyShape } as const]),
+    ...inlineSlots.flatMap((i) => initial?.values[i] ?? [nil(flags.noneHeap)]),
     { op: "struct.new", typeIdx: d.record },
-    { op: "return" },
   ];
 }
 

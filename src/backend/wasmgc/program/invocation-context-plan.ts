@@ -7,9 +7,14 @@ import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { guardedEntrySites } from "./guarded-prototype-methods.js";
+import type { CallTargetPlan } from "./call-target-profile.js";
 import { consumesArguments, incomingContext, invocationExpression, usesAfterCall } from "./invocation-scope.js";
 
-export function planInvocationContext(mod: PhysicalModuleStorage, slots: InvocationContextSlots) {
+export function planInvocationContext(
+  mod: PhysicalModuleStorage,
+  slots: InvocationContextSlots,
+  profile?: CallTargetPlan,
+) {
   // A different native exception can leave a dispatcher without its restoration.
   if (mod.tags.length !== 1) return;
   const entries = indexPhysicalTypes(mod.types).entries;
@@ -44,7 +49,7 @@ export function planInvocationContext(mod: PhysicalModuleStorage, slots: Invocat
   );
   const ownedBodies = new Map<number, Instr[]>();
   let privateMask = 7;
-  const entrySites = slots.sourceMethods && guardedEntrySites(slots.sourceMethods);
+  const entrySites = slots.sourceMethods && guardedEntrySites(slots.sourceMethods, profile);
   const immutableSignatures = new Set(mod.tags.map((t) => t.typeIdx));
   for (const g of mod.globals)
     walkInstructionDag(g.init, (i) => {

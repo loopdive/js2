@@ -90,3 +90,5 @@ line; ids are allocated then.
 Rule for every child: its plan carries a measurement on current main with date
 and head, and its PR reports the Acorn ratio before and after once child 0
 has landed.
+
+[Prepared optimization roadmap](../design/7682-prepared-optimization-roadmap.md)

@@ -86,7 +86,7 @@ function transition(d: RecordLayout, edges: number, literals: number, bits: numb
     literal: { name: "literal", type: i32 },
   });
   const keyHash = 3;
-  // A parent is immutable and fixes the next ordinal. Only a miss needs to
+  // The parent link and key order fix the next ordinal. Only a miss needs to
   // authenticate the literal. Cache hits check both identities, including collisions.
   return {
     name: "__record_transition",
@@ -167,6 +167,7 @@ function transition(d: RecordLayout, edges: number, literals: number, bits: numb
           else: [get(0), shapeKey(d, i)],
         },
       ]),
+      ...(d.appendWitness ? [n(0)] : []),
       { op: "struct.new", typeIdx: d.shape },
       tee(at.candidate),
       { op: "array.set", typeIdx: edges },
@@ -198,6 +199,7 @@ export function installRecordShapes(
         nil(d.hashedString),
         n(0),
         ...recordSlots.map(() => nil(d.hashedString)),
+        ...(d.appendWitness ? [n(0)] : []),
         { op: "struct.new", typeIdx: d.shape },
       ],
     },

@@ -129,6 +129,7 @@ export function familyObjects(
     createdProperties,
     globalEnumeration,
   }: Pick<NativeBuiltinObject, "scriptProperties" | "createdProperties" | "globalEnumeration">,
+  stringCursor: boolean,
 ): Pick<NativeBuiltinFunctionRequirements, "objects" | "root"> {
   const objects = heldRows
     .filter((row) => row.heldWith !== undefined && row.callable === undefined)
@@ -145,7 +146,9 @@ export function familyObjects(
       ...(row.initialStringKeys ? { ordinaryProperties: true as const } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
       ...(holdsMarkedProperty(row, "fixed") ? { fixed: true as const } : {}),
-      ...(holdsMarkedProperty(row, "guarded") ? { guarded: true as const } : {}),
+      ...(holdsMarkedProperty(row, "guarded") && (row.id !== "%String.prototype%" || stringCursor)
+        ? { guarded: true as const }
+        : {}),
     }));
   const members = new Set(heldRows.flatMap((row) => (row.heldWith === undefined ? [] : [row.id])));
   const rootRow = heldRows.find((row) => row.id === OBJECT_PROTOTYPE_ID)!;

@@ -2,11 +2,78 @@
 import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import { buildDescriptorCurrentLookup, buildStringCompatibleDescriptorReturn } from "./string-exotic-define-body.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
+import { OBJECT_FIELD } from "./object-layouts.js";
 import {
   descriptorFlagBit,
   descriptorTypeError,
   type OrdinaryDescriptorResources,
 } from "./ordinary-object-descriptor-common.js";
+
+type NewDataSlots = Pick<OrdinaryDescriptorResources, "objectTypeIdx" | "objGrowIdx" | "objInsertIdx">;
+
+/** The shared insertion suffix after the caller has proved a new own data property is allowed. */
+export function buildOrdinaryObjectNewDataEntry(
+  { objectTypeIdx, objGrowIdx, objInsertIdx }: NewDataSlots,
+  { object, load, capacity, sequence }: { object: number; load: number; capacity: number; sequence: number },
+  {
+    key,
+    value,
+    attributes,
+    onGrow = [],
+  }: {
+    key: readonly Instr[];
+    value: readonly Instr[];
+    attributes: readonly Instr[];
+    onGrow?: readonly Instr[];
+  },
+): Instr[] {
+  const get = (index: number): Instr => ({ op: "local.get", index });
+  const put = (index: number): Instr => ({ op: "local.set", index });
+  const n = (value: number): Instr => ({ op: "i32.const", value });
+  const owner: Instr[] = [get(object), { op: "ref.as_non_null" }];
+  const field = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: objectTypeIdx, fieldIdx });
+  return [
+    ...owner,
+    field(OBJECT_FIELD.count),
+    ...owner,
+    field(OBJECT_FIELD.tombstones),
+    { op: "i32.add" },
+    put(load),
+    ...owner,
+    field(OBJECT_FIELD.props),
+    { op: "array.len" },
+    put(capacity),
+    // Include tombstones when deciding whether to rehash.
+    get(load),
+    n(1),
+    { op: "i32.add" },
+    n(10),
+    { op: "i32.mul" },
+    get(capacity),
+    n(7),
+    { op: "i32.mul" },
+    { op: "i32.ge_s" },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [...owner, { op: "call", funcIdx: objGrowIdx }, ...onGrow],
+    },
+    ...owner,
+    field(OBJECT_FIELD.nextSeq),
+    put(sequence),
+    ...owner,
+    get(sequence),
+    n(1),
+    { op: "i32.add" },
+    { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: OBJECT_FIELD.nextSeq },
+    ...owner,
+    ...key,
+    ...value,
+    ...attributes,
+    get(sequence),
+    { op: "call", funcIdx: objInsertIdx },
+  ];
+}
 
 /** Validate before any descriptor mutation, including all non-configurable transitions. */
 function buildOrdinaryObjectDataPreflight(d: OrdinaryDescriptorResources): Instr[] {
@@ -179,7 +246,7 @@ export function buildOrdinaryObjectDataDescriptorBody(
   d: OrdinaryDescriptorResources,
   undefinedAnyValue: readonly Instr[],
 ): Instr[] {
-  const { objectTypeIdx, propEntryTypeIdx, objFindIdx, objInsertIdx, objGrowIdx } = d;
+  const { objectTypeIdx, propEntryTypeIdx, objFindIdx } = d;
   const {
     writable: FLAG_WRITABLE,
     enumerable: FLAG_ENUMERABLE,
@@ -342,55 +409,15 @@ export function buildOrdinaryObjectDataDescriptorBody(
         { op: "return" },
       ],
     },
-    // load = o.count + o.tombstones ; cap = o.props.len ; grow at LF 0.7
-    { op: "local.get", index: 4 },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 2 },
-    { op: "local.get", index: 4 },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 3 },
-    { op: "i32.add" },
-    { op: "local.set", index: 7 },
-    { op: "local.get", index: 4 },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 1 },
-    { op: "array.len" },
-    { op: "local.set", index: 6 },
-    // if (load + 1) * 10 >= cap * 7 → grow
-    { op: "local.get", index: 7 },
-    { op: "i32.const", value: 1 },
-    { op: "i32.add" },
-    { op: "i32.const", value: 10 },
-    { op: "i32.mul" },
-    { op: "local.get", index: 6 },
-    { op: "i32.const", value: 7 },
-    { op: "i32.mul" },
-    { op: "i32.ge_s" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [{ op: "local.get", index: 4 }, { op: "ref.as_non_null" }, { op: "call", funcIdx: objGrowIdx }],
-    },
-    // seq = o.nextSeq ; o.nextSeq = seq + 1  (#1837)
-    { op: "local.get", index: 4 },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 5 },
-    { op: "local.set", index: 10 },
-    { op: "local.get", index: 4 },
-    { op: "ref.as_non_null" },
-    { op: "local.get", index: 10 },
-    { op: "i32.const", value: 1 },
-    { op: "i32.add" },
-    { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: 5 },
-    // __obj_insert(o, key, any.convert_extern(value), nflags, seq)
-    { op: "local.get", index: 4 },
-    { op: "ref.as_non_null" },
-    { op: "local.get", index: 1 },
-    { op: "local.get", index: 2 },
-    { op: "any.convert_extern" },
-    { op: "local.get", index: 8 },
-    { op: "local.get", index: 10 },
-    { op: "call", funcIdx: objInsertIdx },
+    ...buildOrdinaryObjectNewDataEntry(
+      d,
+      { object: 4, load: 7, capacity: 6, sequence: 10 },
+      {
+        key: [{ op: "local.get", index: 1 }],
+        value: [{ op: "local.get", index: 2 }, { op: "any.convert_extern" }],
+        attributes: [{ op: "local.get", index: 8 }],
+      },
+    ),
     // return obj (host import returns O)
     { op: "local.get", index: 0 },
   ];

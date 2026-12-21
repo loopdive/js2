@@ -1,6 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { canonicalTypes } from "../../src/backend/wasmgc/program/canonical-gc-types.js";
+import { absoluteFuncIndex } from "../../src/emit/resolve-layout.js";
 import type { Instr, WasmModule } from "../../src/ir/types.js";
+import { CLOSURE_BAG_FIELD_IDX } from "../../src/runtime/wasmgc/values/closure-layouts.js";
+import { PROP_ENTRY_FIELD } from "../../src/runtime/wasmgc/values/object-layouts.js";
+import { ASCII_METHOD_IDENTITY_FIELD } from "../../src/runtime/wasmgc/values/source-function-object-bodies.js";
+import { indexPhysicalTypes } from "../../src/wasm/physical/type-layout.js";
 import { walkInstructionDag } from "../../src/wasm/model/instruction-walk.js";
 
 /** Increment an exported counter on a diagnostic copy of a closed Prepared module. */
@@ -12,19 +18,134 @@ export function counter(mod: WasmModule, name: string): Instr[] {
   return [{ op: "global.get", index }, { op: "i32.const", value: 1 }, { op: "i32.add" }, { op: "global.set", index }];
 }
 
-// Fail only the exact reference comparisons in a diagnostic copy. A displaced
-// cell and an equal string with a different carrier both have local continuations.
-export function instrumentCursorProofs(mod: WasmModule, body: Instr[], forceMiss: boolean) {
+type ProofKind = "identity" | "slot";
+export type ForcedCursorMiss = boolean | ProofKind;
+
+function methodSubtypeProbe(
+  op: Extract<Instr, { op: "block" }>,
+  entries: ReturnType<typeof indexPhysicalTypes>["entries"],
+  canonical: ReturnType<typeof canonicalTypes>,
+  sameValue: (call: Instr | undefined) => boolean,
+) {
+  const [fast, method, rootTest] = op.body;
+  if (
+    op.blockType.kind !== "empty" ||
+    op.body.length !== 19 ||
+    fast?.op !== "block" ||
+    fast.blockType.kind !== "empty" ||
+    fast.body.length !== 9 ||
+    method?.op !== "local.get" ||
+    rootTest?.op !== "ref.test"
+  )
+    return;
+  const [load, test, invert, miss, reload, cast, bag, save, hit] = fast.body;
+  if (
+    load?.op !== "local.get" ||
+    load.index !== method.index ||
+    test?.op !== "ref.test" ||
+    invert?.op !== "i32.eqz" ||
+    miss?.op !== "br_if" ||
+    miss.depth !== 0 ||
+    reload?.op !== "local.get" ||
+    reload.index !== method.index ||
+    cast?.op !== "ref.cast" ||
+    cast.typeIdx !== rootTest.typeIdx ||
+    bag?.op !== "struct.get" ||
+    bag.typeIdx !== cast.typeIdx ||
+    bag.fieldIdx !== CLOSURE_BAG_FIELD_IDX ||
+    save?.op !== "local.set" ||
+    save.index !== method.index ||
+    hit?.op !== "br" ||
+    hit.depth !== 1
+  )
+    return;
+  let type = test.typeIdx;
+  for (let depth = 0; depth < 8; depth++) {
+    const child = entries[type]?.definition;
+    if (child?.kind !== "sub" || typeof child.superType !== "number") return;
+    type = child.superType;
+    if (canonical[type] !== canonical[cast.typeIdx]) continue;
+    const [bagTest, bagCast, source, expected, fallback, negate, failed] = [op.body[9], ...op.body.slice(13)];
+    if (
+      bagTest?.op === "ref.test" &&
+      bagCast?.op === "ref.cast" &&
+      bagCast.typeIdx === bagTest.typeIdx &&
+      source?.op === "struct.get" &&
+      source.typeIdx === bagTest.typeIdx &&
+      source.fieldIdx === ASCII_METHOD_IDENTITY_FIELD &&
+      expected?.op === "local.get" &&
+      sameValue(fallback) &&
+      negate?.op === "i32.eqz" &&
+      failed?.op === "br_if" &&
+      failed.depth === 1
+    )
+      return { fast, test };
+    return;
+  }
+}
+
+// Diagnostics displace only the actual guard result, leaving all evaluated
+// operands and both continuations intact.
+export function instrumentCursorProofs(mod: WasmModule, body: Instr[], forceMiss: ForcedCursorMiss) {
   const resolved = { identity: counter(mod, "identity"), slot: counter(mod, "slot") };
   const recovered = { identity: counter(mod, "identityMiss"), slot: counter(mod, "slotMiss") };
+  const accepted = counter(mod, "identityFallbackAccepted");
+  const types = indexPhysicalTypes(mod.types).entries;
+  const canonical = canonicalTypes(mod.types, new Map(), { id: 0 });
+  const sameValue = mod.functions.findIndex((f) => f.name === "__object_is");
+  const findOwn = mod.functions.findIndex((f) => f.name === "__ordinary_object_findOwn");
+  const displaced = (kind: ProofKind) => forceMiss === true || forceMiss === kind;
+  const replaceTest = (ops: Instr[], at: number) =>
+    ops.splice(at + 1, 0, { op: "drop" }, { op: "i32.const", value: 0 });
   walkInstructionDag(body, (op) => {
-    if (op.op !== "block" || op.blockType.kind !== "val" || op.body.at(-1)?.op !== "call") return;
+    if (op.op !== "block") return;
+    const method = methodSubtypeProbe(
+      op,
+      types,
+      canonical,
+      (call) => sameValue >= 0 && call?.op === "call" && absoluteFuncIndex(mod, call.funcIdx) === sameValue,
+    );
+    if (method) {
+      if (displaced("identity")) replaceTest(method.fast.body, method.fast.body.indexOf(method.test));
+      method.fast.body.splice(-1, 0, ...resolved.identity);
+      op.body.splice(1, 0, ...recovered.identity);
+      op.body.push(...accepted);
+      return;
+    }
     const fast = op.body[0];
-    if (fast?.op !== "block" || fast.body.at(-1)?.op !== "br") return;
+    const hit = fast?.op === "block" && fast.body.at(-1);
+    if (fast?.op !== "block" || !hit || hit.op !== "br" || hit.depth !== 1) return;
     const eq = fast.body.findIndex((step) => step.op === "ref.eq");
     if (eq < 0) return;
-    const kind = op.blockType.type.kind === "i32" ? "identity" : "slot";
-    if (forceMiss) fast.body.splice(eq + 1, 0, { op: "drop" }, { op: "i32.const", value: 0 });
+    if (op.blockType.kind === "empty") {
+      // A checked descriptor saves and verifies the recovered cell before
+      // leaving the block, so the resolver is no longer the final opcode.
+      const fallback = op.body[4],
+        save = op.body[5],
+        absent = op.body[8],
+        reject = op.body.at(-1);
+      const key = fast.body[eq - 3],
+        invert = fast.body[eq + 1],
+        miss = fast.body[eq + 2];
+      if (
+        findOwn < 0 ||
+        fallback?.op !== "call" ||
+        absoluteFuncIndex(mod, fallback.funcIdx) !== findOwn ||
+        save?.op !== "local.set" ||
+        absent?.op !== "br_if" ||
+        absent.depth !== 1 ||
+        reject?.op !== "br_if" ||
+        reject.depth !== 1 ||
+        key?.op !== "struct.get" ||
+        key.fieldIdx !== PROP_ENTRY_FIELD.key ||
+        invert?.op !== "i32.eqz" ||
+        miss?.op !== "br_if" ||
+        miss.depth !== 0
+      )
+        return;
+    } else if (op.blockType.kind !== "val" || op.body.at(-1)?.op !== "call") return;
+    const kind = op.blockType.kind === "val" && op.blockType.type.kind === "i32" ? "identity" : "slot";
+    if (displaced(kind)) replaceTest(fast.body, eq);
     fast.body.splice(-1, 0, ...resolved[kind]);
     op.body.splice(1, 0, ...recovered[kind]);
   });

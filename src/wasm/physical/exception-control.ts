@@ -47,7 +47,7 @@ function bumpBranches(instrs: Instr[], delta: number, includeLegacyTryLabel: boo
     const targetsLegacyTryOrOuter = (depth: number): boolean =>
       includeLegacyTryLabel ? depth >= localDepth : depth > localDepth;
 
-    if (op === "br" || op === "br_if") {
+    if (op === "br" || op === "br_if" || op === "br_on_non_null") {
       if (targetsLegacyTryOrOuter(instr.depth)) instr.depth += delta;
     } else if (op === "br_table") {
       for (let i = 0; i < instr.targets.length; i++) {

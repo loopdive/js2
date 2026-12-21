@@ -2,6 +2,8 @@
 import { ts } from "./ts-api.js";
 import { bundleArtifactHash } from "./bundle-manifest.js";
 import { finalizeInternalGcProgram } from "./backend/wasmgc/program/internal-gc-carriers.js";
+import { outlineColdRegions } from "./backend/wasmgc/program/outline-cold-regions.js";
+import { orderProfiledFields } from "./backend/wasmgc/program/profiled-field-order.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
   analyzeFiles,
@@ -91,7 +93,7 @@ import {
   rewriteEvalSuperCallWithMap,
   withEngineRejectedIrOutcomes,
 } from "./compiler/validation.js";
-import { emitBinary, emitBinaryWithSourceMap } from "./emit/binary.js";
+import { emitBinary, emitBinaryWithSourceMap, emittedFunctionBodies } from "./emit/binary.js";
 import { emitObject } from "./emit/object.js";
 import {
   extractRuntimeGroup,
@@ -761,6 +763,8 @@ function runtimeRecGroupDrift(binary: Uint8Array, expected?: RuntimeGroupFingerp
   return verification.valid ? undefined : (verification.detail ?? "the canonical runtime rec-group was not found");
 }
 
+const wasmBranchProfileNeedsOptimize = "Wasm branch profile was not applied because optimize was not requested.";
+
 /**
  * #1927 — apply the optional Binaryen wasm-opt pass in place over an already
  * produced {@link CompileResult}. This is the ONLY async step in the pipeline;
@@ -775,11 +779,17 @@ async function applyOptimize(
   options: CompileOptions,
   anchor: ts.SourceFile,
 ): Promise<CompileResult> {
-  if (!options.optimize || !result.success) return result;
+  if (!result.success) return result;
+  if (!options.optimize) {
+    if (options.wasmBranchProfile)
+      pushSourceAnchoredDiagnostic(result.errors, anchor, wasmBranchProfileNeedsOptimize, "warning");
+    return result;
+  }
   const level = typeof options.optimize === "number" ? options.optimize : 3;
   const optResult = await optimizeBinaryAsync(result.binary, {
     level,
     preserveNames: options.preserveDebugNames,
+    wasmBranchProfile: options.wasmBranchProfile,
   });
   if (optResult.optimized) {
     const drift = runtimeRecGroupDrift(optResult.binary, result.runtimeRecGroupFingerprint);
@@ -1202,6 +1212,12 @@ export function runPreparedIrPipelinePresentation(
     utf8Storage: options.utf8Storage === true,
     sourceMap: options.sourceMap === true,
     moduleName: options.moduleName ?? "module",
+    ...(options.truthinessProfiling && targetProfile.backend === "wasmgc" && target === "standalone"
+      ? { mapTruthinessSites: true as const }
+      : {}),
+    ...(options.callTargetProfiling && targetProfile.backend === "wasmgc" && target === "standalone"
+      ? { mapCallTargetSites: true as const }
+      : {}),
     ...preparedNumberFormatOptions(targetProfile.backend, target),
     ...(targetProfile.backend === "linear" ? { linear: buildLinearOptions(options, undefined) } : {}),
   };
@@ -1410,7 +1426,30 @@ function finalizePipelineModule(
       encodingModule = finalizeInternalGcProgram(
         mod,
         request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(baseline)) },
+        options.experimentalCompactRecordParentCache !== false,
       );
+      const profile = options.coldRegionProfile;
+      if (profile?.schema === "wasmgc-cold-if-v1" && !encodingModule.imports.length) {
+        const names = new Set(profile.functions.map(({ name }) => name));
+        const hashes = new Map<number, string>();
+        if (names.size) {
+          let index = 0;
+          for (const body of emittedFunctionBodies(emitBinary(encodingModule))) {
+            if (names.has(encodingModule.functions[index]!.name)) hashes.set(index, bundleArtifactHash(body));
+            index++;
+          }
+        }
+        encodingModule = outlineColdRegions(encodingModule, profile, hashes);
+      }
+      if (
+        options.fieldOrderProfile &&
+        !relocatableObject &&
+        !encodingModule.imports.length &&
+        request?.mode !== "instrument" &&
+        options.truthinessProfiling?.mode !== "map"
+      ) {
+        encodingModule = orderProfiledFields(encodingModule, options.fieldOrderProfile);
+      }
     }
     if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
@@ -1646,11 +1685,15 @@ export async function compileSource(
   // optimizes.
   const result = compileSourceSync(source, withDefaultIrCompileRoute(options, "compile"), languageService);
 
+  if (result.success && options.wasmBranchProfile && !options.optimize)
+    result.errors.push({ message: wasmBranchProfileNeedsOptimize, line: 0, column: 0, severity: "warning" });
+
   if (options.optimize && result.success) {
     const level = typeof options.optimize === "number" ? options.optimize : 3;
     const optResult = await optimizeBinaryAsync(result.binary, {
       level,
       preserveNames: options.preserveDebugNames,
+      wasmBranchProfile: options.wasmBranchProfile,
     });
     if (optResult.optimized) {
       const drift = runtimeRecGroupDrift(optResult.binary, result.runtimeRecGroupFingerprint);
