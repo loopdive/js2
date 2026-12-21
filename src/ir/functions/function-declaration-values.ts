@@ -43,13 +43,13 @@ import type { IrModuleInitBindingIntent, IrModuleInitPlan } from "../program/sta
 import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "../planning-identity.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { irTypeIsBoolean } from "../core/types.js";
-import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import {
-  functionVarStores,
-  isRedeclaredScriptFunction,
-  liveFunctionDeclaration,
-} from "../modules/script-function-bindings.js";
-import { annexBDeclaringRange, annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
+  callReadsBinding,
+  declarationsStoreInto,
+  preparedBindingRewritten,
+} from "../modules/module-binding-script-var.js";
+import { liveFunctionDeclaration } from "../modules/script-function-bindings.js";
+import { annexBDeclaringRange } from "../../shared/annexb-block-functions.js";
 import { primitiveSignature } from "../../frontend/function-export-signature.js";
 import { findConstructorImplementation, isClassDefinition } from "../../shared/class-syntax.js";
 import { functionInstanceName } from "../../shared/named-evaluation.js";
@@ -146,8 +146,7 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
  * builds its arguments object, whose `callee` it is. (#8093) In a Module graph, so does a leaf's
  * `export default <expression>` that an importer reads. Its home has no TDZ slot: a read that may run before the
  * statement refuses (`prepared-import-refusals.ts`). (#8300) A Script's name reads its live declaration (the last of
- * the name), and a call of a redeclared one reads its home: no direct call is planned for a name with several bodies.
- * An initialized `var` of the name stores into the home.
+ * the name). A call that reads its binding (`callReadsBinding`) reads the home: it has no direct call.
  */
 export function declarationsReadAsValues(
   checker: ts.TypeChecker,
@@ -189,11 +188,9 @@ export function declarationsReadAsValues(
         let symbol = withSymbol ?? (modules ? identifierValueSymbol(checker, node) : checker.getSymbolAtLocation(node));
         if (modules && symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
         const value = symbol?.valueDeclaration;
-        const declaration = value && ts.isFunctionDeclaration(value) ? liveFunctionDeclaration(value) : value;
-        const callee =
-          isCallee(node) &&
-          withSymbol === undefined &&
-          !(declaration && ts.isFunctionDeclaration(declaration) && isRedeclaredScriptFunction(declaration));
+        const fn = value && ts.isFunctionDeclaration(value) ? liveFunctionDeclaration(value) : undefined;
+        const declaration = fn ?? value;
+        const callee = isCallee(node) && withSymbol === undefined && !(fn && callReadsBinding(checker, fn));
         if (declaration && callee) calledByName.add(declaration);
         if (declaration && startup) (callee ? called : read).add(declaration);
       }
@@ -207,7 +204,8 @@ export function declarationsReadAsValues(
   };
   // A Script's certified dynamic sources share its bindings: their calls of a name can need its receiver binding.
   for (const file of modules ? startupSources : sourceFiles) visit(file, startupSources.includes(file));
-  // (#7372 2a-3) An Annex B block function of its name writes the binding: calls of the name then read the home.
+  // (#7372 2a-3, #8300) A declaration that stores into the binding (an Annex B block function, an initialized `var`)
+  // needs the home it stores into.
   // (#7840) A read class is too: nothing calls a class's constructor but through its value. (#7844) So is a called
   // one: a class has no direct call, and its value's [[Call]] throws.
   return owners.flatMap((source) =>
@@ -220,11 +218,10 @@ export function declarationsReadAsValues(
           (!multiple || supportsModuleHome(statement)) &&
           ((statement.name !== undefined &&
             (read.has(statement) ||
-              functionVarStores(statement).length > 0 ||
+              declarationsStoreInto(statement.name) ||
               isSyncGeneratorDeclaration(statement) ||
               buildsArgumentsWithHome(statement) ||
-              (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)) ||
-              annexBWritesScriptBinding(source, statement.name.text))) ||
+              (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)))) ||
             (exported.has(statement) && exportedAsValue(statement)))),
     ),
   );

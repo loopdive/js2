@@ -78,7 +78,13 @@ consumer re-derives "last declaration of the name" or "a var shares the binding"
   direct call is planned for a name with several bodies.
 - `preparedBindingRewritten` counts a `var` store as a write, so the home is
   mutable and the existing guards (direct calls, provenance) treat it as
-  rewritten.
+  rewritten. Next to it, `module-binding-script-var.ts` owns the two composed
+  facts every consumer asks: `declarationsStoreInto(name)` (an Annex B block
+  function or an initialized `var` stores into the binding) and
+  `callReadsBinding(checker, declaration)` (a call of the name reads its binding:
+  the binding is rewritten or the name is redeclared). The direct-call planner,
+  the source-dynamic provenance and `declarationsReadAsValues` all ask
+  `callReadsBinding`.
 - A shared `var`'s initializer takes the existing store-only arm of
   `lowerVariableDeclaration` (`from-ast.ts`), the arm a hoisted function-local
   `var` already uses.

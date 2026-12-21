@@ -10,6 +10,14 @@
  * (#8232) A `var` shares the binding only where every module-init binding of its name is an untyped identifier `var`
  * of a top-level statement. A pattern, a loop head or a nested `var` keeps the ordinary ownership checks, which refuse
  * it (`irOwnedScriptVarHome`).
+ *
+ * These are the Prepared Script model's answers. The ordinary pipeline gives such a `var` storage of its own, so each
+ * consumer shared with it asks {@link sharesFunctionBinding} only on that model: from-ast on the Prepared dynamic lane,
+ * the module-init plan under the `"with-for-in-of-heads"` var model, the script-var home where its stores are dynamic
+ * (only the Prepared dynamic contracts pass `storesDynamic`); `prepareSourceGlobals` runs only there. Each asks it after the global-object property
+ * owners: a `var` of a Script that a direct eval may declare into is the global object's property (`evalVarProperty`,
+ * `ownsEvalVar`, program-source's `propertyBackedDeclaration`, all `publishingEvalSources`), whose store that route
+ * lowers, and `scriptVarProperties` owns no `var` of a function's name (`moduleDeclares`).
  */
 import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
@@ -24,14 +32,16 @@ interface ScriptFunctionBinding {
 
 const bindingsBySource = new WeakMap<ts.SourceFile, ReadonlyMap<string, ScriptFunctionBinding>>();
 
+const NO_BINDINGS: ReadonlyMap<string, ScriptFunctionBinding> = new Map();
+
 function scriptFunctionBindings(source: ts.SourceFile): ReadonlyMap<string, ScriptFunctionBinding> {
+  if (ts.isExternalModule(source) || source.isDeclarationFile) return NO_BINDINGS;
   const known = bindingsBySource.get(source);
   if (known) return known;
   const functions = new Map<string, ts.FunctionDeclaration[]>();
-  if (!ts.isExternalModule(source) && !source.isDeclarationFile)
-    for (const statement of source.statements)
-      if (ts.isFunctionDeclaration(statement) && statement.name && statement.body)
-        functions.set(statement.name.text, [...(functions.get(statement.name.text) ?? []), statement]);
+  for (const statement of source.statements)
+    if (ts.isFunctionDeclaration(statement) && statement.name && statement.body)
+      listUnder(functions, statement.name.text, statement);
   const vars = new Map<string, ts.VariableDeclaration[]>();
   const unshared = new Set<string>();
   for (const statement of source.statements)
@@ -44,7 +54,7 @@ function scriptFunctionBindings(source: ts.SourceFile): ReadonlyMap<string, Scri
         !moduleBindingLexicalFlags(declaration) &&
         isTopLevelStatementDeclaration(declaration)
       )
-        vars.set(name.text, [...(vars.get(name.text) ?? []), declaration]);
+        listUnder(vars, name.text, declaration);
       else unshared.add(name.text);
     }
   const bindings = new Map(
@@ -55,6 +65,12 @@ function scriptFunctionBindings(source: ts.SourceFile): ReadonlyMap<string, Scri
   );
   bindingsBySource.set(source, bindings);
   return bindings;
+}
+
+function listUnder<T>(lists: Map<string, T[]>, key: string, item: T): void {
+  const list = lists.get(key);
+  if (list) list.push(item);
+  else lists.set(key, [item]);
 }
 
 function bindingOf(declaration: ts.FunctionDeclaration): ScriptFunctionBinding | undefined {
@@ -77,9 +93,10 @@ export function isRedeclaredScriptFunction(declaration: ts.FunctionDeclaration):
 }
 
 /** `node` is a `var` declarator that names a Script function's binding: it declares no storage of its own. */
-export function sharesFunctionBinding(node: ts.Node): node is ts.VariableDeclaration {
-  if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name)) return false;
-  return scriptFunctionBindings(node.getSourceFile()).get(node.name.text)?.vars?.includes(node) === true;
+export function sharesFunctionBinding(node: ts.VariableDeclaration | ts.BindingElement): boolean {
+  if (!ts.isIdentifier(node.name)) return false;
+  const vars = scriptFunctionBindings(node.getSourceFile()).get(node.name.text)?.vars;
+  return vars?.some((variable) => variable === node) === true;
 }
 
 /** The `var` declarators that store an initializer into `declaration`'s binding. */

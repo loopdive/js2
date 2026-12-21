@@ -508,11 +508,13 @@ function checkAbiExports(
       const declaration = unitId && captures.get(unitId);
       const joins = (slot: PresentationSlot, type: IrType | undefined) =>
         sourceSlotMatches(slot, type) || dynamic(type);
+      // (#8300) A void source result may be carried by one dynamic result, for any primitive-slot callable: the
+      // checker types `return g()` by g's first declaration, void where that one returns nothing, while a call that
+      // reads g's binding (`callReadsBinding`) has a dynamic result.
       const resultsJoin = (results: readonly PresentationSlot[]) =>
         results.length === contract.results.length
           ? results.every((slot, index) => joins(slot, contract.results[index]))
-          : // (#8300) So may a void result: the body may return a value the checker types void (`return f()`).
-            results.length === 0 && contract.results.length === 1 && dynamic(contract.results[0]);
+          : results.length === 0 && contract.results.length === 1 && dynamic(contract.results[0]);
       if (
         declaration?.slots === "primitive" &&
         (contract.params.length !== declaration.params.length ||
