@@ -89,6 +89,7 @@ import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordi
 import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
 import { isNonReferenceName, stripParens } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
+import { freshWithStore } from "../eval/fresh-with-store.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
@@ -589,6 +590,9 @@ export function programDynamicContracts(
   const topLevelThis = planTopLevelThis(sourceGoal);
   // Every verified global eval text executes against the entry's global object. Only the
   // startup Script instantiates its properties; eval's own function activations stay separate.
+  const freshStores = new Set(
+    [...literalCode.evalCalls].filter(([call, text]) => freshWithStore(call, text)).map(([, text]) => text),
+  );
   const globalEvalSources = new Set(literalCode.evalCalls.values());
   const literalFunctions = new Set(literalCode.functionSites.values());
   const entry = startupSources[0];
@@ -717,9 +721,8 @@ export function programDynamicContracts(
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
           withFallbackIsGlobalProperty: (id, outer) => {
             if (
-              !scriptReceiverWrites ||
+              !((scriptReceiverWrites && id.getSourceFile() === entry) || freshStores.has(id.getSourceFile())) ||
               startupSources.length !== 1 ||
-              id.getSourceFile() !== entry ||
               excludedGlobalKey(id.text)
             )
               return false;

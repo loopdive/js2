@@ -43,6 +43,7 @@ import { fitsFunctionSourceText, functionSourceText } from "../../shared/contrac
 import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
 import { isStrictContext } from "../../shared/is-strict-function.js";
 import { publishingEvalNames, hasUnmodelledPublishingEval } from "./global-var-eval.js";
+import { freshWithStore } from "./fresh-with-store.js";
 import { readsBeforeAnyCode } from "../analysis/first-evaluation.js";
 import { hasOnlyLexicalEvalBindings, mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
 import { mayWriteGlobalKey } from "../realm/builtin-global-binding.js";
@@ -330,7 +331,11 @@ export function literalDynamicCodeSiteRefusal(
   for (const [kind, sites, receiverMayWrite] of kinds)
     for (const site of sites) {
       const name = literalSiteCallee(site);
-      const written = receiverMayWrite && !firstEvaluation(site, name);
+      const text = ts.isCallExpression(site) ? code.evalCalls.get(site) : undefined;
+      const fresh = text && ts.isCallExpression(site) && freshWithStore(site, text);
+      if (fresh && (sources.length !== 2 || soleStartupScript(code, sources) !== site.getSourceFile()))
+        return siteRefusal(NOT_PRISTINE.eval);
+      const written = receiverMayWrite && !firstEvaluation(site, name) && !fresh;
       if (written || !ts.isIdentifier(name) || contracts.resolver.isPristineBuiltinGlobal?.(name) !== true)
         return siteRefusal(NOT_PRISTINE[kind]);
     }
@@ -497,7 +502,7 @@ function qualifyingSites(
   };
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
-      const evalText = literalEvalText(node, standaloneGlobalEval);
+      const evalText = literalEvalText(node, standaloneGlobalEval, allowLexicalBlockEval);
       if (evalText !== undefined) add(node, discardsValue(node) ? "eval" : "completion-eval", evalText);
       if (allowLexicalBlockEval && evalText === undefined) {
         const lexical = globalDeclarationEvalText(node);
@@ -598,7 +603,11 @@ function isolatedActivationEvalText(
 }
 
 /** The text a qualifying eval site runs; undefined when the site does not qualify. */
-function literalEvalText(call: ts.CallExpression, standaloneGlobalEval: boolean): string | undefined {
+function literalEvalText(
+  call: ts.CallExpression,
+  standaloneGlobalEval: boolean,
+  standalone: boolean,
+): string | undefined {
   const site = literalEvalSite(call);
   const needsCompletion = !discardsValue(call);
   if (
@@ -608,7 +617,7 @@ function literalEvalText(call: ts.CallExpression, standaloneGlobalEval: boolean)
     !runsInGlobalCode(call, standaloneGlobalEval || !site.direct)
   )
     return undefined;
-  return evalScriptText(site, needsCompletion);
+  return evalScriptText(site, needsCompletion, standalone && site.direct && !needsCompletion ? call : undefined);
 }
 
 /** The parameters text and the body text of a literal `Function` site. */
@@ -720,10 +729,14 @@ function literalEvalSite(call: ts.CallExpression): LiteralEvalSite | undefined {
  * neither `eval` nor, other than as the `own` declaration's name, the reserved prefix. The Prepared entry also keeps
  * a text only when the compile's gates pass it as they pass an entry (`test262-prepared-entry.ts`).
  */
-function isSeparateScript(sourceFile: ts.SourceFile, own: ts.FunctionDeclaration | undefined): boolean {
+function isSeparateScript(
+  sourceFile: ts.SourceFile,
+  own: ts.FunctionDeclaration | undefined,
+  caller?: ts.CallExpression,
+): boolean {
   return (
     !hasScriptOnlyEarlyError(sourceFile) &&
-    !(own ? leavesOwnScope(own) : bindsOrEvaluates(sourceFile)) &&
+    !(own ? leavesOwnScope(own) : bindsOrEvaluates(sourceFile) && !(caller && freshWithStore(caller, sourceFile))) &&
     !reservedPrefixIdentifier(sourceFile, own?.name)
   );
 }
@@ -806,11 +819,15 @@ function isLexicalList(node: ts.Node): boolean {
  * A separate script that is also a Script, not a Module, that PerformEval runs without a SyntaxError, declares
  * nothing, and lowers as one init chunk.
  */
-function evalScriptText({ script, names, mayThrow }: LiteralEvalSite, needsCompletion: boolean): string | undefined {
+function evalScriptText(
+  { script, names, mayThrow }: LiteralEvalSite,
+  needsCompletion: boolean,
+  caller?: ts.CallExpression,
+): string | undefined {
   const { sourceFile, statements } = script;
   if (
     mayThrow ||
-    !isSeparateScript(sourceFile, undefined) ||
+    !isSeparateScript(sourceFile, undefined, caller) ||
     ts.isExternalModule(sourceFile) ||
     names.varNames.size !== 0 ||
     names.blockFunctionNames.size !== 0 ||
