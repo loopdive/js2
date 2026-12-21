@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { BlockPublication } from "./block-publication.js";
 import { ts } from "../../ts-api.js";
 import { annexBBlockFunctions } from "../../shared/annexb-block-functions.js";
 import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
@@ -7,7 +8,6 @@ import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive
 import { catchParameterIsRedeclared } from "../../shared/var-declaration-lists.js";
 import { resolvesBelowScript } from "../analysis/ast-scope.js";
 import { mayWriteGlobalKey } from "../realm/builtin-global-binding.js";
-import type { BlockPublication } from "./block-publication.js";
 import { mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
 import { OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "../program/builtin-prototype-keys.js";
 import type { scriptVarProperties } from "../realm/script-var-properties.js";
