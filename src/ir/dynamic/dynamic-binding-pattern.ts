@@ -194,11 +194,14 @@ function arrayRest(steps: PatternSteps, from: number, builder: IrFunctionBuilder
   });
   const body = builder.collectBodyInstrs(() => {
     const key = builder.emitDynToString(builder.emitBox(builder.emitSlotRead(count), irDynamic(JS_TAG_IDS.NumberF64)));
+    // Keep the index string and its conversion in one generator helper. Only the
+    // external reference needs to survive the iterator value read.
+    const keyRef = builder.emitCoerceToExternref(key);
     const value = steps.value(position);
     emitDefineDataProperty(
       builder,
       builder.emitCoerceToExternref(rest),
-      builder.emitCoerceToExternref(key),
+      keyRef,
       builder.emitCoerceToExternref(value),
       FULL_DATA_DESCRIPTOR,
     );
