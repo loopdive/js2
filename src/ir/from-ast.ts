@@ -9090,15 +9090,13 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     return cx.builder.emitUnary("f64.convert_i32_s", emitProvenCharReadI32(expr, provenCharRead, cx), IR_F64);
   }
 
-  // #4385 — ES5 §15.3.4. `%Function.prototype%` is a callable intrinsic
-  // object. Evaluate arguments left-to-right for effects, discard them, then
-  // call the symbolic zero-arg provider which returns the lane's real
-  // undefined carrier. Intercept before receiver lowering: ambient Function
-  // has no general IR value representation, and treating `prototype` as an
-  // instance method is the original category error.
+  // #4385, #8212 — ES5 §15.3.4. Prepared has a callable Function.prototype
+  // in its realm. Let ordinary method lowering evaluate the receiver and
+  // arguments there. Only the legacy lane needs the symbolic provider.
   if (
     receiverIdentifier?.text === "Function" &&
     methodName === "prototype" &&
+    !functionObjectLoweringHost(cx).createsFunctionObjects() &&
     isAmbientReceiver(receiverIdentifier, receiverIsDirectModuleBinding, cx)
   ) {
     if (expr.arguments.some(ts.isSpreadElement)) {
