@@ -7601,7 +7601,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
     // call; the backend emits the mandated Wasm `drop` for its externref result.
     return result;
   }
-  const literalCode = lowerLiteralDynamicCodeSite(expr, cx, (id) => lowerExpr(id, cx, irDynamic()));
+  const literalCode = lowerLiteralDynamicCodeSite(expr, cx, () => functionObjectLoweringHost(cx));
   if (literalCode !== undefined) return literalCode;
   if (globalEval && !resolvesToSourceBinding(globalEval.evalIdentifier))
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: eval statement has no eval provider in ${cx.funcName}`);

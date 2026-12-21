@@ -819,6 +819,7 @@ const globalValueProperties = [
   data("NaN", { kind: "number", value: NaN }, false, false),
   data("Infinity", { kind: "number", value: Infinity }, false, false),
   data("undefined", { kind: "undefined" }, false, false),
+  reference("Function", "%Function%"),
   reference(JSON_OBJECT.name, intrinsicId(JSON_OBJECT.name)),
 ];
 const globalObjectRow: NativeRealmIntrinsic = {

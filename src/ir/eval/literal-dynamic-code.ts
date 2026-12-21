@@ -88,6 +88,7 @@ export interface LiteralDynamicCodeReceipt {
   readonly syntaxErrorEvalSites: ReadonlySet<ts.CallExpression>;
   /** Each `Function` site whose literal texts CreateDynamicFunction rejects: the site throws a SyntaxError. */
   readonly syntaxErrorFunctionSites: ReadonlySet<ts.CallExpression | ts.NewExpression>;
+  readonly guardedCalls?: Set<ts.CallExpression>;
   readonly functionSites: ReadonlyMap<ts.CallExpression | ts.NewExpression, ts.SourceFile>;
   readonly sources: ReadonlySet<ts.SourceFile>;
   readonly calledSources: ReadonlySet<ts.SourceFile>;
@@ -111,6 +112,7 @@ export type LiteralDynamicCodeSites = Pick<LiteralDynamicCodeReceipt, "evalCalls
   Partial<
     Pick<
       LiteralDynamicCodeReceipt,
+      | "guardedCalls"
       | "isolatedEvalOwners"
       | "callerEvalFunctions"
       | "completionSources"
@@ -362,6 +364,7 @@ export function verifyLiteralDynamicCodeSources(
   }
   return {
     evalCalls,
+    ...(allowActivation ? { guardedCalls: new Set<ts.CallExpression>() } : {}),
     functionSites,
     sources,
     calledSources,
@@ -427,6 +430,20 @@ export function literalDynamicCodeSiteRefusal(
       // A receiver can escape without any operation capable of replacing eval.
       // Keep the independent pristine-binding check below and reject unknown dynamic code.
       const written = !target && receiverMayWrite && !firstEvaluation(site, name);
+      if (
+        written &&
+        kind === "function" &&
+        code.guardedCalls &&
+        ts.isCallExpression(site) &&
+        code.functionSites.has(site) &&
+        ts.isIdentifier(name) &&
+        contracts.resolver.isPristineBuiltinGlobal?.(name) === true &&
+        ts.findAncestor(site, ts.isFunctionLike) &&
+        site.arguments.every((arg) => ts.isStringLiteralLike(arg))
+      ) {
+        code.guardedCalls.add(site);
+        continue;
+      }
       if (written || !ts.isIdentifier(name) || contracts.resolver.isPristineBuiltinGlobal?.(name) !== true)
         return siteRefusal(NOT_PRISTINE[kind]);
     }
