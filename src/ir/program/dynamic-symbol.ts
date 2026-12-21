@@ -2,7 +2,7 @@
 /**
  * (#7934) The Symbol family on the dynamic-value legalization: `Symbol(description)` (§20.4.1.1), the well-known
  * symbols read off the realm's `Symbol`, thisSymbolValue's two methods and `description` (§20.4.3), and the guard of
- * an operation whose protocol property (`@@toPrimitive`, `@@hasInstance`, `@@toStringTag`) the realm does not honour.
+ * an operation whose protocol property (`@@hasInstance`, `@@toStringTag`) the realm does not honour.
  * A Symbol's carrier is the realm's
  * (`native-symbol-carrier.ts`): a well-known one is interned by its id, any other is made once with a fresh id, so
  * strict equality and a property key compare them by identity.
@@ -17,6 +17,7 @@ import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import {
+  callbackCall,
   realmCall,
   realmConstructorOf,
   typeErrorAnswer,
@@ -397,5 +398,50 @@ export function unlessSymbolProtocol(
       result,
       resultType,
     ),
+  ];
+}
+
+/** §7.1.1 GetMethod followed by Call. Only a nullish method permits ordinary conversion. */
+export function exoticToPrimitive(
+  b: ChainBuilders,
+  program: LegalizationProgram,
+  instr: IrInstr,
+  object: IrValueId,
+  hint: string,
+  primitives: readonly CarrierKind[],
+  ordinary: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
+  const convert: Arm = (r) => {
+    const callable = b.fresh();
+    const invoke: Arm = (dest) => {
+      const text = b.fresh(),
+        arg = b.fresh(),
+        answer = b.fresh(),
+        primitive = b.fresh();
+      return [
+        b.text(hint, text),
+        carried(text, arg),
+        ...callbackCall({ abort: b.abort, program }, instr, "@@toPrimitive", method, object, [arg], answer),
+        ...b.anyKind(instr, primitives, answer, primitive),
+        b.branch(
+          primitive,
+          (v) => [carried(answer, v)],
+          (v) => typeErrorAnswer(b, instr, "Cannot convert object to primitive value", v),
+          dest,
+          CARRIER,
+        ),
+      ];
+    };
+    return [
+      b.intrinsic(instr, "js.value.is_function", [method], callable),
+      b.branch(callable, invoke, (v) => typeErrorAnswer(b, instr, "@@toPrimitive is not callable", v), r, CARRIER),
+    ];
+  };
+  return [
+    ...wellKnownSymbol(b, "toPrimitive", key),
+    ...readSymbolProperty(b, instr, object, key, ["undefined", "null"], method, absent),
+    b.branch(absent, ordinary, convert, result, CARRIER),
   ];
 }
