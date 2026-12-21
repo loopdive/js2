@@ -44,6 +44,14 @@ export const runnerOptions = (): Test262CompileOptions => ({
   inferModuleStrictArguments: false,
 });
 
+/** (#8016) The same lane's options for a typed module: the host calls `__module_init`, then the program's exports. */
+export const deferredModuleOptions = (): Test262CompileOptions => ({
+  ...preparedOptions(),
+  fileName: "test.ts",
+  skipSemanticDiagnostics: true,
+  deferTopLevelInit: true,
+});
+
 /** Error diagnostics only: a catch binding read is a harmless warning (`'e' is of type 'unknown'`). */
 const errors = (result: { errors: readonly { message: string; severity?: string }[] }) =>
   result.errors.filter((error) => error.severity !== "warning").map((error) => error.message);

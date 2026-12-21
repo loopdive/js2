@@ -102,3 +102,11 @@ export interface IrModuleInitPlan {
 export function runsAtStartup(plan: IrModuleInitPlan): boolean {
   return plan.executable && plan.invocation.kind !== "called";
 }
+
+/**
+ * (#8016) The host calls start-up as an export and nothing of ours stands between, so the module must keep "start-up
+ * once, then exports" itself. WASI start-up is such an export whatever the deferral; the linear backend runs as host.
+ */
+export function moduleEnforcesStartup(policy: IrModuleInitInvocationPolicy): boolean {
+  return policy.target !== "host" && (policy.kind === "deferred-export" || policy.kind === "wasi-start-export");
+}
