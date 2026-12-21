@@ -55,3 +55,7 @@ the catalog does not model (`Uint8Array.fromHex`, `Number.isSafeInteger`, `Strin
 
 Not covered: reading `C[Symbol.hasInstance]` or `C[s]` with a Symbol known only at run time still aborts, one step
 later, at Function.prototype, whose own `@@hasInstance` property the realm does not hold.
+
+Lost passes: 0 of 320 related passing files (census: 313 pass, 7 negative tests skipped). The official runner
+(`TEST262_COMPILER_PATH=ir`, standalone) on the 43 files plus 64 of the passing ones: 70 pass, 37 fail; the same six
+gained, none lost.
