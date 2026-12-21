@@ -14,13 +14,7 @@ import { indexLoop, readSlot } from "./dynamic-index-loop.js";
 import { relativeRange } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import {
-  allocated,
-  copyElements,
-  fromBuffer,
-  setTypedArrayElement,
-  type Creation,
-} from "./dynamic-typed-array-elements.js";
+import { copyElements, setTypedArrayElement } from "./dynamic-typed-array-elements.js";
 import { typedArraySpeciesCreate } from "./dynamic-typed-array-species.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, carried, numberConst, statementIf } from "./dynamic-value-types.js";
@@ -30,7 +24,7 @@ export const typedArrayMap: Iteration = (b, instr, v, length, result) => {
   const target = b.fresh();
   return [
     ...v.start,
-    ...typedArraySpeciesCreate(b, instr, v.object, allocated(length), target),
+    ...typedArraySpeciesCreate(b, instr, v.object, length, target),
     ...indexLoop(b, "map index", v.zero, length, (index) => {
       const [key, value, mapped] = [b.fresh(), b.fresh(), b.fresh()];
       return [
@@ -56,7 +50,7 @@ export const typedArrayFilter: Iteration = (b, instr, v, length, result) => {
     realmCall("js.object.create-array", [v.zero], kept),
     ...selection.instrs,
     readSlot(selection.next, count),
-    ...typedArraySpeciesCreate(b, instr, v.object, allocated(count), target),
+    ...typedArraySpeciesCreate(b, instr, v.object, count, target),
     ...copyElements(b, instr, "filter copy index", kept, [v.zero, count], target, v.zero),
     carried(target, result),
   ];
@@ -80,7 +74,7 @@ export const typedArraySlice =
     return [
       realmCall("js.object.typed-array-count", [receiver], length),
       ...range.instrs,
-      ...typedArraySpeciesCreate(b, instr, receiver, allocated(range.count), target),
+      ...typedArraySpeciesCreate(b, instr, receiver, range.count, target),
       numberConst(0, zero),
       { kind: "binary", op: "f64.gt", lhs: range.count, rhs: zero, result: copies, resultType: BOOLEAN },
       statementIf(copies, requireInBounds(b, receiver)),
@@ -104,7 +98,7 @@ export const typedArraySubarray =
     } = call;
     const [buffer, length, offset, boxedOffset, boxedCount] = Array.from({ length: 5 }, b.fresh);
     const range = relativeRange(b, instr, begin, end, length);
-    const view: Creation = (element) => (s) => fromBuffer(b, instr, element, [buffer, boxedOffset, boxedCount], s);
+
     return [
       realmCall("js.object.typed-array-buffer", [receiver], buffer),
       realmCall("js.object.typed-array-count", [receiver], length),
@@ -112,6 +106,6 @@ export const typedArraySubarray =
       realmCall("js.object.typed-array-byte-offset", [receiver, range.from], offset),
       b.intrinsic(instr, "js.number.box", [offset], boxedOffset),
       b.intrinsic(instr, "js.number.box", [range.count], boxedCount),
-      ...typedArraySpeciesCreate(b, instr, receiver, view, r),
+      ...typedArraySpeciesCreate(b, instr, receiver, [buffer, boxedOffset, boxedCount], r),
     ];
   };
