@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { programSymbolOnPartialShape } from "./symbol-realm-bodies.js";
 import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
 import {
@@ -39,6 +40,7 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
     readonly whole?: true;
   }[];
   readonly propertyStringType: number;
+  readonly propertySymbolType: number;
   readonly provenOwnMisses: readonly { readonly singleton: number; readonly keys: readonly (readonly Instr[])[] }[];
   readonly defineData: FuncHandle;
   readonly defineAccessor: FuncHandle;
@@ -346,7 +348,18 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
     },
   ]);
   return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, [
-    { op: "block", blockType: empty, body: [...proven, ...created, ...shapeMiss, ...abortUnmodelledRow(d, storage)] },
+    {
+      op: "block",
+      blockType: empty,
+      body: [
+        ...programSymbolOnPartialShape(d, 0, 1),
+        { op: "br_if", depth: 0 },
+        ...proven,
+        ...created,
+        ...shapeMiss,
+        ...abortUnmodelledRow(d, storage),
+      ],
+    },
   ]);
 }
 
