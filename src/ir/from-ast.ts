@@ -72,6 +72,7 @@ import {
   type StringMethodResult,
 } from "./strings/string-method-surface.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
+import { lowerScopedBlock } from "./bindings/block-shadowing.js";
 import { bindLexicalForInKey, forInDeclaration, type LexicalForInHead } from "./bindings/for-in-lexical.js";
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
@@ -12571,8 +12572,7 @@ function lowerBodyStatements(statements: readonly ts.Statement[], cx: LowerCtx):
 
 /** A block's statements, its functions bound at its entry (`hoistBlockFunctions`). */
 function lowerBlockStatements(statements: readonly ts.Statement[], cx: LowerCtx): void {
-  hoistBlockFunctions(statements, cx);
-  lowerBodyStatements(statements, cx);
+  lowerScopedBlock(statements, cx, hoistBlockFunctions, lowerBodyStatements);
 }
 
 function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
