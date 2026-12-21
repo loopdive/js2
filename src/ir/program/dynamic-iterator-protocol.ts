@@ -29,7 +29,7 @@ import { attempt, callbackCall, getNamed, namedKey, realmCall, typeErrorAnswer }
 import type { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, holdsIteratorPrototype, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** An Iterator Record (§7.4.1): the iterator and the `next` method GetIterator read once. */
 export interface IteratorRecord {
@@ -112,7 +112,13 @@ function protocolCall(
 }
 
 /** `value` into `result` where it is an Object, else the TypeError `message`. */
-function requireObject(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, message: string, result: IrValueId) {
+export function requireObject(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  message: string,
+  result: IrValueId,
+): IrInstr[] {
   const object = holdsObject(b, instr, value);
   return [
     ...object.instrs,
@@ -268,11 +274,26 @@ export function iteratorStep(
   ];
 }
 
+/** The Boolean slot `stopped` cleared, and `advance` into `proceed` while it is, else `false`. */
+function unlessStopped(
+  b: ObjectStaticBuilders,
+  stopped: number,
+  advance: Arm,
+  proceed: IrValueId,
+): readonly [start: IrInstr[], cond: IrInstr[]] {
+  const [clear, stops] = [b.fresh(), b.fresh()];
+  return [
+    [booleanConst(false, clear), writeSlot(stopped, clear)],
+    [readSlot(stopped, stops, BOOLEAN), b.branch(stops, (r) => [booleanConst(false, r)], advance, proceed, BOOLEAN)],
+  ];
+}
+
 /**
  * `step` of each value `record` yields (§7.4.10 IteratorStepValue in a loop): the loop ends where {@link iteratorStep}
  * does not proceed, else `step` runs on Get(answer, "value"). What `step` throws closes the iterator
  * ({@link closingOnThrow}); what the protocol's own steps throw does not. The count of values lives in the slot
- * `${what} index`.
+ * `${what} index`. (#8358) `stopped`: a slot the loop clears first, and which ends it before the next value once `step`
+ * sets it; the iterator is then the caller's to close.
  */
 export function forEachIteratorValue(
   b: ObjectStaticBuilders,
@@ -280,17 +301,24 @@ export function forEachIteratorValue(
   what: string,
   record: IteratorRecord,
   step: ValueStep,
+  stopped?: number,
 ): IrInstr[] {
   const answerSlot = b.slot(`${what} iterator result`, { kind: "externref" });
   const countSlot = b.slot(`${what} index`, { kind: "f64" });
   const [zero, answer, proceed, current, value, index, following] = Array.from({ length: 7 }, b.fresh);
   const readValue = getNamed(b, current, "value", value);
+  const advance = (proceeds: IrValueId): IrInstr[] => [
+    ...iteratorStep(b, instr, what, record, answer, proceeds),
+    writeSlot(answerSlot, answer),
+  ];
+  const [start, cond] = stopped === undefined ? [[], advance(proceed)] : unlessStopped(b, stopped, advance, proceed);
   return [
     numberConst(0, zero),
     writeSlot(countSlot, zero),
+    ...start,
     {
       kind: "while.loop",
-      cond: [...iteratorStep(b, instr, what, record, answer, proceed), writeSlot(answerSlot, answer)],
+      cond,
       condValue: proceed,
       body: [
         readSlot(answerSlot, current, CARRIER),

@@ -5,6 +5,7 @@ import {
   collectionSizeGetterId,
 } from "../../shared/contracts/keyed-collections.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
+import { ITERATOR_ID, ITERATOR_PROTOTYPE_ACCESSOR_IDS } from "../../shared/contracts/iterator-members.js";
 import { PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
@@ -53,7 +54,6 @@ import {
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   STRING_ITERATOR_ID,
-  ITERATOR_PROTOTYPE_ACCESSOR_IDS,
   type RaisedErrorName,
   SINGLY_HELD_PROTOTYPE_METHODS,
   modelledRow,
@@ -259,10 +259,12 @@ function bindsCaughtValue(program: PreparedIrProgram): boolean {
 /** (#8038) Whether the program owns a generator, whose factory creates a generator object. */
 const ownsGenerator = (program: PreparedIrProgram): boolean =>
   program.ir.functions.some((fn) => fn.asyncPlan?.kind === "generator");
+/** What every iterator family brings: (#8358) %IteratorPrototype% with the functions of its accessors, %Iterator%. */
+const ITERATOR_BASE = [ITERATOR_PROTOTYPE_ID, ITERATOR_ID, ...ITERATOR_PROTOTYPE_ACCESSOR_IDS];
 const GENERATOR_IDS = [
+  ...ITERATOR_BASE,
   ...GENERATOR_OBJECT_IDS,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
-  ...ITERATOR_PROTOTYPE_ACCESSOR_IDS,
   ...GENERATOR_METHOD_IDS,
 ];
 /** (#8114, #8126) An iterator object family's own ids: its prototype with `next`. */
@@ -410,10 +412,12 @@ const pinnedMembers =
   };
 /**
  * (#8121) The iterator helpers a key of the program reaches on %IteratorPrototype%, which both iterator families' chains
- * pass: each held (unmodelled, so a call of one aborts) instead of missing.
+ * pass: each held instead of missing; (#8358) and %Iterator%'s statics, which a list of its own names reaches too.
  */
-const iteratorHelpers = (uses: readonly Use[]): readonly string[] =>
-  pinDataMethods(uses)(ITERATOR_PROTOTYPE_ID, "computed");
+const iteratorHelpers = (uses: readonly Use[]): readonly string[] => {
+  const methods = pinDataMethods(uses);
+  return [...methods(ITERATOR_PROTOTYPE_ID, "computed"), ...methods(ITERATOR_ID, "static")];
+};
 /** The `NATIVE_VALUE_INTRINSICS` ids of the constructors `names` and their members (`%String%`, `%String.x%`). */
 const familyIntrinsics = (names: readonly string[]): readonly string[] =>
   NATIVE_VALUE_INTRINSICS.filter((id) => names.some((name) => id === `%${name}%` || id.startsWith(`%${name}.`)));
@@ -611,7 +615,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   ...ITERATOR_OBJECT_KINDS.map((kind) => ({
     members: iteratorObjectIds(kind),
     contracts: new Set([ITERATOR_OBJECTS[kind].create]),
-    base: [ITERATOR_PROTOTYPE_ID, ...ITERATOR_PROTOTYPE_ACCESSOR_IDS, ...iteratorObjectIds(kind)],
+    base: [...ITERATOR_BASE, ...iteratorObjectIds(kind)],
     pinned: iteratorHelpers,
   })),
   // (#8119) %IteratorPrototype%[@@iterator] and (#8129) String.prototype[@@iterator], each where the IR reads it

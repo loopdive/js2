@@ -2,10 +2,12 @@
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
+import { EAGER_ITERATOR_HELPERS, ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
 import { collectionMethod } from "./dynamic-collections.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
+import { iteratorHelper } from "./dynamic-iterator-helpers.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { dataViewMethod } from "./dynamic-buffer.js";
@@ -183,7 +185,10 @@ const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
 
 /** (#8157) One rung for every native getter of the program's families: one membership test, one call. */
 function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
-  const ids = NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held);
+  const ids = [
+    ...NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held),
+    ...(holdsIteratorPrototype(program) ? ITERATOR_GETTER_IDS : []),
+  ];
   return ids.length === 0 ? [] : [identityRung(ids, nativeGetter, {})];
 }
 
@@ -385,6 +390,14 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         )
       : []),
     ...heldIteratorNexts(program).map(([id, next]) => identityRung(id, next, { name: "next" })),
+    // (#8358) %IteratorPrototype%'s helpers.
+    ...(holdsIteratorPrototype(program)
+      ? EAGER_ITERATOR_HELPERS.map((name) =>
+          identityRung(realmMethodId("IteratorPrototype", name), (b, call, r) => iteratorHelper(b, name, call, r), {
+            name,
+          }),
+        )
+      : []),
     // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`, where the source spells its key.
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
       ? [identityRung(ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {})]

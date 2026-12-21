@@ -158,15 +158,10 @@ function objectTag(
   for (const [family, id, tag] of ITERATOR_TAGS)
     if (holdsFamily(program, family))
       tagged.push({ id, inherited: true, answer: (r) => [b.text(`[object ${tag}]`, r)] });
-  // (#8121) §27.1.4.14: %IteratorPrototype%'s @@toStringTag is an accessor the realm does not hold; checked after the
-  // rows above, whose own tags shadow it on their heirs.
+  // (#8121) §27.1.4.14: %IteratorPrototype%'s @@toStringTag, checked after the rows above, whose own tags shadow it on
+  // their heirs.
   if (holdsIteratorPrototype(program))
-    tagged.push({
-      id: ITERATOR_PROTOTYPE_ID,
-      inherited: true,
-      answer: (r) =>
-        b.abortText(instr, "Object.prototype.toString reaching %IteratorPrototype%'s @@toStringTag getter", r),
-    });
+    tagged.push({ id: ITERATOR_PROTOTYPE_ID, inherited: true, answer: (r) => [b.text("[object Iterator]", r)] });
   /**
    * `answer`, unless (#7934) the program can name the key and step 15's Get(O, @@toStringTag) finds a tag, which
    * decides: the run-time abort. A tagged object itself is answered before this; its heir, or any other object, may
