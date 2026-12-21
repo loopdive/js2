@@ -196,19 +196,6 @@ function readsDescriptor(
   );
 }
 
-// (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
-const objectWraps = (node: ts.Identifier): readonly NativeWrapperConstructor[] => {
-  const site = node.parent;
-  if (!(ts.isCallExpression(site) || ts.isNewExpression(site)) || site.expression !== node) return [];
-  const [argument] = site.arguments ?? [];
-  if (argument === undefined) return [];
-  if (ts.isStringLiteralLike(argument)) return [WRAPPER_OF_PRIMITIVE.string];
-  if (ts.isNumericLiteral(argument)) return [WRAPPER_OF_PRIMITIVE.number];
-  if (argument.kind === ts.SyntaxKind.TrueKeyword || argument.kind === ts.SyntaxKind.FalseKeyword)
-    return [WRAPPER_OF_PRIMITIVE.boolean];
-  return Object.values(WRAPPER_OF_PRIMITIVE);
-};
-
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
@@ -538,4 +525,17 @@ function reserveArrayWrappers(
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
     if (methodValues.has("concat")) wrappers.add(WRAPPER_OF_PRIMITIVE.string);
   }
+}
+
+// (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
+function objectWraps(node: ts.Identifier): readonly NativeWrapperConstructor[] {
+  const site = node.parent;
+  if (!(ts.isCallExpression(site) || ts.isNewExpression(site)) || site.expression !== node) return [];
+  const [argument] = site.arguments ?? [];
+  if (argument === undefined) return [];
+  if (ts.isStringLiteralLike(argument)) return [WRAPPER_OF_PRIMITIVE.string];
+  if (ts.isNumericLiteral(argument)) return [WRAPPER_OF_PRIMITIVE.number];
+  if (argument.kind === ts.SyntaxKind.TrueKeyword || argument.kind === ts.SyntaxKind.FalseKeyword)
+    return [WRAPPER_OF_PRIMITIVE.boolean];
+  return Object.values(WRAPPER_OF_PRIMITIVE);
 }
