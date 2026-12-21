@@ -2,7 +2,7 @@
 /**
  * (#7354 P1, #7352, #7557) The algorithms of the built-in methods a call answers by the callee's identity
  * (`dynamic-prototype-methods.ts` names them as rungs), each over a {@link BuiltinCall}: Object.prototype's
- * `hasOwnProperty`, `propertyIsEnumerable`, `isPrototypeOf` and (#8142) `toLocaleString`, `Array.isArray`, `Math.pow`,
+ * `hasOwnProperty`, `propertyIsEnumerable`, `isPrototypeOf` and (#8142) `toLocaleString`, `Array.isArray`, `Math.pow`, `Math.trunc`,
  * `Math.min`, `Math.max` and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their steps
  * (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
  */
@@ -46,7 +46,7 @@ export type InPlaceCall = Pick<BuiltinCall, "receiver" | "args" | "detached"> & 
 export function mathFixed(
   b: ObjectStaticBuilders,
   { instr, args }: BuiltinCall,
-  intrinsic: "math.pow" | "math.log",
+  intrinsic: "math.pow" | "math.log" | "math.trunc",
   result: IrValueId,
 ): IrInstr[] {
   const operands = intrinsic === "math.pow" ? [args[0], args[1]] : [args[0]];
