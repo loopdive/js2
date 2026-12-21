@@ -91,15 +91,22 @@ try { try { throw null; } catch ({}) { out += "handler"; } } catch (e) { out += 
 );
 
 it(
-  "refuses catch initializers that read uninitialized bindings and nested arrays needing arbitrary iteration",
+  "refuses TDZ reads and iterates caught values including nested strings",
   async () => {
     for (const pattern of ["x = typeof x", "x = y, y = 4"]) {
       expect(await refusal(`var x = 1, y = 2; try { throw {}; } catch ({ ${pattern} }) {}`, runnerOptions())).toContain(
         "reads a binding in its TDZ",
       );
     }
-    expect(await refusal(`try { throw { v: "ab" }; } catch ({ v: [a, b] }) {}`, runnerOptions())).toContain(
-      "destructuring catch param",
+    await agreesWithNode(
+      `
+var out = "";
+try { throw { v: "🙃b" }; } catch ({ v: [a, b] }) { out += a + ":" + b; }
+try { throw [1, 2]; } catch ([x, y]) { out += ":" + x + ":" + y; }
+try { try { throw {}; } catch ([z]) { out += "bad"; } } catch (e) { out += ":" + e.name; }
+`,
+      true,
+      runnerOptions(),
     );
   },
   SLOW,

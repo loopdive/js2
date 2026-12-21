@@ -228,7 +228,7 @@ import { lowerDelete, lowerDeleteStatement } from "./objects/delete-lowering.js"
 import { createLiteralObject, defineLiteralAccessor, defineLiteralData } from "./objects/literal-descriptors.js";
 import {
   type DynamicPatternHost,
-  isObjectCatchPattern,
+  supportsCatchPattern,
   lowerDynamicAssignmentPattern,
   lowerDynamicBindingPattern,
 } from "./dynamic/dynamic-binding-pattern.js";
@@ -16902,7 +16902,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
     const name = declaration?.name;
     const catchIsCarrier = cx.resolver?.dynamicCarrierIsExternref?.() === true;
     const pattern = name && !ts.isIdentifier(name) ? name : undefined;
-    if (pattern && !(cx.unselected && catchIsCarrier && isObjectCatchPattern(pattern)))
+    if (pattern && !(cx.unselected && catchIsCarrier && supportsCatchPattern(pattern, cx.resolver)))
       demoteToLegacy("body-shape-rejected", `ir/from-ast: destructuring catch param not in slice 9 (${cx.funcName})`);
     const slotName = name && ts.isIdentifier(name) ? name.text : "pattern";
     const payloadSlot = name ? cx.builder.declareSlot(`__catch_${slotName}`, { kind: "externref" }) : -1;
