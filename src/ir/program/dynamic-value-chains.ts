@@ -401,6 +401,20 @@ export type Conversion = (
   held?: readonly CarrierKind[],
 ) => IrInstr[];
 
+/**
+ * (#8297) The hints of a ToPrimitive site (`primitiveOf`): an object's is the spec's; a function's picks its variant
+ * by how the site reads the source text, which the closure does not carry. The number variant answers the text as NaN
+ * (ToNumber's reading of it); the default one aborts, so a site that may need the text itself takes it. Without
+ * `@@toPrimitive` (no Symbol) the two call a function's methods in the same order. #8324 separates the source-text
+ * answer from the hint.
+ */
+export interface PrimitiveHints {
+  readonly object: "default" | "number";
+  readonly function: "default" | "number";
+}
+/** `+`'s and loose equality's hints. */
+export const DEFAULT_HINTS: PrimitiveHints = { object: "default", function: "default" };
+
 /** (#7486) The reasons of the conversions' run-time aborts. */
 const BUILTIN_ONLY = "ToPrimitive of an object whose method is a built-in, in a program that creates no function value";
 const SOURCE_TEXT = {
@@ -636,15 +650,14 @@ export function conversionBuilders(
   /** (#7934) A Symbol's `@@toPrimitive` and (#8297) a Date tell the default hint from the numeric one. */
   const hintsDefault = admitted.includes("symbol") || holdsFamily(program, "date");
   /**
-   * (#7354 F2) ToPrimitive of the once-evaluated `value` of `held` under `hint` (`+`'s and loose equality's default,
-   * the relational operators' number): a carrier of a primitive kind, which `learn` records for the operators' roles.
-   * A value that may hold no object is its own primitive. A function's number variant reads its source text as NaN,
-   * as ToNumber would; a comparison may order the text itself, so it takes the default variant, which needs the text.
+   * (#7354 F2) ToPrimitive of the once-evaluated `value` of `held` under `hints` (`PrimitiveHints`): a carrier of a
+   * primitive kind, which `learn` records for the operators' roles. A value that may hold no object is its own
+   * primitive.
    */
   const primitiveOf = (
     instr: IrInstr,
     value: IrValueId,
-    hint: "default" | "number",
+    hints: PrimitiveHints,
     held: readonly CarrierKind[] = kinds.kindsOf(value),
   ): { readonly instrs: IrInstr[]; readonly value: IrValueId } => {
     if (!held.some((kind) => ADD_ROLE[kind] === "to-primitive")) return { instrs: [], value };
@@ -655,7 +668,12 @@ export function conversionBuilders(
       result,
       (kind, r) =>
         ADD_ROLE[kind] === "to-primitive"
-          ? toPrimitive(instr, value, toPrimitiveVariant(kind, kind === "function" ? "default" : hint, hintsDefault), r)
+          ? toPrimitive(
+              instr,
+              value,
+              toPrimitiveVariant(kind, hints[kind === "function" ? "function" : "object"], hintsDefault),
+              r,
+            )
           : [carried(value, r)],
       held,
       CARRIER,
@@ -670,8 +688,8 @@ export function conversionBuilders(
    * (#7354 L0a) The ToPrimitive of each once-evaluated operand in source order (`+`, the relational operators and
    * loose equality convert the left operand first): the instructions, then the primitives they answer.
    */
-  const primitivesOf = (instr: IrInstr, values: readonly IrValueId[], hint: "default" | "number") => {
-    const converted = values.map((value) => primitiveOf(instr, value, hint));
+  const primitivesOf = (instr: IrInstr, values: readonly IrValueId[], hints: PrimitiveHints) => {
+    const converted = values.map((value) => primitiveOf(instr, value, hints));
     return {
       instrs: converted.flatMap((operand) => operand.instrs),
       values: converted.map((operand) => operand.value),
@@ -753,7 +771,7 @@ export function additionBuilder(builders: ChainBuilders, conversions: ReturnType
       ),
     )(r);
   return (instr: IrInstr, values: readonly IrValueId[], result: IrValueId): IrInstr[] => {
-    const { instrs: prelude, values: operands } = primitivesOf(instr, values, "default");
+    const { instrs: prelude, values: operands } = primitivesOf(instr, values, DEFAULT_HINTS);
     const roles = operands.map((value) => kinds.kindsOf(value).map((kind) => ADD_ROLE[kind]));
     if (roles.some((role) => role.every((r) => r === "concat"))) {
       // A concatenation is a known string to the next `+` of a chain (`"a" + v + "b"`). Legalization meets a value's

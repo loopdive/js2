@@ -44,7 +44,7 @@ function carrier({ date }: NativeSourceObjectDependencies, tx: PhysicalModuleRes
 const strings = ({ kernel }: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) =>
   nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
 
-/** The calendar conversions the rows share, and the formatter, which calls the second. */
+/** The calendar conversions the rows share, and the formatter, which needs the second. */
 const DAYS_FROM_CIVIL: NativeSourceObjectOwnHelper = {
   name: "days-from-civil",
   signature: { params: [I64, I64, I64], results: [I64] },
@@ -58,6 +58,7 @@ const CIVIL_FROM_DAYS: NativeSourceObjectOwnHelper = {
 const DATE_FORMAT: NativeSourceObjectOwnHelper = {
   name: "date-format",
   signature: { params: [I64, I32], results: [ANY] },
+  needs: [CIVIL_FROM_DAYS],
   body: (dependencies, tx, [civilFromDays]) => buildDateFormatString(strings(dependencies, tx), civilFromDays!),
 };
 
@@ -103,8 +104,8 @@ export const DATE_ROWS: Readonly<Record<DateContract, NativeSourceObjectRow>> = 
   "js.object.date-to-string": {
     signature: { params: [F64], results: [EXT] },
     literals: [INVALID_DATE],
-    own: [CIVIL_FROM_DAYS, DATE_FORMAT],
-    body: ({ kernel }, tx, _helpers, [, format]) =>
+    own: [DATE_FORMAT],
+    body: ({ kernel }, tx, _helpers, [format]) =>
       buildDateToString(format!, nativeBuiltinFunctionOperands(tx, kernel).text(INVALID_DATE)),
   },
   "js.object.date-parse": {

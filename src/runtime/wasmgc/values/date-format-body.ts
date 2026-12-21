@@ -16,29 +16,13 @@
  * data)` over a buffer sized for the longest format.
  */
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import { DATE_MONTH_ABBR, DATE_WEEKDAY_ABBR } from "../../../shared/contracts/date-components.js";
 import { emitPackedYear } from "./date-calendar-bodies.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
 /** The `mode` of Date.prototype.toString (ToDateString, §21.4.4.41.4). */
 export const DATE_FORMAT_TO_STRING = 2;
 
-/** Three-letter weekday abbreviations, index 0 = Sunday (ECMA-262 §21.4.4.41.4). */
-const DATE_WEEKDAY_ABBR = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
-/** Three-letter month abbreviations, index 0 = January: the formats write them and the parser reads them. */
-export const DATE_MONTH_ABBR = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const;
 const TIME_ZONE_NAME = " GMT+0000 (Coordinated Universal Time)";
 const MS_PER_DAY = 86400000n;
 

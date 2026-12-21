@@ -57,9 +57,15 @@ var parts = [new Date(d).getTime(), new Date("bogus").getTime(), new Date({}).ge
   new Date(null).getTime(), new Date(undefined).getTime(), new Date("1970-01-01T00:00:00.123Z").getTime(),
   new Date(d.toString()).getTime(), new Date("Thu, 01 Jan 1970 00:00:01 GMT").getTime(),
   new Date("2016-04-12").getTime(), new Date(v).getTime(), new Date(s).getTime()];
-// Strings that end inside the weekday test (four code units read past a three-letter token).
-var short = ["nope", "Tue,", "Tue ", "ab12", "x", ""];
-for (var i = 0; i < short.length; i++) parts.push(new Date(short[i]).getTime());
+// Strings that end inside the weekday test (four code units read past a three-letter token); zones after GMT / UTC
+// letters and runs of spaces; the end of a day (24:00) only with no minutes, seconds or milliseconds; -000000.
+var strings = ["nope", "Tue,", "Tue ", "ab12", "x", "", "Thu Jan 01 1970 00:00:00 GMT+0100",
+  "Thu Jan 01 1970 00:00:00 GMT-0130", "Thu, 01 Jan 1970 00:00:00 UTC+01:00", "Jan  1 1970", "Thu,  01 Jan 1970",
+  "2020-01-01T24:00:00Z", "2020-01-01T24:30:00Z", "2020-01-01T24:00:00.001Z", "Jan 1 1970 24:30",
+  "-000000-01-01T00:00:00Z", "+000000-01-01T00:00:00Z"];
+for (var i = 0; i < strings.length; i++) parts.push(new Date(strings[i]).getTime());
+// A function's source text never parses.
+parts.push(new Date(function () {}).getTime());
 var out = parts.join(",");`),
   SLOW,
 );

@@ -308,25 +308,22 @@ type Body = (
 /**
  * A function one adapter calls, reserved with it (Date.UTC's days-from-civil, a formatter). `servedAs`: the row whose
  * function it is (String split's indexOf); where the realm serves that row, the adapter calls the row's function, and
- * no helper is reserved. (#8297) A helper several rows list (Date's calendar conversions) is reserved once, by the
- * first served row that lists it. Its body gets the handles of its row's own helpers (`own`), in the row's order.
+ * no helper is reserved. (#8297) A helper is reserved once however many rows list it (Date's calendar conversions),
+ * and `needs` names the helpers its own body calls (the formatter's civil-from-days): its body gets their functions,
+ * in that order.
  */
 interface OwnHelper {
   readonly name: string;
   readonly signature: Signature;
+  readonly needs?: readonly OwnHelper[];
   readonly body: (
     dependencies: NativeSourceObjectDependencies,
     tx: PhysicalModuleReservations,
-    own: readonly FuncHandle[],
+    needs: readonly FuncHandle[],
   ) => SourceObjectDefinition;
   readonly servedAs?: string;
 }
 export type NativeSourceObjectOwnHelper = OwnHelper;
-/** An adapter's own helper as reserved: its function, and whether this pack fills it (not a served row's or a pack's). */
-interface OwnReservation {
-  readonly token: FunctionReservation;
-  readonly filled: boolean;
-}
 /** (#7354 O1) The operands of the `Object` statics' bodies: the kernel's roles and the realm's layouts. */
 function objectStaticOperands(
   dependencies: NativeSourceObjectDependencies,
@@ -1334,8 +1331,10 @@ export interface NativeSourceObjectReservations {
 }
 interface Owner {
   readonly tx: PhysicalModuleReservations;
-  /** Each served adapter's own helpers (`OwnHelper`), in its order. */
-  readonly own: ReadonlyMap<NativeSourceObjectFeature, readonly OwnReservation[]>;
+  /** Each served adapter's own helpers' functions (`OwnHelper`, a served row's or a pack's), in its order. */
+  readonly own: ReadonlyMap<NativeSourceObjectFeature, readonly FunctionReservation[]>;
+  /** The own helpers this pack reserves and fills, each once, a helper's `needs` before it. */
+  readonly helpers: ReadonlyMap<OwnHelper, FunctionReservation>;
   /** ToPropertyDescriptor, when a served adapter reads descriptors. */
   readonly toPropertyDescriptor?: FunctionReservation;
   /** (#7771) The JSON parser pack (`native-json-parse.ts`), when the program calls `js.object.json-parse`. */
@@ -1385,35 +1384,38 @@ export function reserveNativeSourceObjectResources(
   if (readsDescriptors && !dependencies.toBoolean) fail("descriptor conversion requires the planned ToBoolean");
   const toPropertyDescriptor = readsDescriptors ? reserveHelper("toPropertyDescriptor") : undefined;
   const helpers = new Map<OwnHelper, FunctionReservation>();
+  const reserveOwn = (helper: OwnHelper): FunctionReservation => {
+    const listed = helpers.get(helper);
+    if (listed !== undefined) return listed;
+    helper.needs?.forEach(reserveOwn);
+    const key = realmKey + ":source-objects:helper:" + helper.name;
+    const { params, results } = helper.signature;
+    const token = tx.reserveFunction(key, key, { params: [...params], results: [...results] });
+    helpers.set(helper, token);
+    return token;
+  };
   const own = new Map(
     served.flatMap(({ feature }) => {
       const rows = adapterOf(feature)?.own;
       if (rows === undefined) return [];
-      const reserved = rows.map((helper): OwnReservation => {
-        const row = served.find((candidate) => candidate.feature === helper.servedAs);
-        if (row !== undefined) return { token: row.token, filled: false };
-        const listed = helpers.get(helper);
-        if (listed !== undefined) return { token: listed, filled: false };
-        const key = realmKey + ":source-objects:helper:" + helper.name;
-        const { params, results } = helper.signature;
-        const token = tx.reserveFunction(key, key, { params: [...params], results: [...results] });
-        helpers.set(helper, token);
-        return { token, filled: true };
-      });
+      const reserved = rows.map(
+        (helper) => served.find((candidate) => candidate.feature === helper.servedAs)?.token ?? reserveOwn(helper),
+      );
       return [[feature, reserved] as const];
     }),
   );
   // (#7771) The parser is one pack with its own types, so no `OwnHelper` row: its entry is the adapter's helper,
   // filled with the pack.
   const json = features.includes("js.object.json-parse") ? reserveJsonParser(tx, realmKey, dependencies) : undefined;
-  if (json) own.set("js.object.json-parse", [{ token: json.reviver.f.parse, filled: false }]);
+  if (json) own.set("js.object.json-parse", [json.reviver.f.parse]);
   const casing = reserveStringCase(tx, realmKey, dependencies, features);
-  for (const { feature, fn } of casing?.mappings ?? []) own.set(feature, [{ token: fn, filled: false }]);
+  for (const { feature, fn } of casing?.mappings ?? []) own.set(feature, [fn]);
   const pack = Object.freeze({ served: Object.freeze(served) });
   owners.set(pack, {
     tx,
     toPropertyDescriptor,
     own,
+    helpers,
     json,
     casing,
     dependencies,
@@ -1423,9 +1425,6 @@ export function reserveNativeSourceObjectResources(
   return pack;
 }
 
-/** The own helpers this pack reserved and fills (a served row's function is the row's). */
-const filledOwn = ({ own }: Owner): readonly FunctionReservation[] =>
-  [...own.values()].flat().flatMap(({ token, filled }) => (filled ? [token] : []));
 /** (#7771) The JSON parser pack's functions, which this pack inventories whole (`fillJsonParser` fills them). */
 const jsonFunctions = ({ json }: Owner): readonly FunctionReservation[] =>
   json ? [...Object.values(json.f), ...Object.values(json.decimal), ...Object.values(json.reviver.f)] : [];
@@ -1447,7 +1446,7 @@ export function nativeSourceObjectReservationInventory(
   const owner = requireOwner(tx, pack);
   return [
     ...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token),
-    ...filledOwn(owner),
+    ...owner.helpers.values(),
     ...jsonFunctions(owner),
     ...(owner.casing?.functions ?? []),
     ...(owner.toPropertyDescriptor ? [owner.toPropertyDescriptor] : []),
@@ -1471,17 +1470,15 @@ export function fillNativeSourceObjectResources(
     );
   if (owner.casing) fillStringCase(tx, owner.casing, owner.dependencies);
   if (owner.json) fillJsonParser(tx, owner.json, owner.dependencies);
-  for (const [feature, reserved] of owner.own) {
-    const handles = reserved.map(({ token }) => token.handle);
-    reserved.forEach(({ token, filled }, index) => {
-      if (filled) tx.fillFunction(token, adapterOf(feature)!.own![index]!.body(owner.dependencies, tx, handles));
-    });
+  for (const [helper, token] of owner.helpers) {
+    const needs = (helper.needs ?? []).map((need) => owner.helpers.get(need)!.handle);
+    tx.fillFunction(token, helper.body(owner.dependencies, tx, needs));
   }
   const realmValues = new Map<number, readonly Instr[]>();
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
     if (!adapter) continue;
-    const own = (owner.own.get(feature) ?? []).map(({ token }) => token.handle);
+    const own = (owner.own.get(feature) ?? []).map((token) => token.handle);
     const { locals, body, intrinsicValues } = adapter.body(owner.dependencies, tx, handles, own);
     tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { locals, body }));
     for (const { selector, value } of intrinsicValues ?? []) realmValues.set(selector, value);
@@ -1501,7 +1498,7 @@ export function requireCompletedNativeSourceObjects(
   for (const token of nativeSourceObjectGlobals(tx, pack)) tx.assertCompletedReservation(token);
   for (const token of [
     ...pack.served.map((row) => row.token),
-    ...filledOwn(owner),
+    ...owner.helpers.values(),
     ...jsonFunctions(owner),
     ...(owner.casing?.functions ?? []),
     ...(owner.toPropertyDescriptor ? [owner.toPropertyDescriptor] : []),

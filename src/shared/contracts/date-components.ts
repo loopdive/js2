@@ -44,6 +44,24 @@ export const DATE_COMPONENT_GETTERS = {
 export type DateComponentGetter = keyof typeof DATE_COMPONENT_GETTERS;
 export const DATE_LEGACY_YEAR_BASE = 1900;
 
+/** (#8297) Three-letter weekday names, index 0 = Sunday (§21.4.4.41.2, Table 63): the formats write them. */
+export const DATE_WEEKDAY_ABBR = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+/** (#8297) Three-letter month names, index 0 = January (Table 64): the formats write them and the parser reads them. */
+export const DATE_MONTH_ABBR = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
 /** Annex B's `setYear` (§B.2.3.2). */
 export const DATE_SET_YEAR = "setYear";
 

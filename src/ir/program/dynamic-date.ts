@@ -16,7 +16,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { branded, receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentCount, closureCall, realmCall, type RealmConstruction } from "./dynamic-realm-calls.js";
-import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
+import type { Arm, ChainBuilders, PrimitiveHints } from "./dynamic-value-chains.js";
 import { IS_OBJECT, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, F64, booleanOf, numberConst } from "./dynamic-value-types.js";
 
@@ -94,9 +94,15 @@ export function dynamicDateConstruction(
 
 /**
  * (§21.4.2.1 step 4.b) The time value of `new Date(value)`'s one argument, into the f64 `result`: a Date's own (its
- * private slot), else that of its ToPrimitive (hint default): a String's parse, any other primitive's ToNumber.
+ * private slot), else that of its ToPrimitive (hint default): a String's parse, any other primitive's ToNumber. A
+ * function's source text never parses, so without `@@toPrimitive` (no Symbol) a function takes the variant that reads
+ * the text as NaN (`PrimitiveHints`).
  */
 function valueTime(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
+  const hints: PrimitiveHints = {
+    object: "default",
+    function: b.admitted.includes("symbol") ? "default" : "number",
+  };
   return b.kindChain(
     instr,
     value,
@@ -105,7 +111,7 @@ function valueTime(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, re
       if (kind === "string") return [realmCall("js.object.date-parse", [value], r)];
       if (!IS_OBJECT[kind]) return b.toNumber(instr, value, r, [kind]);
       const converted: Arm = (s) => {
-        const primitive = b.primitiveOf(instr, value, "default", [kind]);
+        const primitive = b.primitiveOf(instr, value, hints, [kind]);
         return [...primitive.instrs, ...valueTime(b, instr, primitive.value, s)];
       };
       if (!isOrdinaryObject(kind)) return converted(r);
@@ -129,6 +135,14 @@ const thisTimeValue = (
   access: Arm,
   result: IrValueId,
 ): IrInstr[] => requireBrand(b, instr, receiver, kinds, REALM_BRAND.date, "this is not a Date object", access, result);
+
+/** ThisTimeValue of a built-in call's receiver (`thisTimeValue`). */
+const thisTimeValueOfCall = (
+  b: ChainBuilders,
+  { instr, receiver, detached }: BuiltinCall,
+  access: Arm,
+  result: IrValueId,
+): IrInstr[] => thisTimeValue(b, instr, receiver, receiverKinds(b, receiver, detached), access, result);
 
 /** The time value of the Date `receiver`, boxed: `getTime`'s and `valueOf`'s answer. */
 const timeValue =
@@ -155,8 +169,7 @@ export function dateTimeMethod(
       b.intrinsic(instr, "js.number.box", [time], r),
     ];
   };
-  const kinds = receiverKinds(b, receiver, call.detached);
-  return thisTimeValue(b, instr, receiver, kinds, name === "getTime" ? timeValue(b, instr, receiver) : setTime, result);
+  return thisTimeValueOfCall(b, call, name === "getTime" ? timeValue(b, instr, receiver) : setTime, result);
 }
 
 /**
@@ -252,11 +265,9 @@ export function dateFieldMethod(
   name: DateFieldMethod,
   result: IrValueId,
 ): IrInstr[] {
-  return thisTimeValue(
+  return thisTimeValueOfCall(
     b,
-    call.instr,
-    call.receiver,
-    receiverKinds(b, call.receiver, call.detached),
+    call,
     (r) => {
       const [time, value] = [b.fresh(), b.fresh()];
       return [

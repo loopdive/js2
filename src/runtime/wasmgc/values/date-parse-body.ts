@@ -12,13 +12,12 @@
  * Without a host there is no timezone database, so local time is UTC (offset 0).
  */
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
-import { DATE_MONTH_ABBR } from "./date-format-body.js";
+import { DATE_MONTH_ABBR } from "../../../shared/contracts/date-components.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
 const C_PLUS = 43;
 const C_MINUS = 45;
-const C_DASH = C_MINUS; // the date separator: the sign's code unit
 const C_DOT = 46;
 const C_COLON = 58;
 const C_T = 84; // 'T'
@@ -129,11 +128,13 @@ function scanner(dataTypeIdx: number) {
     ...peekIs(code),
     { op: "if", blockType: { kind: "empty" }, then: [...advance(1), ...then] },
   ];
-  // Consume a run of the code units `peek` accepts.
+  // Leaves an i32 bool: (i<len) && data[i] is '+' or '-'.
+  const peekSign = (): Instr[] => [...peekIs(C_PLUS), ...peekIs(C_MINUS), { op: "i32.or" }];
+  // Consume a run of the code units `peek` accepts: the back-edge (depth 1) leaves the `if` for the loop.
   const skipWhile = (peek: () => Instr[]): Instr => ({
     op: "loop",
     blockType: { kind: "empty" },
-    body: [...peek(), { op: "if", blockType: { kind: "empty" }, then: [...advance(1), { op: "br", depth: 0 }] }],
+    body: [...peek(), { op: "if", blockType: { kind: "empty" }, then: [...advance(1), { op: "br", depth: 1 }] }],
   });
   /** Exactly `n` decimal digits at `i` into `dest` (an i64), advancing `i`; fewer set `fail`. */
   const readDigits = (n: number, dest: number): Instr[] => [
@@ -175,7 +176,7 @@ function scanner(dataTypeIdx: number) {
       ],
       fail(),
     );
-  return { loadAt, peekIs, peekLetter, ifDigitNext, ifNext, skipWhile, readDigits, expectChar };
+  return { loadAt, peekIs, peekSign, peekLetter, ifDigitNext, ifNext, skipWhile, readDigits, expectChar };
 }
 type Scanner = ReturnType<typeof scanner>;
 
@@ -246,13 +247,22 @@ function isoFields(s: Scanner): Instr[] {
         {
           op: "if",
           blockType: { kind: "empty" },
-          then: [...advance(1), i64c(-1n), setI(L_SIGN), ...expandedYear()],
+          // -000000 is not a year (§21.4.1.32.1).
+          then: [
+            ...advance(1),
+            i64c(-1n),
+            setI(L_SIGN),
+            ...expandedYear(),
+            getI(L_YEAR),
+            { op: "i64.eqz" },
+            { op: "if", blockType: { kind: "empty" }, then: fail() },
+          ],
           else: s.readDigits(4, L_YEAR),
         },
       ],
     },
     // -MM[-DD]
-    ...guarded(s.ifNext(C_DASH, [...s.readDigits(2, L_MONTH), ...s.ifNext(C_DASH, s.readDigits(2, L_DAY))])),
+    ...guarded(s.ifNext(C_MINUS, [...s.readDigits(2, L_MONTH), ...s.ifNext(C_MINUS, s.readDigits(2, L_DAY))])),
     // THH:mm[:ss[.sss]] and a zone: Z | ±HH:mm
     ...guarded([
       ...s.peekIs(C_T),
@@ -273,9 +283,7 @@ function isoFields(s: Scanner): Instr[] {
             blockType: { kind: "empty" },
             then: advance(1),
             else: [
-              ...s.peekIs(C_PLUS),
-              ...s.peekIs(C_MINUS),
-              { op: "i32.or" },
+              ...s.peekSign(),
               {
                 op: "if",
                 blockType: { kind: "empty" },
@@ -406,8 +414,7 @@ function rfcFields(s: Scanner): Instr[] {
       skipSpaces(),
       ...guarded([...s.peekLetter(), { op: "if", blockType: { kind: "empty" }, then: [s.skipWhile(s.peekLetter)] }]),
       ...guarded([
-        ...s.peekIs(C_PLUS),
-        { op: "if", blockType: { kind: "val", type: { kind: "i32" } }, then: [i32c(1)], else: s.peekIs(C_MINUS) },
+        ...s.peekSign(),
         {
           op: "if",
           blockType: { kind: "empty" },
@@ -438,6 +445,19 @@ function validated(): Instr[] {
       ...outside(L_MONTH, 1n, 12n),
       ...outside(L_DAY, 1n, 31n),
       ...outside(L_HOUR, 0n, 24n),
+      // 24:00 is the end of a day only with no minutes, seconds or milliseconds (§21.4.1.32).
+      getI(L_HOUR),
+      i64c(24n),
+      { op: "i64.eq" },
+      getI(L_MIN),
+      getI(L_SEC),
+      { op: "i64.or" },
+      getI(L_MS),
+      { op: "i64.or" },
+      { op: "i64.eqz" },
+      { op: "i32.eqz" },
+      { op: "i32.and" },
+      { op: "if", blockType: { kind: "empty" }, then: fail() },
       ...outside(L_MIN, 0n, 59n),
       ...outside(L_SEC, 0n, 59n),
       ...outside(L_TZH, 0n, 23n),

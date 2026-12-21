@@ -7,13 +7,22 @@
  * ToPrimitive of the dynamic value (`ordinary-to-primitive.ts`).
  *
  * ToPrimitive's hint is IsLessThan's `number` and IsLooselyEqual's `default`, which (#8297) a Date answers as String.
+ * A function operand of a relational operator keeps the default variant: the other operand may be a string, which
+ * orders the function's source text itself (`PrimitiveHints`).
  * Two strings are ordered by UTF-16 code units (`js.value.string_compare`, the Prepared lane's one string compare) and
  * equal as strict equality has them.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { RELATIONAL_OPERATORS, type RelationalOperator } from "../../shared/contracts/dynamic-operator-helpers.js";
-import { I32, booleanConst, type ChainBuilders, type conversionBuilders } from "./dynamic-value-chains.js";
+import {
+  DEFAULT_HINTS,
+  I32,
+  booleanConst,
+  type ChainBuilders,
+  type PrimitiveHints,
+  type conversionBuilders,
+} from "./dynamic-value-chains.js";
 import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 
 /** The relational operator the front-end helper `symbol` stands for, if it is one. */
@@ -29,6 +38,8 @@ const STRING: readonly CarrierKind[] = ["string"];
 const BIGINT: readonly CarrierKind[] = ["bigint"];
 const SYMBOL: readonly CarrierKind[] = ["symbol"];
 const NUMBER: readonly CarrierKind[] = ["number"];
+/** IsLessThan's hints (`PrimitiveHints`). */
+const RELATIONAL_HINTS: PrimitiveHints = { object: "number", function: "default" };
 
 const numberEqual = (lhs: IrValueId, rhs: IrValueId, result: IrValueId, resultType: IrType): IrInstr => ({
   kind: "binary",
@@ -115,7 +126,7 @@ export function comparisonBuilders(
   /** `l <op> r` of two once-evaluated carrier operands into `result` (IsLessThan with the operator's fold). */
   const generalRelational = (instr: IrInstr, operator: RelationalOperator, operands: Pair, result: IrValueId) => {
     const type = instr.resultType!;
-    const { instrs, values: primitives } = primitivesOf(instr, operands, "number");
+    const { instrs, values: primitives } = primitivesOf(instr, operands, RELATIONAL_HINTS);
     const values = pair(primitives);
     const compare = (r: IrValueId): IrInstr[] => {
       const [left, right, sign, zero] = [fresh(), fresh(), fresh(), fresh()];
@@ -197,7 +208,7 @@ export function comparisonBuilders(
     const objects = objectKinds(admitted);
     const identity = (r: IrValueId): IrInstr[] => [intrinsic(instr, "js.value.strict_eq", operands, r)];
     const converted = (r: IrValueId): IrInstr[] => {
-      const { instrs, values: primitives } = primitivesOf(instr, operands, "default");
+      const { instrs, values: primitives } = primitivesOf(instr, operands, DEFAULT_HINTS);
       const values = pair(primitives);
       // Two strings, (#7732) two BigInts, or (#7934) a Symbol and any primitive.
       const equalStrings = (s: IrValueId): IrInstr[] => [intrinsic(instr, "js.value.strict_eq", values, s)];
