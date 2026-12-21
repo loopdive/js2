@@ -105,7 +105,11 @@ export function defineScopeScanGuardWitness(): (mode: number) => number {
         { op: "i32.mul" },
         n(0),
         ...mode(11),
-        block(nullable(view), [{ op: "ref.null", typeIdx: view }], [...descriptors, { op: "array.new_fixed", typeIdx: view, length: 5 }]),
+        block(
+          nullable(view),
+          [{ op: "ref.null", typeIdx: view }],
+          [...descriptors, { op: "array.new_fixed", typeIdx: view, length: 5 }],
+        ),
         make(receiver),
         ...mode(1),
         block(i32, [n(1)], [n(0)]),

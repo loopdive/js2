@@ -235,7 +235,7 @@ function groupFixture(terminal: "none" | "pure" | "mutated" = "none", own = fals
     liveView = moduleCalls + 5;
   const make = (tag: number): Instr[] => [n(tag), { op: "struct.new", typeIdx: carrier }];
   const entry = (value: Instr[]): Instr[] => [nil, ...value, { op: "struct.new", typeIdx: slots.propEntry }];
-  const valueOf = { op: "struct.get", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.value } as const;
+  const readPayload = { op: "struct.get", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.value } as const;
   const setValue = { op: "struct.set", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.value } as const;
   const cell = { op: "array.get", typeIdx: slots.propMap } as const;
   const branch = (
@@ -282,7 +282,7 @@ function groupFixture(terminal: "none" | "pure" | "mutated" = "none", own = fals
     view,
     n(slot),
     cell,
-    valueOf,
+    readPayload,
     tee(scratch),
     { op: "ref.is_null" },
     branch(anyref, [get(owner), global(0), n(0), n(slot), call(bind)], [get(scratch)]),

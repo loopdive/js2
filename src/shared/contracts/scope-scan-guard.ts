@@ -17,5 +17,10 @@ export function scopeScanGuardTargets(hint: string | undefined): readonly string
   } catch {
     return;
   }
-  if (Array.isArray(targets) && (targets.length === 3 || targets.length === 5) && targets.every((id) => typeof id === "string")) return targets;
+  if (
+    Array.isArray(targets) &&
+    (targets.length === 3 || targets.length === 5) &&
+    targets.every((id) => typeof id === "string")
+  )
+    return targets;
 }

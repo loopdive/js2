@@ -525,12 +525,13 @@ export function lowerDynamicMemberCall(
   );
   const value = lowerReceiver();
   const receiver = createsFunctionObjects(cx) ? functionObjectDynamicValue(value, access.expression, cx) : value;
-  const readCallee = () => ts.isPropertyAccessExpression(access)
-    ? namedMemberRead(cx.builder, receiver, access.name.text)
-    : cx.builder.emitDynMemberGet(
-        receiver,
-        functionObjectDynamicValue(cx.lowerExpression(access.argumentExpression), access.argumentExpression, cx),
-      );
+  const readCallee = () =>
+    ts.isPropertyAccessExpression(access)
+      ? namedMemberRead(cx.builder, receiver, access.name.text)
+      : cx.builder.emitDynMemberGet(
+          receiver,
+          functionObjectDynamicValue(cx.lowerExpression(access.argumentExpression), access.argumentExpression, cx),
+        );
   if (!createsFunctionObjects(cx))
     return applyDynamicCallee(readCallee(), receiver, expr.arguments, notCallable("Value is not callable"), cx);
 
@@ -538,13 +539,19 @@ export function lowerDynamicMemberCall(
     nativeClosureCall(callee, receiver, expr.arguments, cx, prototypeMethodCandidate(access));
   // Receiver and speculative argument are side-effect-free after this
   // point. On a miss, the old Get still precedes the source argument read.
-  if (ts.isPropertyAccessExpression(access) && access.name.text === "test" && expr.arguments.length === 1 &&
-      hasRegExpLiteral(expr.getSourceFile())) {
+  if (
+    ts.isPropertyAccessExpression(access) &&
+    access.name.text === "test" &&
+    expr.arguments.length === 1 &&
+    hasRegExpLiteral(expr.getSourceFile())
+  ) {
     const argument = skipOuterExpressions(expr.arguments[0]!);
     const pure = cx.lowerPureStringCandidate?.(argument);
     if (pure !== undefined) {
       const subject = functionObjectDynamicValue(pure, argument, cx);
-      return regexpBooleanProbe(cx.builder, "js.object.try-regexp-test", [receiver, subject], () => ordinary(readCallee()));
+      return regexpBooleanProbe(cx.builder, "js.object.try-regexp-test", [receiver, subject], () =>
+        ordinary(readCallee()),
+      );
     }
   }
   const callee = readCallee();
@@ -554,7 +561,9 @@ export function lowerDynamicMemberCall(
   }
   const plan = planRegExpLineTerminatorRange(expr);
   return plan
-    ? lowerRegExpLineTerminatorRange(cx.builder, plan, receiver, callee, cx.lowerExpression(plan.receiver), () => ordinary(callee))
+    ? lowerRegExpLineTerminatorRange(cx.builder, plan, receiver, callee, cx.lowerExpression(plan.receiver), () =>
+        ordinary(callee),
+      )
     : ordinary(callee);
 }
 
@@ -722,7 +731,9 @@ function hasRegExpLiteral(source: ts.SourceFile): boolean {
   const prior = regexpLiterals.get(source);
   if (prior !== undefined) return prior;
   const pending: ts.Node[] = [source];
-  const visit = (node: ts.Node) => { pending.push(node); };
+  const visit = (node: ts.Node) => {
+    pending.push(node);
+  };
   let found = false;
   while (pending.length && !found) {
     const node = pending.pop()!;

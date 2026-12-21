@@ -60,7 +60,11 @@ import {
   emitAsciiWordEntryAt,
 } from "./strings/ascii-prefix-lowering.js";
 import { lowerArrayTailRead } from "./arrays/array-tail-lowering.js";
-import { emitBackwardArrayScan, prepareBackwardScanMask, type BackwardMaskBinding } from "./arrays/backward-array-scan.js";
+import {
+  emitBackwardArrayScan,
+  prepareBackwardScanMask,
+  type BackwardMaskBinding,
+} from "./arrays/backward-array-scan.js";
 import { planCursorSliceAdvance } from "./strings/cursor-slice-advance.js";
 import { carrierOperand } from "./functions/function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
@@ -2431,25 +2435,44 @@ function lowerStatementSequence(statements: readonly ts.Statement[], cx: LowerCt
 }
 
 function scannerLookahead(stmts: readonly ts.Statement[], cx: LowerCtx): LowerCtx {
-  if (cx.returnType?.kind !== "dynamic" || cx.sourceMap || cx.objectEnvironment || cx.noEarlyReturn ||
-    !functionObjects.onPreparedDynamicLane(cx.resolver)) return cx;
+  if (
+    cx.returnType?.kind !== "dynamic" ||
+    cx.sourceMap ||
+    cx.objectEnvironment ||
+    cx.noEarlyReturn ||
+    !functionObjects.onPreparedDynamicLane(cx.resolver)
+  )
+    return cx;
   const plan = planScannerLookahead(stmts);
   const receiver = cx.scope.get("this");
   if (!plan || receiver?.kind !== "local" || receiver.type.kind !== "dynamic") return cx;
-  if ([plan.first.name, plan.second.name].some((name) => {
-    const binding = cx.scope.get(name);
-    return binding && (!("type" in binding) || binding.type.kind !== "dynamic");
-  })) return cx;
+  if (
+    [plan.first.name, plan.second.name].some((name) => {
+      const binding = cx.scope.get(name);
+      return binding && (!("type" in binding) || binding.type.kind !== "dynamic");
+    })
+  )
+    return cx;
   const b = cx.builder;
   const i32 = irVal({ kind: "i32" });
   const int = (value: number) => b.emitConst({ kind: "i32", value }, i32);
   const key = (name: string) => b.emitCoerceToExternref(b.emitStringConst(name));
-  const pair = b.emitCall(irIntrinsicFuncRef("js.object.try-scanner-lookahead"), [
-    b.emitCoerceToExternref(receiver.value), key(plan.first.position), key(plan.first.input),
-    int(plan.first.offset), int(plan.second.offset),
-  ], i32)!;
+  const pair = b.emitCall(
+    irIntrinsicFuncRef("js.object.try-scanner-lookahead"),
+    [
+      b.emitCoerceToExternref(receiver.value),
+      key(plan.first.position),
+      key(plan.first.input),
+      int(plan.first.offset),
+      int(plan.second.offset),
+    ],
+    i32,
+  )!;
   const hit = b.emitBinary("i32.ne", pair, int(-1), irBool());
-  return { ...cx, scannerLookahead: { builder: b, first: plan.first.initializer, second: plan.second.initializer, pair, hit } };
+  return {
+    ...cx,
+    scannerLookahead: { builder: b, first: plan.first.initializer, second: plan.second.initializer, pair, hit },
+  };
 }
 
 function lowerScopeScanGuards(stmts: readonly ts.Statement[], start: number, cx: LowerCtx): number {
@@ -2487,38 +2510,48 @@ function lowerScopeScanGuards(stmts: readonly ts.Statement[], start: number, cx:
   const nil = () => b.emitConst({ kind: "null", ty: ref }, ref);
   const mainMask = include(b);
   const excludedMask = exclude(b);
-  const valid = mainMask.valid === undefined ? excludedMask.valid :
-    excludedMask.valid === undefined ? mainMask.valid :
-    b.emitBinary("i32.and", mainMask.valid, excludedMask.valid, bool);
-  const probe = () => b.emitCall(
-    irIntrinsicFuncRef(SCOPE_SCAN_GUARD),
-    [
-      b.emitCoerceToExternref(receiver.value),
-      b.emitCoerceToExternref(lowerDynamicStoreOperand(plan.first.name, cx)),
-      literal(plan.first.field!), literal(plan.second.field!), literal(plan.method),
-      literal(plan.first.literals[0]!), literal(plan.second.literals[0]!), literal(plan.scan.array), literal(plan.scan.bits),
-      mainMask.mask ?? integral(0),
-      mainMask.carrier ?? nil(),
-      ...[0, 1].map((i) => {
-        const mask = getterMasks[i];
-        return mask && mask !== true ? b.emitCoerceToExternref(mask.read()) : nil();
-      }),
-      plan.extra ? literal(plan.extra.method) : nil(),
-      plan.extra ? literal(plan.extra.getter) : nil(),
-      plan.extra ? literal(plan.extra.literal) : nil(),
-      excludedMask.mask ?? integral(0),
-      excludedMask.carrier ?? nil(),
-      ...[2, 3].map((i) => {
-        const mask = getterMasks[i];
-        return mask && mask !== true ? b.emitCoerceToExternref(mask.read()) : nil();
-      }),
-    ],
-    bool,
-    scopeScanGuardHint(plan.targets),
-  )!;
-  const hit = valid === undefined
-    ? probe()
-    : b.emitIfElseValue(valid, probe, () => b.emitConst({ kind: "i32", value: 0 }, bool), bool);
+  const valid =
+    mainMask.valid === undefined
+      ? excludedMask.valid
+      : excludedMask.valid === undefined
+        ? mainMask.valid
+        : b.emitBinary("i32.and", mainMask.valid, excludedMask.valid, bool);
+  const probe = () =>
+    b.emitCall(
+      irIntrinsicFuncRef(SCOPE_SCAN_GUARD),
+      [
+        b.emitCoerceToExternref(receiver.value),
+        b.emitCoerceToExternref(lowerDynamicStoreOperand(plan.first.name, cx)),
+        literal(plan.first.field!),
+        literal(plan.second.field!),
+        literal(plan.method),
+        literal(plan.first.literals[0]!),
+        literal(plan.second.literals[0]!),
+        literal(plan.scan.array),
+        literal(plan.scan.bits),
+        mainMask.mask ?? integral(0),
+        mainMask.carrier ?? nil(),
+        ...[0, 1].map((i) => {
+          const mask = getterMasks[i];
+          return mask && mask !== true ? b.emitCoerceToExternref(mask.read()) : nil();
+        }),
+        plan.extra ? literal(plan.extra.method) : nil(),
+        plan.extra ? literal(plan.extra.getter) : nil(),
+        plan.extra ? literal(plan.extra.literal) : nil(),
+        excludedMask.mask ?? integral(0),
+        excludedMask.carrier ?? nil(),
+        ...[2, 3].map((i) => {
+          const mask = getterMasks[i];
+          return mask && mask !== true ? b.emitCoerceToExternref(mask.read()) : nil();
+        }),
+      ],
+      bool,
+      scopeScanGuardHint(plan.targets),
+    )!;
+  const hit =
+    valid === undefined
+      ? probe()
+      : b.emitIfElseValue(valid, probe, () => b.emitConst({ kind: "i32", value: 0 }, bool), bool);
   const covered = plan.extra ? 4 : 2;
   const slowCx = { ...cx, scope: new Map(cx.scope) };
   const miss = b.collectBodyInstrs(() => {
@@ -12104,13 +12137,17 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
     return;
   }
 
-  emitAsciiTerminatedFor(stmt, { ...loopCx, allowRadix: !bodyOverride && !loopCx.objectEnvironment }, {
-    cond: condInstrs,
-    condValue: condResult,
-    body: bodyInstrs,
-    update: updateInstrs,
-    loopLabel,
-  });
+  emitAsciiTerminatedFor(
+    stmt,
+    { ...loopCx, allowRadix: !bodyOverride && !loopCx.objectEnvironment },
+    {
+      cond: condInstrs,
+      condValue: condResult,
+      body: bodyInstrs,
+      update: updateInstrs,
+      loopLabel,
+    },
+  );
   joinScopeStringEncodingFacts(cx.scope, [loopCx.scope]);
 }
 
@@ -16596,7 +16633,10 @@ function lowerClosureExpressionWithSignature(
   recordSourceMapDerived(cx, liftedIdentity, expr);
 
   const closure = cx.builder.emitClosureNew(liftedTarget, signature, captureFieldTypes, captureArgs, {
-    ...(functionObjects.onPreparedDynamicLane(cx.resolver) && { prototypeMethod: prototypeMethodCandidate(expr) ?? (ts.isFunctionExpression(expr) ? scopeScanClosureHint(expr) : undefined) }),
+    ...(functionObjects.onPreparedDynamicLane(cx.resolver) && {
+      prototypeMethod:
+        prototypeMethodCandidate(expr) ?? (ts.isFunctionExpression(expr) ? scopeScanClosureHint(expr) : undefined),
+    }),
     ...(exact?.hostOneShot === true ? { hostOneShot: true } : {}),
     ...(exact?.domCallbackAuthority ? { domCallbackAuthority: exact.domCallbackAuthority } : {}),
   });

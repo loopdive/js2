@@ -38,7 +38,7 @@ const mutations = [
 
 const program =
   scanner.replace("this.result = 0;", "this.result = 0; this.end = -1; this.type = 1; this.value = 2;").replace(
-    /methods\.finish = function\(kind\) \{[^]*?\n\};/,
+    /methods\.finish = function\(kind\) \{[\s\S]*?\n\};/,
     `
 methods.finish = function(kind, value) {
   this.end = this.pos;
@@ -135,8 +135,8 @@ it("combines the own copy and pair only across a benign false field, preserving 
       (exports.__module_init as () => void)();
       expect((exports[`run${i}`] as () => number)()).toBe(1);
       if (i === 0) expect((exports.storeValidations as WebAssembly.Global).value).toBe(1);
-      // Two warm-up calls reach the checked region before the final probe.
-      expect((exports.combinedStores as WebAssembly.Global).value, "row " + i).toBe(i === 0 ? 3 : 2);
+      // Three explicit warm-up calls reach the checked region before the final probe.
+      expect((exports.combinedStores as WebAssembly.Global).value, "row " + i).toBe(i === 0 ? 4 : 3);
     }
   } finally {
     spy.mockRestore();

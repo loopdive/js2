@@ -75,14 +75,20 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): I
   // The native comparator accepts ropes and slices. Check their UTF-16 lengths
   // before requesting the content comparison. Other providers need flat inputs.
   const compareStrings: Instr[] | undefined =
-    (resources.stringInputs === "any" || strFlattenIdx !== undefined) && strEqualsIdx !== undefined && anyStrTypeIdx >= 0
+    (resources.stringInputs === "any" || strFlattenIdx !== undefined) &&
+    strEqualsIdx !== undefined &&
+    anyStrTypeIdx >= 0
       ? [
           get(2),
           { op: "ref.cast", typeIdx: anyStrTypeIdx },
-          ...(resources.stringInputs === "any" || strFlattenIdx === undefined ? [] : [{ op: "call", funcIdx: strFlattenIdx } as const]),
+          ...(resources.stringInputs === "any" || strFlattenIdx === undefined
+            ? []
+            : [{ op: "call", funcIdx: strFlattenIdx } as const]),
           get(3),
           { op: "ref.cast", typeIdx: anyStrTypeIdx },
-          ...(resources.stringInputs === "any" || strFlattenIdx === undefined ? [] : [{ op: "call", funcIdx: strFlattenIdx } as const]),
+          ...(resources.stringInputs === "any" || strFlattenIdx === undefined
+            ? []
+            : [{ op: "call", funcIdx: strFlattenIdx } as const]),
           { op: "call", funcIdx: strEqualsIdx },
         ]
       : undefined;

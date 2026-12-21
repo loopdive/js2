@@ -447,7 +447,9 @@ export function legalizeDynamicValues(
         const checked = typeofOperand(instr, comparison.operand);
         return [
           ...checked.instrs,
-          ...withSense(fresh, instr, comparison.negate, (result) => anyKind(instr, held.includes("proxy") ? tested : possible, checked.base, result)),
+          ...withSense(fresh, instr, comparison.negate, (result) =>
+            anyKind(instr, held.includes("proxy") ? tested : possible, checked.base, result),
+          ),
         ];
       }
       // (#7354 Str2) A `typeof` read other than by a literal comparison is its answer string.

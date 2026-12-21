@@ -73,18 +73,18 @@ export function cursorLiteralArguments(
     owners.set(original, family);
     owners.set(projected, family);
   }
-  const escape = (index: number) => {
+  const markEscaped = (index: number) => {
     const family = owners.get(index);
     if (family) family.constants.clear();
   };
-  for (const { desc } of mod.exports) if (desc.kind === "func") escape(desc.index);
+  for (const { desc } of mod.exports) if (desc.kind === "func") markEscaped(desc.index);
   for (const element of mod.elements)
-    for (const handle of element.funcIndices) escape(physicalFunctionIndex(mod, handle));
-  for (const handle of mod.declaredFuncRefs) escape(physicalFunctionIndex(mod, handle));
-  if (mod.startFuncIdx !== undefined) escape(physicalFunctionIndex(mod, mod.startFuncIdx));
+    for (const handle of element.funcIndices) markEscaped(physicalFunctionIndex(mod, handle));
+  for (const handle of mod.declaredFuncRefs) markEscaped(physicalFunctionIndex(mod, handle));
+  if (mod.startFuncIdx !== undefined) markEscaped(physicalFunctionIndex(mod, mod.startFuncIdx));
   for (const { init } of mod.globals)
     walkInstructionDag(init, (op) => {
-      if (op.op === "ref.func") escape(indexOf(op));
+      if (op.op === "ref.func") markEscaped(indexOf(op));
     });
 
   for (const [caller, fn] of mod.functions.entries()) {
@@ -97,7 +97,7 @@ export function cursorLiteralArguments(
       for (const [i, op] of body.entries()) {
         walkChildren(op, (child) => pending.push(child));
         if (op.op === "ref.func") {
-          escape(indexOf(op));
+          markEscaped(indexOf(op));
           continue;
         }
         if (op.op !== "call" && op.op !== "return_call") continue;
