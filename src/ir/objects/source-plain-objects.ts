@@ -25,7 +25,7 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
-import { isGlobalFunctionValueSite, readsGlobalThisObject } from "../realm/builtin-global-binding.js";
+import { isLegacyCodec, isGlobalFunctionValueSite, readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import {
   holdsRegExpExec,
   namesUnheldSymbol,
@@ -197,6 +197,15 @@ function readsDescriptor(
   );
 }
 
+/** Global functions can also be read through an alias of the global object. */
+function retainGlobalMembers(names: ReadonlySet<string>, families: Set<RealmFamily>, methods: Set<string>): void {
+  for (const name of GLOBAL_FUNCTION_IDS.keys()) {
+    if (!names.has(name)) continue;
+    families.add("function");
+    if (isLegacyCodec(name)) methods.add(name);
+  }
+}
+
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
@@ -293,8 +302,10 @@ export function programObjects(
       isGlobalFunctionValueSite(node) &&
       !isNonReferenceName(node) &&
       globals.isPristineGlobal(node)
-    )
+    ) {
       realmFamilies.add("function");
+      if (isLegacyCodec(node.text)) methodValues.add(node.text);
+    }
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
@@ -422,9 +433,7 @@ export function programObjects(
   // A program that names `Symbol` without holding the realm's refuses ToPrimitive of an object, which a detached
   // concat's body needs. A read of the property alone still returns the builtin.
   if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
-  // The same value may be reached through an alias of the global object.
-  if (globalObject && [...GLOBAL_FUNCTION_IDS.keys()].some((name) => memberNames.has(name)))
-    realmFamilies.add("function");
+  if (globalObject) retainGlobalMembers(memberNames, realmFamilies, methodValues);
   if (mathOwnProperties) realmFamilies.add("math");
   // TypedArrays hold their buffer (#7978) and share Array.prototype.toString (#8187).
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");

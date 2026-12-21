@@ -173,14 +173,13 @@ export function lowerRealmConversionCall(
   return not(not(b.emitDynTruthy(carried)));
 }
 
-export type RealmParseName = "parseInt" | "parseFloat" | "escape" | "unescape";
+export type RealmParseName = "parseInt" | "parseFloat";
 
 /**
  * (#7697) A source-bound `parseInt(s, r)` / `parseFloat(s)` (`prepare-number-conversion.ts`): every argument evaluated
  * in source order, then ToString of the first (absent, "undefined"), then for `parseInt` ToInt32 of the radix (absent,
  * 0: no radix), then the realm's parse (`js.object.parse-int` / `parse-float`). `toStringOf` is `String(v)`'s conversion
- * of an evaluated operand (from-ast's). Annex B codecs use the same evaluation order and return the native
- * string as a dynamic payload. Their externref result is not a typed Wasm string reference.
+ * of an evaluated operand (from-ast's).
  */
 export function lowerRealmParseCall(
   call: ts.CallExpression,
@@ -194,10 +193,6 @@ export function lowerRealmParseCall(
   const text = string ? toStringOf(values[0]!, string) : b.emitStringConst("undefined");
   const f64 = irVal({ kind: "f64" });
   const args = [coerceIrValueToExternref(b, text)];
-  if (name === "escape" || name === "unescape") {
-    const target = name === "escape" ? "js.object.escape" : "js.object.unescape";
-    return b.emitCall(irIntrinsicFuncRef(target), args, irDynamic())!;
-  }
   if (name === "parseInt" && radix === undefined) args.push(b.emitConst({ kind: "f64", value: 0 }, f64));
   else if (name === "parseInt") {
     const int32 = coerceIrNumeric(b, realmToNumber(values[1]!, radix, host), irVal({ kind: "i32", int32: true }), true);

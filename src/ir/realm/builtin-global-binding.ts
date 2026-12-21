@@ -519,10 +519,17 @@ export function scriptVarOfRealmGlobal(sourceFiles: readonly ts.SourceFile[]): t
   return found;
 }
 
-/** A candidate global function value. Direct calls, including parenthesized eval, have their own lowering. */
+/** Only these global functions already support calls through the current binding. */
+export const isLegacyCodec = (name: string): boolean => name === "escape" || name === "unescape";
+
+/** Other direct calls, especially parenthesized eval, keep their dedicated lowering. */
 export function isGlobalFunctionValueSite(expr: ts.Identifier): boolean {
   if (!GLOBAL_FUNCTION_IDS.has(expr.text)) return false;
   let site: ts.Expression = expr;
   while (ts.isParenthesizedExpression(site.parent)) site = site.parent;
-  return !ts.isCallExpression(site.parent) || site.parent.expression !== site;
+  return (
+    !ts.isCallExpression(site.parent) ||
+    site.parent.expression !== site ||
+    (isLegacyCodec(expr.text) && !ts.findAncestor(expr, ts.isWithStatement))
+  );
 }

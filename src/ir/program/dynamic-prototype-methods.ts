@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
 import { collectionMethod } from "./dynamic-collections.js";
 import { generatorMethod } from "./dynamic-generators.js";
@@ -143,6 +144,22 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
     algorithm,
   ]),
 ]);
+
+/** Annex B.2.1. The caller has evaluated the callee and all arguments. Only the
+ * original built-in converts its first argument, including an omitted undefined. */
+const legacyCodec =
+  (name: "escape" | "unescape"): Algorithm =>
+  (b, call, result) => {
+    const arg = call.args[0] ?? b.fresh(),
+      text = b.fresh(),
+      ref = b.fresh();
+    return [
+      ...(call.args[0] === undefined ? [b.intrinsic(call.instr, "js.value.undefined", [], arg)] : []),
+      ...b.stringOf(call.instr, arg, text),
+      carried(text, ref),
+      realmCall(name === "escape" ? "js.object.escape" : "js.object.unescape", [ref], result),
+    ];
+  };
 
 /** The rung of the one function object `id`, answering `algorithm` where the callee is it. */
 const identityRung = (
@@ -296,6 +313,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ),
     // (#8142) The wrapper constructors called through a value (`[].map(String)`).
     ...heldConstructorRungs(program),
+    ...(["escape", "unescape"] as const)
+      .filter((name) => program.objects.methodValues.has(name))
+      .map((name) => identityRung(GLOBAL_FUNCTION_IDS.get(name)!, legacyCodec(name), { name, thisless: true })),
     // (#7732) `BigInt` called through a value (`var f = BigInt; f(s)`).
     ...(holdsFamily(program, "bigint")
       ? [

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { afterEach, it, vi } from "vitest";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -56,13 +56,56 @@ var out = run();
 );
 
 it.each(["escape", "unescape"])(
-  "refuses a stale %s call through an overwritten global",
+  "resolves %s before evaluating arguments and observes later replacement and deletion",
   async (name) => {
-    const result = await refusal(
-      `var g = globalThis; g.${name} = function() { return "own"; }; var out = ${name}(" ");`,
+    await agreesWithNode(
+      `
+var g = globalThis, out = "", original = ${name};
+function replace() { g.${name} = function(value) { return "own" + value; }; return "%20"; }
+out += ${name}(replace());
+out += ${name}("!");
+delete g.${name};
+try { out += ${name}("x"); } catch (e) { out += e.name; }
+out += original("%20");
+`,
+      true,
       runnerOptions(),
+      freshRealmOut,
     );
-    expect(result).toContain(`direct call to "${name}" has no exact AST-site plan`);
   },
+  180000,
+);
+
+it(
+  "uses the string hint exactly once and propagates abrupt conversion",
+  () =>
+    agreesWithNode(
+      `
+var out = "", token = {};
+var x = { [Symbol.toPrimitive]: function(hint) { out += hint; return " "; } };
+var y = { [Symbol.toPrimitive]: function(hint) { out += hint; throw token; } };
+var s = escape(x);
+out += s;
+try { unescape(y); } catch (e) { out += e === token; }
+`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  180000,
+);
+
+it(
+  "supports a codec obtained from the global object",
+  () =>
+    agreesWithNode(
+      `
+var g = globalThis, f = g.escape, u = g["unescape"];
+var out = f("a b") + "|" + u("%20") + "|" + g.escape(" ");
+`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
   180000,
 );

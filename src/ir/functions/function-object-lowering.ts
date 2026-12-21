@@ -554,7 +554,7 @@ export function lowerPreparedValueCallee(
   if (ts.isElementAccessExpression(expr.expression))
     return lowerFunctionObjectMemberCall(expr, expr.expression, host());
   // (#7354 G1) A built-in the realm holds as a value (`TypeError(m)`) is called through it.
-  if (ts.isIdentifier(callee) && realmIntrinsicRead(callee, lane) !== undefined)
+  if (ts.isIdentifier(callee) && (realmIntrinsicRead(callee, lane) !== undefined || readsGlobalFunction(callee, lane)))
     return lowerBindingCall(expr, undefined, host());
   if (ts.isIdentifier(callee) && callsHostDetachEntry(callee, lane)) return lowerHostDetachCall(expr, host());
   if (ts.isIdentifier(callee) || ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee))
