@@ -174,6 +174,7 @@ import {
 } from "../resources/native-symbol-carrier.js";
 import { reserveNativeRealmSymbols } from "../resources/native-realm-symbols.js";
 import { reserveNativeRealmSpecies } from "../resources/native-realm-species.js";
+import { reserveNativeRealmSumPrecise } from "../resources/native-realm-sum-precise.js";
 import {
   declareNativeObjectLayouts,
   reserveNativeObjectLayouts,
@@ -670,6 +671,7 @@ function reserveKernelResources(
   const promises = holdsPromises ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object) : undefined;
   const realmSymbols = reserveNativeRealmSymbols(tx, key + ":symbols", features, intrinsics, symbols, equality.equals);
   const species = reserveNativeRealmSpecies(tx, key, intrinsics);
+  const sumPrecise = reserveNativeRealmSumPrecise(tx, key + ":sum-precise", features);
   const asciiMethodBag = holdsAsciiMethodBag
     ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "ascii-method-bag")
     : undefined;
@@ -790,6 +792,7 @@ function reserveKernelResources(
     ...(iterators ? { iterators } : {}),
     ...(proxies ? { proxies } : {}),
     ...(promises ? { promises } : {}),
+    ...(sumPrecise ? { sumPrecise } : {}),
   });
   return {
     equality,
@@ -816,6 +819,7 @@ function reserveKernelResources(
     promises,
     realmSymbols,
     species,
+    sumPrecise,
     asciiMethodBag,
     derivedConstructorBag,
     lookup,
@@ -908,6 +912,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(buffers?.functions ?? []),
     ...k.realmSymbols.functions,
     ...(k.species?.functions ?? []),
+    ...(k.sumPrecise?.functions ?? []),
   ];
   const types: TypeReservation[] = [
     ...substrate.types,
@@ -932,6 +937,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(indexKeys?.types ?? []),
     ...(k.regexpMatch?.types ?? []),
     ...(k.regexpCompiler?.types ?? []),
+    ...(k.sumPrecise?.types ?? []),
     ...(k.asciiMethodBag ? [k.asciiMethodBag] : []),
     ...(k.derivedConstructorBag ? [k.derivedConstructorBag] : []),
     ...(buffers?.types ?? []),
@@ -1055,6 +1061,7 @@ export function fillNativeRealmResources(
       anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,
     });
     k.species?.fill();
+    k.sumPrecise?.fill();
     const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects);
     owner.phase = "complete";
     return realmValues;

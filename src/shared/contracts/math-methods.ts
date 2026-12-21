@@ -36,11 +36,20 @@ export const NUMERIC_MATH_METHODS = {
   atan2: { arity: 2, intrinsic: "math.atan2" },
 } as const;
 
+/** (#8359) §21.3.2.34: the one Math function whose argument is an iterable, not Numbers. */
+export const MATH_SUM_PRECISE = "sumPrecise";
+
 /** ECMAScript Math function lengths (§21.3.2), including methods without a numeric intrinsic. */
 export const MATH_METHOD_LENGTHS: Readonly<Record<string, number>> = Object.freeze({
   ...Object.fromEntries(Object.entries(NUMERIC_MATH_METHODS).map(([name, plan]) => [name, plan.arity])),
   f16round: 1,
   hypot: 2,
   random: 0,
-  sumPrecise: 1,
+  [MATH_SUM_PRECISE]: 1,
 });
+
+/**
+ * The Math functions a direct call leaves to the realm's function object where no numeric intrinsic answers it:
+ * `pow`, where its plan declines, and (#8359) `sumPrecise`.
+ */
+export const realmAnswersMathCall = (method: string): boolean => method === "pow" || method === MATH_SUM_PRECISE;
