@@ -22,11 +22,11 @@ import {
   realmElementOf,
   setTypedArrayElement,
 } from "./dynamic-typed-array-elements.js";
-import { getPrototype, type Construct } from "./dynamic-function-operations.js";
+import { getPrototype, whereConstructor, type Construct } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentOf, realmCall, requiresNew, type RealmConstruction } from "./dynamic-realm-calls.js";
+import { argumentOf, realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { i32Const } from "./dynamic-value-chains.js";
-import { IS_OBJECT, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
@@ -199,7 +199,7 @@ export function constructTypedArrayThroughValue(b: ObjectStaticBuilders, instr: 
   )(instr.result!);
 }
 
-export function throughTypedArray(
+function throughTypedArray(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   callee: IrValueId,
@@ -210,8 +210,30 @@ export function throughTypedArray(
   return (r) => [...realm.instrs, b.branch(realm.found, typed(realm.element), otherwise, r, CARRIER)];
 }
 
+/** §28.1.2. A matching intrinsic is already a constructor. Check an explicit
+ * newTarget before any access to the caller-provided argument list. */
+export function withTypedArrayTarget(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  target: IrValueId,
+  newTarget: IrValueId | undefined,
+  withList: (then: (list: IrValueId) => Arm) => Arm,
+  otherwise: Arm,
+): Arm {
+  if (!holdsFamily(b.program, "typedArray")) return otherwise;
+  const typed = (element: IrValueId) => {
+    const construct = withList((vector) => reflectTypedArray(b, instr, element, vector, newTarget ?? target));
+    return newTarget === undefined
+      ? construct
+      : whereConstructor(b.functionOperations, instr, newTarget, construct, (s) =>
+          typeErrorAnswer(b, instr, "Value is not a constructor", s),
+        );
+  };
+  return throughTypedArray(b, instr, target, typed, otherwise);
+}
+
 /** The vector has already been materialized in full. Missing arguments read as undefined. */
-export function reflectTypedArray(
+function reflectTypedArray(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   element: IrValueId,

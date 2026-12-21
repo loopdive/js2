@@ -10,6 +10,7 @@
  * that could answer `false` is the run-time abort except for array length. The functions that are not native (`REFLECT_METHODS`) have no
  * algorithm here: a call of one is the realm's named abort.
  */
+import { withTypedArrayTarget } from "./dynamic-typed-array.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REFLECT_METHODS, type NativeReflectMethod } from "../../shared/contracts/reflect-methods.js";
 import { PROXY_TRAPS, type ProxyTrap } from "../../shared/contracts/proxy.js";
@@ -24,13 +25,12 @@ import {
   withProxies,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
-import { reflectTypedArray, throughTypedArray } from "./dynamic-typed-array.js";
-import { reflectConstruct, whereConstructor } from "./dynamic-function-operations.js";
+import { reflectConstruct } from "./dynamic-function-operations.js";
 import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
 import { argumentCount, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
-import { IS_OBJECT, holdsFamily, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { ownKeyList } from "./own-property-guards.js";
 import { computedMemberAccess, type ProxyArms } from "./dynamic-member-access.js";
 
@@ -129,21 +129,12 @@ const construct: Algorithm = (b, call, result) => {
   const withList = (then: (list: IrValueId) => Arm) => withArgumentList(b, instr, list, false, then);
   const constructWith =
     (newTarget: IrValueId | undefined): Arm =>
-    (r) => {
-      const ordinary: Arm = (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, s);
-      if (!holdsFamily(b.program, "typedArray")) return ordinary(r);
-      const typed = (element: IrValueId) => {
-        const construct = withList((vector) => reflectTypedArray(b, instr, element, vector, newTarget ?? target));
-        return newTarget === undefined
-          ? construct
-          : whereConstructor(b.functionOperations, instr, newTarget, construct, (s) =>
-              typeErrorAnswer(b, instr, "Value is not a constructor", s),
-            );
-      };
-      return throughTypedArray(b, instr, target, typed, ordinary)(r);
-    };
+    (r) =>
+      reflectConstruct(b.functionOperations, instr, target, newTarget, withList, r);
   b.kinds.learn(result, b.functionOperations.objects);
-  return [...padded.instrs, ...withOptional(b, call, 2, constructWith, result)];
+  const dispatch = (newTarget: IrValueId | undefined) =>
+    withTypedArrayTarget(b, instr, target, newTarget, withList, constructWith(newTarget));
+  return [...padded.instrs, ...withOptional(b, call, 2, dispatch, result)];
 };
 
 /**
