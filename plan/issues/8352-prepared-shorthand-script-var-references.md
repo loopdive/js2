@@ -4,7 +4,7 @@ title: "Prepared IR path: a shorthand `{ a }` reads and writes the Script var th
 status: done
 assignee: ttraenkler/claude-es2025
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 completed: 2026-12-21
 priority: high
 horizon: s
@@ -37,12 +37,16 @@ official IR run (main `16b7a835`) carry the text, 19 of them for this cause.
   read", instead of `getSymbolAtLocation`.
 - The same scan counted a write of an Annex B block function's name as creating a property although the function's `var`
   already is that property; the program then failed its own validation. Those names leave the created set.
-- Code-quality criterion: no new predicate, one import fewer in `script-var-properties.ts`.
+- The same question picked the wrong symbol for a function declaration: `declarationsReadAsValues`
+  (`function-declaration-values.ts`) and `resolveBinding` (`program-source-units.ts`) asked `identifierValueSymbol` only in
+  a Module. Both now ask it in a Script too (found in review).
+- Code-quality criterion: no new predicate; the two Module-only conditions go.
 
 ## Acceptance criteria
 
 - Shorthand reads and writes, with and without default, of a Script var, an undeclared name and a block function agree
-  with node; a parameter of the same name is untouched; strict code throws the ReferenceError.
+  with node, as does the shorthand of a function declaration, at the top level and inside the block declaring it; a
+  parameter of the same name is untouched; strict code throws the ReferenceError.
 - No lost pass among 300 related passing files.
 
 ## Result
@@ -56,3 +60,6 @@ as writes to `undefined`, `NaN` and `Infinity`.
 
 The official runner (`TEST262_COMPILER_PATH=ir`, standalone) on the 53 files plus 52 of the passing ones agrees on every
 file: 19 gained, 0 lost.
+
+After review (2026-12-22): shorthands of function declarations too. Another 330 related files (Annex B, `with`, blocks,
+functions, object literals and assignments): 253 pass, 77 negative tests skipped, 0 lost; the 53 files stay at 19.

@@ -48,3 +48,19 @@ f = 5;
 out += "|" + f + this.f;`),
   SLOW,
 );
+
+it(
+  "a shorthand names a function declaration, at the top level and in its own block",
+  async () =>
+    agrees(`function outer() { return 1; }
+var first = { outer };
+var out = "" + first.outer() + (first.outer === outer);
+{
+  var copy = { inner };
+  out += "|" + copy.inner() + (copy.inner === inner);
+  ({ inner } = { inner: 9 });
+  out += "|" + inner;
+  function inner() { return 2; }
+}`),
+  SLOW,
+);
