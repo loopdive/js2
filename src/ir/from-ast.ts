@@ -296,6 +296,7 @@ import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./realm/ambien
 import {
   analyseClosureCaptures,
   bindCapturedLocal,
+  declareDynamicSlot,
   heldType,
   mutableCaptureCell,
   isCapturedByOrdinaryDescriptor,
@@ -2432,7 +2433,7 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
       `ir/from-ast: function declaration overlaps a non-simple parameter list in ${cx.funcName}`,
     );
   for (const [name, storage] of names) {
-    if (cx.scope.get(name)?.kind === "mappedParameter") continue;
+    if (hoisting.bodyVarBinding(cx.scope.get(name), body)) continue;
     if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
     else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
   }
@@ -4742,18 +4743,9 @@ function bindUndefinedDynamicSlot(
   cx: LowerCtx,
   bodyVar?: ts.Block,
 ): void {
-  const representation = resolveMutableLocalRepresentation(irDynamic(), true, cx);
-  if (!representation)
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: dynamic var '${name}' has no slot (${cx.funcName})`);
-  const slotIndex = cx.builder.declareSlot(name, representation.storageType);
-  place(() => cx.builder.emitSlotWrite(slotIndex, cx.builder.emitDynUndefined()));
-  cx.scope.set(name, {
-    kind: "slot",
-    slotIndex,
-    type: representation.bindingType,
-    ...(representation.asType ? { asType: representation.asType } : {}),
-    ...(bodyVar ? { bodyVar } : {}),
-  });
+  const binding = declareDynamicSlot(name, bodyVar, cx);
+  place(() => cx.builder.emitSlotWrite(binding.slotIndex, cx.builder.emitDynUndefined()));
+  cx.scope.set(name, binding);
 }
 
 // #2956 L1: exported so the linear IR driver (backend/linear-integration.ts)
@@ -14658,18 +14650,19 @@ function expressionProducesDynamic(expr: ts.Expression, cx: LowerCtx): boolean {
 
 /** from-ast's carrier leaves: the bindings it lowered as the carrier, the calls that answer one. */
 function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
-  const canThrowUnresolvable = functionObjects.onPreparedDynamicLane(cx.resolver);
+  const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
   return {
     binding: (node) =>
       bindingHoldsDynamic(node, cx) ||
-      (canThrowUnresolvable && ts.isIdentifier(node) && classifyIdentifierRead(node, cx).kind === "unresolvable-read"),
+      (prepared && ts.isIdentifier(node) && classifyIdentifierRead(node, cx).kind === "unresolvable-read"),
     call: (call) => {
       if (ts.isIdentifier(call.expression)) {
-        // (#7106 Stage 4) A call THROUGH a dynamic binding (`format(actual)`)
-        // returns whatever the called value returns: the carrier.
+        // (#7106 Stage 4) A call through a dynamic binding (`format(actual)`) answers the carrier; a direct call its
+        // callee's result, which (#8269) the Prepared lane reads from the call's plan: it has no `calleeTypes`.
         if (cx.scope.has(call.expression.text)) return expressionProducesDynamic(call.expression, cx);
-        if (cx.directCalls?.get(call)?.signature.returnsImplicitUndefined) return true;
-        return cx.calleeTypes?.get(call.expression.text)?.returnType?.kind === "dynamic";
+        const planned = cx.directCalls?.get(call)?.signature;
+        if (planned?.returnsImplicitUndefined) return true;
+        return (prepared ? planned : cx.calleeTypes?.get(call.expression.text))?.returnType?.kind === "dynamic";
       }
       if (!ts.isPropertyAccessExpression(call.expression)) return false;
       if (functionObjects.usesCarrierMethodCall(call.expression, cx)) return true;
@@ -15572,13 +15565,17 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   const rightU = isUndefinedCompareOperand(expr.right, isShadowed);
   if (!leftU && !rightU) return null;
   const other = leftU ? expr.right : expr.left;
-  // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof.
+  // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof. (#8269) On the Prepared lane any
+  // receiver that lowers to the carrier does; elsewhere only a name, so the ordinary pipeline compiles as before.
   if (
     ts.isElementAccessExpression(other) &&
     argumentElement.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&
     !isScriptVarVec(other.expression, cx) &&
-    !(ts.isIdentifier(other.expression) && bindingHoldsDynamic(other.expression, cx))
+    !(
+      (functionObjects.onPreparedDynamicLane(cx.resolver) || ts.isIdentifier(other.expression)) &&
+      expressionProducesDynamic(other.expression, cx)
+    )
   ) {
     throw new IrUnsupportedError(
       "nullish-value-unsupported",
@@ -16681,7 +16678,7 @@ function liftClosureBody(
           functionCodeStrict,
           () => builder.emitCallablePack(selfV, signature),
           parameterValues,
-          builder,
+          { builder, resolver: cx.resolver, funcName: liftedName },
           scope,
         )
       : undefined;
