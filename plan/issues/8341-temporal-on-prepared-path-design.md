@@ -46,21 +46,25 @@ Why, in one line each (measurements below):
 
 | | A: polyfill as a program unit | B: self-hosted library | C: hand-written IR |
 |---|---|---|---|
-| Ceiling | 4,556 / 4,611 (98.8 %) in Node, measured | 4,611: we own the source | 4,611 |
-| Language walls | 15 worked around, then 20 more kinds in 51 functions, measured; the source is not ours to change | none by construction: the library is written in the subset that compiles | none |
+| Ceiling | 4,556 / 4,611 (98.8 %) in Node, measured | 4,611 (argument: we own the source; not measured) | 4,611 (argument) |
+| Language walls | 15 worked around, then 20 more kinds in 51 functions, measured. Rest parameters, `??`, `?.`, object spread and `super(...)` among them are owed by the path anyway (#8383, #8384) and do not count against A | argument, not measured: the library is written in the subset that compiles. One wall is already measured: two classes that name each other (see "Several modules, one program") | none |
 | Needs RegExp, Intl, `class extends Array` | yes, all three, measured | no | no |
 | Compile per consumer | 138 s for the whole bundle, measured (bound, loaded box) | same order per line: needs the compile-once step F2 either way | small |
 | Size of the work | small source work, large compiler work | about 8,000 lines of TypeScript (estimate) | 60,000 to 100,000 lines of IR builders (estimate) |
 
-A ends at 98.8 % and the 55 remaining files can only be closed by patching a
-third-party bundle. C does not scale (see "Option C"). B is the only option
+What rules A out is not its syntax. It is that the bundle needs a RegExp
+engine for its parser (23 literals, 13 constructed), `Intl.DateTimeFormat` at
+module top level and jsbi, and that it ends at 98.8 %: the 55 remaining files
+can only be closed by patching a third-party bundle. C does not scale (see
+"Option C"). B is the only option
 that reaches every file, and it is the general mechanism the path lacks for any
 large built-in (Intl is next).
 
 **B does not remove the compile-time problem.** The Prepared pipeline needs
 about 138 s for a program of the polyfill's size (measured, see "Compile
-time"). Whatever the source is, a Temporal program fits the 10 s limit only
-when the library is compiled once and reused (step F2). That step is the
+time"). Whatever the source is, a Temporal program fits the compile limit
+(30 s for the first compile, 10 s on a retry: `tests/test262-shared.ts:271`
+and `:268`) only when the library is compiled once and reused (step F2). That step is the
 largest risk of this plan and has a measured gate.
 
 ## Measurements
@@ -201,11 +205,15 @@ Two findings from the CPU profiles (`node --cpu-prof`):
 2. With that step memoised, the remaining 138 s are spread over the whole
    pipeline (preparation 47 s, emission 30 s, validation and copies about
    25 s, TypeScript 14 s, garbage collection 26 s). No single fix remains: the
-   path costs about 25 ms per source line at this size, on this box.
+   path costs at least 25 ms per source line at this size, on this box (138 s
+   over 5,371 lines; a lower bound, because 51 bodies were aborted instead of
+   compiled).
 
 The baseline row shows the same from the other side: a test that passes today
-compiles in a median of 9.9 s on this box under load, already at the 10 s
-limit before any library is added.
+compiles in a median of 9.9 s on this box under load. 14 of the 31 passing
+rows took over 10 s, the slowest 28.1 s: these pass only through the 30 s
+first-compile limit, and a retry (10 s) would lose them. The path has less
+than 2 s of headroom on its slowest passing file before any library is added.
 
 ### Option B: what the self-hosting mechanism has and lacks
 
@@ -346,9 +354,18 @@ receiver's module and calls the other module's `create…`.
 stay until that lane is retired). It reuses: the Prepared front end unchanged
 (a library is source units), the abort-body policy as the library's own lint,
 the catalog's row shapes, and the process cache pattern of
-`self-hosted-ir.ts`. `src/stdlib/math` stays as it is; pure arithmetic in
-`iso-calendar.ts` and `rounding.ts` may move to that typed route later, when a
-profile asks for it.
+`self-hosted-ir.ts`. `src/stdlib/math` stays as it is.
+
+**Pure arithmetic on the typed route from the start.** The functions of
+`iso-calendar.ts`, `rounding.ts` and `time-duration.ts` that take and return
+numbers only (days from civil date, day of week, leap year, days in month,
+the rounding modes on a number) are written as typed f64 functions and go
+through `self-hosted-ir.ts`, compiled once per process. The Prepared path
+already calls such functions: `src/ir/prepared-program/program-f64-leaves.ts`
+plans "pure f64 leaf callables" for `src/stdlib/math`. A function that returns
+a record (`balanceISODate` → year, month, day) cannot take this route, which
+carries f64 only; it is split into number-valued leaves or stays a dynamic
+unit. Not measured: how many of the operations qualify. F3 records the count.
 
 **What a program pays.** A program that never reads `Temporal` pays nothing.
 A program that reads it pays for the whole library except `now.ts` and
@@ -362,15 +379,15 @@ goal of this plan; "pay once" (F2) is.
 
 File counts are upper bounds from the census table above, not predictions:
 column a for a type when its step lands alone, the full row when #8329, #8337
-and BigInt have landed. Nothing turns green before F1 and F2.
+and BigInt have landed. Nothing turns green before F1 and F2. Order: F0, the
+F2 spike, F1, then F3 with T1.
 
 | Step | Content | Files it can turn green | How measured |
 |---|---|---|---|
 | F0 (#8372) | Compile-time foundation: make `prepareObjectCreateResolver` one scan per program; re-profile the polyfill copy; record ms per line | 0 | profile: 91.2 s of 116.9 s |
-| F1 (#8373) | Library mechanism: registry, demand, the catalog row, `index.ts` with nine stub classes | 5 (namespace) | census |
-| F2 (#8374) | Compile-once image, with the gate below | 0 by itself; without it none of the following fits 10 s | compile-time table |
-| F3 (#8375) | Shared modules: slots, abstract-ops, options, iso-calendar, time-duration, rounding, iso-parse, iso-format, time-zone, calendar-id, epoch. Needs the `@@toStringTag` fix | 0 | |
-| T1 | PlainTime | 261, then 493 | census |
+| F1 (#8373) | Library mechanism: registry, demand, the catalog row, `index.ts` with nine stub classes, and the link of the modules into one program (see "Several modules, one program") | 5 (namespace) | census |
+| F2 (#8374) | Compile-once image, with the gate below. **Comes before F1's catalog work** | 0 by itself; without it none of the following fits the limit | compile-time table |
+| F3 (#8375) + T1 | Shared modules (slots, abstract-ops, options, iso-calendar, time-duration, rounding, iso-parse, iso-format, time-zone, calendar-id, epoch) built **together with PlainTime by one agent**, so no shared function exists without a consumer. Needs the `@@toStringTag` fix | 261, then 493 | census |
 | T2 | Duration (without `relativeTo`) | about 300, then about 480 | census; the `relativeTo` share is an estimate |
 | T3 | PlainDate | 377, then 652 | census |
 | T4 | PlainYearMonth, PlainMonthDay | 428, then 708 | census |
@@ -382,9 +399,32 @@ and BigInt have landed. Nothing turns green before F1 and F2.
 
 **The F2 gate.** F2 starts as a spike with a throwaway library of the
 polyfill's size (the probe copy serves). It passes when, on the CI runner and
-on 60 files, a program that reads `Temporal` compiles in at most 2 s more than
-the same program with the read removed, and the library adds at most 100 ms to
-instantiation. Candidates, in the order to try:
+on 60 files, all four hold:
+
+1. **Time.** A program that reads `Temporal` compiles in at most 2 s more than
+   the same program with the read removed, and the library adds at most
+   100 ms to instantiation.
+2. **Same verdicts as source.** The 54 PlainTime files of the mini probe give
+   the same verdict, file by file, with the library taken from the image as
+   with its source prepended to the test.
+3. **A consumer that adds kinds.** A program that holds a Proxy and a BigInt
+   and passes both into the library (`Temporal.PlainTime.from(proxy)`,
+   `new Temporal.Instant(1n)`) gives the same answers from the image as from
+   prepended source.
+4. **The image runs.** The spike library reaches the end of its start function
+   in a consumer. The polyfill copy does not qualify for this: it traps at
+   start. Use the mini PlainTime library, padded to the polyfill's size only
+   for condition 1.
+
+Conditions 2 and 3 exist because the legalisation of dynamic values is
+closed-world: each kind chain is cut to the kinds and families the consumer
+admits (`b.kinds.kindsOf`, `ProgramObjects`, `holdsFamily`). A sealed unit is
+therefore either legalised for every kind, whose size and speed are not
+measured, or wrong for a consumer that adds a kind. The spike reports which of
+the two it chose and what the all-kinds form costs in bytes and compile time
+against the consumer-cut form.
+
+Candidates, in the order to try:
 
 1. **A sealed library image per compiler process**: the library's units are
    lowered, legalised and validated once, kept as identity-free templates (the
@@ -400,20 +440,46 @@ If neither meets the gate, the lead decides between a higher per-file limit
 for the whole lane (a CI policy change, not a special case for Temporal) and
 stopping. The T steps do not start before the gate is passed.
 
-**Parallel work.** After F1, F2 and F3: one agent per T step, each owning its
-type module and that module's tests. T1 to T4 have no dependency on each other.
+**Several modules, one program.** The modules of `src/stdlib/temporal/` cannot
+join a consumer as separate sources today: a class in a program of more than
+one source is refused (`src/ir/classes/prepared-class-refusals.ts:144`). The
+mini probe passed only because its one file was prepended to the test. F1
+therefore delivers a link step in `registry.ts`: the modules are joined in a
+fixed order into one source text with the imports and exports removed, and
+that text is one unit of the consumer's own source. This is the form the image
+of F2 is built from.
+
+The types also name each other in a cycle (PlainDate ↔ PlainDateTime ↔
+ZonedDateTime). Measured 2026-12-21 at `af02a472fc`, one source, Prepared path:
+
+| Form | Result |
+|---|---|
+| Two classes, each `new`s the other in a method | refused: "class B is read before its definition may have run (… its TDZ: #7842)" |
+| The same through hoisted `createA` / `createB` functions | refused, same reason |
+| Each class stored in a `const types = {}` after its definition, methods read `types.B` | compiles, answers right |
+| Acyclic order (the class read is defined first) | compiles, answers right |
+
+So the link order is the dependency order where there is one, and a cross-type
+reference against the order goes through one `types` record in `slots.ts`,
+filled by each module after its class. F1's acceptance test has two stub
+classes that create each other this way. If #7842 lifts the refusal first, the
+record is not introduced.
+
+**Parallel work.** After F1, F2 and F3 with T1: one agent per further T step, each owning its
+type module and that module's tests. T2 to T4 have no dependency on each other.
 T5 needs T1 and T3; T6 needs nothing but F3; T7 needs T5 and T6; T8 needs T6
 and T7. A cross-type method is written by the receiver's agent and calls the
 other type's `create…`; until that type lands, its module exports the stub
 class from F1, so every module compiles from the first day. Shared modules have
-one owner (the F3 agent) for the whole effort: a type agent that needs a new
+one owner (the F3 and T1 agent) for the whole effort: a type agent that needs a new
 shared function asks for it instead of adding a private copy.
 
 ### Correctness criteria
 
 - A type step is done when every file of its directory passes on the Prepared
   path, measured with the lane's `run.sh` settings, or each remaining file is
-  listed with the foreign issue that blocks it (#8329, #8337, BigInt).
+  listed with what blocks it: a foreign issue (#8329, #8337, BigInt) or "a
+  sibling type's stub", naming the T step that removes it.
 - No test is changed, skipped or special-cased; the compiler never detects
   test262.
 - No regression in the completed edition (ES5) and no change in JS-host output.
@@ -446,7 +512,8 @@ shared function asks for it instead of adding a private copy.
 | | Budget | Today |
 |---|---|---|
 | Added compile time for a program that reads `Temporal` | 2 s on the CI runner (target) | 138 s for a library of this size, measured on a loaded box |
-| Added instantiation time | 100 ms (target) | 80 ms to the trap of the probe binary, measured |
+| Added instantiation time | 100 ms (target) | not known. The probe binary (1.78 MB) traps in its start function: Wasm compile 7 to 25 ms and 2 to 47 ms to the trap, five runs, 2026-12-21, load 8. That is the time to a trap, not an instantiation |
+| Run time over the edition | no target yet | estimate: at 20 to 70 ms of Wasm compile and start per file (the row above, a lower bound), 4,611 files cost 1.5 to 5.5 minutes of worker time and 6.9 GB of Wasm to emit and compile per run. F2 measures it on its 60 files |
 | Added binary size | 1.5 MB (estimate from the probe's 1.78 MB with jsbi stubbed and Intl included) | |
 | A program that does not read `Temporal` | 0 | 0 |
 
@@ -455,9 +522,12 @@ The two targets are not measurements. They become measurements at the F2 gate.
 ### Risks
 
 1. **Compile once (F2) may not be reachable on a path that emits one closed
-   module.** Then no source-level Temporal fits the limit, under any option.
-2. **The path's own throughput.** A passing test compiles in a median of 9.9 s
-   on this box today. F0 removes one quadratic step; the profile shows no
+   module and legalises closed-world.** Then no source-level Temporal fits the
+   limit, under any option.
+2. **The path's own throughput.** The limit is 30 s for a first compile and
+   10 s on a retry. A passing test compiles in a median of 9.9 s on this box
+   today and the slowest in 28.1 s, so the 2 s the library may add is all the
+   headroom there is. F0 removes one quadratic step; the profile shows no
    second single cause.
 3. **Foreign dependencies gate 2,325 of the 4,611 files** (#8329 and its
    followers in `temporalHelpers.js`: 1,477; BigInt: another 848). The harness
@@ -493,3 +563,20 @@ The two targets are not measurements. They become measurements at the F2 gate.
 - The 138 s row used a copy of the built bundle in which
   `prepareObjectCreateResolver` computes its whole-program answer once. It is a
   measuring device, not a fix: it also skips the resolver's staleness check.
+
+## Review
+
+Reviewed by lane-base64 on 2026-12-21. Verdict: **option B approved with
+changes**. All seven points are taken into the text above; none is rebutted.
+
+| Point | Change |
+|---|---|
+| 1. The F2 gate tested time, not soundness | Gate conditions 2 to 4 and the closed-world paragraph |
+| 2. Several modules in one program | "Several modules, one program", with a measurement of the class cycle; part of F1 |
+| 3. The limit is 30 s, 10 s on a retry | Decision, compile-time section and risk 2 corrected; 14 of 31 passing rows over 10 s, slowest 28.1 s (m1 run) |
+| 4. Pure arithmetic on the typed route | Adopted for number-valued functions; records cannot take it |
+| 5. What rules out option A | RegExp, Intl, jsbi and the 55 files, not the syntax the path owes anyway |
+| 6. F3 without a consumer | F3 is built with T1 by one agent |
+| 7. Estimates marked | B's ceiling, "no walls", 25 ms per line, instantiation; done criterion and run-time cost added |
+
+Order after the review: F0 (#8372), the F2 spike (#8374), F1 (#8373), F3 with T1.
