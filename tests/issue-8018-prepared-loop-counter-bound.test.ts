@@ -2,7 +2,8 @@
 //
 // #8018: on the Prepared path a `for` counter is int32 only when its bound and its writes prove it. Every program
 // runs through the Prepared front door (standalone) and in Node, and the two must agree. The proven loops must also
-// keep their `i32` counter slot, and the planner its `i32` element inference.
+// keep their `i32` counter slot, and the planner its `i32` element inference. The element case asks the planner
+// directly: through the Prepared front door a function that builds an array lowers to `unreachable` today.
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { analyzeSource } from "../src/checker/index.js";

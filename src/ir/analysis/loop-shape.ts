@@ -38,7 +38,18 @@ export interface I32LoopVar {
   readonly step: number;
   /** The relational condition; the counter is one of its operands. */
   readonly condition: ts.BinaryExpression;
+  /** The comparison the condition lowers to on an f64 counter. */
+  readonly relation: IrBinop;
+  readonly counterOnLeft: boolean;
 }
+
+/** The comparison each relational token lowers to on an f64 counter; any other token is not a counter condition. */
+const F64_RELATIONS: ReadonlyMap<ts.SyntaxKind, IrBinop> = new Map([
+  [ts.SyntaxKind.LessThanToken, "f64.lt"],
+  [ts.SyntaxKind.LessThanEqualsToken, "f64.le"],
+  [ts.SyntaxKind.GreaterThanToken, "f64.gt"],
+  [ts.SyntaxKind.GreaterThanEqualsToken, "f64.ge"],
+]);
 
 /**
  * Detect integer loop counter pattern: for (let i = INT; i < EXPR; i++)
@@ -53,8 +64,8 @@ export function detectI32LoopVar(stmt: ts.ForStatement): I32LoopVar | null {
   if (!ts.isIdentifier(decl.name)) return null;
   const name = decl.name.text;
   if (!decl.initializer || !ts.isNumericLiteral(decl.initializer)) return null;
-  const initValue = numericLiteralValue(decl.initializer);
-  if (!Number.isInteger(initValue) || initValue < -2147483648 || initValue > 2147483647) return null;
+  const initValue = int32LiteralValue(decl.initializer);
+  if (initValue === undefined) return null;
 
   // 2. Check condition: the loop condition must BOUND `i` against a comparison
   //    operand, in either direction.
@@ -76,16 +87,10 @@ export function detectI32LoopVar(stmt: ts.ForStatement): I32LoopVar | null {
   // `number` regardless, so no descending loop ever exercised the gap.
   if (!stmt.condition || !ts.isBinaryExpression(stmt.condition)) return null;
   const cond = stmt.condition;
-  const op = cond.operatorToken.kind;
-  const isRelational =
-    op === ts.SyntaxKind.LessThanToken ||
-    op === ts.SyntaxKind.LessThanEqualsToken ||
-    op === ts.SyntaxKind.GreaterThanToken ||
-    op === ts.SyntaxKind.GreaterThanEqualsToken;
-  const nameIsOperand =
-    (ts.isIdentifier(cond.left) && cond.left.text === name) ||
-    (ts.isIdentifier(cond.right) && cond.right.text === name);
-  if (!isRelational || !nameIsOperand) return null;
+  const relation = F64_RELATIONS.get(cond.operatorToken.kind);
+  const counterOnLeft = ts.isIdentifier(cond.left) && cond.left.text === name;
+  const nameIsOperand = counterOnLeft || (ts.isIdentifier(cond.right) && cond.right.text === name);
+  if (relation === undefined || !nameIsOperand) return null;
 
   // 3. Check incrementor: must be i++, ++i, i--, --i, i += INT, or i -= INT
   if (!stmt.incrementor) return null;
@@ -133,11 +138,17 @@ export function detectI32LoopVar(stmt: ts.ForStatement): I32LoopVar | null {
     return null;
   }
 
-  return { decl, name, initValue, step, condition: cond };
+  return { decl, name, initValue, step, condition: cond, relation, counterOnLeft };
 }
 
-function numericLiteralValue(literal: ts.NumericLiteral): number {
+export function numericLiteralValue(literal: ts.NumericLiteral): number {
   return Number(literal.text.replace(/_/g, ""));
+}
+
+/** The literal's value when it is an integer in int32 range. */
+export function int32LiteralValue(literal: ts.NumericLiteral): number | undefined {
+  const value = numericLiteralValue(literal);
+  return Number.isInteger(value) && value >= -2147483648 && value <= 2147483647 ? value : undefined;
 }
 
 /** The `for` counters a function body trusts as int32: by declaration (i32 slots) and by name (int32 reads). */
@@ -195,22 +206,12 @@ export function provenI32Counters(
   return countersOf(loops, namesUsedOutside(fn, loops));
 }
 
-/** The comparison each relational token lowers to on an f64 counter. */
-const F64_RELATIONS = {
-  [ts.SyntaxKind.LessThanToken]: "f64.lt",
-  [ts.SyntaxKind.LessThanEqualsToken]: "f64.le",
-  [ts.SyntaxKind.GreaterThanToken]: "f64.gt",
-  [ts.SyntaxKind.GreaterThanEqualsToken]: "f64.ge",
-} as const satisfies Partial<Record<ts.SyntaxKind, IrBinop>>;
-
 function boundIsProven(
-  { condition, name, step }: I32LoopVar,
+  { condition, step, relation, counterOnLeft }: I32LoopVar,
   oracle: Pick<TypeOracle, "typeFactOf"> | undefined,
 ): boolean {
-  const counterOnLeft = ts.isIdentifier(condition.left) && condition.left.text === name;
   const bound = counterBoundOf(counterOnLeft ? condition.right : condition.left, oracle);
-  const compare = F64_RELATIONS[condition.operatorToken.kind as keyof typeof F64_RELATIONS];
-  return bound !== undefined && boundKeepsInt32(compare, counterOnLeft, bound, step);
+  return bound !== undefined && boundKeepsInt32(relation, counterOnLeft, bound, step);
 }
 
 /** The bound `boundKeepsInt32` can read in a condition operand: a numeric literal, or the length of a string. */
@@ -450,7 +451,7 @@ export function isIncreasingStep(incr: ts.Expression | undefined, name: string):
     if (!ts.isIdentifier(incr.left) || incr.left.text !== name) return false;
     if (incr.operatorToken.kind !== ts.SyntaxKind.PlusEqualsToken) return false;
     if (!ts.isNumericLiteral(incr.right)) return false;
-    const step = Number(incr.right.text.replace(/_/g, ""));
+    const step = numericLiteralValue(incr.right);
     return Number.isInteger(step) && step > 0;
   }
   return false;

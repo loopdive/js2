@@ -64,6 +64,7 @@
 import { forEachChild, ts } from "../../ts-api.js";
 import type { IrBinop } from "../nodes.js";
 import { collectI32CoercedLocals } from "./i32-coerced-locals.js";
+import { isFunctionScopeBoundary } from "./ast-scope.js";
 import { forLoopCounters, type I32Counters } from "./loop-shape.js";
 import { numberCompoundBinaryOperator } from "./operand-admissibility.js";
 
@@ -249,17 +250,6 @@ export function isWrapI32Lowerable(e: ts.Expression, promoted: IsPromotedI32, de
 // has to reproduce that by resolving each candidate to its binding.
 // ---------------------------------------------------------------------------
 
-function isFunctionLikeNode(node: ts.Node): boolean {
-  return (
-    ts.isFunctionDeclaration(node) ||
-    ts.isFunctionExpression(node) ||
-    ts.isArrowFunction(node) ||
-    ts.isMethodDeclaration(node) ||
-    ts.isAccessor(node) ||
-    ts.isConstructorDeclaration(node)
-  );
-}
-
 /** `inner` lies inside `outer`'s source range (same file, real nodes only). */
 function nodeContains(outer: ts.Node, inner: ts.Node): boolean {
   return outer.pos <= inner.pos && inner.end <= outer.end;
@@ -294,7 +284,7 @@ function collectDeclarationSites(fn: ts.FunctionLikeDeclaration): {
     if (ts.isIdentifier(p.name)) paramNames.add(p.name.text);
   }
   const walk = (node: ts.Node): void => {
-    if (node !== fn && isFunctionLikeNode(node)) return;
+    if (node !== fn && isFunctionScopeBoundary(node)) return;
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
       const list = byName.get(node.name.text);
       if (list) list.push(node);
@@ -309,7 +299,7 @@ function collectDeclarationSites(fn: ts.FunctionLikeDeclaration): {
 /** Walk `scope`, skipping nested functions and any sibling binding's scope. */
 function walkBindingScope(scope: ts.Node, excluded: readonly ts.Node[], visit: (node: ts.Node) => void): void {
   const walk = (node: ts.Node): void => {
-    if (node !== scope && isFunctionLikeNode(node)) return;
+    if (node !== scope && isFunctionScopeBoundary(node)) return;
     if (node !== scope && excluded.some((e) => e === node)) return;
     visit(node);
     forEachChild(node, walk);
@@ -322,7 +312,7 @@ function isCapturedByNestedFunction(scope: ts.Node, name: string): boolean {
   let captured = false;
   const walk = (node: ts.Node, insideNested: boolean): void => {
     if (captured) return;
-    if (node !== scope && isFunctionLikeNode(node)) {
+    if (node !== scope && isFunctionScopeBoundary(node)) {
       forEachChild(node, (c) => walk(c, true));
       return;
     }

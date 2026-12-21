@@ -20,6 +20,7 @@
  */
 import { forEachChild, ts } from "../../ts-api.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
+import { int32LiteralValue } from "./loop-shape.js";
 
 /**
  * Legacy's counter rule: every `for (let NAME = <int32 literal>; …)` name, whatever the condition and the step. The
@@ -30,9 +31,9 @@ function addLiteralCounters(loop: ts.ForStatement, into: Set<string>): void {
   if (!list || !ts.isVariableDeclarationList(list) || (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0)
     return;
   for (const v of list.declarations) {
-    if (!ts.isIdentifier(v.name) || !v.initializer || !ts.isNumericLiteral(v.initializer)) continue;
-    const init = Number(v.initializer.text.replace(/_/g, ""));
-    if (Number.isInteger(init) && init >= -2147483648 && init <= 2147483647) into.add(v.name.text);
+    if (ts.isIdentifier(v.name) && v.initializer && ts.isNumericLiteral(v.initializer)) {
+      if (int32LiteralValue(v.initializer) !== undefined) into.add(v.name.text);
+    }
   }
 }
 
@@ -125,7 +126,7 @@ export function collectI32CoercedLocals(
           }
         }
       }
-    } else if (ts.isForStatement(node)) {
+    } else if (!counterNames && ts.isForStatement(node)) {
       addLiteralCounters(node, literalCounters);
     }
     forEachChild(node, collectDecls);

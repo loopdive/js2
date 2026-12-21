@@ -3188,9 +3188,9 @@ interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLow
    */
   readonly dynamicStringLocals: ReadonlySet<string>;
   /**
-   * (#3758) Names proven, by the SAME analyses legacy's own #1120/#1236
-   * i32-local promotion uses (`collectI32CoercedLocals`, `detectI32LoopVar`),
-   * to always hold a clean int32 value when read. Consulted ONLY by
+   * (#3758) Names that always hold a clean int32 when read: `collectI32CoercedLocals`' locals and the `for` counters
+   * `provenI32Counters` proves on the Prepared path (#8018), else every counter `detectI32LoopVar` matches (#8019).
+   * Consulted ONLY by
    * `isI32PureExprIR`/`emitI32PureExpr` (`ir/i32-pure-bitwise.ts` /
    * this file) to fast-path a bitwise operator's operand lowering through
    * genuine native i32 arithmetic instead of the expensive ToInt32 dance —
