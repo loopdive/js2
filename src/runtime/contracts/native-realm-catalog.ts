@@ -909,7 +909,7 @@ const NUMBER_CONSTANTS: readonly (readonly [name: string, value: number])[] = [
 /**
  * (#7350 B3b-0) Each wrapper family's statics (§22.1.2, §21.1.2; Boolean has none) and prototype methods (§22.1.3,
  * §21.1.3, §20.3.3; String's Annex B.2.2 methods in `legacy`). `Number.parseFloat` / `parseInt` are the global
- * functions (§21.1.2.12-13), rows once those are.
+ * functions (§21.1.2.12-13).
  */
 const WRAPPER_MEMBERS: Readonly<
   Record<
@@ -1166,13 +1166,17 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
   const numberData = (rows: typeof NUMBER_CONSTANTS) =>
     name === "Number" ? rows.map(([key, value]) => data(key, { kind: "number", value }, false, false)) : [];
   const modelled = numberData(NUMBER_CONSTANTS);
+  // §21.1.2.12-13: the initial properties and their global counterparts
+  // reference the same functions, but are independently writable.
+  const parsers =
+    name === "Number" ? ["parseFloat", "parseInt"].map((key) => reference(key, GLOBAL_FUNCTION_IDS.get(key)!)) : [];
   const ctor = callable(
     id,
     name,
     1,
     name,
     WRAPPER_REQUIRES[name],
-    [...modelled, ...methodProperties(name, statics), reference("prototype", prototype, false, false)],
+    [...modelled, ...parsers, ...methodProperties(name, statics), reference("prototype", prototype, false, false)],
     true,
     "native",
   );
@@ -1180,6 +1184,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     "length",
     "name",
     ...modelled.map((property) => property.key.value),
+    ...parsers.map((property) => property.key.value),
     ...(name === "String" ? [STRING_FROM_CHAR_CODE] : []),
     "prototype",
   ];

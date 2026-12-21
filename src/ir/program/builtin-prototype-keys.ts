@@ -511,14 +511,21 @@ const WHOLE_INTRINSICS: ReadonlySet<string> = new Set([
   ITERATOR_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
 ]);
-// A global function is seeded for every named access to a held global object.
+// Both the global object and Number seed their global function references on named access.
 // Preserve the miss guard for other owners of the same key.
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
   stringKeys(
     NATIVE_REALM_CATALOG.intrinsics
       .filter(({ id }) => keep(id))
       .flatMap(({ id, properties }) =>
-        id === GLOBAL_OBJECT_ID ? properties.filter((p) => !GLOBAL_FUNCTION_IDS.has(p.key.value)) : properties,
+        id === GLOBAL_OBJECT_ID || id === "%Number%"
+          ? properties.filter(
+              (p) =>
+                p.kind !== "data" ||
+                p.value.kind !== "intrinsic" ||
+                GLOBAL_FUNCTION_IDS.get(p.key.value) !== p.value.id,
+            )
+          : properties,
       ),
   );
 const ungatedCatalogKeys = catalogKeysWhere((id) => !GATED_INTRINSICS.has(id) && !WHOLE_INTRINSICS.has(id));

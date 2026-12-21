@@ -878,7 +878,7 @@ function calculate(
     ...new Set([...program.startup.flatMap((plan) => plan.createdProperties ?? []), ...evalPropertyKeys]),
   ].filter((key) => !scriptProperties.includes(key));
   if (bindingKeys.length || scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
-  if (held.has(GLOBAL_OBJECT_ID)) {
+  if (held.has(GLOBAL_OBJECT_ID) || held.has("%Number%")) {
     for (const { constantKey } of access.uses) {
       const id = constantKey && GLOBAL_FUNCTION_IDS.get(constantKey);
       if (id) held.add(id);
