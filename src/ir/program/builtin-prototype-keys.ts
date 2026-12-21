@@ -46,6 +46,7 @@ import {
   DATA_VIEW_METHODS,
   SYMBOL_PROTOTYPE_ID,
   SYMBOL_PROTOTYPE_METHODS,
+  SYMBOL_STATICS,
   DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
@@ -175,6 +176,7 @@ export {
   BIGINT_ID,
   GLOBAL_OBJECT_ID,
   SYMBOL_ID,
+  SYMBOL_STATICS,
   provesConstructorOwnMiss,
 } from "../../runtime/contracts/native-realm-catalog.js";
 
@@ -651,6 +653,7 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["generator", GENERATOR_METHODS],
   ...[...new Set(Object.values(ITERATOR_OBJECT_FAMILIES))].map((family) => [family, ITERATOR_OBJECT_METHODS] as const),
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
+  ["symbol", SYMBOL_STATICS],
   ["date", DATE_FIELD_METHODS],
 ];
 /**

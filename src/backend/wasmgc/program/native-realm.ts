@@ -546,7 +546,7 @@ function reserveKernelResources(
     valuePlan = owner.input.valueRequirements,
     population = owner.population;
   if (!number || !valuePlan || !population) fail("missing actual values or joined closure population");
-  const key = pack.requirements.description.key,
+  const { key, intrinsics } = pack.requirements.description,
     strings = pack.strings.strings,
     flatten = number.flatten;
   const equality = reserveNativeStringEqualityResources(tx, key + ":equality", flatten, true);
@@ -566,7 +566,7 @@ function reserveKernelResources(
   const holdsAsciiMethodBag = features.includes("js.object.init-ascii-method");
   const holdsDerivedConstructors = features.includes("js.object.link-constructor-heritage");
   // (#7933) A realm stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
-  const collectionSizes = heldCollectionSizes(pack.requirements.description.intrinsics);
+  const collectionSizes = heldCollectionSizes(intrinsics);
   const holdsCollections = collectionSizes.length > 0 || usesCollectionStorage(features);
   const holdsGenerators = heldRows.some(({ id }) => id === GENERATOR_PROTOTYPE_ID);
   const holdsIterators = heldRows.some(({ id }) => ITERATOR_PROTOTYPE_IDS.includes(id));
@@ -647,7 +647,7 @@ function reserveKernelResources(
         )
       : undefined;
   // (#7739) The getters of %RegExp.prototype% the realm holds, which the kernel's entries call.
-  const heldAccessors = heldRegExpAccessors(pack.requirements.description.intrinsics);
+  const heldAccessors = heldRegExpAccessors(intrinsics);
   const regexpAccessors = heldAccessors.length
     ? reserveNativeRealmRegExpAccessors(tx, key + ":regexp-accessors", heldAccessors)
     : undefined;
@@ -668,13 +668,8 @@ function reserveKernelResources(
   const iterators = holdsIterators ? reserveNativeRealmIterators(tx, key + ":iterators", layouts.object) : undefined;
   const proxies = usesProxies(features) ? reserveNativeRealmProxies(tx, key + ":proxies") : undefined;
   const promises = holdsPromises ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object) : undefined;
-  const realmSymbols = reserveNativeRealmSymbols(
-    tx,
-    key + ":symbols",
-    features,
-    pack.requirements.description.intrinsics,
-  );
-  const species = reserveNativeRealmSpecies(tx, key, pack.requirements.description.intrinsics);
+  const realmSymbols = reserveNativeRealmSymbols(tx, key + ":symbols", features, intrinsics, symbols, equality.equals);
+  const species = reserveNativeRealmSpecies(tx, key, intrinsics);
   const asciiMethodBag = holdsAsciiMethodBag
     ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "ascii-method-bag")
     : undefined;
@@ -1057,7 +1052,6 @@ export function fillNativeRealmResources(
     k.generators?.fill(k.kernel, k.layouts);
     k.promises?.fill();
     k.realmSymbols.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
-      symbols: k.symbols,
       anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,
     });
     k.species?.fill();

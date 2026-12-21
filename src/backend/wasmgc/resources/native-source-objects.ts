@@ -992,6 +992,8 @@ const ROWS = {
   "js.object.well-known-symbol": { binds: ({ symbols }) => symbols.functions.box },
   "js.object.is-symbol": { binds: ({ realmSymbols }) => realmSymbols.isSymbol ?? fail("missing Symbol test") },
   "js.object.symbol-create": { binds: ({ realmSymbols }) => realmSymbols.create ?? fail("missing Symbol creation") },
+  "js.object.symbol-for": { binds: ({ realmSymbols }) => realmSymbols.symbolFor ?? fail("missing Symbol.for") },
+  "js.object.symbol-key-for": { binds: ({ realmSymbols }) => realmSymbols.keyFor ?? fail("missing Symbol.keyFor") },
   "js.object.symbol-description": {
     binds: ({ realmSymbols }) => realmSymbols.description ?? fail("missing Symbol description"),
     literals: WELL_KNOWN_SYMBOL_DESCRIPTIONS,

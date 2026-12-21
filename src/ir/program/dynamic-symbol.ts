@@ -14,6 +14,7 @@ import {
   type WellKnownSymbolName,
 } from "../../runtime/contracts/well-known-symbols.js";
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
+import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import {
   realmCall,
@@ -171,6 +172,48 @@ export function symbolOf(
         return [...b.stringOf(instr, value, text), carried(text, held), create(held, r)];
       },
     },
+    result,
+    CARRIER,
+  );
+}
+
+/**
+ * (#8205) Symbol.for. ToString runs once before the registry lookup, even when it re-enters Symbol.for.
+ * The absent argument converts to "undefined", whereas Symbol() creates a symbol without a description.
+ */
+export function symbolFor(b: RealmConstructionBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
+  const [text, key] = [b.fresh(), b.fresh()];
+  return [
+    ...(args[0] === undefined ? [b.text("undefined", text)] : b.stringOf(instr, args[0], text)),
+    carried(text, key),
+    realmCall("js.object.symbol-for", [key], result),
+  ];
+}
+
+/** (#8205) Symbol.keyFor checks the primitive brand without conversion, including on a Proxy. */
+export function symbolKeyFor(b: ChainBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
+  const symbol = args[0];
+  const reject: Arm = (r) => typeErrorAnswer(b, instr, "Symbol.keyFor requires a symbol", r);
+  if (symbol === undefined) return reject(result);
+  return b.answeringProxies.splitKinds(
+    instr,
+    symbol,
+    isSymbolKind,
+    (r) => {
+      const [key, missing] = [b.fresh(), b.fresh()];
+      return [
+        realmCall("js.object.symbol-key-for", [symbol], key),
+        { kind: "unary", op: "ref.is_null", rand: key, result: missing, resultType: BOOLEAN },
+        b.branch(
+          missing,
+          (s) => [b.intrinsic(instr, "js.value.undefined", [], s)],
+          (s) => [carried(key, s)],
+          r,
+          CARRIER,
+        ),
+      ];
+    },
+    () => reject,
     result,
     CARRIER,
   );
