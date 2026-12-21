@@ -499,6 +499,7 @@ export const BIGINT_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
 export const SYMBOL_ID = "%Symbol%";
 export const SYMBOL_PROTOTYPE_ID = "%Symbol.prototype%";
 export const SYMBOL_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
+export const SYMBOL_STATICS = ["for", "keyFor"] as const;
 /** (#7934) §20.4.3.2: the getter of `Symbol.prototype.description`, native (`native-realm-symbols.ts`). */
 export const SYMBOL_DESCRIPTION_GETTER_ID = "%get Symbol.prototype.description%";
 /**
@@ -573,6 +574,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Date: [DATE_UTC_METHOD],
   "Date.prototype": [...DATE_TIME_METHODS, ...DATE_FIELD_METHODS],
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
+  Symbol: SYMBOL_STATICS,
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
@@ -1449,8 +1451,8 @@ const bigintRows = (): NativeRealmIntrinsic[] =>
  * catalog's property values do not model (a read of one off the unchanged `Symbol` is the legalization's constant),
  * and the prototype's `@@toPrimitive` is a symbol key it does not model.
  */
-const symbolRows = (): NativeRealmIntrinsic[] =>
-  familyRows(
+function symbolRows(): NativeRealmIntrinsic[] {
+  const [ctor, ...rows] = familyRows(
     "Symbol",
     0,
     ["ToString"],
@@ -1464,6 +1466,8 @@ const symbolRows = (): NativeRealmIntrinsic[] =>
     ],
     [["description", SYMBOL_DESCRIPTION_GETTER_ID, ["ThisSymbolValue"]]],
   );
+  return [{ ...ctor!, identityOnly: [...ctor!.identityOnly!, ...SYMBOL_STATICS] }, ...rows];
+}
 
 /** RegExp identities used by native pattern allocation and ordinary method lookup. */
 function regexpRows(): NativeRealmIntrinsic[] {
@@ -1990,6 +1994,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("Date", DATE_PARSE_METHOD),
   // (#8168) Appended, so no earlier selector moves.
   realmMethodId("ArrayBuffer", ARRAY_BUFFER_IS_VIEW),
+  // (#8205) Append the registry methods without moving an existing selector.
+  ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
