@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7557, #7560) §20.2.3 Function.prototype's `call`, `apply` and `bind` and a bound function's [[Call]] (§10.4.1.1), as
+ * (#7557, #7560) §20.2.3 Function.prototype methods and a bound function's [[Call]] (§10.4.1.1), as
  * rungs of the realm's built-in caller (`dynamic-builtin-call.ts`), each only where the source spells the method's
- * name. Every one ends in Call(F, thisArg, list), which throws the dispatcher's TypeError for a value that is not
+ * name. Each forwarding method ends in Call(F, thisArg, list), which throws the dispatcher's TypeError for a value that is not
  * callable and hands a built-in or bound callee back to the caller. Each list (`call`'s arguments after `thisArg`,
  * `apply`'s, a bound function's) has a run-time length and goes through the dispatcher over an argument vector
  * (`js.closure.apply-arguments`). `apply`'s list is CreateListFromArrayLike (§7.3.19): the runtime's
@@ -26,6 +26,7 @@ import {
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { I32, type Arm } from "./dynamic-value-chains.js";
+import { proxyBase } from "./dynamic-proxy-invocation.js";
 import { unlessStringObject } from "./own-property-guards.js";
 import {
   argumentCount,
@@ -66,6 +67,35 @@ function whereCallable(b: ObjectStaticBuilders, call: BuiltinCall, then: Arm, re
       ? then(r)
       : typeErrorAnswer(b, call.instr, "Function.prototype method called on a value that is not a function", r);
   return b.kindChain(call.instr, call.receiver, result, arm, b.kinds.kindsOf(call.receiver), CARRIER);
+}
+
+/** §20.2.3.5. Use the actual receiver even when the realm method was saved or borrowed. */
+function functionToString(b: FunctionMethodBuilders, site: CallerCall, result: IrValueId): IrInstr[] {
+  // A proxy inherits callability from its target, never its source text.
+  const { base, instrs } = b.kinds.kindsOf(site.receiver).includes("proxy")
+    ? proxyBase(b, site.instr, site.receiver)
+    : { base: site.receiver, instrs: [] };
+  return [
+    ...instrs,
+    ...whereCallable(
+      b,
+      { ...site, receiver: base },
+      (r) => {
+        const hasText = b.fresh();
+        return [
+          realmCall("js.object.has-source-text", [site.receiver], hasText),
+          b.branch(
+            hasText,
+            (s) => [realmCall("js.object.source-text", [site.receiver], s)],
+            (s) => b.abort(site.instr, "Function.prototype.toString without source", s),
+            r,
+            CARRIER,
+          ),
+        ];
+      },
+      result,
+    ),
+  ];
 }
 
 /** §20.2.3.3 Function.prototype.call(thisArg, ...args): Call(`this`, thisArg, the vector's elements after it). */
@@ -282,7 +312,7 @@ function boundName(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId
 /**
  * The caller's rungs for Function.prototype's methods, in the order it tests them: the list loop's element read where
  * the source spells `apply` or (#7979) may call Reflect.apply or Reflect.construct (`reflectLists`); a bound
- * function's [[Call]] where it spells `bind`; then `call`, `apply` and `bind`, each
+ * function's [[Call]] where it spells `bind`; then `call`, `apply`, `bind` and `toString`, each
  * where it is spelled (a method call `f.call(…)` reaches the caller through the dispatcher's built-in arm, so no site
  * tests them).
  */
@@ -315,5 +345,6 @@ export function functionMethodRungs(program: LegalizationProgram): CallerRung[] 
     ...method("call", call),
     ...method("apply", apply),
     ...method("bind", bind),
+    ...method("toString", functionToString),
   ];
 }
