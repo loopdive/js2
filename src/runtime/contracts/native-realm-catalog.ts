@@ -1709,11 +1709,14 @@ function bufferRows(
   const ctor = familyConstructor(owner, length, requires, statics);
   const prototype = [
     reference("constructor", intrinsicId(owner)),
-    ...BUFFER_ACCESSORS[owner].map((name) => accessor(name, bufferGetterId(owner, name))),
+    ...BUFFER_ACCESSORS[owner].map((name) => {
+      const property = accessor(name, bufferGetterId(owner, name));
+      return name === "Symbol.toStringTag" ? symbolKeyed(property, name) : property;
+    }),
     ...methodProperties(`${owner}.prototype`, methods),
     ...(owner === "TypedArray" ? [reference("toString", realmMethodId("Array.prototype", "toString"))] : []),
   ];
-  const keys = prototype.map(({ key }) => key.value);
+  const keys = prototype.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
   return [
     {
       ...ctor,
@@ -1728,10 +1731,10 @@ function bufferRows(
     ...BUFFER_ACCESSORS[owner].map((accessorName) =>
       callable(
         bufferGetterId(owner, accessorName),
-        `get ${accessorName}`,
+        accessorName === "Symbol.toStringTag" ? "get [Symbol.toStringTag]" : `get ${accessorName}`,
         0,
         `get ${owner}.prototype.${accessorName}`,
-        ["RequireInternalSlot"],
+        accessorName === "Symbol.toStringTag" ? [] : ["RequireInternalSlot"],
         [],
         false,
         "native",
@@ -2016,7 +2019,7 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([...new 
 export const realmIntrinsicSelector = (id: string): number => NATIVE_INTRINSIC_SELECTORS.indexOf(id);
 
 /**
- * The three modelled Object.prototype methods are inherited on a partial constructor if its full own
+ * Modelled Object.prototype and Function.prototype methods are inherited on a partial constructor if its full own
  * property list lacks the name. Ordinary identity-only rows do not establish a complete own shape.
  */
 const PARTIAL_CONSTRUCTORS = new Map(
@@ -2028,7 +2031,8 @@ export function provesConstructorOwnMiss(id: string, name: string): boolean {
   const row = PARTIAL_CONSTRUCTORS.get(id);
   return (
     row !== undefined &&
-    NATIVE_OBJECT_PROTOTYPE_METHODS.some((method) => method === name) &&
+    (NATIVE_OBJECT_PROTOTYPE_METHODS.some((method) => method === name) ||
+      NATIVE_PROTOTYPE_METHODS["Function.prototype"].some((method) => method === name)) &&
     !row.properties.some(({ key }) => key.kind === "string" && key.value === name)
   );
 }

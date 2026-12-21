@@ -6,6 +6,7 @@
  * them up from the last well-known id.
  */
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "../../contracts/well-known-symbols.js";
+import type { BuiltinFunctionPropertyOperands } from "./builtin-function-property-bodies.js";
 import type { FuncHandle, GlobalHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
@@ -286,4 +287,41 @@ export function buildSymbolKeyForDefinition(d: Registry): Definition {
     [get(ENTRY), { op: "struct.get", typeIdx: d.symbol, fieldIdx: DESCRIPTION_FIELD }, { op: "extern.convert_any" }],
   );
   return { locals: scan.locals, body: [...scan.body, { op: "ref.null.extern" }] };
+}
+
+/** An initial built-in property can only have a string or well-known Symbol key.
+ * A program-created Symbol can still name an actual stored descriptor. */
+export function programSymbolOnPartialShape(
+  d: Pick<BuiltinFunctionPropertyOperands, "propertySymbolType" | "partialObjectShapes" | "sameValue">,
+  owner: number,
+  key: number,
+): Instr[] {
+  const get = (index: number): Instr => ({ op: "local.get", index });
+  const n = (value: number): Instr => ({ op: "i32.const", value });
+  const symbol = d.propertySymbolType;
+  const value: Instr[] = [get(key), { op: "any.convert_extern" }];
+  return [
+    ...value,
+    { op: "ref.test", typeIdx: symbol },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "i32" } },
+      then: [
+        ...structuredClone(value),
+        { op: "ref.cast", typeIdx: symbol },
+        { op: "struct.get", typeIdx: symbol, fieldIdx: ID_FIELD },
+        n(LAST_WELL_KNOWN_SYMBOL_ID),
+        { op: "i32.gt_u" },
+        n(0),
+        ...d.partialObjectShapes.flatMap(({ singleton }): Instr[] => [
+          get(owner),
+          { op: "global.get", index: singleton },
+          { op: "call", funcIdx: d.sameValue },
+          { op: "i32.or" },
+        ]),
+        { op: "i32.and" },
+      ],
+      else: [n(0)],
+    },
+  ];
 }
