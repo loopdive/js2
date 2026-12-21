@@ -92,8 +92,10 @@ Acceptance:
 
 ## Results
 
-Local standalone IR runs on main 702ed062d0, Test262 b363f29d3c, 2026-12-21
-(`TEST262_COMPILER_PATH=ir`, chunk-dynamic runner, quickjs eval engine):
+Local standalone IR runs on main 702ed062d0, 2026-12-21
+(`TEST262_COMPILER_PATH=ir`, chunk-dynamic runner, quickjs eval engine). The
+corpus copy the runs read has `harness/` and every measured directory
+identical to Test262 b363f29d3c (`diff -rq`).
 
 | Selection | main | this change |
 | --- | --- | --- |
@@ -107,6 +109,14 @@ Neighbours by directory, main → this change: `annexB/language/eval-code`
 `annexB/language/global-code` 136 → 136/153,
 `annexB/language/statements/try` 0 → 5/5, `language/statements/try`
 171 → 171/201. No pass → not-pass and no other status change.
+
+JS-host output: the gc binaries of 246 sources are byte-identical between
+702ed062d0 and this change (241 Test262 files from `language/statements/try`,
+`annexB/language/statements`, the `*-no-skip-try` files and two staging catch
+files, plus five catch redeclaration programs; sha256 of each binary).
+
+After merging main 9b847c5af6 (#8327): the five `catch-redeclared-*` files
+still pass, verified IR; the eight C-catch-blockfn files wait for #8357.
 
 Edition: `catch-redeclared-var-statement`, `-var-statement-captured` and
 `-for-of-var` are ES5; `-for-in-var` and `-for-var` are ES2015.
