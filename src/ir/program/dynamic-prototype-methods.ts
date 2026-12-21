@@ -8,6 +8,7 @@ import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
+import { bufferSlice } from "./dynamic-buffer-slice.js";
 import { dataViewMethod } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
 import { typedArrayFrom, typedArrayOf } from "./dynamic-typed-array-from.js";
@@ -263,6 +264,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(holdsFamily(program, "buffer")
       ? [
+          identityRung(realmMethodId("ArrayBuffer.prototype", "slice"), bufferSlice, { name: "slice" }),
           identityRung(realmMethodId("ArrayBuffer", BUILTIN_RUNG_NAMES.arrayBufferIsView), isView, {
             name: BUILTIN_RUNG_NAMES.arrayBufferIsView,
             thisless: true,
