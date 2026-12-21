@@ -78,8 +78,8 @@ var out = [
   it.each([
     // (#8128) A yield inside an `if` or a loop is taken, (#8137) and one inside a `try`, (#8139) and a `yield*`.
     [
-      "a hoisted function declaration",
-      "var g = function* () { yield f(); function f() { return 3; } };",
+      "a hoisted function cell read across suspension",
+      "var g = function* () { yield 0; yield f(); function f() { return 3; } };",
       "its frame cannot hold value 3 of type boxed",
     ],
     [
