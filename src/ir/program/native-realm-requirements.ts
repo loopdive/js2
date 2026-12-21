@@ -594,7 +594,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // which every Symbol's member access reads through.
   {
     members: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
-    contracts: new Set(["js.object.symbol-create", "js.object.symbol-description", "js.object.is-symbol"]),
+    contracts: new Set([
+      "js.object.symbol-create",
+      "js.object.symbol-for",
+      "js.object.symbol-key-for",
+      "js.object.symbol-description",
+      "js.object.is-symbol",
+    ]),
     base: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
   },
   GENERATOR_FAMILY,
