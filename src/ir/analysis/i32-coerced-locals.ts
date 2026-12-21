@@ -22,6 +22,21 @@ import { forEachChild, ts } from "../../ts-api.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
 
 /**
+ * Legacy's counter rule: every `for (let NAME = <int32 literal>; …)` name, whatever the condition and the step. The
+ * ordinary pipeline still trusts it (#8019); the Prepared path passes its proven counters instead (#8018).
+ */
+function addLiteralCounters(loop: ts.ForStatement, into: Set<string>): void {
+  const list = loop.initializer;
+  if (!list || !ts.isVariableDeclarationList(list) || (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0)
+    return;
+  for (const v of list.declarations) {
+    if (!ts.isIdentifier(v.name) || !v.initializer || !ts.isNumericLiteral(v.initializer)) continue;
+    const init = Number(v.initializer.text.replace(/_/g, ""));
+    if (Number.isInteger(init) && init >= -2147483648 && init <= 2147483647) into.add(v.name.text);
+  }
+}
+
+/**
  * #1120: Detect locals that should be allocated as `i32` instead of `f64`
  * because every value flowing through them is constrained to a 32-bit
  * signed integer by explicit `| 0` (or other bitwise) coercion.
@@ -51,7 +66,10 @@ import { skipTransparentExpressions } from "../../shared/transparent-expressions
  * on membership of another (e.g. `a = b; b = next;` requires all three
  * to reach the i32 set together).
  */
-export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration): Set<string> {
+export function collectI32CoercedLocals(
+  decl: ts.FunctionLikeDeclaration,
+  counterNames?: ReadonlySet<string>,
+): Set<string> {
   const i32Set = new Set<string>();
   if (!decl.body || !ts.isBlock(decl.body)) return i32Set;
 
@@ -61,10 +79,7 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration): Set<s
     | { kind: "assign"; expr: ts.Expression }
     | { kind: "compound"; op: ts.SyntaxKind };
   const candidates = new Map<string, Mutation[]>();
-  // Names of for-loop counters that the existing detectI32LoopVar already
-  // promotes (see statements/loops.ts). We respect those by adding them
-  // to i32Set unconditionally so other locals can depend on them.
-  const forCounterCandidates = new Set<string>();
+  const literalCounters = new Set<string>();
 
   function recordCandidate(name: string, m: Mutation): void {
     let list = candidates.get(name);
@@ -110,23 +125,16 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration): Set<s
           }
         }
       }
-    } else if (ts.isForStatement(node) && node.initializer && ts.isVariableDeclarationList(node.initializer)) {
-      const isLetConst = (node.initializer.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
-      if (isLetConst) {
-        for (const v of node.initializer.declarations) {
-          if (ts.isIdentifier(v.name) && v.initializer && ts.isNumericLiteral(v.initializer)) {
-            // Loop counter pattern — mark the existing i32 promotion as known.
-            const init = Number(v.initializer.text.replace(/_/g, ""));
-            if (Number.isInteger(init) && init >= -2147483648 && init <= 2147483647) {
-              forCounterCandidates.add(v.name.text);
-            }
-          }
-        }
-      }
+    } else if (ts.isForStatement(node)) {
+      addLiteralCounters(node, literalCounters);
     }
     forEachChild(node, collectDecls);
   }
   forEachChild(decl.body, collectDecls);
+  // The counters this proof reads as int32, so other locals can depend on
+  // them: the Prepared path's proven ones when given (#8018), else the
+  // literal-initialised ones legacy promotes.
+  const forCounterCandidates = counterNames ?? literalCounters;
 
   // Drop shadowed names — they are not safe to promote because the
   // hoist/codegen split would see two scopes with the same name.

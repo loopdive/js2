@@ -21,17 +21,30 @@
  * and `statements/exceptions.ts` import it back down-stack, which is the
  * intended `emit <- ir <- codegen` direction.
  */
+import type { TypeOracle } from "../../checker/oracle.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { collectPatternBindingNames, collectReferencedIdentifiers } from "./ast-scope.js";
-import { isLexicalBindingWrite } from "../../shared/binding-writes.js";
+import type { IrBinop } from "../core/nodes.js";
+import { collectPatternBindingNames, collectReferencedIdentifiers, isFunctionScopeBoundary } from "./ast-scope.js";
+import { boundKeepsInt32, type CounterBound } from "./induction.js";
+import { isLexicalBindingWrite, isNonReferenceName } from "../../shared/binding-writes.js";
+
+/** A `for` counter `detectI32LoopVar` matches. */
+export interface I32LoopVar {
+  readonly decl: ts.VariableDeclaration;
+  readonly name: string;
+  readonly initValue: number;
+  /** The constant the incrementor adds: `i--` steps by -1. */
+  readonly step: number;
+  /** The relational condition; the counter is one of its operands. */
+  readonly condition: ts.BinaryExpression;
+}
 
 /**
  * Detect integer loop counter pattern: for (let i = INT; i < EXPR; i++)
- * Returns the variable name and initial integer value if the pattern matches,
- * or null if it doesn't match.
+ * Returns the counter if the pattern matches, or null if it doesn't match.
  */
-export function detectI32LoopVar(stmt: ts.ForStatement): { name: string; initValue: number } | null {
+export function detectI32LoopVar(stmt: ts.ForStatement): I32LoopVar | null {
   // 1. Check initializer: must be a single variable declaration with an integer literal
   if (!stmt.initializer || !ts.isVariableDeclarationList(stmt.initializer)) return null;
   const decls = stmt.initializer.declarations;
@@ -40,7 +53,7 @@ export function detectI32LoopVar(stmt: ts.ForStatement): { name: string; initVal
   if (!ts.isIdentifier(decl.name)) return null;
   const name = decl.name.text;
   if (!decl.initializer || !ts.isNumericLiteral(decl.initializer)) return null;
-  const initValue = Number(decl.initializer.text.replace(/_/g, ""));
+  const initValue = numericLiteralValue(decl.initializer);
   if (!Number.isInteger(initValue) || initValue < -2147483648 || initValue > 2147483647) return null;
 
   // 2. Check condition: the loop condition must BOUND `i` against a comparison
@@ -77,12 +90,11 @@ export function detectI32LoopVar(stmt: ts.ForStatement): { name: string; initVal
   // 3. Check incrementor: must be i++, ++i, i--, --i, i += INT, or i -= INT
   if (!stmt.incrementor) return null;
   const incr = stmt.incrementor;
-  if (ts.isPostfixUnaryExpression(incr)) {
+  let step: number;
+  if (ts.isPostfixUnaryExpression(incr) || ts.isPrefixUnaryExpression(incr)) {
     if (!ts.isIdentifier(incr.operand) || incr.operand.text !== name) return null;
     if (incr.operator !== ts.SyntaxKind.PlusPlusToken && incr.operator !== ts.SyntaxKind.MinusMinusToken) return null;
-  } else if (ts.isPrefixUnaryExpression(incr)) {
-    if (!ts.isIdentifier(incr.operand) || incr.operand.text !== name) return null;
-    if (incr.operator !== ts.SyntaxKind.PlusPlusToken && incr.operator !== ts.SyntaxKind.MinusMinusToken) return null;
+    step = incr.operator === ts.SyntaxKind.PlusPlusToken ? 1 : -1;
   } else if (ts.isBinaryExpression(incr)) {
     if (!ts.isIdentifier(incr.left) || incr.left.text !== name) return null;
     const incrOp = incr.operatorToken.kind;
@@ -102,6 +114,7 @@ export function detectI32LoopVar(stmt: ts.ForStatement): { name: string; initVal
     // with the blanket narrowing gone this form was demoting the counter — and
     // its array/vec element specialisation with it — to f64.
     let stepExpr: ts.Expression = incr.right;
+    let negative = incrOp === ts.SyntaxKind.MinusEqualsToken;
     if (incrOp === ts.SyntaxKind.EqualsToken) {
       const rhs = incr.right;
       if (!ts.isBinaryExpression(rhs)) return null;
@@ -109,16 +122,134 @@ export function detectI32LoopVar(stmt: ts.ForStatement): { name: string; initVal
       if (rhsOp !== ts.SyntaxKind.PlusToken && rhsOp !== ts.SyntaxKind.MinusToken) return null;
       if (!ts.isIdentifier(rhs.left) || rhs.left.text !== name) return null;
       stepExpr = rhs.right;
+      negative = rhsOp === ts.SyntaxKind.MinusToken;
     }
     // The step must be an integer literal.
     if (!ts.isNumericLiteral(stepExpr)) return null;
-    const stepVal = Number(stepExpr.text.replace(/_/g, ""));
+    const stepVal = numericLiteralValue(stepExpr);
     if (!Number.isInteger(stepVal)) return null;
+    step = negative ? -stepVal : stepVal;
   } else {
     return null;
   }
 
-  return { name, initValue };
+  return { decl, name, initValue, step, condition: cond };
+}
+
+function numericLiteralValue(literal: ts.NumericLiteral): number {
+  return Number(literal.text.replace(/_/g, ""));
+}
+
+/** The `for` counters a function body trusts as int32: by declaration (i32 slots) and by name (int32 reads). */
+export interface I32Counters {
+  readonly decls: ReadonlySet<ts.VariableDeclaration>;
+  readonly names: ReadonlySet<string>;
+}
+
+interface CounterLoop extends I32LoopVar {
+  readonly loop: ts.ForStatement;
+}
+
+/** The `for` loops of `fn`'s own body (nested functions excluded) whose counter `detectI32LoopVar` matches. */
+function counterLoopsOf(fn: ts.FunctionLikeDeclaration): CounterLoop[] {
+  const loops: CounterLoop[] = [];
+  const visit = (node: ts.Node): void => {
+    if (isFunctionScopeBoundary(node)) return;
+    if (ts.isForStatement(node)) {
+      const counter = detectI32LoopVar(node);
+      if (counter) loops.push({ ...counter, loop: node });
+    }
+    forEachChild(node, visit);
+  };
+  if (fn.body) forEachChild(fn.body, visit);
+  return loops;
+}
+
+function countersOf(loops: readonly CounterLoop[], usedElsewhere: ReadonlySet<string> = new Set()): I32Counters {
+  return {
+    decls: new Set(loops.map(({ decl }) => decl)),
+    names: new Set(loops.map(({ name }) => name).filter((name) => !usedElsewhere.has(name))),
+  };
+}
+
+/** Every counter `detectI32LoopVar` matches: the ordinary pipeline's rule (#8019) and legacy codegen's. */
+export function forLoopCounters(fn: ts.FunctionLikeDeclaration): I32Counters {
+  return countersOf(counterLoopsOf(fn));
+}
+
+/**
+ * (#8018) The Prepared path's int32 counters. Beyond the matcher's shape, the bound passes the IR proof's own bound
+ * rule, and nothing in the condition or the body writes or redeclares the counter. A name is trusted only when `fn`
+ * uses it nowhere else, because `i32PureNames` and the Q-CANON proof key on names.
+ */
+export function provenI32Counters(
+  fn: ts.FunctionLikeDeclaration,
+  oracle: Pick<TypeOracle, "typeFactOf"> | undefined,
+): I32Counters {
+  const loops = counterLoopsOf(fn).filter(
+    (counter) =>
+      boundIsProven(counter, oracle) &&
+      !findNamesWrittenInLoop(counter.condition).has(counter.name) &&
+      !findNamesWrittenInLoop(counter.loop.statement).has(counter.name),
+  );
+  return countersOf(loops, namesUsedOutside(fn, loops));
+}
+
+/** The comparison each relational token lowers to on an f64 counter. */
+const F64_RELATIONS = {
+  [ts.SyntaxKind.LessThanToken]: "f64.lt",
+  [ts.SyntaxKind.LessThanEqualsToken]: "f64.le",
+  [ts.SyntaxKind.GreaterThanToken]: "f64.gt",
+  [ts.SyntaxKind.GreaterThanEqualsToken]: "f64.ge",
+} as const satisfies Partial<Record<ts.SyntaxKind, IrBinop>>;
+
+function boundIsProven(
+  { condition, name, step }: I32LoopVar,
+  oracle: Pick<TypeOracle, "typeFactOf"> | undefined,
+): boolean {
+  const counterOnLeft = ts.isIdentifier(condition.left) && condition.left.text === name;
+  const bound = counterBoundOf(counterOnLeft ? condition.right : condition.left, oracle);
+  const compare = F64_RELATIONS[condition.operatorToken.kind as keyof typeof F64_RELATIONS];
+  return bound !== undefined && boundKeepsInt32(compare, counterOnLeft, bound, step);
+}
+
+/** The bound `boundKeepsInt32` can read in a condition operand: a numeric literal, or the length of a string. */
+function counterBoundOf(
+  operand: ts.Expression,
+  oracle: Pick<TypeOracle, "typeFactOf"> | undefined,
+): CounterBound | undefined {
+  if (ts.isNumericLiteral(operand)) return numericLiteralValue(operand);
+  if (!ts.isPropertyAccessExpression(operand) || operand.name.text !== "length") return undefined;
+  // A string's `.length` lowers to `string.len`. An array's is a realm array's length, up to 2^32 - 1: the IR proof
+  // narrows a counter under a vector's `vec.len` after lowering.
+  return oracle?.typeFactOf(operand.expression).kind === "string" ? "length" : undefined;
+}
+
+/**
+ * The names `fn` uses outside the counter loops of those names: in its own code, where a name means another binding,
+ * and, for a `var` counter, in any nested function, which can write the binding between two iterations.
+ */
+function namesUsedOutside(fn: ts.FunctionLikeDeclaration, loops: readonly CounterLoop[]): Set<string> {
+  const loopNames = new Map<ts.Node, string>(loops.map(({ loop, name }) => [loop, name]));
+  const varNames = new Set(
+    loops
+      .filter(({ decl }) => (ts.getCombinedNodeFlags(decl) & ts.NodeFlags.BlockScoped) === 0)
+      .map(({ name }) => name),
+  );
+  const used = new Set<string>();
+  const visit = (node: ts.Node, inside: ReadonlySet<string>, nested: boolean): void => {
+    if (
+      ts.isIdentifier(node) &&
+      !isNonReferenceName(node) &&
+      (nested ? varNames.has(node.text) : !inside.has(node.text))
+    )
+      used.add(node.text);
+    const name = loopNames.get(node);
+    const within = name === undefined ? inside : new Set(inside).add(name);
+    forEachChild(node, (child) => visit(child, within, nested || isFunctionScopeBoundary(node)));
+  };
+  if (fn.body) forEachChild(fn.body, (child) => visit(child, new Set(), false));
+  return used;
 }
 
 /** Innermost var-scope root for `node`: enclosing function-like body, class

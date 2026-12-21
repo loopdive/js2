@@ -62,44 +62,25 @@
  * int32-range, hence a genuine bounded leaf in exactly the sense the header
  * above requires. Every OTHER call expression still returns false.
  */
-import { forEachChild, ts } from "../ts-api.js";
+import { ts } from "../ts-api.js";
 import { collectI32CoercedLocals } from "../codegen/function-body.js";
-import { detectI32LoopVar } from "./analysis/loop-shape.js";
+import { forLoopCounters, type I32Counters } from "./analysis/loop-shape.js";
 import { matchProvenCharRead, type ProvenCharReads } from "./char-read-loop.js";
 
 /** Names (function-wide) proven to always hold a clean int32 value when read. */
 export type I32PureNames = ReadonlySet<string>;
 
-const FUNCTION_SCOPE_KINDS = (node: ts.Node): boolean =>
-  ts.isFunctionDeclaration(node) ||
-  ts.isFunctionExpression(node) ||
-  ts.isArrowFunction(node) ||
-  ts.isMethodDeclaration(node) ||
-  ts.isAccessor(node) ||
-  ts.isConstructorDeclaration(node);
-
 /**
  * Union of `collectI32CoercedLocals` (mutated/const locals whose every
- * write is bitwise-coerced or an in-range literal) and every canonical
- * `for (let i = INT; i < …; i++)` counter name `detectI32LoopVar` accepts —
+ * write is bitwise-coerced or an in-range literal) and the `for` counter
+ * names the body trusts: on the Prepared path the proven ones (#8018), else
+ * every `for (let i = INT; i < …; i++)` counter `detectI32LoopVar` accepts —
  * the same two proofs legacy's own #1120/#1236 i32-local promotion uses.
- * Computed once per top-level function declaration; nested functions get
- * their own independent set (never merged with an outer scope's).
+ * Computed once per function body; nested functions get their own
+ * independent set (never merged with an outer scope's).
  */
-export function computeI32PureNames(fn: ts.FunctionLikeDeclaration): I32PureNames {
-  const names = new Set<string>(collectI32CoercedLocals(fn));
-  if (fn.body && ts.isBlock(fn.body)) {
-    const visit = (node: ts.Node): void => {
-      if (node !== fn && FUNCTION_SCOPE_KINDS(node)) return; // nested scope — independent
-      if (ts.isForStatement(node)) {
-        const info = detectI32LoopVar(node);
-        if (info) names.add(info.name);
-      }
-      forEachChild(node, visit);
-    };
-    forEachChild(fn.body, visit);
-  }
-  return names;
+export function computeI32PureNames(fn: ts.FunctionLikeDeclaration, proven?: I32Counters): I32PureNames {
+  return new Set([...collectI32CoercedLocals(fn, proven?.names), ...(proven ?? forLoopCounters(fn)).names]);
 }
 
 function peel(e: ts.Expression): ts.Expression {

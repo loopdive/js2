@@ -46,6 +46,7 @@ import {
 import { lowerNativeConsoleLine } from "./console-lowering.js";
 import { lowerPreparedIn, lowerRuntimeIn } from "./native-in.js";
 import { prototypeMethodCandidate } from "./analysis/prototype-method-targets.js";
+import { provenI32Counters } from "./analysis/loop-shape.js";
 import { scriptProperty, scriptPropertyReference, throwIfUnresolvable } from "./script-property-reference.js";
 import * as functionObjects from "./function-object-lowering.js";
 import { planAsciiSwitch } from "./analysis/ascii-prefix-loop.js";
@@ -158,7 +159,7 @@ import { referencesNamed } from "./dynamic-home-uses.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/contracts/dynamic-for-of-helper.js";
 import { FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
 
-import { checkerOracleOf, TsCheckerOracle, type TypeOracle } from "../checker/oracle.js";
+import { checkerOracleOf, contextOracleOf, TsCheckerOracle, type TypeOracle } from "../checker/oracle.js";
 import {
   IR_DYN_ADD_FN,
   IR_DYN_METHOD_CALL_0_FN,
@@ -1864,6 +1865,11 @@ function producerPolicyOptions(options: Pick<AstToIrOptions, "stringNumericCoerc
   return { stringNumericCoercion, numericThrow, unselected };
 }
 
+/** (#8018) The Prepared path's proven `for` counters; the ordinary pipeline keeps the matcher's (#8019). */
+function preparedCounters(fn: ts.FunctionLikeDeclaration, cx: Pick<LowerCtx, "unselected" | "oracle" | "checker">) {
+  return cx.unselected ? provenI32Counters(fn, contextOracleOf(cx)) : undefined;
+}
+
 export function lowerFunctionAstToIr(
   fn:
     | ts.FunctionDeclaration
@@ -2123,13 +2129,10 @@ export function lowerFunctionAstToIr(
   const liftedUnitProvenance: IrDerivedUnitProvenance[] = [];
   const liftedCounter = { value: 0 };
   const ownedStringAppendSymbols = collectOwnedStringAppendSymbols(fn.body, options.checker);
-  const i32PureNames = computeI32PureNames(fn);
-  const { i32Slots, emptyArrayInference } = planI32ArrayElements(
-    fn,
-    mutatedLets,
-    isGenerator,
-    options.oracle ?? (options.checker ? checkerOracleOf(options.checker) : undefined),
-  );
+  const oracle = contextOracleOf(options);
+  const counters = preparedCounters(fn, options);
+  const i32PureNames = computeI32PureNames(fn, counters);
+  const { i32Slots, emptyArrayInference } = planI32ArrayElements(fn, mutatedLets, isGenerator, oracle, counters);
   const cx: LowerCtx = {
     ...sourceScope,
     builder,
@@ -16349,12 +16352,9 @@ function liftNestedFunction(
     dynamicStringLocals: new Set(),
     // (#3758) nested functions get their own independent i32-pure-names set,
     // same reasoning as mutatedLets above.
-    i32PureNames: computeI32PureNames(fn),
+    i32PureNames: computeI32PureNames(fn, preparedCounters(fn, cx)),
     ownedStringAppendSymbols: fn.body ? collectOwnedStringAppendSymbols(fn.body, cx.checker) : new Set<ts.Symbol>(),
-    emptyArrayInference: inferEmptyArrayElementTypes(
-      fn,
-      cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined),
-    ),
+    emptyArrayInference: inferEmptyArrayElementTypes(fn, contextOracleOf(cx)),
     // Slice 7a (#1169f) — nested function decls are NEVER generators
     // in slice 7a (the selector rejects `function*` nesting via
     // `isPhase1NestedFunc`).
@@ -16557,14 +16557,11 @@ function liftClosureBody(
     dynamicStringLocals: new Set(),
     // (#3758) same independent-per-closure reasoning as mutatedLets above;
     // computeI32PureNames itself no-ops on a non-block (concise) body.
-    i32PureNames: computeI32PureNames(expr),
+    i32PureNames: computeI32PureNames(expr, preparedCounters(expr, cx)),
     ownedStringAppendSymbols: ts.isBlock(body)
       ? collectOwnedStringAppendSymbols(body, cx.checker)
       : new Set<ts.Symbol>(),
-    emptyArrayInference: inferEmptyArrayElementTypes(
-      expr,
-      cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined),
-    ),
+    emptyArrayInference: inferEmptyArrayElementTypes(expr, contextOracleOf(cx)),
     // Slice 7a (#1169f) — closures are never generator/async in 7a
     // (the selector rejects them in `isPhase1ClosureLiteral`).
     funcKind: "regular",

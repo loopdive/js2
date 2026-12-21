@@ -127,21 +127,37 @@ function conditionBounds(loop: IrLoop, header: SlotDef, delta: number, defs: IrD
   if (compare?.kind !== "binary") return false;
   const counterOnLeft = ssa.reaching.get(compare.lhs) === header;
   if (!counterOnLeft && ssa.reaching.get(compare.rhs) !== header) return false;
-  const relation = counterOnLeft ? compare.op : MIRRORED[compare.op];
-  const bound = defs.get(counterOnLeft ? compare.rhs : compare.lhs);
+  const bound = counterBoundOf(defs.get(counterOnLeft ? compare.rhs : compare.lhs));
+  return bound !== undefined && boundKeepsInt32(compare.op, counterOnLeft, bound, delta);
+}
+
+function counterBoundOf(def: IrInstr | undefined): CounterBound | undefined {
+  if (def?.kind === "vec.len" || def?.kind === "string.len") return "length";
+  return def?.kind === "const" && def.value.kind === "f64" ? def.value.value : undefined;
+}
+
+/** A counter's bound: a number, or the length of a string or a vector. */
+export type CounterBound = number | "length";
+
+/**
+ * Whether a counter that steps by `delta` while `counter <compare> bound` holds (`bound <compare> counter` when the
+ * counter is the right operand) stays inside int32 after its last step. The one bound rule: `conditionBounds` asks it
+ * on the IR, and the Prepared front end on the syntax, before the IR exists (`provenI32Counters`, #8018).
+ */
+export function boundKeepsInt32(compare: IrBinop, counterOnLeft: boolean, bound: CounterBound, delta: number): boolean {
+  const relation = counterOnLeft ? compare : MIRRORED[compare];
   // `counter < length`: a length is an integer no larger than I32_MAX.
-  if (bound?.kind === "vec.len" || bound?.kind === "string.len") return relation === "f64.lt" && delta === 1;
-  if (bound?.kind !== "const" || bound.value.kind !== "f64" || !Number.isFinite(bound.value.value)) return false;
-  const limit = bound.value.value;
+  if (bound === "length") return relation === "f64.lt" && delta === 1;
+  if (!Number.isFinite(bound)) return false;
   switch (relation) {
     case "f64.lt":
-      return delta > 0 && Math.ceil(limit) - 1 + delta <= I32_MAX;
+      return delta > 0 && Math.ceil(bound) - 1 + delta <= I32_MAX;
     case "f64.le":
-      return delta > 0 && Math.floor(limit) + delta <= I32_MAX;
+      return delta > 0 && Math.floor(bound) + delta <= I32_MAX;
     case "f64.gt":
-      return delta < 0 && Math.floor(limit) + 1 + delta >= I32_MIN;
+      return delta < 0 && Math.floor(bound) + 1 + delta >= I32_MIN;
     case "f64.ge":
-      return delta < 0 && Math.ceil(limit) + delta >= I32_MIN;
+      return delta < 0 && Math.ceil(bound) + delta >= I32_MIN;
     default:
       return false;
   }

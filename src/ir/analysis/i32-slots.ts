@@ -64,7 +64,7 @@
 import { forEachChild, ts } from "../../ts-api.js";
 import type { IrBinop } from "../nodes.js";
 import { collectI32CoercedLocals } from "./i32-coerced-locals.js";
-import { detectI32LoopVar } from "./loop-shape.js";
+import { forLoopCounters, type I32Counters } from "./loop-shape.js";
 import { numberCompoundBinaryOperator } from "./operand-admissibility.js";
 
 const I32_MIN = -2147483648;
@@ -507,30 +507,19 @@ interface Candidate {
 export function planI32Slots(
   fn: ts.FunctionLikeDeclaration,
   mutatedLets: ReadonlySet<string>,
+  proven?: I32Counters,
 ): ReadonlySet<ts.VariableDeclaration> {
   if (!fn.body || !ts.isBlock(fn.body) || mutatedLets.size === 0) return EMPTY;
 
   // (1) Q-CANON — legacy's hardened value proof, reused verbatim. Name-keyed,
   // and it already drops any name declared twice among `VariableStatement`s.
-  const canonNames = collectI32CoercedLocals(fn);
+  const canonNames = collectI32CoercedLocals(fn, proven?.names);
 
-  // (1b) for-loop counters, via legacy's `detectI32LoopVar` (also verbatim).
-  // `collectI32CoercedLocals` deliberately does NOT return these (it only
-  // records them as dependencies) because legacy promotes them through the
-  // separate loop path.
-  const counterDecls = new Set<ts.VariableDeclaration>();
-  const collectCounters = (node: ts.Node): void => {
-    if (node !== fn && isFunctionLikeNode(node)) return;
-    if (ts.isForStatement(node)) {
-      const info = detectI32LoopVar(node);
-      const init = node.initializer;
-      if (info && init && ts.isVariableDeclarationList(init) && init.declarations.length === 1) {
-        counterDecls.add(init.declarations[0]!);
-      }
-    }
-    forEachChild(node, collectCounters);
-  };
-  forEachChild(fn.body, collectCounters);
+  // (1b) for-loop counters: the Prepared path's proven ones (#8018), else every
+  // counter legacy's `detectI32LoopVar` matches. `collectI32CoercedLocals`
+  // deliberately does NOT return these (it only records them as dependencies)
+  // because legacy promotes them through the separate loop path.
+  const counterDecls = (proven ?? forLoopCounters(fn)).decls;
 
   const { byName, paramNames } = collectDeclarationSites(fn);
 

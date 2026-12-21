@@ -11,7 +11,7 @@ import { isAmbientIntrinsicValueUse } from "../shared/ambient-intrinsics.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { isGlobalUndefinedIdentifier } from "./analysis/operand-admissibility.js";
 import { readsGlobalThisObject } from "./builtin-global-binding.js";
-import { checkerOracleOf } from "./module-bindings.js";
+import { contextOracleOf } from "./module-bindings.js";
 import { realmConstructorId } from "./program/builtin-prototype-keys.js";
 import { IrInvariantError } from "./outcomes.js";
 import type { IrFromAstResolver } from "./from-ast.js";
@@ -69,7 +69,7 @@ export function isGlobalUndefinedRead(
   id: ts.Identifier,
   cx: Pick<IdentifierReadContext<unknown>, "scope" | "oracle" | "checker">,
 ): boolean {
-  const oracle = cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined);
+  const oracle = contextOracleOf(cx);
   return isGlobalUndefinedIdentifier(id, cx.scope, (node) => oracle?.undefinedReadOf(node) ?? "unknown");
 }
 

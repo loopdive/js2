@@ -246,6 +246,14 @@ export function checkerOracleOf(checker: ts.TypeChecker): TsCheckerOracle {
   return oracle;
 }
 
+/** A front-end context's oracle: the compile's, else the one over its checker (the Prepared path hands no oracle). */
+export function contextOracleOf(cx: {
+  readonly oracle?: TypeOracle;
+  readonly checker?: ts.TypeChecker;
+}): TypeOracle | undefined {
+  return cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined);
+}
+
 /**
  * The checker-backed oracle (today's lane). A future `LspOracle` (TS7,
  * #1029) implements the same interface over

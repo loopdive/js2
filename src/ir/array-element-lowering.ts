@@ -290,11 +290,12 @@ export function planI32ArrayElements(
   mutatedLets: ReadonlySet<string>,
   isGenerator: boolean,
   oracle?: Parameters<typeof inferEmptyArrayElementTypes>[1],
+  counters?: Parameters<typeof planI32Slots>[2],
 ): {
   readonly i32Slots: ReadonlySet<ts.VariableDeclaration> | undefined;
   readonly emptyArrayInference: EmptyArrayElementInference;
 } {
-  const i32Slots = isGenerator ? undefined : planI32Slots(fn, mutatedLets);
+  const i32Slots = isGenerator ? undefined : planI32Slots(fn, mutatedLets, counters);
   return {
     i32Slots,
     emptyArrayInference: inferEmptyArrayElementTypes(fn, oracle, plannedExactInt32Proof(i32Slots)),
