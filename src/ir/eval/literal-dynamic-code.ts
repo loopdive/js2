@@ -45,7 +45,7 @@ import { fitsFunctionSourceText, functionSourceText } from "../../shared/contrac
 import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
 import { isStrictContext } from "../../shared/is-strict-function.js";
 import { publishingEvalNames, hasUnmodelledPublishingEval } from "./global-var-eval.js";
-import { readsBeforeAnyCode } from "../analysis/first-evaluation.js";
+import { precedingStringBinding, readsBeforeAnyCode } from "../analysis/first-evaluation.js";
 import { hasOnlyLexicalEvalBindings, mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
 import { mayWriteGlobalKey } from "../realm/builtin-global-binding.js";
 import { identifierWritesOf, isCommaExpression } from "../../shared/binding-writes.js";
@@ -219,8 +219,13 @@ export function verifyLiteralDynamicCodeSources(
     sourceFiles.length === rows.length + 1 &&
     sourceFiles.includes(entry);
   const standaloneGlobalEval = allowActivation && needsStandaloneGlobalEval(rows ?? [], entry);
+  const allowStringBindings =
+    allowActivation && sourceFiles.length === (rows?.length ?? 0) + 1 && sourceFiles.includes(entry);
   const qualifying = new Map(
-    qualifyingSites(entry, isolated, standaloneGlobalEval, allowActivation).map((row) => [row.site, row]),
+    qualifyingSites(entry, isolated, standaloneGlobalEval, allowActivation, allowStringBindings).map((row) => [
+      row.site,
+      row,
+    ]),
   );
   if (isolated && qualifying.size !== rows!.length)
     throw new PreparedIrProgramInvariantError(
@@ -289,7 +294,7 @@ export function verifyLiteralDynamicCodeSources(
     isolatedEvalOwners,
     callerEvalFunctions,
     ...(allowActivation
-      ? syntaxErrorSites(entry)
+      ? syntaxErrorSites(entry, allowStringBindings)
       : { syntaxErrorEvalSites: new Set(), syntaxErrorFunctionSites: new Set() }),
     dependencies: new Map([...sources].map((source) => [source, [entry]])),
   };
@@ -424,6 +429,7 @@ function literalFunctionSites(code: LiteralFunctionSiteSets): readonly (ts.CallE
  */
 function syntaxErrorSites(
   entry: ts.SourceFile,
+  allowStringBindings: boolean,
 ): Pick<LiteralDynamicCodeReceipt, "syntaxErrorEvalSites" | "syntaxErrorFunctionSites"> {
   const evalSites = new Set<ts.CallExpression>();
   const functionSites = new Set<ts.CallExpression | ts.NewExpression>();
@@ -433,7 +439,10 @@ function syntaxErrorSites(
       if (site && (evalTextCertainlyThrows(node, site.direct, site.script) || globalLexicalConflict(node, site)))
         evalSites.add(node);
     }
-    if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && rejectsLiteralFunctionText(node))
+    if (
+      (ts.isCallExpression(node) || ts.isNewExpression(node)) &&
+      rejectsLiteralFunctionText(node, allowStringBindings)
+    )
       functionSites.add(node);
     ts.forEachChild(node, visit);
   };
@@ -497,6 +506,7 @@ function qualifyingSites(
   allowActivation: boolean,
   standaloneGlobalEval = allowActivation,
   allowLexicalBlockEval = allowActivation,
+  allowStringBindings = allowActivation,
 ): readonly QualifyingSite[] {
   const sites: QualifyingSite[] = [];
   const candidates: ts.CallExpression[] = [];
@@ -527,7 +537,11 @@ function qualifyingSites(
       }
     }
     if (ts.isCallExpression(node) || ts.isNewExpression(node))
-      add(node, "function", literalFunctionText(node, `${DYNAMIC_FUNCTION_PREFIX}${counts.function}`));
+      add(
+        node,
+        "function",
+        literalFunctionText(node, `${DYNAMIC_FUNCTION_PREFIX}${counts.function}`, allowStringBindings),
+      );
     ts.forEachChild(node, visit);
   };
   visit(file);
@@ -687,14 +701,20 @@ interface LiteralFunctionPieces {
 /**
  * The texts a `Function` site parses, its parameters and its body (§20.2.1.1.1 steps 8-16), when it calls (or
  * constructs) the unshadowed global `Function` with arguments whose ToString evaluates no user code
- * (`primitiveToStringValue`). Each is parsed alone, the body after a line feed, so (#8141) its HTML-like comments are
+ * (a primitive literal or a proven preceding string binding in a single standalone script). Each is parsed alone.
+ * The body starts after a line feed, so (#8141) its HTML-like comments are
  * spelled as TypeScript parses them (`htmlCommentsAsLineComments`). Undefined otherwise.
  */
-function literalFunctionPieces(site: ts.CallExpression | ts.NewExpression): LiteralFunctionPieces | undefined {
+function literalFunctionPieces(
+  site: ts.CallExpression | ts.NewExpression,
+  allowStringBindings: boolean,
+): LiteralFunctionPieces | undefined {
   if (!calleeIsUnshadowedGlobal(site, "Function")) return undefined;
   const texts: string[] = [];
   for (const piece of site.arguments ?? []) {
-    const text = primitiveToStringValue(piece);
+    const text =
+      primitiveToStringValue(piece) ??
+      (allowStringBindings && ts.isIdentifier(piece) ? precedingStringBinding(piece, site) : undefined);
     if (text === undefined) return undefined;
     texts.push(text);
   }
@@ -707,8 +727,12 @@ function literalFunctionPieces(site: ts.CallExpression | ts.NewExpression): Lite
  * The source of the function a qualifying `Function` site creates, its declaration named `name`; undefined when the
  * site does not qualify: it has literal pieces and a valid text.
  */
-function literalFunctionText(site: ts.CallExpression | ts.NewExpression, name: string): string | undefined {
-  const pieces = literalFunctionPieces(site);
+function literalFunctionText(
+  site: ts.CallExpression | ts.NewExpression,
+  name: string,
+  allowStringBindings: boolean,
+): string | undefined {
+  const pieces = literalFunctionPieces(site, allowStringBindings);
   if (!pieces) return undefined;
   const text = functionSourceText(name, pieces.parameters, pieces.body);
   return functionTextIsValid(text, name, pieces.parameters) ? text : undefined;
@@ -719,8 +743,11 @@ function literalFunctionText(site: ts.CallExpression | ts.NewExpression, name: s
  * (`sloppyScriptCertainlyThrows`): a SyntaxError of the joined text is one of the separate parses' or of the joined
  * parse, and each throws before a function exists.
  */
-export function rejectsLiteralFunctionText(site: ts.CallExpression | ts.NewExpression): boolean {
-  const pieces = literalFunctionPieces(site);
+export function rejectsLiteralFunctionText(
+  site: ts.CallExpression | ts.NewExpression,
+  allowStringBindings = false,
+): boolean {
+  const pieces = literalFunctionPieces(site, allowStringBindings);
   return pieces !== undefined && rejectsFunctionPieces(pieces);
 }
 
@@ -731,7 +758,7 @@ function rejectsFunctionPieces({ parameters, body }: LiteralFunctionPieces): boo
 
 /** (#8141) The texts a `Function` site's arguments run as code: none where it throws, undefined when unknown. */
 export function literalFunctionSiteTexts(site: ts.CallExpression | ts.NewExpression): readonly string[] | undefined {
-  const pieces = literalFunctionPieces(site);
+  const pieces = literalFunctionPieces(site, true);
   if (!pieces) return undefined;
   return rejectsFunctionPieces(pieces) ? [] : [pieces.parameters, pieces.body];
 }
