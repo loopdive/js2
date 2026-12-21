@@ -765,7 +765,11 @@ function operands(
         if (configurable && typeof key === "string") keys.add(key);
       }
       for (const member of pack.requests.requirements.intrinsics) {
-        if (member.behavior === "object-prototype-method" && provesConstructorOwnMiss(row.id, member.initialName))
+        if (
+          (member.behavior === "object-prototype-method" ||
+            member.id === realmMethodId("Function.prototype", "bind")) &&
+          provesConstructorOwnMiss(row.id, member.initialName)
+        )
           keys.add(member.initialName);
       }
       return [

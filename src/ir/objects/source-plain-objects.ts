@@ -94,10 +94,10 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
 
 /**
  * How a read of a wrapper constructor obtains a wrapper of it: (#7561) `new X(…)` and `X.prototype` do; (#8142) so
- * does `X` read as a value (`[].map(String)`), which is also called or constructed through that value.
+ * does `X` read as a value (`[].map(String)`), including a target retained by an inherited bind.
  */
 function wrapperUse(node: ts.Identifier, member: string | undefined): "value" | "wrapper" | undefined {
-  if (!isInertIntrinsicUse(node)) return "value";
+  if (member === "bind" || !isInertIntrinsicUse(node)) return "value";
   const access = node.parent;
   return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "wrapper" : undefined;
 }
