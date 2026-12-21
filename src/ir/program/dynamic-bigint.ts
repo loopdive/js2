@@ -23,8 +23,7 @@ type Arm = (result: IrValueId) => IrInstr[];
 
 /** (#7486) The reasons of the BigInt run-time aborts. */
 export const BIGINT_ABORT = {
-  sum: "numeric + of a BigInt: BigInt::add and the mixed-type TypeError are not implemented (#7526)",
-  toNumber: "ToNumber or ToNumeric of a BigInt: BigInt arithmetic and comparison are not implemented (#7526)",
+  toNumber: "ToNumber of a BigInt, or a numeric operator the BigInt route does not reach (#7526)",
   object: "BigInt(v) of an object: ToPrimitive(v, number) is not implemented",
   wide: "BigInt(v) of an integral number outside the narrow carrier [-2^63, 2^63)",
 } as const;

@@ -343,6 +343,20 @@ export function isBigIntUnsafeDynamicOperator(op: ts.SyntaxKind): boolean {
   return isTypedBinaryOperator(op) && !isStrictEqualityOperator(op);
 }
 
+/**
+ * (#8349) The dynamic operators the Prepared lane implements over a BigInt operand: `+`, `-` (binary and unary), `*`
+ * and the comparisons. The rest of {@link isBigIntUnsafeDynamicOperator} is still refused there (#7526).
+ */
+export function isBigIntCarryingOperator(op: ts.SyntaxKind): boolean {
+  return (
+    op === ts.SyntaxKind.PlusToken ||
+    op === ts.SyntaxKind.MinusToken ||
+    op === ts.SyntaxKind.AsteriskToken ||
+    isRelationalOperator(op) ||
+    isEqualityOperator(op)
+  );
+}
+
 /** ToNumber(undefined) is the NaN sentinel and ToNumber(null) is +0: both read as an f64. */
 function numberIfNullOrUndefined(family: OperandFamily): OperandFamily {
   return family === "undefined" || family === "nullish" ? "number" : family;

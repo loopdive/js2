@@ -35,4 +35,18 @@ const SIGNED_COMPARISONS = new Map<string, RelationalOperator["sign"] | "i32.eq"
   ["f64.ne", "i32.ne"],
 ]);
 
+/**
+ * (#8349) The ToNumeric operators the front end emits over two carriers where an operand may be a BigInt, by token:
+ * the helper, the `f64` operation of two Numbers and the realm's BigInt operation. `-v` is its own helper: of a Number
+ * it is not `0 - v` (a zero's sign).
+ */
+export const NUMERIC_OPERATORS = Object.freeze({
+  "-": Object.freeze({ helper: "__ir_dyn_sub", number: "f64.sub", bigint: "subtract" }),
+  "*": Object.freeze({ helper: "__ir_dyn_mul", number: "f64.mul", bigint: "multiply" }),
+} as const);
+
+export type NumericOperator = (typeof NUMERIC_OPERATORS)[keyof typeof NUMERIC_OPERATORS];
+
+export const IR_DYN_NEGATE_FN = "__ir_dyn_negate";
+
 export const signedNumberComparison = (op: string) => SIGNED_COMPARISONS.get(op);

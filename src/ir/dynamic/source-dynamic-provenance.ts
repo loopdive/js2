@@ -23,6 +23,7 @@
  * the locals answered together (`source-dynamic-locals.ts`).
  */
 import type { TypeOracle } from "../../checker/oracle.js";
+import { typeHasBigIntMember } from "../../checker/type-mapper.js";
 import { ts } from "../../ts-api.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
@@ -211,7 +212,12 @@ export function sourceDynamicProvenance(
     // operand, even where the checker types an assignment declaration by its left, and a function or class expression
     // is never checker `any`.
     if (yieldsRight(node)) return walk(node.right, question);
-    if (!isFunctionOrClassExpression(node) && checker.getTypeAtLocation(node) === any) return true;
+    // (#8349) A value the checker types with a BigInt member is the carrier: a BigInt has no other representation,
+    // whichever operator or binding answers it.
+    if (!isFunctionOrClassExpression(node)) {
+      const type = checker.getTypeAtLocation(node);
+      if (type === any || typeHasBigIntMember(type)) return true;
+    }
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
     if (ts.isBinaryExpression(node)) return binaryCarries(node, question);
@@ -248,7 +254,7 @@ export function sourceDynamicProvenance(
       case ts.SyntaxKind.PlusEqualsToken:
         return walk(node.left, question) || walk(node.right, question);
       default:
-        // Every other binary operator answers a number, a BigInt or a Boolean.
+        // Every other binary operator answers a number or a Boolean (a BigInt answer is the checker's, above).
         return false;
     }
   };

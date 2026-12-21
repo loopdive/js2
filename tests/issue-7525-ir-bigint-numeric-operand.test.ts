@@ -120,11 +120,6 @@ describe("#7525 — the Prepared path refuses the same operators by name", () =>
     }) as Test262CompileOptions;
 
   it.each([
-    ["unary -", 'function f(t) { if (typeof t === "bigint") return typeof -t; return "o"; }'],
-    [
-      "binary *",
-      'function f(t, u) { if (typeof t === "bigint" && typeof u === "bigint") return typeof (t * u); return "o"; }',
-    ],
     ["++", 'function f(t) { if (typeof t === "bigint") { t++; return typeof t; } return "o"; }'],
     ...["*=", "+=", "-=", "<<="].map(
       (op) =>
@@ -149,13 +144,19 @@ describe("#7525 — the Prepared path refuses the same operators by name", () =>
     ]);
   });
 
+  // (#8349) Unary `-` and `*` of BigInts are the legalization's exact arithmetic; the rest above is still refused.
   it.each([
-    ["unary -", 'function f(t) { if (typeof t === "number") return typeof -t; return "o"; }'],
+    ["unary - on a narrowed BigInt", 'function f(t) { if (typeof t === "bigint") return typeof -t; return "o"; }'],
     [
-      "*=",
+      "binary * on narrowed BigInts",
+      'function f(t, u) { if (typeof t === "bigint" && typeof u === "bigint") return typeof (t * u); return "o"; }',
+    ],
+    ["unary - on a narrowed number", 'function f(t) { if (typeof t === "number") return typeof -t; return "o"; }'],
+    [
+      "*= on narrowed numbers",
       'function f(t, u) { if (typeof t === "number" && typeof u === "number") { t *= u; return typeof t; } return "o"; }',
     ],
-  ])("still compiles %s on a narrowed number", async (_, source) => {
+  ])("compiles %s", async (_, source) => {
     const result = await compilePrepared(source, options(), undefined, "refuse");
     expect(result.errors).toEqual([]);
     expect(result.success).toBe(true);

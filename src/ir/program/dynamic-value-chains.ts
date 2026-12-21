@@ -22,13 +22,15 @@ import {
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
 import { isArrayLiteralCall, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, I32, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, tagAnswer } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BIGINT_ABORT, bigintText } from "./dynamic-bigint.js";
+import { bigintArithmeticOr } from "./dynamic-numeric-operators.js";
+import { pair } from "./dynamic-operand-kinds.js";
 import { SYMBOL_CONVERSION, exoticToPrimitive } from "./dynamic-symbol.js";
 import {
   ADD_ROLE,
@@ -47,7 +49,7 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 
-export { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-types.js";
+export { BOOLEAN, CARRIER, I32, booleanConst, carried } from "./dynamic-value-types.js";
 /** The realm Boolean `test` leaves, boxed into the carrier `result`. */
 export function boxedBoolean(
   b: Pick<ChainBuilders, "fresh" | "intrinsic">,
@@ -60,7 +62,6 @@ export function boxedBoolean(
 }
 
 const TEST_RESULT: IrType = INTRINSIC_DEFINITIONS["js.value.is_string"].signature.result;
-export const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
 /** The constant i32 `value` into `result`: a selector, or a flag a realm contract takes as one. */
 export const i32Const = (value: number, result: IrValueId): IrInstr => ({
   kind: "const",
@@ -731,20 +732,15 @@ export function additionBuilder(builders: ChainBuilders, conversions: ReturnType
       return [...instrs, branch(cond, answer, otherwise, r, CARRIER)];
     };
   };
-  // (#7934) A Symbol operand's numeric `+` is ToNumber's TypeError, (#7732) a BigInt's the run-time abort.
+  // (#7934) A Symbol operand's numeric `+` is ToNumber's TypeError; (#8349) two BigInts are added exactly, and a
+  // BigInt with any other primitive is the mixed-type TypeError.
   const sum = (instr: IrInstr, operands: readonly IrValueId[], r: IrValueId): IrInstr[] =>
     unlessRole(
       instr,
       operands,
       "type-error",
       (s) => typeErrorAnswer(builders, instr, SYMBOL_CONVERSION.number, s),
-      unlessRole(
-        instr,
-        operands,
-        "abort",
-        (s) => builders.abort(instr, BIGINT_ABORT.sum, s, true),
-        (s) => numberSum(instr, operands, s),
-      ),
+      (s) => bigintArithmeticOr(builders, instr, "add", pair(operands), (t) => numberSum(instr, operands, t), s),
     )(r);
   return (instr: IrInstr, values: readonly IrValueId[], result: IrValueId): IrInstr[] => {
     const { instrs: prelude, values: operands } = primitivesOf(instr, values);
