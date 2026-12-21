@@ -5,9 +5,8 @@
 // that threw or trapped, every program export and a second `__module_init` trap. Each case runs on the compiler's
 // bytes and again after `wasm-opt -O4`, which may inline the boundary but must keep its state test.
 import { beforeAll, describe, expect, it } from "vitest";
-import { compile } from "../src/test262/test262-prepared-entry.js";
 import { optimizeBinaryAsync } from "../src/optimize.js";
-import { deferredModuleOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { compileDeferredModule } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 240_000;
 /** What a JavaScript host sees when a closed module answers a call. */
@@ -56,9 +55,7 @@ function call(e: Exports, name: string, ...args: number[]): unknown {
 const builds = {} as Record<Program, readonly (readonly [label: string, binary: Uint8Array])[]>;
 beforeAll(async () => {
   for (const program of Object.keys(PROGRAMS) as Program[]) {
-    await yieldToRpc();
-    const result = await compile(PROGRAMS[program], deferredModuleOptions());
-    expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+    const result = await compileDeferredModule(PROGRAMS[program]);
     const optimized = await optimizeBinaryAsync(result.binary, { level: 4 });
     expect(optimized.optimized).toBe(true);
     builds[program] = [

@@ -109,6 +109,7 @@ import {
 } from "./program/native-number-format-requirements.js";
 import { numberFormatRadixSupportDeclarations } from "./program/formatter-support.js";
 import {
+  exportedThrough,
   fillModuleBoundary,
   moduleBoundaryReceipt,
   reserveModuleBoundary,
@@ -1155,9 +1156,10 @@ function publishPhysicalExports(
     if (!final || final.space !== exported.space) {
       emissionFailed(`export ${exported.externalName} does not resolve to a bound ${exported.space}`);
     }
-    const reserved = resourcesByBinding.get(abi.canonicalId(exported.targetBindingId));
+    const reserved = resourcesByBinding.get(exported.canonicalBindingId);
     if (
       !reserved ||
+      abi.canonicalId(exported.targetBindingId) !== exported.canonicalBindingId ||
       reserved.kind === "type" ||
       reservations.physicalIndex(reserved) !== final.index ||
       (reserved.kind === "function" || reserved.kind === "function-import" ? "function" : "global") !== final.space
@@ -1166,8 +1168,8 @@ function publishPhysicalExports(
     }
     if (exportNames.has(exported.externalName)) emissionFailed(`export ${exported.externalName} is declared twice`);
     exportNames.add(exported.externalName);
-    const entry = reserved.kind === "function" ? boundary?.guard?.entries.get(reserved) : undefined;
-    const published = entry?.token ?? reserved;
+    const published = exportedThrough(boundary, reserved);
+    if (!published) emissionFailed(`guarded export ${exported.externalName} has no entry`);
     reservations.defineExport(`publication:export:${exported.externalName}`, exported.externalName, published);
   }
 }

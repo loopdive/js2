@@ -1,9 +1,9 @@
 ---
 id: 7998
 title: "Module boundary: start-up runs once, a failed start-up closes the module, the host cannot write exported bindings"
-status: ready
+status: in-progress
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-21
 priority: high
 horizon: s
 feasibility: medium
@@ -110,7 +110,7 @@ There is no speed prize. Predicted for Acorn after slice 1 (**estimate**, from i
 
 | Slice                                                      | Scope                                                                                                                                                                                    | Depends on                                                                | Measurable result                                                                                                                                                                                               |
 | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Start-up runs once, a failed start-up closes the module | the predicate, the state global, guarded `__module_init`, one guarded entry per exported function, `__module_closed`, the two readers; files of §2                                       | nothing to start; #7986 slice 1 (the entry census, L10) for criterion 1.5 | Problem rows 1 to 3 change; Acorn: +1 entry per host call, +38 functions; timing reported beside the duplicate control lane                                                                                     |
+| 1. Start-up runs once, a failed start-up closes the module (done: #8016) | the predicate, the state global, guarded `__module_init`, one guarded entry per exported function, `__module_closed`, the two readers; files of §2                                       | nothing to start; #7986 slice 1 (the entry census, L10) for criterion 1.5 | Problem rows 1 to 3 change; Acorn: +1 entry per host call, +38 functions; timing reported beside the duplicate control lane                                                                                     |
 | 2. Exported bindings become read functions                 | `exportedBindingsReadOnly`; the read arm and the unguarded option of the entry builder; exported bindings and #7833 function values published through it; the presentation's global join | slice 1; open question 1                                                  | rows 4 and 4b change; the byte-identity diff holds every fixture row that exports a program global (54 and 270 at `9f759c8dd0`) and no row without an exported binding; Acorn unchanged (it exports no binding) |
 
 Acceptance criteria per slice, each checked by a command, are in §4.

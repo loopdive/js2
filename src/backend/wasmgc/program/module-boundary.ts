@@ -19,6 +19,7 @@ import { walkInstructions } from "../../../wasm/model/instruction-walk.js";
 import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type {
+  ExportableReservation,
   FunctionReservation,
   GlobalReservation,
   PhysicalFunctionSignature,
@@ -96,8 +97,8 @@ export function fillModuleBoundary(tx: PhysicalModuleReservations, boundary: Mod
   let refs: GuardRefs | undefined;
   if (guard) {
     refs = { state: tx.physicalIndex(guard.state), closed: guard.closed.handle };
-    tx.fillGlobal(guard.state, [{ op: "i32.const", value: FRESH }]);
-    tx.fillFunction(guard.closed, { locals: [], body: [{ op: "unreachable" }] });
+    tx.fillGlobal(guard.state, freshState());
+    tx.fillFunction(guard.closed, { locals: [], body: closedBody() });
     for (const [unit, entry] of guard.entries)
       tx.fillFunction(entry.token, { locals: [], body: entryBody(unit.handle, entry.arity, refs) });
   }
@@ -105,6 +106,14 @@ export function fillModuleBoundary(tx: PhysicalModuleReservations, boundary: Mod
   tx.fillFunction(startup, { locals: [], body: startupBody(calls, refs) });
   if (request.invocation === "wasm-start") tx.defineStart(startup);
   else tx.defineExport("publication:startup", "__module_init", startup);
+}
+
+/** What an export of `target` names: in a module that guards its exports, the entry of the unit; else the unit. */
+export function exportedThrough(
+  boundary: ModuleBoundary | undefined,
+  target: ExportableReservation,
+): ExportableReservation | undefined {
+  return target.kind === "function" && boundary?.guard ? boundary.guard.entries.get(target)?.token : target;
 }
 
 export function moduleBoundaryReceipt(tx: PhysicalModuleReservations, boundary: ModuleBoundary): ModuleBoundaryReceipt {
@@ -138,7 +147,10 @@ export function startupAdapterCalls(
     : undefined;
 }
 
-/** The unit an entry calls, as a physical index: `undefined` unless the body is exactly an entry written for `guard`. */
+/**
+ * The unit an entry calls, as a physical index: `undefined` unless the body is exactly an entry written for `guard`
+ * and the entry has the unit's function type.
+ */
 export function boundaryEntryTarget(
   module: PhysicalModuleStorage,
   fn: WasmFunction,
@@ -148,7 +160,47 @@ export function boundaryEntryTarget(
   const refs = guardRefs(module, guard, closed);
   if (!refs || unit === undefined) return undefined;
   const arity = fn.body.filter((instruction) => instruction.op === "local.get").length;
-  return sameBody(fn, entryBody(unit, arity, refs)) ? physicalFunctionIndex(module, unit) : undefined;
+  const target = physicalFunctionIndex(module, unit);
+  const sameType = definedFunction(module, target)?.typeIdx === fn.typeIdx;
+  return sameType && sameBody(fn, entryBody(unit, arity, refs)) ? target : undefined;
+}
+
+/**
+ * Whether the guard the bodies name is the one written: a private, mutable `i32` state that starts FRESH and that only
+ * start-up sets, and a `__module_closed` that traps. Reading the bodies alone would accept a module that starts
+ * evaluated, never closes, or lets the host reset its state.
+ */
+export function moduleGuardHolds(module: PhysicalModuleStorage, receipt: ModuleBoundaryReceipt): boolean {
+  const { guard } = receipt;
+  if (!guard) return false;
+  const state = module.globals[guard.state - importCount(module, "global")];
+  const closed = definedFunction(module, guard.closed);
+  const exported = module.exports.some(
+    ({ desc }) =>
+      (desc.kind === "global" && desc.index === guard.state) || (desc.kind === "func" && desc.index === guard.closed),
+  );
+  const setters = module.functions.flatMap((fn, at) =>
+    setsGlobal(fn.body, guard.state) ? [importCount(module, "func") + at] : [],
+  );
+  return (
+    state !== undefined &&
+    state.type.kind === "i32" &&
+    state.mutable &&
+    matchesPhysicalDataSnapshot(state.init, capturePhysicalDataSnapshot(freshState())) &&
+    closed !== undefined &&
+    sameBody(closed, closedBody()) &&
+    !exported &&
+    setters.length === 1 &&
+    setters[0] === receipt.startup
+  );
+}
+
+function freshState(): Instr[] {
+  return [{ op: "i32.const", value: FRESH }];
+}
+
+function closedBody(): Instr[] {
+  return [{ op: "unreachable" }];
 }
 
 function startupBody(calls: readonly FuncHandle[], refs: GuardRefs | undefined): Instr[] {
@@ -199,6 +251,22 @@ function guardRefs(
   return closed !== undefined && physicalFunctionIndex(module, closed) === guard.closed
     ? { state: guard.state, closed }
     : undefined;
+}
+
+function importCount(module: PhysicalModuleStorage, kind: "func" | "global"): number {
+  return module.imports.filter((row) => row.desc.kind === kind).length;
+}
+
+function definedFunction(module: PhysicalModuleStorage, index: number): WasmFunction | undefined {
+  return module.functions[index - importCount(module, "func")];
+}
+
+function setsGlobal(body: Instr[], index: number): boolean {
+  let sets = false;
+  walkInstructions(body, (instruction) => {
+    if (instruction.op === "global.set" && instruction.index === index) sets = true;
+  });
+  return sets;
 }
 
 function calledFunctions(body: Instr[]): FuncHandle[] {

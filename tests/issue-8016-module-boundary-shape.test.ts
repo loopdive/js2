@@ -5,14 +5,18 @@
 // entry per exported unit; only start-up and the entries touch the state, and program code still calls the units. The
 // presentation's readers accept exactly the bodies the writers build.
 import { describe, expect, it } from "vitest";
-import { boundaryEntryTarget, startupAdapterCalls } from "../src/backend/wasmgc/program/module-boundary.js";
+import {
+  boundaryEntryTarget,
+  moduleGuardHolds,
+  startupAdapterCalls,
+} from "../src/backend/wasmgc/program/module-boundary.js";
 import { acceptPreparedIrProgram, emitAcceptedIrProgram, emittedModuleBoundary } from "../src/ir/program-consumer.js";
 import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
 import { moduleEnforcesStartup, type IrModuleInitInvocationKind } from "../src/ir/program/startup.js";
-import { compile } from "../src/test262/test262-prepared-entry.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
+import type { Instr } from "../src/wasm/model/instructions.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
-import { deferredModuleOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { compileDeferredModule } from "./helpers/prepared-node-agreement.js";
 import { liveStartupFiles, requireProgram, sourceInput } from "./helpers/typed-program-fixtures.js";
 
 const SLOW = 120_000;
@@ -45,9 +49,7 @@ function emitLiveStartup(deferred: boolean) {
 
 /** The exports of `source`, compiled as the standalone lane compiles a typed module, after its start-up ran. */
 async function started(source: string) {
-  await yieldToRpc();
-  const result = await compile(source, { ...deferredModuleOptions(), emitWat: true });
-  expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+  const result = await compileDeferredModule(source, { emitWat: true });
   const exports = new WebAssembly.Instance(new WebAssembly.Module(result.binary)).exports;
   (exports.__module_init as () => void)();
   return { wat: result.wat ?? "", exports: exports as Record<string, (...args: number[]) => number> };
@@ -133,8 +135,45 @@ describe("#8016 — the module boundary's shape", () => {
         { ...entry, locals: [{ name: "spare", type: { kind: "i32" } }] },
         guard,
       ),
+      "an entry of another type than its unit": boundaryEntryTarget(module, { ...entry, typeIdx: -1 }, guard),
     }).filter(([, read]) => read !== undefined);
     expect(accepted).toEqual([]);
+  });
+
+  it("the guard reader accepts exactly the state and `__module_closed` the writers build", () => {
+    const { module, boundary, exported } = emitLiveStartup(true);
+    const guard = boundary.guard!;
+    expect(moduleGuardHolds(module, boundary)).toBe(true);
+    const state = module.globals[guard.state]!;
+    const withState = (changed: Partial<typeof state>) => ({
+      ...module,
+      globals: module.globals.map((global, index) => (index === guard.state ? { ...global, ...changed } : global)),
+    });
+    const withFunction = (index: number, body: Instr[]) => ({
+      ...module,
+      functions: module.functions.map((fn, at) => (at === index ? { ...fn, body } : fn)),
+    });
+    const entry = exported("read")!;
+    const held = Object.entries({
+      "a state that starts evaluated": withState({ init: [{ op: "i32.const", value: 2 }] }),
+      "an immutable state": withState({ mutable: false }),
+      "a state of another type": withState({ type: { kind: "i64" } }),
+      "a `__module_closed` that returns": withFunction(guard.closed, []),
+      "an exported state": {
+        ...module,
+        exports: [...module.exports, { name: "state", desc: { kind: "global" as const, index: guard.state } }],
+      },
+      "an exported `__module_closed`": {
+        ...module,
+        exports: [...module.exports, { name: "closed", desc: { kind: "func" as const, index: guard.closed } }],
+      },
+      "an entry that sets the state": withFunction(entry, [
+        ...module.functions[entry]!.body,
+        { op: "i32.const", value: 2 },
+        { op: "global.set", index: guard.state },
+      ]),
+    }).filter(([, changed]) => moduleGuardHolds(changed, boundary));
+    expect(held).toEqual([]);
   });
 
   it("a start-up the engine runs keeps one plain start-up function, and `read` names its unit", () => {

@@ -48,6 +48,7 @@ import { copyPropertyReadSlots, registerPropertyReadSlots } from "../backend/was
 import { nativePublishedExportNames } from "../backend/wasmgc/program/native-string-values.js";
 import {
   boundaryEntryTarget,
+  moduleGuardHolds,
   startupAdapterCalls,
   type ModuleBoundaryReceipt,
 } from "../backend/wasmgc/program/module-boundary.js";
@@ -765,6 +766,8 @@ function joinStartup(
   const adapterIndex = boundary?.startup;
   if (Boolean(boundary?.guard) !== executable.some((row) => moduleEnforcesStartup(row.invocation)))
     gap("startup", "startup-guard", "start-up and exports are guarded exactly when the host calls start-up itself");
+  if (boundary?.guard && !moduleGuardHolds(mod, boundary))
+    gap("startup", "startup-guard", "the module state must be private, start fresh and be set only by start-up");
   let startup: IrProgramPresentationStartup = Object.freeze({ kind: "none", hasTopLevelStatements: false });
   if (executable.length === 0) {
     if (
@@ -986,7 +989,7 @@ function promiseContractMatches(
 function functionImportCount(mod: WasmModule): number {
   return mod.imports.filter((row) => row.desc.kind === "func").length;
 }
-/** (#8016) An export names its unit, or, in a module that guards its exports, the unit's entry of the same type. */
+/** (#8016) An export names its unit, or, in a module that guards its exports, the unit's entry. */
 function exportReaches(
   mod: WasmModule,
   guard: ModuleBoundaryReceipt["guard"],
@@ -994,13 +997,8 @@ function exportReaches(
   unit: number,
 ): boolean {
   if (!guard) return exported === unit;
-  const imported = functionImportCount(mod);
-  const entry = mod.functions[exported - imported];
-  return (
-    entry !== undefined &&
-    entry.typeIdx === mod.functions[unit - imported]?.typeIdx &&
-    boundaryEntryTarget(mod, entry, guard) === unit
-  );
+  const entry = mod.functions[exported - functionImportCount(mod)];
+  return entry !== undefined && boundaryEntryTarget(mod, entry, guard) === unit;
 }
 function checkMixedImports(emission: EmittedPreparedIrProgram, plan: PhysicalSetupPlan, gap: GapRecorder): void {
   const imports = emission.module.imports.filter((row) => row.desc.kind === "func");

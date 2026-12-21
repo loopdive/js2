@@ -1,0 +1,21 @@
+rows 805
+targets [["standalone",771],["gc",28],["wasi",2],["linear",2],["(default)",2]]
+deferred 0
+option keys [["backend",801],["target",803],["sourceMap",803],["optimize",803],["emitWat",802],["fileName",782],["allowJs",537],["runtimeEvalProvider",1],["define",1],["strictJsSyntax",1],["hardened",1]]
+rows with export let/var/const, export {..} or export default: 15
+   54 standalone | export var x; x = 1;
+   183 standalone | function f(x) { return x; } export { f };
+   184 standalone | function f(x) { return x; } export { f as g };
+   185 standalone | export default function f(x) { return x; }
+   188 standalone | export function h(v) { return v === 0; } export var x = h(0.5) ? 1 : 0; import { h } from "./a.js"; export var y = h(true) ? 1 : 0;
+   267 standalone | export var b = true;
+   268 standalone | let b = true; export { b };
+   269 standalone | let b = true; export { b as alias };
+   270 standalone | export var x = 1; x = x + 1; 
+   777 gc | export function twice(x: number): number { return x * 2; } import { twice } from "./fixture"; export function answer(x: number): number { return twice(x) + 1; 
+   791 standalone | export const = ;
+   794 gc | const o: any = {}; o.__proto__ = {}; export const k = 1;
+   800 gc | function u() { return undefined; } export function main(): number { u(); return 1; } export { u }; 
+   801 gc | function u() { return undefined; } export function main(): number { u(); return 1; } export { u as alias }; 
+   802 gc | function u() { return undefined; } export function main(): number { u(); return 1; } export default u; 
+rows with export function: 82

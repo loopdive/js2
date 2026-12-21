@@ -3,8 +3,8 @@ id: 8016
 title: "Prepared module boundary, slice 1: start-up runs once, a failed start-up closes the module"
 status: done
 created: 2026-12-15
-updated: 2026-12-15
-completed: 2026-12-15
+updated: 2026-12-21
+completed: 2026-12-21
 priority: high
 horizon: s
 feasibility: medium
@@ -51,15 +51,15 @@ its single plain start-up function under the old key, name and position, so its 
 
 | File                                                                        | Change                                                                                                                                                                                                                                                                                                  | Lines                                                               |
 | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| new `src/backend/wasmgc/program/module-boundary.ts` (clean, backend-wasmgc) | `reserveModuleBoundary`, `fillModuleBoundary`, `moduleBoundaryReceipt`; the readers `startupAdapterCalls` and `boundaryEntryTarget` rebuild a body from the functions it calls with the same writers and accept it only when the instructions match                                                     | 214                                                                 |
+| new `src/backend/wasmgc/program/module-boundary.ts` (clean, backend-wasmgc) | `reserveModuleBoundary`, `fillModuleBoundary`, `moduleBoundaryReceipt`, `exportedThrough`; the readers `startupAdapterCalls` and `boundaryEntryTarget` rebuild a body from the functions it calls with the same writers and accept it only when the instructions match (an entry also only with its unit's function type); `moduleGuardHolds` checks the guard itself                                                     | 282                                                                 |
 | `src/ir/program/startup.ts`                                                 | `moduleEnforcesStartup`                                                                                                                                                                                                                                                                                 | 104 → 112                                                           |
 | `src/ir/program-physical-plan.ts`                                           | `PhysicalStartup.guarded` (set in `planPhysicalStartup`), `PhysicalExport.canonicalBindingId` (set where `canonicalEntry` resolves it, and for async callbacks)                                                                                                                                         | 1,490 → 1,498                                                       |
-| `src/ir/program-consumer.ts`                                                | `reserveProgramBoundary` replaces the start-up reservation; `fillStartupAdapter` is deleted; `publishPhysicalExports` publishes the entry where one exists; step 6 and `recordEmissionObservation` take the boundary's functions; `emittedModuleBoundary`, and `emittedStartupAdapterIndex` as its view | 1,485 → 1,498; `materializePhysicalProgram` 288 → 282               |
-| `src/compiler/ir-program-presentation.ts`                                   | `joinStartup` requires the guard exactly when a start-up row's policy enforces it and reads the start-up body with `startupAdapterCalls` (its own shape test is gone); `checkAbiExports` accepts an export of a unit only through that unit's entry of the same type in a guarded module                | 1,440 → 1,458; `joinStartup` 107 → 104, `checkAbiExports` 178 → 179 |
+| `src/ir/program-consumer.ts`                                                | `reserveProgramBoundary` replaces the start-up reservation; `fillStartupAdapter` is deleted; `publishPhysicalExports` publishes the entry where one exists; step 6 and `recordEmissionObservation` take the boundary's functions; `emittedModuleBoundary`, and `emittedStartupAdapterIndex` as its view | 1,485 → 1,500; `materializePhysicalProgram` 288 → 282               |
+| `src/compiler/ir-program-presentation.ts`                                   | `joinStartup` requires the guard exactly when a start-up row's policy enforces it and reads the start-up body with `startupAdapterCalls` (its own shape test is gone); `checkAbiExports` accepts an export of a unit only through that unit's entry of the same type in a guarded module                | 1,440 → 1,456; `joinStartup` 107 → 106, `checkAbiExports` 178 → 179 |
 | `scripts/ir-whole-program-replay.mjs`                                       | the census counts the boundary's functions as one class; the report adds `boundaryFunctions`                                                                                                                                                                                                            | +6                                                                  |
 | `src/index.ts`                                                              | the doc comment of `deferTopLevelInit` states the contract, rewritten in place                                                                                                                                                                                                                          | 1,625 → 1,619                                                       |
 | `scripts/compiler-boundaries.json`                                          | `entries` and `files` rows for the new module (`clean`, `backend-wasmgc`)                                                                                                                                                                                                                               | +2 rows                                                             |
-| tests                                                                       | new `tests/issue-8016-module-lifecycle.test.ts` (L) and `tests/issue-8016-module-boundary-shape.test.ts` (S); `deferredModuleOptions` in `tests/helpers/prepared-node-agreement.ts`, shared by both; the two function counts the plan lists                                                             |                                                                     |
+| tests                                                                       | new `tests/issue-8016-module-lifecycle.test.ts` (L) and `tests/issue-8016-module-boundary-shape.test.ts` (S); `compileDeferredModule` in `tests/helpers/prepared-node-agreement.ts`, shared by both; the two function counts the plan lists                                                             |                                                                     |
 
 Defaults taken for #7998's open questions 2 to 5: a second `__module_init` after a failed start-up traps (2); the
 JS-host lane is unchanged (3); the file is where section 2 places it (4); a trap inside an ordinary export call
@@ -83,17 +83,26 @@ The plan cites main `9f759c8dd0`; this branch starts at `0479032d55`.
 - The receipt carries every boundary function index (`functions`), which the replay census reads.
 - The failure "start-up units without an invocation adapter" moved from `fillStartupAdapter` into
   `reserveProgramBoundary`; `reserveModuleBoundary` takes at least one start-up unit.
-- `module-boundary.ts` has 214 lines, not about 150: its header draws the three bodies, and the writers serve as the
-  readers' templates.
+- `module-boundary.ts` has 282 lines, not about 150: its header draws the three bodies, the writers serve as the
+  readers' templates, and `moduleGuardHolds` (review round 1) checks the state global and `__module_closed`.
 - Import cycles: `ir->backend` goes from 27 to 28 two-way edges, from the consumer's import of the new module where
-  section 2 places it. The frontmatter grants it; no strongly connected component grows. No `loc-budget-allow` or
-  `func-budget-allow` key.
+  section 2 places it. This is a deviation from the plan, whose criterion 1.7 expected `check:import-cycles` to pass
+  without a grant (section 2 assumed the consumer's existing backend imports already formed that edge). The
+  frontmatter grants it; no strongly connected component grows. Measured against base `0479032d55`; it is re-measured
+  when the branch merges main. No `loc-budget-allow` or `func-budget-allow` key.
+- The plan's L2 probe sources are committed in `plan/notes/7682-acorn/7998/`, each with its `.9f759c8d.out` output
+  from main `9f759c8dd0`: `probe-boundary.mjs` and `probe-boundary2.mjs` to `probe-boundary7.mjs`,
+  `acorn-exports.mjs`, `problem-wat.mjs` (revision pass); `closed-gate.mjs` (check pass); `argc-probe.mjs`,
+  `fixture-census.mjs` and `fixture-global-exports.mts` (polish pass, the script slice 2 criterion 2 uses). The
+  check pass's `fixture-census.mjs` is the polish copy minus its two header lines, so only the polish copy is
+  committed. Notes §2.3, §2.4, §2.9 and §2.10 are in `plan/notes/7682-acorn/7998.notes.md` on the #7682 branch.
 
 ## Results
 
 Measured on 2026-12-16 (test262 and gates on 2026-12-21) on this branch before it merged main, against its base `0479032d55` checked out in a second
-worktree. Node v22.23.5 unless a line names another. Probe scripts and raw outputs stay in the worktree's `.tmp/` and
-are not committed.
+worktree. Node v22.23.5 unless a line names another. This section's own probe scripts and raw outputs stay in the worktree's
+`.tmp/`; the plan's probes are committed (see "What moved since the plan"). Review round 1 (2026-12-21) re-ran
+sections 1, 2, 3 (raw build), 5 and 7 and the replay census (section 8) on its head.
 
 ### 1. The two new test files
 
@@ -102,6 +111,12 @@ node25/bin/node node_modules/vitest/vitest.mjs run tests/issue-8016-module-lifec
 ```
 
 Node v25.9.0: `Test Files 2 passed (2)`, `Tests 11 passed (11)`. The default node v22.23.5, same command: 11 of 11.
+
+Round 1 (2026-12-21), default node, with `tests/issue-3518-program-module-completion.test.ts` and
+`tests/issue-7363-called-module-init.test.ts`: `Test Files 4 passed (4)`, `Tests 26 passed (26)`. The shape file
+now has 7 tests: the new one mutates the state global (starts evaluated, immutable, `i64`), empties
+`__module_closed`, exports either of them, and adds a state write to the entry; `moduleGuardHolds` refuses each. An
+entry of another type than its unit is refused by `boundaryEntryTarget`.
 
 The lifecycle file, copied onto the base with `deferredModuleOptions`: `Tests 4 failed | 1 passed (5)`. The test that
 passes is open question 5 (a trap inside an export call leaves the module open), which holds before and after. Each
@@ -117,12 +132,12 @@ failure shows the Problem table's "today" value, on the raw build first:
 ### 2. Byte identity
 
 `npx tsx scripts/prepared-byte-identity.mts > <side>.txt` in both trees: 805 rows on each side (753 binaries, 51
-refusals, 1 throw, the same rows), and `diff base.txt head.txt` prints nothing.
+refusals, 1 throw, the same rows), and `diff base.txt head.txt` prints nothing. Round 1 head against the earlier head: same 805 rows, `diff` empty.
 
 JS environment and Linear: a probe compiled 5 programs (no start-up; start-up with exports; start-up only; an exported
 object; a start-up that throws) in 8 lanes and printed size and SHA-256 per binary, or the refusal. The lanes: the
 ordinary pipeline's JS-host and Linear targets, and the Prepared front door with a host target, each with and without
-`deferTopLevelInit`. The 40 rows are identical on base and head.
+`deferTopLevelInit`. The 40 rows are identical on base and head, and on the round 1 head.
 
 ### 3. Acorn
 
@@ -137,7 +152,9 @@ The plan's three build commands (section 4), on the base and on the head:
 On the head, `node --import tsx tests/dogfood/acorn-prepared-walls.mjs --self-parse --form script --json`: 865
 checks, compiled, 0 abort bodies, run completed with 0 imports. `--form module`: 865 checks, compiled, 0 abort bodies, run completed with 0 imports.
 
-These compiles do not defer start-up (the module runs it from the Wasm start function), so they check that the
+Round 1 head, corpus driver raw: 23/23 exact ASTs, 2/2 public API matches; `acorn.wasm` has SHA-256 `12d14498…`,
+the same bytes as the earlier head, so `moduleGuardHolds` accepts Acorn's guard and the review's fixes change no
+emitted byte. These compiles do not defer start-up (the module runs it from the Wasm start function), so they check that the
 unguarded path is unchanged.
 
 ### 4. test262, ES5, IR path, standalone lane
@@ -171,6 +188,10 @@ must return 422 and repeat the same counters.
 | first parse                         |        18,338,324 | 18,338,325 |     +1 |
 | each warm parse (8 of 8 the same)   |        18,331,373 | 18,331,374 |     +1 |
 | distinct functions in a warm parse  |               599 |        600 |     +1 |
+
+Round 1 head, with #8014's tool (`node scripts/wasm-entry-census.mjs acorn.wasm --init __module_init --run parseSelf
+--expect 422 --tsv` from the #8014 worktree, Node v25.9.0): `total 18331374 entries in 600 functions`, the head's
+figures above.
 
 The +1 is `parseSelf`'s entry. The census's full instrumentation (steps 2 to 5, exit 0 on both sides) agrees: per warm
 parse, executed direct calls 18,215,351 → 18,215,352, executed call sites 7,806 → 7,807; static call sites 95,613 →
@@ -221,6 +242,37 @@ Run on 2026-12-21, base `merge-base(origin)` = `0479032d55`:
 | `npm run -s check:compiler-boundaries:inventory` | exit 0, `inventory-valid-architecture-incomplete`, no errors         |
 | `rg -n "fillStartupAdapter" src`                 | no match                                                             |
 
+Round 1 head (2026-12-21): the five budget and ratchet gates OK; `check:import-cycles` OK with the same grant
+(27 → 28); `check:compiler-boundaries:inventory` exit 0; `npm run -s lint` and `npm run -s typecheck` exit 0.
+`src/ir/program-consumer.ts` has 1,500 lines, at the god-file threshold (`> 1500` fails).
+
 No `loc-budget-allow` or `func-budget-allow` key. Against current main (`LOC_GATE_BASE=$(git rev-parse origin/main)`)
 both budget gates fail on hundreds of files this branch does not touch, because the branch has not merged main; that
 check means nothing until it does.
+
+### 8. Replay census
+
+The replay tests (`tests/issue-3518-program-codec-replay.test.ts`, `tests/issue-3527-emitted-support-receipts.test.ts`)
+fail 6 rows on the base and the head alike (the fresh process loads source frontend modules), so the script's new
+boundary census was run by hand on 2026-12-21 (round 1 head): `liveStartupFiles` prepared with
+`deferTopLevelInit: true`, encoded, and replayed for `wasmgc`/`standalone` with the calls `__module_init()` then
+`read()`.
+
+`node --import tsx scripts/ir-whole-program-replay.mjs encoded.json oracle.json`: `moduleFunctions 6`,
+`emittedUnits 3`, `projectionUnits 3`, `startupAdapterIndex 5`, `boundaryFunctions [3, 4, 5]` (`__module_closed`,
+`read:entry`, `__module_init`), `supportFunctions []`; no overlap failure and no owned-function failure (3 owned
+functions, 3 receipts); `read()` = 132 as expected. Exit 1 for two reasons outside this change: the oracle has no
+`undefined` value for `__module_init()`'s result, and the pre-existing frontend-module census. Without the
+`__module_init()` call the run reports `threw: RuntimeError: unreachable`: the replay never runs start-up, and a
+guarded export called before it traps.
+
+### Open: merge with main
+
+On 2026-12-21 the branch is 802 commits behind `origin/main`. `git merge-tree` reports content conflicts in
+`src/compiler/ir-program-presentation.ts`, `src/ir/prepared-program/program-consumer.ts` (moved from
+`src/ir/program-consumer.ts`), `src/ir/prepared-program/program-physical-plan.ts` (moved from
+`src/ir/program-physical-plan.ts`) and `scripts/ir-whole-program-replay.mjs`. Under the project rules a `src/**/*.ts`
+conflict is a `[CONFLICT]` task, so this branch has not merged main. That merge moves `reserveProgramBoundary` and the
+boundary part of `publishPhysicalExports` out of the consumer, which would otherwise cross 1,500 lines. After it, the
+size gates (with `LOC_GATE_BASE` at the upstream tip), the import-cycle count and its grant are measured again, and the
+review is run again on the merged head.

@@ -1,0 +1,83 @@
+imports 0 exports __module_init:function,f:function
+abort bodies []
+params anyref 7 externref 0
+f(5) before __module_init: threw RuntimeError unreachable
+__module_init: undefined
+f(5) after: threw RuntimeError unreachable
+node f(5): 3
+--- $f body (first 40 lines)
+  (func $f (param f64) (result f64)
+    (local $$ir1 f64)
+    call 13
+    local.set 1
+    local.get 1
+    global.get 5
+    f64.add
+    return
+  )
+  (func $<module-init> (type 17)
+    f64.const 1
+    global.set 5
+    global.get 5
+    f64.const 1
+    f64.add
+    global.set 5
+    return
+  )
+  (func $__objvec_new (type 21)
+    i32.const 0
+    i32.const 8
+    array.new_default 19
+    struct.new 20
+  )
+  (func $__objvec_push (param anyref anyref)
+    (local $any anyref)
+    (local $v (ref null 20))
+    (local $arr (ref null 19))
+    (local $len i32)
+    (local $cap i32)
+    (local $narr (ref null 19))
+    (local $i i32)
+    local.get 0
+    local.tee 2
+    ref.test (ref 20)
+    i32.eqz
+    (if
+      (then
+      return
+      )
+__argc mentions 2
+argumentsLength mentions 0
+__arguments mentions 0
+--- function 13 (the callee of $f)
+  (func $__closure_arguments_length (result f64)
+    (local $__argc i32)
+    (local $__extras (ref null 20))
+    global.get 7
+    local.tee 0
+    i32.const -1
+    i32.eq
+    (if
+      (then
+      unreachable
+      local.set 0
+      )
+    )
+    i32.const -1
+    global.set 7
+    global.get 8
+    local.set 1
+    ref.null 20
+    global.set 8
+    local.get 0
+    local.get 1
+    ref.is_null
+    (if (result i32)
+      (then
+      i32.const 0
+      )
+      (else
+      local.get 1
+      ref.as_non_null
+      struct.get 20 0
+--- __argc lines:   (global $__argc (mut i32) (i32.const -1)) |     (local $__argc i32)

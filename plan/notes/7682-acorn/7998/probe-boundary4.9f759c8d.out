@@ -1,0 +1,3 @@
+var number = 0 refused: ["wasmgc:wasi physical setup cannot be materialized (1 gap): startup adapter wasi-start-export is not materializable (only wasm-start and deferred-export)"]
+var number, no initialiser imports:  exports: n:global,get:function
+const number = 5 refused: ["wasmgc:wasi physical setup cannot be materialized (3 gaps): runtime callable __new_ReferenceError needs runtime function materialization; body get references runtime callable __new_ReferenceError th

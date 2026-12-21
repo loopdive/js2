@@ -1,0 +1,7 @@
+wasi, numeric let = 0 refused: ["wasmgc:wasi physical setup cannot be materialized (5 gaps): runtime callable __new_ReferenceError needs runtime function materialization; body bump references runtime callable __new_ReferenceError that the plan cannot reserve; body bump references runtime callable __new_ReferenceError that the pla
+standalone, numeric let = 0, no defer imports:  exports: n:global,bump:function
+bump() 1 n.value 1
+host wrote 41; bump() 42
+standalone, object const, no defer imports:  exports: table:global,other:global,sameTable:function
+sameTable() 0
+host wrote table = other; sameTable() 1

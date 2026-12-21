@@ -1,0 +1,16 @@
+wat lines 6803 functions 93
+(export "__module_init" (func 92))
+(export "table" (global 73))
+(export "other" (global 75))
+(export "sameTable" (func 16))
+(func $__module_init (type 35)
+call 17
+)
+(export "__module_init" (func 92))
+(export "table" (global 73))
+(export "other" (global 75))
+(global $table (mut externref) (ref.null extern))
+(global $table$tdz (mut i32) (i32.const 0))
+(global $other (mut externref) (ref.null extern))
+(global $other$tdz (mut i32) (i32.const 0))
+(global $__symbol_intern_table (mut (ref null 43)) (ref.null 43))
