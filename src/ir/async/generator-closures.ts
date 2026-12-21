@@ -24,7 +24,7 @@ import { heldType } from "../functions/closure-captures.js";
 import type { ScopeBinding } from "../from-ast.js";
 import { liftSourceBody, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
-import { isClassGeneratorMethod } from "./generator-selection.js";
+import { isClassFrameMethod } from "./generator-selection.js";
 import { demoteToLegacy } from "../outcomes.js";
 
 /** One entry binding as the body unit receives it; `slot` where the entry stored it in a slot. */
@@ -155,7 +155,7 @@ function argumentsCount(cx: GeneratorClosureContext): IrValueId | undefined {
   return frame?.count;
 }
 
-/** (#8124) A class generator method's leading parameter, its function object (`leadingFunctionObject`). */
+/** (#8124, #8364) A class generator or async method's leading parameter, its function object (`leadingFunctionObject`). */
 export function leadingFunctionObject(fn: ts.Node, builder: IrFunctionBuilder): IrValueId | undefined {
-  return isClassGeneratorMethod(fn) ? builder.addParam("__function", irDynamic()) : undefined;
+  return isClassFrameMethod(fn) ? builder.addParam("__function", irDynamic()) : undefined;
 }

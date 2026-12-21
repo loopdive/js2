@@ -63,11 +63,14 @@ export const isSyncGeneratorFunction = (
   !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword);
 
 /**
- * (#8124) A class generator method: a unit of its own that leads with its function object (`leadingFunctionObject`),
- * since a class evaluation makes a new one each time.
+ * (#8124) A class generator method, (#8364) or a class async method: a unit of its own that leads with its function
+ * object (`leadingFunctionObject`), since a class evaluation makes a new one each time, and whose frame's object
+ * `gen.start` makes from it.
  */
-export const isClassGeneratorMethod = (node: ts.Node): node is ts.MethodDeclaration =>
-  ts.isMethodDeclaration(node) && ts.isClassLike(node.parent) && isSyncGeneratorFunction(node);
+export const isClassFrameMethod = (node: ts.Node): node is ts.MethodDeclaration =>
+  ts.isMethodDeclaration(node) &&
+  ts.isClassLike(node.parent) &&
+  (isSyncGeneratorFunction(node) || isAsyncFunction(node));
 
 /** (#8038) A sync `function*` declaration: a top-level one is a unit of its own, with a module home. */
 export const isSyncGeneratorDeclaration = (node: ts.Node): boolean =>

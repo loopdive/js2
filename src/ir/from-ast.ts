@@ -583,6 +583,7 @@ import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "
 import {
   generatorHome,
   isAsyncFunction,
+  isClassFrameMethod,
   isSyncGeneratorFunction,
   type IrGeneratorLoweringOptions,
 } from "./async/generator-selection.js";
@@ -1981,7 +1982,7 @@ export function lowerFunctionAstToIr(
       (options.returnTypeOverride === undefined && effectiveReturnTypeNode?.kind === ts.SyntaxKind.VoidKeyword));
   const returnType: IrType | null = eagerGenerator
     ? irVal({ kind: "externref" })
-    : isGenerator
+    : isGenerator || isClassFrameMethod(fn)
       ? irDynamic()
       : // #3000-C: a constructor returns the constructed instance — `(ref $struct)`.
         isCtor
@@ -2162,7 +2163,7 @@ export function lowerFunctionAstToIr(
   const stmts = fn.body.statements;
   // Constructors, synchronous zero-result bodies and (#8038) a lowered generator's have valid empty
   // completion, as (#8167) a derived constructor's `undefined`. Value-returning and async contracts stay explicit.
-  const emptyVoidBody = (returnType === null && !isAsync) || isGenerator;
+  const emptyVoidBody = (returnType === null && !isAsync) || isGenerator || isClassFrameMethod(fn);
   if (!isCtor && !emptyVoidBody && !derivedFrame && stmts.length < 1) {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: Phase 1 expects at least 1 statement in ${name}`);
   }
@@ -2278,12 +2279,13 @@ export function lowerFunctionAstToIr(
     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
   });
   // (#8124) A class method receives its function object; a declaration reads its module home.
-  if (isGenerator)
+  if (isGenerator || isClassFrameMethod(fn))
     lowerGeneratorClosureStart(
       (body) => lowerStatementList(stmts, body),
       undefined,
       functionObject ?? lowerResolvedModuleBindingRead(name, generatorHome(options.ownFunctionObject, name), cx),
       cx,
+      !isGenerator,
     );
   else if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
   else lowerStatementList(stmts, cx);

@@ -1,0 +1,66 @@
+---
+id: 8364
+title: "Prepared IR path: class async methods as coroutine units (§15.8, §27.7)"
+status: in-progress
+assignee: ttraenkler/claude-es2018-async
+created: 2026-12-21
+updated: 2026-12-21
+priority: high
+horizon: s
+feasibility: medium
+reasoning_effort: high
+task_type: implementation
+area: ir
+language_feature: async-functions
+goal: ir-full-coverage
+sprint: current
+depends_on: [8333]
+related: [8333, 8124, 7840]
+# 2026-12-21 (#8364): lowerFunctionAstToIr +1: the one extra argument (`!isGenerator`) of the frame start it already
+# calls for a generator method; the decision itself is `isClassFrameMethod` in async/generator-selection.ts.
+func-budget-allow:
+  - src/ir/from-ast.ts::lowerFunctionAstToIr
+loc-budget-allow:
+  - src/ir/from-ast.ts
+---
+
+# #8364 — class async methods on the Prepared path
+
+## Problem
+
+A class with an async method is refused at select: "class C has an async method, which the Prepared path does not
+define yet" (`memberRefusal`, `src/ir/classes/prepared-class-refusals.ts`). In the official IR run on main `16b7a835`
+(2026-12-21) that text stops 1,034 files of the ES2018 async-iteration cluster; all but a handful of those are async
+**generator** methods, which stay refused here (they need the async generator object family). The plain async
+methods are ES2017's `language/{statements,expressions}/class/async-method*` and the class shapes of the for-await-of
+tests.
+
+Depends on #8333 (the coroutine and Await driver); this branch is based on its branch.
+
+## Implementation Plan
+
+A class method is a unit of its own (#7840); a generator method leads with its function object and ends in the frame
+start (#8124). An async method is the same unit shape with the coroutine flag:
+
+- `src/ir/async/generator-selection.ts`: `isClassGeneratorMethod` becomes `isClassFrameMethod` (a class generator
+  method or async method), the one predicate for "leads with its function object and answers its frame's object".
+  Its three users (`leadingFunctionObject` in `generator-closures.ts`, `classMemberContract` in `class-values.ts`,
+  `lowerFunctionAstToIr`) ask it; no second predicate.
+- `src/ir/from-ast.ts`, `lowerFunctionAstToIr`: the existing `lowerGeneratorClosureStart` call takes the coroutine
+  flag for a frame method that is no generator. No new lowering.
+- `src/ir/classes/prepared-class-refusals.ts`: the refusal narrows to "an async generator method".
+
+Reuse: everything of #8333 and #8124. Code-quality acceptance: no new function, no second class-method arm; the
+diff under `src/` is a renamed predicate and its three call sites.
+
+**Acceptance**
+
+- `tests/issue-8364.test.ts` prints as node: instance, static, computed-key and class-expression async methods; `this`
+  across an `await`; a rejection; the method's function-object shape (`length`, `name`, no `prototype`, no
+  [[Construct]]);
+- the two select-refusal tests that pinned "has an async method" pin the async generator text instead;
+- no lost pass on the guard sample of #8333.
+
+## Result
+
+(filled in with the PR)
