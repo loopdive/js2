@@ -2880,9 +2880,7 @@ function makeIrImplicitParamTypeResolver(
     }
     const parameterFact = ctx.oracle.typeFactOf(parameter);
     if (parameterFact.kind !== "any" && parameterFact.kind !== "unknown") return undefined;
-    const parameterIndex = declaration.parameters.indexOf(parameter);
-    if (parameterIndex < 0) return undefined;
-    const callSites = inferParamTypeFromCallSites(ctx, declaration.name.text, parameterIndex, sourceFile);
+    const callSites = inferParamTypeFromCallSites(ctx, declaration.name.text, parameter, sourceFile);
     // (#7277) Off the candidate set, a slot legacy refined from real call
     // sites is the only evidence; adopting it gives the same ABI by
     // construction. A never-called function keeps legacy's default slot.
@@ -2896,7 +2894,7 @@ function makeIrImplicitParamTypeResolver(
     }
     return projectIrImplicitParamSlot(
       ctx,
-      inferImplicitAnyParamType(ctx, declaration.name.text, parameterIndex, sourceFile, declaration),
+      inferImplicitAnyParamType(ctx, declaration.name.text, parameter, sourceFile, declaration),
     );
   };
 }
