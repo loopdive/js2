@@ -955,6 +955,8 @@ function refuseImplicitDynamicFlows(
     const converted =
       (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression !== node && converts(parent);
     const exempt = (e: ts.Expression) =>
+      // A non-computed property name is a key, not a read of a same-named binding.
+      (ts.isPropertyAssignment(parent) && parent.name === e) ||
       passedOn(e) ||
       converted ||
       ((ts.isCallExpression(e) || ts.isNewExpression(e)) && converts(e)) ||
