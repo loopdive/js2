@@ -260,7 +260,7 @@ import type {
 import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./numeric/remainder-fast-path.js";
 import { lowerModuleInitBody, type ModuleInitResolver } from "./modules/module-init-chunk-lowering.js";
-import { isPreparedFallthroughTail, someReturnedValue, statementsThroughReturn } from "./functions/function-returns.js";
+import { isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
 import { describeIrType } from "./describe-ir-type.js";
 import { dynamicFunctionObject, enclosingFunctionBody } from "./functions/function-declaration-values.js";
 import * as hoisting from "./functions/function-hoisting.js";
@@ -2354,10 +2354,7 @@ function lowerStatementList(statements: readonly ts.Statement[], cx: LowerCtx): 
 }
 
 function lowerStatementSequence(statements: readonly ts.Statement[], cx: LowerCtx): void {
-  const stmts = statementsThroughReturn(
-    statements,
-    (d) => hoisting.matchingVarBinding(d, cx.scope)?.bodyVar !== undefined,
-  );
+  const stmts = hoisting.executableStatements(statements, cx, false);
   if (stmts.length < 1) {
     // #7104 — an empty dynamic-return body returns the carrier's undefined.
     if (cx.returnType?.kind === "dynamic") {
@@ -12553,7 +12550,7 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
  * the statements after it are dead, so lowering stops there (#7106).
  */
 function lowerBodyStatements(statements: readonly ts.Statement[], cx: LowerCtx): void {
-  for (const s of statements) {
+  for (const s of hoisting.executableStatements(statements, cx, true)) {
     lowerStmt(s, cx);
     if (cx.builder.activeBufferBranched()) return;
   }
