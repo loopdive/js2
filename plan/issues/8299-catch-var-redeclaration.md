@@ -47,42 +47,50 @@ Measured on main 702ed062d0 (2026-12-21), local standalone IR runs
   is the Annex B block function under `catch (f)`; PR #8357 (#8282) fixes it
   and is in the merge queue. Not duplicated here.
 
-Structure:
+Structure (revised after the review, see "Review"):
 
-- `src/shared/var-declaration-lists.ts` owns the rule. A new
-  `namesSimpleCatchParameter(name)` says whether a `var` name sits in the
-  block of a same-function catch whose simple parameter has that name. The
-  Prepared model (`"with-for-in-of-heads"`) of `isModuleInitVarList` keeps such
-  a list as script vars when its writes resolve to the parameter
-  (`resolvesToParameter`: identifier declarators, or a for-of head). The
-  ordinary model is unchanged, so legacy and the ordinary pipeline still
-  refuse it.
+- `src/shared/var-declaration-lists.ts` owns the rule.
+  `simpleCatchParameter(clause)` names the parameter a `var` may redeclare
+  (B.3.5 exempts only a simple one). Selection asks
+  `catchRedeclarationWritesParameter(clause, list)`: the Prepared model
+  (`"with-for-in-of-heads"`) of `isModuleInitVarList` keeps a catch-redeclared
+  list as script vars when every write of the name reaches the parameter,
+  that is a for-of head, or each declarator that names the parameter is an
+  identifier. Lowering asks `namesSimpleCatchParameter(name)`: whether a
+  `var` name sits in the block of a same-function catch whose simple
+  parameter has that name. Both use `simpleCatchParameter`. The ordinary
+  model is unchanged, so legacy and the ordinary pipeline still refuse it.
 - `src/ir/functions/function-hoisting.ts`: `matchingVarBinding`, the binding
-  a `var` declarator writes where it stands, also answers the catch parameter.
-  `lowerVariableDeclaration` and `for (;;)` heads already route through it.
-  Script code matched only because neither side had a body (`undefined ===
-  undefined`); now the rule is explicit and covers function code too.
-- `src/ir/from-ast.ts`: `bindUninitializedModuleVar` does not bring the
-  script var's global into scope under such a catch, so a `for (var e in o)`
-  head writes the parameter.
+  a `var` declarator writes where it stands, also answers the catch
+  parameter, except for `arguments`: in function code that `var` binding
+  holds the arguments object, which entry hoisting does not model, so the
+  declaration keeps its demotion. Script code matched before only because
+  neither side had a body (`undefined === undefined`).
+- `src/ir/from-ast.ts` (one changed line): `forInHead` asks
+  `matchingVarBinding` before `bindUninitializedModuleVar`, the order
+  `lowerVariableDeclaration` already uses. Every write site (declaration,
+  `for (;;)`, for-in and for-of heads) resolves the rule in that one place.
 
-Reuse: `catchParameterIsRedeclared` (existing), `matchingVarBinding`
-(existing write path), `identifierWriteTarget` and `assignmentTargetReference`
-(for-in and for-of heads already resolve through the scope). No new lowering
-arm.
+Reuse: `catchParameterIsRedeclared` (existing, now shares `bindingNames`),
+`matchingVarBinding` (existing write path), `identifierWriteTarget` and
+`assignmentTargetReference` (for-in and for-of heads already resolve through
+the scope). No new lowering arm.
 
-Refused, not miscompiled: a pattern declarator that redeclares the parameter
-outside a for-of head (its leaf writer, `moduleLeafBinder`, writes the global),
-a pattern parameter (an early error), and a `with` body inside the catch
-(storage refusal already in place).
+Refused, not miscompiled: a pattern declarator that names the parameter
+outside a for-of head (its leaf writer, `moduleLeafBinder`, writes the
+global), a function's `var arguments` under `catch (arguments)` (demoted, as
+on main), a pattern parameter (an early error), and a `with` body inside a
+script catch (storage refusal already in place).
 
 Acceptance:
 
 - The five `catch-redeclared-*` files pass, verified IR; no pass→not-pass in
   `annexB/language/{function-code,global-code,eval-code,statements/try}` and
   `language/statements/try` (987 files).
-- Code quality: one shared predicate next to `catchParameterIsRedeclared`; no
-  new lowering arm or per-site copy; ordinary-model and gc output unchanged.
+- Code quality: the rule lives next to `catchParameterIsRedeclared`, with one
+  parameter helper shared by selection and lowering, and every write site
+  resolves it through `matchingVarBinding`; no new lowering arm or per-site
+  copy; ordinary-model and gc output unchanged.
 - A focused test compares script and function cases against Node, with
   inverted assertions as negative controls.
 
@@ -114,12 +122,36 @@ files, plus five catch redeclaration programs; sha256 of each binary).
 After merging main 9b847c5af6 (#8327): the five `catch-redeclared-*` files
 still pass, verified IR; the eight C-catch-blockfn files wait for #8357.
 
+After the review fixes and merging main 0e4c7c7c2a (base: 0e4c7c7c2a, head:
+bf051cff8b plus this file; same runner, 2026-12-21):
+
+| Selection | main 0e4c7c7c2a | this change |
+| --- | --- | --- |
+| `catch-redeclared-*` (5) | 0/5 | 5/5, all verified IR |
+| 5 catch-redeclared + 8 C-catch-blockfn (13) | 0/13 | 5/13 (#8357 not merged yet) |
+| Neighbours (987) | 822/987 | 827/987 |
+
+The only status changes among the 987 are the five `catch-redeclared-*`
+files. Two other files changed once, each by a compile timeout on a loaded
+box (`global-code/switch-case-global-init.js` on base,
+`global-code/if-stmt-else-decl-global-existing-non-enumerable-global-init.js`
+on head); a re-run of both on both builds gave pass and fail on each, the
+same as the other build.
+
+JS-host output: the gc binaries of 252 sources are byte-identical between
+0e4c7c7c2a and this change (the 241 Test262 files above plus eleven catch
+redeclaration programs, among them the for-in heads, the mixed
+identifier/pattern list and `catch (arguments)`).
+
 Edition: `catch-redeclared-var-statement`, `-var-statement-captured` and
 `-for-of-var` are ES5; `-for-in-var` and `-for-var` are ES2015.
 
-Tests: `tests/issue-8299-catch-var-redeclaration.test.ts` (13 cases: script
-and function code against Node, two inverted assertions, the pattern
-refusal). Two root test files this change touches already failed on
+Tests: `tests/issue-8299-catch-var-redeclaration.test.ts` (18 cases: script
+and function code against Node, including for-in heads with and without a
+prior script var and a list that mixes an identifier with a pattern; two
+inverted assertions; the pattern refusal; and the two `catch (arguments)`
+rows, which must keep the demotion and fail without the `arguments`
+exclusion). Two root test files this change touches already failed on
 702ed062d0 because their expectations were stale; each stale row now asserts
 the program's Node answer instead:
 
@@ -134,7 +166,35 @@ Still failing on main and untouched here: one case in
 `tests/issue-7354-l0c-annex-b.test.ts` and eleven in
 `tests/issue-4206-prepared-with-var.test.ts` (identical lists on 702ed062d0).
 
-Not covered: a closure that captures the catch parameter (a run-time abort
-before and after: `captures non-local binding`), a pattern declarator outside
-a for-of head, a pattern parameter (an early error) and a `with` body in a
-script catch (refused by name).
+Not covered:
+
+- A closure that captures the catch parameter (a run-time abort before and
+  after: `captures non-local binding`).
+- A pattern declarator that names the parameter outside a for-of head, a
+  pattern parameter (an early error) and a `with` body in a script catch
+  (refused by name).
+- A function's `var arguments` under `catch (arguments)` (demoted, as on
+  main). With a `for (var arguments in o)` head instead, function code gives
+  a wrong `typeof arguments` on main and here alike (probes, 2026-12-21);
+  this change does not touch that path.
+- [#8315](./8315-prepared-with-catch-redeclaration-crash.md): a catch
+  redeclaration inside a `with` body in function code crashes the Prepared
+  compiler (`reading 'inRecord'`), on main and here alike.
+
+## Review
+
+Fresh-context adversarial review of 24eaea64f6 (2026-12-21), findings and
+resolutions:
+
+- Q1 (major, fixed): B.3.5 was resolved by two mechanisms, one a dead guard
+  in `bindUninitializedModuleVar` on the declaration path. `forInHead` now
+  asks `matchingVarBinding` first, like `lowerVariableDeclaration`;
+  `bindUninitializedModuleVar` is back to its original contract.
+- Q2 (minor, fixed by Q1): the redundant identifier parameter is gone.
+- Q3 (minor, fixed): `catchRedeclarationWritesParameter` replaces
+  `resolvesToParameter`, asks the shared `simpleCatchParameter` once (no
+  non-null assertion), and requires only the redeclaring declarators to be
+  identifiers; `namesSimpleCatchParameter` uses the same helper.
+- S1 (minor, fixed): `matchingVarBinding` leaves out `arguments`; two
+  refusal rows cover it.
+- S2 (pre-existing, filed): #8315.
