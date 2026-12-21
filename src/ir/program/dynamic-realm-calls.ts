@@ -260,6 +260,12 @@ export const CLASS_HERITAGE_HELPER = "__ir_class_heritage";
 export const SUPER_CONSTRUCT_HELPER = "__ir_super_construct";
 export const DERIVED_RESULT_HELPER = "__ir_derived_result";
 
+/**
+ * The front end's helper symbol for the keys an object spread or an object rest element copies
+ * (`copy-data-properties.ts`): its operand is the source, its answer a realm array (`dynamicCopySourceKeys`).
+ */
+export const COPY_SOURCE_KEYS_HELPER = "__ir_copy_source_keys";
+
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
 /** What a realm constructor's call or construct is written with: the chain builders and the program's ToString. */

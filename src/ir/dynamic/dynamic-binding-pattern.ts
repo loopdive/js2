@@ -14,7 +14,9 @@ import type { BindingLeaf } from "../bindings/binding-pattern-plan.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
+import { emitCopyDataProperties } from "../objects/copy-data-properties.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
+import { createLiteralObject } from "../objects/literal-descriptors.js";
 import {
   type AssignmentPattern,
   assignmentPatternShape,
@@ -28,7 +30,7 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { lowerDynamicDefault } from "../functions/parameter-entry-bindings.js";
-import { ARRAY_LITERAL_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
+import { ARRAY_LITERAL_HELPER, PROPERTY_KEY_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIfNullish } from "../realm/throw-type-error.js";
 
 const F64 = irVal({ kind: "f64" });
@@ -84,13 +86,15 @@ function lowerPattern<Pattern, Leaf>(pattern: Pattern, source: IrValueId, walk: 
   const { builder } = walk.host;
   const shape = walk.shape(pattern);
   if (shape.kind === "object") {
-    if (shape.rest) refuseObjectRest(walk.host);
     // §14.3.3.1: RequireObjectCoercible before the first property is read, also for an empty pattern.
     emitThrowTypeErrorIfNullish(builder, source, "Cannot destructure 'null' or 'undefined'", REALM_TYPE_ERROR);
-    for (const property of shape.properties) {
-      const key = propertyKey(property.key, walk.host);
+    const { rest } = shape;
+    const keys = shape.properties.map((property) => {
+      const key = propertyKey(property.key, walk.host, rest !== undefined);
       lowerTarget(property, () => builder.emitDynMemberGet(source, key), walk);
-    }
+      return key;
+    });
+    if (rest) lowerTarget({ target: rest, initializer: undefined }, () => objectRest(source, keys, walk.host), walk);
     return;
   }
   if (walk.host.iteratesByProtocol) {
@@ -229,9 +233,15 @@ function lowerTarget<Pattern, Leaf>(
   store(initializer ? lowerDynamicDefault(walk.host.builder, raw, () => walk.host.lowerDynamic(initializer)) : raw);
 }
 
-/** The property an object-pattern element reads: its literal name, or its computed key's value. */
-function propertyKey(name: ts.PropertyName, host: DynamicPatternHost<unknown>): IrValueId {
-  if (ts.isComputedPropertyName(name)) return host.lowerDynamic(name.expression);
+/**
+ * The property an object-pattern element reads: its literal name, or its computed key's value; `asPropertyKey`: that
+ * value's property key (ToPropertyKey), which a rest element compares with the source's own keys.
+ */
+function propertyKey(name: ts.PropertyName, host: DynamicPatternHost<unknown>, asPropertyKey: boolean): IrValueId {
+  if (ts.isComputedPropertyName(name)) {
+    const value = host.lowerDynamic(name.expression);
+    return asPropertyKey ? host.builder.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [value], irDynamic())! : value;
+  }
   if (!ts.isIdentifier(name) && !ts.isStringLiteral(name) && !ts.isNumericLiteral(name))
     demoteToLegacy(
       "destructuring-param-complex",
@@ -241,10 +251,16 @@ function propertyKey(name: ts.PropertyName, host: DynamicPatternHost<unknown>): 
   return host.builder.emitBox(host.builder.emitStringConst(text), irDynamic(JS_TAG_IDS.String));
 }
 
-/** An object rest element (ES2018 CopyDataProperties without the keys read before it): not lowered yet. */
-function refuseObjectRest(host: DynamicPatternHost<unknown>): never {
-  return demoteToLegacy(
-    "destructuring-param-complex",
-    `ir/from-ast: object rest element in a dynamic destructuring pattern (${host.funcName})`,
-  );
+/**
+ * A rest element (§14.3.3.2 RestBindingInitialization, §13.15.5.4): a new ordinary object of the source's own
+ * enumerable properties, without those the pattern read before it (`keys`).
+ */
+function objectRest(
+  source: IrValueId,
+  keys: readonly IrValueId[],
+  { builder }: DynamicPatternHost<unknown>,
+): IrValueId {
+  const rest = createLiteralObject(builder);
+  emitCopyDataProperties(builder, rest, source, keys);
+  return builder.emitBox(rest, irDynamic());
 }

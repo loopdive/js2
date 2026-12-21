@@ -66,6 +66,7 @@ import {
   STRING_MATCH_METHOD,
   STRING_FROM_CHAR_CODE,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { copiesDataProperties } from "./copy-data-properties.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
@@ -328,8 +329,9 @@ export function programObjects(
       if (read.object.family === "math")
         mathOwnProperties ||= read.member !== "pow" || occurrenceIsWriteTarget(node.parent);
     }
-    // (#7579) An array literal makes an array, as `Array(…)` does.
-    if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
+    // (#7579) An array literal makes an array, as `Array(…)` does; an object spread or an object rest element lists
+    // its source's own keys in one (`copy-data-properties.ts`).
+    if (ts.isArrayLiteralExpression(node) || copiesDataProperties(node)) realmFamilies.add("array");
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
     derivedClasses ||=

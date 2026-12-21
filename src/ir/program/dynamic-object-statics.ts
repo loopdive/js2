@@ -44,6 +44,7 @@ import {
 } from "./dynamic-member-access.js";
 import {
   IS_OBJECT,
+  objectKinds,
   MEMBER_ACCESS_ARM,
   article,
   holdsFamily,
@@ -134,6 +135,32 @@ export function dynamicPropertyKey(b: ObjectStaticBuilders, instr: Call): IrInst
     b.admitted.filter((kind) => kind === "string" || isSymbolKind(kind)),
   );
   return toPropertyKey(b, instr, instr.args[0]!, result);
+}
+
+/**
+ * `COPY_SOURCE_KEYS_HELPER(source)`: the keys CopyDataProperties (§7.3.26) visits, as a realm array: the
+ * [[OwnPropertyKeys]] of ToObject(source), where `undefined` and `null` have none (step 3) and neither has the wrapper
+ * of a number, a Boolean, a Symbol or a BigInt. A string's wrapper owns its indices, which need the String object the
+ * realm lacks: the run-time abort, as a proxy's `ownKeys` trap is.
+ */
+export function dynamicCopySourceKeys(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const source = instr.args[0]!;
+  const object = b.fresh();
+  b.kinds.learn(object, objectKinds(b.kinds.kindsOf(source)));
+  const none = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
+    if (kind === "string") return b.abort(instr, "CopyDataProperties of a string: needs its index properties", r);
+    const length = b.fresh();
+    return [numberConst(0, length), realmCall("js.object.create-array", [length], r)];
+  };
+  return b.splitKinds(
+    instr,
+    source,
+    (kind) => IS_OBJECT[kind],
+    (r) => [carried(source, object), ...ownKeyList(b, instr, b.program, object, "js.object.own-keys")(r)],
+    (others) => (r) => b.kindChain(instr, source, r, none, others, CARRIER),
+    instr.result!,
+    CARRIER,
+  );
 }
 
 /**
