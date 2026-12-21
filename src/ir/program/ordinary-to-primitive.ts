@@ -9,7 +9,7 @@
  * primitive, so it is skipped too: the realm's Get answers `undefined` for it, which is skipped the same way) and its
  * `toString` "[object Object]", (#7671) but in a program that can leave an object without the `toString` that constant
  * stands for (`ToPrimitiveBuilders.rootToString`); (F1b) a function's absent `toString` is Function.prototype.toString,
- * the source text the closure does not carry, which the hint answers (`ToPrimitiveBuilders.sourceText`). (#7574) Where the
+ * the closure’s source text when available, otherwise the hint’s fallback (`ToPrimitiveBuilders.sourceText`). (#7574) Where the
  * realm's root holds its own conversion methods, the chain's Get is an object's whole answer (a method its chain lacks
  * is absent: a null-prototype chain, a deleted method), and a function's `toString` is the one it owns, else (#7557)
  * the one the program wrote on Function.prototype (`ToPrimitiveBuilders.functionPrototype`), else

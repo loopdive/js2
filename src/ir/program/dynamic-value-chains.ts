@@ -447,8 +447,24 @@ export function conversionBuilders(
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
       // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
-      sourceText: (r: IrValueId) =>
-        hint === "number" ? boxedNaN(instr, r) : builders.abort(instr, SOURCE_TEXT[hint], r),
+      sourceText: (r: IrValueId) => {
+        if (hint === "number") return boxedNaN(instr, r);
+        // The native realm models the built-in by absence. After deletion
+        // the next method on the chain could be Object.prototype.toString.
+        if (program.objects.deletes || holdsFamily(program, "reflect"))
+          return builders.abort(instr, SOURCE_TEXT[hint], r);
+        const hasText = fresh();
+        return [
+          realmCall("js.object.has-source-text", [value], hasText),
+          branch(
+            hasText,
+            (s) => [realmCall("js.object.source-text", [value], s)],
+            (s) => builders.abort(instr, SOURCE_TEXT[hint], s),
+            r,
+            CARRIER,
+          ),
+        ];
+      },
       unsupported: (r: IrValueId) => builders.abort(instr, DATE_TO_PRIMITIVE, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
         conversionMethodTests(statics(), program, name, {

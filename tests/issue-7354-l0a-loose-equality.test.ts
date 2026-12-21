@@ -7,7 +7,7 @@
 // compared, two strings as strings and any other pair by ToNumber. The typed fast paths (two numbers, two strings) keep
 // their lowering.
 import { describe, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const ID = "function id(x) { return x; }\n";
 const MK = 'var log = "";\nfunction mk(n, v) { return { valueOf: function () { log = log + n; return v; } }; }\n';
@@ -73,7 +73,7 @@ describe("#7354 L0a — loose equality over the dynamic value", () => {
     await agrees(`var e = new TypeError("m");\nvar out = ${flags(['e == "TypeError: m"', 'e != "x"', "e == e"])};`);
   });
 
-  it("ends at the run-time abort where a function's source text would be compared", async () => {
-    await abortsAtRunTime('var f = function () {}; var r = f == "x";', runnerOptions());
+  it("compares the function expression using its original source", async () => {
+    await agrees('var f = function () {}; var out = (f == "function () {}") ? "yes" : "no";');
   });
 });
