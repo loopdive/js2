@@ -2,12 +2,14 @@
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
-import { EAGER_ITERATOR_HELPERS, ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
+import { ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
 import { collectionMethod } from "./dynamic-collections.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
-import { iteratorHelper } from "./dynamic-iterator-helpers.js";
+import { iteratorHelper, type Helper } from "./dynamic-iterator-helper-calls.js";
+import { EAGER_HELPERS } from "./dynamic-iterator-helpers.js";
+import { LAZY_HELPERS, LAZY_ITERATOR_ALGORITHMS, iteratorFrom } from "./dynamic-lazy-iterators.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { dataViewMethod } from "./dynamic-buffer.js";
@@ -157,6 +159,14 @@ const identityRung = (
   ids: typeof id === "string" ? [id] : id,
   test: (b, call) => identityTest(b, call.instr, id, call.callee, (r) => algorithm(b, call, r)),
 });
+
+/** (#8358) The rungs of the %IteratorPrototype% helpers of `helpers`, by name. */
+const iteratorHelperRungs = (helpers: Readonly<Record<string, Helper>>): BuiltinRung[] =>
+  Object.entries(helpers).map(([name, helper]) =>
+    identityRung(realmMethodId("IteratorPrototype", name), (b, call, r) => iteratorHelper(b, name, helper, call, r), {
+      name,
+    }),
+  );
 
 /**
  * Whether a value of the program may be `rung`'s built-in: the source reads its name as a value
@@ -391,12 +401,14 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...heldIteratorNexts(program).map(([id, next]) => identityRung(id, next, { name: "next" })),
     // (#8358) %IteratorPrototype%'s helpers.
-    ...(holdsIteratorPrototype(program)
-      ? EAGER_ITERATOR_HELPERS.map((name) =>
-          identityRung(realmMethodId("IteratorPrototype", name), (b, call, r) => iteratorHelper(b, name, call, r), {
-            name,
-          }),
-        )
+    ...(holdsIteratorPrototype(program) ? iteratorHelperRungs(EAGER_HELPERS) : []),
+    // (#8371) The lazy ones and Iterator.from; the methods of what they make, whose body only the realm's caller holds.
+    ...(holdsFamily(program, "lazyIterator")
+      ? [
+          ...iteratorHelperRungs(LAZY_HELPERS),
+          identityRung(realmMethodId("Iterator", "from"), iteratorFrom, { name: "from", thisless: true }),
+          ...LAZY_ITERATOR_ALGORITHMS.map(([id, algorithm]) => identityRung(id, algorithm, {})),
+        ]
       : []),
     // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`, where the source spells its key.
     ...(holdsIteratorPrototype(program) && objects.iteratorKey

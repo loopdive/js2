@@ -27,6 +27,7 @@ import {
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import {
+  holdsIteratorObjects,
   holdsRegExpExec,
   namesUnheldSymbol,
   type ProgramObjects,
@@ -45,6 +46,7 @@ import {
   COLLECTION_DEFAULT_ITERATION,
   COLLECTION_ITERATOR_KINDS,
   HELD_OBJECT_STATICS,
+  LAZY_ITERATOR_NAMES,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
   NATIVE_STRING_METHOD_NAMES,
@@ -466,6 +468,7 @@ export function programObjects(
   // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
   // read its @@iterator), needs String.prototype held, but makes no String object.
   if (iteratesString) realmFamilies.add("stringIterator");
+  holdLazyIterators(realmFamilies, memberNames);
   const mayHoldStringObjects = wrappers.has("String");
   if (callsStringMethods || iteratesString) {
     wrappers.add("String");
@@ -500,6 +503,17 @@ export function programObjects(
     createsFromPrototype,
     regexpUnbuiltMatchParts,
   };
+}
+
+/**
+ * (#8371) A lazy iterator helper or Iterator.from makes an iterator over another; flatMap and from iterate an object,
+ * which an array answers with an array iterator, and from a string too.
+ */
+function holdLazyIterators(realmFamilies: Set<RealmFamily>, memberNames: ReadonlySet<string>): void {
+  if (!realmFamilies.has("generator") && !holdsIteratorObjects(realmFamilies)) return;
+  if (!LAZY_ITERATOR_NAMES.some((name) => memberNames.has(name))) return;
+  realmFamilies.add("lazyIterator").add("array").add("arrayIterator");
+  if (memberNames.has("from")) realmFamilies.add("stringIterator");
 }
 
 function reserveArrayWrappers(

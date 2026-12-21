@@ -51,6 +51,7 @@ import {
   GENERATOR_OBJECT_IDS,
   DEFAULT_ITERATORS,
   iteratorNextId,
+  LAZY_ITERATOR_IDS,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   STRING_ITERATOR_ID,
@@ -69,6 +70,7 @@ import {
   IS_ARRAY_ID,
   ITERATOR_OBJECTS,
   ITERATOR_OBJECT_KINDS,
+  LAZY_ITERATOR_OBJECTS,
   OBJECT_PROTOTYPE_ID,
   REALM_OBJECT_ROWS,
   iteratorPrototypeId,
@@ -618,6 +620,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [...ITERATOR_BASE, ...iteratorObjectIds(kind)],
     pinned: iteratorHelpers,
   })),
+  // (#8371) The iterators made over another, by a lazy iterator helper or Iterator.from.
+  {
+    members: LAZY_ITERATOR_IDS,
+    contracts: new Set(Object.values(LAZY_ITERATOR_OBJECTS).map(({ create }) => create)),
+    base: [...ITERATOR_BASE, ...LAZY_ITERATOR_IDS],
+    pinned: iteratorHelpers,
+  },
   // (#8119) %IteratorPrototype%[@@iterator] and (#8129) String.prototype[@@iterator], each where the IR reads it
   // (`iteratorMethodOf`'s test), as well as where the program reads @@iterator (`heldSymbolKeyedValues`).
   ...[ITERATOR_PROTOTYPE_ITERATOR_ID, STRING_ITERATOR_ID].map((id) => ({

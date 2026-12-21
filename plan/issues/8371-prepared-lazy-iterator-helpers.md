@@ -1,0 +1,52 @@
+---
+id: 8371
+title: "Prepared IR path: the lazy iterator helpers (map, filter, take, drop, flatMap) and Iterator.from"
+status: in-progress
+assignee: ttraenkler/claude-es2025
+created: 2026-12-21
+updated: 2026-12-21
+priority: high
+horizon: m
+feasibility: medium
+task_type: implementation
+area: ir
+goal: ir-full-coverage
+sprint: current
+depends_on: [8358]
+related: [8121, 8358]
+# 2026-12-21: the two prototypes' rows, brands and ids belong to the one realm catalog; their tables live in
+# iterator-objects.ts and iterator-members.ts.
+loc-budget-allow:
+  - src/runtime/contracts/native-realm-catalog.ts
+---
+
+# #8371 — lazy iterator helpers and Iterator.from
+
+## Problem
+
+After #8358 the realm has %Iterator% and the helpers that consume their iterator at once. `map`, `filter`, `take`, `drop`,
+`flatMap` and `Iterator.from` still have rows without an algorithm, so a call is the run-time abort. The ES2025 list
+(675 files, main `def3469abf`, `prepared-census.mts --harness real`, 2026-12-21) holds 184 files under those five helpers
+and 19 under `Iterator/from`; 29 of these 203 pass with #8358, none of which calls one of the six.
+
+## Implementation Plan
+
+1. **Objects** (`iterator-objects.ts`, `native-realm-catalog.ts`): %IteratorHelperPrototype% and
+   %WrapForValidIteratorPrototype%, each with `next` and `return`, made by one contract each. They reuse the iterator
+   carrier `$RealmIterator` and its field contracts: the object slot holds the state, the index slot the count (the values
+   seen, or `take`'s and `drop`'s remaining), the kind slot the helper.
+2. **State** (`src/ir/program/dynamic-lazy-iterators.ts`): an argument vector « iterator, next, callback, inner » in the
+   object slot; `null` there is completed and `undefined` executing, whose resumption is the TypeError. `inner` is
+   `undefined` before the first value, `null` between inner iterators, else flatMap's inner record.
+3. **`next`** is one loop over the underlying iterator with one arm per helper the program names; **`return`** closes the
+   inner iterator, then the underlying one. Both are rungs without a name, so only the realm's built-in caller holds
+   their body and nested helpers recurse at run time instead of being written into every protocol step.
+4. **GetIteratorFlattenable** asks the existing `iteratorMethodOf` for the record; no second `@@iterator` lookup.
+5. The receiver, callback and close steps are #8358's (`dynamic-iterator-helpers.ts`), shared, not repeated.
+
+**Code quality.** One new IR module, no copy of the protocol, of the brand check or of the callback check.
+
+## Acceptance criteria
+
+- Laziness, closing order, re-entrancy, limits and flattening agree with node.
+- No pass lost on at least 300 related files.

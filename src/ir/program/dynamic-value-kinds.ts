@@ -315,7 +315,7 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperCo
  * built-in's name as a value, names `Function`, whose prototype is callable, or (#7979) names `Reflect`: a call of one
  * of its functions that its site does not answer (`get`, `set`, …) is the caller's named abort, or (#8071) names
  * `Promise`, whose resolving functions the program calls as values, or (#8136) names `Intl`: a call of a service
- * without `new` is the caller's named abort.
+ * without `new` is the caller's named abort, or (#8371) makes a lazy iterator, whose `next` only the caller runs.
  */
 export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   FUNCTION_PROTOTYPE_METHODS.some((name) => objects.prototypeMethodNames.has(name)) ||
@@ -323,10 +323,11 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("function") ||
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise") ||
-  objects.realmFamilies.has("intl");
+  objects.realmFamilies.has("intl") ||
+  objects.realmFamilies.has("lazyIterator");
 
 /** Whether `families` hold iterator objects of any kind. */
-const holdsIteratorObjects = (families: ReadonlySet<RealmFamily>): boolean =>
+export const holdsIteratorObjects = (families: ReadonlySet<RealmFamily>): boolean =>
   Object.values(ITERATOR_OBJECT_FAMILIES).some((family) => families.has(family));
 
 /**

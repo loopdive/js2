@@ -54,6 +54,30 @@ export const ITERATOR_OBJECTS = {
 export type IteratorObjectKind = keyof typeof ITERATOR_OBJECTS;
 export const ITERATOR_OBJECT_KINDS = Object.keys(ITERATOR_OBJECTS) as readonly IteratorObjectKind[];
 
+/**
+ * (#8371) The iterators made over another iterator, of the same carrier: a lazy helper's (§27.1.2.1 %IteratorHelperPrototype%)
+ * and Iterator.from's of an iterator that is no %Iterator% (§27.1.3.2.1.1 %WrapForValidIteratorPrototype%, which has no
+ * tag of its own). Their object slot holds the state `dynamic-lazy-iterators.ts` keeps there.
+ */
+export const LAZY_ITERATOR_OBJECTS = {
+  helper: {
+    prototype: "IteratorHelperPrototype",
+    tag: "Iterator Helper",
+    brand: "iteratorHelper",
+    create: "js.object.create-iterator-helper",
+  },
+  wrapper: {
+    prototype: "WrapForValidIteratorPrototype",
+    brand: "iteratorWrapper",
+    create: "js.object.create-iterator-wrapper",
+  },
+} as const satisfies Record<string, Omit<IteratorObjectFamily, "tag"> & { readonly tag?: string }>;
+export type LazyIteratorKind = keyof typeof LAZY_ITERATOR_OBJECTS;
+export const LAZY_ITERATOR_KINDS = Object.keys(LAZY_ITERATOR_OBJECTS) as readonly LazyIteratorKind[];
+export const LAZY_ITERATOR_METHODS = ["next", "return"] as const;
+export type LazyIteratorMethod = (typeof LAZY_ITERATOR_METHODS)[number];
+export const lazyIteratorPrototypeId = (kind: LazyIteratorKind): string => `%${LAZY_ITERATOR_OBJECTS[kind].prototype}%`;
+
 /** The iterator objects of the keyed collections that are not weak, by the collection's name. */
 export const COLLECTION_ITERATOR_KINDS = ["Map", "Set"] as const satisfies readonly IteratorObjectKind[];
 export type CollectionIteratorKind = (typeof COLLECTION_ITERATOR_KINDS)[number];

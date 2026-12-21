@@ -91,7 +91,7 @@ function inPlaceMethods(b: ObjectStaticBuilders, name: ProtocolMethod): readonly
  * Call(`method`, `iterator`, `args`) of the protocol's `name`: a built-in of {@link inPlaceMethods} runs in place where
  * `method` is it, any other method through the caller.
  */
-function protocolCall(
+export function protocolCall(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   what: string,
@@ -163,7 +163,7 @@ export function selfIterator(b: ObjectStaticBuilders, iterator: IrValueId): Reco
 }
 
 /** `steps`, and where they throw, `close` before the error is rethrown (IfAbruptCloseIterator, §7.4.13). */
-function closingOnThrow(b: ObjectStaticBuilders, what: string, close: IrInstr[], steps: IrInstr[]): IrInstr {
+export function closingOnThrow(b: ObjectStaticBuilders, what: string, close: IrInstr[], steps: IrInstr[]): IrInstr {
   return attempt(b, `${what} step error`, steps, (error) => [
     ...close,
     { kind: "throw", value: error, result: null, resultType: null },

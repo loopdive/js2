@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import {
-  EAGER_ITERATOR_HELPERS,
   ITERATOR_HELPERS,
   ITERATOR_ID,
   ITERATOR_PROTOTYPE_ACCESSORS,
@@ -54,6 +53,12 @@ import {
   ITERATOR_OBJECTS,
   ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECT_METHODS,
+  LAZY_ITERATOR_KINDS,
+  LAZY_ITERATOR_METHODS,
+  LAZY_ITERATOR_OBJECTS,
+  lazyIteratorPrototypeId,
+  type LazyIteratorKind,
+  type LazyIteratorMethod,
   iteratorPrototypeId,
   type IteratorObjectKind,
 } from "./iterator-objects.js";
@@ -402,6 +407,9 @@ export const REALM_BRAND = {
   setIterator: 0x4000000,
   /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
   stringIterator: 0x8000000,
+  /** (#8371) An iterator helper's state, count and helper; Iterator.from's wrapper of an iterator. */
+  iteratorHelper: 0x10000000,
+  iteratorWrapper: 0x20000000,
 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
@@ -410,6 +418,9 @@ export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
 export const iteratorNextId = (kind: IteratorObjectKind): string =>
   realmMethodId(ITERATOR_OBJECTS[kind].prototype, ...ITERATOR_OBJECT_METHODS);
 export const ARRAY_ITERATOR_PROTOTYPE_ID = iteratorPrototypeId("Array");
+/** (#8371) The catalog id of the method `name` of the iterators made over another. */
+export const lazyIteratorMethodId = (kind: LazyIteratorKind, name: LazyIteratorMethod): string =>
+  realmMethodId(LAZY_ITERATOR_OBJECTS[kind].prototype, name);
 export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "pop",
   "push",
@@ -569,7 +580,10 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   TypedArray: TYPED_ARRAY_STATICS,
   "TypedArray.prototype": TYPED_ARRAY_METHODS,
   GeneratorPrototype: GENERATOR_METHODS,
-  IteratorPrototype: EAGER_ITERATOR_HELPERS,
+  Iterator: ITERATOR_STATICS.map(([name]) => name),
+  IteratorPrototype: ITERATOR_HELPERS.map(([name]) => name),
+  IteratorHelperPrototype: LAZY_ITERATOR_METHODS,
+  WrapForValidIteratorPrototype: LAZY_ITERATOR_METHODS,
   ArrayIteratorPrototype: ITERATOR_OBJECT_METHODS,
   MapIteratorPrototype: ITERATOR_OBJECT_METHODS,
   SetIteratorPrototype: ITERATOR_OBJECT_METHODS,
@@ -605,6 +619,11 @@ const functionMethods: readonly Method[] = [
 /** The catalog id of the member `name` of the intrinsic `parent` (`%Object.prototype.hasOwnProperty%`). */
 export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
 export const ARRAY_ITERATOR_NEXT_ID = iteratorNextId("Array");
+/** (#8371) The prototypes of the iterators made over another, with their methods. */
+export const LAZY_ITERATOR_IDS = LAZY_ITERATOR_KINDS.flatMap((kind) => [
+  lazyIteratorPrototypeId(kind),
+  ...LAZY_ITERATOR_METHODS.map((name) => lazyIteratorMethodId(kind, name)),
+]);
 const ITERATOR_STATIC_IDS = ITERATOR_STATICS.map(([name]) => realmMethodId("Iterator", name));
 const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map(([name]) => realmMethodId("IteratorPrototype", name));
 export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
@@ -1669,20 +1688,23 @@ function generatorRows(): NativeRealmIntrinsic[] {
 /**
  * (#8114) §23.1.5.2: %ArrayIteratorPrototype%, whose own properties are `next` and its @@toStringTag, and the row of
  * `next`, each held on its own; (#8126) §24.1.5.2, §24.2.5.2: %MapIteratorPrototype% and %SetIteratorPrototype% alike;
- * (#8129) §22.1.5.1: %StringIteratorPrototype% alike.
+ * (#8129) §22.1.5.1: %StringIteratorPrototype% alike; (#8371) the iterators made over another, with `return`.
  */
-function iteratorObjectRows(kind: IteratorObjectKind): NativeRealmIntrinsic[] {
-  const { prototype, tag } = ITERATOR_OBJECTS[kind];
-  const requires = ["RequireInternalSlot", ...(kind === "Array" ? ["TypedArrayLength"] : []), "CreateIterResultObject"];
-  const next = ITERATOR_OBJECT_METHODS.map((name): Method => [name, 0, requires]);
+function iteratorObjectRows(
+  { prototype, tag }: { readonly prototype: string; readonly tag?: string },
+  names: readonly string[] = ITERATOR_OBJECT_METHODS,
+): NativeRealmIntrinsic[] {
+  const typedArrays = prototype === ITERATOR_OBJECTS.Array.prototype;
+  const requires = ["RequireInternalSlot", ...(typedArrays ? ["TypedArrayLength"] : []), "CreateIterResultObject"];
+  const methods = names.map((name): Method => [name, 0, requires]);
   return [
     ordinaryObject(
-      iteratorPrototypeId(kind),
+      `%${prototype}%`,
       ITERATOR_PROTOTYPE_ID,
-      [...methodProperties(prototype, next), toStringTag(tag)],
-      ITERATOR_OBJECT_METHODS,
+      [...methodProperties(prototype, methods), ...(tag === undefined ? [] : [toStringTag(tag)])],
+      names,
     ),
-    ...members(prototype, next),
+    ...members(prototype, methods),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 /** A buffer constructor's own row: its length, what it requires, (#8168) its statics and its aliases. */
@@ -1888,7 +1910,8 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...regexpRows(),
     ...KEYED_COLLECTIONS.flatMap(collectionRows),
     ...generatorRows(),
-    ...ITERATOR_OBJECT_KINDS.flatMap(iteratorObjectRows),
+    ...Object.values(ITERATOR_OBJECTS).flatMap((family) => iteratorObjectRows(family)),
+    ...Object.values(LAZY_ITERATOR_OBJECTS).flatMap((family) => iteratorObjectRows(family, LAZY_ITERATOR_METHODS)),
     ...proxyRows(),
     ...bufferRows("ArrayBuffer", { length: 1, requires: ["ToIndex", "AllocateArrayBuffer"], statics: isView }),
     ...bufferRows(
@@ -2006,6 +2029,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8358) Appended, so no earlier selector moves.
   ITERATOR_ID,
   ...ITERATOR_STATIC_IDS,
+  ...LAZY_ITERATOR_IDS,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

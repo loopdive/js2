@@ -118,7 +118,7 @@ function stepValue(
 }
 
 /** CreateIterResultObject(`undefined`, true) into `result`. */
-function exhausted(b: ObjectStaticBuilders, instr: IrInstr, result: IrValueId): IrInstr[] {
+export function exhausted(b: ObjectStaticBuilders, instr: IrInstr, result: IrValueId): IrInstr[] {
   const value = b.fresh();
   return [b.intrinsic(instr, "js.value.undefined", [], value), ...doneResult(b, instr, value, result)];
 }
