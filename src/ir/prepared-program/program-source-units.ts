@@ -113,6 +113,7 @@ export interface SourceUnitLowering {
   readonly literalCode: Pick<
     LiteralDynamicCodeReceipt,
     | "evalCalls"
+    | "localEvalVars"
     | "privateEvalSites"
     | "syntaxErrorEvalSites"
     | "syntaxErrorFunctionSites"
@@ -243,6 +244,7 @@ function lowerUnitOnce(
         inputs: evaluation.inputs,
       };
     },
+    literalLocalEvalVar: (call) => lowering.literalCode.localEvalVars.get(call),
     literalEvalCalledInit: (call) => {
       if (lowering.literalCode.privateEvalSites.has(call)) return { init: null, completion: false };
       const called = lowering.literalCode.evalCalls.get(call);

@@ -22,6 +22,7 @@
  * The Prepared entry adds each qualifying text as the script `<eval:N>.js` or `<function:N>.js`; this module owns the
  * site predicate and the receipt that a site and a script belong together.
  */
+import { localEvalVar, type LocalEvalVar } from "./local-eval-var.js";
 import { exactGlobalEvalCall } from "../../eval-call-shape.js";
 import { constantStringValue, primitiveToStringValue } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
@@ -82,6 +83,8 @@ export interface LiteralDynamicCodeSource {
 export interface LiteralDynamicCodeReceipt {
   /** Each eval site whose text runs as the called script it names. */
   readonly evalCalls: ReadonlyMap<ts.CallExpression, ts.SourceFile>;
+  /** A direct eval whose var enters the caller environment when the site runs. */
+  readonly localEvalVars: ReadonlyMap<ts.CallExpression, LocalEvalVar>;
   /** Discarded literal eval whose fresh bindings cannot be observed. */
   readonly privateEvalSites: ReadonlySet<ts.CallExpression>;
   /** (#8134) Each eval site whose literal text PerformEval rejects before running it: the site throws a SyntaxError. */
@@ -116,6 +119,7 @@ export type LiteralDynamicCodeSites = Pick<LiteralDynamicCodeReceipt, "evalCalls
       | "completionSources"
       | "lexicalBlockEvalSources"
       | "publishingEvalSources"
+      | "localEvalVars"
       | "privateEvalSites"
       | "syntaxErrorEvalSites"
       | "syntaxErrorFunctionSites"
@@ -136,14 +140,20 @@ interface QualifyingSite extends LiteralDynamicCodeText {
   readonly site: ts.CallExpression | ts.NewExpression;
 }
 
-/** Declaration-only Script eval has no observable result when the caller
- * discards completion and creating its fresh bindings can run no user code. */
-function privateEvalSites(entry: ts.SourceFile, held: ReadonlySet<ts.Node>): ReadonlySet<ts.CallExpression> {
+/** Declaration-only sites that need no separate called script. Private
+ * declarations are unobservable. Fresh caller vars take effect at the call. */
+function declarationEvalSites(entry: ts.SourceFile, held: ReadonlySet<ts.Node>, enabled: boolean) {
+  const localEvalVars = new Map<ts.CallExpression, LocalEvalVar>();
   const sites = new Set<ts.CallExpression>();
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && !held.has(node) && discardsValue(node)) {
+    if (ts.isCallExpression(node) && !held.has(node)) {
       const site = literalEvalSite(node);
+      if (site?.direct && !site.mayThrow && !hasScriptOnlyEarlyError(site.script.sourceFile)) {
+        const fresh = localEvalVar(node, site.script.sourceFile);
+        if (fresh) localEvalVars.set(node, fresh);
+      }
       if (
+        discardsValue(node) &&
         site &&
         !site.mayThrow &&
         runsInGlobalCode(node, true) &&
@@ -155,8 +165,8 @@ function privateEvalSites(entry: ts.SourceFile, held: ReadonlySet<ts.Node>): Rea
     }
     ts.forEachChild(node, visit);
   };
-  if (entry.text.includes("eval")) visit(entry);
-  return sites;
+  if (enabled && entry.text.includes("eval")) visit(entry);
+  return { privateEvalSites: sites, localEvalVars };
 }
 
 function privateDeclarations(script: ParsedEvalScript): boolean {
@@ -370,7 +380,7 @@ export function verifyLiteralDynamicCodeSources(
     publishingEvalSources,
     isolatedEvalOwners,
     callerEvalFunctions,
-    privateEvalSites: allowActivation ? privateEvalSites(entry, sites) : new Set<ts.CallExpression>(),
+    ...declarationEvalSites(entry, sites, allowActivation),
     ...(allowActivation
       ? syntaxErrorSites(entry)
       : { syntaxErrorEvalSites: new Set(), syntaxErrorFunctionSites: new Set() }),
@@ -426,7 +436,12 @@ export function literalDynamicCodeSiteRefusal(
         return siteRefusal("compound eval requires an unresolvable reference");
       // A receiver can escape without any operation capable of replacing eval.
       // Keep the independent pristine-binding check below and reject unknown dynamic code.
-      const written = !target && receiverMayWrite && !firstEvaluation(site, name);
+      const local = kind === "eval" && ts.isCallExpression(site) && code.localEvalVars?.has(site);
+      const written =
+        !target &&
+        receiverMayWrite &&
+        !firstEvaluation(site, name) &&
+        (!local || !checker || mayWriteGlobalKey(checker, sources, "eval", literalDynamicCodeCallees(code)));
       if (written || !ts.isIdentifier(name) || contracts.resolver.isPristineBuiltinGlobal?.(name) !== true)
         return siteRefusal(NOT_PRISTINE[kind]);
     }
@@ -483,6 +498,7 @@ export function literalEvalSites(code: LiteralDynamicCodeSites): readonly ts.Cal
   return [
     ...code.evalCalls.keys(),
     ...(code.privateEvalSites ?? []),
+    ...(code.localEvalVars?.keys() ?? []),
     ...(code.callerEvalFunctions?.keys() ?? []),
     ...(code.syntaxErrorEvalSites ?? []),
   ];
