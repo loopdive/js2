@@ -442,15 +442,15 @@ export function programObjects(
     functions = true;
     present = true;
   }
+  // (#8249) A with call resolves the callee as a value. Object.prototype.constructor
+  // can also yield Object without an explicit escape of the global identifier.
+  if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
+    methodValues.add("Object");
   // (#7709, #7933) A method name of a realm plain object or a keyed collection reads that method only where the
   // program holds its family (`var log`).
   for (const [name, families] of gatedMethodValues)
     if (families.some((family) => realmFamilies.has(family))) methodValues.add(name);
   if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
-  // (#8249) A with call resolves the callee as a value. Object.prototype.constructor
-  // can also yield Object without an explicit escape of the global identifier.
-  if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
-    methodValues.add("Object");
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   // Indirect Object(value) takes an arbitrary primitive too.
   if ((methodValues.has("valueOf") || methodValues.has("Object")) && realmFamilies.has("object"))
