@@ -45,6 +45,7 @@ import { fitsFunctionSourceText, functionSourceText } from "../../shared/contrac
 import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
 import { isStrictContext } from "../../shared/is-strict-function.js";
 import { publishingEvalNames, hasUnmodelledPublishingEval } from "./global-var-eval.js";
+import { provenBlockPublication } from "./block-publication.js";
 import { readsBeforeAnyCode } from "../analysis/first-evaluation.js";
 import { hasOnlyLexicalEvalBindings, mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
 import { mayWriteGlobalKey } from "../realm/builtin-global-binding.js";
@@ -402,6 +403,9 @@ export function literalDynamicCodeSiteRefusal(
     literalFunctionSites(code).length > 0 &&
     contracts.ambientThisMayBeGlobal &&
     (!checker || mayWriteGlobalKey(checker, sources, "Function", literalDynamicCodeCallees(code)));
+  const proven = code.publishingEvalSources?.size
+    ? provenBlockPublication(soleStartupScript(code, sources), code, contracts.resolver.isPristineBuiltinGlobal)
+    : undefined;
   const kinds = [
     ["eval", literalEvalSites(code), contracts.ambientThisMayBeGlobal],
     ["function", literalFunctionSites(code), receiverMayWriteFunction],
@@ -426,7 +430,7 @@ export function literalDynamicCodeSiteRefusal(
         return siteRefusal("compound eval requires an unresolvable reference");
       // A receiver can escape without any operation capable of replacing eval.
       // Keep the independent pristine-binding check below and reject unknown dynamic code.
-      const written = !target && receiverMayWrite && !firstEvaluation(site, name);
+      const written = site !== proven?.site && !target && receiverMayWrite && !firstEvaluation(site, name);
       if (written || !ts.isIdentifier(name) || contracts.resolver.isPristineBuiltinGlobal?.(name) !== true)
         return siteRefusal(NOT_PRISTINE[kind]);
     }
@@ -440,6 +444,7 @@ export function literalDynamicCodeSiteRefusal(
         contracts.scriptVarProperties,
         literalDynamicCodeCallees(code),
         contracts.resolver.foldsBuiltinMember,
+        proven,
       ))
   )
     return siteRefusal("global eval declarations: unmodelled binding or global object mutation (#7363)");

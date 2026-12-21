@@ -7,6 +7,7 @@ import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive
 import { catchParameterIsRedeclared } from "../../shared/var-declaration-lists.js";
 import { resolvesBelowScript } from "../analysis/ast-scope.js";
 import { mayWriteGlobalKey } from "../realm/builtin-global-binding.js";
+import type { BlockPublication } from "./block-publication.js";
 import { mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
 import { OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "../program/builtin-prototype-keys.js";
 import type { scriptVarProperties } from "../realm/script-var-properties.js";
@@ -137,10 +138,14 @@ export function hasUnmodelledPublishingEval(
   scriptVars: ScriptVarBindings | undefined,
   closedSites: ReadonlySet<ts.Node>,
   foldsBuiltinMember: ((id: ts.Identifier) => boolean) | undefined,
+  proof?: BlockPublication,
 ): boolean {
   const names = new Set([...evalSources.values()].flatMap((values) => [...values]));
   const owners = new Set(evalSources.keys());
-  const permitsDescriptorRead = (call: ts.CallExpression) => {
+  if (hasConflictingEvalVarUse(sources, owners, names, scriptVars)) return true;
+  const publication = proof && owners.size === 1 && owners.has(proof.body) ? proof : undefined;
+  const permitsRealmAccess = (call: ts.CallExpression) => {
+    if (call === publication?.definition) return true;
     const member = call.expression,
       key = call.arguments[1];
     return (
@@ -156,13 +161,13 @@ export function hasUnmodelledPublishingEval(
     );
   };
   return (
-    hasConflictingEvalVarUse(sources, owners, names, scriptVars) ||
     mayObserveUnmodelledEvalRealm(
       sources,
       owners,
       new Set([...names, ...(scriptVars?.names ?? [])]),
-      permitsDescriptorRead,
+      permitsRealmAccess,
+      publication?.privateLiterals,
     ) ||
-    [...names, "__proto__"].some((name) => mayWriteGlobalKey(checker, sources, name, closedSites))
+    (!publication && [...names, "__proto__"].some((name) => mayWriteGlobalKey(checker, sources, name, closedSites)))
   );
 }
