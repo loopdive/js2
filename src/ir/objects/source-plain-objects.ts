@@ -426,8 +426,7 @@ export function programObjects(
   // concat's body needs. A read of the property alone still returns the builtin.
   if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
   if (mathOwnProperties) realmFamilies.add("math");
-  // TypedArrays hold their buffer (#7978) and share Array.prototype.toString (#8187).
-  if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
+  reserveArrayDependencies(realmFamilies, namesSymbol, memberNames);
   // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its
   // @@iterator, which is their `values` read as a value.
   if ((namesArrayIterationKind || iteratorKey) && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {
@@ -530,4 +529,16 @@ function reserveArrayWrappers(
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
     if (methodValues.has("concat")) wrappers.add(WRAPPER_OF_PRIMITIVE.string);
   }
+}
+
+/** Include arrays returned by built-ins before selecting their iterator and wrapper dependencies. */
+function reserveArrayDependencies(
+  realmFamilies: Set<RealmFamily>,
+  namesSymbol: boolean,
+  memberNames: ReadonlySet<string>,
+): void {
+  // TypedArrays hold their buffer (#7978) and share Array.prototype.toString (#8187).
+  if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
+  // RegExp.prototype[@@split] creates an Array even when no Array literal or exec appears.
+  if (namesSymbol && memberNames.has("split") && realmFamilies.has("regexp")) realmFamilies.add("array");
 }

@@ -36,33 +36,9 @@ function advance(
     numberConst(Number.MAX_SAFE_INTEGER, limit),
     b.intrinsic(instr, "math.min", [positive, limit], index),
   ];
-  const p = positions(b.fresh, body),
-    at = p.integer(index),
-    one = p.constant(1);
-  const surrogate = (position: IrValueId, low: number) => {
-    const [unit, lo, hi, within] = Array.from({ length: 4 }, b.fresh);
-    body.push(realmCall("js.object.string-char-code-at", [subject, position], unit));
-    const code = p.integer(unit);
-    const lower = p.constant(low),
-      upper = p.constant(low + 0x400);
-    body.push(
-      { kind: "binary", op: "i32.ge_u", lhs: code, rhs: lower, result: lo, resultType: BOOLEAN },
-      { kind: "binary", op: "i32.lt_u", lhs: code, rhs: upper, result: hi, resultType: BOOLEAN },
-      { kind: "binary", op: "i32.and", lhs: lo, rhs: hi, result: within, resultType: BOOLEAN },
-    );
-    return within;
-  };
-  const high = surrogate(at, 0xd800),
-    low = surrogate(p.add(at, one), 0xdc00);
-  const [pair, two] = [b.fresh(), b.fresh()];
-  body.push(
-    { kind: "binary", op: "i32.and", lhs: high, rhs: low, result: pair, resultType: BOOLEAN },
-    { kind: "binary", op: "i32.and", lhs: pair, rhs: unicode, result: two, resultType: BOOLEAN },
-  );
-  const amount = p.asNumber(p.select(two, p.constant(2), one));
   return [
     ...body,
-    { kind: "binary", op: "f64.add", lhs: index, rhs: amount, result: next, resultType: F64 },
+    ...advanceIndex(b, subject, unicode, index, next),
     b.intrinsic(instr, "js.number.box", [next], boxed),
     ...setLastIndex(b, regexp, last.key, boxed),
   ];
@@ -153,4 +129,40 @@ export function globalMatch(
       CARRIER,
     ),
   ];
+}
+
+/** AdvanceStringIndex returns the next cursor without writing the observable matcher. */
+export function advanceIndex(
+  b: ObjectStaticBuilders,
+  subject: IrValueId,
+  unicode: IrValueId,
+  index: IrValueId,
+  next: IrValueId,
+): IrInstr[] {
+  const body: IrInstr[] = [];
+  const p = positions(b.fresh, body),
+    at = p.integer(index),
+    one = p.constant(1);
+  const surrogate = (position: IrValueId, low: number) => {
+    const [unit, lo, hi, within] = Array.from({ length: 4 }, b.fresh);
+    body.push(realmCall("js.object.string-char-code-at", [subject, position], unit));
+    const code = p.integer(unit);
+    const lower = p.constant(low),
+      upper = p.constant(low + 0x400);
+    body.push(
+      { kind: "binary", op: "i32.ge_u", lhs: code, rhs: lower, result: lo, resultType: BOOLEAN },
+      { kind: "binary", op: "i32.lt_u", lhs: code, rhs: upper, result: hi, resultType: BOOLEAN },
+      { kind: "binary", op: "i32.and", lhs: lo, rhs: hi, result: within, resultType: BOOLEAN },
+    );
+    return within;
+  };
+  const high = surrogate(at, 0xd800),
+    low = surrogate(p.add(at, one), 0xdc00);
+  const [pair, two] = [b.fresh(), b.fresh()];
+  body.push(
+    { kind: "binary", op: "i32.and", lhs: high, rhs: low, result: pair, resultType: BOOLEAN },
+    { kind: "binary", op: "i32.and", lhs: pair, rhs: unicode, result: two, resultType: BOOLEAN },
+  );
+  const amount = p.asNumber(p.select(two, p.constant(2), one));
+  return [...body, { kind: "binary", op: "f64.add", lhs: index, rhs: amount, result: next, resultType: F64 }];
 }

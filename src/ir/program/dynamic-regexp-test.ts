@@ -467,24 +467,7 @@ export function regexpMatchOrSearch(
   if (!holdsRegExpExec(b.program.objects))
     return unsupported("in a program whose RegExp literals may need indices")(result);
   const [subject, name, key, flags, text, ref, reg] = Array.from({ length: 7 }, b.fresh);
-  const builtin: Arm = (r) =>
-    requireRegExp(
-      b,
-      instr,
-      reg,
-      (v) => builtinExec(b, instr, reg, subject, "js.object.regexp-exec", [], v),
-      (v) => typeErrorAnswer(b, call.instr, "RegExp exec requires a RegExp receiver", v),
-      r,
-    );
-  const once: Arm = (r) =>
-    execDispatch(
-      b,
-      instr,
-      reg,
-      (exec, v) => programExec(b, call, reg, exec, subject, (value, t) => [carried(value, t)], v),
-      builtin,
-      r,
-    );
+  const once = observableExec(b, call, reg, subject);
   const match: Arm = (r) => {
     if (method === "search") return regexpSearchResult(b, instr, reg, once, r);
     const body: IrInstr[] = [
@@ -530,4 +513,28 @@ export function regexpMatchOrSearch(
     b.branch(defaultMatch, (v) => [carried(pattern, v)], fresh, reg, CARRIER),
     ...match(result),
   ];
+}
+
+/** Resolve exec anew on each call, validating the result before the next property read. */
+export function observableExec(b: ObjectStaticBuilders, call: BuiltinCall, reg: IrValueId, subject: IrValueId): Arm {
+  const { instr } = call;
+  const builtin: Arm = (r) =>
+    requireRegExp(
+      b,
+      instr,
+      reg,
+      (v) => builtinExec(b, instr, reg, subject, "js.object.regexp-exec", [], v),
+      (v) => typeErrorAnswer(b, call.instr, "RegExp exec requires a RegExp receiver", v),
+      r,
+    );
+  const once: Arm = (r) =>
+    execDispatch(
+      b,
+      instr,
+      reg,
+      (exec, v) => programExec(b, call, reg, exec, subject, (value, t) => [carried(value, t)], v),
+      builtin,
+      r,
+    );
+  return once;
 }
