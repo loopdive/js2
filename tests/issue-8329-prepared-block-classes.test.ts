@@ -164,6 +164,19 @@ function f(v) {
 f(3);
 var out = r.join();`,
   ],
+  [
+    "a class statement that ends a function body, and its definition's abrupt completions",
+    `var r = [];
+function f(x) { r.push("f"); class C extends x {} }
+function t(fn) { try { fn(); return "none"; } catch (e) { return e instanceof TypeError ? "TypeError" : "other"; } }
+r.push(t(function () { class C extends 1 {} }));
+r.push(t(function () { var k = { toString() { throw new TypeError("k"); } }; class C { [k]() {} } }));
+r.push(t(() => { class C { static get [r.push("key")]() { return 1; } } }));
+r.push(f(Object));
+var h = function () { if (r.length) { class D { m() { return 7; } } r.push(new D().m()); } };
+h();
+var out = r.join();`,
+  ],
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
 it.each([
@@ -193,6 +206,7 @@ it.each([
     "a spread argument in `super(…)`",
   ],
   ["a field in a nested class", "function f() { class C { x = 1; } return new C(); }\nf();", "has a field"],
+  ["a field in a nested class nothing reads", "function f() { class C { static x = 1; } }\nf();", "has a field"],
 ])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),

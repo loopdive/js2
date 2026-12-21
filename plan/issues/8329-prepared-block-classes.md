@@ -1,7 +1,8 @@
 ---
 id: 8329
 title: "Prepared IR path: a class in a block or function is a class value (members as closures of the code that evaluates the class)"
-status: in-progress
+status: done
+completed: 2026-12-21
 assignee: ttraenkler/claude-ir-8329-block-classes
 created: 2026-12-21
 updated: 2026-12-21
@@ -134,3 +135,85 @@ Against node, compiled on the Prepared path:
 - One callee rule in the trampoline (unit or closure), one member contract for both.
 - `selfContainedClass` and `misplaced` are deleted, not kept beside the new path.
 - No new module, no budget grant beyond what the ratchets report.
+
+## Result (2026-12-21)
+
+Runs: `.tmp/run.sh` (the runner on `TEST262_COMPILER_PATH=ir`, standalone, `POOL=1`, honest oracle), base = main
+`3e17f75b7d`, head = this branch with main `adcc447cba` merged. Main moved between the two; no row below depends on
+that, except where said.
+
+### test262 `language/`: every file with a nested class (433)
+
+The list is static: a class declaration that is not a top-level statement, a class expression inside a function or a
+class, or a class expression that reads its own name (`.tmp/cands.mts`).
+
+| | pass | compile_error | fail | compile_timeout |
+|---|---|---|---|---|
+| base | 133 | 285 | 15 | 0 |
+| head | 155 | 262 | 14 | 2 |
+
+No pass became a non-pass. New passes: `statements/class` 13, `expressions/class` 5,
+`computed-property-names/class` 4, all among the 65 below.
+
+65 of the 433 stopped at one of the three refusals at base. At head:
+
+- 22 pass;
+- 27 reach the next select refusal: a private name (10), the class's name read in its heritage or a computed key
+  (3), a field (3), a realm built-in heritage (`Error`, `Proxy`: 3), a `super` property (2), a heritage that makes a
+  function (2), an async method (1), an async closure at top level (1), a write of the class's name (2: one by the
+  class rule, one by `const-write` for an expression's inner name);
+- 14 compile and stop at run time, each at a named abort and none with a wrong answer: a class in a generator
+  function whose definition crosses a `yield` (8: the generator frame holds no cell and no string, a limit of #8123
+  that a `let` captured across a `yield` has as well), ToPropertyKey of an object without `toString` (4), a heritage
+  that is a bound function, a Proxy or a generator function (2);
+- 2 time out compiling (a typed-array constructor in a parameter as the heritage). In one run they compiled in 27 s
+  and stopped at a named run-time abort. Every file that includes `testTypedArray.js` is this slow: a file without
+  a class, `TypedArrayConstructors/ctors/length-arg/init-zeros.js`, times out at 10 s on base and head alike.
+
+Of the other 235 non-passing files, 219 are unchanged. 16 were not refused by a class rule on base: 15 aborted when the
+function that holds the class ran ("unexpected statement before tail (ClassDeclaration)") and 1 failed to lower its
+top-level block: a nested declaration that
+nothing reads and that has no method was outside the class rules. They are refused at select now, by the member
+they have (a field, a static block, a computed field key). One of them is why: without that rule
+`elements/static-field-initializer-error.js` passed with its field dropped.
+
+### The harness shape (`temporalHelpers.js`, `class MySubclass extends construct`)
+
+The 63 rows of Session E's `probe-ir-results-m1.jsonl` (main `f7a235c5be`) that stopped at "declared inside a block
+or function" (9 `Array/fromAsync`, 54 `Temporal`): none passes, as expected. 62 reach the next refusal, "class
+MySubclass has a spread argument in `super(…)`" (#8337); 1 (`fromAsync/this-constructor-with-bad-length-setter.js`)
+reaches "closure must have a return type annotation" (an async closure at top level).
+
+The shape itself, with fixed argument counts, agrees with node: the first row of
+`tests/issue-8329-prepared-block-classes.test.ts`.
+
+### Tests
+
+`tests/issue-8329-prepared-block-classes.test.ts` (8 agreement programs against node, 6 select refusals). Rows of
+`issue-7840`, `issue-8159` and `issue-8192` that asserted the deleted refusals are removed or turned into agreement
+rows. `issue-7844`, `issue-7961`, `issue-8124`, `issue-8167` pass unchanged.
+
+### Deviations from the plan, and why
+
+- **A member closure has a derived identity, not its member's source identity.** The source-unit validators
+  (`population.ts`, the ABI plan, `appendLiftedSourceProvenance`) require a unit as the lexical owner of a source
+  body. Consequence: `declarationOf` has no entry for a member closure, so the carrier landing of its `return` is
+  named by `isMemberClosure` in `source-dynamic-contracts.ts`. Follow-up: give member closures source identity.
+- **`isMemberClosure` is the one statement of "which members are closures"**, asked by `from-ast.ts` (identity),
+  `source-closure-invocation.ts` (every parameter is fixed: only the trampoline calls) and the landing rule.
+- **`collectMutatedLetNames`** counts a write from a constructor or an accessor as a closure's write (it counted a
+  method's only), on the Prepared path.
+- **`referencesOwnSuper`**: the home-object check of an object-literal method no longer sees the `super(…)` of a
+  class nested in it.
+- **A value id of 0 is a value.** `emitClassValue` and `classHeritageAlgorithm` tested the heritage by truthiness;
+  a heritage that is a function's first parameter was linked to nothing (the prototype chain by accident of order,
+  the constructor's [[Prototype]] not at all).
+- **A class statement that ends a function body** is a fall-through tail (`isPreparedFallthroughTail`).
+- `from-ast.ts` grows by 30 lines (granted above).
+
+### Follow-ups
+
+- #8337: `new F(...xs)` and `super(...xs)`, on #8316's collector. It is the next stop of all 62 harness rows.
+- Top-level class declarations as closures of the module-init code, which deletes the unit half of the trampoline.
+- Source identity for member closures (finer refusal ownership inside a member).
+- A cell in a generator frame (the 8 generator rows; also `let` captured across a `yield`).

@@ -163,7 +163,7 @@ function classRefusal(
 /**
  * The reads of a class's value: a declaration's binding's, or the binding a class expression initializes, or the
  * expression itself in any other position. Undefined: the class takes no part in the value path (an unread
- * declaration without member units, which evaluates nothing observable).
+ * top-level declaration without member units, which evaluates nothing observable; (#8329) a nested one is a value).
  */
 interface ClassBindingReads {
   readonly reads: readonly ts.Node[];
@@ -187,7 +187,9 @@ function bindingReads(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): C
 }
 
 const membersOnly = (node: ts.ClassLikeDeclaration): ClassBindingReads | undefined =>
-  node.members.some(isClassMemberDeclaration) || classHeritage(node) ? { reads: [], written: false } : undefined;
+  node.members.some(isClassMemberDeclaration) || classHeritage(node) || !ts.isSourceFile(node.parent)
+    ? { reads: [], written: false }
+    : undefined;
 
 /** A member the value path does not define yet; a TypeScript signature or index signature defines nothing. */
 function memberRefusal(member: ts.ClassElement): string | undefined {
