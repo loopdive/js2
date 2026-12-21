@@ -1,0 +1,124 @@
+---
+id: 8332
+title: "Prepared: Uint8Array to and from base64 and hex (ES2026)"
+status: done
+completed: 2026-12-21
+created: 2026-12-21
+updated: 2026-12-21
+priority: medium
+horizon: m
+feasibility: hard
+reasoning_effort: max
+task_type: feature
+area: ir
+language_feature: uint8array-base64
+sprint: current
+goal: ir-full-coverage
+related: [7978, 8070, 8098, 8168]
+assignee: "ttraenkler/senior-dev-8332"
+# 2026-12-21 (#8332): +19 lines: the catalog rows of Uint8Array's two statics and its prototype's four methods (their
+# Method lists, their native-member entries, their properties and member rows in `typedArrayRows`). The catalog is the
+# only place a realm row can be declared; the names and lengths live in realm-buffer-family.ts, every algorithm in
+# src/ir/program/ and the bodies in src/runtime/wasmgc/values/.
+loc-budget-allow:
+  - src/runtime/contracts/native-realm-catalog.ts
+---
+
+# #8332 — Uint8Array base64 and hex on the Prepared path
+
+## Problem
+
+ES2026 adds six built-ins to Uint8Array (§23.3): `Uint8Array.fromBase64`, `Uint8Array.fromHex`, and
+`Uint8Array.prototype.setFromBase64`, `setFromHex`, `toBase64`, `toHex`. The realm of the Prepared path had none of
+them.
+
+Measured 2026-12-21 on main f7a235c5be, `TEST262_COMPILER_PATH=ir`, target standalone, the 68 files under
+`test/built-ins/Uint8Array/` (run `probe-ir-results-m1.jsonl`, the lead's baseline): 4 pass. The other 64 by first
+failure:
+
+| Bucket | Files | Cause |
+| --- | --- | --- |
+| a thrown value the harness cannot read | 40 | the method is `undefined`: the call's TypeError or the assertion's Test262Error |
+| `unmodelled:%TypedArray%` | 18 | `Uint8Array.fromHex` is read through to the identity-only %TypedArray% |
+| `dyn.json_stringify` | 2 | an assertion that failed formats its message |
+| compile timeout (10 s) | 2 | not related to these built-ins |
+| `class … extends Uint8Array` (#8167) | 2 | `ignores-receiver.js` subclasses Uint8Array |
+
+## Implementation Plan
+
+### Where the byte loop lives
+
+Decision: in a runtime body under `src/runtime/wasmgc/values/`, not in IR nodes.
+
+- No step of the loops can run the program's code. Every observable step (the receiver's validation, the String test,
+  the options' Gets, the bounds test, the throw) comes before or after the loop. That is the split the buffer family
+  already has: the legalization writes the steps that can call the program, the realm's bodies own the steps on the
+  internal slots (`dynamic-buffer.ts`, `realm-typed-array-bodies.ts`).
+- As IR nodes, each byte would be a realm call (`js.object.typed-array-set`, an f64 index and an f64 value), each code
+  unit another, and the decoder's state (chunk, chunk length, read, written) four slots of every calling function,
+  inlined at every call site.
+- Base64 and hex share one structure (validate, decode under a maximum length, write), so one body builder serves
+  both: the alphabet is a selector the body reads.
+
+### Structure
+
+- **Contracts** (`realm-buffer-family.ts`, next to the TypedArray contracts; `manifest.ts`,
+  `ordinary-object-callables.ts`, `native-realm-buffers.ts`): the alphabets and last-chunk modes as selector lists, and
+  three contracts.
+  - `js.object.uint8-array-decoded-length(text, alphabet, lastChunkHandling, maxLength) -> length`: the length of
+    [[Bytes]], -1 for a SyntaxError.
+  - `js.object.uint8-array-decode(text, alphabet, lastChunkHandling, into) -> read`: the same decoding written into a
+    Uint8Array, whose length is the maximum length; [[Read]].
+  - `js.object.uint8-array-encode(typedArray, alphabet, omitPadding) -> text`.
+- **Why two decode contracts.** A realm call answers one value and FromBase64's record has three ([[Read]], [[Bytes]],
+  [[Error]]). `fromBase64` needs the length before it can allocate a buffer of exactly that size, so a counting pass
+  exists anyway; `setFromBase64` uses the same pass for `written` and the error. Both passes are one loop
+  (`decodingBody`) that differs in what it does with a byte and what it answers. Rejected: packing three fields into
+  one number (62 bits do not fit an f64), a mutable global for the second answer, a scratch object per call.
+- **Bodies** (`src/runtime/wasmgc/values/`, three new modules, one concern each):
+  - `realm-uint8-array-alphabets.ts`: one table-driven character translation (`translated`) that serves the base64
+    alphabets both ways, hex both ways and the whitespace test.
+  - `realm-uint8-array-decode.ts`: `hexDecoding`, `base64Decoding` (the specification's loop, chunk by chunk, so
+    [[Read]] moves only past a whole chunk and bytes before an error stay written) and `partialChunk`
+    (DecodeBase64Chunk).
+  - `realm-uint8-array-encode.ts`: one encoder loop over groups of 1 byte (hex) or 3 bytes (base64).
+- **IR** (`src/ir/program/dynamic-uint8-array-text.ts`, new, beside `dynamic-typed-array-methods.ts`): one algorithm per
+  shape, parameterised by the form (`TextForm`: base64 reads options, hex has constants): `from`, `setFrom`, `to`.
+  Shared steps: `validateUint8Array`, `whereString`, `option` (GetOptionsObject, Get, then `oneOf` or ToBoolean),
+  `decoded` (the count, the SyntaxError).
+- **Catalog** (`native-realm-catalog.ts`, in `typedArrayRows` at the Uint8Array constructor): the two statics and four
+  methods as rows and as own properties of %Uint8Array% and %Uint8Array.prototype%; rungs in
+  `dynamic-prototype-methods.ts`; the pinned owners in `native-realm-requirements.ts` become one list
+  (`TYPED_ARRAY_FUNCTION_OWNERS`).
+
+### Reuse, and duplicates removed
+
+- Reused: `requireReceiverBrand`, `requireInBounds`, `arrayLength`, `allocated`, `getNamed`, the realm error answers,
+  identity rungs, the kind chains, `localSlotTable`, `carrierOf`.
+- `dataObject` (`dynamic-realm-calls.ts`): OrdinaryObjectCreate plus CreateDataProperty of named values. It replaces
+  the two hand-written copies (`iterResult`, `settledObject`) and builds `{ read, written }`.
+- `incompatibleReceiver` (`dynamic-builtin-methods.ts`): the one text of the incompatible-receiver TypeError.
+
+### Specification order (each has a test)
+
+- `toBase64`: ValidateUint8Array, GetOptionsObject, `alphabet`, `omitPadding`, then the bounds test.
+- `fromBase64`: String test (no ToString), GetOptionsObject, `alphabet`, `lastChunkHandling`, decode, SyntaxError,
+  then a new Uint8Array (never `this`'s construction).
+- `setFromBase64`: ValidateUint8Array, String test, the options, the bounds test, decode at most the receiver's length,
+  write, then the SyntaxError, else `{ read, written }`.
+- An option's value is compared as a String, never converted; a non-object `options` is a TypeError before any Get.
+- Whitespace is TAB, LF, FF, CR and SPACE only.
+
+### Acceptance
+
+- Correctness: `tests/issue-8332-prepared-uint8array-base64-hex.test.ts` passes on the Prepared path; the 68 test262
+  files pass except those blocked outside this issue; no file of the list goes from pass to not pass.
+- Code quality: one decode loop per alphabet family and one encode loop, each written once for both answers; one
+  algorithm per built-in shape for both forms; no third copy of the data-object builder; no new IR instruction kind;
+  each new file under 450 lines.
+
+## Result
+
+Filled in below after the run.
+
+Test: `tests/issue-8332-prepared-uint8array-base64-hex.test.ts`.

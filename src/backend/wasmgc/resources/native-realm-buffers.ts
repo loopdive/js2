@@ -5,7 +5,7 @@
  * contracts and the prototypes' getters, which the kernel's entries call (`NativeBuiltinFunctionDependencies.algorithms`),
  * and a TypedArray's internal methods, which the kernel entries a TypedArray changes ask first
  * ({@link withTypedArrayAccessOf}). Reserved before the kernel, which admits the subtype, and filled once the kernel
- * they read exists. The bodies are `realm-buffer-bodies.ts` and `realm-typed-array-*.ts`.
+ * they read exists. The bodies are `realm-buffer-bodies.ts`, `realm-typed-array-*.ts` and `realm-uint8-array-*.ts`.
  */
 import { irIntrinsicFuncRef } from "../../../ir/core/callable-bindings.js";
 import { asVal, type IrType } from "../../../ir/core/types.js";
@@ -58,6 +58,11 @@ import {
   buildTypedArrayKeyDefinition,
   type TypedArrayKeyOperands,
 } from "../../../runtime/wasmgc/values/realm-typed-array-keys.js";
+import {
+  buildUint8ArrayDecodeDefinition,
+  buildUint8ArrayDecodedLengthDefinition,
+} from "../../../runtime/wasmgc/values/realm-uint8-array-decode.js";
+import { buildUint8ArrayEncodeDefinition } from "../../../runtime/wasmgc/values/realm-uint8-array-encode.js";
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type {
   FunctionReservation,
@@ -100,6 +105,9 @@ const TYPED_ARRAY_BODIES: Readonly<
   "js.object.typed-array-buffer": buildTypedArrayBufferDefinition,
   "js.object.typed-array-byte-offset": buildTypedArrayByteOffsetDefinition,
   "js.object.typed-array-out-of-bounds": buildTypedArrayOutOfBoundsDefinition,
+  "js.object.uint8-array-decoded-length": buildUint8ArrayDecodedLengthDefinition,
+  "js.object.uint8-array-decode": buildUint8ArrayDecodeDefinition,
+  "js.object.uint8-array-encode": buildUint8ArrayEncodeDefinition,
 };
 const declared = (types: readonly IrType[]): ValType[] => types.map((type) => asVal(type)!);
 const declaration = (feature: OrdinaryObjectRuntimeFeature) =>

@@ -174,6 +174,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.some%",
       // (#8122) Array.prototype.sort
       "%Array.prototype.sort%",
+      "%Array.prototype.toLocaleString%",
       "%Array.prototype.values%",
       "%Date%",
       "%Date.UTC%",
@@ -226,6 +227,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%BigInt.prototype.toString%",
       "%BigInt.prototype.valueOf%",
       "%Symbol%",
+      "%Symbol.for%",
+      "%Symbol.keyFor%",
       "%Symbol.prototype.toString%",
       "%Symbol.prototype.valueOf%",
       "%get Symbol.prototype.description%",
@@ -347,6 +350,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get TypedArray.prototype.byteLength%",
       "%get TypedArray.prototype.byteOffset%",
       "%get TypedArray.prototype.length%",
+      "%get TypedArray.prototype.Symbol.toStringTag%",
       // (#8070) %TypedArray.prototype%'s methods, each validating its receiver
       "%TypedArray.prototype.at%",
       "%TypedArray.prototype.copyWithin%",
@@ -383,6 +387,13 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%TypedArray.of%",
       "%Int8Array%",
       "%Uint8Array%",
+      // (#8332) Uint8Array's own base64 and hex built-ins
+      "%Uint8Array.prototype.setFromBase64%",
+      "%Uint8Array.prototype.setFromHex%",
+      "%Uint8Array.prototype.toBase64%",
+      "%Uint8Array.prototype.toHex%",
+      "%Uint8Array.fromBase64%",
+      "%Uint8Array.fromHex%",
       "%Int16Array%",
       "%Uint16Array%",
       "%Int32Array%",
