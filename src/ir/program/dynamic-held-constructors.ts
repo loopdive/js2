@@ -3,7 +3,7 @@
  * (#8142) The realm constructors a value of the program may be, called and constructed through that value
  * (`[].map(String)`, `var N = Number; new N(1)`): by the callee's identity with the realm's function object, each is
  * the construction its family writes for the global's own call or `new` (`dynamic-realm-construction.ts`). Held: the
- * wrapper constructors the source reads as a value (`ProgramObjects.methodValues`, `source-plain-objects.ts`).
+ * wrapper constructors and Object read as values (`ProgramObjects.methodValues`, `source-plain-objects.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
@@ -20,9 +20,9 @@ import { CARRIER } from "./dynamic-value-types.js";
 
 /** The realm constructors a value of `program` may be whose call and `new` the realm answers. */
 const heldConstructors = (program: LegalizationProgram): readonly RealmConstructor[] =>
-  NATIVE_WRAPPER_CONSTRUCTORS.filter((name) => program.objects.methodValues.has(name)).map(
-    (name) => realmConstructorId(name)!,
-  );
+  [...NATIVE_WRAPPER_CONSTRUCTORS, "Object"]
+    .filter((name) => program.objects.methodValues.has(name))
+    .map((name) => realmConstructorId(name)!);
 
 /** The [[Call]] rungs of the held constructors: each reads no `this`, and has its [[Construct]] here. */
 export const heldConstructorRungs = (program: LegalizationProgram): BuiltinRung[] =>
