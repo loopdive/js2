@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { hasAsyncModifier } from "./promise-delay.js";
 import { ts } from "../../ts-api.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -77,7 +78,4 @@ export const isSyncGeneratorDeclaration = (node: ts.Node): boolean =>
  * promise, which the Prepared path admits as a function value over a coroutine (`generator-closures.ts`).
  */
 export const isAsyncFunction = (node: ts.Node): node is ts.FunctionLikeDeclaration =>
-  ts.isFunctionLike(node) &&
-  !(node as ts.FunctionLikeDeclaration).asteriskToken &&
-  ts.canHaveModifiers(node) &&
-  ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) === true;
+  ts.isFunctionLike(node) && !(node as ts.FunctionLikeDeclaration).asteriskToken && hasAsyncModifier(node);

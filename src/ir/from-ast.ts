@@ -3267,8 +3267,6 @@ interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLow
   readonly stringLiteralLens?: ReadonlyMap<string, number>;
   /** Slice 7a (#1169f): `lowerYield` refuses a `yield` outside a generator; `lowerEarlyReturn` one inside it. */
   readonly funcKind: "regular" | "generator" | "async";
-  /** (#8333) The body unit of an async function: a generator frame whose suspensions are its `await`s. */
-  readonly coroutine?: true;
   /** Optional-chain nullability check (#1281). When absent, `?.` / `?.()` throw to legacy. */
   readonly checker?: ts.TypeChecker;
   /** (#4218) Backend-selected oracle threaded from AstToIrOptions (see there). */
@@ -4976,7 +4974,8 @@ function checkLogicalVectorConsumption(cx: LowerCtx): void {
 function lowerAwaitExpression(expr: ts.AwaitExpression, cx: LowerCtx, hint: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerAwaitExpression(expr, cx, hint));
-  if (cx.coroutine) return lowerSuspension(expr.expression, cx);
+  // (#8333) A generator frame with an `await` is an async function's coroutine: the frame suspends with the value.
+  if (cx.funcKind === "generator") return lowerSuspension(expr.expression, cx);
   if (cx.funcKind !== "async") {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: await outside an async function (${cx.funcName})`);
   }
@@ -10884,6 +10883,8 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
     withNodeSourceSite(cx, stmt, () => lowerForOfStatement(stmt, cx));
     return;
   }
+  // (#8333) `for await` iterates by @@asyncIterator and awaits each result, which this sync iteration does not.
+  if (stmt.awaitModifier) demoteToLegacy("body-shape-rejected", `ir/from-ast: for await (${cx.funcName})`);
   // 1. Lower the iterable. Pass an externref hint — the actual IR type
   //    is inferred from the lowered value.
   const iterableV = lowerExpr(stmt.expression, cx, irVal({ kind: "externref" }));
@@ -16766,13 +16767,11 @@ function liftClosureBody(
   }
 
   if (isAsyncFunction(expr)) {
+    generatorClosures.refuseThrowingAsyncEntry(expr.parameters, liftedName);
     const lowerBody = (unit: LowerCtx): void =>
       ts.isBlock(body)
         ? lowerStatementList(body.statements, unit)
-        : unit.builder.terminate({
-            kind: "return",
-            values: [coerceReturnValue(lowerExpr(body, unit, irDynamic()), unit, body)],
-          });
+        : terminateImplicitSourceReturn(unit, [coerceReturnValue(lowerExpr(body, unit, irDynamic()), unit, body)]);
     lowerGeneratorClosureStart(lowerBody, selfV, dynamicFunctionObject(builder, selfV, signature), innerCx, true);
   } else if (ts.isArrowFunction(expr) && !ts.isBlock(body)) {
     if (signature.returnType === null) {
@@ -16831,7 +16830,6 @@ function lowerGeneratorClosureStart(
       funcName,
       funcKind: "generator",
       argumentsFrame,
-      ...(coroutine ? { coroutine: true as const } : {}),
     }),
     storeSlot: (binding, body) => lowerMutableParameterStorage(binding, body, body.funcName, body.scope, body.builder),
     lowerBody,

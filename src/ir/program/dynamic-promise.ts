@@ -18,12 +18,7 @@ import {
   newPromiseCapability,
   speciesConstructor,
 } from "./dynamic-promise-capability.js";
-import {
-  createResolvingFunctions,
-  enqueueReactionJob,
-  enqueueThenableJob,
-  settlePromise,
-} from "./dynamic-promise-jobs.js";
+import { createResolvingFunctions, reactTo, enqueueThenableJob, settlePromise } from "./dynamic-promise-jobs.js";
 import {
   REALM_TYPE_ERROR,
   attempt,
@@ -36,7 +31,6 @@ import {
   vectorOf,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
-import { AWAIT_ALGORITHMS } from "./dynamic-async-functions.js";
 import { PROMISE_FINALLY_ALGORITHMS } from "./dynamic-promise-finally.js";
 import { PROMISE_STATIC_ALGORITHMS } from "./dynamic-promise-statics.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
@@ -149,33 +143,13 @@ function handlerOf(b: ObjectStaticBuilders, instr: IrInstr, handler: IrValueId, 
 }
 
 /**
- * PerformPromiseThen's steps 9-12 (§27.2.5.4.1) for `reaction` on `promise`: appended while the promise is pending,
- * else its job enqueued with the promise's result.
- */
-export function reactTo(b: ObjectStaticBuilders, instr: IrInstr, promise: IrValueId, reaction: IrValueId): IrInstr[] {
-  const [state, pending, isPending, settledWith] = Array.from({ length: 4 }, b.fresh);
-  return [
-    realmCall("js.object.promise-state", [promise], state),
-    numberConst(PROMISE_STATE.pending, pending),
-    { kind: "binary", op: "f64.eq", lhs: state, rhs: pending, result: isPending, resultType: BOOLEAN },
-    statementIf(
-      isPending,
-      [realmCall("js.object.promise-react", [promise, reaction])],
-      [
-        realmCall("js.object.promise-result", [promise], settledWith),
-        ...enqueueReactionJob(b, instr, state, reaction, settledWith),
-      ],
-    ),
-  ];
-}
-
-/**
- * §27.2.5.4 Promise.prototype.then(onFulfilled, onRejected) on the promise `promise`, with the derived promise's
- * `capability`: PerformPromiseThen's reaction ({@link reactTo}).
+ * §27.2.5.4 Promise.prototype.then(onFulfilled, onRejected) on the promise `promise` in the f64 `state`, with the
+ * derived promise's `capability`: PerformPromiseThen's reaction ({@link reactTo}).
  */
 function performThen(
   b: ObjectStaticBuilders,
   { instr, receiver: promise, args }: BuiltinCall,
+  state: IrValueId,
   capability: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
@@ -193,7 +167,7 @@ function performThen(
     ...handlerOf(b, instr, onFulfilled.value, fulfilled),
     ...handlerOf(b, instr, onRejected.value, rejected),
     ...vectorOf(b, [resolve.value, reject.value, fulfilled, rejected], reaction),
-    ...reactTo(b, instr, promise, reaction),
+    ...reactTo(b, instr, promise, state, reaction),
     carried(derived.value, result),
   ];
 }
@@ -205,7 +179,7 @@ function then(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): Ir
   const perform: Arm = (r) => [
     ...speciesConstructor(b, instr, receiver, ctor),
     ...newPromiseCapability(b, instr, ctor, capability),
-    ...performThen(b, call, capability, r),
+    ...performThen(b, call, state, capability, r),
   ];
   return [
     realmCall("js.object.promise-state", [receiver], state),
@@ -253,5 +227,4 @@ export const PROMISE_ALGORITHMS: readonly PromiseAlgorithm[] = [
   { id: PROMISE_ABSTRACT_FUNCTIONS.executor.id, algorithm: capabilityExecutor },
   ...PROMISE_STATIC_ALGORITHMS,
   ...PROMISE_FINALLY_ALGORITHMS,
-  ...AWAIT_ALGORITHMS,
 ];

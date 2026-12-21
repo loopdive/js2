@@ -290,8 +290,9 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. (#7926) A parameter's default is evaluated in the body's
  * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). A rest
- * parameter, an async literal and a generator other than a function expression or an object method have no such
- * contract; (#8123) a sync generator expression and (#8124) generator method have it (`generator-closures.ts`).
+ * parameter, an async generator and a generator other than a function expression or an object method have no such
+ * contract; (#8123) a sync generator expression, (#8124) a generator method and (#8333) an async function have it
+ * (`generator-closures.ts`).
  * (#7354 O2) Object methods and accessors use the realm's receiver-aware dispatcher. They and function expressions in
  * descriptor literals follow the lane of their enclosing declaration. In an exported function they keep the checker's
  * signature ({@link ownedByDescriptorLiteral}).

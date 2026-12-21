@@ -4,7 +4,9 @@
 // promise, each `await` suspends the frame, and the realm's jobs resume it. Each program prints through `print`; node
 // runs the same source and prints once its microtasks have run, and the lines (so the order of the jobs) must agree.
 // Each compile takes seconds, so the sub-checks are batched.
-import { afterEach, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { abortBodies, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -143,5 +145,48 @@ var f = async function () {
 var r = f();
 Promise.prototype.then = original;
 r.then(function (v) { print(log.join(",")); print(v); });`),
+  SLOW,
+);
+
+it(
+  "what the frame does not run yet is refused by name: a parameter binding that can throw, and for await",
+  async () => {
+    const bodies = await abortBodies(
+      `var d = async function (a = 1) { return a; };
+var p = async function ({ a }) { return a; };
+var loop = async function (xs) { var s = ""; for await (var x of xs) s = s + x; return s; };
+var plain = async function (a, b) { return a; };
+d(); p({}); loop([]); plain();`,
+      runnerOptions(),
+    );
+    const refused = (text: string) => bodies.filter((body) => body.includes(text));
+    // A throw of the binding must reject the promise (§27.7.5.1), which an entry that binds before the frame cannot.
+    expect(refused("an async function whose parameter binding can throw must reject its promise")).toHaveLength(2);
+    expect(refused("for await")).toHaveLength(1);
+  },
+  SLOW,
+);
+
+it(
+  "a call reads no prototype of the function: its frame's object is no generator a program sees",
+  async () =>
+    printsAsNode(`var log = [];
+var f = async function (x) { var y = await x; return y + 1; };
+Object.defineProperty(f, "prototype", { get: function () { log.push("read"); return undefined; } });
+var o = { async m() { return 2; } };
+Object.defineProperty(o.m, "prototype", { get: function () { log.push("read"); return {}; } });
+f(1).then(function (v) { print(v + " " + log.length); });
+o.m().then(function (v) { print(v + " " + log.length); });`),
+  SLOW,
+);
+
+it(
+  "only a program with an async function holds Await's closures: a promise program's module is as before",
+  async () => {
+    const names = async (source: string) =>
+      Buffer.from((await compileAfterRpc(source, runnerOptions())).binary).toString("latin1");
+    expect(await names("Promise.resolve(1).then(function (v) {});")).not.toContain("Await");
+    expect(await names("var f = async function () { await 1; }; f();")).toContain("AwaitFulfilledFunctions");
+  },
   SLOW,
 );

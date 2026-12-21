@@ -2,20 +2,20 @@
 /**
  * (#8333) Async functions (§27.7.5) in the dynamic-value legalization. The body of an async function is a coroutine: a
  * generator object nothing but this module reaches, whose frame suspends at each `await` with the awaited value
- * (`async-function-closures.ts`). AsyncFunctionStart makes the function's promise and resumes the coroutine once;
+ * (`async/generator-closures.ts`). AsyncFunctionStart makes the function's promise and resumes the coroutine once;
  * Await (§27.7.5.3) takes PromiseResolve(%Promise%, value) and reacts to it with two closures over the record of the
  * coroutine and its promise's resolving functions, each of which resumes the coroutine with the settled value in its own mode. A
  * coroutine that completes resolves the promise with its return value; one that throws rejects it.
  */
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
-import { PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
+import { AWAIT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { PROMISE_ID } from "./dynamic-promise-capability.js";
-import { callWith, createResolvingFunctions, promiseFunction } from "./dynamic-promise-jobs.js";
+import { callWith, createResolvingFunctions, promiseFunction, reactTo } from "./dynamic-promise-jobs.js";
 import { promiseResolve } from "./dynamic-promise-statics.js";
-import { reactTo, type PromiseAlgorithm } from "./dynamic-promise.js";
+import type { PromiseAlgorithm } from "./dynamic-promise.js";
 import { argumentOf, attempt, realmCall, vectorOf } from "./dynamic-realm-calls.js";
 import { carried, statementIf } from "./dynamic-value-types.js";
 
@@ -33,10 +33,10 @@ const CLOSURE_MODE = Object.freeze({ awaitFulfilled: RESUME_MODE.next, awaitReje
  * `constructor` getter's) is the `await`'s.
  */
 function awaitValue(b: ObjectStaticBuilders, instr: IrInstr, state: IrValueId, value: IrValueId): IrInstr[] {
-  const [ctor, promise, absent, onFulfilled, onRejected, reaction] = Array.from({ length: 6 }, b.fresh);
+  const [ctor, promise, promiseState, absent, onFulfilled, onRejected, reaction] = Array.from({ length: 7 }, b.fresh);
   return [
-    ...promiseFunction(b, instr, "awaitFulfilled", [state], onFulfilled),
-    ...promiseFunction(b, instr, "awaitRejected", [state], onRejected),
+    ...promiseFunction(b, instr, AWAIT_FUNCTIONS.awaitFulfilled, [state], onFulfilled),
+    ...promiseFunction(b, instr, AWAIT_FUNCTIONS.awaitRejected, [state], onRejected),
     attempt(
       b,
       "await promise error",
@@ -45,7 +45,8 @@ function awaitValue(b: ObjectStaticBuilders, instr: IrInstr, state: IrValueId, v
         ...promiseResolve(b, instr, ctor, value, promise),
         b.intrinsic(instr, "js.value.undefined", [], absent),
         ...vectorOf(b, [absent, absent, onFulfilled, onRejected], reaction),
-        ...reactTo(b, instr, promise, reaction),
+        realmCall("js.object.promise-state", [promise], promiseState),
+        ...reactTo(b, instr, promise, promiseState, reaction),
       ],
       (error) => callWith(b, instr, onRejected, error),
     ),
@@ -106,5 +107,5 @@ export function asyncFunctionStart(b: ObjectStaticBuilders, instr: Call): IrInst
 
 /** The Await closures' algorithms. */
 export const AWAIT_ALGORITHMS: readonly PromiseAlgorithm[] = (["awaitFulfilled", "awaitRejected"] as const).map(
-  (kind) => ({ id: PROMISE_ABSTRACT_FUNCTIONS[kind].id, algorithm: awaitClosure(kind) }),
+  (kind) => ({ id: AWAIT_FUNCTIONS[kind].id, algorithm: awaitClosure(kind) }),
 );

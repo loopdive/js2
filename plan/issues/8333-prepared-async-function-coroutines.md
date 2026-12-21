@@ -15,11 +15,15 @@ language_feature: async-functions
 goal: ir-full-coverage
 sprint: current
 related: [8038, 8071, 8123, 7354]
-# 2026-12-21 (#8333): from-ast.ts +34. The coroutine arm sits where the generator arm sits, in the closure body's
+# 2026-12-21 (#8333): from-ast.ts +25. The coroutine arm sits where the generator arm sits, in the closure body's
 # lowering (`liftClosureBody`), and `lowerSuspension` is `lowerYield`'s value half, now shared with `await`; both read
 # from-ast's own expression lowering and boxing. The start itself lives in `async/generator-closures.ts`.
+# native-realm-catalog.ts +13: Await's two rows are catalog rows and the catalog is the one module that lists rows;
+# they are built by the helper the Promise family's anonymous built-ins now share (`abstractFunctionRows`) and
+# appended after the last row so that no earlier row moves.
 loc-budget-allow:
   - src/ir/from-ast.ts
+  - src/runtime/contracts/native-realm-catalog.ts
 ---
 
 # #8333 — async functions on the Prepared path: the shared coroutine and Await driver
@@ -81,6 +85,18 @@ compare job order with node.
 - code quality: no second suspension lowering (`lowerSuspension` is the only one), no copy of PerformPromiseThen,
   the closure start has one body (`lowerGeneratorClosureStart`) for generators and coroutines.
 
+### How an async generator will tell `await` from `yield` (review finding Q3)
+
+Here both are the frame's one untagged suspension (`lowerSuspension`), which is sound only because a frame has one
+kind: a generator's every suspension is a `yield`, a coroutine's an `await`. An async generator's frame has both, so
+its PR adds the tag where `yield*` already has one: `gen.yield` carries `delegation` for a `yield*` (#8139) and the
+step's completion says so (`STEP_COMPLETION.delegated`, read by `js.object.generator-delegated`). An `await` in an
+async generator gets the same treatment: a `gen.yield` marked as an await, a `STEP_COMPLETION.awaited` the step
+records, and a `js.object.generator-awaited` read beside `-done` and `-delegated`. The driver of this issue (`resume`
+in `dynamic-async-functions.ts`) then has three outcomes instead of two: awaited (Await and resume, as now), yielded
+(settle the head request with an iterator result) and done (settle it with `done: true`). `return` in an async
+generator awaits its operand first, so it is an await suspension followed by the completion.
+
 ## Result
 
 Measured with the lock-free census (`scripts/ir-census/prepared-census.mts --harness real --jobs 3`, 2026-12-21) on
@@ -102,14 +118,23 @@ Promise and async-function directories (`.tmp/s_guard.txt`); 201 of them are neg
   parent's `arguments` or reassigns the function name.
 - The official vitest runner was not used for this PR: another lane's run held its machine-wide lock.
 
-Known limits, all refused or failing by name, none silent:
+Known limits:
 
 - an async **declaration** and a class async method are not admitted here (declarations: the ES2017 lane; class
   methods, async generators and for-await-of: follow-up issues of this lane);
-- a throw while binding parameters leaves the call instead of rejecting its promise (§27.7.5.1 via
-  FunctionDeclarationInstantiation), follow-up;
+- refused by name: an async function whose parameter binding can throw (a default, a pattern), because its entry
+  binds before the frame starts and the throw would leave the call instead of rejecting the promise (§27.7.5.1);
+  and `for await`, which would otherwise run as a sync `for…of`;
+- **silent, with its own issue (#8368):** an async function's [[Prototype]] is %Function.prototype%, not
+  %AsyncFunction.prototype%, so `Object.prototype.toString`, `@@toStringTag` and `constructor` answer as for an
+  ordinary function;
 - what a generator frame cannot hold yet, a coroutine cannot either: a closure created in the body that captures a
   written local, and an indexed `arguments` object (open generator PRs #8387 and #8383 of the ES2015 lane).
+
+A program without an async function is byte-identical to main: Await's closures are rows of their own
+(`AWAIT_FUNCTIONS`, appended after the catalog's last row, held only where the start of an async function names
+them, the `asyncFunction` realm family), and a reaction without a capability is asked for only in such a program.
+A call reads no `prototype` of the function: the coroutine's frame starts from a null-prototype object.
 
 `tests/issue-8333.test.ts` (6 programs, compared line by line with node, so job order is checked): return values and
 thenable adoption; one job for `await` of a value or a native promise and three for a thenable; two interleaved
