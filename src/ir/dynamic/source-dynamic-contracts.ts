@@ -1026,7 +1026,7 @@ function passedOn(node: ts.Expression): boolean {
  * element of an array literal passed to either is an element of the array the call receives (a pattern parameter's
  * implied tuple type is the checker's, not a contract).
  */
-function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries): boolean {
+function carrierArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries, policy: LanePolicy): boolean {
   let argument = value;
   for (;;) {
     const { parent } = argument;
@@ -1036,6 +1036,19 @@ function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carri
   }
   const call = argument.parent;
   if (!(ts.isCallExpression(call) || ts.isNewExpression(call)) || !call.arguments?.includes(argument)) return false;
+  // A destructured parameter is one argument. Its defaults do not constrain the fields of the supplied literal.
+  if (argument !== value && ts.isCallExpression(call) && !call.arguments.some(ts.isSpreadElement)) {
+    const fn = sourceFunctionCallee(checker, call);
+    const parameter = fn?.parameters[call.arguments.indexOf(argument)];
+    if (
+      fn &&
+      parameter &&
+      !parameter.dotDotDotToken &&
+      !ts.isIdentifier(parameter.name) &&
+      sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic"
+    )
+      return true;
+  }
   const callee = call.expression;
   return (
     (carries(callee) && (ts.isNewExpression(call) || sourceFunctionCallee(checker, call) === undefined)) ||
@@ -1090,7 +1103,7 @@ function landsInCarrier(
   }
   // An arrow's concise body is its returned value.
   if (ts.isArrowFunction(parent)) return landingReturns.has(parent);
-  if (dispatchedArgument(value, checker, carries)) return true;
+  if (carrierArgument(value, checker, carries, policy)) return true;
   if (!ts.isCallExpression(parent) || parent.expression === value) return false;
   const access = parent.expression;
   if (ts.isPropertyAccessExpression(access) && primitiveRealmMethodCall(access, checker)) return true;
