@@ -25,6 +25,7 @@ import {
   elementCount,
   elementSize,
   field,
+  isBranded,
   rangeErrorWhere,
   readBits,
   viewDetached,
@@ -55,6 +56,7 @@ export const REALM_TYPED_ARRAY_LITERALS = Object.freeze([
     offset: "Start offset is outside the bounds of the buffer",
   } as const),
   ...TYPED_ARRAY_ELEMENTS.map(tagOf),
+  ...TYPED_ARRAY_ELEMENTS.map((element) => `${element}Array`),
 ]);
 const [LENGTH, OFFSET_ALIGNMENT, LENGTH_ALIGNMENT, OFFSET] = REALM_TYPED_ARRAY_LITERALS;
 
@@ -321,6 +323,25 @@ export function buildTypedArraySetDefinition(d: RealmTypedArrayOperands): Defini
       set(bits),
       ...writeBits(d, view, start, size, bits, LITTLE_ENDIAN),
     ]),
+  };
+}
+
+/** %TypedArray%.prototype [ @@toStringTag ] reads the internal name even after detachment. */
+export function buildTypedArrayNameGetter(d: RealmTypedArrayOperands): Definition {
+  return {
+    locals: [],
+    body: [
+      ...isBranded(d, 0, REALM_BRAND.typedArray),
+      {
+        op: "if",
+        blockType: value({ kind: "externref" }),
+        then: byTypedElement(
+          [...carrierOf(d, 0), field(d, BUFFER_FIELD.element)],
+          value({ kind: "externref" }),
+        )((_, element) => d.text(`${element}Array`)),
+        else: d.undefinedValue,
+      },
+    ],
   };
 }
 
