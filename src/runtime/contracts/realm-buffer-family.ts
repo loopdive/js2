@@ -117,7 +117,7 @@ export type BufferFamilyContract = (typeof BUFFER_FAMILY_CONTRACTS)[number];
 export const BUFFER_ACCESSORS = Object.freeze({
   ArrayBuffer: Object.freeze(["byteLength"] as const),
   DataView: Object.freeze(["buffer", "byteLength", "byteOffset"] as const),
-  TypedArray: Object.freeze(["buffer", "byteLength", "byteOffset", "length"] as const),
+  TypedArray: Object.freeze(["buffer", "byteLength", "byteOffset", "length", "Symbol.toStringTag"] as const),
 });
 export type BufferAccessorOwner = keyof typeof BUFFER_ACCESSORS;
 export const bufferGetterId = (owner: BufferAccessorOwner, name: string) => `%get ${owner}.prototype.${name}%`;

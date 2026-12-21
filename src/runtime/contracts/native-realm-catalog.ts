@@ -1688,11 +1688,14 @@ function bufferRows(
   const ctor = familyConstructor(owner, length, requires, statics);
   const prototype = [
     reference("constructor", intrinsicId(owner)),
-    ...BUFFER_ACCESSORS[owner].map((name) => accessor(name, bufferGetterId(owner, name))),
+    ...BUFFER_ACCESSORS[owner].map((name) => {
+      const property = accessor(name, bufferGetterId(owner, name));
+      return name === "Symbol.toStringTag" ? symbolKeyed(property, name) : property;
+    }),
     ...methodProperties(`${owner}.prototype`, methods),
     ...(owner === "TypedArray" ? [reference("toString", realmMethodId("Array.prototype", "toString"))] : []),
   ];
-  const keys = prototype.map(({ key }) => key.value);
+  const keys = prototype.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
   return [
     {
       ...ctor,
@@ -1707,10 +1710,10 @@ function bufferRows(
     ...BUFFER_ACCESSORS[owner].map((accessorName) =>
       callable(
         bufferGetterId(owner, accessorName),
-        `get ${accessorName}`,
+        accessorName === "Symbol.toStringTag" ? "get [Symbol.toStringTag]" : `get ${accessorName}`,
         0,
         `get ${owner}.prototype.${accessorName}`,
-        ["RequireInternalSlot"],
+        accessorName === "Symbol.toStringTag" ? [] : ["RequireInternalSlot"],
         [],
         false,
         "native",

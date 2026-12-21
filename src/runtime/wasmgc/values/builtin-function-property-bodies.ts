@@ -327,7 +327,20 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       ]),
     },
   ]);
-  const shapeMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): Instr[] => [
+  // A configurable, explicitly seeded Symbol is known absent after deletion.
+  // Match both the singleton and key. Other well-known Symbols may be omitted.
+  const deletedSymbols = d.objects.flatMap(({ identityOnly, global, properties }): Instr[] => {
+    if (!identityOnly || d.boxFamilySymbol === undefined) return [];
+    const keys = properties.flatMap(({ key, configurable }): Instr[] =>
+      typeof key === "number" && configurable
+        ? [get(1), n(key), call(d.boxFamilySymbol!), call(d.sameValue), { op: "br_if", depth: 1 }]
+        : [],
+    );
+    return keys.length
+      ? [get(0), { op: "global.get", index: global }, call(d.sameValue), { op: "if", blockType: empty, then: keys }]
+      : [];
+  });
+  const stringMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): Instr[] => [
     get(0),
     { op: "global.get", index: singleton },
     call(d.sameValue),
@@ -345,6 +358,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       ],
     },
   ]);
+  const shapeMiss = [...deletedSymbols, ...stringMiss];
   return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, [
     { op: "block", blockType: empty, body: [...proven, ...created, ...shapeMiss, ...abortUnmodelledRow(d, storage)] },
   ]);
