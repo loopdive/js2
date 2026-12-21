@@ -20000,6 +20000,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-proxy-invocation.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-iterators.ts",
       "state": "clean",
       "layer": "ir-program"
