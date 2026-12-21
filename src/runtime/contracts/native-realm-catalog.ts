@@ -1549,6 +1549,7 @@ function collectionRows({ name, weak, members: list, aliases = [] }: KeyedCollec
       ...methodProperties(parent, methods),
       ...aliases.map(([alias, target]) => reference(alias, realmMethodId(parent, target))),
       ...size.map((getter) => accessor("size", getter)),
+      toStringTag(name),
     ]),
     ...members(parent, methods),
     ...size.map((getter) => callable(getter, "get size", 0, `get ${parent}.size`, [], [], false, "native")),
@@ -1700,10 +1701,7 @@ interface BufferConstructorRow {
   readonly statics?: readonly Method[];
   readonly aliases?: readonly string[];
 }
-/**
- * §25.1.4-6 and §25.3.2-4. Derive prototype keys from the actual descriptors, including shared functions.
- * Unmodelled keys appear only in initialStringKeys so reads abort instead of silently missing.
- */
+/** §25.1, §25.3. Unmodelled keys belong only in initialStringKeys so reads abort instead of silently missing. */
 function bufferRows(
   owner: BufferAccessorOwner,
   { length, requires, statics = [], aliases }: BufferConstructorRow,
@@ -1717,6 +1715,7 @@ function bufferRows(
       return name === "Symbol.toStringTag" ? symbolKeyed(property, name) : property;
     }),
     ...methodProperties(`${owner}.prototype`, methods),
+    ...(owner === "TypedArray" ? [] : [toStringTag(owner)]),
     ...(owner === "TypedArray" ? [reference("toString", realmMethodId("Array.prototype", "toString"))] : []),
   ];
   const keys = prototype.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
