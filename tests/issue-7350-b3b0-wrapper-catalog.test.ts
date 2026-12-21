@@ -16,8 +16,6 @@ import {
 
 const row = (id: string): NativeRealmIntrinsic => NATIVE_REALM_CATALOG.intrinsics.find((row) => row.id === id)!;
 const host = { String, Number, Boolean } as const;
-// The global functions themselves (§21.1.2.12-13): rows once `parseFloat` / `parseInt` are.
-const DEFERRED_STATICS = new Set(["parseFloat", "parseInt"]);
 
 describe("#7350 B3b-0 wrapper catalog rows", () => {
   for (const name of NATIVE_WRAPPER_CONSTRUCTORS) {
@@ -29,7 +27,7 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
     it(`${name}: the constructor's own properties are the host's`, () => {
       expect(ctor.callable).toMatchObject({ initialName: name, length: 1, implementation: "native" });
       expect(ctor.constructible).toBe(true);
-      const keys = Object.getOwnPropertyNames(hostCtor).filter((key) => !DEFERRED_STATICS.has(key));
+      const keys = Object.getOwnPropertyNames(hostCtor);
       expect([...realmStringKeys(ctor.id)].sort()).toEqual(keys.sort());
       expect(ctor.properties.find(({ key }) => key.value === "prototype")).toMatchObject({
         kind: "data",
@@ -73,7 +71,12 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
                 ? Symbol.iterator
                 : property.key.value,
             ) as (...args: unknown[]) => unknown;
-          expect(method.heldWith).toBe(method.id);
+          if (owner.id === "%Number%" && (property.key.value === "parseFloat" || property.key.value === "parseInt")) {
+            // The global parser is held on demand and has no separate Number method row.
+            expect(method.id).toBe(`%${property.key.value}%`);
+            expect(method.heldWith).toBeUndefined();
+            expect(hostMethod).toBe(globalThis[property.key.value]);
+          } else expect(method.heldWith).toBe(method.id);
           expect(method.prototype).toBe("%Function.prototype%");
           expect(method.constructible).toBe(false);
           expect(method.callable).toMatchObject({ initialName: hostMethod.name, length: hostMethod.length });
@@ -163,6 +166,8 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
       "EPSILON",
       "MAX_SAFE_INTEGER",
       "MIN_SAFE_INTEGER",
+      "parseFloat",
+      "parseInt",
       "prototype",
     ]);
     expect(row("%String%").identityOnly).toEqual(["length", "name", "fromCharCode", "prototype"]);
