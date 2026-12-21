@@ -47,6 +47,21 @@ export const DATE_LEGACY_YEAR_BASE = 1900;
 /** Annex B's `setYear` (§B.2.3.2). */
 export const DATE_SET_YEAR = "setYear";
 
+/** (#8297) ToDateString's method, which ToPrimitive of a Date calls (`valueOf` is a time method). */
+export const DATE_TO_STRING_METHOD = "toString";
+
+/** (#8297) The realm contracts the Date family serves. Kept here for the IR and the backend, as the buffer list is. */
+export const DATE_CONTRACTS = Object.freeze([
+  "js.object.create-date",
+  "js.object.date-time",
+  "js.object.set-date-time",
+  "js.object.date-utc",
+  "js.object.date-component",
+  "js.object.date-to-string",
+  "js.object.date-parse",
+] as const);
+export type DateContract = (typeof DATE_CONTRACTS)[number];
+
 /** The Date.prototype methods the Prepared path answers beyond the time value's own (`DATE_TIME_METHODS`). */
 export const DATE_FIELD_METHODS = [
   ...(Object.keys(DATE_COMPONENT_GETTERS) as DateComponentGetter[]),

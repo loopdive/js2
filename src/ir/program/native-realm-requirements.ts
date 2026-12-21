@@ -12,6 +12,7 @@ import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./bui
 import { bindsRealm } from "./startup.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { DATE_CONTRACTS, DATE_TO_STRING_METHOD } from "../../shared/contracts/date-components.js";
 import {
   BUFFER_CONSTRUCTORS,
   BUFFER_CONTRACTS,
@@ -497,16 +498,14 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   {
     members: familyIntrinsics(["Date"]),
-    contracts: new Set([
-      "js.object.create-date",
-      "js.object.date-time",
-      "js.object.set-date-time",
-      "js.object.date-utc",
-      "js.object.date-component",
-    ]),
+    contracts: new Set(DATE_CONTRACTS),
     base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_NOW_ID, DATE_UTC_ID],
     pinned: pinnedMembers([
-      { name: "Date", creates: (use) => use.feature === "js.object.create-date", always: DATE_TIME_METHODS },
+      {
+        name: "Date",
+        creates: (use) => use.feature === "js.object.create-date",
+        always: [...DATE_TIME_METHODS, DATE_TO_STRING_METHOD],
+      },
     ]),
   },
   // (#7739) The prototype's getters come with it: the prototype's modelled keys are static.

@@ -12,7 +12,7 @@ import type { CarrierKind } from "./dynamic-value-kinds.js";
 
 /**
  * A receiver of OrdinaryToPrimitive with a hint (§7.1.1: `string` for ToString, `number` for ToNumber, `default` for
- * `+`). Without a symbol protocol, an ordinary object shares the numeric method order for default.
+ * `+`). Without a symbol protocol or (#8297) a Date, an ordinary object shares the numeric method order for default.
  * A custom method observes the exact hint. A function can also expose its source text.
  */
 export interface ToPrimitiveVariant {
@@ -29,14 +29,17 @@ const VARIANTS: readonly ToPrimitiveVariant[] = [
   { receiver: "function", hint: "default" },
 ];
 
-/** The variant that converts a value of the object kind `kind` under `hint`. */
+/**
+ * The variant that converts a value of the object kind `kind` under `hint`. `hintsDefault`: the program tells the
+ * default hint from the numeric one (a Symbol's `@@toPrimitive`, (#8297) a Date).
+ */
 export function toPrimitiveVariant(
   kind: CarrierKind,
   hint: "string" | "number" | "default",
-  exotic = false,
+  hintsDefault = false,
 ): ToPrimitiveVariant {
   if (kind === "function") return { receiver: "function", hint };
-  return { receiver: "object", hint: !exotic && hint === "default" ? "number" : hint };
+  return { receiver: "object", hint: !hintsDefault && hint === "default" ? "number" : hint };
 }
 
 /** The name of a variant's function. */

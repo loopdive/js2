@@ -627,7 +627,8 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   number: NUMBER_DECIMAL_FORMAT_METHODS,
   conversions: ["toString", "valueOf"],
   localeString: "toLocaleString",
-  dateTime: DATE_TIME_METHODS,
+  // (#8297) Date.prototype.valueOf is a conversion method (`conversionMethods`).
+  dateTime: DATE_TIME_METHODS.filter((name): name is "getTime" | "setTime" => name !== "valueOf"),
   dataView: DATA_VIEW_METHODS,
   arrayBufferIsView: ARRAY_BUFFER_IS_VIEW,
   typedArray: TYPED_ARRAY_METHODS,

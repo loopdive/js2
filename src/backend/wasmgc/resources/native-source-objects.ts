@@ -42,7 +42,6 @@ import type {
 import { WELL_KNOWN_SYMBOL_DESCRIPTIONS } from "../../../runtime/wasmgc/values/symbol-realm-bodies.js";
 import type { NativeSymbolCarrierReservations } from "./native-symbol-carrier.js";
 import type { reserveNativeRealmSymbols } from "./native-realm-symbols.js";
-import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import {
   buildI64ToStringRadixDefinition,
   buildWideBigIntToStringRadixDefinition,
@@ -55,20 +54,9 @@ import {
 import type { NativeBigIntReservations } from "./native-bigint.js";
 import type { BigIntCarrierTypes } from "../../../runtime/wasmgc/values/bigint-carrier-body.js";
 import {
-  buildDateCivilFromDays,
-  buildDateDaysFromCivil,
-  buildDateUTC,
-} from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
-import { buildDateComponent } from "../../../runtime/wasmgc/values/date-component-body.js";
-import {
   buildBuiltinFunctionGet,
   buildComputedPropertyKnown,
 } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
-import {
-  createRealmDate,
-  readRealmDateTime,
-  writeRealmDateTime,
-} from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { buildStringBuffer, buildStringBufferPut } from "../../../runtime/wasmgc/values/string-char-code-bodies.js";
 import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { OrdinaryObjectRuntimeFeature, OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
@@ -140,7 +128,6 @@ import {
 } from "./native-builtin-functions.js";
 import {
   BUFFER_FAMILY_CONTRACTS,
-  DATE_PROTOTYPE_ID,
   NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
   realmIntrinsicSelector,
@@ -181,6 +168,7 @@ import {
 } from "./native-object-descriptors.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./native-realm-collections.js";
+import { DATE_ROWS } from "./native-realm-dates.js";
 import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
 import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./native-realm-iterators.js";
 import { PROXY_ROWS, type ProxyDependencies } from "./native-realm-proxies.js";
@@ -320,7 +308,8 @@ type Body = (
 /**
  * A function one adapter calls, reserved with it (Date.UTC's days-from-civil, a formatter). `servedAs`: the row whose
  * function it is (String split's indexOf); where the realm serves that row, the adapter calls the row's function, and
- * no helper is reserved.
+ * no helper is reserved. (#8297) A helper several rows list (Date's calendar conversions) is reserved once, by the
+ * first served row that lists it. Its body gets the handles of its row's own helpers (`own`), in the row's order.
  */
 interface OwnHelper {
   readonly name: string;
@@ -328,9 +317,11 @@ interface OwnHelper {
   readonly body: (
     dependencies: NativeSourceObjectDependencies,
     tx: PhysicalModuleReservations,
+    own: readonly FuncHandle[],
   ) => SourceObjectDefinition;
   readonly servedAs?: string;
 }
+export type NativeSourceObjectOwnHelper = OwnHelper;
 /** An adapter's own helper as reserved: its function, and whether this pack fills it (not a served row's or a pack's). */
 interface OwnReservation {
   readonly token: FunctionReservation;
@@ -625,28 +616,6 @@ const ROWS = {
     binds: ({ regexpMatch }) => regexpMatch?.replace ?? fail("missing RegExp VM"),
     literals: REGEXP_MATCH_LITERALS,
   },
-  "js.object.date-utc": {
-    signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },
-    own: [
-      {
-        name: "days-from-civil",
-        signature: { params: [I64, I64, I64], results: [I64] },
-        body: (): SourceObjectDefinition => buildDateDaysFromCivil(),
-      },
-    ],
-    body: (_dependencies, _tx, _helpers, [daysFromCivil]): SourceObjectDefinition => buildDateUTC(daysFromCivil!),
-  },
-  "js.object.date-component": {
-    signature: { params: [F64, I32], results: [F64] },
-    own: [
-      {
-        name: "civil-from-days",
-        signature: { params: [I64], results: [I64] },
-        body: (): SourceObjectDefinition => buildDateCivilFromDays(),
-      },
-    ],
-    body: (_dependencies, _tx, _helpers, [civilFromDays]): SourceObjectDefinition => buildDateComponent(civilFromDays!),
-  },
   // (#7732) The BigInt family's rows over the realm's carriers (`bigint-realm-bodies.ts`).
   "js.object.bigint-from-string": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
@@ -684,38 +653,7 @@ const ROWS = {
     body: ({ bigints }, _tx, _helpers, [narrow, wide]) =>
       buildBigIntToStringDefinition(bigIntCarriers(bigints), { narrow: narrow!, wide: wide! }),
   },
-  "js.object.create-date": {
-    signature: { params: [F64], results: [EXTERNREF] },
-    body: ({ kernel, layouts, date }, tx) => {
-      const d = nativeBuiltinFunctionOperands(tx, kernel);
-      const prototype = d.objects.find(({ id }) => id === DATE_PROTOTYPE_ID);
-      if (!date || !prototype) fail("missing Date storage or prototype");
-      return {
-        locals: [],
-        body: createRealmDate(
-          tx.physicalIndex(date),
-          layouts.object.typeIndex,
-          layouts.propMap.typeIndex,
-          prototype.global,
-          d.initializer,
-        ),
-      };
-    },
-  },
-  "js.object.date-time": {
-    signature: { params: [EXTERNREF], results: [F64] },
-    body: ({ date }, tx) => {
-      if (!date) fail("missing Date storage");
-      return readRealmDateTime(tx.physicalIndex(date));
-    },
-  },
-  "js.object.set-date-time": {
-    signature: { params: [EXTERNREF, F64], results: [F64] },
-    body: ({ date }, tx) => {
-      if (!date) fail("missing Date storage");
-      return writeRealmDateTime(tx.physicalIndex(date));
-    },
-  },
+  ...DATE_ROWS,
   ...COLLECTION_STORAGE_ROWS,
   ...GENERATOR_STORAGE_ROWS,
   ...ITERATOR_STORAGE_ROWS,
@@ -1446,16 +1384,21 @@ export function reserveNativeSourceObjectResources(
   const readsDescriptors = features.some(nativeSourceObjectReadsDescriptor);
   if (readsDescriptors && !dependencies.toBoolean) fail("descriptor conversion requires the planned ToBoolean");
   const toPropertyDescriptor = readsDescriptors ? reserveHelper("toPropertyDescriptor") : undefined;
+  const helpers = new Map<OwnHelper, FunctionReservation>();
   const own = new Map(
     served.flatMap(({ feature }) => {
       const rows = adapterOf(feature)?.own;
       if (rows === undefined) return [];
-      const reserved = rows.map(({ name, signature, servedAs }): OwnReservation => {
-        const row = served.find((candidate) => candidate.feature === servedAs);
+      const reserved = rows.map((helper): OwnReservation => {
+        const row = served.find((candidate) => candidate.feature === helper.servedAs);
         if (row !== undefined) return { token: row.token, filled: false };
-        const key = realmKey + ":source-objects:helper:" + name;
-        const params = { params: [...signature.params], results: [...signature.results] };
-        return { token: tx.reserveFunction(key, key, params), filled: true };
+        const listed = helpers.get(helper);
+        if (listed !== undefined) return { token: listed, filled: false };
+        const key = realmKey + ":source-objects:helper:" + helper.name;
+        const { params, results } = helper.signature;
+        const token = tx.reserveFunction(key, key, { params: [...params], results: [...results] });
+        helpers.set(helper, token);
+        return { token, filled: true };
       });
       return [[feature, reserved] as const];
     }),
@@ -1528,10 +1471,12 @@ export function fillNativeSourceObjectResources(
     );
   if (owner.casing) fillStringCase(tx, owner.casing, owner.dependencies);
   if (owner.json) fillJsonParser(tx, owner.json, owner.dependencies);
-  for (const [feature, reserved] of owner.own)
+  for (const [feature, reserved] of owner.own) {
+    const handles = reserved.map(({ token }) => token.handle);
     reserved.forEach(({ token, filled }, index) => {
-      if (filled) tx.fillFunction(token, adapterOf(feature)!.own![index]!.body(owner.dependencies, tx));
+      if (filled) tx.fillFunction(token, adapterOf(feature)!.own![index]!.body(owner.dependencies, tx, handles));
     });
+  }
   const realmValues = new Map<number, readonly Instr[]>();
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);

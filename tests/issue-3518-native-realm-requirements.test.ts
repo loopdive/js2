@@ -174,6 +174,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.some%",
       // (#8122) Array.prototype.sort
       "%Array.prototype.sort%",
+      "%Array.prototype.toLocaleString%",
       "%Array.prototype.values%",
       "%Date%",
       "%Date.UTC%",
@@ -198,6 +199,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCMinutes%",
       "%Date.prototype.getUTCMonth%",
       "%Date.prototype.getUTCSeconds%",
+      // (#8297) ToDateString's method, which ToPrimitive of a Date calls
+      "%Date.prototype.toString%",
       "%Date.prototype.getYear%",
       "%Date.prototype.setYear%",
       "%Math.max%",
@@ -226,6 +229,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%BigInt.prototype.toString%",
       "%BigInt.prototype.valueOf%",
       "%Symbol%",
+      // (#8205) the registry functions
+      "%Symbol.for%",
+      "%Symbol.keyFor%",
       "%Symbol.prototype.toString%",
       "%Symbol.prototype.valueOf%",
       "%get Symbol.prototype.description%",
@@ -347,6 +353,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get TypedArray.prototype.byteLength%",
       "%get TypedArray.prototype.byteOffset%",
       "%get TypedArray.prototype.length%",
+      "%get TypedArray.prototype.Symbol.toStringTag%",
       // (#8070) %TypedArray.prototype%'s methods, each validating its receiver
       "%TypedArray.prototype.at%",
       "%TypedArray.prototype.copyWithin%",
