@@ -80,8 +80,8 @@ export interface LiteralDynamicCodeSource {
 export interface LiteralDynamicCodeReceipt {
   /** Each eval site whose text runs as the called script it names. */
   readonly evalCalls: ReadonlyMap<ts.CallExpression, ts.SourceFile>;
-  /** Discarded literal eval whose fresh bindings cannot be observed. */
-  readonly privateEvalSites: ReadonlySet<ts.CallExpression>;
+  /** Discarded literal eval with private bindings and a proven completion. */
+  readonly privateEvalSites: ReadonlyMap<ts.CallExpression, "empty" | "tdz">;
   /** (#8134) Each eval site whose literal text PerformEval rejects before running it: the site throws a SyntaxError. */
   readonly syntaxErrorEvalSites: ReadonlySet<ts.CallExpression>;
   /** Each `Function` site whose literal texts CreateDynamicFunction rejects: the site throws a SyntaxError. */
@@ -134,22 +134,26 @@ interface QualifyingSite extends LiteralDynamicCodeText {
   readonly site: ts.CallExpression | ts.NewExpression;
 }
 
-/** Declaration-only Script eval has no observable result when the caller
- * discards completion and creating its fresh bindings can run no user code. */
-function privateEvalSites(entry: ts.SourceFile, held: ReadonlySet<ts.Node>): ReadonlySet<ts.CallExpression> {
-  const sites = new Set<ts.CallExpression>();
+/** A discarded eval with fresh, inert declarations either completes normally or
+ * reads an uninitialized local before any effects. The latter is independent of
+ * the calling environment, including when the read is under typeof. */
+function privateEvalSites(
+  entry: ts.SourceFile,
+  held: ReadonlySet<ts.Node>,
+): ReadonlyMap<ts.CallExpression, "empty" | "tdz"> {
+  const sites = new Map<ts.CallExpression, "empty" | "tdz">();
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && !held.has(node) && discardsValue(node)) {
       const site = literalEvalSite(node);
       if (
         site &&
         !site.mayThrow &&
-        runsInGlobalCode(node, true) &&
         !ts.isExternalModule(site.script.sourceFile) &&
-        !hasScriptOnlyEarlyError(site.script.sourceFile) &&
-        privateDeclarations(site.script)
-      )
-        sites.add(node);
+        !hasScriptOnlyEarlyError(site.script.sourceFile)
+      ) {
+        const outcome = privateDeclarations(site.script);
+        if (outcome && (outcome === "tdz" || runsInGlobalCode(node, true))) sites.set(node, outcome);
+      }
     }
     ts.forEachChild(node, visit);
   };
@@ -157,7 +161,8 @@ function privateEvalSites(entry: ts.SourceFile, held: ReadonlySet<ts.Node>): Rea
   return sites;
 }
 
-function privateDeclarations(script: ParsedEvalScript): boolean {
+function privateDeclarations(script: ParsedEvalScript): "empty" | "tdz" | false {
+  let firstRead: string | undefined;
   const bindings = new Set<string>();
   // The TS parser accepts duplicate bindings and contextual keywords in JS.
   const bind = (id: ts.Identifier, strict: boolean): boolean => {
@@ -175,6 +180,13 @@ function privateDeclarations(script: ParsedEvalScript): boolean {
       !s.expression.getText(script.sourceFile).includes("\\")
     )
       continue;
+    if (ts.isExpressionStatement(s) && !bindings.size && firstRead === undefined) {
+      const expr = s.expression;
+      const read = ts.isTypeOfExpression(expr) ? expr.expression : expr;
+      if (!ts.isIdentifier(read) || read.getText(script.sourceFile) !== read.text) return false;
+      firstRead = read.text;
+      continue;
+    }
     if (
       ts.isClassDeclaration(s) &&
       s.name &&
@@ -210,7 +222,9 @@ function privateDeclarations(script: ParsedEvalScript): boolean {
         return false;
     }
   }
-  return bindings.size > 0;
+  // Validate the entire declaration list first. Early errors take precedence.
+  if (firstRead !== undefined) return bindings.has(firstRead) && "tdz";
+  return bindings.size > 0 && "empty";
 }
 
 /** The prefix of a dynamic function's synthesized name; no other identifier of a program may use it. */
@@ -368,7 +382,7 @@ export function verifyLiteralDynamicCodeSources(
     publishingEvalSources,
     isolatedEvalOwners,
     callerEvalFunctions,
-    privateEvalSites: allowActivation ? privateEvalSites(entry, sites) : new Set<ts.CallExpression>(),
+    privateEvalSites: allowActivation ? privateEvalSites(entry, sites) : new Map(),
     ...(allowActivation
       ? syntaxErrorSites(entry)
       : { syntaxErrorEvalSites: new Set(), syntaxErrorFunctionSites: new Set() }),
@@ -469,7 +483,7 @@ function literalSiteCallee(site: ts.CallExpression | ts.NewExpression): ts.Expre
 export function literalEvalSites(code: LiteralDynamicCodeSites): readonly ts.CallExpression[] {
   return [
     ...code.evalCalls.keys(),
-    ...(code.privateEvalSites ?? []),
+    ...(code.privateEvalSites?.keys() ?? []),
     ...(code.callerEvalFunctions?.keys() ?? []),
     ...(code.syntaxErrorEvalSites ?? []),
   ];
