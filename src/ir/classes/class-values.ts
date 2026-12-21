@@ -12,6 +12,7 @@
  * which also installs its receiver (`this`): no call is planned to a member unit directly
  * (`program-source-direct-calls.ts` plans calls of function declarations only).
  */
+import { classHomeParameter } from "../objects/literal-super.js";
 import { ts } from "../../ts-api.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -73,6 +74,7 @@ export function classMemberContract(member: ClassMemberDeclaration, lane: boolea
     returnType: result ? DYNAMIC : null,
     ...newTargetContract(member, lane),
     ...derivedConstructorContract(member),
+    ...(classHomeParameter(member, lane) && { leadingHome: true as const }),
     ...(generator && { leadingFunctionObject: true as const }),
   };
 }
@@ -110,14 +112,13 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
       isClassMemberDeclaration(member) && !ts.isConstructorDeclaration(member),
   );
   const isStatic = (member: ts.ClassElement) => (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
+  const prototype =
+    elements.every(isStatic) && !heritage
+      ? undefined
+      : b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String)));
   const homes = {
     constructor: elements.some(isStatic) || heritage ? b.emitCoerceToExternref(classValue) : undefined,
-    prototype:
-      elements.every(isStatic) && !heritage
-        ? undefined
-        : b.emitCoerceToExternref(
-            b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String))),
-          ),
+    prototype: prototype === undefined ? undefined : b.emitCoerceToExternref(prototype),
   };
   if (heritage)
     b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!, homes.constructor!], DYNAMIC);
@@ -125,7 +126,9 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
     const home = homes[isStatic(member) ? "constructor" : "prototype"]!;
     const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
     const key = elementKey(cx, member);
-    defineElement(b, home, key.value, field, emitSourceCallableObject(cx, unitOf(member), key.functionName));
+    const unit = unitOf(member);
+    const capture = unit.contract.leadingHome ? (isStatic(member) ? classValue : prototype!) : undefined;
+    defineElement(b, home, key.value, field, emitSourceCallableObject(cx, unit, key.functionName, capture));
   }
   return classValue;
 }

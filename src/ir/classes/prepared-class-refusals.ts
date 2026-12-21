@@ -12,10 +12,11 @@
  *   binding must follow the class statement (its TDZ, #7842), and nothing may write it.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
- *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that uses `super` (the
- *   home object, with the extends work), (#7961) has a parameter its entry does not bind (`entryBindingRefusal`), reads
+ *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that needs an unsupported
+ *   super reference, (#7961) has a parameter its entry does not bind (`entryBindingRefusal`), reads
  *   `arguments`, or calls `eval` directly.
  */
+import { unsupportedLiteralSuper } from "../objects/literal-super.js";
 import { ts } from "../../ts-api.js";
 import { isNonReferenceName, isTypePosition, outermostParenthesized } from "../../shared/binding-writes.js";
 import { ownArgumentsObjectUse } from "../analysis/ast-scope.js";
@@ -256,15 +257,15 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
 
 /**
  * (#7844) What a member unit's body lowering (`lowerFunctionAstToIr`) refuses, refused here first so the unit is never
- * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), a `super` reference (its
- * [[HomeObject]] comes with the extends work, #7488), an `arguments` use (a member's frame takes no entry count, so
+ * claimed: (#7961) a parameter its entry does not bind (`entryBindingRefusal`), an unsupported
+ * super reference, an `arguments` use (a member's frame takes no entry count, so
  * `arguments.length` is refused with the rest, `arguments-object.ts`), and a direct `eval` (a program with a literal
  * eval site is refused above, so any other has no eval provider).
  */
 function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   const parameter = entryBindingRefusal(member.parameters, member.body!);
   if (parameter) return parameter;
-  const derived = derivedConstructorRefusal(member);
+  const derived = superRefusal(member);
   if (derived) return derived;
   if (ownArgumentsObjectUse(member) !== "none") return "an `arguments` use";
   if (holds(member, isDirectEvalCall)) return "a direct `eval` call";
@@ -328,9 +329,11 @@ function symbolReads(
  * (#8167) The `super` and `this` uses a member's lowering takes: a derived constructor's own `super(…)` call and its
  * own `this`, read through its record (`derived-constructors.ts`). A spread argument of that call, a `super`
  * property (the home object), a `super` or `this` inside a nested function or arrow of a derived constructor (its
- * record is no capture), and any other `super` are refused.
+ * record is no capture) and other constructor uses are refused. Methods use their own home (#8310).
  */
-function derivedConstructorRefusal(member: ClassMemberDeclaration): string | undefined {
+function superRefusal(member: ClassMemberDeclaration): string | undefined {
+  if (!ts.isConstructorDeclaration(member))
+    return unsupportedLiteralSuper(member) ? "unsupported class super reference" : undefined;
   const derived = isDerivedConstructor(member);
   const ownCall = (node: ts.Node) => ts.isCallExpression(node.parent) && node.parent.expression === node;
   const nested = (node: ts.Node) => ts.findAncestor(node.parent, ts.isFunctionLike) !== member;

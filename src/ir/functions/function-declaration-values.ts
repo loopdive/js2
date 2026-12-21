@@ -289,7 +289,7 @@ export interface SourceCallableUnit {
 /** The part of a unit's direct-call signature a function object's trampoline calls it with. */
 type UnitContract = Pick<
   IrDirectCallSignature,
-  "params" | "returnType" | "leadingNewTarget" | "leadingFunctionObject" | "leadingDerivedFrame"
+  "params" | "returnType" | "leadingNewTarget" | "leadingFunctionObject" | "leadingHome" | "leadingDerivedFrame"
 >;
 const NO_UNIT: UnitContract = Object.freeze({ params: [], returnType: null });
 
@@ -457,17 +457,17 @@ export function emitFunctionDeclarationValues(
  * A fresh function object of the callable, as a dynamic value: a closure of its trampoline, made a function object
  * (`emitFunctionObjectInit`, named `name` when given). (#7487) A literal `Function` site makes one per evaluation;
  * (#7840) a class definition one for its constructor and one per method. (#8167) A derived class's holds its
- * `heritage` as its one capture.
+ * heritage as its one capture. A method using super captures its home instead (#8310).
  */
 export function emitSourceCallableObject(
   cx: FunctionValueHost,
   unit: SourceCallableUnit,
   name?: FunctionObjectName,
-  heritage?: IrValueId,
+  capture?: IrValueId,
 ): IrValueId {
   const signature: IrClosureSignature = { params: unit.contract.params, returnType: DYNAMIC };
-  const captures = heritage === undefined ? [] : [heritage];
-  const trampoline = liftTrampoline(cx, unit, signature, heritage !== undefined);
+  const captures = capture === undefined ? [] : [capture];
+  const trampoline = liftTrampoline(cx, unit, signature, capture !== undefined && !unit.contract.leadingHome);
   const closure = cx.builder.emitClosureNew(
     trampoline,
     signature,
@@ -518,9 +518,18 @@ function liftTrampoline(
       : contract.leadingFunctionObject
         ? [dynamicFunctionObject(builder, self!, signature)]
         : [];
+    if (contract.leadingHome) leading.unshift(builder.emitClosureCap(self!, 0, DYNAMIC));
     return [call(leading)];
   };
-  return liftFunction(cx, `${value.label}__value`, parameters, [DYNAMIC], fill, signature, derived ? [DYNAMIC] : []);
+  return liftFunction(
+    cx,
+    `${value.label}__value`,
+    parameters,
+    [DYNAMIC],
+    fill,
+    signature,
+    derived || contract.leadingHome ? [DYNAMIC] : [],
+  );
 }
 
 /**

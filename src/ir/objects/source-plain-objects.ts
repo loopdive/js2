@@ -77,6 +77,17 @@ import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
   parseRegExpLiteralText(text).flags.includes("d") ? ["indices"] : [];
 
+/** Arrows and computed names inherit the enclosing super binding. */
+function superMethod(access: ts.Node): ts.MethodDeclaration | ts.AccessorDeclaration | undefined {
+  for (let child = access; child.parent; child = child.parent) {
+    const owner = child.parent;
+    if (!ts.isFunctionLike(owner) || ts.isArrowFunction(owner) || owner.name === child) continue;
+    if (ts.isMethodDeclaration(owner) || ts.isAccessor(owner)) return owner;
+    return undefined;
+  }
+  return undefined;
+}
+
 /** Unlike a normal member call, super passes the resolved value to a different receiver.
  * A computed key may select any method available on the realm root. */
 function retainSuperMethods(
@@ -86,11 +97,15 @@ function retainSuperMethods(
   names: Set<string>,
   values: Set<string>,
 ): void {
-  const owner = ts.findAncestor(access, (node) => ts.isFunctionLike(node) && !ts.isArrowFunction(node));
-  if (!owner || !ts.isObjectLiteralExpression(owner.parent)) return;
+  const owner = superMethod(access);
+  if (!owner || !(ts.isObjectLiteralExpression(owner.parent) || ts.isClassLike(owner.parent))) return;
   families.add("object");
+  // A static method's home is a constructor. Its chain also reaches Function.prototype.
+  const staticHome =
+    ts.isClassLike(owner.parent) && (ts.getCombinedModifierFlags(owner) & ts.ModifierFlags.Static) !== 0;
+  if (staticHome) families.add("function");
   for (const name of member === undefined
-    ? [...BUILTIN_RUNG_NAMES.methods, ...BUILTIN_RUNG_NAMES.conversions]
+    ? [...BUILTIN_RUNG_NAMES.methods, ...BUILTIN_RUNG_NAMES.conversions, ...(staticHome ? BUILTIN_RUNG_NAMES.call : [])]
     : [member]) {
     if (PROTOTYPE_METHOD_NAMES.has(name)) names.add(name);
     if (VALUE_BUILTIN_NAMES.has(name)) values.add(name);

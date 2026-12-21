@@ -14,13 +14,21 @@ import { PROPERTY_KEY_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-
 /** An internal environment slot, never a property or a source identifier. */
 export const LITERAL_HOME = "[[HomeObject]]";
 
+function homeMethod(fn: ts.Node): fn is ts.MethodDeclaration | ts.AccessorDeclaration {
+  return (
+    (ts.isMethodDeclaration(fn) || ts.isAccessor(fn)) &&
+    (ts.isObjectLiteralExpression(fn.parent) || ts.isClassLike(fn.parent))
+  );
+}
+
+/** The unit contract and its entry must agree on every hidden parameter. */
+export function classHomeParameter(fn: ts.Node, lane: boolean): boolean {
+  return lane && homeMethod(fn) && ts.isClassLike(fn.parent) && usesLiteralHome(fn);
+}
+
 /** Arrows inherit super. Nested methods have their own home, except in computed names. */
 export function usesLiteralHome(fn: ts.Node): boolean {
-  if (
-    !ts.isArrowFunction(fn) &&
-    !((ts.isMethodDeclaration(fn) || ts.isAccessor(fn)) && ts.isObjectLiteralExpression(fn.parent))
-  )
-    return false;
+  if (!ts.isArrowFunction(fn) && !homeMethod(fn)) return false;
   return (
     !!fn.body &&
     forEachOwnScopeUse(
@@ -42,8 +50,7 @@ function isSuperAccess(expr: ts.Expression): expr is Access {
 
 /** Refuse references that need an update, deletion or a different call protocol before admission. */
 export function unsupportedLiteralSuper(fn: ts.FunctionLikeDeclaration): boolean {
-  if (!fn.body || !(ts.isMethodDeclaration(fn) || ts.isAccessor(fn)) || !ts.isObjectLiteralExpression(fn.parent))
-    return false;
+  if (!fn.body || !homeMethod(fn)) return false;
   return (
     forEachOwnScopeUse(
       [...fn.parameters, fn.body],
@@ -99,7 +106,11 @@ function emitLiteralSuper(
 ): IrValueId {
   const self = b.emitCoerceToExternref(receiver);
   const computed = ts.isElementAccessExpression(access) ? lower(access.argumentExpression) : undefined;
-  const base = b.emitCall(irIntrinsicFuncRef("js.object.get-prototype-of"), [home], irDynamic())!;
+  const base = b.emitCall(
+    irIntrinsicFuncRef("js.object.get-prototype-of"),
+    [b.typeOf(home).kind === "dynamic" ? b.emitCoerceToExternref(home) : home],
+    irDynamic(),
+  )!;
   const value = operation && "rhs" in operation ? lower(operation.rhs) : undefined;
   throwWhen(b, b.emitTagTest(base, JS_TAG_IDS.Null), "Cannot access property of null");
   const property = ts.isPropertyAccessExpression(access)

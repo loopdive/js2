@@ -23,6 +23,7 @@ import {
 } from "../../shared/new-target-reads.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { IR_CLOSURE_TAKE_NEW_TARGET } from "../core/closure-invocation-callables.js";
+import { LITERAL_HOME, classHomeParameter } from "../objects/literal-super.js";
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
@@ -93,6 +94,9 @@ export function leadingEnvironment(
     type: irDynamic(),
   });
   return [
+    ...(classHomeParameter(fn, onPreparedDynamicLane(resolver))
+      ? [[LITERAL_HOME, { kind: "local", value: builder.addParam("__home", irDynamic()), type: irDynamic() }] as const]
+      : []),
     ...(newTargetParameter(fn, onPreparedDynamicLane(resolver)) ? [[NEW_TARGET, newTarget()] as const] : []),
     ...(derivedFrame ? derivedFrameParameters(builder) : []),
   ];
