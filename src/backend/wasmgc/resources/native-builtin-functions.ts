@@ -755,14 +755,7 @@ function operands(
           hiddenKeys: shape.hidden.map((name) => literal(name)),
           // §23.2.3 has no own @@toPrimitive. Only after a storage miss can
           // conversion continue on the live prototype chain.
-          ...(row.id === TYPED_ARRAY_PROTOTYPE_ID
-            ? {
-                absentSymbol: [
-                  { op: "i32.const", value: symbolIds.toPrimitive },
-                  { op: "call", funcIdx: lookup.symbols.functions.box.handle },
-                ] satisfies Instr[],
-              }
-            : {}),
+          ...(row.id === TYPED_ARRAY_PROTOTYPE_ID ? { absentSymbolId: symbolIds.toPrimitive } : {}),
           ...(shape.whole ? { whole: true as const } : {}),
         },
       ];

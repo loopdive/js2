@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { programSymbolOnPartialShape } from "./symbol-realm-bodies.js";
+import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
 import {
@@ -37,7 +37,7 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   readonly partialObjectShapes: readonly {
     readonly singleton: number;
     /** A well-known key proven absent initially. Live descriptors take precedence. */
-    readonly absentSymbol?: readonly Instr[];
+    readonly absentSymbolId?: number;
     readonly hiddenKeys: readonly Instr[][];
     readonly whole?: true;
   }[];
@@ -331,7 +331,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       ]),
     },
   ]);
-  const shapeMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys, absentSymbol }): Instr[] => [
+  const shapeMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): Instr[] => [
     get(0),
     { op: "global.get", index: singleton },
     call(d.sameValue),
@@ -339,7 +339,6 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       op: "if",
       blockType: empty,
       then: [
-        ...(absentSymbol ? [get(1), ...absentSymbol, call(d.sameValue), { op: "br_if" as const, depth: 1 }] : []),
         get(1),
         { op: "any.convert_extern" },
         { op: "ref.test", typeIdx: d.propertyStringType },
@@ -355,7 +354,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       op: "block",
       blockType: empty,
       body: [
-        ...programSymbolOnPartialShape(d, 0, 1),
+        ...symbolStorageIsComplete(d, 0, 1),
         { op: "br_if", depth: 0 },
         ...proven,
         ...created,
