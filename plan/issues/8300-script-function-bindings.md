@@ -1,7 +1,8 @@
 ---
 id: 8300
 title: "Prepared path: one binding per Script function name (ES5 §10.5 declaration merging)"
-status: in-progress
+status: done
+completed: 2026-12-21
 created: 2026-12-21
 updated: 2026-12-21
 priority: high
@@ -45,8 +46,8 @@ Cluster C-decl-merge of the ES5 residue: 9 files, all `compile_error` on main
 | `statements/function/S13_A6_T1` | `function declaration '__func' read as a value has a second declaration` |
 | `statements/function/S13_A6_T2`, `S14_A5_T1`, `S14_A5_T2` | `direct call to "__func" has no exact AST-site plan in <module-init>` |
 
-The three `15.3.5.4_2-*gs` files have a second, independent cause: `function f1()
-{ function f() {…} return f(); }`. The checker types `f1` as returning `void`, but
+The three `15.3.5.4_2-*gs` files have a different cause: `function f1() { function
+f() {…} return f(); }`. The checker types `f1` as returning `void`, but
 its body returns a closure's call result, so the Prepared contract gives `f1` one
 dynamic result. The presentation's source-declaration join compared result counts
 (0 against 1) and refused.
@@ -123,3 +124,38 @@ ceiling. The change adds the import of the new module and folds one condition
 into the existing store-only arm of `lowerVariableDeclaration` (+4 lines). The
 branch has to be in the statement lowering, and the arm is shared rather than
 copied.
+
+## Results
+
+Measured on 2026-12-21 with scoped local runs of `tests/test262-chunk-dynamic.test.ts`
+(`TEST262_COMPILER_PATH=ir`, `TEST262_TARGET=standalone`, `COMPILER_POOL_SIZE=2`,
+`TEST262_ORACLE_MODE` unset). The result files are local, under `benchmarks/results/`.
+
+| Set | Base `702ed062d0` | Branch head `ad572b8217` |
+| --- | --- | --- |
+| The 9 cluster files | 0 pass, 9 compile_error | 9 pass |
+| Neighbours: the 462 files directly in `built-ins/Function/`, `language/statements/function/` and `language/reserved-words/` | 358 pass, 38 fail, 60 compile_error, 6 compile_timeout | 367 pass, 37 fail, 51 compile_error, 7 compile_timeout |
+
+- **Transitions.** The 9 cluster files went from compile_error to pass. No file went
+  from pass to another status. One more file changed: `built-ins/Function/prop-desc.js`
+  timed out under load (fail → compile_timeout). Run alone on the branch it fails with
+  the same error as on base. The same 6 other files time out in both runs, so they
+  are not measured.
+- **Ordinary pipeline.** A byte-diff of the sample corpus
+  (`scripts/byte-diff-corpus.mts --corpus sample`, `STRIDE=100`, 588 compiles in the
+  `default` and `wasi` modes) between base and branch head is IDENTICAL: 483 identical
+  binaries, 105 compiles that fail on both, 0 rows differ. The JS-host `gc` target left
+  main with #8057, so there is no gc output to compare. A redeclared name that an
+  assignment writes threw `live seed f occurs more than once` on base. It now compiles
+  on the ordinary standalone pipeline as well, and its result agrees with node.
+- **Tests.** The new `tests/issue-8300-script-function-bindings.test.ts` and the other
+  three changed root test files pass (pre-push hook at `ad572b8217`). So do the related
+  files `issue-7456`, `issue-3523`, `issue-3518`, `issue-7953`, `es5-a19`,
+  `issue-7354-l0c`, `issue-7354-h` and `issue-7354-x`. Three expectations in the Fa and
+  H2 test files already failed on base. They now pin the current behaviour, checked
+  against node. `issue-4182-annexb-global-blockfn` (9 tests) and
+  `issue-7372-nested-script-var` (2 tests) fail the same way on base and branch.
+- **Not covered.** A `var` of a function's name in a loop head, a nested block or a
+  pattern still refuses. A read of the binding through the global object (`this.f`)
+  aborts at run time (`js.value.unsupported`), like other global-object reads on this
+  path.
