@@ -54,6 +54,7 @@ import { MODULE_INIT_UNIT_NAME } from "../modules/module-init.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { IrProgramSourceInput } from "../prepared-program/program-source.js";
+import { GLOBAL_CONSTANTS } from "../../shared/ambient-intrinsics.js";
 import type { ProgramDynamicContracts } from "../dynamic/source-dynamic-contracts.js";
 
 export type LiteralDynamicCodeKind =
@@ -78,6 +79,8 @@ export interface LiteralDynamicCodeSource {
 
 /** What the receipt proves of a program's relation, by site and by source. */
 export interface LiteralDynamicCodeReceipt {
+  /** Global function declarations rejected before EvalDeclarationInstantiation creates any binding. */
+  readonly typeErrorEvalSites: ReadonlySet<ts.CallExpression>;
   /** Each eval site whose text runs as the called script it names. */
   readonly evalCalls: ReadonlyMap<ts.CallExpression, ts.SourceFile>;
   /** (#8134) Each eval site whose literal text PerformEval rejects before running it: the site throws a SyntaxError. */
@@ -107,6 +110,7 @@ export type LiteralDynamicCodeSites = Pick<LiteralDynamicCodeReceipt, "evalCalls
   Partial<
     Pick<
       LiteralDynamicCodeReceipt,
+      | "typeErrorEvalSites"
       | "isolatedEvalOwners"
       | "callerEvalFunctions"
       | "completionSources"
@@ -280,6 +284,7 @@ export function verifyLiteralDynamicCodeSources(
     evalCalls,
     functionSites,
     sources,
+    typeErrorEvalSites: allowActivation ? blockedGlobalFunctions(entry) : new Set(),
     calledSources,
     completionSources,
     lexicalBlockEvalSources,
@@ -395,7 +400,12 @@ function literalSiteCallee(site: ts.CallExpression | ts.NewExpression): ts.Expre
 
 /** Every literal eval site: one that runs a called script, one that calls its caller's function, one that throws. */
 export function literalEvalSites(code: LiteralDynamicCodeSites): readonly ts.CallExpression[] {
-  return [...code.evalCalls.keys(), ...(code.callerEvalFunctions?.keys() ?? []), ...(code.syntaxErrorEvalSites ?? [])];
+  return [
+    ...code.evalCalls.keys(),
+    ...(code.callerEvalFunctions?.keys() ?? []),
+    ...(code.syntaxErrorEvalSites ?? []),
+    ...(code.typeErrorEvalSites ?? []),
+  ];
 }
 
 type LiteralFunctionSiteSets = Pick<LiteralDynamicCodeSites, "functionSites" | "syntaxErrorFunctionSites">;
@@ -441,7 +451,18 @@ function syntaxErrorSites(
  */
 export function rejectsLiteralEvalText(call: ts.CallExpression): boolean {
   const site = literalEvalSite(call);
-  return site !== undefined && evalTextCertainlyThrows(call, site.direct, site.script);
+  if (!site) return false;
+  // TypeScript recovers an empty or trailing var declarator without parse diagnostics.
+  // This is a Script syntax error even when declaration instantiation would fail.
+  return (
+    evalTextCertainlyThrows(call, site.direct, site.script) ||
+    site.script.sourceFile.statements.some(
+      (statement) =>
+        ts.isVariableStatement(statement) &&
+        (statement.declarationList.declarations.length === 0 ||
+          !!statement.declarationList.declarations.hasTrailingComma),
+    )
+  );
 }
 
 function siteRefusal(gap: string): IrUnsupportedError {
@@ -868,4 +889,67 @@ function evalScriptText({ script, names, mayThrow }: LiteralEvalSite, needsCompl
   const prefix = [...sourceFile.statements, ts.factory.createEmptyStatement()];
   if (moduleInitChunksRequired(prefix.map((node) => ({ node })))) return undefined;
   return sourceFile.text + "\n;void 0;";
+}
+
+/** (#8280) EvalDeclarationInstantiation checks all function names before installing
+ * any var or function. A global constant is non-configurable and non-writable.
+ * Direct eval needs a global variable environment. Indirect eval always uses
+ * the global environment. Leave possible lexical conflicts to the syntax proof. */
+function blockedGlobalFunctions(entry: ts.SourceFile): ReadonlySet<ts.CallExpression> {
+  const sites = new Set<ts.CallExpression>();
+  if (
+    !entry.text.includes("eval") ||
+    entry.statements.some((s) => !ts.isFunctionDeclaration(s) && isLexicalDeclaration(s))
+  )
+    return sites;
+  function visit(node: ts.Node): void {
+    if (ts.isCallExpression(node)) {
+      const site = literalEvalSite(node);
+      if (site && (!site.direct || runsInGlobalCode(node, true)) && rejectsGlobalFunction(site)) sites.add(node);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(entry);
+  return sites;
+}
+
+/** Only accept plain declaration lists. No further compile gate checks
+ * the rejected source, so unsupported syntax must not become a TypeError. */
+function rejectsGlobalFunction({ script, text, mayThrow }: LiteralEvalSite): boolean {
+  const file = script.sourceFile;
+  if (mayThrow || script.evalIsStrict || text.startsWith("#!") || ts.isExternalModule(file)) return false;
+  const plainName = (name: ts.BindingName) =>
+    ts.isIdentifier(name) &&
+    name.getText(file) === name.text &&
+    (ts.identifierToKeywordKind(name) ?? ts.SyntaxKind.LastKeyword) > ts.SyntaxKind.LastReservedWord;
+  let denied = false;
+  for (const statement of file.statements) {
+    if (ts.isEmptyStatement(statement)) continue;
+    if (ts.isVariableStatement(statement)) {
+      const list = statement.declarationList;
+      if (
+        statement.modifiers?.length ||
+        list.flags & ts.NodeFlags.BlockScoped ||
+        list.declarations.length === 0 ||
+        list.declarations.hasTrailingComma ||
+        list.declarations.some((d) => !plainName(d.name) || d.initializer || d.type || d.exclamationToken)
+      )
+        return false;
+      continue;
+    }
+    if (
+      !ts.isFunctionDeclaration(statement) ||
+      !statement.name ||
+      !plainName(statement.name) ||
+      statement.parameters.length ||
+      statement.modifiers?.length ||
+      statement.type ||
+      statement.typeParameters ||
+      !statement.body ||
+      statement.body.statements.length
+    )
+      return false;
+    denied ||= GLOBAL_CONSTANTS.has(statement.name.text);
+  }
+  return denied;
 }
