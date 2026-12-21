@@ -119,6 +119,46 @@ Decision: in a runtime body under `src/runtime/wasmgc/values/`, not in IR nodes.
 
 ## Result
 
-Filled in below after the run.
+Measured on 2026-12-21 with `POOL=1 .tmp/run.sh` (`TEST262_COMPILER_PATH=ir`, target standalone, honest oracle) on
+the 68 files of the lane list. Before: the lead's run `probe-ir-results-m1.jsonl`, main f7a235c5be. After: run `b3`,
+branch head 6ac97986e4 (this branch merged with main a45100cc3f).
 
-Test: `tests/issue-8332-prepared-uint8array-base64-hex.test.ts`.
+| family        | files | before | after (run b3) |
+| ------------- | ----- | ------ | -------------- |
+| fromBase64    | 13    | 0      | 12             |
+| fromHex       | 9     | 0      | 7              |
+| setFromBase64 | 17    | 1      | 17             |
+| setFromHex    | 12    | 2      | 11             |
+| toBase64      | 10    | 0      | 9              |
+| toHex         | 7     | 1      | 5              |
+| total         | 68    | 4      | 61             |
+
+No file that passed before fails after. The box was shared by four lanes (load average 8 to 18), and five files of
+run `b3` ended as `compile_timeout (10s)`. A rerun of those five alone (run `b3r`, same head) passed three
+(`toHex/name.js`, `fromHex/length.js`, `setFromHex/length.js`), which gives 64 of 68 across the two runs.
+
+What still fails:
+
+- `fromBase64/ignores-receiver.js` and `fromHex/ignores-receiver.js`: compile error, `class Subclass extends
+  Uint8Array` is refused by the Prepared path (#8167, another lane).
+- `toBase64/receiver-not-uint8array.js` and `toHex/receiver-not-uint8array.js`: `compile_timeout (10s)` in both runs
+  and in the baseline. They include `testTypedArray.js`. Whether they pass once they compile was not measured.
+
+Not covered:
+
+- The RangeError for a result longer than the string limit in `toBase64`/`toHex` has no test (it needs an array of
+  several hundred megabytes).
+- `Int8Array.fromBase64` (the static read through another constructor, which is `undefined`) still stops with
+  `unmodelled:%TypedArray%`, as every other own-property miss on those constructors did before this change.
+
+Side effects of the shared `dataObject` helper: `iterResult` (generators) and `settledObject` (`Promise.allSettled`)
+now build their result through it, so the instruction order of those programs changes. Their tests
+(`tests/issue-8038`, `tests/issue-8091`, `tests/issue-8114`, `tests/issue-8097`) pass.
+
+`tests/issue-3518-native-realm-requirements.test.ts` failed on main before this change: four ids of earlier changes
+were missing from its pinned list (`%Array.prototype.toLocaleString%`, `%Symbol.for%`, `%Symbol.keyFor%`,
+`%get TypedArray.prototype.Symbol.toStringTag%`). They are added here next to their constructors, because the hook
+runs every changed root test.
+
+Test: `tests/issue-8332-prepared-uint8array-base64-hex.test.ts` (7 batched programs, expectations compared with
+Bun 1.4.4).
