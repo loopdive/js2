@@ -15,7 +15,9 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentString, holdsLiteral } from "./string-operands.js";
-import { realmCall, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
+import { unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
+import { wellKnownSymbol } from "./dynamic-symbol.js";
+import { callbackCall, realmCall, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import { holdsFamily, holdsRegExpExec, objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
@@ -463,7 +465,6 @@ export function regexpMatchOrSearch(
     args: [pattern],
   } = call;
   const unsupported = methodAbort(b, instr, `String.prototype.${method}`);
-  if (b.program.objects.namesSymbol) return unsupported(`in a program that may override Symbol.${method}`)(result);
   if (!holdsRegExpExec(b.program.objects))
     return unsupported("in a program whose RegExp literals may need indices")(result);
   const [subject, reg] = [b.fresh(), b.fresh()];
@@ -493,6 +494,7 @@ export function regexpMatchOrSearch(
       ),
     ];
   };
+  if (b.program.objects.namesSymbol) return stringProtocol(b, call, method, subject, reg, fresh, result);
   if (pattern === undefined) return [...argumentString(b, instr, receiver, subject), ...fresh(reg), ...match(result)];
   const defaultMatch = b.fresh();
   return [
@@ -500,6 +502,75 @@ export function regexpMatchOrSearch(
     ...argumentString(b, instr, receiver, subject),
     b.branch(defaultMatch, (v) => [carried(pattern, v)], fresh, reg, CARRIER),
     ...match(result),
+  ];
+}
+
+/** GetMethod precedes ToString. A missing method instead requires Invoke on the fresh RegExp,
+ * whose prototype may have changed during either string conversion. Primitive patterns skip GetMethod. */
+function stringProtocol(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  method: "match" | "search",
+  subject: IrValueId,
+  reg: IrValueId,
+  fresh: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const {
+    instr,
+    receiver,
+    args: [pattern],
+  } = call;
+  const key = b.fresh();
+  const lookup = (recv: IrValueId, r: IrValueId): IrInstr[] => {
+    const path = unmodelledKeyPath(b, instr, recv, key, false);
+    return [
+      ...path.instrs,
+      b.branch(
+        path.unmodelled,
+        (s) => b.abort(instr, "unresolved RegExp symbol lookup", s),
+        (s) => wellKnownSymbolGet(b.memberAccess, instr, recv, method, key, s),
+        r,
+        CARRIER,
+      ),
+    ];
+  };
+  const invoke = (fn: IrValueId, self: IrValueId, arg: IrValueId, r: IrValueId) =>
+    b.splitKinds(
+      instr,
+      fn,
+      (k) => k === "function",
+      (s) => callbackCall(b, instr, "String.prototype." + method, fn, self, [arg], s),
+      () => (s) => typeErrorAnswer(b, instr, "RegExp symbol method is not callable", s),
+      r,
+      CARRIER,
+      b.admitted,
+    );
+  const fallback: Arm = (r) => {
+    const fn = b.fresh();
+    return [
+      ...argumentString(b, instr, receiver, subject),
+      ...fresh(reg),
+      ...lookup(reg, fn),
+      ...invoke(fn, reg, subject, r),
+    ];
+  };
+  const begin = wellKnownSymbol(b, method, key);
+  if (pattern === undefined) return [...begin, ...fallback(result)];
+  const [fn, absent] = [b.fresh(), b.fresh()];
+  return [
+    ...begin,
+    ...b.splitKinds(
+      instr,
+      pattern,
+      (k) => k === "object" || k === "function",
+      (s) => lookup(pattern, s),
+      () => (s) => [b.intrinsic(instr, "js.value.undefined", [], s)],
+      fn,
+      CARRIER,
+    ),
+    ...b.anyKind(instr, ["undefined", "null"], fn, absent),
+    b.branch(absent, fallback, (r) => invoke(fn, pattern, receiver, r), result, CARRIER),
   ];
 }
 
