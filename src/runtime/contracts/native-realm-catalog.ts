@@ -1995,7 +1995,7 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([...new 
 export const realmIntrinsicSelector = (id: string): number => NATIVE_INTRINSIC_SELECTORS.indexOf(id);
 
 /**
- * The three modelled Object.prototype methods are inherited on a partial constructor if its full own
+ * Modelled Object.prototype and Function.prototype methods are inherited on a partial constructor if its full own
  * property list lacks the name. Ordinary identity-only rows do not establish a complete own shape.
  */
 const PARTIAL_CONSTRUCTORS = new Map(
@@ -2007,7 +2007,8 @@ export function provesConstructorOwnMiss(id: string, name: string): boolean {
   const row = PARTIAL_CONSTRUCTORS.get(id);
   return (
     row !== undefined &&
-    NATIVE_OBJECT_PROTOTYPE_METHODS.some((method) => method === name) &&
+    (NATIVE_OBJECT_PROTOTYPE_METHODS.some((method) => method === name) ||
+      NATIVE_PROTOTYPE_METHODS["Function.prototype"].some((method) => method === name)) &&
     !row.properties.some(({ key }) => key.kind === "string" && key.value === name)
   );
 }
