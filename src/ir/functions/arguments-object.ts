@@ -49,7 +49,10 @@ interface ComputedReads {
 export interface ArgumentsFrame {
   /** The entry count: an object frame takes it itself (after the extras), the caller takes every other frame's. */
   count?: IrValueId;
-  readonly object?: { owner: ts.FunctionExpression | ts.FunctionDeclaration; value: IrValueId };
+  readonly object?: {
+    owner: ts.FunctionExpression | ts.FunctionDeclaration | ts.ConstructorDeclaration;
+    value: IrValueId;
+  };
   readonly indexed?: {
     owner: ts.SignatureDeclaration;
     incoming: readonly IrValueId[];
@@ -208,7 +211,12 @@ export function declarationArgumentsFrame(
   funcName: string,
 ): ArgumentsFrame | undefined {
   const home = options.ownFunctionObject;
-  const read = home && (() => builder.emitGlobalGet(home.globalRef, home.type));
+  // Class code is strict. CreateUnmappedArgumentsObject installs the throwing
+  // callee accessor, so the mapped callee operand is never observed.
+  const read =
+    ts.isConstructorDeclaration(fn) && options.functionCodeStrict && options.unselected
+      ? () => builder.emitDynUndefined()
+      : home && (() => builder.emitGlobalGet(home.globalRef, home.type));
   const object = read && entryArgumentsObject(fn, options.functionCodeStrict, read, incoming, builder, scope);
   if (object) return object;
   refuseArgumentsObjectUse(fn, options.unselected, funcName);

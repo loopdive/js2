@@ -27,7 +27,7 @@ arguments object.
 
 Use the existing entry frame for length and indexed access in synchronous
 non-generator class methods and constructors. Advertise the entry demand
-to the dispatcher. Preserve refusal for escaping objects, accessors,
+to the dispatcher. Materialize the strict arguments object for simple constructors when it escapes. Preserve refusal for unsupported method objects, accessors,
 generators and shapes the frame cannot represent.
 
 ## Validation
@@ -35,5 +35,5 @@ generators and shapes the frame cannot represent.
 Compare static and instance methods, constructor calls through super,
 surplus arguments, omitted defaults and strict parameter writes with Node.
 Exercise the eight ES2015 ordinary method cases and the class arguments
-access case on the standalone IR lane. The two constructor cases passing
-the full arguments object to another binding remain outside this change.
+access case on the standalone IR lane. All eleven cases passed on ea766f19e88d4 with the combined fix, including
+the two that retain the arguments object after default forwarding.

@@ -435,13 +435,18 @@ interface ArgumentsUsePlan {
   computedReads: boolean;
 }
 const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePlan>();
-const argumentObjectShapes = new WeakMap<ts.FunctionExpression | ts.FunctionDeclaration, false | ReadonlySet<string>>();
+const argumentObjectShapes = new WeakMap<
+  ts.FunctionExpression | ts.FunctionDeclaration | ts.ConstructorDeclaration,
+  false | ReadonlySet<string>
+>();
 
 /**
  * (#8151) Whether `fn`'s entry must build its arguments object as a value: a use no entry frame serves, or for a
  * declaration nested in a function (lifted as a closure, which builds no frame) any use.
  */
-function buildsArgumentsObject(fn: ts.FunctionExpression | ts.FunctionDeclaration): boolean {
+function buildsArgumentsObject(
+  fn: ts.FunctionExpression | ts.FunctionDeclaration | ts.ConstructorDeclaration,
+): boolean {
   const use = ownArgumentsObjectUse(fn);
   return use === "other" || (use !== "none" && isNestedDeclaration(fn));
 }
@@ -453,7 +458,7 @@ function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
 /** The formals a materialized arguments object must alias in sloppy code. An empty set needs only ordinary storage. */
 export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   if (
-    !(ts.isFunctionExpression(fn) || ts.isFunctionDeclaration(fn)) ||
+    !(ts.isFunctionExpression(fn) || ts.isFunctionDeclaration(fn) || ts.isConstructorDeclaration(fn)) ||
     !fn.body ||
     !fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.dotDotDotToken && !p.initializer) ||
     fn.asteriskToken ||
@@ -513,7 +518,8 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
     if (nested && !formals.size) return;
     return forEachChild(node, (child) => visit(child, nested));
   };
-  const names = visit(fn.body, false) ? false : observed;
+  // A class constructor is always strict. Check all uses, but map no parameter.
+  const names = visit(fn.body, false) ? false : ts.isConstructorDeclaration(fn) ? new Set<string>() : observed;
   argumentObjectShapes.set(fn, names);
   return names;
 }
@@ -522,7 +528,7 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
 export function materializesStableArguments(
   fn: ts.Node,
   supportsParameterBindings = false,
-): fn is ts.FunctionExpression | ts.FunctionDeclaration {
+): fn is ts.FunctionExpression | ts.FunctionDeclaration | ts.ConstructorDeclaration {
   const names = mappedArgumentNames(fn);
   return names !== false && (supportsParameterBindings || names.size === 0);
 }

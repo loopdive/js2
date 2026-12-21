@@ -18,7 +18,7 @@
  */
 import { ts } from "../../ts-api.js";
 import { isNonReferenceName, isTypePosition, outermostParenthesized } from "../../shared/binding-writes.js";
-import { ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
+import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { isMetaPropertyName, isNewTargetMeta } from "../../shared/new-target-reads.js";
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
@@ -266,7 +266,12 @@ function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   if (parameter) return parameter;
   const derived = derivedConstructorRefusal(member);
   if (derived) return derived;
-  if (ownArgumentsObjectUse(member) !== "none" && !readsOwnArgumentsEntry(member)) return "an `arguments` use";
+  if (
+    ownArgumentsObjectUse(member) !== "none" &&
+    !readsOwnArgumentsEntry(member) &&
+    !materializesStableArguments(member, true)
+  )
+    return "an `arguments` use";
   if (holds(member, isDirectEvalCall)) return "a direct `eval` call";
   return undefined;
 }
