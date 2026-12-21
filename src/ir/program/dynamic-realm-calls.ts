@@ -246,6 +246,12 @@ export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
   instr.target.binding.symbol === ARRAY_LITERAL_HELPER;
 
 /**
+ * (#8335) The front end's helper symbol for a BigInt literal (`bigint-literal.ts`): its operand is the literal's value
+ * in decimal digits, a string. The legalization writes it as the realm's exact BigInt (`bigintLiteral`).
+ */
+export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
+
+/**
  * (#8159) The front end's helper symbols for a class element's computed key (`class-values.ts`): ToPropertyKey of the
  * key's value, a carrier, and SetFunctionName's name of that property key, a native string.
  */

@@ -334,6 +334,8 @@ export function programObjects(
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
     derivedClasses ||=
       ts.isClassLike(node) && ![undefined, ts.SyntaxKind.NullKeyword].includes(classHeritage(node)?.kind);
+    // (#8335) A BigInt literal makes a BigInt, as `BigInt(…)` does.
+    if (ts.isBigIntLiteral(node)) realmFamilies.add("bigint");
     if (ts.isRegularExpressionLiteral(node)) {
       realmFamilies.add("regexp");
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
