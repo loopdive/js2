@@ -276,7 +276,7 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
     !(objectClosure && !nativeContractLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration))) &&
     expression.type === undefined &&
     (expression.asteriskToken === undefined || ts.isFunctionExpression(expression) || objectMember) &&
-    !hasModifier(expression, ts.SyntaxKind.AsyncKeyword) &&
+    !(expression.asteriskToken !== undefined && hasModifier(expression, ts.SyntaxKind.AsyncKeyword)) &&
     expression.parameters.every(
       (parameter) =>
         parameter.type === undefined && parameter.dotDotDotToken === undefined && parameter.questionToken === undefined,
@@ -290,8 +290,9 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. (#7926) A parameter's default is evaluated in the body's
  * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). A rest
- * parameter, an async literal and a generator other than a function expression or an object method have no such
- * contract; (#8123) a sync generator expression and (#8124) generator method have it (`generator-closures.ts`).
+ * parameter, an async generator and a generator other than a function expression or an object method have no such
+ * contract; (#8123) a sync generator expression, (#8124) a generator method and (#8333) an async function have it
+ * (`generator-closures.ts`).
  * (#7354 O2) Object methods and accessors use the realm's receiver-aware dispatcher. They and function expressions in
  * descriptor literals follow the lane of their enclosing declaration. In an exported function they keep the checker's
  * signature ({@link ownedByDescriptorLiteral}).
@@ -955,6 +956,8 @@ function refuseImplicitDynamicFlows(
     const converted =
       (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression !== node && converts(parent);
     const exempt = (e: ts.Expression) =>
+      // A non-computed property name is a key, not a read of a same-named binding.
+      (ts.isPropertyAssignment(parent) && parent.name === e) ||
       passedOn(e) ||
       converted ||
       ((ts.isCallExpression(e) || ts.isNewExpression(e)) && converts(e)) ||
@@ -1022,7 +1025,7 @@ function passedOn(node: ts.Expression): boolean {
  * element of an array literal passed to either is an element of the array the call receives (a pattern parameter's
  * implied tuple type is the checker's, not a contract).
  */
-function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries): boolean {
+function carrierArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries, policy: LanePolicy): boolean {
   let argument = value;
   for (;;) {
     const { parent } = argument;
@@ -1032,6 +1035,19 @@ function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carri
   }
   const call = argument.parent;
   if (!(ts.isCallExpression(call) || ts.isNewExpression(call)) || !call.arguments?.includes(argument)) return false;
+  // A destructured parameter is one argument. Its defaults do not constrain the fields of the supplied literal.
+  if (argument !== value && ts.isCallExpression(call) && !call.arguments.some(ts.isSpreadElement)) {
+    const fn = sourceFunctionCallee(checker, call);
+    const parameter = fn?.parameters[call.arguments.indexOf(argument)];
+    if (
+      fn &&
+      parameter &&
+      !parameter.dotDotDotToken &&
+      !ts.isIdentifier(parameter.name) &&
+      sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic"
+    )
+      return true;
+  }
   const callee = call.expression;
   return (
     (carries(callee) && (ts.isNewExpression(call) || sourceFunctionCallee(checker, call) === undefined)) ||
@@ -1086,7 +1102,7 @@ function landsInCarrier(
   }
   // An arrow's concise body is its returned value.
   if (ts.isArrowFunction(parent)) return landingReturns.has(parent);
-  if (dispatchedArgument(value, checker, carries)) return true;
+  if (carrierArgument(value, checker, carries, policy)) return true;
   if (!ts.isCallExpression(parent) || parent.expression === value) return false;
   const access = parent.expression;
   if (ts.isPropertyAccessExpression(access) && primitiveRealmMethodCall(access, checker)) return true;

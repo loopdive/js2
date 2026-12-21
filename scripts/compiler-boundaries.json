@@ -3105,6 +3105,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/async-function-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/dynamic-string-call-helper.ts",
       "state": "clean",
       "layer": "foundation"
@@ -19986,6 +19991,11 @@
     },
     {
       "path": "src/ir/program/dynamic-promise-finally.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-async-functions.ts",
       "state": "clean",
       "layer": "ir-program"
     },
