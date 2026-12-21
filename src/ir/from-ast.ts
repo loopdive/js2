@@ -366,6 +366,7 @@ import { lowerVecSearchOrJoinCall } from "./array-methods/vec-search-join.js";
 import { emitF64ToNumber, emitUndefinedStringOr, F64_UNDEFINED_BITS } from "./numeric/f64-undefined-marker.js";
 import {
   lowerStaticPredicateCall,
+  finiteNumberTest,
   staticPredicatePlan,
   type IrStaticPredicateHost,
 } from "./static-predicates/lowering.js";
@@ -1145,6 +1146,7 @@ export interface IrFromAstResolver
   preparedNumberCall?(call: ts.CallExpression): boolean;
   /** (#7354 T) Exact source-bound `isNaN` call: `Number(v)`'s conversion, then the NaN test. */
   preparedIsNaNCall?(call: ts.CallExpression): boolean;
+  preparedIsFiniteCall?(call: ts.CallExpression): boolean;
   /** (#7350 B3a) Exact source-bound `Boolean` call: ToBoolean of the first argument. */
   preparedBooleanCall?(call: ts.CallExpression): boolean;
   /** (#7697) Exact source-bound `parseInt` / `parseFloat` call: ToString of the first argument, then the parse. */
@@ -7451,6 +7453,8 @@ function lowerPreparedConversionCall(expr: ts.CallExpression, cx: LowerCtx): IrV
     return lowerRealmParseCall(expr, functionObjectLoweringHost(cx), parse, (value, operand) =>
       toStringOfOperand(value, operand, cx),
     );
+  if (cx.resolver?.preparedIsFiniteCall?.(expr))
+    return finiteNumberTest(lowerPreparedNumberCall(expr, cx, NaN), cx.builder);
   return cx.resolver?.preparedIsNaNCall?.(expr) === true
     ? emitIsNaN(cx.builder, lowerPreparedNumberCall(expr, cx, NaN))
     : null;
