@@ -31,7 +31,7 @@ import type { PreparedIrProgramFailure, PreparedIrSourceLocation } from "../prog
  */
 export function preparedSelectRefusal(
   inventory: IrUnitInventory,
-  program: ClassValueProgram,
+  program: ClassValueProgram & { readonly scriptEntry?: ts.SourceFile },
 ): PreparedIrProgramFailure | undefined {
   const { identity } = program;
   const classFailure = (node: ts.ClassLikeDeclaration, refusal: ClassRefusal) => {
@@ -45,7 +45,11 @@ export function preparedSelectRefusal(
     // (#7499) GlobalDeclarationInstantiation precedes every evaluation of the Script, so this refusal comes first among
     // the per-source rules; the inventory's `directFailure` refusals above are reported before it.
     const restricted = restrictedGlobalLexicalName(file);
-    if (restricted)
+    // A standalone Script with a real startup unit raises the error in that unit.
+    if (
+      restricted &&
+      !(program.functionObjects && file === program.scriptEntry && identity.moduleInitUnitIdBySourceFile.has(file))
+    )
       return failureAt(
         ownerAt(inventory, null, nodeLocation(sourceId, restricted)),
         {
