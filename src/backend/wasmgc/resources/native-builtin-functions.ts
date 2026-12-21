@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
+import { TYPED_ARRAY_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { COLLECTION_FIELD } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { REALM_REGEXP_MATCHER_FIELD } from "./native-realm-regexp.js";
@@ -768,9 +770,15 @@ function operands(
         if (member.behavior === "object-prototype-method" && provesConstructorOwnMiss(row.id, member.initialName))
           keys.add(member.initialName);
       }
-      return [
-        { singleton: tx.physicalIndex(pack.entries[index]!.singleton), keys: Array.from(keys, (key) => literal(key)) },
-      ];
+      const misses: (readonly Instr[])[] = Array.from(keys, (key) => literal(key));
+      // %TypedArray% inherits @@hasInstance from Function.prototype. Its own storage
+      // has already been checked, including any getter installed by the program.
+      if (row.id === TYPED_ARRAY_ID)
+        misses.push([
+          { op: "i32.const", value: WELL_KNOWN_SYMBOL_IDS.hasInstance },
+          { op: "call", funcIdx: lookup.symbols.functions.box.handle },
+        ]);
+      return [{ singleton: tx.physicalIndex(pack.entries[index]!.singleton), keys: misses }];
     }),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,
     mapTypeIdx: lookup.layouts.propMap.typeIndex,
