@@ -348,9 +348,9 @@ export function programObjects(
       realmFamilies.add("regexp");
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
     }
-    if (ctor?.family === "wrapper") {
+    if (ctor?.family === "wrapper" || ctor?.family === "array") {
       const use = wrapperUse(node as ts.Identifier, read?.member);
-      if (use !== undefined) wrappers.add(ctor.name);
+      if (ctor.family === "wrapper" && use !== undefined) wrappers.add(ctor.name);
       if (use === "value") methodValues.add(ctor.name);
     }
     if (ctor !== undefined && isFamilyPrimitive(ctor.family) && read?.member === "prototype")

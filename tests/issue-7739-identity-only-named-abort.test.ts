@@ -38,12 +38,6 @@ it.each([
   ],
   ["RegExp.prototype's own names", "var n = Object.getOwnPropertyNames(RegExp.prototype);", "%RegExp.prototype%"],
   ["freezing Date.prototype with unmodelled symbol keys", "Object.freeze(Date.prototype);", "%Date.prototype%"],
-  [
-    "a call through an identity-only constructor value",
-    "function id(x) { return x; } id(Number).call(undefined, 7);",
-    "%Number%",
-  ],
-  ["the same for Array", "function id(x) { return x; } id(Array).call(undefined, 3);", "%Array%"],
   ["ToString of a constructor", "var s = String(Number);", "%Number%"],
   ["ToString of Array", "var s = String(Array);", "%Array%"],
   ["a write to a fixed static", "Object.keys = function () { return []; };", "%Object%"],
@@ -78,6 +72,25 @@ it("lists every initial string own name of Date.prototype, including the Annex B
     [...Object.getOwnPropertyNames(Date.prototype), "toTemporalInstant"].sort(),
   );
 });
+
+// These two calls now reach their realm algorithms through a value.
+it(
+  "calls the held Number and Array constructors through Function.prototype.call",
+  async () => {
+    await agreesWithNode(
+      `
+function id(x) { return x; }
+var n = id(Number).call(undefined, 7);
+var a = id(Array).call(undefined, 3);
+var out = typeof n + ":" + n + ":" + Array.isArray(a) + ":" + a.length + ":" + (0 in a);
+`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
+  },
+  SLOW,
+);
 
 // A key the global object does not own misses, as in node (an abort until main 2026-12-19).
 it(

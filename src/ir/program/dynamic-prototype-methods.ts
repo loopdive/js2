@@ -105,6 +105,7 @@ import { arrayPush } from "./dynamic-array-push.js";
 import { arrayReverse } from "./dynamic-array-reverse.js";
 import { arraySort } from "./dynamic-array-sort.js";
 import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
+import { arrayCalledThroughValue } from "./dynamic-array-constructors.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
 
 /**
@@ -148,7 +149,7 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
 const identityRung = (
   id: string | readonly string[],
   algorithm: Algorithm,
-  named: Pick<BuiltinRung, "name" | "thisless" | "realmCalls">,
+  named: Pick<BuiltinRung, "name" | "thisless" | "realmCalls" | "constructible">,
 ): BuiltinRung => ({
   ...named,
   ids: typeof id === "string" ? [id] : id,
@@ -348,6 +349,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ),
     ...(holdsFamily(program, "array")
       ? [
+          ...(program.objects.methodValues.has("Array")
+            ? [identityRung("%Array%", arrayCalledThroughValue, { name: "Array", thisless: true, constructible: true })]
+            : []),
           ...BUILTIN_RUNG_NAMES.arrayStatics.map((name) =>
             identityRung(realmMethodId("Array", name), ARRAY_STATIC_ALGORITHMS[name], {
               name,
