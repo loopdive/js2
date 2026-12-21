@@ -31,6 +31,7 @@ import { lowerFunctionAstToIr, type IrFromAstResolver, type IrFunctionSourceMapC
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import type { buildIrPlanningIdentityContext } from "../planning-identity.js";
+import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
 import { makeModuleInitSynthetic } from "../modules/module-init.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import {
@@ -67,6 +68,8 @@ type TerminalUnit = IrUnitInventory["terminalUnits"][number];
 /** What the producer prepared before any body. */
 export interface SourceUnitLowering {
   readonly input: {
+    readonly entrySource: ts.SourceFile;
+    readonly entrySourceGoal?: "script" | "module";
     readonly checker: ts.TypeChecker;
     readonly oracle?: TypeOracle;
     readonly policy: RuntimeManifestPolicy;
@@ -110,6 +113,7 @@ export interface SourceUnitLowering {
   readonly literalCode: Pick<
     LiteralDynamicCodeReceipt,
     | "evalCalls"
+    | "privateEvalSites"
     | "syntaxErrorEvalSites"
     | "syntaxErrorFunctionSites"
     | "functionSites"
@@ -216,6 +220,10 @@ function lowerUnitOnce(
     ownsEvalVar: (node) => lowering.literalCode.publishingEvalSources.has(node.getSourceFile()),
     scriptPropertyMayBeAbsent: dynamicContracts.scriptVarProperties?.mayBeAbsent,
     scriptVarModel: () => "with-for-in-of-heads",
+    restrictedGlobal: () =>
+      source === input.entrySource && input.entrySourceGoal === "script"
+        ? restrictedGlobalLexicalName(source)?.text
+        : undefined,
     // (#7363) This script's: a called eval source makes none, so a call of it never remakes a function object.
     moduleInitFunctionValues: () =>
       lowering.functionValues.filter((value) => value.declaration.getSourceFile() === source),
@@ -236,6 +244,7 @@ function lowerUnitOnce(
       };
     },
     literalEvalCalledInit: (call) => {
+      if (lowering.literalCode.privateEvalSites.has(call)) return { init: null, completion: false };
       const called = lowering.literalCode.evalCalls.get(call);
       if (!called) return undefined;
       const unitId = identity.moduleInitUnitIdBySourceFile.get(called);
@@ -360,9 +369,12 @@ function lowerUnitOnce(
     (call) =>
       isLiteralFunctionSite(lowering.literalCode, call) ||
       (ts.isCallExpression(call) &&
-        ([resolver.preparedIsNaNCall, resolver.preparedNumberCall, resolver.preparedBooleanCall].some(
-          (plan) => plan?.(call) === true,
-        ) ||
+        ([
+          resolver.preparedIsNaNCall,
+          resolver.preparedIsFiniteCall,
+          resolver.preparedNumberCall,
+          resolver.preparedBooleanCall,
+        ].some((plan) => plan?.(call) === true) ||
           resolver.preparedParseCall?.(call) !== undefined ||
           (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true))),
   );

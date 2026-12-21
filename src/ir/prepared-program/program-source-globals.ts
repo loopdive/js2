@@ -5,6 +5,7 @@ import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { IrType } from "../core/types.js";
 import type { makeIrIdentityModuleBindingResolver, IrModuleBindingIdentity } from "../modules/module-bindings.js";
 import {
+  isBareFunctionVar,
   isModuleInitGlobalDeclaration,
   moduleBindingLexicalFlags,
   moduleInitBindings,
@@ -54,7 +55,7 @@ export function prepareSourceGlobals(
       diagnostic.active = requireIrPlanningOwnerUnitId(identity, declaration);
       if (!ts.isIdentifier(declaration.name))
         unsupported("whole-program binding pattern requires the existing destructuring producer");
-      if (ownsScriptVarProperty?.(declaration)) continue;
+      if (ownsScriptVarProperty?.(declaration) || isBareFunctionVar(declaration)) continue;
       if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads")) continue; // (#7372) a nested `var` binds only where the model says
       const inspected = moduleResolver.inspectDirectBinding(declaration.name);
       if (inspected.kind !== "supported")
