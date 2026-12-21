@@ -15405,6 +15405,22 @@
       "nextBoundary": "TS-AST helper split out of the legacy selector (#8179) because the Prepared path uses it; move behind the frontend-ts boundary with its users."
     },
     {
+      "path": "src/ir/objects/element-key.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8185",
+      "nextBoundary": "Separate TypeScript member-name classification from the ordered IR key conversion shared by object and class definitions."
+    },
+    {
+      "path": "src/ir/objects/literal-descriptors.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8185",
+      "nextBoundary": "Move literal data and accessor definition builders with the shared IR descriptor operations once their runtime bindings are separated."
+    },
+    {
       "path": "src/ir/objects/literal-field-name.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18570,6 +18586,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-descriptor-readers.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-primitive-wrapper-layouts.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -19191,6 +19212,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-bound-construction.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-function-operations.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19536,6 +19562,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/realm-array-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-array-length.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -20354,6 +20385,11 @@
     },
     {
       "path": "src/ir/program/dynamic-proxy.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-proxy-invocation.ts",
       "state": "clean",
       "layer": "ir-program"
     },

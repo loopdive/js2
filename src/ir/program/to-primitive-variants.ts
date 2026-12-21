@@ -12,25 +12,31 @@ import type { CarrierKind } from "./dynamic-value-kinds.js";
 
 /**
  * A receiver of OrdinaryToPrimitive with a hint (§7.1.1: `string` for ToString, `number` for ToNumber, `default` for
- * `+`) whose algorithm is its own. `default` reads the methods in `number`'s order, so an object's is `number`'s; a
- * function's differs in the answer of its source text, which ToNumber reads as NaN and `+` needs.
+ * `+`). Without a symbol protocol, an ordinary object shares the numeric method order for default.
+ * A custom method observes the exact hint. A function can also expose its source text.
  */
-export type ToPrimitiveVariant =
-  | { readonly receiver: "object"; readonly hint: "string" | "number" }
-  | { readonly receiver: "function"; readonly hint: "string" | "number" | "default" };
+export interface ToPrimitiveVariant {
+  readonly receiver: "object" | "function";
+  readonly hint: "string" | "number" | "default";
+}
 
 const VARIANTS: readonly ToPrimitiveVariant[] = [
   { receiver: "object", hint: "string" },
   { receiver: "object", hint: "number" },
+  { receiver: "object", hint: "default" },
   { receiver: "function", hint: "string" },
   { receiver: "function", hint: "number" },
   { receiver: "function", hint: "default" },
 ];
 
 /** The variant that converts a value of the object kind `kind` under `hint`. */
-export function toPrimitiveVariant(kind: CarrierKind, hint: "string" | "number" | "default"): ToPrimitiveVariant {
+export function toPrimitiveVariant(
+  kind: CarrierKind,
+  hint: "string" | "number" | "default",
+  exotic = false,
+): ToPrimitiveVariant {
   if (kind === "function") return { receiver: "function", hint };
-  return { receiver: "object", hint: hint === "string" ? "string" : "number" };
+  return { receiver: "object", hint: !exotic && hint === "default" ? "number" : hint };
 }
 
 /** The name of a variant's function. */
@@ -48,6 +54,8 @@ export const NUMBER_FALLBACK_HELPER = "__ir_to_number_slow";
  * loop is shared as the variants are (`dynamic-array-join.ts`).
  */
 export const ARRAY_TO_STRING_HELPER = "__ir_array_to_string";
+/** Locale conversion can re-enter itself through a nested array. */
+export const ARRAY_TO_LOCALE_STRING_HELPER = "__ir_array_to_locale_string";
 
 const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(variant), variant]));
 
@@ -63,6 +71,7 @@ export function sharedConversionFunction(
   symbol: string,
 ): { readonly name: string; readonly number: boolean } | undefined {
   if (symbol === NUMBER_FALLBACK_HELPER) return { name: "__to_number_slow", number: true };
+  if (symbol === ARRAY_TO_LOCALE_STRING_HELPER) return { name: "__array_to_locale_string", number: false };
   if (symbol === ARRAY_TO_STRING_HELPER) return { name: "__array_to_string", number: false };
   const variant = VARIANT_OF_HELPER.get(symbol);
   return variant && { name: toPrimitiveName(variant), number: false };

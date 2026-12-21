@@ -37,6 +37,7 @@ import {
   STRING_ITERATOR_ID,
   BIGINT_ID,
   SYMBOL_ID,
+  SYMBOL_STATICS,
   FUNCTION_PROTOTYPE_ID,
   BUILTIN_RUNG_NAMES,
   NATIVE_GETTER_IDS,
@@ -56,7 +57,7 @@ import {
   isArray,
   isView,
   jsonParse,
-  mathPow,
+  mathFixed,
   objectToLocaleString,
   mathExtrema,
   ownProperty,
@@ -73,14 +74,15 @@ import {
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import { bigintOf } from "./dynamic-bigint.js";
-import { symbolOf } from "./dynamic-symbol.js";
+import { symbolFor, symbolKeyFor, symbolOf } from "./dynamic-symbol.js";
 import { consoleWrite } from "./dynamic-console.js";
 import { REFLECT_ALGORITHMS } from "./dynamic-reflect.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
-import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { proxyInvoke } from "./dynamic-proxy-invocation.js";
+import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
   holdsFamily,
@@ -97,7 +99,7 @@ import { DOWN, UP } from "./dynamic-index-loop.js";
 import { arraySlice } from "./dynamic-array-slice.js";
 import { arrayFrom, arrayOf } from "./dynamic-array-from.js";
 import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
-import { arrayJoin } from "./dynamic-array-join.js";
+import { arrayJoin, arrayToLocaleString } from "./dynamic-array-join.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
 import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
@@ -130,7 +132,8 @@ type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId)
  * without one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
-  [realmMethodId("Math", "pow"), mathPow],
+  [realmMethodId("Math", "pow"), (b, call, r) => mathFixed(b, call, "math.pow", r)],
+  [realmMethodId("Math", "log"), (b, call, r) => mathFixed(b, call, "math.log", r)],
   ...MATH_EXTREMA_NAMES.map((name): [string, Algorithm] => [
     realmMethodId("Math", name),
     (b, call, r) => mathExtrema(b, call, name, r),
@@ -199,6 +202,7 @@ const ARRAY_ALGORITHMS = {
   includes: arrayIncludes(arrayLikeElements),
   lastIndexOf: arrayLastIndexOf(arrayLikeElements),
   join: arrayJoin(arrayLikeElements),
+  toLocaleString: arrayToLocaleString,
   forEach: arrayCallback("forEach", arrayLikeElements),
   every: arrayCallback("every", arrayLikeElements),
   some: arrayCallback("some", arrayLikeElements),
@@ -310,6 +314,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             name: BUILTIN_RUNG_NAMES.symbol,
             thisless: true,
           }),
+          ...SYMBOL_STATICS.map((name) =>
+            identityRung(realmMethodId("Symbol", name), name === "for" ? symbolFor : symbolKeyFor, {
+              name,
+              thisless: true,
+            }),
+          ),
         ]
       : []),
     ...(objects.wrappers.has("Number")
@@ -448,22 +458,42 @@ export function dynamicPrototypeMethodCall(
   }
   // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
   // The lookup and argument effects have already run; a replacement method uses the original call.
-  if (name === "call" && args.length > 0 && b.program.sharedBuiltinCaller && b.program.objects.functions) {
-    const [thisArg, ...forwarded] = args;
+  if (
+    name === "call" &&
+    (args.length > 0 || b.admitted.includes("proxy")) &&
+    b.program.sharedBuiltinCaller &&
+    b.program.objects.functions
+  ) {
+    const thisArg = operand(b, instr, args[0]);
+    const forwarded = args.slice(1);
     tests.push(() =>
-      functionMethodTest(b, instr, "call", callee, (result) => [
-        {
-          ...instr,
-          target: irClosureMethodReference(forwarded.length),
-          args: [thisArg!, receiver, ...forwarded],
-          // The forwarded target is the saved receiver. Never transfer a hint about the .call method itself.
-          prototypeMethod: guardSourceEntries
-            ? sourceEntryCandidate(definitions.get(uncoerced(receiver, definitions)))
-            : undefined,
-          result,
-          resultType: CARRIER,
-        },
-      ]),
+      functionMethodTest(b, instr, "call", callee, (result) => {
+        const ordinary = (r: IrValueId): IrInstr[] => [
+          {
+            ...instr,
+            target: irClosureMethodReference(forwarded.length),
+            args: [thisArg.value, receiver, ...forwarded],
+            prototypeMethod: guardSourceEntries
+              ? sourceEntryCandidate(definitions.get(uncoerced(receiver, definitions)))
+              : undefined,
+            result: r,
+            resultType: CARRIER,
+          },
+        ];
+        if (!b.kinds.kindsOf(receiver).includes("proxy")) return [...thisArg.instrs, ...ordinary(result)];
+        return [
+          ...thisArg.instrs,
+          ...b.answeringProxies.splitKinds(
+            instr,
+            receiver,
+            (kind) => kind === "proxy",
+            proxyInvoke(b, instr, receiver, forwarded, thisArg.value),
+            () => ordinary,
+            result,
+            CARRIER,
+          ),
+        ];
+      }),
     );
   }
   // With no source dispatcher, a held static may still be a callable with an unavailable algorithm.

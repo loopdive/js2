@@ -37,7 +37,7 @@ import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
 import type { PhysicalSetupPlan, PhysicalSignatureType } from "../ir/prepared-program/program-physical-plan.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
-import { runsAtStartup } from "../ir/program/startup.js";
+import { hasStartupWork, runsAtStartup } from "../ir/program/startup.js";
 import type { WasmModule } from "../ir/types.js";
 import type { PreparedIrFunction } from "../ir/runtime/contracts/prepared.js";
 import type { IrType } from "../ir/core/types.js";
@@ -760,7 +760,7 @@ function joinStartup(
         row.sourceId !== program.inventory.sources[index]?.id ||
         row.gaps.length ||
         row.invocation.target !== input.policy.target ||
-        row.executable !== (row.evaluations.length > 0 || row.liveSeeds.length > 0),
+        row.executable !== hasStartupWork(row),
     )
   )
     gap(

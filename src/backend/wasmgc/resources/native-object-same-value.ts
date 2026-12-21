@@ -196,6 +196,7 @@ export function fillNativeObjectSameValueResources(
     body: [
       ...returnIfSameReference(),
       ...buildObjectSameValueBody({
+        stringInputs: "any",
         typeofNumIdx: d.values.functions.isNumber.handle,
         typeofBoolIdx: d.booleans.isBoolean.handle,
         typeofBigIdx: d.bigints.isBigInt.handle,
@@ -205,7 +206,6 @@ export function fillNativeObjectSameValueResources(
         bigint: { kind: "carrier", equalIdx: d.bigints.equal.handle },
         anyStrTypeIdx: d.strings.layout.anyStrTypeIdx,
         strFlattenIdx: undefined,
-        stringEqualsFlattens: true,
         strEqualsIdx: d.equality.equals.handle,
       }),
     ],

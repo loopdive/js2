@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
+import { isIssuedTypedIrProgram, settledChecks } from "./settled-verdict.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
 import { bindsRealm, moduleInitPlanFields, type IrModuleInitPlan, type IrModuleInitBindingIntent } from "./startup.js";
 import type { IrSiteId, IrInstr } from "../core/nodes.js";
@@ -232,8 +234,25 @@ function assertIntrinsicProviders(projection: PreparedIrProgramRuntimeProjection
     });
 }
 
-/** Complete source-free validation precedes lookup reconstruction, backend acceptance and replay. */
+const checkedPrograms = settledChecks<PreparedIrProgram>();
+
+/** Backend acceptance and emission both authenticate the same program. Only reuse a successful
+ * default check on an immutable typed transaction. Issuance alone does not imply validation:
+ * the compiler can skip its optional stage checks. Decoded data and audits always run in full. */
 export function assertPreparedIrProgram(program: PreparedIrProgram, options?: IrVerificationOptions): void {
+  if (
+    options !== undefined ||
+    !isIssuedTypedIrProgram(program) ||
+    preparedValidationEnabled() ||
+    process.env.JS2WASM_IR_VERIFY_DOMINANCE_NAIVE === "1"
+  ) {
+    validateCompleteProgram(program, options);
+    return;
+  }
+  checkedPrograms.check(program, () => validateCompleteProgram(program));
+}
+
+function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerificationOptions): void {
   if (program.schema !== "prepared-ir-program-v1" || program.reconciliation !== "complete" || program.sealed !== true)
     invalid("program is not a complete prepared program");
   assertPreparedIrProgramPopulation(program);

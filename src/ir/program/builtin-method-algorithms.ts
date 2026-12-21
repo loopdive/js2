@@ -42,23 +42,29 @@ export interface BuiltinCall {
 /** (#8119) A built-in's call that a protocol step makes in place (`dynamic-iterator-protocol.ts`): no callee. */
 export type InPlaceCall = Pick<BuiltinCall, "receiver" | "args" | "detached"> & { readonly instr: IrInstr };
 
-/** Math.pow ignores surplus arguments after evaluation and converts both operands left to right. */
-export function mathPow(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
-  const numbers = [args[0], args[1]].map((value) => {
+/** Convert only the required operands in order, after all argument effects. */
+export function mathFixed(
+  b: ObjectStaticBuilders,
+  { instr, args }: BuiltinCall,
+  intrinsic: "math.pow" | "math.log",
+  result: IrValueId,
+): IrInstr[] {
+  const operands = intrinsic === "math.pow" ? [args[0], args[1]] : [args[0]];
+  const numbers = operands.map((value) => {
     const id = b.fresh();
     const body: IrInstr[] = value === undefined ? [numberConst(NaN, id)] : b.toNumber(instr, value, id);
     return { id, body };
   });
-  const power = b.fresh();
+  const answer = b.fresh();
   return [
     ...numbers.flatMap(({ body }) => body),
     b.intrinsic(
       instr,
-      "math.pow",
+      intrinsic,
       numbers.map(({ id }) => id),
-      power,
+      answer,
     ),
-    b.intrinsic(instr, "js.number.box", [power], result),
+    b.intrinsic(instr, "js.number.box", [answer], result),
   ];
 }
 

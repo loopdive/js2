@@ -7,6 +7,7 @@
  * ToPropertyKey (the program's own ToString, which can call a key's `toString`), in the specification's order.
  * (#7580) The same algorithm answers a call through the realm's static as a value (`objectStaticTest`).
  */
+import { wellKnownSymbol } from "./dynamic-symbol.js";
 import type { FunctionOperationBuilders } from "./dynamic-function-operations.js";
 import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -33,8 +34,11 @@ import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.
 import { heldPrototype } from "./dynamic-member-reads.js";
 import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
 import {
+  computedMemberAccess,
   constantArgumentOf,
   constantOperandOf,
+  accessSymbolKey,
+  unlessUnpinned,
   type MemberAccessBuilders,
   type ProxyArms,
 } from "./dynamic-member-access.js";
@@ -248,22 +252,42 @@ function ordinaryHasProperty(
     ),
   ];
   if (resolved || safeMiss) return query;
-  return [
-    ...query,
-    b.branch(
-      found,
-      (s) => [booleanConst(true, s)],
-      (s) => {
-        const unread = b.fresh();
-        return [
-          ...b.abort(instr, "property presence can depend on unpopulated realm properties", unread),
-          { kind: "unary", op: "ref.is_null", rand: unread, result: s, resultType: BOOLEAN },
-        ];
-      },
-      result,
-      BOOLEAN,
-    ),
-  ];
+  const refuse: Arm = (s) => {
+    const unread = b.fresh();
+    return [
+      ...b.abort(instr, "property presence can depend on unpopulated realm properties", unread),
+      { kind: "unary", op: "ref.is_null", rand: unread, result: s, resultType: BOOLEAN },
+    ];
+  };
+  const absent: Arm = (s) => [booleanConst(false, s)];
+  const named: Arm = (s) => {
+    // The ordinary walk must end at null or the known root, without a projected property on the path.
+    const complete = b.fresh();
+    // Also rule out omitted implementation-defined Error properties.
+    const check: Arm = (r) => unlessUnpinned(b.memberAccess, receiver, key, "read", absent, refuse, r, BOOLEAN);
+    return [
+      realmCall("js.object.computed-known", [receiver, key], complete),
+      b.branch(complete, check, refuse, s, BOOLEAN),
+    ];
+  };
+  const miss: Arm = (s) => {
+    if (known !== undefined) return refuse(s);
+    if (!b.admitted.includes("symbol")) return named(s);
+    // ToPropertyKey has run exactly once. A symbol miss can still hide a well-known protocol property.
+    const string = b.fresh();
+    const symbol: Arm = (r) =>
+      accessSymbolKey(
+        b.memberAccess,
+        { instr, recv: receiver, key, mode: { kind: "read", receiver } },
+        undefined,
+        r,
+        BOOLEAN,
+        absent,
+        (_reason, t) => refuse(t),
+      );
+    return [b.intrinsic(instr, "js.value.is_string", [key], string), b.branch(string, named, symbol, s, BOOLEAN)];
+  };
+  return [...query, b.branch(found, (s) => [booleanConst(true, s)], miss, result, BOOLEAN)];
 }
 
 /**
@@ -444,6 +468,7 @@ export const ordinaryDefine = (
   attributes: IrValueId,
   then: Arm,
   operand: IrValueId = key,
+  arrayResult?: Arm,
 ): Arm => {
   const define: Arm = (r) => {
     const [extensible, array, ordinary, descriptor, absent, open, both, certain] = Array.from({ length: 8 }, b.fresh);
@@ -453,6 +478,8 @@ export const ordinaryDefine = (
       return [...read.instrs, read.get, b.intrinsic(instr, "js.value.to_boolean", [value], s)];
     };
     const isArray = (kind: CarrierKind, s: IrValueId) => arrayBrandOfKind(b, object, kind)(s);
+    const unsupported: Arm = (s) =>
+      b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s);
     return [
       realmCall("js.object.is-extensible", [object], extensible),
       ...b.kindChain(instr, object, array, isArray, b.kinds.kindsOf(object), BOOLEAN),
@@ -465,7 +492,7 @@ export const ordinaryDefine = (
       b.branch(
         certain,
         (s) => [realmCall("js.object.descriptor-define", [object, key, attributes]), ...then(s)],
-        (s) => b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s),
+        arrayResult ? (s) => [b.branch(array, arrayResult, unsupported, s, CARRIER)] : unsupported,
         r,
         CARRIER,
       ),
@@ -688,4 +715,36 @@ function ordinaryObjectStatic(
         CARRIER,
       );
   }
+}
+
+/** §9.1.1.2.1 HasBinding for a with environment. Only a present name consults @@unscopables. */
+export function dynamicWithBinding(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [receiver, key] = instr.args as readonly [IrValueId, IrValueId];
+  const result = instr.result!;
+  if (!b.admitted.includes("symbol") && !b.memberAccess.proxies) return hasProperty(b, instr, receiver, key, result);
+  const [found, symbol, mask, blocked, truth] = Array.from({ length: 5 }, b.fresh);
+  b.kinds.learn(symbol, ["symbol"]);
+  const get = (recv: IrValueId, property: IrValueId, r: IrValueId) =>
+    computedMemberAccess(b.memberAccess, { instr, recv, key: property, mode: { kind: "read", receiver: recv } }, r);
+  const visible = (r: IrValueId): IrInstr[] => [
+    ...wellKnownSymbol(b, "unscopables", symbol),
+    ...get(receiver, symbol, mask),
+    ...b.answeringProxies.splitKinds(
+      instr,
+      mask,
+      (kind) => IS_OBJECT[kind],
+      (s) => [
+        ...get(mask, key, blocked),
+        b.intrinsic(instr, "js.value.to_boolean", [blocked], truth),
+        { kind: "unary", op: "i32.eqz", rand: truth, result: s, resultType: BOOLEAN },
+      ],
+      () => (s) => [booleanConst(true, s)],
+      r,
+      BOOLEAN,
+    ),
+  ];
+  return [
+    ...hasProperty(b, instr, receiver, key, found),
+    b.branch(found, visible, (r) => [booleanConst(false, r)], result, BOOLEAN),
+  ];
 }

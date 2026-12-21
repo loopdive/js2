@@ -73,6 +73,7 @@ import {
   heldPrototype,
   isSymbolDescription,
   objectRead,
+  readOwnBeforeAccessor,
   primitiveBase,
   primitiveRead,
   type Abort,
@@ -468,6 +469,22 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       b.branch(ordinary, sameReceiver, cold, base, b.carrier),
       realmCall("js.object.get", [base, instr.key, instr.recv], result),
     ];
+  }
+  // Keep the compile-time refusal when every kind needs an unavailable intrinsic. On a
+  // mixed site an own descriptor shadows the absent root accessor, including for a getter.
+  if (OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name) && kinds.includes("object") && kinds.some((k) => !access.missing(k))) {
+    return memberAccess(
+      b,
+      site,
+      {
+        ...access,
+        missing: (kind) => (kind === "object" ? undefined : access.missing(kind)),
+        object: (r, abort) =>
+          readOwnBeforeAccessor(b, instr.recv, instr.key, r, (s) => abort(refusal(access, ["object"]), s)),
+      },
+      result,
+      kinds,
+    );
   }
   return memberAccess(b, site, access, result);
 }
@@ -916,7 +933,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
  * iterator): a descriptor above one cannot answer a read or intercept a write, and own properties on the receiver
  * remain usable. A key known only at run time is taken as any of them.
  */
-function accessSymbolKey(
+export function accessSymbolKey(
   b: MemberAccessBuilders,
   site: MemberSite,
   name: WellKnownSymbolName | undefined,
@@ -1049,7 +1066,7 @@ export function keyPathReaches(
  * (#7692) `then`, but `unpinned` where a member the realm left out would answer the string `key` on `object`'s chain
  * before any property the chain holds (`js.object.unheld`, by the access).
  */
-function unlessUnpinned(
+export function unlessUnpinned(
   b: MemberAccessBuilders,
   object: IrValueId,
   key: IrValueId,

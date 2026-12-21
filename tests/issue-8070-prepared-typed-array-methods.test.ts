@@ -61,11 +61,7 @@ var out = [1, 2, 3, 4].slice(1, -1).join() + "|" + [1, 2, 3].slice().join() + "|
 it(
   "a method the realm does not model is refused by name after the validation",
   async () => {
-    await abortsAtRunTime(
-      `new Float32Array(2).sort();`,
-      runnerOptions(),
-      "%TypedArray%.prototype.sort on a TypedArray",
-    );
+    await abortsAtRunTime(`new Float32Array(2).at(0);`, runnerOptions(), "%TypedArray%.prototype.at on a TypedArray");
   },
   SLOW,
 );
@@ -75,5 +71,20 @@ it(
   async () =>
     agrees(`var e = {}; var o = { set: 1 };
 var out = "" + ("set" in e) + ("subarray" in e) + ("set" in o) + (delete o.set) + ("set" in o);`),
+  SLOW,
+);
+
+it(
+  "TypedArray shares Array's toString and dispatches the current join once",
+  async () =>
+    agrees(`var a = new Uint8Array([3, 5]);
+var p = Object.getPrototypeOf(Uint8Array.prototype);
+var out = "" + (p.toString === Array.prototype.toString) + "|" + a.toString();
+Object.defineProperty(a, "length", {value: 1});
+out += "|" + a.toString();
+var calls = 0;
+Object.defineProperty(a, "join", {get: function () { calls++; return function () { return this === a ? "self" : "other"; }; }});
+out += "|" + a.toString() + "|" + calls;
+try { p.toString.call({join: p.join}); out += "bad"; } catch (e) { out += e instanceof TypeError; }`),
   SLOW,
 );

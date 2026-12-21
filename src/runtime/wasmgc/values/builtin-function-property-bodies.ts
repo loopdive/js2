@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { programSymbolOnPartialShape } from "./symbol-realm-bodies.js";
 import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
 import {
@@ -39,6 +40,7 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
     readonly whole?: true;
   }[];
   readonly propertyStringType: number;
+  readonly propertySymbolType: number;
   readonly provenOwnMisses: readonly { readonly singleton: number; readonly keys: readonly (readonly Instr[])[] }[];
   readonly defineData: FuncHandle;
   readonly defineAccessor: FuncHandle;
@@ -327,7 +329,20 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       ]),
     },
   ]);
-  const shapeMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): Instr[] => [
+  // A configurable, explicitly seeded Symbol is known absent after deletion.
+  // Match both the singleton and key. Other well-known Symbols may be omitted.
+  const deletedSymbols = d.objects.flatMap(({ identityOnly, global, properties }): Instr[] => {
+    if (!identityOnly || d.boxFamilySymbol === undefined) return [];
+    const keys = properties.flatMap(({ key, configurable }): Instr[] =>
+      typeof key === "number" && configurable
+        ? [get(1), n(key), call(d.boxFamilySymbol!), call(d.sameValue), { op: "br_if", depth: 1 }]
+        : [],
+    );
+    return keys.length
+      ? [get(0), { op: "global.get", index: global }, call(d.sameValue), { op: "if", blockType: empty, then: keys }]
+      : [];
+  });
+  const stringMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): Instr[] => [
     get(0),
     { op: "global.get", index: singleton },
     call(d.sameValue),
@@ -345,8 +360,20 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       ],
     },
   ]);
+  const shapeMiss = [...deletedSymbols, ...stringMiss];
   return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, [
-    { op: "block", blockType: empty, body: [...proven, ...created, ...shapeMiss, ...abortUnmodelledRow(d, storage)] },
+    {
+      op: "block",
+      blockType: empty,
+      body: [
+        ...programSymbolOnPartialShape(d, 0, 1),
+        { op: "br_if", depth: 0 },
+        ...proven,
+        ...created,
+        ...shapeMiss,
+        ...abortUnmodelledRow(d, storage),
+      ],
+    },
   ]);
 }
 

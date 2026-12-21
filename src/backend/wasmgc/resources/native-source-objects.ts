@@ -16,6 +16,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import { descriptorReaders } from "./native-descriptor-readers.js";
 import {
   bindArgumentDefinition,
   argumentCellAccessDefinition,
@@ -108,9 +109,6 @@ import {
   DESCRIPTOR_RECORD_LITERALS,
 } from "../../../runtime/wasmgc/values/descriptor-record-bodies.js";
 import {
-  buildDescriptorDefineDefinition,
-  buildDescriptorsDefineDefinition,
-  buildDescriptorFieldsDefinition,
   buildOwnDescriptorDefinition,
   buildSetIntegrityDefinition,
   buildTestIntegrityDefinition,
@@ -558,6 +556,7 @@ function asciiCursorBody(
  * An adapter (the contract signature it reserves, its body over the realm's packs and the helpers it calls) or a
  * bound realm function.
  */
+export type NativeSourceObjectRow = Row;
 type Row =
   | {
       readonly signature: Signature;
@@ -1160,6 +1159,8 @@ const ROWS = {
   "js.object.well-known-symbol": { binds: ({ symbols }) => symbols.functions.box },
   "js.object.is-symbol": { binds: ({ realmSymbols }) => realmSymbols.isSymbol ?? fail("missing Symbol test") },
   "js.object.symbol-create": { binds: ({ realmSymbols }) => realmSymbols.create ?? fail("missing Symbol creation") },
+  "js.object.symbol-for": { binds: ({ realmSymbols }) => realmSymbols.symbolFor ?? fail("missing Symbol.for") },
+  "js.object.symbol-key-for": { binds: ({ realmSymbols }) => realmSymbols.keyFor ?? fail("missing Symbol.keyFor") },
   "js.object.symbol-description": {
     binds: ({ realmSymbols }) => realmSymbols.description ?? fail("missing Symbol description"),
     literals: WELL_KNOWN_SYMBOL_DESCRIPTIONS,
@@ -1411,31 +1412,7 @@ const ROWS = {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32], results: [I32] },
     body: ({ kernel }, tx) => buildSourceKeyPathUnresolved(nativeBuiltinFunctionOperands(tx, kernel)),
   },
-  "js.object.descriptor-define": {
-    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [] },
-    readsDescriptors: true,
-    literals: DESCRIPTOR_RECORD_LITERALS,
-    body: (dependencies, tx, helpers) =>
-      buildDescriptorDefineDefinition(objectStaticOperands(dependencies, tx), helpers!.toPropertyDescriptor),
-  },
-  "js.object.descriptors-define": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [] },
-    readsDescriptors: true,
-    literals: DESCRIPTOR_RECORD_LITERALS,
-    body: (dependencies, tx, helpers) =>
-      buildDescriptorsDefineDefinition(objectStaticOperands(dependencies, tx), helpers!.toPropertyDescriptor),
-  },
-  "js.object.descriptor-fields": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [] },
-    readsDescriptors: true,
-    literals: DESCRIPTOR_RECORD_LITERALS,
-    body: (dependencies, tx, helpers) =>
-      buildDescriptorFieldsDefinition(
-        objectStaticOperands(dependencies, tx),
-        helpers!.toPropertyDescriptor,
-        dependencies.descriptors.defineData.handle,
-      ),
-  },
+  ...descriptorReaders(objectStaticOperands),
   "js.object.call-getter": { binds: ({ kernel }) => kernel.functions.method0 },
   "js.object.is-extensible": { binds: ({ kernel }) => kernel.functions.isExtensible },
   "js.object.prevent-extensions": { binds: ({ kernel }) => kernel.functions.preventExtensions },

@@ -18,10 +18,10 @@ interface PrimitiveEqualityResources {
   readonly i31NumberEquality?: true;
   /** Reserved native JS object roots, including their declared subtypes. Used only by strict equality. */
   readonly identityCarriers?: { readonly ordinary: TypeHandle; readonly closure: TypeHandle };
+  /** Only the native AnyString provider checks lengths before it needs flat storage. */
+  readonly stringInputs?: "any";
   readonly anyStrTypeIdx: TypeHandle;
   readonly strFlattenIdx: FuncHandle | undefined;
-  /** The Prepared helper accepts AnyString and flattens before its character loop. */
-  readonly stringEqualsFlattens?: true;
   readonly strEqualsIdx: FuncHandle | undefined;
 }
 interface BigIntEqualityArm {
@@ -72,22 +72,29 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): I
     { op: "i32.and" },
     choose(refEqual(), [constant(0)]),
   ];
-  // The legacy caller retains its donated flatten sequence. Prepared
-  // equality owns flattening and can reject unequal lengths first.
-  const flatten: Instr[] =
-    !resources.stringEqualsFlattens && strFlattenIdx !== undefined ? [{ op: "call", funcIdx: strFlattenIdx }] : [];
-  const stringEqual: Instr[] | undefined =
-    strEqualsIdx !== undefined && anyStrTypeIdx >= 0 && (resources.stringEqualsFlattens || strFlattenIdx !== undefined)
+  // The native comparator accepts ropes and slices. Check their UTF-16 lengths
+  // before requesting the content comparison. Other providers need flat inputs.
+  const compareStrings: Instr[] | undefined =
+    (resources.stringInputs === "any" || strFlattenIdx !== undefined) && strEqualsIdx !== undefined && anyStrTypeIdx >= 0
       ? [
           get(2),
           { op: "ref.cast", typeIdx: anyStrTypeIdx },
-          ...flatten,
+          ...(resources.stringInputs === "any" || strFlattenIdx === undefined ? [] : [{ op: "call", funcIdx: strFlattenIdx } as const]),
           get(3),
           { op: "ref.cast", typeIdx: anyStrTypeIdx },
-          ...flatten,
+          ...(resources.stringInputs === "any" || strFlattenIdx === undefined ? [] : [{ op: "call", funcIdx: strFlattenIdx } as const]),
           { op: "call", funcIdx: strEqualsIdx },
         ]
       : undefined;
+  const length = (index: number): Instr[] => [
+    get(index),
+    { op: "ref.cast", typeIdx: anyStrTypeIdx },
+    { op: "struct.get", typeIdx: anyStrTypeIdx, fieldIdx: 0 },
+  ];
+  const stringEqual: Instr[] | undefined =
+    resources.stringInputs === "any" && compareStrings
+      ? [...length(2), ...length(3), { op: "i32.eq" }, choose(compareStrings, [constant(0)])]
+      : compareStrings;
   const materialize: Instr[] = [
     { op: "local.get", index: 0 },
     { op: "any.convert_extern" },

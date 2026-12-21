@@ -92,3 +92,49 @@ try { f.call(null); out += "|no"; } catch (e) { out += "|" + (e instanceof TypeE
     SLOW,
   );
 });
+
+describe("Array.prototype.toLocaleString", () => {
+  it(
+    "converts nested arrays and primitives without explicit wrapper references or source callbacks",
+    () => agrees(`var out = [true, ["x", 2], null, , false].toLocaleString();`),
+    SLOW,
+  );
+
+  it(
+    "snapshots length, reads inherited elements, converts each result before the next Get and propagates errors",
+    () =>
+      agrees(`var log = "";
+var item = { get toLocaleString() {
+  log += "g";
+  return function() {
+    log += this === item ? "m" : "?";
+    return { toString: function() { log += "s"; a[1] = item2; a[2] = item2; return "X"; } };
+  };
+} };
+var item2 = { toLocaleString: function() { log += "n"; return "Y"; } };
+var a = [item, null];
+var out = a.toLocaleString() + "|" + log;
+var inherited = Object.create({ 1: item2 });
+inherited.length = 3;
+out += "|" + Array.prototype.toLocaleString.call(inherited);
+try { [{ toLocaleString: 3 }].toLocaleString(); out += "bad"; } catch(e) { out += "|" + (e instanceof TypeError); }
+var boom = { toLocaleString: function() { throw "stop"; } };
+try { [boom, item2].toLocaleString(); } catch(e) { out += "|" + e + "|" + log; }`),
+    SLOW,
+  );
+
+  it(
+    "preserves the primitive receiver of a getter and its returned method",
+    () =>
+      agrees(`"use strict";
+var log = "";
+Object.defineProperty(Boolean.prototype, "toString", {
+  get: function() {
+    log += typeof this;
+    return function() { return typeof this; };
+  }
+});
+var out = [true, null, false].toLocaleString() + "|" + log;`),
+    SLOW,
+  );
+});

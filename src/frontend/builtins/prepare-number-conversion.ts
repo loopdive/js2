@@ -5,7 +5,7 @@ import { isCurrentCompilerLibrarySourceFile } from "../../checker/index.js";
 /** (#7350) The realm keeps its own value under the callee's name (`pristineBuiltinGlobal`, `src/ir`). */
 type Pristine = (identifier: ts.Identifier) => boolean;
 type ParseName = "parseInt" | "parseFloat";
-type ConversionName = "Number" | "String" | "Boolean" | "isNaN" | ParseName;
+type ConversionName = "Number" | "String" | "Boolean" | "isNaN" | "isFinite" | ParseName;
 
 /**
  * Source binding evidence for direct calls `Name(…)` of one ambient conversion function; the conversion's
@@ -116,5 +116,6 @@ export function prepareConversionResolvers(
     isAmbientStringBinding: (node: ts.Identifier): boolean =>
       ts.isCallExpression(node.parent) && node.parent.expression === node && stringCall(node.parent),
     preparedIsNaNCall: plan("isNaN"),
+    preparedIsFiniteCall: plan("isFinite"),
   };
 }

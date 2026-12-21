@@ -6,7 +6,7 @@
  * - (#7488) A definition that runs code the value path does not (an `extends` clause, a decorator, a field's computed
  *   key; (#8159) a method's or an accessor's it evaluates) or (#7500) an exported class.
  * - (#7840) A class takes part in the value path when it has member units, a read of its binding, or is an expression.
- *   Such a class is refused when it is not a top-level declaration or an expression in top-level code of a program's
+ *   Such a class is refused when it is not a top-level declaration or a top-level or self-contained expression in a program's
  *   only source (#7842), off the standalone native lane, or for a member the path does not make yet: a field, a
  *   static block, a private name, an async method, or a static method named `constructor`. A read of its
  *   binding must follow the class statement (its TDZ, #7842), and nothing may write it.
@@ -29,6 +29,7 @@ import { isClassDefinition } from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
+import { selfContainedClass } from "./class-accessor-safety.js";
 import { classHeritage, isDerivedConstructor } from "./derived-constructors.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
@@ -141,7 +142,7 @@ function classRefusal(
   if (definition) return definition;
   if (!program.functionObjects) return unsupported("is a value only where functions are objects (standalone)");
   if (!alone) return unsupported("is in a program of more than one source, where another source may read it (#7842)");
-  const placement = misplaced(node);
+  const placement = misplaced(node, program.identity);
   if (placement) return unsupported(`is ${placement}, where the Prepared path makes no class value yet (#7842)`);
   if (reads.reads.length > 0 && !program.identity.moduleInitUnitIdBySourceFile.has(file))
     return unsupported("is read in a script that runs no top-level code, which makes no class value");
@@ -192,12 +193,23 @@ function bindingReads(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): C
 const membersOnly = (node: ts.ClassLikeDeclaration): ClassBindingReads | undefined =>
   node.members.some(isClassMemberDeclaration) || classHeritage(node) ? { reads: [], written: false } : undefined;
 
-/** Where the class is, when that is not a top-level declaration or an expression outside every function. */
-function misplaced(node: ts.ClassLikeDeclaration): string | undefined {
+function misplaced(node: ts.ClassLikeDeclaration, identity: IrPlanningIdentityContext): string | undefined {
   if (ts.isClassDeclaration(node))
     return ts.isSourceFile(node.parent) ? undefined : "declared inside a block or function";
   const owner = ts.findAncestor(node.parent, (ancestor) => ts.isFunctionLike(ancestor) || ts.isClassLike(ancestor));
-  return owner ? "defined inside a function or class" : undefined;
+  if (!owner) return;
+  // The enclosing function can itself be a closure. Only the methods need
+  // independent signatures. Verify the inventory before asking for a trampoline.
+  if (
+    ts.isFunctionLike(owner) &&
+    selfContainedClass(node) &&
+    node.members.every((member) => {
+      const unit = identity.unitIdByDeclaration.get(member);
+      return unit !== undefined && identity.terminalByUnitId.has(unit);
+    })
+  )
+    return;
+  return "defined inside a function or class";
 }
 
 /** A member the value path does not define yet; a TypeScript signature or index signature defines nothing. */
