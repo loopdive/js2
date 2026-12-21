@@ -27,7 +27,7 @@ import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { REALM_DRAIN_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
-import { switchCompletion } from "../eval/switch-completion.js";
+import { controlFlowCompletion } from "../eval/control-flow-completion.js";
 import { irDynamic, type IrFuncRef, type IrValueId } from "../nodes.js";
 import { IrInvariantError } from "../outcomes.js";
 import {
@@ -85,11 +85,14 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
     lowerModuleInitStatements(statements.slice(0, -1), cx, lowerStatement);
     return [lowerCompletion(tail.expression, cx)];
   }
-  const values = switchCompletion(statements);
-  if (values) {
+  const values = controlFlowCompletion(statements);
+  if (values && tail) {
+    // The inherited strict directive can push the emitted script over a
+    // chunk boundary. Only the prefix can run in a different builder.
+    lowerModuleInitStatements(statements.slice(0, -1), cx, lowerStatement);
     const slot = cx.builder.declareSlot("__eval_completion", { kind: "externref" });
     cx.builder.emitSlotWrite(slot, cx.builder.emitDynUndefined());
-    lowerModuleInitStatements(statements, { ...cx, evalValues: { slot, values } }, lowerStatement);
+    lowerStatement(tail, { ...cx, evalValues: { slot, values } });
     return [cx.builder.emitSlotReadAs(slot, irDynamic())];
   }
   if (!completesWithUndefined(statements))

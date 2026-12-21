@@ -89,6 +89,7 @@ import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordi
 import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
 import { isNonReferenceName, stripParens } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
+import { loopStoreTargets } from "../eval/control-flow-completion.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
@@ -614,7 +615,7 @@ export function programDynamicContracts(
           globals,
           scriptReceiverWrites,
           sourceGoal(startupSources[0]!) === "script",
-          evalGlobalNames,
+          observedScriptVars(evalGlobalNames, globalEvalSources),
         )
       : undefined;
   const source = programObjects(
@@ -1227,4 +1228,12 @@ function readsBinding(name: ts.BindingName, block: ts.Block): boolean {
   const reads = (node: ts.Node): boolean =>
     !(ts.isThrowStatement(node) && named(node.expression)) && (named(node) || ts.forEachChild(node, reads) === true);
   return reads(block);
+}
+
+/** An assignment to an existing Script var needs shared storage but
+ * does not publish a new binding as an eval var declaration would. */
+function observedScriptVars(published: ReadonlySet<string>, sources: ReadonlySet<ts.SourceFile>): ReadonlySet<string> {
+  const names = new Set(published);
+  for (const source of sources) for (const target of loopStoreTargets(source)) names.add(target.text);
+  return names;
 }

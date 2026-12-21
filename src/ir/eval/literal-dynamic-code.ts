@@ -8,7 +8,7 @@
  *   with it: the call sits in global code of a sloppy Script under no scope that binds names of its own, and the
  *   text is a valid Script that declares nothing and writes no identifier.
  * - `lexical-block-eval`: a discarded global eval instantiates fresh block functions without publishing a var.
- * - `completion-eval`: a standalone Script returns its final expression, switch completion or proven undefined.
+ * - `completion-eval`: a standalone Script returns its final expression, switch or loop value, or proven undefined.
  * - `activation-eval` (#7363): an ordinary function runs a verified text with its current parameter values. The
  *   evaluation instantiates its own functions before statements and preserves caller values until an assignment
  *   or Annex B copy executes. Callees originating outside this evaluation can observe its frame and are refused.
@@ -25,7 +25,7 @@
 import { exactGlobalEvalCall } from "../../eval-call-shape.js";
 import { constantStringValue, primitiveToStringValue } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
-import { switchCompletion } from "./switch-completion.js";
+import { controlFlowCompletion, loopStoreTargets } from "./control-flow-completion.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
 import { foldedEvalDeclarationNames, type FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
@@ -417,6 +417,12 @@ export function literalDynamicCodeSiteRefusal(
     for (const site of sites) {
       const name = literalSiteCallee(site);
       const body = kind === "eval" && ts.isCallExpression(site) && code.evalCalls.get(site);
+      if (body)
+        for (const id of loopStoreTargets(body)) {
+          const vars = contracts.scriptVarProperties;
+          if (!vars?.names.has(id.text) || !vars.resolves(id))
+            return siteRefusal("eval loop assignment requires a shared Script var");
+        }
       const target = body && compoundTarget(body);
       if (
         target &&
@@ -927,16 +933,21 @@ function literalEvalSite(call: ts.CallExpression): LiteralEvalSite | undefined {
 
 /**
  * The rules every literal text without a static SyntaxError keeps to run as a separate script of the program,
- * whatever its kind. Its parse has no Script-only early error. It stores into no identifier and binds no `var`,
+ * whatever its kind. Its parse has no Script-only early error. Except for checked Script property stores (#8326),
+ * it stores into no identifier and binds no `var`,
  * `let`, `const` or class (`bindsOrEvaluates`): the proofs over a script binding see only the writes in its own file.
  * (#8141) A dynamic function's `own` declaration binds and stores only in its own scopes (`leavesOwnScope`). It names
  * neither `eval` nor, other than as the `own` declaration's name, the reserved prefix. The Prepared entry also keeps
  * a text only when the compile's gates pass it as they pass an entry (`test262-prepared-entry.ts`).
  */
-function isSeparateScript(sourceFile: ts.SourceFile, own: ts.FunctionDeclaration | undefined): boolean {
+function isSeparateScript(
+  sourceFile: ts.SourceFile,
+  own: ts.FunctionDeclaration | undefined,
+  stores?: ReadonlySet<ts.Identifier>,
+): boolean {
   return (
     !hasScriptOnlyEarlyError(sourceFile) &&
-    !(own ? leavesOwnScope(own) : bindsOrEvaluates(sourceFile)) &&
+    !(own ? leavesOwnScope(own) : bindsOrEvaluates(sourceFile, stores)) &&
     !reservedPrefixIdentifier(sourceFile, own?.name)
   );
 }
@@ -1023,7 +1034,7 @@ function evalScriptText({ script, names, mayThrow }: LiteralEvalSite, needsCompl
   const { sourceFile, statements } = script;
   if (
     mayThrow ||
-    !isSeparateScript(sourceFile, undefined) ||
+    !isSeparateScript(sourceFile, undefined, needsCompletion ? loopStoreTargets(sourceFile) : undefined) ||
     ts.isExternalModule(sourceFile) ||
     names.varNames.size !== 0 ||
     names.blockFunctionNames.size !== 0 ||
@@ -1031,7 +1042,7 @@ function evalScriptText({ script, names, mayThrow }: LiteralEvalSite, needsCompl
   )
     return undefined;
   if (!needsCompletion || (statements.length > 0 && statements.every(ts.isExpressionStatement))) return sourceFile.text;
-  if (switchCompletion(statements)) return sourceFile.text;
+  if (controlFlowCompletion(statements)) return sourceFile.text;
   if (!completesWithUndefined(statements)) return undefined;
   // Only the original statements determine completion. Keep the inherited strict directive for lowering,
   // but give the called unit an explicit undefined result so the directive cannot supply a value.

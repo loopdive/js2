@@ -127,17 +127,17 @@ function scriptOnlyEarlyError(node: ts.Node, async: boolean | undefined): boolea
  * A `var`/`let`/`const` list or a class anywhere under `node`, a store into an identifier, or the name `eval`. A text
  * run as a separate script of the program may hold none (#7363 RV7432 B2 fix (b)): a store could rewrite a binding of
  * its caller, and the proofs over a script binding see only the writes in its own file. A store into the text's own
- * parameter or local counts too: no scope walk tells it from a caller binding.
+ * parameter or local counts too. Only explicitly tracked targets with a separate binding proof are exempt.
  */
-export function bindsOrEvaluates(node: ts.Node): boolean {
+export function bindsOrEvaluates(node: ts.Node, checkedStores?: ReadonlySet<ts.Identifier>): boolean {
   if (
     ts.isVariableDeclarationList(node) ||
     ts.isClassDeclaration(node) ||
     (ts.isIdentifier(node) && node.text === "eval") ||
-    identifierWritesOf(node).length > 0
+    identifierWritesOf(node).some(({ target }) => !checkedStores?.has(target))
   )
     return true;
-  return ts.forEachChild(node, bindsOrEvaluates) === true;
+  return ts.forEachChild(node, (child) => bindsOrEvaluates(child, checkedStores)) === true;
 }
 
 /** Whether the parser reported a syntax error in a foreign Script. */
