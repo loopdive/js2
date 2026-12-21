@@ -18868,6 +18868,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-bound-construction.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-function-operations.ts",
       "state": "clean",
       "layer": "ir-program"
