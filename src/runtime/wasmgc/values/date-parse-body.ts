@@ -50,12 +50,11 @@ const L_TZH = 15;
 const L_TZM = 16;
 const L_FAIL = 17;
 const L_ACC = 18;
-const L_DAYS = 20;
-const L_HASTIME = 21;
+const L_DAYS = 19;
 // The lowercased letters of a month name.
-const L_M0 = 22;
-const L_M1 = 23;
-const L_M2 = 24;
+const L_M0 = 20;
+const L_M1 = 21;
+const L_M2 = 22;
 
 const getI = (l: number): Instr => ({ op: "local.get", index: l });
 const setI = (l: number): Instr => ({ op: "local.set", index: l });
@@ -213,8 +212,6 @@ function prelude(layout: ParseLayout, flatten: FuncHandle): Instr[] {
     ...defaults.flatMap(([local, value]) => [i64c(value), setI(local)]),
     i32c(0),
     setI(L_FAIL),
-    i32c(0),
-    setI(L_HASTIME),
   ];
 }
 
@@ -265,8 +262,6 @@ function isoFields(s: Scanner): Instr[] {
         op: "if",
         blockType: { kind: "empty" },
         then: [
-          i32c(1),
-          setI(L_HASTIME),
           ...advance(1),
           ...s.readDigits(2, L_HOUR),
           ...s.expectChar(C_COLON),
@@ -487,7 +482,7 @@ function composed(daysFromCivil: FuncHandle): Instr[] {
   ];
 }
 
-/** The parser's locals, in `L_*` order. `ndig` is never read: it keeps the legacy function's locals unchanged. */
+/** The parser's locals, in `L_*` order. */
 function parseLocals(layout: ParseLayout): LocalDef[] {
   const i32 = { kind: "i32" } as const;
   const i64 = { kind: "i64" } as const;
@@ -503,9 +498,7 @@ function parseLocals(layout: ParseLayout): LocalDef[] {
     })),
     { name: "fail", type: i32 },
     { name: "acc", type: i64 },
-    { name: "ndig", type: i32 },
     { name: "days", type: i64 },
-    { name: "hasTime", type: i32 },
     { name: "m0", type: i32 },
     { name: "m1", type: i32 },
     { name: "m2", type: i32 },
