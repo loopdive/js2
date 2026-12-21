@@ -506,9 +506,10 @@ function makeHelper(
  * the state graph takes a decomposed instruction apart, so none of those is such a reader.
  *
  * Fusing moves an instruction past those between it and its reader, so each of them must be deferrable: it runs in
- * the reader's helper too (it is fused, or a string constant), or it has no observable effect (`effectsOf`) and a
- * value the frame holds, so that it keeps its own helper or plan entry and the moved instruction cannot be observed
- * crossing it. A suspension is never pure, so no fused instruction crosses one.
+ * the reader's helper too (it is fused, a string constant, or (#8348) a reference derived from its frame view), or
+ * it has no observable effect (`effectsOf`) and a value the frame holds, so that it keeps its own helper or plan
+ * entry and the moved instruction cannot be observed crossing it. A suspension is never pure, so no fused
+ * instruction crosses one.
  */
 function fuseInstructions(
   instrs: readonly IrInstr[],
@@ -532,7 +533,8 @@ function fuseInstructions(
       instr.resultType !== null &&
       isNativeFrameValue(instr.resultType) &&
       effectsArePure(effectsOf(instr))) ||
-    instr.kind === "string.const";
+    instr.kind === "string.const" ||
+    instr.kind === "coerce.from_externref";
   for (let index = instrs.length - 1; index >= 0; index--) {
     const { result, resultType } = instrs[index]!;
     const reading = result === null ? undefined : readers.get(result);

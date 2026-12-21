@@ -114,7 +114,7 @@ Why one mechanism covers the cases:
 | --- | --- |
 | `src/ir/core/nodes.ts`, `src/ir/lower-generic.ts`, the verifier and the analyses with an exhaustive switch | `coerce.from_externref` beside `coerce.to_externref`, each arm next to its sibling's; `frameView` on `coerce.to_externref`. |
 | `src/ir/builder.ts` | `emitCoerceToExternref(value, true)` (the view) and `emitFrameHeld` (the reference derived from it). `emitRefCellNew` and `emitClosureNew` answer the held form in a generator body (`funcKind`): the two places such a reference is made. |
-| `src/ir/async/async-linear-prepare.ts` | `coerce.from_externref` joins the rematerialized values of `helperEmitter.instruction`. No new walk. |
+| `src/ir/async/async-linear-prepare.ts` | `coerce.from_externref` joins the rematerialized values of `helperEmitter.instruction` and the deferrable instructions of `fuseInstructions`. No new walk. |
 | `src/ir/program/dynamic-value-legalization.ts` | the `coerce.to_externref` arm admits a frame view. |
 | `src/ir/async/generator-closures.ts` | An entry binding that is a cell passes its view; the body unit binds the cell derived from its parameter. The refusal `a generator's frame cannot hold its captured cell` goes. (+14/-4; Session C and #8383 work in this file.) |
 
@@ -161,6 +161,11 @@ CI settings (`TEST262_COMPILER_PATH=ir`, standalone, honest oracle), pool 2.
   `expressions/generators` and `statements/generators`, `expressions/object/method-definition/yield-as-identifier-in-nested-function.js`
   and `statements/function/param-dflt-yield-non-strict.js`. One file moved from a compile timeout to a refusal by
   name (object rest in a pattern; load, not this change).
+- After merging main `adcc447cba` (run `genafter2`, same list): **219 pass**, none lost against either earlier
+  run; the 3 more are main's own (#8268, computed generator method names). That merge showed one interaction: a
+  name string between a closure and its reader no longer fused, because the derived closure reference stood
+  between them. `fuseInstructions` now counts `coerce.from_externref` as deferrable (it runs in the reader's helper
+  too); `tests/generator-method-names.test.ts` passes.
 - The refusal `a generator's frame cannot hold its captured cell` does not occur in test262's generator files: its
   tests define generators at the top level, where a captured name is a global. The mechanism's larger use is the
   async function on the same frame (#8333), whose test helpers are closures over locals: with this branch applied
