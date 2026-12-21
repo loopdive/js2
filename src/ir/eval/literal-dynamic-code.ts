@@ -564,7 +564,17 @@ function globalLexicalConflict(call: ts.CallExpression, site: LiteralEvalSite): 
 /** A discarded global eval with a fresh lexical environment and proven declaration effects. */
 function globalDeclarationEvalText(site: ts.CallExpression, publishing = false): string | undefined {
   const parsed = literalEvalSite(site);
-  if (!parsed || !discardsValue(site) || !runsInGlobalCode(site, parsed.direct) || parsed.text.startsWith("#!")) return;
+  // Indirect eval never inherits strictness. A strict caller is compatible
+  // with the called Script when the eval text has its own strict directive.
+  if (
+    !parsed ||
+    !discardsValue(site) ||
+    !runsInGlobalCode(site, parsed.direct || parsed.script.bodyIsStrict) ||
+    parsed.text.startsWith("#!")
+  )
+    return;
+  if (!publishing && parsed.direct && parsed.script.evalIsStrict && parsed.names.varNames.size)
+    return strictGlobalVarText(site.getSourceFile(), parsed);
   const { text, script, names } = parsed;
   if (
     globalLexicalConflict(site, parsed) ||
@@ -581,6 +591,53 @@ function globalDeclarationEvalText(site: ts.CallExpression, publishing = false):
   // completion is unobservable because this relation only admits discarded calls.
   if (publishing && script.sourceFile.statements.some(ts.isFunctionDeclaration)) return text + "\n{}";
   return (script.evalIsStrict ? '"use strict";\n' : "") + "{\n" + text + "\n}";
+}
+
+/**
+ * A strict direct eval at Script scope can keep its private vars in a fresh
+ * activation. The only other bindings the expression may use are the entry
+ * Script's own vars. No caller locals, implicit arguments, receiver, dynamic
+ * lookup or observable completion cross this boundary.
+ */
+function strictGlobalVarText(entry: ts.SourceFile, { script, text, mayThrow }: LiteralEvalSite): string | undefined {
+  const { sourceFile, statements } = script;
+  if (
+    mayThrow ||
+    ts.isExternalModule(entry) ||
+    ts.isExternalModule(sourceFile) ||
+    hasScriptOnlyEarlyError(sourceFile) ||
+    reservedPrefixIdentifier(sourceFile, undefined)
+  )
+    return;
+  const names = new Set<string>();
+  const plainVar = (s: ts.Statement): s is ts.VariableStatement =>
+    ts.isVariableStatement(s) && !s.modifiers && !(s.declarationList.flags & ts.NodeFlags.BlockScoped);
+  for (const scope of [entry.statements, statements]) {
+    for (const s of scope)
+      if (plainVar(s)) {
+        for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name)) names.add(d.name.text);
+      }
+  }
+  names.delete("arguments");
+  names.delete("eval");
+  const supported = (expr: ts.Expression): boolean => {
+    if (ts.isIdentifier(expr)) return names.has(expr.text);
+    if (ts.isNumericLiteral(expr) || ts.isStringLiteral(expr)) return true;
+    if (ts.isParenthesizedExpression(expr)) return supported(expr.expression);
+    return ts.isBinaryExpression(expr) && supported(expr.left) && supported(expr.right);
+  };
+  for (const statement of statements) {
+    if (ts.isExpressionStatement(statement) && supported(statement.expression)) continue;
+    if (
+      !plainVar(statement) ||
+      !statement.declarationList.declarations.every(
+        (d) =>
+          ts.isIdentifier(d.name) && names.has(d.name.text) && !d.type && (!d.initializer || supported(d.initializer)),
+      )
+    )
+      return;
+  }
+  return '(function(){ "use strict";\n' + text + "\n})();";
 }
 
 /** EvalDeclarationInstantiation in an otherwise unobservable fresh sloppy function activation (#7363). */
