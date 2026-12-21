@@ -26,7 +26,8 @@ assignee: "ttraenkler/claude-arch-8341"
 2026-12-21, main `f7a235c5be`).
 
 This issue is a design decision and a plan. It contains no product code. Its
-children implement it; the lead allocates their ids.
+children implement it: #8372 (F0), #8373 (F1), #8374 (F2), #8375 (F3) and #8376
+(the `@@toStringTag` trap). The type steps get their ids when they start.
 
 It depends on #8329 (classes in a block or function) and #8337 (constructor
 spread). Neither has an issue file on main yet, so the frontmatter cannot name
@@ -255,7 +256,7 @@ What the mechanism lacks, item by item:
 | A global that names library code | `Temporal` is "not in scope"; the catalog has no row | F1 |
 | Classes with internal slots | Private names are refused; a module-level `WeakMap` works (probe) | `WeakMap` slots now; private names when the path has them |
 | Exact descriptors, names, lengths | Right for class members (probe: 31 files) | none |
-| A data property on a class prototype (`@@toStringTag`) | `defineProperty` on the prototype breaks construction (probe) | fix in the class lane before F3 |
+| A data property on a class prototype (`@@toStringTag`) | `defineProperty` on the prototype breaks construction (probe) | #8376, before F3 |
 | `@@toStringTag` read by `Object.prototype.toString` on an ordinary object | fails (probe: `toStringTag/string.js`) | fix in the built-ins lane before F1 is done |
 | `Reflect.construct` with a `newTarget` whose `prototype` getter throws | traps (probe) | with #8337's followers |
 | Brand checks | Work (probe: `branding.js` files pass) | none |
@@ -365,10 +366,10 @@ and BigInt have landed. Nothing turns green before F1 and F2.
 
 | Step | Content | Files it can turn green | How measured |
 |---|---|---|---|
-| F0 | Compile-time foundation: make `prepareObjectCreateResolver` one scan per program; re-profile the polyfill copy; record ms per line | 0 | profile: 91.2 s of 116.9 s |
-| F1 | Library mechanism: registry, demand, the catalog row, `index.ts` with nine stub classes | 5 (namespace) | census |
-| F2 | Compile-once image, with the gate below | 0 by itself; without it none of the following fits 10 s | compile-time table |
-| F3 | Shared modules: slots, abstract-ops, options, iso-calendar, time-duration, rounding, iso-parse, iso-format, time-zone, calendar-id, epoch. Needs the `@@toStringTag` fix | 0 | |
+| F0 (#8372) | Compile-time foundation: make `prepareObjectCreateResolver` one scan per program; re-profile the polyfill copy; record ms per line | 0 | profile: 91.2 s of 116.9 s |
+| F1 (#8373) | Library mechanism: registry, demand, the catalog row, `index.ts` with nine stub classes | 5 (namespace) | census |
+| F2 (#8374) | Compile-once image, with the gate below | 0 by itself; without it none of the following fits 10 s | compile-time table |
+| F3 (#8375) | Shared modules: slots, abstract-ops, options, iso-calendar, time-duration, rounding, iso-parse, iso-format, time-zone, calendar-id, epoch. Needs the `@@toStringTag` fix | 0 | |
 | T1 | PlainTime | 261, then 493 | census |
 | T2 | Duration (without `relativeTo`) | about 300, then about 480 | census; the `relativeTo` share is an estimate |
 | T3 | PlainDate | 377, then 652 | census |
@@ -471,7 +472,7 @@ The two targets are not measurements. They become measurements at the F2 gate.
   `Temporal/toStringTag/*.js`.
 - F1: `test/built-ins/Temporal/{keys,getOwnPropertyNames,prop-desc}.js`,
   `Temporal/toStringTag/*.js`.
-- The `@@toStringTag` gap, as a test in the class lane:
+- The `@@toStringTag` gap (#8376), as a test in the class lane:
   `class C {}; Object.defineProperty(C.prototype, Symbol.toStringTag, { value: "T", configurable: true }); new C();`
   traps today.
 
