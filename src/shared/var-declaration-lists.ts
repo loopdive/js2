@@ -224,7 +224,7 @@ export function catchParameterIsRedeclared(
 function resolvesToParameter(clause: ts.CatchClause, list: ts.VariableDeclarationList): boolean {
   return (
     ts.isIdentifier(clause.variableDeclaration!.name) &&
-    (isForOfVarHeadList(list) || list.declarations.every((declaration) => ts.isIdentifier(declaration.name)))
+    (list.declarations.every((declaration) => ts.isIdentifier(declaration.name)) || isForOfVarHeadList(list))
   );
 }
 
