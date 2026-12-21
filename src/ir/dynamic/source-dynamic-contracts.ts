@@ -907,7 +907,7 @@ function receiverBindings(
         !code.isolatedEvalOwners?.has(node) &&
         functionCodeStrict !== true &&
         readsAmbientThisGlobal(node) &&
-        ownThisEscapes(node, GLOBAL_ALIASES, code.syntaxErrorEvalSites);
+        ownThisEscapes(node, GLOBAL_ALIASES, code.syntaxErrorEvalSites, code.evalCalls);
     }
     ts.forEachChild(node, visit);
   };
