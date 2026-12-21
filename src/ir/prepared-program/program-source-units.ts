@@ -49,6 +49,7 @@ import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import { sourceCallableUnit, type FunctionValueGlobal } from "../functions/function-declaration-values.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
+import { implicitConstructor, isImplicitConstructor } from "../../shared/class-field-syntax.js";
 import {
   isLiteralFunctionSite,
   literalFunctionDeclaration,
@@ -301,10 +302,18 @@ function lowerUnitOnce(
   const moduleInit = unit.kind === "module-init";
   // (#7840) The module-init also evaluates the class statements; their code is their members', each its own unit's.
   const population = moduleInit ? (identity.moduleInitPopulationBySourceFile.get(source) ?? []) : undefined;
+  const owner = identity.declarationByUnitId.get(unit.id)!;
+  // (#8336) An implicit constructor's unit is keyed by its class, and lowered from the class's implicit constructor.
   const declaration = population
     ? makeModuleInitSynthetic(lowering.moduleInitStatements.get(source)!)
-    : identity.declarationByUnitId.get(unit.id)!;
-  if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
+    : unit.kind === "class-implicit-constructor" && ts.isClassLike(owner)
+      ? implicitConstructor(owner)
+      : owner;
+  if (
+    !ts.isFunctionDeclaration(declaration) &&
+    !isClassMemberDeclaration(declaration) &&
+    !isImplicitConstructor(declaration)
+  )
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
   const sourceRoots = population ?? declaration;
   const home = ts.isFunctionDeclaration(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
@@ -316,7 +325,10 @@ function lowerUnitOnce(
     ...(lowering.sourceMap === undefined ? {} : { sourceMap: lowering.sourceMap(unit) }),
     funcName: unit.displayName,
     exported: lowering.exportedUnits.has(unit.id),
-    ...dynamicContracts.codeStrictness(moduleInit ? source : declaration),
+    // (#8336) An implicit constructor is class code, which is strict (§11.2.2), and binds no receiver of its own.
+    ...(isImplicitConstructor(declaration)
+      ? { functionCodeStrict: true }
+      : dynamicContracts.codeStrictness(moduleInit ? source : declaration)),
     identityContext: identity,
     checker: input.checker,
     oracle: input.oracle,

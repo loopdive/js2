@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { unitCodeRoots } from "../../shared/class-field-syntax.js";
 import { ts } from "../typescript.js";
 import { isCurrentCompilerLibrarySourceFile } from "../../checker/index.js";
 
@@ -34,7 +35,7 @@ function ambientConversionCalls(
     !call.questionDotToken &&
     !call.typeArguments?.length &&
     !call.arguments.some(ts.isSpreadElement);
-  const roots: readonly ts.Node[] = "kind" in declaration ? [declaration] : declaration;
+  const roots = unitCodeRoots(declaration);
   let invalidated = roots.some((root) => !sourceFiles.includes(root.getSourceFile())) || !canonical();
   const pristine = binding === "unaliased" ? () => true : binding;
   const inspect = (node: ts.Node): void => {

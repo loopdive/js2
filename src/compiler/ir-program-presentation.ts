@@ -11,6 +11,7 @@ import {
   valueBindingName,
 } from "../ir/functions/function-declaration-values.js";
 import { isClassMemberDeclaration } from "../ir/classes/class-values.js";
+import { hasImplicitConstructorUnit } from "../shared/class-field-syntax.js";
 import { newTargetParameter } from "../ir/functions/this-binding.js";
 import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
 import { absoluteFuncIndex } from "../emit/resolve-layout.js";
@@ -388,8 +389,9 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       }
     }
     const visit = (node: ts.Node): void => {
-      // (#7840) A class member's unit presents no slot: only its function object's trampoline calls it.
-      if (isClassMemberDeclaration(node))
+      // (#7840) A class member's unit presents no slot: only its function object's trampoline calls it. (#8336) So
+      // does a class's implicit constructor unit, which its class's span names.
+      if (isClassMemberDeclaration(node) || hasImplicitConstructorUnit(node))
         declarations.push(
           Object.freeze({ sourceFile: source.fileName, start: node.getStart(source), end: node.end, slots: "none" }),
         );

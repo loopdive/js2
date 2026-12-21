@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { unitCodeRoots } from "../../shared/class-field-syntax.js";
 import { ts } from "../typescript.js";
 import type { IrType } from "../../ir/core/types.js";
 import { resolveOrdinaryObjectClosureSignature } from "../../ir/objects/ordinary-object-closure-signatures.js";
@@ -84,8 +85,7 @@ export function prepareOrdinaryObjectAccessResolver(
   readonly preparedRealmLiteral: (literal: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression) => boolean;
 } {
   const plans = new WeakMap<ts.PropertyAccessExpression, PreparedOrdinaryPropertyRead>();
-  const roots: readonly ts.Node[] =
-    "kind" in declarationOrStatements ? [declarationOrStatements] : declarationOrStatements;
+  const roots = unitCodeRoots(declarationOrStatements);
   // (#7354 O1) Every reference to a symbol in the program's sources, gathered once.
   let references: Map<ts.Symbol, ts.Identifier[]> | undefined;
   const referencesOf = (symbol: ts.Symbol): readonly ts.Identifier[] => {

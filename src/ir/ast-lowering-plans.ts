@@ -95,6 +95,11 @@ export interface IrDirectCallSignature extends IrClosureSignature {
    * object `new` made and the record of its `this` binding (`derived-constructors.ts`). Only its trampoline calls it.
    */
   readonly leadingDerivedFrame?: true;
+  /**
+   * (#8336) A class's implicit constructor takes the object whose fields it defines as its one leading parameter
+   * (`class-fields.ts`). Only its trampoline calls it.
+   */
+  readonly leadingInstance?: true;
 }
 
 /** Exact direct-call plan for one certified AST call site. */

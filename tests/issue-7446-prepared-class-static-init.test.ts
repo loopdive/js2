@@ -31,13 +31,11 @@ describe("#7446 — Prepared path refuses class static initialization by name", 
       "a nested class with its own block",
       "var s = ''; class A { static { s += 'a'; class B { static { s += 'b'; } } } } if (s !== 'ab') throw 0;",
     ],
-    ["a static field initializer", "var n = 0; class C { static x = (n = 5); } if (n !== 5) throw 0;"],
     ["an exported class", "export var n = 0; export class C { static { n = 7; } } if (n !== 7) throw 0;"],
     [
       "an anonymous default-exported class",
       "export var n = 0; export default class { static { n = 7; } } if (n !== 7) throw 0;",
     ],
-    ["a static accessor field", "var n = 0; class C { static accessor x = (n = 3); } if (n !== 3) throw 0;"],
     [
       "a block calling a static private method",
       "var n = 0; class C { static #m() { return 4; } static { n = C.#m(); } } if (n !== 4) throw 0;",
@@ -49,6 +47,12 @@ describe("#7446 — Prepared path refuses class static initialization by name", 
   ])("%s", async (_label, source) => {
     for (const policy of ["abort", "refuse"] as const)
       expect(await refusal(source, policy)).toEqual({ success: false, codes: ["static-class-initialization"] });
+  });
+
+  // (#8336) An auto-accessor is refused by the class's own rule, not by the module-init's.
+  it("refuses a static accessor field", async () => {
+    const source = "var n = 0; class C { static accessor x = (n = 3); } if (n !== 3) throw 0;";
+    expect(await refusal(source, "refuse")).toEqual({ success: false, codes: ["class-value-unsupported"] });
   });
 
   // A class expression is not a class definition the inventory hoists: from-ast meets it in its statement and refuses.
@@ -69,6 +73,8 @@ describe("#7446 — Prepared path refuses class static initialization by name", 
   it.each([
     ["an empty class", "var n = 1; class C {} if (n !== 1) throw 0;"],
     ["a static field without initializer", "var n = 1; class C { static x; } if (n !== 1) throw 0;"],
+    // (#8336) A static field's initializer runs where the class is evaluated.
+    ["a static field initializer", "var n = 0; class C { static x = (n = 5); } if (n !== 5 || C.x !== 5) throw 0;"],
   ])("still runs %s", { timeout: 120_000 }, async (_label, source) => {
     expect(await runPrepared(source)).toBe("returned");
   });

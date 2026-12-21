@@ -13,6 +13,7 @@ import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.j
 import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
 import { unwrapPromiseTypeNode } from "../async/async-static.js";
 import { classMemberContract, isClassMemberDeclaration, type ClassMemberDeclaration } from "../classes/class-values.js";
+import { IMPLICIT_CONSTRUCTOR_CONTRACT } from "../classes/class-fields.js";
 import type { IrType } from "../core/types.js";
 import { typeNodeToIr } from "../from-ast.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -145,9 +146,11 @@ export function prepareSourceFunctionSignatures(
     const contract =
       declaration && isClassMemberDeclaration(declaration)
         ? classMemberUnitContract(declaration, inputs)
-        : declaration && ts.isFunctionDeclaration(declaration) && declaration.body
-          ? functionDeclarationContract(inputs, unit, declaration)
-          : unsupported(`whole-program source producer has no body producer for ${unit.kind}`);
+        : unit.kind === "class-implicit-constructor"
+          ? { signature: IMPLICIT_CONSTRUCTOR_CONTRACT, bodyResult: null }
+          : declaration && ts.isFunctionDeclaration(declaration) && declaration.body
+            ? functionDeclarationContract(inputs, unit, declaration)
+            : unsupported(`whole-program source producer has no body producer for ${unit.kind}`);
     bodyResults.set(unit.id, contract.bodyResult);
     signatures.set(unit.id, contract.signature);
   }

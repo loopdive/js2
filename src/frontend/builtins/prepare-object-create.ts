@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { unitCodeRoots } from "../../shared/class-field-syntax.js";
 import { ts } from "../typescript.js";
 import { isCurrentCompilerLibrarySourceFile } from "../../checker/index.js";
 
@@ -28,7 +29,7 @@ export function prepareObjectCreateResolver(
   declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
 ): { readonly preparedObjectCreateCall: (call: ts.CallExpression) => "null" | undefined } {
   const files = [...sourceFiles];
-  const roots = "kind" in declaration ? [declaration] : [...declaration];
+  const roots = unitCodeRoots(declaration);
   const calls = new WeakSet<ts.CallExpression>();
   const sourceNodes = new WeakSet<ts.Node>();
   const ambient = checker.resolveName("Object", undefined, ts.SymbolFlags.Value, false);

@@ -16,6 +16,7 @@ import { irDynamic, type IrType } from "../core/types.js";
 import type { IrDirectCallSignature, IrDirectCallLoweringPlan } from "../ast-lowering-plans.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
 import { isClassMemberDeclaration, type ClassMemberDeclaration } from "../classes/class-values.js";
+import { constructorUnitDeclaration, isStaticElement } from "../../shared/class-field-syntax.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import {
   makeIrIdentityImportedFunctionResolver,
@@ -130,6 +131,17 @@ export function prepareSourceDirectCalls(
     if (memberUnitId !== undefined && identity.terminalByUnitId.has(memberUnitId)) {
       const { name } = node as ClassMemberDeclaration;
       if (name && ts.isComputedPropertyName(name)) visit(ownerUnitId, name, inClosure);
+      return;
+    }
+    // (#8336) An instance field's initializer is code of its class's constructor unit; its key is the definition's.
+    const constructorUnitId =
+      ts.isPropertyDeclaration(node) && node.initializer && !isStaticElement(node)
+        ? identity.unitIdByDeclaration.get(constructorUnitDeclaration(node.parent))
+        : undefined;
+    if (constructorUnitId !== undefined && identity.terminalByUnitId.has(constructorUnitId)) {
+      const field = node as ts.PropertyDeclaration;
+      visit(ownerUnitId, field.name, inClosure);
+      visit(constructorUnitId, field.initializer!, true);
       return;
     }
     const closure = inClosure || ts.isFunctionLike(node);

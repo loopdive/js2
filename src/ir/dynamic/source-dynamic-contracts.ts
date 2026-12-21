@@ -27,6 +27,7 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
+import { unitCodeRoots } from "../../shared/class-field-syntax.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
@@ -1122,7 +1123,7 @@ function legalizeSourceDynamicValues(
   owners: RefusalOwners,
   converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
 ): readonly IrFunction[] {
-  const roots = "kind" in declaration ? [declaration] : declaration;
+  const roots = unitCodeRoots(declaration);
   if (!nativeDynamicLane(policy)) return functions;
   // (#7354 G1) The script's top level owns its `var`s: a bare one of a global the realm serves refuses by name.
   const aliasing = "kind" in declaration ? undefined : scriptVarOfRealmGlobal(sourceFiles);

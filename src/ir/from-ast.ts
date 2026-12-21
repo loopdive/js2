@@ -575,11 +575,18 @@ import {
   enterClosure,
   environmentRead,
   leadingEnvironment,
+  readThis,
+  withThisValue,
 } from "./functions/this-binding.js";
 import { derivedSuperCall, takesDerivedFrame } from "./classes/derived-constructors.js";
 import type { TopLevelThisPlan } from "./functions/this-binding.js";
 import { ordinaryElementKey } from "./objects/element-key.js";
-import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./classes/class-values.js";
+import {
+  emitConstructorFields,
+  emitClassValue,
+  lowerClassDeclaration,
+  type ClassValueResolver,
+} from "./classes/class-values.js";
 import {
   generatorHome,
   isSyncGeneratorFunction,
@@ -2273,6 +2280,9 @@ export function lowerFunctionAstToIr(
   // (#8167) A derived constructor's `this` is its frame's record, not the receiver.
   if (options.ambientThisStrict !== undefined && !derivedFrame)
     bindEntryThis(scope, builder, options.ambientThisStrict);
+  // (#8336) A base class's constructor defines its instance fields on its receiver before it binds a parameter.
+  if (!derivedFrame && functionObjects.onPreparedDynamicLane(options.resolver))
+    emitConstructorFields(classValueHost(cx), fn, () => readThis(scope));
   lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
   });
@@ -4140,7 +4150,29 @@ function dynamicPatternHost<Leaf>(
 const classValueHost = (cx: LowerCtx) => ({
   ...cx,
   lowerDynamic: (e: ts.Expression) => lowerDynamicStoreOperand(e, cx),
+  fieldInitializer: (initializer: ts.Expression, receiver: IrValueId, name: IrValueId | undefined) =>
+    withThisValue(cx.scope, receiver, () =>
+      boxDynamicStoreOperand(lowerNamedDefinition(initializer, name, cx, irDynamic()), initializer, cx),
+    ),
 });
+
+/**
+ * NamedEvaluation of a property's or a field's value with the name its computed key gave (§8.4.5): an anonymous class
+ * or function takes `runtimeName`. Any other value, and one whose name its syntax gives, lowers as any expression.
+ */
+function lowerNamedDefinition(
+  initializer: ts.Expression,
+  runtimeName: IrValueId | undefined,
+  cx: LowerCtx,
+  expected: IrType,
+): IrValueId {
+  const rhs = peelParensExpr(initializer);
+  if (runtimeName !== undefined && ts.isClassExpression(rhs))
+    return emitClassValue(classValueHost(cx), rhs, runtimeName);
+  if (runtimeName !== undefined && (ts.isArrowFunction(rhs) || ts.isFunctionExpression(rhs)))
+    return lowerClosureExpression(rhs, cx, runtimeName);
+  return lowerExpr(initializer, cx, expected);
+}
 
 /** The plan of a pattern selection admitted through `isPhase1BindingPattern`. */
 function admittedReads<Read>(plan: SourceReadPlan<Read> | null): SourceReadPlan<Read> {
@@ -6516,13 +6548,9 @@ function lowerOrdinaryObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerC
     }
     let value: IrValueId;
     if (ts.isMethodDeclaration(property)) value = lowerClosureExpression(property, cx, runtimeName);
-    else if (ts.isPropertyAssignment(property)) {
-      const rhs = peelParensExpr(property.initializer);
-      if (runtimeName !== undefined && ts.isClassExpression(rhs)) value = emitClassValue(host, rhs, runtimeName);
-      else if (runtimeName !== undefined && (ts.isArrowFunction(rhs) || ts.isFunctionExpression(rhs)))
-        value = lowerClosureExpression(rhs, cx, runtimeName);
-      else value = lowerExpr(property.initializer, cx, IR_F64);
-    } else if (ts.isShorthandPropertyAssignment(property)) value = lowerExpr(property.name, cx, IR_F64);
+    else if (ts.isPropertyAssignment(property))
+      value = lowerNamedDefinition(property.initializer, runtimeName, cx, IR_F64);
+    else if (ts.isShorthandPropertyAssignment(property)) value = lowerExpr(property.name, cx, IR_F64);
     else demoteToLegacy("body-shape-rejected", "unsupported ordinary descriptor member");
     defineLiteralData(cx.builder, object, key, value, boundaryBox(value, cx.builder.typeOf(value), cx, true));
   }
@@ -7618,11 +7646,13 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // because `super` is a keyword, not an identifier the receiver-lowering can
   // handle. The `this` binding (the allocated subclass instance) and the parent
   // shape (`this` shape's `.parent`) drive the emitted `<parent>_init` call.
-  if (expr.expression.kind === ts.SyntaxKind.SuperKeyword)
-    return (
-      derivedSuperCall(expr, cx.scope, cx.builder, (argument) => lowerDynamicStoreOperand(argument, cx)) ??
-      lowerSuperConstructorCall(expr, cx)
-    );
+  if (expr.expression.kind === ts.SyntaxKind.SuperKeyword) {
+    const bound = derivedSuperCall(expr, cx.scope, cx.builder, (argument) => lowerDynamicStoreOperand(argument, cx));
+    if (bound === undefined) return lowerSuperConstructorCall(expr, cx);
+    // (#8336) A derived class's instance fields are defined where `super(…)` returns, on the `this` it bound.
+    emitConstructorFields(classValueHost(cx), ts.findAncestor(expr, ts.isConstructorDeclaration)!, () => bound);
+    return bound;
+  }
   // #5092 first: `Number(c ? 7 : true)` converts each concrete arm inside the
   // lazy `if`; the source-bound plan (#7106 lever B) sees only what it declined
   // — the same order as the selector's `preparedNumberConversionCall`.

@@ -26,6 +26,7 @@ export type {
 
 import { ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
+import { isInstanceFieldDefinition } from "../shared/class-field-syntax.js";
 import {
   createDerivedIrUnitId,
   createIrBindingId,
@@ -165,6 +166,13 @@ export interface BuildIrUnitInventoryOptions {
    * the function-object lane's class value lowers each member from its own declaration (`class-values.ts`).
    */
   readonly nestedClassMemberUnits?: boolean;
+  /**
+   * The function-object lane's class value defines every field (`class-fields.ts`): a class with an instance field
+   * and no constructor has a terminal implicit constructor, the unit that defines its fields, and the unit that
+   * evaluates a class runs its static field initializers, so a module-init owns no refusal for them (it keeps the
+   * one for a static block).
+   */
+  readonly classFieldUnits?: boolean;
   /** Pre-transform ordinal anchors for same-span retained source units. */
   readonly canonicalUnitOrdinalAt?: (
     sourceFile: ts.SourceFile,
@@ -729,6 +737,7 @@ class SourceInventoryBuilder {
   build(): void {
     const modulePopulation = collectModuleInitPopulation(this.sourceFile);
     let firstStaticInitialization: ts.Node | undefined;
+    let unloweredStaticInitialization = false;
     const deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[] = [];
 
     for (const statement of this.sourceFile.statements) {
@@ -779,6 +788,7 @@ class SourceInventoryBuilder {
         if (result.firstStaticInitialization && firstStaticInitialization === undefined) {
           firstStaticInitialization = result.firstStaticInitialization;
         }
+        unloweredStaticInitialization ||= result.unloweredStaticInitialization;
         deferredModuleInitScans.push(...result.deferredModuleInitScans);
         continue;
       }
@@ -797,7 +807,7 @@ class SourceInventoryBuilder {
         MODULE_INIT_UNIT_NAME,
         "module-init",
         false,
-        firstStaticInitialization
+        unloweredStaticInitialization
           ? {
               kind: "unsupported",
               code: "static-class-initialization",
@@ -1041,6 +1051,8 @@ class SourceInventoryBuilder {
     compilerOrigin?: CompilerSourceOrigin,
   ): {
     firstStaticInitialization?: ts.Node;
+    /** Some static initialization of the class has no IR module-init lowering: a block, or a field off `classFieldUnits`. */
+    unloweredStaticInitialization: boolean;
     deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[];
   } {
     const isAnonymousTopLevel = topLevelDeclaration && !node.name;
@@ -1082,8 +1094,9 @@ class SourceInventoryBuilder {
     let explicitConstructor: IrUnitRecord | undefined;
     let explicitConstructorDeclaration: IrNestedClassFieldCallConstructorDeclaration | undefined;
     let hasExecutableConstructor = false;
-    let firstInstanceInitializer: ts.PropertyDeclaration | undefined;
+    let firstInstanceField: ts.PropertyDeclaration | undefined;
     let firstStaticInitialization: ts.Node | undefined;
+    let unloweredStaticInitialization = false;
     const instanceInitializers: ts.PropertyDeclaration[] = [];
 
     for (const member of node.members) {
@@ -1092,6 +1105,7 @@ class SourceInventoryBuilder {
       const memberSyntheticRole = memberCompilerOrigin ? compilerUnitRole(memberCompilerOrigin) : undefined;
       if (ts.isClassStaticBlockDeclaration(member)) {
         firstStaticInitialization ??= member;
+        unloweredStaticInitialization = true;
         const scan = (terminalOwnerId: IrUnitId | null): void => {
           const unit = this.addSupportUnit(
             "class-static-block",
@@ -1110,6 +1124,7 @@ class SourceInventoryBuilder {
       if (ts.isPropertyDeclaration(member) && member.initializer) {
         if (isStatic) {
           firstStaticInitialization ??= member;
+          unloweredStaticInitialization ||= !this.options.classFieldUnits;
           const scan = (terminalOwnerId: IrUnitId | null): void => {
             const unit = this.addSupportUnit(
               "class-static-field-initializer",
@@ -1124,9 +1139,13 @@ class SourceInventoryBuilder {
           if (topLevelDeclaration) deferredModuleInitScans.push((moduleOwner) => scan(moduleOwner));
           else scan(inheritedTerminalOwnerId);
         } else {
-          firstInstanceInitializer ??= member;
+          firstInstanceField ??= member;
           instanceInitializers.push(member);
         }
+        continue;
+      }
+      if (this.options.classFieldUnits && isInstanceFieldDefinition(member)) {
+        firstInstanceField ??= member;
         continue;
       }
 
@@ -1200,8 +1219,8 @@ class SourceInventoryBuilder {
     const promoteNestedImplicitInitializer =
       directNestedClass &&
       !hasExecutableConstructor &&
-      (isBoundedPreparedNestedOrdinaryClass(node) || fieldCallInventoryCandidate);
-    if (!hasExecutableConstructor && firstInstanceInitializer) {
+      (this.options.classFieldUnits || isBoundedPreparedNestedOrdinaryClass(node) || fieldCallInventoryCandidate);
+    if (!hasExecutableConstructor && firstInstanceField) {
       explicitConstructor =
         topLevelDeclaration || promoteNestedImplicitInitializer
           ? this.addTerminalUnit(
@@ -1296,6 +1315,7 @@ class SourceInventoryBuilder {
 
     return {
       ...(firstStaticInitialization ? { firstStaticInitialization } : {}),
+      unloweredStaticInitialization,
       deferredModuleInitScans,
     };
   }

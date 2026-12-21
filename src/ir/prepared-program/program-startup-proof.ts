@@ -44,8 +44,9 @@ export function postStartupCallableUnits(
     }
   }
   // (#7840) A class member runs whenever its class's value is reachable, through any key, which no reference records.
-  const members = identity.inventory.terminalUnits.filter((unit) =>
-    isClassMemberDeclaration(identity.declarationByUnitId.get(unit.id)),
+  const members = identity.inventory.terminalUnits.filter(
+    (unit) =>
+      unit.kind === "class-implicit-constructor" || isClassMemberDeclaration(identity.declarationByUnitId.get(unit.id)),
   );
   const early = new Set([
     ...startup.flatMap((plan) => (plan.unitId ? [plan.unitId] : [])),
