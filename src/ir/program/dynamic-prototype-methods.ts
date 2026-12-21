@@ -80,7 +80,8 @@ import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
-import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { proxyInvoke } from "./dynamic-proxy-invocation.js";
+import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
   holdsFamily,
@@ -449,22 +450,42 @@ export function dynamicPrototypeMethodCall(
     .map((rung) => () => rung.test(b, call));
   // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
   // The lookup and argument effects have already run; a replacement method uses the original call.
-  if (name === "call" && args.length > 0 && b.program.sharedBuiltinCaller && b.program.objects.functions) {
-    const [thisArg, ...forwarded] = args;
+  if (
+    name === "call" &&
+    (args.length > 0 || b.admitted.includes("proxy")) &&
+    b.program.sharedBuiltinCaller &&
+    b.program.objects.functions
+  ) {
+    const thisArg = operand(b, instr, args[0]);
+    const forwarded = args.slice(1);
     tests.push(() =>
-      functionMethodTest(b, instr, "call", callee, (result) => [
-        {
-          ...instr,
-          target: irClosureMethodReference(forwarded.length),
-          args: [thisArg!, receiver, ...forwarded],
-          // The forwarded target is the saved receiver. Never transfer a hint about the .call method itself.
-          prototypeMethod: guardSourceEntries
-            ? sourceEntryCandidate(definitions.get(uncoerced(receiver, definitions)))
-            : undefined,
-          result,
-          resultType: CARRIER,
-        },
-      ]),
+      functionMethodTest(b, instr, "call", callee, (result) => {
+        const ordinary = (r: IrValueId): IrInstr[] => [
+          {
+            ...instr,
+            target: irClosureMethodReference(forwarded.length),
+            args: [thisArg.value, receiver, ...forwarded],
+            prototypeMethod: guardSourceEntries
+              ? sourceEntryCandidate(definitions.get(uncoerced(receiver, definitions)))
+              : undefined,
+            result: r,
+            resultType: CARRIER,
+          },
+        ];
+        if (!b.kinds.kindsOf(receiver).includes("proxy")) return [...thisArg.instrs, ...ordinary(result)];
+        return [
+          ...thisArg.instrs,
+          ...b.answeringProxies.splitKinds(
+            instr,
+            receiver,
+            (kind) => kind === "proxy",
+            proxyInvoke(b, instr, receiver, forwarded, thisArg.value),
+            () => ordinary,
+            result,
+            CARRIER,
+          ),
+        ];
+      }),
     );
   }
   // With no source dispatcher, a held static may still be a callable with an unavailable algorithm.

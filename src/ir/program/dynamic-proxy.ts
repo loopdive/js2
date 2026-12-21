@@ -6,9 +6,9 @@
  * `deleteProperty` ([[HasProperty]]), and (#8158) the `Object` statics and Reflect functions of [[GetPrototypeOf]],
  * [[IsExtensible]], [[PreventExtensions]] and [[GetOwnProperty]]. Each looks up its trap on the handler (GetMethod),
  * calls it and checks the trap's answer against the target (the invariants of §10.5.1-10.5.10), or, without a trap,
- * runs the internal method on the target, (#8158) through a chain of proxies that forward. Every other operation on a
- * proxy is the chains' named run-time abort, as are a callable target (the proxy would be callable), a handler that is
- * itself a proxy, a trap's invariant check against a target that is a proxy, and [[Set]] without a trap (OrdinarySet
+ * runs the internal method on the target, (#8158) through a chain of proxies that forward. Calls and constructions
+ * share this walk (dynamic-proxy-invocation.ts). Unsupported operations abort, including handlers that are proxies,
+ * invariant checks against a proxy target, and [[Set]] without a trap (OrdinarySet
  * would define the property on the proxy as its Receiver).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -80,16 +80,7 @@ export function dynamicProxyConstruction(
         r,
         CARRIER,
       );
-  const create: Arm = (r) =>
-    b.answeringProxies.splitKinds(
-      instr,
-      target,
-      (kind) => kind === "function",
-      (s) => b.abort(instr, "a Proxy of a callable target", s),
-      () => (s) => [realmCall("js.object.proxy-create", [target, handler], s)],
-      r,
-      CARRIER,
-    );
+  const create: Arm = (r) => [realmCall("js.object.proxy-create", [target, handler], r)];
   b.kinds.learn(result, ["proxy"]);
   return [...padded.instrs, ...object(target, object(handler, create))(result)];
 }
@@ -134,12 +125,13 @@ function byExtensibility(b: ObjectStaticBuilders, target: IrValueId, extensible:
 
 /** A proxy's internal method: its trap `trap` called with its arguments, or `forward` on the target without one. */
 interface InternalMethod {
-  readonly trap: ProxyTrap;
+  readonly trap: ProxyTrap | "construct" | "apply";
   readonly resultType: IrType;
   /** The trap's answer checked against the target (`target`, read through {@link ordinaryTarget}), into `result`. */
   readonly called: (target: IrValueId, answer: IrValueId, result: IrValueId) => IrInstr[];
   /** The trap's arguments after the target. */
   readonly operands: readonly IrValueId[];
+  readonly prepare?: readonly IrInstr[];
   /** (#8166) The steps of the operation that precede the trap's lookup (Object.defineProperty's ToPropertyDescriptor). */
   readonly before?: readonly IrInstr[];
   /** The internal method of the target (no proxy). */
@@ -172,7 +164,12 @@ function slotValue(b: ObjectStaticBuilders, slot: number, kinds: readonly Carrie
  * method, which may be a proxy's). The walk ends at a proxy whose trap is defined, kept in the slot `found`, or at a
  * target that is no proxy: `reached`.
  */
-function forwardingWalk(b: ObjectStaticBuilders, instr: IrInstr, name: ProxyTrap, proxy: IrValueId): ForwardingWalk {
+function forwardingWalk(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  name: InternalMethod["trap"],
+  proxy: IrValueId,
+): ForwardingWalk {
   const objects = objectKinds(b.admitted);
   const [current, found] = [b.slot(`${name} proxy`, VALUE), b.slot(`${name} trap`, VALUE)];
   const forwards = (object: IrValueId, result: IrValueId): IrInstr[] => {
@@ -223,7 +220,7 @@ function forwardingWalk(b: ObjectStaticBuilders, instr: IrInstr, name: ProxyTrap
  * proxy, else the TypeError for a trap that is not callable, or Call(trap, handler, «target, …operands») (step 8)
  * checked by `called`.
  */
-function internalMethod(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, method: InternalMethod): Arm {
+export function internalMethod(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, method: InternalMethod): Arm {
   const { trap: name, resultType } = method;
   const objects = objectKinds(b.admitted);
   const chain = forwardingWalk(b, instr, name, proxy);
@@ -251,6 +248,7 @@ function internalMethod(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueI
           );
         const answer = b.fresh();
         return [
+          ...(method.prepare ?? []),
           ...callbackCall(
             b,
             instr,
@@ -535,7 +533,7 @@ const unlessFalsish =
   };
 
 /** §10.5.8 [[Get]](key, receiver) of `proxy` into `result`, a carrier: the member read's and Reflect.get's. */
-function proxyGet(
+export function proxyGet(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   proxy: IrValueId,
