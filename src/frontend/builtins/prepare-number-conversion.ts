@@ -4,7 +4,7 @@ import { isCurrentCompilerLibrarySourceFile } from "../../checker/index.js";
 
 /** (#7350) The realm keeps its own value under the callee's name (`pristineBuiltinGlobal`, `src/ir`). */
 type Pristine = (identifier: ts.Identifier) => boolean;
-type ParseName = "parseInt" | "parseFloat";
+type ParseName = "parseInt" | "parseFloat" | "escape" | "unescape";
 type ConversionName = "Number" | "String" | "Boolean" | "isNaN" | ParseName;
 
 /**
@@ -107,7 +107,9 @@ export function prepareConversionResolvers(
 ) {
   const plan = (name: ConversionName) => ambientConversionCalls(checker, sourceFiles, declaration, name, pristine);
   const stringCall = plan("String");
-  const parseCalls = (["parseInt", "parseFloat"] as const).map((name) => [name, plan(name)] as const);
+  const parseCalls = (["parseInt", "parseFloat", "escape", "unescape"] as const).map(
+    (name) => [name, plan(name)] as const,
+  );
   return {
     preparedParseCall: (call: ts.CallExpression): ParseName | undefined =>
       parseCalls.find(([, admits]) => admits(call))?.[0],

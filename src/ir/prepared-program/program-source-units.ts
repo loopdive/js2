@@ -56,7 +56,7 @@ import {
 import type { SourceClosureInvocationPlan } from "../functions/source-closure-invocation.js";
 import { prepareOrdinaryObjectAccessResolver } from "../../frontend/builtins/prepare-ordinary-object-access.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
-import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
+import { mayWriteGlobalKey, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import { prepareObjectCreateResolver } from "../../frontend/builtins/prepare-object-create.js";
 import { prepareNativeStringOutputResolver } from "../../frontend/builtins/prepare-string-output.js";
 import type { NativeAsyncSourceFamilies } from "./program-native-async-source.js";
@@ -436,12 +436,19 @@ function prepareSourceBuiltinResolvers(
   roots: ts.FunctionLikeDeclaration | readonly ts.Statement[],
   provenance: Pick<ProgramDynamicContracts, "carries" | "localNeedsDynamicCarrier">,
 ) {
+  // A direct codec call must exclude writes through global aliases and with-environment interception.
+  const pristine = pristineBuiltinGlobal(input.checker, input.sourceFiles);
   return {
     ...prepareConversionResolvers(
       input.checker,
       input.sourceFiles,
       roots,
-      pristineBuiltinGlobal(input.checker, input.sourceFiles),
+      (id) =>
+        pristine(id) &&
+        ((id.text !== "escape" && id.text !== "unescape") ||
+          (nativeDynamicLane(input.policy) &&
+            !ts.findAncestor(id, ts.isWithStatement) &&
+            !mayWriteGlobalKey(input.checker, input.sourceFiles, id.text, new Set()))),
     ),
     ...prepareOrdinaryObjectAccessResolver(input.checker, input.sourceFiles, roots, {
       carries: provenance.carries,

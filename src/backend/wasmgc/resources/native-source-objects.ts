@@ -121,6 +121,7 @@ import { buildStringAffixDefinition, type StringAffix } from "../../../runtime/w
 import { buildStringRepeatDefinition } from "../../../runtime/wasmgc/values/string-repeat-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
 import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
+import { buildEscapeDefinition, buildUnescapeDefinition } from "../../../runtime/wasmgc/values/legacy-escape-bodies.js";
 import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
 import {
   buildParseFloatDefinition,
@@ -290,18 +291,21 @@ function wrapperKinds({ values, kernel, wrappers }: NativeSourceObjectDependenci
     kinds: wrappers ? realmWrapperKinds(tx, wrappers) : [],
   };
 }
-/** (#7697) The parse bodies' string: param 0, which the IR has already converted (ToString). */
-function parseNumberBindings(
-  { kernel, flatten }: NativeSourceObjectDependencies,
-  tx: PhysicalModuleReservations,
-): ParseNumberBindings {
+/** (#7697) Parsing and Annex B codecs consume param 0, which the IR has already converted (ToString). */
+function convertedStringBindings({ kernel, flatten }: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
   const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
-  const flat = flattenStringParam(layout.anyStrTypeIdx, flatten.flatten.handle);
   return {
     nativeStrTypeIdx: layout.nativeStrTypeIdx,
     nativeStrDataTypeIdx: layout.nativeStrDataTypeIdx,
-    flatString: () => flat,
+    flatString: flattenStringParam(layout.anyStrTypeIdx, flatten.flatten.handle),
   };
+}
+function parseNumberBindings(
+  deps: NativeSourceObjectDependencies,
+  tx: PhysicalModuleReservations,
+): ParseNumberBindings {
+  const bindings = convertedStringBindings(deps, tx);
+  return { ...bindings, flatString: () => bindings.flatString };
 }
 type Signature = { readonly params: readonly ValType[]; readonly results: readonly ValType[] };
 /** (#7354 O1) Descriptor-reading adapters share one ToPropertyDescriptor function. */
@@ -919,6 +923,14 @@ const ROWS = {
   "js.object.parse-int": {
     signature: { params: [EXTERNREF, F64], results: [F64] },
     body: (dependencies, tx) => buildParseIntDefinition(parseNumberBindings(dependencies, tx)),
+  },
+  "js.object.escape": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: (dependencies, tx) => buildEscapeDefinition(convertedStringBindings(dependencies, tx)),
+  },
+  "js.object.unescape": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: (dependencies, tx) => buildUnescapeDefinition(convertedStringBindings(dependencies, tx)),
   },
   "js.object.parse-float": {
     signature: { params: [EXTERNREF], results: [F64] },
