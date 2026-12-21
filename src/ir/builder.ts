@@ -993,6 +993,12 @@ export class IrFunctionBuilder {
     return result;
   }
 
+  /** Only a direct carrier read preserves a missing key as undefined, unlike a boxed typed load. */
+  isLastDynamicMemberRead(value: IrValueId): boolean {
+    const last = (this.bodyBuffer ?? this.current?.instrs)?.at(-1);
+    return last?.kind === "dyn.member_get" && last.result === value;
+  }
+
   /**
    * Emit the void, strict statement-position write dual of
    * {@link emitDynMemberGet}. Receiver, key, and value must already use the
