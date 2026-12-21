@@ -30,6 +30,7 @@ import { argumentCount, namedKey, realmCall, typeErrorAnswer } from "./dynamic-r
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { proxyInvoke } from "./dynamic-proxy-invocation.js";
 import { ownKeyList } from "./own-property-guards.js";
 import { computedMemberAccess, type ProxyArms } from "./dynamic-member-access.js";
 
@@ -94,7 +95,18 @@ const apply: Algorithm = (b, call, result) => {
       : b.program.objects.functions
         ? withArgumentList(b, instr, list, false, callWithList(target, thisArgument))(r)
         : b.abort(instr, "Reflect.apply of a built-in function the realm holds", r);
-  return [...padded.instrs, ...b.kindChain(instr, target, result, arm, b.kinds.kindsOf(target), CARRIER)];
+  return [
+    ...padded.instrs,
+    ...b.answeringProxies.kindChain(
+      instr,
+      target,
+      result,
+      (kind, r) =>
+        kind === "proxy" ? proxyInvoke(b, instr, target, [], thisArgument, { arrayLike: list })(r) : arm(kind, r),
+      b.kinds.kindsOf(target),
+      CARRIER,
+    ),
+  ];
 };
 
 /**
@@ -129,7 +141,15 @@ const construct: Algorithm = (b, call, result) => {
   const constructWith =
     (newTarget: IrValueId | undefined): Arm =>
     (r) =>
-      reflectConstruct(b.functionOperations, instr, target, newTarget, withList, r);
+      b.answeringProxies.splitKinds(
+        instr,
+        target,
+        (kind) => kind === "proxy",
+        (s) => proxyInvoke(b, instr, target, [], undefined, { arrayLike: list, newTarget })(s),
+        () => (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, s),
+        r,
+        CARRIER,
+      );
   b.kinds.learn(result, b.functionOperations.objects);
   return [...padded.instrs, ...withOptional(b, call, 2, constructWith, result)];
 };
