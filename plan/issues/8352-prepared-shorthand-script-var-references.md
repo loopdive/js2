@@ -53,3 +53,6 @@ rest (#8334).
 
 The other 34 stop elsewhere: compound assignment in closures (11), `arguments` (5), `eval` (2), and single causes such
 as writes to `undefined`, `NaN` and `Infinity`.
+
+The official runner (`TEST262_COMPILER_PATH=ir`, standalone) on the 53 files plus 52 of the passing ones agrees on every
+file: 19 gained, 0 lost.
