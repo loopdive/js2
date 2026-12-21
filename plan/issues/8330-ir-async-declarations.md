@@ -14,8 +14,7 @@ area: ir
 language_feature: async-functions
 goal: ir-full-coverage
 sprint: current
-depends_on: [8333]
-related: [8333, 8071, 8125, 8038, 7833, 7354]
+related: [8071, 8125, 8038, 7833, 7354]
 ---
 
 # #8330 — async function declarations as function values on the Prepared path
