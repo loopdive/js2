@@ -40,6 +40,8 @@ export interface SourceNumberVectors {
   readonly isVector: (expression: ts.Expression) => boolean;
   /** `node` reads a number out of a number vector: an element or its `length`. */
   readonly readsNumber: (node: ts.Expression) => boolean;
+  /** (#8382) `access` reads or stores an element the number vector surely has by then. */
+  readonly hasElement: (access: ts.ElementAccessExpression) => boolean;
 }
 
 export interface NumberVectorProgram {
@@ -71,7 +73,7 @@ const MAX_STORED_INDEX = 2 ** 24;
 
 /** Without a `program` (a lane without the dynamic carrier) there is none. */
 export function sourceNumberVectors(program: NumberVectorProgram | undefined): SourceNumberVectors {
-  if (program === undefined) return { isVector: () => false, readsNumber: () => false };
+  if (program === undefined) return { isVector: () => false, readsNumber: () => false, hasElement: () => false };
   const { sourceFiles, oracle, carries, otherWrites, isHoisted } = program;
   const inferences = new Map<VectorFunction, EmptyArrayElementInference>();
   const owners = new Map<VectorGroup, VectorFunction>();
@@ -286,6 +288,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
       const node = skipOuterExpressions(expression);
       return (ts.isElementAccessExpression(node) || isLengthRead(node)) && isVector(node.expression);
     },
+    hasElement: (access) => isVector(access.expression) && isBelowLength(access, 1),
   };
 }
 

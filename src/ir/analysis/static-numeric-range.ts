@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import type { TypeOracle } from "../../checker/oracle.js";
+import { checkerOracleOf, type TypeOracle } from "../../checker/oracle.js";
 
 export interface StaticIntegerRangeContext {
   readonly oracle: Pick<TypeOracle, "variableDeclarationOf">;
@@ -12,6 +12,14 @@ export interface StaticIntegerRange {
   readonly max: number;
 }
 
+export function staticRangeContextOf(source: {
+  readonly oracle?: TypeOracle;
+  readonly checker?: ts.TypeChecker;
+}): StaticIntegerRangeContext | undefined {
+  const oracle = source.oracle ?? (source.checker && checkerOracleOf(source.checker));
+  return oracle && { oracle };
+}
+
 /** Conservative integer range proof for literals, `const` bindings and counted loops. */
 export function staticIntegerRange(
   ctx: StaticIntegerRangeContext,
@@ -19,6 +27,36 @@ export function staticIntegerRange(
 ): StaticIntegerRange | undefined {
   return staticIntegerRangeInner(ctx, expression, new Set());
 }
+
+/**
+ * (#8382) The range of `expression` when i32 `+`, `-` and `*` compute its JS number: the value is an int32, no step
+ * leaves the integers f64 represents, and every operand the arithmetic starts from is an int32 too. The steps between
+ * may wrap, because wrapping keeps the value modulo 2^32. An operand is what `emitI32PureExpr` lowers as one: it looks
+ * through parentheses only.
+ */
+export function int32ExactRange(
+  ctx: StaticIntegerRangeContext | undefined,
+  expression: ts.Expression,
+): StaticIntegerRange | undefined {
+  const int32Range = (operand: ts.Expression): StaticIntegerRange | undefined => {
+    const range = ctx && staticIntegerRange(ctx, operand);
+    return range && range.min >= -(2 ** 31) && range.max < 2 ** 31 ? range : undefined;
+  };
+  const startsFromInt32 = (operand: ts.Expression): boolean => {
+    if (ts.isParenthesizedExpression(operand)) return startsFromInt32(operand.expression);
+    return ts.isBinaryExpression(operand) && WRAPPING_ARITHMETIC.has(operand.operatorToken.kind)
+      ? startsFromInt32(operand.left) && startsFromInt32(operand.right)
+      : int32Range(operand) !== undefined;
+  };
+  const range = int32Range(expression);
+  return range && startsFromInt32(expression) ? range : undefined;
+}
+
+const WRAPPING_ARITHMETIC: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.PlusToken,
+  ts.SyntaxKind.MinusToken,
+  ts.SyntaxKind.AsteriskToken,
+]);
 
 function staticIntegerRangeInner(
   ctx: StaticIntegerRangeContext,

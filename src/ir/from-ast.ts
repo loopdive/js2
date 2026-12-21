@@ -61,6 +61,7 @@ import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
 import { expressionIsDefinitelyBoolean } from "./numeric/definitely-boolean-expression.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
+import { int32ExactRange, staticRangeContextOf } from "./analysis/static-numeric-range.js";
 import { constBindingNumber, isStaticArrayIndex, staticElementKey } from "../shared/array-index-key.js";
 import {
   staticStringMethodArgument,
@@ -1161,6 +1162,8 @@ export interface IrFromAstResolver
   ): { readonly key: string; readonly resultType: IrType } | undefined;
   /** (#7354 O1, #7579) The literal is the realm's on the Prepared path: an ordinary object, or an array. */
   preparedRealmLiteral?(literal: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression): boolean;
+  /** (#8382) The array surely has the element when `access` is evaluated. */
+  elementExists?(access: ts.ElementAccessExpression): boolean;
   /**
    * #3787 checker identity for the global String constructor. JavaScript
    * inputs compiled without lib declarations may leave the identifier
@@ -6638,9 +6641,9 @@ function isProvenInBoundsIr(expr: ts.ElementAccessExpression, cx: LowerCtx): boo
 interface ElementSlot {
   /** The i32 vec index (`emitVecIndex`); negative for a key that names no element. */
   readonly index: IrValueId;
-  /** The counted-loop proof (`isProvenInBoundsIr`): read and write unchecked. */
+  /** The element surely exists (`isProvenInBoundsIr`, `elementExists`): read and write unchecked. */
   readonly proven: boolean;
-  /** The key is an array index spelled as a literal or held by a `const`, so `index` is non-negative. */
+  /** The key is an array index by its spelling, its `const` or its range, so `index` is non-negative. */
   readonly staticIndex: boolean;
 }
 
@@ -6710,9 +6713,9 @@ function bindingHoldsDynamic(node: ts.Identifier | ts.ThisExpression, cx: LowerC
 
 /**
  * (#7106) Lower an element access's key ONCE to its vec index (`emitVecIndex`:
- * negative for a key that names no element), together with the counted-loop
- * proof that lets the caller read or write unchecked. The key needs no runtime
- * exactness test when that proof holds, it is int32-valued (`isI32PureExprIR`),
+ * negative for a key that names no element), together with the proof that lets
+ * the caller read or write unchecked. (#8382) A key i32 arithmetic computes
+ * exactly is lowered in i32. Any other key needs no runtime exactness test when that proof holds, it is int32-valued (`isI32PureExprIR`),
  * or it is a static array index: a literal, or a `const` bound to one through
  * the oracle (`constBindingNumber`; `staticElementKey` says why not the
  * literal type). An index past the i32 range saturates either way, so its
@@ -6724,11 +6727,13 @@ function lowerElementIndex(
   cx: LowerCtx,
   rejectKey: (detail: string) => never,
 ): ElementSlot {
+  const proven = isProvenInBoundsIr(access, cx) || cx.resolver?.elementExists?.(access) === true;
+  const range = int32ExactRange(staticRangeContextOf(cx), access.argumentExpression);
+  if (range) return { index: emitI32PureExpr(access.argumentExpression, cx), proven, staticIndex: range.min >= 0 };
   const key = lowerExpr(access.argumentExpression, cx, IR_F64);
   const keyType = cx.builder.typeOf(key);
   const scalar = asVal(keyType)?.kind;
   if (scalar !== "f64" && scalar !== "i32") rejectKey(`index must be number or bool (got ${describeIrType(keyType)})`);
-  const proven = isProvenInBoundsIr(access, cx);
   const oracle = cx.oracle;
   const staticIndex = isStaticArrayIndex(
     staticElementKey(
@@ -15256,16 +15261,11 @@ function emitNumberBinary(
     // non-finite, out-of-i64, or zero-divisor constants) skips speculation.
     case ts.SyntaxKind.PercentToken: {
       const divisor = numberOperandSource(right, op, cx);
-      const rangeContext = cx.oracle
-        ? { oracle: cx.oracle }
-        : cx.checker
-          ? { oracle: checkerOracleOf(cx.checker) }
-          : undefined;
       return emitNumberRemainder(
         cx.builder,
         lhs,
         rhs,
-        remainderFastPathPlan(rangeContext, left, divisor),
+        remainderFastPathPlan(staticRangeContextOf(cx), left, divisor),
         fmodRefFor(divisor, cx.checker, cx.oracle),
       );
     }
