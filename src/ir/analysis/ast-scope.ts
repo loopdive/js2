@@ -606,23 +606,19 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
 
 /**
  * (#8269) How an occurrence of a function's own `arguments` writes the binding rather than the object: `"rebind"` for a
- * `var` statement's declarator (the binding the entry made, §10.2.11 step 27; only an initializer writes it) or a plain
- * `=` target, `"other"` for any other write: a compound or update target, a pattern, a loop head. `undefined` when the
- * binding keeps its value: a use of the object, or the operand of `delete`, which DeleteBinding of a declarative
- * binding answers `false` for (strict code rejects the form early).
+ * `var` statement's declarator (the binding the entry made, §10.2.11 step 27; only an initializer writes it) or an
+ * unparenthesized `=` target, the two forms the lowering stores; `"other"` for any other write: a compound or update
+ * target, a parenthesized target, a pattern, a loop head. `undefined` when the binding keeps its value: a use of the
+ * object, or the operand of `delete`, which DeleteBinding of a declarative binding answers `false` for (strict code
+ * rejects the form early).
  */
 function argumentsBindingWrite(node: ts.Identifier): "rebind" | "other" | undefined {
-  if (ts.isVariableDeclaration(node.parent) && node.parent.name === node)
-    return ts.isVariableStatement(node.parent.parent.parent) ? "rebind" : "other";
-  const operand = outermostParenthesized(node);
-  const { parent } = operand;
-  if (
-    ts.isBinaryExpression(parent) &&
-    parent.left === operand &&
-    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
-  )
+  const { parent } = node;
+  if (ts.isVariableDeclaration(parent) && parent.name === node)
+    return ts.isVariableStatement(parent.parent.parent) ? "rebind" : "other";
+  if (ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)
     return "rebind";
-  if (ts.isDeleteExpression(parent)) return undefined;
+  if (ts.isDeleteExpression(outermostParenthesized(node).parent)) return undefined;
   return occurrenceIsWriteTarget(node) ? "other" : undefined;
 }
 

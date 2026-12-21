@@ -295,6 +295,7 @@ import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./realm/ambien
 import {
   analyseClosureCaptures,
   bindCapturedLocal,
+  declareDynamicSlot,
   heldType,
   mutableCaptureCell,
   isCapturedByOrdinaryDescriptor,
@@ -2475,8 +2476,13 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
   assignFunctionValues(declarations, cx);
 }
 
-function bindHoistedCell(name: string, role: hoisting.CellRole, cx: LowerCtx): void {
-  cx.scope.set(name, hoisting.dynamicCell(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined), role, cx.builder));
+function bindHoistedCell(
+  name: string,
+  role: { readonly bodyVar: ts.Block } | { readonly blockFunction: BlockFunctionBinding },
+  cx: LowerCtx,
+): void {
+  const cell = cx.builder.emitRefCellNew(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined), irDynamic());
+  cx.scope.set(name, { kind: "local", value: cell, type: { kind: "boxed", inner: irDynamic() }, ...role });
 }
 
 function assignFunctionValues(declarations: readonly ts.FunctionDeclaration[], cx: LowerCtx): void {
@@ -4735,18 +4741,9 @@ function bindUndefinedDynamicSlot(
   cx: LowerCtx,
   bodyVar?: ts.Block,
 ): void {
-  const representation = resolveMutableLocalRepresentation(irDynamic(), true, cx);
-  if (!representation)
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: dynamic var '${name}' has no slot (${cx.funcName})`);
-  const slotIndex = cx.builder.declareSlot(name, representation.storageType);
-  place(() => cx.builder.emitSlotWrite(slotIndex, cx.builder.emitDynUndefined()));
-  cx.scope.set(name, {
-    kind: "slot",
-    slotIndex,
-    type: representation.bindingType,
-    ...(representation.asType ? { asType: representation.asType } : {}),
-    ...(bodyVar ? { bodyVar } : {}),
-  });
+  const binding = declareDynamicSlot(name, bodyVar, cx);
+  place(() => cx.builder.emitSlotWrite(binding.slotIndex, cx.builder.emitDynUndefined()));
+  cx.scope.set(name, binding);
 }
 
 // #2956 L1: exported so the linear IR driver (backend/linear-integration.ts)
@@ -16677,7 +16674,7 @@ function liftClosureBody(
           functionCodeStrict,
           () => builder.emitCallablePack(selfV, signature),
           parameterValues,
-          builder,
+          { builder, resolver: cx.resolver, funcName: liftedName },
           scope,
         )
       : undefined;

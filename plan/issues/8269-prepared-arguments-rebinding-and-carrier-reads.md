@@ -44,25 +44,29 @@ files of cluster C-arguments (`.tmp/targets.txt`), IR path, standalone, quickjs 
 `unproven indexed read`, 4 `call to … has N args, expected 0`, 1 `call to f has 1 args` (`with (arguments)`), 5 others
 listed under "Not in scope". The 8 files of the first two groups are in scope.
 
-Target structure (no new module, no new representation):
+Target structure (no new module, no new representation; revised after the second review, see Results):
 
 - `analysis/ast-scope.ts`: one classifier, `argumentsBindingWrite(node)`, says how an own-`arguments` occurrence writes
-  the binding: `"rebind"` (a `var` statement's declarator, a plain `=` target), `"other"` (compound, update, pattern,
-  loop head) or nothing (a use of the object, or the operand of `delete`, which keeps the binding). It replaces the
+  the binding: `"rebind"` (a `var` statement's declarator, an unparenthesized `=` target: the two forms the lowering
+  stores), `"other"` (compound, update, parenthesized target, pattern, loop head) or nothing (a use of the object, or the operand of `delete`, which keeps the binding). It replaces the
   three-way write test in `mappedArgumentNames`, which then refuses only `"other"`, and the declarator test in
   `argumentsUsePlan`, which records `rebinds` in the plan. `use` is unchanged for every input, so the ordinary selector
   (`select.ts`, `underArityDirectCallIsBuildable`) answers as before. One predicate, `rebindsStableArguments(fn)`, says
   the entry builds the object as the binding its body rebinds; the entry and the provenance both ask it.
-- `functions/arguments-object.ts`: `entryArgumentsObject` binds the object in a cell marked as the body's `var`
-  (`bodyVar`) when `rebindsStableArguments`, the binding a hoisted `var` gets. `var arguments = v` then lowers as an
-  assignment through the existing `matchingVarBinding` arm and `arguments = v` through the existing boxed-local arm of
-  `storeIdentifierWrite`.
-- `functions/function-hoisting.ts`: `dynamicCell(initial, role, builder)` builds that cell for the entry and for
-  from-ast's `bindHoistedCell`, which built it inline. `matchingVarBinding`'s binding test becomes
-  `bodyVarBinding(binding, body)`, which `hoistFunctionBody` asks for every hoisted name: a name the entry bound as the
-  body's var keeps that binding. This replaces its `mappedParameter` special case (a mapped formal carries `bodyVar`
-  already), so the rule is written once. `isHoistedVar` counts such a `var arguments` as the provenance's carrier
-  local: the checker types `var arguments = "x"` as a string.
+- `functions/arguments-object.ts`: `entryArgumentsObject` binds the object in a slot marked as the body's `var`
+  (`bodyVar`) when `rebindsStableArguments`: the binding an uncaptured hoisted `var` gets. No function can capture it (a
+  nested function has its own `arguments`; an arrow naming it keeps the entry from building the object). `var
+  arguments = v` then lowers as an assignment through the existing `matchingVarBinding` arm and `arguments = v` through
+  the existing slot arm of `storeIdentifierWrite`.
+- `functions/closure-captures.ts`, which already answers a slot's or a cell's held type: `declareDynamicSlot(name,
+  bodyVar, cx)` declares a slot of the carrier, for the entry and for from-ast's `bindUndefinedDynamicSlot`, which built
+  it inline (the same storage, `resolveDynamic()`, and the same refusal).
+- `functions/function-hoisting.ts`: `matchingVarBinding`'s binding test becomes `bodyVarBinding(binding, body)`, which
+  `hoistFunctionBody` asks for every hoisted name: a name the entry bound as the body's var keeps that binding. This
+  replaces its `mappedParameter` special case (a mapped formal carries `bodyVar` already), so the rule is written
+  once. The body-bindings analysis records the entry-bound `arguments` (`entryBound`, from `rebindsStableArguments`),
+  and `isHoistedVar` reads it there, so the provenance counts such a `var arguments` as its carrier local: the checker
+  types `var arguments = "x"` as a string. The module stays free of IR emission.
 - `from-ast.ts`: the undefined-compare guard exempts a receiver that lowers to the carrier (`expressionProducesDynamic`)
   on the Prepared lane; elsewhere the old identifier test stays, so the ordinary pipeline compiles as before.
   `dynamicLeaves.call` answers a planned direct call by its plan's signature on the Prepared lane, which has no

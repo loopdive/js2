@@ -75,13 +75,15 @@ it(
         `
 function compound() { arguments += 1; return arguments; }
 function update() { arguments++; return arguments; }
-var out = compound() + ":" + update();
+function parenthesized() { (arguments) = 1; return arguments; }
+var out = compound() + ":" + update() + ":" + parenthesized();
 `,
         runnerOptions(),
       ),
     ).toEqual([
       "compound: ir/from-ast: arguments object beyond arguments.length (compound)",
       "update: ir/from-ast: arguments object beyond arguments.length (update)",
+      "parenthesized: ir/from-ast: arguments object beyond arguments.length (parenthesized)",
     ]),
   SLOW,
 );

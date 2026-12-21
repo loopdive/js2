@@ -24,8 +24,6 @@ import {
 import { patternLeaves } from "../bindings/binding-pattern-plan.js";
 import { isUndefinedCompareOperand } from "../analysis/operand-admissibility.js";
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "../from-ast.js";
-import type { IrFunctionBuilder } from "../builder.js";
-import { irDynamic, type IrValueId } from "../nodes.js";
 import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
@@ -43,7 +41,8 @@ export function matchingVarBinding(
 
 /**
  * `binding` when `body`'s function made it its own `var` (`bodyVar`): a hoisted name's cell or slot, a mapped formal's
- * cell, or (#8269) an arguments object the body rebinds. A `var` of the name writes it; hoisting keeps it.
+ * cell, or (#8269) an arguments object the body rebinds. A `var` of the name writes it; hoisting keeps it. With `body`
+ * undefined (a script's `var`), any local, slot or mapped formal no function body marks.
  */
 export function bodyVarBinding(
   binding: ScopeBinding | undefined,
@@ -53,19 +52,6 @@ export function bodyVarBinding(
     binding.bodyVar === body
     ? binding
     : undefined;
-}
-
-/** Where a hoisted cell is bound: as the body's `var`, or as a block function's own binding. */
-export type CellRole = Pick<Extract<ScopeBinding, { kind: "local" }>, "bodyVar" | "blockFunction">;
-
-/** (#7354 L0c) A cell of the dynamic value holding `initial`: a hoisted name's binding, or (#8269) a rebound object's. */
-export function dynamicCell(
-  initial: IrValueId,
-  role: CellRole,
-  builder: IrFunctionBuilder,
-): Extract<ScopeBinding, { kind: "local" }> {
-  const value = builder.emitRefCellNew(initial, irDynamic());
-  return { kind: "local", value, type: { kind: "boxed", inner: irDynamic() }, ...role };
 }
 
 /**
@@ -184,6 +170,11 @@ export type CapturedBinding = ts.VariableDeclaration | ts.ParameterDeclaration;
 interface BodyBindings {
   readonly names: ReadonlyMap<string, HoistedStorage>;
   readonly captured: ReadonlySet<CapturedBinding>;
+  /**
+   * (#8269) The names whose `var` is the binding the function's entry made before the body's hoisting: `arguments`
+   * where the entry builds the object the body rebinds (`rebindsStableArguments`).
+   */
+  readonly entryBound: ReadonlySet<string>;
 }
 
 const analysed = new WeakMap<ts.Block, BodyBindings>();
@@ -263,7 +254,8 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
   const captured = new Set(
     [...readByFunction].flatMap((symbol) => (symbol.declarations ?? []).filter((d) => isCellBinding(d, body))),
   );
-  const bindings = { names, captured };
+  const entryBound = new Set(rebindsStableArguments(body.parent) ? ["arguments"] : []);
+  const bindings = { names, captured, entryBound };
   analysed.set(body, bindings);
   return bindings;
 }
@@ -286,15 +278,12 @@ function isOwnName(identifier: ts.Identifier): boolean {
   return ts.isFunctionLike(identifier.parent) && identifier.parent.name === identifier;
 }
 
-/**
- * A `var` declaration whose function body binds its name at entry: the provenance's dynamic local. (#8269) So is a
- * `var arguments` of a function whose entry builds its arguments object, which the declaration names.
- */
+/** A `var` declaration whose function body binds its name at entry: the provenance's dynamic local. */
 export function isHoistedVar(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
   const body = enclosingFunctionBody(declaration);
   if (body === undefined || !ts.isBlock(body) || !isBodyVar(declaration, body)) return false;
-  const name = declaration.name.text;
-  return hoistedBodyNames(body, checker).has(name) || (name === "arguments" && rebindsStableArguments(body.parent));
+  const { names, entryBound } = bodyBindings(body, checker);
+  return names.has(declaration.name.text) || entryBound.has(declaration.name.text);
 }
 
 /** The names a `var` declarator of `body`'s function binds: its plain name, or (#8115) a for-of head pattern's leaves. */
