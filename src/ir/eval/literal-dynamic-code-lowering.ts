@@ -11,7 +11,8 @@ import {
   type FunctionValueHost,
   type SourceCallableUnit,
 } from "../functions/function-declaration-values.js";
-import type { IrFromAstResolver } from "../from-ast.js";
+import { demoteToLegacy } from "../outcomes.js";
+import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -21,6 +22,8 @@ import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { lowerUnresolvableRead, throwRealmError } from "../functions/function-object-lowering.js";
 
 export interface LiteralDynamicCodeResolver {
+  /** The live lexical binding read by a closed literal eval in a Script block. */
+  literalLexicalRead?(call: ts.CallExpression): { readonly id: ts.Identifier; readonly global: boolean } | undefined;
   /** The authenticated eval entry for the live bindings read from this caller. */
   literalCallerEval?(
     call: ts.CallExpression,
@@ -52,12 +55,37 @@ export interface LiteralDynamicCodeResolver {
 export interface LiteralDynamicCodeHost extends FunctionValueHost {
   readonly resolver?: Pick<
     IrFromAstResolver,
+    | "literalLexicalRead"
     | "literalCallerEval"
     | "literalEvalCalledInit"
     | "literalSyntaxError"
     | "literalFunctionUnit"
     | "closureCodeStrictness"
   >;
+}
+
+/** Use the live block scope for direct reads. For indirect reads, restore
+ * only the selected Script binding in a copy so later statements stay local. */
+export function lowerEvalCall<
+  C extends LiteralDynamicCodeHost & {
+    readonly scope: Map<string, ScopeBinding>;
+    readonly hiddenScriptBindings?: ReadonlyMap<string, ScopeBinding>;
+  },
+>(
+  expr: ts.CallExpression,
+  cx: C,
+  lowerExpr: (id: ts.Identifier, cx: C, hint: IrType) => IrValueId,
+  lowerDynamicStoreOperand: (id: ts.Identifier, cx: C) => IrValueId,
+): IrValueId | null | undefined {
+  const lexical = cx.resolver?.literalLexicalRead?.(expr);
+  if (lexical) {
+    const outer = cx.hiddenScriptBindings?.get(lexical.id.text);
+    if (!outer) demoteToLegacy("body-shape-rejected", "missing shadowed Script binding");
+    const scope = new Map(cx.scope);
+    if (lexical.global) scope.set(lexical.id.text, outer);
+    return lowerDynamicStoreOperand(lexical.id, { ...cx, scope });
+  }
+  return lowerLiteralDynamicCodeSite(expr, cx, (id) => lowerExpr(id, cx, irDynamic()));
 }
 
 /** A site of the relation, lowered; undefined when the node is none. A `new` is only ever a `Function` site. */

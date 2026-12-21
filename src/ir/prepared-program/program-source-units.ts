@@ -243,8 +243,13 @@ function lowerUnitOnce(
         inputs: evaluation.inputs,
       };
     },
+    literalLexicalRead: (call) => {
+      const outcome = lowering.literalCode.privateEvalSites.get(call);
+      return typeof outcome === "object" ? outcome : undefined;
+    },
     literalEvalCalledInit: (call) => {
       const outcome = lowering.literalCode.privateEvalSites.get(call);
+      if (typeof outcome === "object") return undefined;
       if (outcome) return { init: null, completion: false, tdz: outcome === "tdz" };
       const called = lowering.literalCode.evalCalls.get(call);
       if (!called) return undefined;

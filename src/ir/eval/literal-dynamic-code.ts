@@ -82,8 +82,8 @@ export interface LiteralDynamicCodeSource {
 export interface LiteralDynamicCodeReceipt {
   /** Each eval site whose text runs as the called script it names. */
   readonly evalCalls: ReadonlyMap<ts.CallExpression, ts.SourceFile>;
-  /** Discarded literal eval with private bindings and a proven completion. */
-  readonly privateEvalSites: ReadonlyMap<ts.CallExpression, "empty" | "tdz">;
+  /** Literal eval with a verified effect or an exact lexical read. */
+  readonly privateEvalSites: ReadonlyMap<ts.CallExpression, PrivateEvalOutcome>;
   /** (#8134) Each eval site whose literal text PerformEval rejects before running it: the site throws a SyntaxError. */
   readonly syntaxErrorEvalSites: ReadonlySet<ts.CallExpression>;
   /** Each `Function` site whose literal texts CreateDynamicFunction rejects: the site throws a SyntaxError. */
@@ -136,16 +136,18 @@ interface QualifyingSite extends LiteralDynamicCodeText {
   readonly site: ts.CallExpression | ts.NewExpression;
 }
 
+type PrivateEvalOutcome = "empty" | "tdz" | { readonly id: ts.Identifier; readonly global: boolean };
+
 /** A discarded eval with fresh, inert declarations either completes normally or
  * reads an uninitialized local before any effects. The latter is independent of
  * the calling environment, including when the read is under typeof. */
 function privateEvalSites(
   entry: ts.SourceFile,
   held: ReadonlySet<ts.Node>,
-): ReadonlyMap<ts.CallExpression, "empty" | "tdz"> {
-  const sites = new Map<ts.CallExpression, "empty" | "tdz">();
+): ReadonlyMap<ts.CallExpression, PrivateEvalOutcome> {
+  const sites = new Map<ts.CallExpression, PrivateEvalOutcome>();
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && !held.has(node) && discardsValue(node)) {
+    if (ts.isCallExpression(node) && !held.has(node)) {
       const site = literalEvalSite(node);
       if (
         site &&
@@ -153,6 +155,11 @@ function privateEvalSites(
         !ts.isExternalModule(site.script.sourceFile) &&
         !hasScriptOnlyEarlyError(site.script.sourceFile)
       ) {
+        if (!discardsValue(node)) {
+          const read = blockEvalRead(node, site);
+          if (read) sites.set(node, read);
+          return;
+        }
         const outcome = privateDeclarations(site.script);
         if (outcome && (outcome === "tdz" || runsInGlobalCode(node, true))) sites.set(node, outcome);
       }
@@ -161,6 +168,52 @@ function privateEvalSites(
   };
   if (entry.text.includes("eval")) visit(entry);
   return sites;
+}
+
+// Resolve only a completed lexical declaration in an unconditional Script block.
+function blockEvalRead(call: ts.CallExpression, site: LiteralEvalSite) {
+  if (!ts.isStringLiteralLike(site.source)) return;
+  const expr = call.parent;
+  if (
+    !ts.isBinaryExpression(expr) ||
+    expr.right !== call ||
+    expr.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isIdentifier(expr.left) ||
+    !ts.isExpressionStatement(expr.parent)
+  )
+    return;
+  const block = expr.parent.parent;
+  if (!ts.isBlock(block) || !ts.isSourceFile(block.parent) || ts.isExternalModule(block.parent)) return;
+  const body = site.script.sourceFile.statements;
+  const last = body[body.length - 1];
+  if (
+    !last ||
+    !ts.isExpressionStatement(last) ||
+    !ts.isIdentifier(last.expression) ||
+    !body
+      .slice(0, -1)
+      .every(
+        (s) => ts.isExpressionStatement(s) && ts.isStringLiteral(s.expression) && s.expression.text === "use strict",
+      )
+  )
+    return;
+  const name = last.expression.text;
+  const binding = (stmts: readonly ts.Statement[], before: ts.Node) => {
+    for (const stmt of stmts) {
+      if (stmt.end > before.pos) break;
+      if (
+        !ts.isVariableStatement(stmt) ||
+        !(stmt.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) ||
+        stmt.declarationList.flags & ts.NodeFlags.Using
+      )
+        continue;
+      for (const d of stmt.declarationList.declarations)
+        if (ts.isIdentifier(d.name) && d.name.text === name && d.initializer) return d.name;
+    }
+  };
+  const inner = binding(block.statements, expr.parent);
+  const outer = binding(block.parent.statements, block);
+  if (inner && outer) return { id: site.direct ? inner : outer, global: !site.direct };
 }
 
 function privateDeclarations(script: ParsedEvalScript): "empty" | "tdz" | false {

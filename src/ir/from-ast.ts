@@ -84,12 +84,7 @@ import {
   stripParens as peelParensExpr,
 } from "../shared/binding-writes.js";
 import { refuseImmutableWrite } from "./bindings/const-binding-writes.js";
-import {
-  lowerLiteralDynamicCodeSite,
-  readEvalGlobalVar,
-  setEvalGlobalVar,
-  type LiteralDynamicCodeResolver,
-} from "./eval/literal-dynamic-code-lowering.js";
+import * as evalLowering from "./eval/literal-dynamic-code-lowering.js";
 import { isLogicalAssignmentFunctionTarget } from "./bindings/logical-assignment-name-targets.js";
 import {
   additiveOperandsProvable,
@@ -734,7 +729,11 @@ export type CodeStrictness = (code: ts.FunctionLikeDeclaration | ts.SourceFile) 
 };
 
 export interface IrFromAstResolver
-  extends PreparedAsyncFromAstResolver, ModuleInitResolver, ClassValueResolver, LiteralDynamicCodeResolver {
+  extends
+    PreparedAsyncFromAstResolver,
+    ModuleInitResolver,
+    ClassValueResolver,
+    evalLowering.LiteralDynamicCodeResolver {
   /** Exact complete-source proof of a local closure's primordial call/apply member. */
   sourceClosureInvocation?(expression: ts.CallExpression): SourceClosureInvocationPlan | undefined;
   /** Exact higher-order parameter certified by the complete source invocation proof. */
@@ -4349,7 +4348,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   }
   const name = d.name.text;
   if (cx.resolver?.ownsEvalVar?.(d)) {
-    if (d.initializer) setEvalGlobalVar(cx.builder, name, lowerDynamicStoreOperand(d.initializer, cx));
+    if (d.initializer) evalLowering.setEvalGlobalVar(cx.builder, name, lowerDynamicStoreOperand(d.initializer, cx));
     return;
   }
   if (cx.resolver?.ownsScriptVarProperty?.(d)) {
@@ -5183,7 +5182,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
         });
       }
       case "global-object-property":
-        return readEvalGlobalVar(cx.builder, expr.text, read.typeofRead);
+        return evalLowering.readEvalGlobalVar(cx.builder, expr.text, read.typeofRead);
       case "script-property":
       case "ambient-intrinsic":
         return lowerAmbientIntrinsicValue(expr, cx);
@@ -7602,7 +7601,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
     // call; the backend emits the mandated Wasm `drop` for its externref result.
     return result;
   }
-  const literalCode = lowerLiteralDynamicCodeSite(expr, cx, (id) => lowerExpr(id, cx, irDynamic()));
+  const literalCode = evalLowering.lowerEvalCall(expr, cx, lowerExpr, lowerDynamicStoreOperand);
   if (literalCode !== undefined) return literalCode;
   if (globalEval && !resolvesToSourceBinding(globalEval.evalIdentifier))
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: eval statement has no eval provider in ${cx.funcName}`);
@@ -8085,7 +8084,7 @@ function lowerNewExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId {
   if (openCarrierHome !== undefined) return emitOpenCarrierObject(cx.builder, openCarrierHome);
   const primitiveWrapper = lowerPrimitiveWrapperConstruction(expr, cx);
   if (primitiveWrapper !== null) return primitiveWrapper;
-  const literalFunction = lowerLiteralDynamicCodeSite(expr, cx);
+  const literalFunction = evalLowering.lowerLiteralDynamicCodeSite(expr, cx);
   if (literalFunction !== undefined) return literalFunction;
   // (#4461) `new Map()` on a lane whose `Map` carrier is the native `$Map`
   // struct. Intercepted before the extern-class registry, which has no `Map`

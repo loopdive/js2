@@ -1,13 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
 import { onPreparedDynamicLane } from "../functions/function-object-lowering.js";
-import type { ScopeBinding } from "../from-ast.js";
+import { exactGlobalEvalCall } from "../../eval-call-shape.js";
+import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 
 // A child block owns a fresh binding from entry. Until the declaration has
 // run, resolving the name to an outer slot would violate the temporal dead
 // zone. Refuse that case and any code which might capture the binding.
-function canHide(statements: readonly ts.Statement[], d: ts.VariableDeclaration, name: string): boolean {
+function canHide(
+  statements: readonly ts.Statement[],
+  d: ts.VariableDeclaration,
+  name: string,
+  resolver?: IrFromAstResolver,
+): boolean {
   const unsafe = (node: ts.Node): boolean => {
+    if (ts.isCallExpression(node) && exactGlobalEvalCall(node) && resolver?.literalLexicalRead?.(node)) return false;
     if (ts.isFunctionLike(node) || ts.isClassLike(node) || ts.isWithStatement(node)) return true;
     if (ts.isIdentifier(node)) {
       if (node.text === "eval") return true;
@@ -19,7 +26,7 @@ function canHide(statements: readonly ts.Statement[], d: ts.VariableDeclaration,
 }
 
 interface BlockContext {
-  readonly resolver?: Parameters<typeof onPreparedDynamicLane>[0];
+  readonly resolver?: IrFromAstResolver;
   readonly scope: Map<string, ScopeBinding>;
   readonly moduleBindings?: ReadonlyMap<string, unknown>;
   readonly objectEnvironment?: unknown;
@@ -53,7 +60,7 @@ export function lowerScopedBlock<C extends BlockContext>(
         if (!ts.isIdentifier(d.name)) continue;
         const name = d.name.text;
         const outer = cx.scope.get(name);
-        if (outer && canHide(statements, d, name)) hidden.set(name, outer);
+        if (outer && canHide(statements, d, name, cx.resolver)) hidden.set(name, outer);
       }
     }
   }
@@ -64,7 +71,7 @@ export function lowerScopedBlock<C extends BlockContext>(
       cx.scope.delete(name);
       moduleBindings?.delete(name);
     }
-    local = { ...cx, moduleBindings };
+    local = { ...cx, moduleBindings, hiddenScriptBindings: hidden };
   }
   try {
     hoist(statements, local);
