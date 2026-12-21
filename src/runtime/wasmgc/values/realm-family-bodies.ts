@@ -23,13 +23,14 @@ import type { GlobalObjectEnumeration } from "../../../shared/contracts/provided
 import { BUILTIN_FIXED_FLAG, BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 
 /**
- * A family property: a string, (#7350 B3a) a number, or a realm entry or object by catalog id; (#7489) or an accessor
+ * A family property: a string, a number, a well-known symbol, a realm entry or object by catalog id, or an accessor
  * whose halves are realm entries, (#7739) its setter absent for a getter-only one.
  */
 export interface RealmFamilyProperty {
   readonly key: string | number;
   readonly value:
     | { readonly kind: "undefined" }
+    | { readonly kind: "well-known-symbol"; readonly id: number }
     | { readonly kind: "string"; readonly value: string }
     | { readonly kind: "number"; readonly value: number }
     | { readonly kind: "intrinsic"; readonly id: string }
@@ -172,6 +173,8 @@ function value(d: RealmSeedOperands, property: RealmFamilyProperty): Instr[] {
       return [global(d.undefinedGlobal), { op: "extern.convert_any" }];
     case "string":
       return d.text(property.value.value);
+    case "well-known-symbol":
+      return internedSymbol(d.boxFamilySymbol, property.value.id);
     case "number":
       return [
         { op: "f64.const", value: property.value.value },
@@ -186,8 +189,8 @@ function value(d: RealmSeedOperands, property: RealmFamilyProperty): Instr[] {
   }
 }
 
-function symbolKey(box: FuncHandle | undefined, id: number): Instr[] {
-  if (box === undefined) throw new Error("realm family: symbol key needs the native symbol carrier");
+function internedSymbol(box: FuncHandle | undefined, id: number): Instr[] {
+  if (box === undefined) throw new Error("realm family: well-known symbol needs the native symbol carrier");
   return [
     { op: "i32.const", value: id },
     { op: "call", funcIdx: box },
@@ -199,7 +202,7 @@ function define(d: RealmSeedOperands, target: readonly Instr[], property: RealmF
   const accessor = property.value.kind === "accessor";
   return [
     ...target,
-    ...(typeof property.key === "string" ? d.text(property.key) : symbolKey(d.boxFamilySymbol, property.key)),
+    ...(typeof property.key === "string" ? d.text(property.key) : internedSymbol(d.boxFamilySymbol, property.key)),
     ...value(d, property),
     { op: "f64.const", value: accessor ? accessorWord(property) : word(property) },
     { op: "call", funcIdx: accessor ? d.defineAccessorBody : d.defineDataBody },

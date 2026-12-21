@@ -18,7 +18,6 @@ import {
   isProvidedGlobalName,
   type GlobalObjectEnumeration,
 } from "../../shared/contracts/provided-global-name.js";
-import { wellKnownSymbolId } from "../../runtime/contracts/well-known-symbols.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
 import {
@@ -374,11 +373,11 @@ const IDENTITY_ONLY_KEYS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
  * (#7350 B3a) The refusal of a static access to `key` of the pristine realm constructor `ctor` when its identity row
  * lacks `key`: the realm does not hold the property, and the kernel would abort the access at run time. The one test
  * a constant-key member access (`dynamic-member-access.ts`) and an `Object` static's target (`realm-static-call.ts`)
- * share. (#7934) A well-known symbol of `Symbol` is held as the legalization's constant (`dynamic-symbol.ts`).
+ * share.
  */
 export function identityOnlyKeyRefusal(ctor: RealmConstructor, key: string): string | undefined {
   const own = IDENTITY_ONLY_KEYS.get(ctor.id);
-  return own === undefined || own.has(key) || (ctor.family === "symbol" && wellKnownSymbolId(key) !== undefined)
+  return own === undefined || own.has(key)
     ? undefined
     : `${ctor.name}.${key} is not reachable on this path yet (#7350 B3bc)`;
 }
