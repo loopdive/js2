@@ -121,5 +121,19 @@ main `346804e9cb` (which touches none of these paths' behaviour).
 - **Review:** a fresh-context review of the diff and this plan found 7 quality nits; 6 are fixed (one predicate for the
   entry and the provenance, no dead disjunct, `=` unwraps parentheses as `delete` does, `CellRole` without exporting
   `BlockFunctionBinding`, the test rows, this plan's text). The seventh asked for the wider measurement above.
-- **Not done:** `(arguments) = v` now builds the object, but its statement still aborts the body (`unsupported
-  ExpressionStatement shape`): parenthesized assignment targets are a general lowering gap, not this issue's.
+- **Second review** (fresh context, diff and plan; 3 minor findings, 4 nits). Fixed: the rebound object lives in a
+  slot like an uncaptured hoisted `var`, not a cell (F1); `dynamicCell` and `CellRole` are gone, so
+  `function-hoisting.ts` emits no IR and `bindHoistedCell` keeps its exact-one-role union, and the slot helper
+  `declareDynamicSlot` sits in `closure-captures.ts` beside the cell helpers, shared with from-ast's
+  `bindUndefinedDynamicSlot` (F2, F3); only an unparenthesized `=` rebinds, the form the lowering stores, so
+  `(arguments) = v` refuses as on main again (F4, a new row in the #8269 test pins it); `bodyVarBinding` documents its
+  script-level case (F5); the body-bindings analysis records the entry-bound `arguments` (`entryBound`), which
+  `isHoistedVar` reads instead of matching the name (F6). Kept, with evidence: the three stale #7471 pins (F7) fail on
+  main `5c4eaaf2ff` when run there (`-t` on each row: 3 failed), so a PR that touches the file cannot push without
+  them; they belong to #7692 (computed key), #7609 (script `this`) and PRV-7471 B2 (`with`).
+- **Re-measured after the second review**, 2026-12-21, same harness: base main `5c4eaaf2ff` (own worktree), head the
+  review fix on that main. The 14 cluster files: 8 pass (the same 8). The five directories (1,081 files): base 714,
+  head 723; pass → not-pass none; gained the 8 targets and `non-strict-arguments-object-is-immutable.js`. Ordinary
+  pipeline on the 334 rebinding files: 334 / 334 byte-identical, base vs head.
+- **Not done:** parenthesized assignment targets (`(x) = v`) are a general lowering gap (`unsupported
+  ExpressionStatement shape`); `(arguments) = v` keeps main's refusal until that gap is closed.
