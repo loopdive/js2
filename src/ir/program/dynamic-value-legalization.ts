@@ -69,6 +69,7 @@ import {
 } from "./dynamic-function-operations.js";
 import {
   dynamicCopySource,
+  dynamicEvaluatedKey,
   dynamicCopySourceKeys,
   dynamicHasProperty,
   dynamicWithBinding,
@@ -115,6 +116,7 @@ import {
   KEY_FUNCTION_NAME_HELPER,
   PROPERTY_KEY_HELPER,
   COPY_SOURCE_HELPER,
+  EVALUATED_KEY_HELPER,
   COPY_SOURCE_KEYS_HELPER,
   SUPER_CONSTRUCT_HELPER,
   REALM_BUILTIN_CALL_HELPER,
@@ -232,6 +234,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
   [COPY_SOURCE_HELPER, dynamicCopySource],
+  [EVALUATED_KEY_HELPER, dynamicEvaluatedKey],
   [COPY_SOURCE_KEYS_HELPER, dynamicCopySourceKeys],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],

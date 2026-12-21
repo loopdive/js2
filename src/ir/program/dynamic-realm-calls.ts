@@ -250,6 +250,11 @@ export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
  * key's value, a carrier, and SetFunctionName's name of that property key, a native string.
  */
 export const PROPERTY_KEY_HELPER = "__ir_property_key";
+/**
+ * The front end's helper symbol for a computed key an object pattern evaluates (`dynamic-binding-pattern.ts`): the
+ * observable half of ToPropertyKey, an object's conversion, with a primitive left as it is (`dynamicEvaluatedKey`).
+ */
+export const EVALUATED_KEY_HELPER = "__ir_evaluated_key";
 export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
 /**
  * (#8167) The front end's helper symbols of a derived class (`dynamic-class-heritage.ts`): its heritage's checks and

@@ -32,7 +32,12 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { lowerDynamicDefault } from "../functions/parameter-entry-bindings.js";
-import { ARRAY_LITERAL_HELPER, PROPERTY_KEY_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
+import {
+  ARRAY_LITERAL_HELPER,
+  EVALUATED_KEY_HELPER,
+  PROPERTY_KEY_HELPER,
+  REALM_TYPE_ERROR,
+} from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIfNullish } from "../realm/throw-type-error.js";
 
 const F64 = irVal({ kind: "f64" });
@@ -231,16 +236,21 @@ function lowerTarget<Pattern, Leaf>(
 }
 
 /**
- * The property key an object-pattern element reads: its literal name, or its computed key's value as a property key
- * (§13.2.5.5 ComputedPropertyName: ToPropertyKey where the name is evaluated, before the element's target).
+ * The key an object-pattern element reads: its literal name, or its computed key as evaluated (§13.2.5.5
+ * ComputedPropertyName runs ToPropertyKey there, before the element's target: `EVALUATED_KEY_HELPER`).
  */
 function propertyKey(name: ts.PropertyName, host: DynamicPatternHost<unknown>): IrValueId {
-  if (ts.isComputedPropertyName(name))
-    return host.builder.emitCall(
-      irRuntimeFuncRef(PROPERTY_KEY_HELPER),
-      [host.lowerDynamic(name.expression)],
-      irDynamic(),
-    )!;
+  if (ts.isComputedPropertyName(name)) {
+    const value = host.lowerDynamic(name.expression);
+    const type = host.builder.typeOf(value);
+    // A value its type proves a primitive (a literal) has no conversion to run, and stays a constant to its reader.
+    const primitive =
+      type.kind === "dynamic" &&
+      type.tag !== undefined &&
+      type.tag !== JS_TAG_IDS.Object &&
+      type.tag !== JS_TAG_IDS.Function;
+    return primitive ? value : host.builder.emitCall(irRuntimeFuncRef(EVALUATED_KEY_HELPER), [value], irDynamic())!;
+  }
   if (!ts.isIdentifier(name) && !ts.isStringLiteral(name) && !ts.isNumericLiteral(name))
     demoteToLegacy(
       "destructuring-param-complex",
@@ -260,6 +270,8 @@ function objectRest(
   { builder }: DynamicPatternHost<unknown>,
 ): IrValueId {
   const rest = createLiteralObject(builder);
-  emitCopyDataProperties(builder, rest, source, keys);
+  // The source's own keys are strings and Symbols, so each key read is compared as its property key.
+  const excluded = keys.map((key) => builder.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [key], irDynamic())!);
+  emitCopyDataProperties(builder, rest, source, excluded);
   return builder.emitBox(rest, irDynamic());
 }
