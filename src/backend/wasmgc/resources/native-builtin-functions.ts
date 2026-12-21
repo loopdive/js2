@@ -756,6 +756,7 @@ function operands(
       ];
     }),
     propertyStringType: input.strings.layout.anyStrTypeIdx,
+    propertySymbolType: lookup.symbols.types.symbol.typeIndex,
     provenOwnMisses: pack.requests.requirements.intrinsics.flatMap((row, index) => {
       if (!row.identityOnly) return [];
       // The bag lookup has already missed. A seeded key can be absent after
