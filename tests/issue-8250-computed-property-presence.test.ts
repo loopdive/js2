@@ -1,0 +1,59 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+
+import { afterEach, it, vi } from "vitest";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const agrees = (body: string) => agreesWithNode(body, true, runnerOptions(), freshRealmOut);
+
+it(
+  "distinguishes symbol identity on own and inherited properties without reading the value",
+  () =>
+    agrees(
+      `var a = Symbol("same"), b = Symbol("same"), reads = 0;
+var o = { get [a]() { reads++; return 1; } };
+var child = Object.create(o);
+var out = [Reflect.has(o,a),Reflect.has(o,b), a in child, b in child, reads].join("|");`,
+    ),
+  180000,
+);
+
+it(
+  "converts a computed key once and preserves the prototype chain",
+  () =>
+    agrees(
+      `var count=0, key = { toString: function() { count++; return "missing"; } };
+function has(o,k) { return Reflect.has(o,k); }
+var o = Object.create({present:1});
+var out = [has(o,"present"),has(o,key),count,has(Object.create(null),"missing")].join("|");`,
+    ),
+  180000,
+);
+
+it(
+  "keeps an inherited boxed string index",
+  () =>
+    agrees(
+      `function has(t,k){return Reflect.has(t,k);}
+var out = "" + has(Object.create(new String("ab")),"0");`,
+    ),
+  180000,
+);
+
+for (const [label, body] of [
+  ["omitted error key", 'function has(t,k){return Reflect.has(t,k);} var out = "" + has(new Error(),"stack");'],
+  ["omitted string", 'function has(t,k){return Reflect.has(t,k);} var out = "" + has({},"__defineGetter__");'],
+  ["omitted symbol", 'var out = "" + Reflect.has(Array.prototype, Symbol.unscopables);'],
+] as const)
+  it(
+    "refuses an inconclusive miss for " + label,
+    () =>
+      abortsAtRunTime(
+        body,
+        runnerOptions(),
+        "property presence can depend on unpopulated realm properties",
+        freshRealmOut,
+      ),
+    180000,
+  );

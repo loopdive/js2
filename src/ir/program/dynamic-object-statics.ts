@@ -35,6 +35,8 @@ import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey }
 import {
   constantArgumentOf,
   constantOperandOf,
+  accessSymbolKey,
+  unlessUnpinned,
   type MemberAccessBuilders,
   type ProxyArms,
 } from "./dynamic-member-access.js";
@@ -248,22 +250,42 @@ function ordinaryHasProperty(
     ),
   ];
   if (resolved || safeMiss) return query;
-  return [
-    ...query,
-    b.branch(
-      found,
-      (s) => [booleanConst(true, s)],
-      (s) => {
-        const unread = b.fresh();
-        return [
-          ...b.abort(instr, "property presence can depend on unpopulated realm properties", unread),
-          { kind: "unary", op: "ref.is_null", rand: unread, result: s, resultType: BOOLEAN },
-        ];
-      },
-      result,
-      BOOLEAN,
-    ),
-  ];
+  const refuse: Arm = (s) => {
+    const unread = b.fresh();
+    return [
+      ...b.abort(instr, "property presence can depend on unpopulated realm properties", unread),
+      { kind: "unary", op: "ref.is_null", rand: unread, result: s, resultType: BOOLEAN },
+    ];
+  };
+  const absent: Arm = (s) => [booleanConst(false, s)];
+  const named: Arm = (s) => {
+    // The ordinary walk must end at null or the known root, without a projected property on the path.
+    const complete = b.fresh();
+    // Also rule out omitted implementation-defined Error properties.
+    const check: Arm = (r) => unlessUnpinned(b.memberAccess, receiver, key, "read", absent, refuse, r, BOOLEAN);
+    return [
+      realmCall("js.object.computed-known", [receiver, key], complete),
+      b.branch(complete, check, refuse, s, BOOLEAN),
+    ];
+  };
+  const miss: Arm = (s) => {
+    if (known !== undefined) return refuse(s);
+    if (!b.admitted.includes("symbol")) return named(s);
+    // ToPropertyKey has run exactly once. A symbol miss can still hide a well-known protocol property.
+    const string = b.fresh();
+    const symbol: Arm = (r) =>
+      accessSymbolKey(
+        b.memberAccess,
+        { instr, recv: receiver, key, mode: { kind: "read", receiver } },
+        undefined,
+        r,
+        BOOLEAN,
+        absent,
+        (_reason, t) => refuse(t),
+      );
+    return [b.intrinsic(instr, "js.value.is_string", [key], string), b.branch(string, named, symbol, s, BOOLEAN)];
+  };
+  return [...query, b.branch(found, (s) => [booleanConst(true, s)], miss, result, BOOLEAN)];
 }
 
 /**
