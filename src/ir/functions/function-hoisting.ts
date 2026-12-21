@@ -15,10 +15,17 @@ import {
   withBodyReferenceSymbol,
 } from "../../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
-import { argumentsUsePlan, collectPatternBindingNames, mappedArgumentNames } from "../analysis/ast-scope.js";
+import {
+  argumentsUsePlan,
+  collectPatternBindingNames,
+  mappedArgumentNames,
+  rebindsStableArguments,
+} from "../analysis/ast-scope.js";
 import { patternLeaves } from "../bindings/binding-pattern-plan.js";
 import { isUndefinedCompareOperand } from "../analysis/operand-admissibility.js";
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "../from-ast.js";
+import type { IrFunctionBuilder } from "../builder.js";
+import { irDynamic, type IrValueId } from "../nodes.js";
 import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
@@ -31,11 +38,34 @@ export function matchingVarBinding(
   const { name, parent } = declaration;
   if (!ts.isIdentifier(name) || !ts.isVariableDeclarationList(parent) || !isVarDeclarationList(parent))
     return undefined;
-  const binding = scope.get(name.text);
+  return bodyVarBinding(scope.get(name.text), enclosingFunctionBody(declaration));
+}
+
+/**
+ * `binding` when `body`'s function made it its own `var` (`bodyVar`): a hoisted name's cell or slot, a mapped formal's
+ * cell, or (#8269) an arguments object the body rebinds. A `var` of the name writes it; hoisting keeps it.
+ */
+export function bodyVarBinding(
+  binding: ScopeBinding | undefined,
+  body: ts.Node | undefined,
+): Extract<ScopeBinding, { kind: "local" | "slot" | "mappedParameter" }> | undefined {
   return (binding?.kind === "local" || binding?.kind === "slot" || binding?.kind === "mappedParameter") &&
-    binding.bodyVar === enclosingFunctionBody(declaration)
+    binding.bodyVar === body
     ? binding
     : undefined;
+}
+
+/** Where a hoisted cell is bound: as the body's `var`, or as a block function's own binding. */
+export type CellRole = Pick<Extract<ScopeBinding, { kind: "local" }>, "bodyVar" | "blockFunction">;
+
+/** (#7354 L0c) A cell of the dynamic value holding `initial`: a hoisted name's binding, or (#8269) a rebound object's. */
+export function dynamicCell(
+  initial: IrValueId,
+  role: CellRole,
+  builder: IrFunctionBuilder,
+): Extract<ScopeBinding, { kind: "local" }> {
+  const value = builder.emitRefCellNew(initial, irDynamic());
+  return { kind: "local", value, type: { kind: "boxed", inner: irDynamic() }, ...role };
 }
 
 /**
@@ -256,15 +286,15 @@ function isOwnName(identifier: ts.Identifier): boolean {
   return ts.isFunctionLike(identifier.parent) && identifier.parent.name === identifier;
 }
 
-/** A `var` declaration whose function body binds its name at entry: the provenance's dynamic local. */
+/**
+ * A `var` declaration whose function body binds its name at entry: the provenance's dynamic local. (#8269) So is a
+ * `var arguments` of a function whose entry builds its arguments object, which the declaration names.
+ */
 export function isHoistedVar(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
   const body = enclosingFunctionBody(declaration);
-  return (
-    body !== undefined &&
-    ts.isBlock(body) &&
-    isBodyVar(declaration, body) &&
-    hoistedBodyNames(body, checker).has(declaration.name.text)
-  );
+  if (body === undefined || !ts.isBlock(body) || !isBodyVar(declaration, body)) return false;
+  const name = declaration.name.text;
+  return hoistedBodyNames(body, checker).has(name) || (name === "arguments" && rebindsStableArguments(body.parent));
 }
 
 /** The names a `var` declarator of `body`'s function binds: its plain name, or (#8115) a for-of head pattern's leaves. */

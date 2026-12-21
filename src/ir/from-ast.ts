@@ -2431,7 +2431,7 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
       `ir/from-ast: function declaration overlaps a non-simple parameter list in ${cx.funcName}`,
     );
   for (const [name, storage] of names) {
-    if (cx.scope.get(name)?.kind === "mappedParameter") continue;
+    if (hoisting.bodyVarBinding(cx.scope.get(name), body)) continue;
     if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
     else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
   }
@@ -2475,13 +2475,8 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
   assignFunctionValues(declarations, cx);
 }
 
-function bindHoistedCell(
-  name: string,
-  role: { readonly bodyVar: ts.Block } | { readonly blockFunction: BlockFunctionBinding },
-  cx: LowerCtx,
-): void {
-  const cell = cx.builder.emitRefCellNew(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined), irDynamic());
-  cx.scope.set(name, { kind: "local", value: cell, type: { kind: "boxed", inner: irDynamic() }, ...role });
+function bindHoistedCell(name: string, role: hoisting.CellRole, cx: LowerCtx): void {
+  cx.scope.set(name, hoisting.dynamicCell(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined), role, cx.builder));
 }
 
 function assignFunctionValues(declarations: readonly ts.FunctionDeclaration[], cx: LowerCtx): void {
@@ -14653,18 +14648,19 @@ function expressionProducesDynamic(expr: ts.Expression, cx: LowerCtx): boolean {
 
 /** from-ast's carrier leaves: the bindings it lowered as the carrier, the calls that answer one. */
 function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
-  const canThrowUnresolvable = functionObjects.onPreparedDynamicLane(cx.resolver);
+  const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
   return {
     binding: (node) =>
       bindingHoldsDynamic(node, cx) ||
-      (canThrowUnresolvable && ts.isIdentifier(node) && classifyIdentifierRead(node, cx).kind === "unresolvable-read"),
+      (prepared && ts.isIdentifier(node) && classifyIdentifierRead(node, cx).kind === "unresolvable-read"),
     call: (call) => {
       if (ts.isIdentifier(call.expression)) {
-        // (#7106 Stage 4) A call THROUGH a dynamic binding (`format(actual)`)
-        // returns whatever the called value returns: the carrier.
+        // (#7106 Stage 4) A call through a dynamic binding (`format(actual)`) answers the carrier; a direct call its
+        // callee's result, which (#8269) the Prepared lane reads from the call's plan: it has no `calleeTypes`.
         if (cx.scope.has(call.expression.text)) return expressionProducesDynamic(call.expression, cx);
-        if (cx.directCalls?.get(call)?.signature.returnsImplicitUndefined) return true;
-        return cx.calleeTypes?.get(call.expression.text)?.returnType?.kind === "dynamic";
+        const planned = cx.directCalls?.get(call)?.signature;
+        if (planned?.returnsImplicitUndefined) return true;
+        return (prepared ? planned : cx.calleeTypes?.get(call.expression.text))?.returnType?.kind === "dynamic";
       }
       if (!ts.isPropertyAccessExpression(call.expression)) return false;
       if (functionObjects.usesCarrierMethodCall(call.expression, cx)) return true;
@@ -15567,13 +15563,17 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   const rightU = isUndefinedCompareOperand(expr.right, isShadowed);
   if (!leftU && !rightU) return null;
   const other = leftU ? expr.right : expr.left;
-  // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof.
+  // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof. (#8269) On the Prepared lane any
+  // receiver that lowers to the carrier does; elsewhere only a name, so the ordinary pipeline compiles as before.
   if (
     ts.isElementAccessExpression(other) &&
     argumentElement.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&
     !isScriptVarVec(other.expression, cx) &&
-    !(ts.isIdentifier(other.expression) && bindingHoldsDynamic(other.expression, cx))
+    !(
+      (functionObjects.onPreparedDynamicLane(cx.resolver) || ts.isIdentifier(other.expression)) &&
+      expressionProducesDynamic(other.expression, cx)
+    )
   ) {
     throw new IrUnsupportedError(
       "nullish-value-unsupported",

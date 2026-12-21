@@ -1,0 +1,89 @@
+---
+id: 8269
+title: "Prepared path: a body that rebinds or deletes its own `arguments`, and a carrier's element compared with undefined"
+status: in-progress
+created: 2026-12-21
+updated: 2026-12-21
+assignee: ttraenkler/claude-es5
+priority: medium
+horizon: s
+feasibility: medium
+task_type: feature
+area: ir
+language_feature: arguments-object
+goal: ir-full-coverage
+sprint: current
+parent: 7350
+related: [8151, 7562, 7717]
+---
+
+# #8269 — `var arguments`, `delete arguments` and `f()[i] === undefined` on the Prepared path
+
+On the Prepared IR path (`TEST262_COMPILER_PATH=ir`, `--target standalone`) three shapes of ES5 code that use a
+function's own `arguments` fail to compile:
+
+- **`delete arguments`** (`S13_A11_T1/T2`). The use classifier counts the operand as a write of the binding, so the
+  entry cannot build the object (`mappedArgumentNames` answers `false`) and an over-arity call of the function refuses:
+  `call to __func has 4 args, expected 0`. Sloppy `delete` of a declarative binding answers `false`
+  (§9.1.1.1.7 DeleteBinding; strict code rejects the form early) and `delete-lowering.ts` already lowers it so.
+- **`var arguments = v`, `arguments = v`** (`S13_A15_T2/T4`). Same refusal for the declarator. A `var arguments`
+  names the binding the entry made (§10.2.11 step 22.f puts `"arguments"` in `parameterBindings`, step 27 skips it), so
+  `typeof arguments` before the declaration is `"object"` and only the initializer replaces the value. The entry binds
+  the object as a plain SSA value, which a write cannot store to, and the body's hoisting would rebind the name to
+  `undefined`.
+- **`f()[0] !== undefined`** (`S11.2.4_A1.1_T1/T2`, `A1.2_T1/T2`). `tryLowerUndefinedCompare` refuses an element read
+  it cannot prove in bounds unless the receiver is an identifier bound to the carrier: `unproven indexed read cannot be
+  compared with undefined`. A call that answers the carrier (a closure called through a dynamic binding, or a planned
+  direct call whose callee returns the carrier) reads `undefined` past its end just as well.
+
+## Implementation Plan
+
+Measured 2026-12-21 on main `9321ba6ac1` (own base worktree), `tests/test262-chunk-dynamic.test.ts` scoped to the 14
+files of cluster C-arguments (`.tmp/targets.txt`), IR path, standalone, quickjs eval engine: **0 / 14 pass**. 4
+`unproven indexed read`, 4 `call to … has N args, expected 0`, 1 `call to f has 1 args` (`with (arguments)`), 5 others
+listed under "Not in scope". The 8 files of the first two groups are in scope.
+
+Target structure (no new module, no new representation):
+
+- `analysis/ast-scope.ts`: one classifier, `argumentsBindingWrite(node)`, says how an own-`arguments` occurrence writes
+  the binding: `"rebind"` (a `var` statement's declarator, a plain `=` target), `"other"` (compound, update, pattern,
+  loop head) or nothing (a use of the object, or the operand of `delete`, which keeps the binding). It replaces the
+  three-way write test in `mappedArgumentNames`, which then refuses only `"other"`, and the declarator test in
+  `argumentsUsePlan`, which records `rebinds` in the plan. `use` is unchanged for every input, so the ordinary selector
+  (`select.ts`, `underArityDirectCallIsBuildable`) answers as before. One predicate, `rebindsStableArguments(fn)`, says
+  the entry builds the object as the binding its body rebinds; the entry and the provenance both ask it.
+- `functions/arguments-object.ts`: `entryArgumentsObject` binds the object in a cell marked as the body's `var`
+  (`bodyVar`) when `rebindsStableArguments`, the binding a hoisted `var` gets. `var arguments = v` then lowers as an
+  assignment through the existing `matchingVarBinding` arm and `arguments = v` through the existing boxed-local arm of
+  `storeIdentifierWrite`.
+- `functions/function-hoisting.ts`: `dynamicCell(initial, role, builder)` builds that cell for the entry and for
+  from-ast's `bindHoistedCell`, which built it inline. `matchingVarBinding`'s binding test becomes
+  `bodyVarBinding(binding, body)`, which `hoistFunctionBody` asks for every hoisted name: a name the entry bound as the
+  body's var keeps that binding. This replaces its `mappedParameter` special case (a mapped formal carries `bodyVar`
+  already), so the rule is written once. `isHoistedVar` counts such a `var arguments` as the provenance's carrier
+  local: the checker types `var arguments = "x"` as a string.
+- `from-ast.ts`: the undefined-compare guard exempts a receiver that lowers to the carrier (`expressionProducesDynamic`)
+  on the Prepared lane; elsewhere the old identifier test stays, so the ordinary pipeline compiles as before.
+  `dynamicLeaves.call` answers a planned direct call by its plan's signature on the Prepared lane, which has no
+  `calleeTypes` table. That leaf serves every carrier question on the lane (`+`, a conditional's arms), so the
+  regression check covers more than the five directories below. No net growth of `from-ast.ts`.
+
+Not in scope (stay as on the base): `10.6-13-a-2/3` (`arguments.callee.caller` is `null` by #7489's decision), the
+two `S13.2.2_A18` files (`with (arguments)` needs the realm's `Object.prototype` presence), `block-decl-func-skip-
+arguments.js` (rest parameters in a closure plus an Annex B function named `arguments`) and `compare-array-
+arguments.js` (a spread of an identifier and function source text). The over-arity refusal for a callee that cannot
+build its object stays: that body is the run-time abort either way.
+
+Acceptance:
+
+- Correctness: the 8 in-scope files pass; no pass → not-pass in the five test262 directories the 14 files live in
+  (1,081 files) or in a stride sample of the rest of the ES5 edition; the ordinary (non-Prepared) pipeline's output is
+  byte-identical on the test262 files that rebind or delete `arguments` (the JS-host `gc` target left main with #8057,
+  so there is no gc output left to compare).
+- Code quality: one classifier for writes of the `arguments` binding, read by both analyses; one predicate for "the
+  entry rebinds the object", read by the entry and the provenance; the body-var test written once for `var` lowering
+  and hoisting; no new module, no `from-ast.ts` growth, no size-budget grant.
+
+## Results
+
+RESULTS_PLACEHOLDER

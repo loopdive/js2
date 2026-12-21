@@ -201,6 +201,8 @@ describe("#7471 slice 2 — delete of a name", () => {
     ["the statement form", 'var v = 1; delete v; var out = "" + v;'],
     // (#7840) A class is a value on the Prepared path, so its name is a binding the lowering resolves: no refusal.
     ["a class name", 'class C {} var out = "" + (delete C);'],
+    // `arguments` in a non-arrow function is its own binding; (#8269) its entry builds the object, which the delete keeps.
+    ["a function's arguments", 'function f(a) { return delete arguments; } var g = f; var out = "" + g(1);'],
   ])("answers %s as node does", (_label, body) => script(body), 180_000);
 
   // (PRV-7471 point 8) An early SyntaxError, before any lowering; the checker reports it too (code 1102).
@@ -210,15 +212,6 @@ describe("#7471 slice 2 — delete of a name", () => {
     const result = await compile(source, preparedOptions(), undefined, "refuse");
     expect(result.success).toBe(false);
     expect(result.errors.map((error) => error.code)).toContain(1102);
-  });
-
-  // `arguments` in a non-arrow function is its own binding, so the delete answers `false`; the Prepared path lowers only
-  // `arguments.length` of it (#7562), so the function is that run-time abort, not the delete's.
-  it("answers a function's arguments, the function aborting at its arguments object", async () => {
-    expect(new Function("function f(a) { return delete arguments; } return f(1);")()).toBe(false);
-    expect(
-      await abortBodies('function f(a) { return delete arguments; } var g = f; var out = "" + g(1);', runnerOptions()),
-    ).toEqual(["f: ir/from-ast: arguments object beyond arguments.length (f)"]);
   });
 
   it.each([

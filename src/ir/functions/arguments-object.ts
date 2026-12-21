@@ -13,6 +13,7 @@ import {
   ownArgumentsObjectUse,
   materializesStableArguments,
   mappedArgumentNames,
+  rebindsStableArguments,
 } from "../analysis/ast-scope.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
@@ -27,6 +28,7 @@ import {
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
+import { dynamicCell } from "./function-hoisting.js";
 
 /**
  * (#7926) §10.2.11 steps 18-22: only sloppy code with a simple parameter list maps its arguments object onto its
@@ -64,7 +66,8 @@ export interface ArgumentsFrame {
 /**
  * Install the invocation's own ordinary arguments object before evaluating the function body, from its arguments as a
  * vector: (#7929) the first `count` formals' incoming values, then the extras, taken before the count consumes them.
- * `callee` reads the invocation's function object: a closure's own, or (#8151) a top-level declaration's home.
+ * `callee` reads the invocation's function object: a closure's own, or (#8151) a top-level declaration's home. (#8269)
+ * A body that rebinds the name gets the object in a cell marked as its `var`, which a `var` declaration names.
  */
 export function entryArgumentsObject(
   owner: ts.SignatureDeclaration,
@@ -86,7 +89,12 @@ export function entryArgumentsObject(
     [argv, calleeValue, strictValue],
     irDynamic(),
   )!;
-  scope.set("arguments", { kind: "local", value, type: irDynamic() });
+  scope.set(
+    "arguments",
+    rebindsStableArguments(owner)
+      ? dynamicCell(value, { bodyVar: owner.body }, builder)
+      : { kind: "local", value, type: irDynamic() },
+  );
   const mapped = mappedArgumentNames(owner);
   if (strict || !mapped || !mapped.size) return { count, object: { owner, value } };
   const parameters = new Set<string>();
