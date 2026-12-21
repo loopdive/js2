@@ -1,7 +1,7 @@
 ---
 id: 8328
 title: "Prepared path: String.fromCodePoint through the realm"
-status: in-progress
+status: in-review
 sprint: current
 created: 2026-12-21
 updated: 2026-12-21
@@ -73,4 +73,24 @@ Acceptance criteria:
 
 ## Result
 
-(filled in with the measured before/after numbers)
+Measured 2026-12-21 with `scripts/run-test262-vitest.sh` (`TEST262_COMPILER_PATH=ir`, target standalone) on one
+list of 1,446 files: the 464-file ES2018 RegExp cluster, 960 files that passed in the official run (every second
+file of the ES2018 passing list, every third passing `built-ins/String` file, every fourth passing
+`built-ins/RegExp` file, and the passing `fromCharCode` / `Function.prototype.apply` files) and 22 further files
+whose recorded error named `String.fromCodePoint`.
+
+| | base (main f7a235c5be) | this change (04fe83e970) |
+| --- | --- | --- |
+| pass, all 1,446 | 960 | 1,423 |
+| pass, cluster of 464 | 0 | 441 |
+| pass, 22 files outside the cluster | 0 | 22 |
+| lost passes | | 0 |
+
+All 441 generated property escape files pass. The 23 cluster files that still fail are other mechanisms:
+`RegExp.prototype[Symbol.replace]` is not a realm method (8), the run-time pattern compiler refuses escaped or
+non-ASCII group names (4), a `let` captured by a closure in a top-level loop (3), a dynamic value into `any` (2),
+`class extends RegExp` (2, #8167), `RegExp.prototype.compile` and `$262.createRealm` (2), a BigInt literal (1) and
+`\b` inside a lookbehind (1, #8345).
+
+Not caused by this change: six `aborts …` cases of `tests/issue-7350-b3a-realm-wrapper-constructors.test.ts` fail
+the same way on main f7a235c5be (measured with the changed sources swapped out).
