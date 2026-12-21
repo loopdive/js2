@@ -7,6 +7,7 @@
  * ToPropertyKey (the program's own ToString, which can call a key's `toString`), in the specification's order.
  * (#7580) The same algorithm answers a call through the realm's static as a value (`objectStaticTest`).
  */
+import { wellKnownSymbol } from "./dynamic-symbol.js";
 import type { FunctionOperationBuilders } from "./dynamic-function-operations.js";
 import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -34,6 +35,7 @@ import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.
 import { heldPrototype } from "./dynamic-member-reads.js";
 import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
 import {
+  computedMemberAccess,
   constantArgumentOf,
   constantOperandOf,
   type MemberAccessBuilders,
@@ -694,4 +696,36 @@ function ordinaryObjectStatic(
         CARRIER,
       );
   }
+}
+
+/** §9.1.1.2.1 HasBinding for a with environment. Only a present name consults @@unscopables. */
+export function dynamicWithBinding(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [receiver, key] = instr.args as readonly [IrValueId, IrValueId];
+  const result = instr.result!;
+  if (!b.admitted.includes("symbol") && !b.memberAccess.proxies) return hasProperty(b, instr, receiver, key, result);
+  const [found, symbol, mask, blocked, truth] = Array.from({ length: 5 }, b.fresh);
+  b.kinds.learn(symbol, ["symbol"]);
+  const get = (recv: IrValueId, property: IrValueId, r: IrValueId) =>
+    computedMemberAccess(b.memberAccess, { instr, recv, key: property, mode: { kind: "read", receiver: recv } }, r);
+  const visible = (r: IrValueId): IrInstr[] => [
+    ...wellKnownSymbol(b, "unscopables", symbol),
+    ...get(receiver, symbol, mask),
+    ...b.answeringProxies.splitKinds(
+      instr,
+      mask,
+      (kind) => IS_OBJECT[kind],
+      (s) => [
+        ...get(mask, key, blocked),
+        b.intrinsic(instr, "js.value.to_boolean", [blocked], truth),
+        { kind: "unary", op: "i32.eqz", rand: truth, result: s, resultType: BOOLEAN },
+      ],
+      () => (s) => [booleanConst(true, s)],
+      r,
+      BOOLEAN,
+    ),
+  ];
+  return [
+    ...hasProperty(b, instr, receiver, key, found),
+    b.branch(found, visible, (r) => [booleanConst(false, r)], result, BOOLEAN),
+  ];
 }

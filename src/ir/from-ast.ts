@@ -12642,6 +12642,7 @@ function objectEnvironmentHost(cx: LowerCtx): objectEnvironments.ObjectEnvironme
     demoteToLegacy("body-shape-rejected", `ir/from-ast: ${reason} in ${cx.funcName}`);
   return {
     builder: cx.builder,
+    strict: cx.functionCodeStrict === true,
     lower: (expr, scope) => lowerDynamicStoreOperand(expr, past(scope)),
     put: (name, value, scope) => {
       // A write in a conditional arm cannot rebind an SSA value the code after the statement reads.

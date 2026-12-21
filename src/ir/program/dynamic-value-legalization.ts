@@ -46,7 +46,11 @@ import {
   IR_DYN_DELETE_SLOPPY_HELPER,
   IR_DYN_DELETE_STRICT_HELPER,
 } from "../../shared/contracts/dynamic-delete-helper.js";
-import { IR_DYNAMIC_IN, PREPARED_WITH_OBJECT } from "../../shared/contracts/in-operator-helper.js";
+import {
+  IR_DYNAMIC_IN,
+  PREPARED_WITH_BINDING,
+  PREPARED_WITH_OBJECT,
+} from "../../shared/contracts/in-operator-helper.js";
 import { gap } from "./dynamic-value-gap.js";
 import {
   dynamicMemberDelete,
@@ -64,6 +68,7 @@ import {
 } from "./dynamic-function-operations.js";
 import {
   dynamicHasProperty,
+  dynamicWithBinding,
   dynamicObjectStatic,
   dynamicPropertyKey,
   objectStaticOfHelper,
@@ -208,6 +213,7 @@ function valueUses(
 const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: Call) => IrInstr[]> = new Map([
   [PREPARED_WITH_OBJECT, dynamicWithObject],
   [IR_DYNAMIC_IN, dynamicHasProperty],
+  [PREPARED_WITH_BINDING, dynamicWithBinding],
   [IR_DYN_FOR_OF_ARRAY, dynamicForOfArray],
   [IR_DYN_LENGTH_OF_ARRAY_LIKE, dynamicLengthOfArrayLike],
   [IR_DYN_ITERATOR_OPEN, dynamicIteratorOpen],
