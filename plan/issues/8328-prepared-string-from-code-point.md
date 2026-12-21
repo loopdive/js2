@@ -92,5 +92,8 @@ non-ASCII group names (4), a `let` captured by a closure in a top-level loop (3)
 `class extends RegExp` (2, #8167), `RegExp.prototype.compile` and `$262.createRealm` (2), a BigInt literal (1) and
 `\b` inside a lookbehind (1, #8345).
 
-Not caused by this change: six `aborts …` cases of `tests/issue-7350-b3a-realm-wrapper-constructors.test.ts` fail
-the same way on main f7a235c5be (measured with the changed sources swapped out).
+Not caused by this change: six `aborts …` cases of `tests/issue-7350-b3a-realm-wrapper-constructors.test.ts` failed
+the same way on main f7a235c5be (measured with the changed sources swapped out). They pinned run-time aborts that
+main no longer has. Since this change edits that file, the pins are replaced by one agreement case for the
+programs that now answer as node does and one abort case that still holds; the two programs that fail emission are
+filed as #8357.
