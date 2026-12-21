@@ -89,3 +89,28 @@ try { for (var x of a) { out += x; } } catch (e) { out += e.name; }
     ),
   180000,
 );
+
+it(
+  "invalidates inherited misses after deleting an own property and replacing the prototype",
+  () =>
+    agreesWithNode(
+      `
+var out = "", parent = { x: 1 }, child = Object.create(parent), calls = 0;
+child.v = 7;
+function read(o) { return o.x; }
+out += read(child);
+delete parent.x;
+out += typeof read(child);
+Object.setPrototypeOf(parent, { get x() { calls++; return this.v; } });
+out += read(child);
+out += calls;
+Object.setPrototypeOf(parent, null);
+out += typeof read(child);
+out += calls;
+`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  180000,
+);
