@@ -24,12 +24,13 @@ import {
   withProxies,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
-import { reflectConstruct } from "./dynamic-function-operations.js";
+import { reflectTypedArray, throughTypedArray } from "./dynamic-typed-array.js";
+import { reflectConstruct, whereConstructor } from "./dynamic-function-operations.js";
 import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
 import { argumentCount, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
-import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, holdsFamily, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { ownKeyList } from "./own-property-guards.js";
 import { computedMemberAccess, type ProxyArms } from "./dynamic-member-access.js";
 
@@ -128,8 +129,19 @@ const construct: Algorithm = (b, call, result) => {
   const withList = (then: (list: IrValueId) => Arm) => withArgumentList(b, instr, list, false, then);
   const constructWith =
     (newTarget: IrValueId | undefined): Arm =>
-    (r) =>
-      reflectConstruct(b.functionOperations, instr, target, newTarget, withList, r);
+    (r) => {
+      const ordinary: Arm = (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, s);
+      if (!holdsFamily(b.program, "typedArray")) return ordinary(r);
+      const typed = (element: IrValueId) => {
+        const construct = withList((vector) => reflectTypedArray(b, instr, element, vector, newTarget ?? target));
+        return newTarget === undefined
+          ? construct
+          : whereConstructor(b.functionOperations, instr, newTarget, construct, (s) =>
+              typeErrorAnswer(b, instr, "Value is not a constructor", s),
+            );
+      };
+      return throughTypedArray(b, instr, target, typed, ordinary)(r);
+    };
   b.kinds.learn(result, b.functionOperations.objects);
   return [...padded.instrs, ...withOptional(b, call, 2, constructWith, result)];
 };
