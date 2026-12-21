@@ -25,6 +25,7 @@ import {
   DATE_PROTOTYPE_ID,
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
+  REGEXP_MATCH_ID,
   REGEXP_SEARCH_ID,
   REGEXP_SPLIT_ID,
   REGEXP_GETTER_IDS,
@@ -703,6 +704,7 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
  * `get [Symbol.species]`, (#8119) each default iterator (`DEFAULT_ITERATORS`).
  */
 const SYMBOL_KEYED_VALUES: readonly (readonly [symbol: number, owner: string, value: string])[] = [
+  [WELL_KNOWN_SYMBOL_IDS.match, REGEXP_PROTOTYPE_ID, REGEXP_MATCH_ID],
   [WELL_KNOWN_SYMBOL_IDS.search, REGEXP_PROTOTYPE_ID, REGEXP_SEARCH_ID],
   [WELL_KNOWN_SYMBOL_IDS.split, REGEXP_PROTOTYPE_ID, REGEXP_SPLIT_ID],
   ...SPECIES_CONSTRUCTORS.map((name) => [WELL_KNOWN_SYMBOL_IDS.species, `%${name}%`, speciesGetterId(name)] as const),

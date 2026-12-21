@@ -466,20 +466,8 @@ export function regexpMatchOrSearch(
   if (b.program.objects.namesSymbol) return unsupported(`in a program that may override Symbol.${method}`)(result);
   if (!holdsRegExpExec(b.program.objects))
     return unsupported("in a program whose RegExp literals may need indices")(result);
-  const [subject, name, key, flags, text, ref, reg] = Array.from({ length: 7 }, b.fresh);
-  const once = execOnce(b, call, reg, subject);
-  const match: Arm = (r) => {
-    if (method === "search") return regexpSearchResult(b, instr, reg, once, r);
-    const body: IrInstr[] = [
-      b.text("flags", name),
-      carried(name, key),
-      realmCall("js.object.get", [reg, key, reg], flags),
-      ...b.stringOf(instr, flags, text),
-      carried(text, ref),
-    ];
-    const global = holdsLiteral(b, body, ref, "g");
-    return [...body, b.branch(global, (v) => globalMatch(b, instr, reg, subject, ref, once, v), once, r, CARRIER)];
-  };
+  const [subject, reg] = [b.fresh(), b.fresh()];
+  const match: Arm = (r) => runRegExpProtocol(b, call, method, reg, subject, r);
   const fresh: Arm = (r) => {
     const [source, empty, sourceRef, flagsRef, made, outside] = Array.from({ length: 6 }, b.fresh);
     return [
@@ -538,24 +526,59 @@ function execOnce(b: ObjectStaticBuilders, call: BuiltinCall, reg: IrValueId, su
     );
 }
 
-/** RegExp.prototype[@@search] accepts any object with a suitable exec. */
+/** Both entry points use the same flags lookup and live RegExpExec loop. */
+function runRegExpProtocol(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  method: "match" | "search",
+  reg: IrValueId,
+  subject: IrValueId,
+  r: IrValueId,
+): IrInstr[] {
+  const { instr } = call;
+  const once = execOnce(b, call, reg, subject);
+  if (method === "search") return regexpSearchResult(b, instr, reg, once, r);
+  const [name, key, flags, text, ref] = Array.from({ length: 5 }, b.fresh);
+  const body: IrInstr[] = [
+    b.text("flags", name),
+    carried(name, key),
+    realmCall("js.object.get", [reg, key, reg], flags),
+    ...b.stringOf(instr, flags, text),
+    carried(text, ref),
+  ];
+  const global = holdsLiteral(b, body, ref, "g");
+  return [...body, b.branch(global, (v) => globalMatch(b, instr, reg, subject, ref, once, v), once, r, CARRIER)];
+}
+
+export function regexpSymbolMatch(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  return symbolProtocol(b, call, "match", result);
+}
+
 export function regexpSymbolSearch(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  return symbolProtocol(b, call, "search", result);
+}
+
+/** The symbol methods accept any object with a suitable exec. */
+function symbolProtocol(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  method: "match" | "search",
+  result: IrValueId,
+): IrInstr[] {
   const { instr, receiver, args } = call;
   const object = holdsObject(b, instr, receiver);
-  const search: Arm = (r) => {
-    if (!holdsRegExpExec(b.program.objects)) return b.abort(instr, "RegExp search with unavailable match indices", r);
+  const run: Arm = (r) => {
+    if (!holdsRegExpExec(b.program.objects))
+      return b.abort(instr, "RegExp " + method + " with unavailable match indices", r);
     const subject = b.fresh();
-    return [
-      ...argumentString(b, instr, args[0], subject),
-      ...regexpSearchResult(b, instr, receiver, execOnce(b, call, receiver, subject), r),
-    ];
+    return [...argumentString(b, instr, args[0], subject), ...runRegExpProtocol(b, call, method, receiver, subject, r)];
   };
   return [
     ...object.instrs,
     b.branch(
       object.cond,
-      search,
-      (r) => typeErrorAnswer(b, instr, "RegExp search requires an object receiver", r),
+      run,
+      (r) => typeErrorAnswer(b, instr, "RegExp " + method + " requires an object receiver", r),
       result,
       CARRIER,
     ),
