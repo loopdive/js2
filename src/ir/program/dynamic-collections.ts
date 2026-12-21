@@ -139,7 +139,7 @@ function requireKey(
   return [...held.instrs, b.branch(held.cond, whole, invalid, result, CARRIER)];
 }
 
-/** `whole` where the operand `callback` is callable (IsCallable, §7.2.3), else a TypeError; after `callback.instrs`. */
+/** The operand `callback` evaluated, then `whole` where it is callable (IsCallable, §7.2.3), else a TypeError. */
 function requireCallback(
   b: ObjectStaticBuilders,
   instr: IrInstr,

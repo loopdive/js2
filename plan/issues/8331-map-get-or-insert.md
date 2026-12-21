@@ -51,8 +51,8 @@ Eight of the WeakMap files use a symbol as the key (`adds-symbol-element`, `retu
 - Reuse, no new storage primitive: `lookup` (canonical key, `collection-find`), `collection-entry`,
   `collection-put`, `callbackCall`, `operand`, `typeErrorAnswer`.
 - Duplicates removed in the same change:
-  - the present-entry read that `get` holds inline becomes `entryValue`, shared with `upsert`;
-  - the weak-key guard that `put` holds inline becomes `requireWeakKey`, shared with `upsert`, over one
+  - the entry read that `get` and `forEach` hold inline becomes `entryPart`, shared with `upsert`;
+  - the weak-key guard that `put` holds inline becomes `requireKey`, shared with `upsert`, over one
     `canBeHeldWeakly` predicate (an object, or a symbol `js.object.symbol-key-for` answers no key for). `put` therefore
     admits unregistered symbols too, for `WeakMap.prototype.set` and `WeakSet.prototype.add`.
 
@@ -74,6 +74,9 @@ Eight of the WeakMap files use a symbol as the key (`adds-symbol-element`, `retu
 - `dynamic-collections.ts` grows by the algorithm only; `put` and `get` get shorter by what moves into the shared
   helpers.
 - JS-environment output byte-identical: nothing outside the Prepared realm path is touched.
+- Standalone size, measured by the review (2026-12-21, head `af02a472fc`): a Map or Set program that never names the
+  new methods grows by 8 to 16 bytes; a program without a collection is
+  byte-identical.
 
 ### Tests
 
