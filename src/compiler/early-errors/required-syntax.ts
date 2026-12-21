@@ -84,6 +84,18 @@ export function registerRequiredSyntaxChecks(on: RegisterCheck): void {
     }
   });
 
+  // A line terminator prevents a postfix update. The next statement can start
+  // with ++ or --, but its prefix operator still needs a real operand.
+  on([ts.SyntaxKind.PrefixUnaryExpression], (ctx, node) => {
+    if (
+      ts.isPrefixUnaryExpression(node) &&
+      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&
+      nodeIsParserSynthesizedMissing(node.operand)
+    ) {
+      ctx.addError(node, "Expression expected after prefix update operator");
+    }
+  });
+
   const binaryOnlyExpressionStarts = new Set([
     ts.SyntaxKind.AsteriskToken,
     ts.SyntaxKind.AmpersandToken,
