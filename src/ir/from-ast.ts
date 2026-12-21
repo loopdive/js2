@@ -474,6 +474,12 @@ import { admittedOpenCarrierHome, admittedOwnPropertyCallMethod } from "./select
 import { irClosureSignatureFromFunctionTypeNode } from "./functions/closure-signature-from-type-node.js";
 import { expressionStatementMutatesAtTopLevel, peelAssignmentChain } from "./bindings/assignment-statement-shape.js";
 import {
+  type CallTargetHost,
+  lowerCallTargetReferenceError,
+  lowerWebCompatCallTarget,
+  webCompatCallTarget,
+} from "./bindings/call-assignment-target.js";
+import {
   mixedPrimitiveConditionalArms,
   type MixedPrimitiveConditionalArms as MixedPrimitiveConditionalProof,
 } from "./control-flow/mixed-primitive-conditional.js";
@@ -4140,6 +4146,12 @@ function dynamicPatternHost<Leaf>(
 const classValueHost = (cx: LowerCtx) => ({
   ...cx,
   lowerDynamic: (e: ts.Expression) => lowerDynamicStoreOperand(e, cx),
+});
+
+/** (#8346) The web-compat call target's host in `cx`: the call lowers as a discarded expression. */
+const callTargetHost = (cx: LowerCtx): CallTargetHost => ({
+  ...cx,
+  lowerDiscarded: (e) => lowerDiscardedExpression(e, cx),
 });
 
 /** The plan of a pattern selection admitted through `isPhase1BindingPattern`. */
@@ -10526,15 +10538,15 @@ function lowerStatementMutation(expression: ts.Expression, cx: LowerCtx): boolea
   return lowerUpdateTarget(expr, cx) !== null;
 }
 
-/** `x op= v` / `o.x op= v` / `a[i] op= v`: the operator's result; `null` for any other operator or target. */
+/** `x op= v`, `o.x op= v`, `a[i] op= v`, `f() op= v`: the operator's result; `null` for any other operator or target. */
 function lowerCompoundTarget(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId | null {
   const op = expr.operatorToken.kind;
   if (!isNumberCompoundAssignOperator(op)) return null;
   if (ts.isIdentifier(expr.left)) return lowerCompoundAssignment(expr.left, op, expr.right, cx);
-  return lowerMemberCompound(expr.left, op, expr.right, cx)?.updated ?? null;
+  return lowerNonNameCompound(expr.left, op, expr.right, cx)?.updated ?? null;
 }
 
-/** `++` / `--` of an identifier or a member; `null` for any other unary operator or operand. */
+/** `++` / `--` of an identifier, a member or a web-compat call; `null` for any other unary operator or operand. */
 function lowerUpdateTarget(
   expr: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression,
   cx: LowerCtx,
@@ -10542,14 +10554,15 @@ function lowerUpdateTarget(
   if (expr.operator !== ts.SyntaxKind.PlusPlusToken && expr.operator !== ts.SyntaxKind.MinusMinusToken) return null;
   const operand = peelParensExpr(expr.operand);
   if (ts.isIdentifier(operand)) return lowerIncrementDecrement(operand, expr, cx);
-  return lowerMemberCompound(expr.operand, expr.operator, null, cx);
+  return lowerNonNameCompound(expr.operand, expr.operator, null, cx);
 }
 
 /**
- * A member target's update or compound ({@link lowerPropertyCompound}, {@link lowerElementCompound}); `null` for any
- * other target.
+ * A non-name target's update or compound: a member's ({@link lowerPropertyCompound}, {@link lowerElementCompound}), or
+ * (#8346) a web-compat call's ReferenceError, which both values of the read-modify-write are; `null` for any other
+ * target.
  */
-function lowerMemberCompound(
+function lowerNonNameCompound(
   target: ts.Expression,
   token: ts.SyntaxKind,
   rhs: ts.Expression | null,
@@ -10557,7 +10570,8 @@ function lowerMemberCompound(
 ): UpdatedValues | null {
   if (ts.isPropertyAccessExpression(target)) return lowerPropertyCompound(target, token, rhs, cx);
   if (ts.isElementAccessExpression(target)) return lowerElementCompound(target, token, rhs, cx);
-  return null;
+  const thrown = lowerWebCompatCallTarget(target, callTargetHost(cx));
+  return thrown === null ? null : { old: thrown, updated: thrown };
 }
 
 /** Shared typed field write for source assignments and constructor elements. */
@@ -11001,11 +11015,12 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: dynamic for-in runtime is unavailable in ${cx.funcName}`);
   if (cx.unselected && hoisting.hasEmptyForInIteration(stmt, (id) => isGlobalUndefinedRead(id, cx))) return;
   const head = forInHead(stmt, cx);
-  const lexical = head.lexical;
-  if (lexical === "tdz") {
-    emitBindingReferenceError(cx.builder, head.name.text, true);
+  const named = head.call ? undefined : head;
+  if (named?.lexical === "tdz") {
+    emitBindingReferenceError(cx.builder, named.name.text, true);
     return;
   }
+  const lexical = named?.lexical;
   const receiver = forInReceiver(stmt.expression, cx);
   const externref = irVal({ kind: "externref" });
   const i32 = irVal({ kind: "i32" });
@@ -11014,10 +11029,11 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
 
   const counterSlot = cx.builder.declareSlot("__forin_i", { kind: "i32" });
   // The loop keeps the key in a slot of its own only where the head names no binding (`forInHead`).
-  const keySlot =
-    head.target || head.lexical || head.throughRecords
-      ? undefined
-      : cx.builder.declareSlot(`__forin_${head.name.text}`, { kind: "externref" });
+  const writesName = named?.target || named?.lexical || named?.throughRecords;
+  const loopSlot =
+    named && !writesName
+      ? { name: named.name.text, slot: cx.builder.declareSlot(`__forin_${named.name.text}`, { kind: "externref" }) }
+      : undefined;
   cx.builder.emitSlotWrite(counterSlot, cx.builder.emitConst({ kind: "i32", value: 0 }, i32));
 
   // #2952 slice 6c — the head binding is now READABLE in the body. The key
@@ -11037,17 +11053,16 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   const headIsDynamicCarrier = !headIsHostString && cx.resolver?.dynamicCarrierIsExternref?.() === true;
   // (#7377) A binding takes the key as the dynamic value it is on the externref-carrier lane; anywhere else the
   // store refuses the externref by name.
-  const keyType =
-    (head.target || head.lexical || head.throughRecords) && headIsDynamicCarrier ? irDynamic() : externref;
-  if ((head.lexical || head.throughRecords) && !headIsDynamicCarrier)
+  const keyType = writesName && headIsDynamicCarrier ? irDynamic() : externref;
+  if ((named?.lexical || named?.throughRecords) && !headIsDynamicCarrier)
     demoteToLegacy("body-shape-rejected", "for-in lexical or with-record binding requires dynamic key representation");
   lowerCountedLoop(stmt, cx, {
     cond: () => cx.builder.emitBinary("i32.lt_s", cx.builder.emitSlotRead(counterSlot), length, i32),
     step: (bodyCx) => {
-      if (keySlot !== undefined)
-        bodyCx.scope.set(head.name.text, {
+      if (loopSlot)
+        bodyCx.scope.set(loopSlot.name, {
           kind: "slot",
-          slotIndex: keySlot,
+          slotIndex: loopSlot.slot,
           type: externref,
           ...(headIsHostString ? { asType: { kind: "string" } as IrType } : {}),
           ...(headIsDynamicCarrier ? { asType: irDynamic() } : {}),
@@ -11057,10 +11072,11 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
       // it, so the order is unobservable, and moving it would change the ordinary pipeline's bytes. (#7377) A binding
       // is written after `has`, in the live branch: a key deleted mid-loop must never reach it (node keeps the
       // previous key). Do not unify them.
-      if (keySlot !== undefined) cx.builder.emitSlotWrite(keySlot, key);
+      if (loopSlot) cx.builder.emitSlotWrite(loopSlot.slot, key);
       const live = cx.builder.emitCall(plan.has, [receiver, key], IR_BOOL);
       const liveBody = cx.builder.collectBodyInstrs(() => {
-        if (lexical) bindLexicalForInKey(lexical, head.name.text, key, cx.builder, bodyCx.scope);
+        if (head.call) lowerCallTargetReferenceError(head.call, callTargetHost(bodyCx));
+        else if (lexical) bindLexicalForInKey(lexical, head.name.text, key, cx.builder, bodyCx.scope);
         else if (head.throughRecords) objectEnvironmentPut(head.name, bodyCx)!(key);
         else if (head.target)
           storeIdentifierWrite(head.name, head.target, { source: head.name, lower: () => key }, bodyCx);
@@ -11093,19 +11109,25 @@ function forInReceiver(expression: ts.Expression, cx: LowerCtx): IrValueId {
 }
 
 /**
+ * How a for-in head takes each key: a name (its binding `target`, a `lexical` declaration, the `with` records, or the
+ * loop's own slot where it names none), or (#8346) a web-compat `call`, evaluated and then thrown on.
+ */
+type ForInHead =
+  | {
+      readonly call?: undefined;
+      readonly name: ts.Identifier;
+      readonly target: IdentifierWriteTarget | undefined;
+      readonly lexical?: LexicalForInHead;
+      readonly throughRecords?: true;
+    }
+  | { readonly call: ts.CallExpression };
+
+/**
  * (#7377) A Prepared head writes its script binding or an existing writable local. A function's `var` declaration
  * must have joined function-entry hoisting. The ordinary selector can still issue a loop-private slot. (#8135) A
  * `var` or name head the active `with` records resolve writes through them (`throughRecords`).
  */
-function forInHead(
-  stmt: ts.ForInStatement,
-  cx: LowerCtx,
-): {
-  readonly name: ts.Identifier;
-  readonly target: IdentifierWriteTarget | undefined;
-  readonly lexical?: LexicalForInHead;
-  readonly throughRecords?: true;
-} {
+function forInHead(stmt: ts.ForInStatement, cx: LowerCtx): ForInHead {
   const init = stmt.initializer;
   const headName = ts.isVariableDeclarationList(init) ? init.declarations[0]?.name : init;
   if (
@@ -11138,12 +11160,15 @@ function forInHead(
     }
     return { name, target: undefined };
   }
-  if (!ts.isIdentifier(init))
+  if (!ts.isIdentifier(init)) {
+    const call = webCompatCallTarget(init, cx);
+    if (call) return { call };
     throw new IrUnsupportedError(
       "body-shape-rejected",
       "build",
       `ir/from-ast: for-in head is not an identifier (${cx.funcName})`,
     );
+  }
   refuseImmutableWrite(init, "for-in head write to", cx);
   const target = identifierWriteTarget(init, init, cx) ?? refuseUndeclaredWrite(init, cx);
   if (
@@ -12012,14 +12037,18 @@ function lowerForOfDynamic(stmt: ts.ForOfStatement, cx: LowerCtx, iterableV: IrV
 /**
  * How a dynamic for-of head stores each step's value (§14.7.5.7 ForIn/OfBodyEvaluation step 6.h-i): a `let`/`const`
  * head binds a fresh element, as a body-level `let` is bound, so a closure captures this iteration's value; (#8113)
- * an assignment head evaluates its reference after the value and writes it, or runs its assignment pattern.
+ * an assignment head evaluates its reference after the value and writes it, or runs its assignment pattern; (#8346)
+ * a web-compat call head evaluates its call after the value, then throws.
  */
 function forOfHeadStore(stmt: ts.ForOfStatement, cx: LowerCtx): (value: IrValueId, bodyCx: LowerCtx) => void {
   const init = stmt.initializer;
-  if (!ts.isVariableDeclarationList(init))
-    return isAssignmentPattern(init)
-      ? (value, bodyCx) => lowerDynamicAssignment(init, value, bodyCx)
+  if (!ts.isVariableDeclarationList(init)) {
+    if (isAssignmentPattern(init)) return (value, bodyCx) => lowerDynamicAssignment(init, value, bodyCx);
+    const call = webCompatCallTarget(init, cx);
+    return call
+      ? (_value, bodyCx) => void lowerCallTargetReferenceError(call, callTargetHost(bodyCx))
       : (value, bodyCx) => assignmentTargetReference(init, bodyCx)(value);
+  }
   const decl = init.declarations[0]!;
   const head = decl.name;
   // (#8115) A `var` head names the function's or the script's hoisted binding, which each step assigns.
@@ -14779,15 +14808,16 @@ function lowerCompoundAssignmentValue(expr: ts.BinaryExpression, cx: LowerCtx): 
 }
 
 /**
- * `target = v` as a value (the right side's): a name, a member, or (#8113) on the Prepared lane an assignment pattern;
- * `null` for any other target.
+ * `target = v` as a value (the right side's): a name, a member, (#8113) on the Prepared lane an assignment pattern, or
+ * (#8346) a web-compat call target's ReferenceError; `null` for any other target.
  */
 function lowerAssignmentValue(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId | null {
   const { left, right } = expr;
   if (ts.isIdentifier(left)) return lowerIdentifierAssignment(left, right, cx);
   if (ts.isPropertyAccessExpression(left)) return lowerPropertyAssignment(expr, cx);
   if (ts.isElementAccessExpression(left)) return lowerElementStore(left, right, cx);
-  if (!isAssignmentPattern(left) || !functionObjects.onPreparedDynamicLane(cx.resolver)) return null;
+  if (!isAssignmentPattern(left) || !functionObjects.onPreparedDynamicLane(cx.resolver))
+    return lowerWebCompatCallTarget(left, callTargetHost(cx));
   const source = lowerDynamicStoreOperand(right, cx);
   lowerDynamicAssignment(left, source, cx);
   return source;
