@@ -12,6 +12,7 @@ import {
   isForOfVarHeadList,
   isInWithBody,
   isVarDeclarationList,
+  namesSimpleCatchParameter,
   withBodyReferenceSymbol,
 } from "../../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
@@ -24,6 +25,10 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
 
+/**
+ * The binding in `scope` that a `var` declarator writes where it stands: its function's hoisted var, or (#8299, B.3.5)
+ * the simple catch parameter of the same name around it.
+ */
 export function matchingVarBinding(
   declaration: ts.VariableDeclaration,
   scope: ReadonlyMap<string, ScopeBinding>,
@@ -33,7 +38,7 @@ export function matchingVarBinding(
     return undefined;
   const binding = scope.get(name.text);
   return (binding?.kind === "local" || binding?.kind === "slot" || binding?.kind === "mappedParameter") &&
-    binding.bodyVar === enclosingFunctionBody(declaration)
+    (binding.bodyVar === enclosingFunctionBody(declaration) || namesSimpleCatchParameter(name))
     ? binding
     : undefined;
 }

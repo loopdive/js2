@@ -62,6 +62,11 @@ describe("#7377 — for-in over a dynamic receiver, script-level heads", () => {
       ].join("\n"),
     ],
     [
+      // A `let` head is no const: each key lands in the script's lexical binding, a string before the loop.
+      "writes each key into a let identifier head",
+      ['var o = { a: 1, b: 2 }; let k = ""; var out = "";', "for (k in o) out += k;", "out += '|' + k;"].join("\n"),
+    ],
+    [
       // §14.7.5.6 step 6.b; a key added during iteration is not visited (the snapshot, which §14.7.5.9 allows).
       "runs no iteration for null and undefined, and skips a key added during the loop",
       [
@@ -158,12 +163,6 @@ describe("#7377 — refusals by name", () => {
       'var o = { a: 1 }; const k = "x"; for (k in o) {}',
       'const-write: for-in head write to "k"',
     ],
-    // A `let` head is no const: it reaches the typed module binding's own refusal (a string binding, a dynamic key).
-    [
-      "a let identifier head over a typed binding",
-      'var o = { a: 1 }; let k = ""; for (k in o) {}',
-      'assignment to module binding "k" (string) got dynamic',
-    ],
   ])(
     "refuses %s",
     async (_label, source, text) => expect(await refusal(source, runnerOptions())).toContain(text),
@@ -225,13 +224,19 @@ describe("#7377 — the script-var model", () => {
     "function f() { var g; for (var h in o) {} for (var w of o) {} }",
     "with (o) { var q; for (var r in o) {} for (var x of o) {} }",
     "try {} catch (s) { var s; for (var s in o) {} for (var s of o) {} }",
+    "try {} catch ([y]) { var y; } try {} catch (z) { var [z] = o; for (var [z] of o) {} }",
   ].join("\n");
 
-  it("answers alike on every list that is not a for-in or for-of head", () => {
+  it("answers alike on every list but a loop head, a `with` body's and (#8299) a simple catch parameter's redeclaration", () => {
     const rows = answers(SOURCE).filter((row) => !row.loopHead);
     expect(rows.length).toBeGreaterThan(7);
-    for (const row of rows)
-      expect(row.answer["with-for-in-of-heads"], row.text).toBe(row.answer["statement-and-for-heads"]);
+    const differing = rows.filter(
+      (row) => row.answer["with-for-in-of-heads"] !== row.answer["statement-and-for-heads"],
+    );
+    expect(differing.map((row) => [row.text, row.answer["with-for-in-of-heads"]])).toEqual([
+      ["var q", true],
+      ["var s", true],
+    ]);
   });
 
   it("admits a for-in head only under the Prepared model, and only a plain script-level one; (#8115) any script-level for-of var head", () => {
@@ -242,6 +247,11 @@ describe("#7377 — the script-var model", () => {
       "var e",
       "var n",
       "var [u, { v }]",
+      "var r",
+      "var x",
+      "var s",
+      "var s",
+      "var [z]",
     ]);
   });
 });
