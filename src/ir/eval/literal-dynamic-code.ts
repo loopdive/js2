@@ -500,7 +500,7 @@ function qualifyingSites(
       const evalText = literalEvalText(node, standaloneGlobalEval);
       if (evalText !== undefined) add(node, discardsValue(node) ? "eval" : "completion-eval", evalText);
       if (allowLexicalBlockEval && evalText === undefined) {
-        const lexical = globalDeclarationEvalText(node);
+        const lexical = globalDeclarationEvalText(node) ?? strictDeclarationEvalText(node);
         if (lexical !== undefined) add(node, "lexical-block-eval", lexical);
         else add(node, "global-var-eval", globalDeclarationEvalText(node, true));
       }
@@ -827,4 +827,58 @@ function evalScriptText({ script, names, mayThrow }: LiteralEvalSite, needsCompl
   const prefix = [...sourceFile.statements, ts.factory.createEmptyStatement()];
   if (moduleInitChunksRequired(prefix.map((node) => ({ node })))) return undefined;
   return sourceFile.text + "\n;void 0;";
+}
+
+/**
+ * Strict direct eval creates a fresh variable environment, including at a
+ * function call site. A discarded declaration-only body with no observable
+ * inputs can run in a fresh strict activation. Retain the actual declarations
+ * and keep the normal eval identity, source receipt and realm mutation checks.
+ */
+function strictDeclarationEvalText(call: ts.CallExpression): string | undefined {
+  const site = literalEvalSite(call);
+  if (
+    !site?.direct ||
+    !site.script.evalIsStrict ||
+    !site.names.varNames.size ||
+    !discardsValue(call) ||
+    site.mayThrow ||
+    site.text.startsWith("#!") ||
+    ts.isExternalModule(site.script.sourceFile) ||
+    hasScriptOnlyEarlyError(site.script.sourceFile) ||
+    reservedPrefixIdentifier(site.script.sourceFile, undefined)
+  )
+    return;
+  if (!site.script.statements.every(isIsolatedDeclaration)) return;
+  return '(function(){ "use strict";\n' + site.text + "\n})();";
+}
+
+function isIsolatedDeclaration(statement: ts.Statement): boolean {
+  if (ts.isExpressionStatement(statement)) return ts.isStringLiteral(statement.expression);
+  if (ts.isVariableStatement(statement))
+    return (
+      !statement.modifiers &&
+      !(statement.declarationList.flags & ts.NodeFlags.BlockScoped) &&
+      statement.declarationList.declarations.every(
+        (d) => ts.isIdentifier(d.name) && !d.type && (!d.initializer || ts.isNumericLiteral(d.initializer)),
+      )
+    );
+  if (
+    !ts.isFunctionDeclaration(statement) ||
+    !statement.name ||
+    statement.modifiers ||
+    statement.asteriskToken ||
+    !statement.body ||
+    statement.type ||
+    statement.typeParameters ||
+    !statement.parameters.every((p) => ts.isIdentifier(p.name) && !p.initializer && !p.type && !p.dotDotDotToken)
+  )
+    return false;
+  return statement.body.statements.every(
+    (s) =>
+      ts.isReturnStatement(s) &&
+      !!s.expression &&
+      ts.isIdentifier(s.expression) &&
+      statement.parameters.some((p) => ts.isIdentifier(p.name) && p.name.text === (s.expression as ts.Identifier).text),
+  );
 }
