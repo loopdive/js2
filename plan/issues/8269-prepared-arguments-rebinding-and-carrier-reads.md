@@ -1,7 +1,8 @@
 ---
 id: 8269
 title: "Prepared path: a body that rebinds or deletes its own `arguments`, and a carrier's element compared with undefined"
-status: in-progress
+status: done
+completed: 2026-12-21
 created: 2026-12-21
 updated: 2026-12-21
 assignee: ttraenkler/claude-es5
@@ -86,4 +87,35 @@ Acceptance:
 
 ## Results
 
-RESULTS_PLACEHOLDER
+All runs 2026-12-21, `tests/test262-chunk-dynamic.test.ts` with `TEST262_COMPILER_PATH=ir`, standalone, quickjs eval
+engine, `COMPILER_POOL_SIZE=2`; base is main `9321ba6ac1` in its own worktree, head is this branch before the merge of
+main `346804e9cb` (which touches none of these paths' behaviour).
+
+| Set                                            | Base | Head | pass → not-pass |
+| ---------------------------------------------- | ---: | ---: | --------------- |
+| The 14 cluster files                           |    0 |    8 | —               |
+| The five directories they live in (1,081)      |  698 |  707 | none (see below) |
+| Every 9th ES5 file outside them (943 of 8,487) |    — |  875 | none (see below) |
+
+- **Targets:** `S13_A11_T1/T2` (delete), `S13_A15_T2/T4` (`var` and `=`), `S11.2.4_A1.1_T1/T2`, `A1.2_T1/T2` (carrier
+  element compared with undefined) pass. The six files under "Not in scope" fail as on the base.
+- **Neighbours:** besides the 8 targets, `language/arguments-object/non-strict-arguments-object-is-immutable.js` passes
+  (the base aborts `f1`: `arguments object beyond arguments.length`). The head run's 14 pass → `compile_timeout` rows
+  ran under a load average up to 22; each passes when re-run alone. The 14 `harness/` rows that time out on the base run
+  pass there when re-run alone too, so they are load, not this change.
+- **ES5 sample:** 68 head non-passes; re-run on the base, 67 fail the same way and the 68th, a head
+  `compile_timeout`, passes on both when re-run alone. No sampled file changes verdict.
+- **Ordinary pipeline:** the 334 test262 files that rebind or delete `arguments` (`var arguments`, `arguments =`,
+  `delete arguments`), compiled with their harness through `compile()` (default target, no Prepared entry): 334 / 334
+  byte-identical, base vs head.
+- **Tests:** `tests/issue-8269-prepared-arguments-rebinding.test.ts` (delete, `var` and `=` rebinding, carrier
+  receivers, the writes that still refuse). Pins moved to agreement with node: three rows of
+  `tests/issue-7562-prepared-arguments.test.ts` and the `delete arguments` row of
+  `tests/issue-7471-prepared-delete.test.ts`. That file's three other abort pins had gone stale on main (later merges
+  lower those deletes); the pre-push hook runs the file once it changes, so they now compare with node too. Related
+  suites (#8151, #7717, #7926, #7963) pass.
+- **Review:** a fresh-context review of the diff and this plan found 7 quality nits; 6 are fixed (one predicate for the
+  entry and the provenance, no dead disjunct, `=` unwraps parentheses as `delete` does, `CellRole` without exporting
+  `BlockFunctionBinding`, the test rows, this plan's text). The seventh asked for the wider measurement above.
+- **Not done:** `(arguments) = v` now builds the object, but its statement still aborts the body (`unsupported
+  ExpressionStatement shape`): parenthesized assignment targets are a general lowering gap, not this issue's.
