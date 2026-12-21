@@ -94,6 +94,8 @@ export function optimizePreparedIrProgramIr(
     ...inlineSmall({ ...input.ir, functions: hygienic }, allocations, {
       cfg: true,
       hotCalls,
+      // Preserve the call identity used for fused WasmGC property reads.
+      sharedReadBase: input.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base")?.id,
       integerPredicates: standalone,
     }),
   };
