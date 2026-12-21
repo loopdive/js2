@@ -25,6 +25,7 @@
 import { exactGlobalEvalCall } from "../../eval-call-shape.js";
 import { constantStringValue, primitiveToStringValue } from "../../shared/literal-string-value.js";
 import { ts } from "../../ts-api.js";
+import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import { scriptGlobalLexicalNames } from "../../shared/script-lexical-names.js";
 import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
 import { foldedEvalDeclarationNames, type FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
@@ -829,6 +830,80 @@ function compoundTarget(file: ts.SourceFile): ts.Identifier | undefined {
   return left;
 }
 
+/** A direct Script assignment can install accessors on a declared global var.
+ * The object is created at the call. Its accessor bodies remain ordinary closures.
+ * Reject any other binding creation or write outside known writable Script vars. */
+function accessorAssignment(call: ts.CallExpression, file: ts.SourceFile): boolean {
+  const parent = call.parent;
+  if (!ts.isExpressionStatement(parent) || !ts.isSourceFile(parent.parent)) return false;
+  const script = parent.parent;
+  if (ts.isExternalModule(script)) return false;
+  const offset = evalBodyHasUseStrictDirective(file.statements) ? 1 : 0;
+  const stmt = file.statements[offset];
+  if (
+    !stmt ||
+    file.statements.length !== offset + 1 ||
+    !ts.isExpressionStatement(stmt) ||
+    !ts.isBinaryExpression(stmt.expression)
+  )
+    return false;
+  const { left, operatorToken, right } = stmt.expression;
+  if (
+    !ts.isIdentifier(left) ||
+    operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isObjectLiteralExpression(right) ||
+    !right.properties.length ||
+    !right.properties.every(
+      (p) =>
+        (ts.isGetAccessorDeclaration(p) || ts.isSetAccessorDeclaration(p)) &&
+        !ts.isComputedPropertyName(p.name) &&
+        p.parameters.every((param) => ts.isIdentifier(param.name) && !param.initializer && !param.dotDotDotToken),
+    ) ||
+    hasScriptOnlyEarlyError(file) ||
+    reservedPrefixIdentifier(file, undefined)
+  )
+    return false;
+  // A fresh declaration has no earlier initializer whose inferred value could
+  // be reused across the eval write.
+  const prior = script.statements[script.statements.indexOf(parent) - 1];
+  if (
+    !prior ||
+    !ts.isVariableStatement(prior) ||
+    isLexicalList(prior.declarationList) ||
+    !prior.declarationList.declarations.some(
+      (d) => ts.isIdentifier(d.name) && d.name.text === left.text && !d.initializer,
+    )
+  )
+    return false;
+  const vars = new Set<string>();
+  for (const statement of script.statements) {
+    if (!ts.isVariableStatement(statement) || isLexicalList(statement.declarationList)) continue;
+    for (const d of statement.declarationList.declarations)
+      if (ts.isIdentifier(d.name) && !isProvidedGlobalName(d.name.text)) {
+        if (d.name.text === left.text && (vars.has(left.text) || d.initializer)) return false;
+        vars.add(d.name.text);
+      }
+  }
+  const unsafe = (node: ts.Node): boolean => {
+    if (ts.isIdentifier(node) && (node.text === "eval" || node.text === "arguments")) return true;
+    if (
+      ts.isWithStatement(node) ||
+      ts.isClassLike(node) ||
+      ts.isVariableDeclaration(node) ||
+      (ts.isFunctionLike(node) && !ts.isAccessor(node))
+    )
+      return true;
+    if (identifierWritesOf(node).some(({ target }) => !resolvesBelowScript(target) && !vars.has(target.text)))
+      return true;
+    return ts.forEachChild(node, unsafe) === true;
+  };
+  return (
+    vars.has(left.text) &&
+    !script.statements.some((s) => ts.isFunctionDeclaration(s) && s.name?.text === left.text) &&
+    !unsafe(file)
+  );
+}
+
 /** The text a qualifying eval site runs; undefined when the site does not qualify. */
 function literalEvalText(
   call: ts.CallExpression,
@@ -848,6 +923,14 @@ function literalEvalText(
     !runsInGlobalCode(call, standaloneGlobalEval || !site.direct)
   )
     return undefined;
+  if (
+    standalone &&
+    !needsCompletion &&
+    site.direct &&
+    !site.mayThrow &&
+    accessorAssignment(call, site.script.sourceFile)
+  )
+    return site.script.sourceFile.text;
   return evalScriptText(site, needsCompletion);
 }
 
