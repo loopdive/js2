@@ -75,6 +75,18 @@ export function registerRequiredSyntaxChecks(on: RegisterCheck): void {
     }
   });
 
+  // A line terminator ends the preceding expression before ++ or --. The
+  // resulting prefix update still requires an operand (§13.4).
+  on([ts.SyntaxKind.PrefixUnaryExpression], (ctx, node) => {
+    if (
+      ts.isPrefixUnaryExpression(node) &&
+      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&
+      nodeIsParserSynthesizedMissing(node.operand)
+    ) {
+      ctx.addError(node, "Expression expected after prefix update operator");
+    }
+  });
+
   on([ts.SyntaxKind.DeleteExpression, ts.SyntaxKind.TypeOfExpression, ts.SyntaxKind.VoidExpression], (ctx, node) => {
     if (
       (ts.isDeleteExpression(node) || ts.isTypeOfExpression(node) || ts.isVoidExpression(node)) &&

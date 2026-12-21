@@ -10541,8 +10541,10 @@ function lowerUpdateTarget(
   cx: LowerCtx,
 ): UpdatedValues | null {
   if (expr.operator !== ts.SyntaxKind.PlusPlusToken && expr.operator !== ts.SyntaxKind.MinusMinusToken) return null;
-  if (ts.isIdentifier(expr.operand)) return lowerIncrementDecrement(expr.operand, expr, cx);
-  return lowerMemberCompound(expr.operand, expr.operator, null, cx);
+  const target = peelParensExpr(expr.operand);
+  return ts.isIdentifier(target)
+    ? lowerIncrementDecrement(target, expr, cx)
+    : lowerMemberCompound(target, expr.operator, null, cx);
 }
 
 /**
