@@ -718,7 +718,12 @@ export function buildIrPlanningIdentityContext(inventory: IrUnitInventory): IrPl
       terminal.observedKind !== "class-member" ||
       !classRecord ||
       classRecord.sourceId !== terminal.sourceId ||
-      classRecord.lexicalOwnerId !== terminal.containingTerminalOwnerId
+      (classRecord.lexicalOwnerId !== terminal.containingTerminalOwnerId &&
+        !(
+          classRecord.declarationKind === "expression" &&
+          (terminal.kind === "class-static-method" || terminal.kind === "class-instance-method") &&
+          unitsById.get(classRecord.lexicalOwnerId as IrUnitId)?.terminalOwnerId === terminal.containingTerminalOwnerId
+        ))
     ) {
       return planningIdentityInvariant(
         "invalid-terminal-owner",
