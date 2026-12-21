@@ -26,6 +26,7 @@
 // Physical allocation is owned by the Wasm module reservation ledger. This
 // consumer imports no source frontend, checker or legacy CodegenContext.
 
+import { reserveExceptionReader } from "../../backend/wasmgc/program/native-exception-kind.js";
 import { forEachPreparedIrInstruction } from "../runtime/prepared-instructions.js";
 import {
   planNativeInvocationRequirements,
@@ -213,6 +214,7 @@ function canonicalOptions(options: PreparedIrBackendOptions): PreparedIrBackendO
   const base = {
     backend: options.backend,
     target: options.target,
+    ...(options.exceptionKindExport === true ? { exceptionKindExport: true } : {}),
     sharedExceptionTag: options.sharedExceptionTag,
     utf8Storage: options.utf8Storage,
     ...(options.backend === "wasmgc" && options.target === "standalone"
@@ -1331,16 +1333,18 @@ function materializePhysicalProgram(
   if (Boolean(invocationPack) !== Boolean(plan.nativeInvocation))
     emissionFailed("native invocation prerequisites were not reserved");
   const invocationFunctions = invocationPack ? nativeInvocationFunctions(reservations, invocationPack) : [];
-  if (realm) reserveNativeRealmKernel(reservations, realm, exceptionTag, sourceClosures?.types, invocationPack);
+  const kernel =
+    realm && reserveNativeRealmKernel(reservations, realm, exceptionTag, sourceClosures?.types, invocationPack);
   const realmInventory = realm ? nativeRealmReservationInventory(reservations, realm) : undefined;
+  const inspection = reserveExceptionReader(reservations, realm, kernel, accepted.options.exceptionKindExport);
+  const supportFunctions = indexSupportFunctions([...nativeRows, ...formatterRows]);
   const realmFunctions = realmInventory?.functions ?? [];
-  for (const token of [...invocationFunctions, ...realmFunctions]) {
+  for (const token of [...invocationFunctions, ...realmFunctions, ...(inspection?.functions ?? [])]) {
     if (nativeFunctions.has(token.object)) emissionFailed("invocation function has competing native owners");
     nativeFunctions.add(token.object);
+    supportFunctions.set(token.object, token);
   }
   reconcileNativeCallBindings(plan, invocationFunctions, realmInventory?.sourceObjects ?? [], reconciliation);
-  const supportFunctions = indexSupportFunctions([...nativeRows, ...formatterRows]);
-  for (const token of [...invocationFunctions, ...realmFunctions]) supportFunctions.set(token.object, token);
   const frames = reservePreparedFrames(plan.asyncFrames, slots, reconciliation, supportFunctions);
   const vectorHelper = reserveNativeVectorHelper(reservations, plan.vectors, vectorTypes, exceptionTag);
   if (vectorHelper) {
@@ -1443,11 +1447,15 @@ function materializePhysicalProgram(
   // 5. Startup adapter and ABI export aliases (by their planned index space).
   fillStartupAdapter(startAdapter, plan, slots, reservations);
   publishPhysicalExports(plan, abi, reconciliation);
+  inspection?.fill();
+  if (inspection && exceptionTag) reservations.defineExport("publication:exception", "__exn_tag", exceptionTag);
 
   if (nativePack) publishNativeStringValueOutput(reservations, nativePack);
   reservations.seal();
   if (sourceClosures) requireCompletedNativeSourceClosures(reservations, sourceClosures);
-  const realmSlots = requireCompletedNativeRuntimeSlots(reservations, realm, invocationPack);
+  const slotsWithoutInspection = requireCompletedNativeRuntimeSlots(reservations, realm, invocationPack);
+  const realmSlots =
+    inspection && slotsWithoutInspection ? inspection.complete(slotsWithoutInspection) : slotsWithoutInspection;
   if (nativePack) requireCompletedNativeStringValues(reservations, nativePack);
   else if (strings) requireCompletedNativeStringLiterals(reservations, strings);
   if (formatterPack) requireCompletedNativeNumberFormat(reservations, formatterPack);
