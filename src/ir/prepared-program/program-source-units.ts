@@ -360,9 +360,12 @@ function lowerUnitOnce(
     (call) =>
       isLiteralFunctionSite(lowering.literalCode, call) ||
       (ts.isCallExpression(call) &&
-        ([resolver.preparedIsNaNCall, resolver.preparedNumberCall, resolver.preparedBooleanCall].some(
-          (plan) => plan?.(call) === true,
-        ) ||
+        ([
+          resolver.preparedIsNaNCall,
+          resolver.preparedIsFiniteCall,
+          resolver.preparedNumberCall,
+          resolver.preparedBooleanCall,
+        ].some((plan) => plan?.(call) === true) ||
           resolver.preparedParseCall?.(call) !== undefined ||
           (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true))),
   );
