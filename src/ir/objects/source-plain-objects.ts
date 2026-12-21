@@ -54,6 +54,7 @@ import {
   realmObjectOf,
   familiesOfMethodValue,
   type FamilyPrimitive,
+  type NativeStringStatic,
   type RealmFamily,
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
@@ -64,7 +65,7 @@ import {
   isNativeNumberDecimalFormatMethod,
   REGEXP_EXEC_METHOD,
   STRING_MATCH_METHOD,
-  STRING_FROM_CHAR_CODE,
+  NATIVE_STRING_STATICS,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
@@ -246,7 +247,7 @@ export function programObjects(
   let iterates = false;
   let iteratesString = false;
   let readsString = false;
-  let namesFromCharCode = false;
+  const namedStringStatics = new Set<NativeStringStatic>();
   let valueOfPresenceKeys: Set<ts.Node> | undefined;
   let callsStringMethods = false;
   const realmFamilies = new Set<RealmFamily>();
@@ -400,7 +401,8 @@ export function programObjects(
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
-      namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
+      const stringStatic = NATIVE_STRING_STATICS.find((name) => name === node.text);
+      if (stringStatic !== undefined) namedStringStatics.add(stringStatic);
       namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
       if (VALUE_BUILTIN_NAMES.has(node.text) && !valueOfPresenceKeys?.has(node) && !isCalledOrDefinedMember(node)) {
@@ -450,7 +452,7 @@ export function programObjects(
   // program holds its family (`var log`).
   for (const [name, families] of gatedMethodValues)
     if (families.some((family) => realmFamilies.has(family))) methodValues.add(name);
-  if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
+  if (readsString) namedStringStatics.forEach((name) => methodValues.add(name));
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   // Indirect Object(value) takes an arbitrary primitive too.
   if ((methodValues.has("valueOf") || methodValues.has("Object")) && realmFamilies.has("object"))

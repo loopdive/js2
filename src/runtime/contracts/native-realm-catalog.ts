@@ -391,7 +391,8 @@ export const REALM_BRAND = {
   /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
   stringIterator: 0x8000000,
 } as const;
-export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
+/** (#8328) §22.1.2.1-2: String's statics the realm calls natively over their argument vector (`dynamic-string-statics.ts`). */
+export const NATIVE_STRING_STATICS = ["fromCharCode", "fromCodePoint"] as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
 export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
 /** The catalog id of `next` of the iterator objects of `kind`. */
@@ -564,7 +565,7 @@ const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
  */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Object: NATIVE_OBJECT_STATICS,
-  String: [STRING_FROM_CHAR_CODE],
+  String: NATIVE_STRING_STATICS,
   "Function.prototype": NATIVE_PROTOTYPE_METHODS["Function.prototype"],
   "Object.prototype": [...NATIVE_OBJECT_PROTOTYPE_METHODS, ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS],
   "Error.prototype": ["toString"],
@@ -630,7 +631,6 @@ const regexpMethods: readonly Method[] = [
   ["toString", 0, ["ToString"]],
 ];
 
-export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
 /** The catalog id of the intrinsic the global `name` names (`%Math%`). */
 export const intrinsicId = (name: string) => `%${name}%`;
 function members(parent: string, rows: readonly Method[], legacy = false): NativeRealmIntrinsic[] {
@@ -906,7 +906,7 @@ const WRAPPER_MEMBERS: Readonly<
 > = {
   String: {
     statics: [
-      [STRING_FROM_CHAR_CODE, 1, ["ToUint16"]],
+      ["fromCharCode", 1, ["ToUint16"]],
       ["fromCodePoint", 1, ["ToNumber", "IsIntegralNumber", "UTF16EncodeCodePoint"]],
       ["raw", 1, ["ToObject", "LengthOfArrayLike", "ToString"]],
     ],
@@ -1087,7 +1087,7 @@ const originalValueIntrinsics: readonly string[] = [
   ...REALM_MATH_ALGORITHMS.map((name) => realmMethodId("Math", name)),
   DATE_NOW_ID,
   DATE_UTC_ID,
-  STRING_FROM_CHAR_CODE_ID,
+  ...NATIVE_STRING_STATICS.map((name) => realmMethodId("String", name)),
   ...plainObjectIds(JSON_OBJECT),
   BIGINT_ID,
   BIGINT_PROTOTYPE_ID,
@@ -1167,7 +1167,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     "length",
     "name",
     ...modelled.map((property) => property.key.value),
-    ...(name === "String" ? [STRING_FROM_CHAR_CODE] : []),
+    ...(name === "String" ? NATIVE_STRING_STATICS : []),
     "prototype",
   ];
   return [
