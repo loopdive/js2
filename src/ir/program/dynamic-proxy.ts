@@ -66,6 +66,15 @@ export function dynamicProxyConstruction(
 ): IrInstr[] {
   const result = instr.result!;
   if (instr.kind !== "dyn.construct") return typeErrorAnswer(b, instr, "Constructor Proxy requires 'new'", result);
+  return proxyCreate(b, instr, args, result);
+}
+
+export function proxyCreate(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  args: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr[] {
   const padded = paddedArguments(b, instr, args, PROXY_LENGTH);
   const [target, handler] = padded.values as [IrValueId, IrValueId];
   const object =
@@ -143,6 +152,7 @@ interface ForwardingWalk {
   readonly instrs: IrInstr[];
   readonly reached: IrValueId;
   readonly found: number;
+  readonly savedHandler: number;
 }
 
 /** A read of a slot into a value of known kinds. */
@@ -172,9 +182,11 @@ function forwardingWalk(
 ): ForwardingWalk {
   const objects = objectKinds(b.admitted);
   const [current, found] = [b.slot(`${name} proxy`, VALUE), b.slot(`${name} trap`, VALUE)];
+  // GetMethod can revoke the proxy. The in-flight trap keeps the handler read before that getter.
+  const savedHandler = b.slot("active handler", VALUE);
   const forwards = (object: IrValueId, result: IrValueId): IrInstr[] => {
     const handler = b.fresh();
-    b.kinds.learn(handler, objects);
+    const revoked = b.fresh();
     const lookUp =
       (ordinaryHandler: IrValueId): Arm =>
       (r) => {
@@ -184,7 +196,22 @@ function forwardingWalk(
       };
     return [
       realmCall("js.object.proxy-handler", [object], handler),
-      ...unlessProxy(b, instr, handler, "a Proxy whose handler is a Proxy", lookUp, BOOLEAN)(result),
+      ...b.kindTest(instr, "undefined", handler, revoked, BOOLEAN),
+      b.branch(
+        revoked,
+        (r) =>
+          typeErrorThen(
+            { ...b, carrier: CARRIER },
+            "Cannot perform operation on a revoked proxy",
+            booleanConst(false, r),
+          ),
+        (r) => [
+          writeSlot(savedHandler, handler),
+          ...unlessProxy(b, instr, handler, "a Proxy whose handler is a Proxy", lookUp, BOOLEAN)(r),
+        ],
+        result,
+        BOOLEAN,
+      ),
     ];
   };
   // The slot's value at the loop's condition, in its body and after it.
@@ -212,7 +239,7 @@ function forwardingWalk(
     result: null,
     resultType: null,
   };
-  return { instrs: [writeSlot(current, proxy), walk, reached.read], reached: reached.value, found };
+  return { instrs: [writeSlot(current, proxy), walk, reached.read], reached: reached.value, found, savedHandler };
 }
 
 /**
@@ -262,7 +289,7 @@ export function internalMethod(b: ObjectStaticBuilders, instr: IrInstr, proxy: I
         ];
       };
       return [
-        realmCall("js.object.proxy-handler", [reached], handler),
+        readSlot(chain.savedHandler, handler, CARRIER),
         realmCall("js.object.proxy-target", [reached], target),
         trap.read,
         ...b.kindChain(instr, trap.value, r, call, b.kinds.kindsOf(trap.value), resultType),

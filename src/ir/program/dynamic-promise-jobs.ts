@@ -14,11 +14,11 @@ import {
   PROMISE_STATE,
   type PromiseAbstractFunction,
 } from "../../shared/contracts/promise-members.js";
-import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_BIND } from "../core/closure-invocation-callables.js";
+import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { seedBoundFunction } from "./dynamic-function-methods.js";
+import { anonymousBuiltin } from "./dynamic-function-methods.js";
 import {
   argumentCount,
   argumentOf,
@@ -28,7 +28,7 @@ import {
   realmCall,
   vectorOf,
 } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** A thenable job's kind: no settled state, so no reaction job's. */
 const THENABLE = PROMISE_STATE.pending;
@@ -56,18 +56,7 @@ export function promiseFunction(
   state: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
-  const { id, length } = PROMISE_ABSTRACT_FUNCTIONS[kind];
-  const [absent, target, bindings, name, nameValue, count] = Array.from({ length: 6 }, b.fresh);
-  return [
-    b.intrinsic(instr, "js.value.undefined", [], absent),
-    ...b.realmIntrinsic(id, target),
-    ...vectorOf(b, [absent, ...state], bindings),
-    closureCall(IR_CLOSURE_BIND, [target, bindings], result),
-    b.text("", name),
-    carried(name, nameValue),
-    numberConst(length, count),
-    ...seedBoundFunction(b, result, nameValue, count),
-  ];
+  return anonymousBuiltin(b, instr, PROMISE_ABSTRACT_FUNCTIONS[kind], state, result);
 }
 
 /**

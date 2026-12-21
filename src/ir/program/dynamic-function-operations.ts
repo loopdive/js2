@@ -165,11 +165,26 @@ export function constructValue(
 /**
  * (#8098) IsConstructor(`value`) (§7.2.4): `then` where it is a function with a [[Construct]], else `otherwise`. The
  * realm's bit answers a source function and a built-in alike (the catalog sets a built-in's, and Symbol's and BigInt's
- * are set though their [[Construct]] throws); a bound function's, its target's, is the run-time abort.
+ * are set though their [[Construct]] throws); a bound function inherits its target’s bit. Nested bindings remain guarded.
  */
 export const whereConstructor = (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm => {
-  const bound = () => (r: IrValueId) => b.abort(instr, "IsConstructor of a bound function", r);
-  const chain = builtinMethodChain(b, boundTests(b, value, bound), constructorBit(b, value, then, otherwise), CARRIER);
+  if (!bindsFunctions(b.program))
+    return whereFunction(b, instr, value, constructorBit(b, value, then, otherwise), otherwise);
+  const bound = (record: IrValueId) => (r: IrValueId) => {
+    const target = argumentOf(b, record, 0);
+    const nested = () => (s: IrValueId) => b.abort(instr, "IsConstructor of a nested bound function", s);
+    return [
+      ...target.instrs,
+      ...builtinMethodChain(b, boundTests(b, target.value, nested), (s) => [carried(target.value, s)], CARRIER)(r),
+    ];
+  };
+  const chain: Arm = (r) => {
+    const effective = b.fresh();
+    return [
+      ...builtinMethodChain(b, boundTests(b, value, bound), (s) => [carried(value, s)], CARRIER)(effective),
+      ...constructorBit(b, effective, then, otherwise)(r),
+    ];
+  };
   return whereFunction(b, instr, value, chain, otherwise);
 };
 

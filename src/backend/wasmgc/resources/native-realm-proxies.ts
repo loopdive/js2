@@ -6,6 +6,7 @@
 import {
   buildIsProxyDefinition,
   buildProxyCreateDefinition,
+  buildProxyRevokeDefinition,
   buildProxySlotDefinition,
   createProxyCarrierType,
 } from "../../../runtime/wasmgc/values/proxy-realm-bodies.js";
@@ -45,6 +46,10 @@ export const PROXY_ROWS = {
   "js.object.proxy-target": {
     signature: { params: [EXT], results: [EXT] },
     body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxySlotDefinition(carrier(d, tx), "target"),
+  },
+  "js.object.proxy-revoke": {
+    signature: { params: [EXT, EXT], results: [] },
+    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxyRevokeDefinition(carrier(d, tx)),
   },
   "js.object.proxy-handler": {
     signature: { params: [EXT], results: [EXT] },

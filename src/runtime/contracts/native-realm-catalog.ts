@@ -30,7 +30,7 @@ import {
   intlServicePath,
   type IntlServiceName,
 } from "../../shared/contracts/intl-services.js";
-import { PROXY_ID, PROXY_LENGTH, PROXY_STATICS } from "../../shared/contracts/proxy.js";
+import { PROXY_ID, REVOKER_ID, PROXY_LENGTH, PROXY_STATICS } from "../../shared/contracts/proxy.js";
 import {
   SPECIES_CONSTRUCTORS,
   speciesGetterId,
@@ -1551,7 +1551,6 @@ function collectionRows({ name, weak, members: list, aliases = [] }: KeyedCollec
     ...size.map((getter) => callable(getter, "get size", 0, `get ${parent}.size`, [], [], false, "native")),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
-/** (#8039) §28.2: the Proxy constructor, which has no `prototype`, and `revocable`, held with it. */
 function proxyRows(): NativeRealmIntrinsic[] {
   const statics = methodProperties("Proxy", PROXY_STATICS);
   return [
@@ -1561,6 +1560,7 @@ function proxyRows(): NativeRealmIntrinsic[] {
       identityOnly: ["length", "name", ...PROXY_STATICS.map(([name]) => name)],
     },
     ...members("Proxy", PROXY_STATICS),
+    callable(REVOKER_ID, "revoker", 0, "Proxy revocation functions", [], [], false, "native"),
   ].map((row) => ({ ...row, heldWith: PROXY_ID }));
 }
 /** (#7557, #8138) %Function% or %GeneratorFunction%: its call and construction (dynamic code) refuse. */

@@ -17,7 +17,7 @@ export const createProxyCarrierType = (): StructTypeDef => ({
   name: "$Proxy",
   fields: [
     { name: "[[ProxyTarget]]", type: { kind: "externref" }, mutable: false },
-    { name: "[[ProxyHandler]]", type: { kind: "externref" }, mutable: false },
+    { name: "[[ProxyHandler]]", type: { kind: "externref" }, mutable: true },
   ],
 });
 
@@ -48,4 +48,14 @@ export const buildProxyCreateDefinition = (proxyTypeIdx: number): Definition => 
 export const buildProxySlotDefinition = (proxyTypeIdx: number, field: keyof typeof PROXY_FIELD): Definition => ({
   locals: [],
   body: [...proxy(proxyTypeIdx), { op: "struct.get", typeIdx: proxyTypeIdx, fieldIdx: PROXY_FIELD[field] }],
+});
+
+/** An absent handler marks revocation. The private target still supplies the immutable call/construct capabilities. */
+export const buildProxyRevokeDefinition = (proxyTypeIdx: number): Definition => ({
+  locals: [],
+  body: [
+    ...proxy(proxyTypeIdx),
+    { op: "local.get", index: 1 },
+    { op: "struct.set", typeIdx: proxyTypeIdx, fieldIdx: PROXY_FIELD.handler },
+  ],
 });
