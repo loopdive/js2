@@ -63,3 +63,30 @@ out += typeof globalThis.encodeURIComponent;
     ),
   180000,
 );
+
+it(
+  "exposes distinct legacy global functions with ordinary configurable data properties",
+  () =>
+    agreesWithNode(
+      `
+var out = "", g = this, a = escape, b = unescape;
+var desc = Object.getOwnPropertyDescriptor(g, "escape");
+out += desc.value === a;
+out += desc.writable;
+out += desc.enumerable;
+out += desc.configurable;
+out += a.name + a.length + b.name + b.length;
+out += a !== b;
+out += b === g.unescape;
+out += Object.getPrototypeOf(a) === Function.prototype;
+g.unescape = 42;
+out += unescape;
+delete g.unescape;
+out += typeof unescape;
+`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  180000,
+);

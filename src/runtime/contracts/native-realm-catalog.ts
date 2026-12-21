@@ -827,6 +827,8 @@ const globalFunctions = [
   callable("%decodeURIComponent%", "decodeURIComponent", 1, "decodeURIComponent", ["ToString"]),
   callable("%encodeURI%", "encodeURI", 1, "encodeURI", ["ToString"]),
   callable("%encodeURIComponent%", "encodeURIComponent", 1, "encodeURIComponent", ["ToString"]),
+  callable("%escape%", "escape", 1, "escape", ["ToString"], [], false, "unavailable", true),
+  callable("%unescape%", "unescape", 1, "unescape", ["ToString"], [], false, "unavailable", true),
 ];
 export const GLOBAL_FUNCTION_IDS: ReadonlyMap<string, string> = new Map(
   globalFunctions.map((row) => [row.callable!.initialName, row.id]),
