@@ -312,6 +312,7 @@ function rewriteInstruction(instr: IrInstr, resolve: Resolve): IrInstr | null {
     case "vec.new_fixed":
       return { ...instr, elements: mapIds(instr.elements, resolve) };
     case "coerce.to_externref":
+    case "coerce.from_externref":
       return { ...instr, value: resolve(instr.value) };
     case "iter.new":
       return { ...instr, iterable: resolve(instr.iterable) };
@@ -437,7 +438,7 @@ function inlinedPrefix(instrs: readonly IrInstr[], inlined: ReadonlyMap<IrValueI
  * in the helper's own body (`native-object-access-requirements.ts`), as a RegExp literal requires its selector.
  */
 const rematerializes = (instr: IrInstr, inlined: ReadonlyMap<IrValueId, IrInstr>): boolean =>
-  instr.kind === "coerce.to_externref" && inlined.has(instr.value);
+  instr.kind === "coerce.to_externref" && !instr.frameView && inlined.has(instr.value);
 
 function makeHelper(
   owner: IrFunction,
@@ -647,7 +648,8 @@ function helperEmitter(
         body.push(rewritten);
         return true;
       }
-      if (fused.has(sourceInstr) && rewritten.result !== null) {
+      // (#8348) A cell or closure derived from its frame-held view is derived again by each helper that reads it.
+      if ((fused.has(sourceInstr) || rewritten.kind === "coerce.from_externref") && rewritten.result !== null) {
         inlined.set(rewritten.result, rewritten);
         return true;
       }

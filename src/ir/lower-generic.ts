@@ -2845,6 +2845,14 @@ export function lowerIrFunctionBody<S, Slot>(
         }
         return;
       }
+      case "coerce.from_externref": {
+        emitValue(instr.value, out);
+        emitter.emitFromExternref(
+          { kind: "val", val: lowerIrTypeToValType(instr.resultType!, resolver, func.name) },
+          out,
+        );
+        return;
+      }
       case "iter.new": {
         const fnName = instr.async ? "__async_iterator" : "__iterator";
         const funcIdx = resolver.resolveFunc(irRuntimeFuncRef(fnName));
@@ -3860,6 +3868,7 @@ function collectIrUses(instr: IrInstr): readonly IrValueId[] {
       return [instr.vec];
     // Slice 6 part 3 (#1182) — coercion + iterator protocol ops.
     case "coerce.to_externref":
+    case "coerce.from_externref":
       return [instr.value];
     case "iter.new":
       return [instr.iterable];

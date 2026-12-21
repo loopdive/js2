@@ -1270,6 +1270,23 @@ export interface IrInstrForOfVec extends IrInstrBase {
 export interface IrInstrCoerceToExternref extends IrInstrBase {
   readonly kind: "coerce.to_externref";
   readonly value: IrValueId;
+  /**
+   * (#8348) The result is the view a native frame holds of a cell or a closure, read only by
+   * {@link IrInstrCoerceFromExternref}: it is no value of the language, and running it again would not be the same view
+   * of a fresh allocation fused into it.
+   */
+  readonly frameView?: true;
+}
+
+/**
+ * (#8348) The inverse of {@link IrInstrCoerceToExternref} for a reference a native frame holds as its `externref`
+ * view (`frameView`): `value` is that view of a cell or a closure of exactly `resultType`, which this derives again.
+ * Lowering: `any.convert_extern`, then a downcast to `resultType`'s reference type. The cast cannot fail and the
+ * instruction is pure, so the frame producer runs it again in every helper that reads its result.
+ */
+export interface IrInstrCoerceFromExternref extends IrInstrBase {
+  readonly kind: "coerce.from_externref";
+  readonly value: IrValueId;
 }
 
 // ---------------------------------------------------------------------------
@@ -1770,6 +1787,7 @@ export type IrInstr =
   | IrInstrVecNewFixed
   | IrInstrForOfVec
   | IrInstrCoerceToExternref
+  | IrInstrCoerceFromExternref
   | IrInstrIterNew
   | IrInstrIterNext
   | IrInstrIterDone
@@ -2159,6 +2177,7 @@ export function forEachNestedBuffer(instr: IrInstr, fn: (buffer: readonly IrInst
     case "vec.set_length":
     case "vec.new_fixed":
     case "coerce.to_externref":
+    case "coerce.from_externref":
     case "iter.new":
     case "iter.next":
     case "iter.done":
@@ -2344,6 +2363,7 @@ export function mapNestedBuffers(
     case "vec.set_length":
     case "vec.new_fixed":
     case "coerce.to_externref":
+    case "coerce.from_externref":
     case "iter.new":
     case "iter.next":
     case "iter.done":
@@ -2509,6 +2529,7 @@ export function directUses(instr: IrInstr): readonly IrValueId[] {
     case "forof.vec":
       return [instr.vec];
     case "coerce.to_externref":
+    case "coerce.from_externref":
       return [instr.value];
     case "iter.new":
       return [instr.iterable];
