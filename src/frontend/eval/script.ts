@@ -170,7 +170,12 @@ export function evalTextCertainlyThrows(
   directEval: boolean,
   script: ParsedEvalScript,
 ): boolean {
-  return certainlyThrows(script.sourceFile, evalEarlyErrorGoal(call, directEval, script));
+  // (#8281) A return outside a function is invalid even in eval called from a function.
+  const file = script.sourceFile;
+  return (
+    certainlyThrows(file, evalEarlyErrorGoal(call, directEval, script)) ||
+    (parsesAsScript(file) && !hasParseDiagnostics(file) && hasScriptOnlyEarlyError(file))
+  );
 }
 
 /**
