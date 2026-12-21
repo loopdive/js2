@@ -1272,8 +1272,7 @@ export interface IrInstrCoerceToExternref extends IrInstrBase {
   readonly value: IrValueId;
   /**
    * (#8348) The result is the view a native frame holds of a cell or a closure, read only by
-   * {@link IrInstrCoerceFromExternref}: it is no value of the language, and running it again would not be the same view
-   * of a fresh allocation fused into it.
+   * {@link IrInstrCoerceFromExternref}: it is no value of the language, so no carrier kind has to admit it.
    */
   readonly frameView?: true;
 }

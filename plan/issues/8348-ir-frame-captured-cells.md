@@ -75,9 +75,10 @@ the typed reference from that view again.
   WasmGC struct reference converted with `extern.convert_any` and back is the same reference, so the cell's identity
   and its sharing between the enclosing function, sibling closures and generator instances are kept.
 - The view is `coerce.to_externref` with the flag `frameView`. The flag says the result is no value of the language:
-  the dynamic-value legalization admits it without a carrier kind (an unflagged coercion of a typed closure keeps
-  its refusal, `coerce.to_externref of … closure`), and the producer never runs it twice (a rematerialized view of a
-  fused `refcell.new` allocated a second cell: the first version of this change read `undefined` there).
+  the dynamic-value legalization admits it without a carrier kind, while an unflagged coercion of a typed closure
+  keeps its refusal (`coerce.to_externref of … closure`). The producer must never run a view twice, since the
+  `refcell.new` fused into it would allocate a second cell; `rematerializes` on main (#8318) already repeats only
+  a conversion rooted in a constant, so that needs no change here.
 - The way back is one new IR instruction, `coerce.from_externref`: its `resultType` names the reference type, the
   lowering is `any.convert_extern` and the emitter's existing downcast (`emitFromExternref`). It is pure.
 - The producer **rematerializes** it (`async-linear-prepare.ts`, the rule string constants have: `inlined`): the
@@ -113,7 +114,7 @@ Why one mechanism covers the cases:
 | --- | --- |
 | `src/ir/core/nodes.ts`, `src/ir/lower-generic.ts`, the verifier and the analyses with an exhaustive switch | `coerce.from_externref` beside `coerce.to_externref`, each arm next to its sibling's; `frameView` on `coerce.to_externref`. |
 | `src/ir/builder.ts` | `emitCoerceToExternref(value, true)` (the view) and `emitFrameHeld` (the reference derived from it). `emitRefCellNew` and `emitClosureNew` answer the held form in a generator body (`funcKind`): the two places such a reference is made. |
-| `src/ir/async/async-linear-prepare.ts` | `coerce.from_externref` joins the rematerialized values of `helperEmitter.instruction`; `rematerializes` leaves a frame view alone. No new walk. |
+| `src/ir/async/async-linear-prepare.ts` | `coerce.from_externref` joins the rematerialized values of `helperEmitter.instruction`. No new walk. |
 | `src/ir/program/dynamic-value-legalization.ts` | the `coerce.to_externref` arm admits a frame view. |
 | `src/ir/async/generator-closures.ts` | An entry binding that is a cell passes its view; the body unit binds the cell derived from its parameter. The refusal `a generator's frame cannot hold its captured cell` goes. (+14/-4; Session C and #8383 work in this file.) |
 
