@@ -238,19 +238,16 @@ export function emitFunctionObjectInit(
   if (type.kind !== "closure") throw new Error("ir/function-object-lowering: function object init needs its closure");
   const ownsCaller = isFunctionConstructor(fn) && !functionCodeStrict(fn, resolver);
   const identity = asciiPrefixMethodIdentity(fn);
-  const source =
-    !identity &&
-    (ts.isFunctionExpression(fn) ||
-      ts.isArrowFunction(fn) ||
-      (ts.isFunctionDeclaration(fn) && fn.body && !fn.modifiers?.length)) &&
-    fn.pos >= 0 &&
-    (fn.flags & ts.NodeFlags.JavaScriptFile) !== 0
-      ? fn.getText()
-      : undefined;
-  const metadata = identity ?? source;
+  // The bag carries one of the two: the ASCII identity authorizes the proof's cursor operations, which a method's
+  // text never does; (#8327) the text answers Function.prototype.toString.
+  const metadata = identity ?? retainedSourceText(fn);
   builder.emitCall(
     irIntrinsicFuncRef(
-      identity ? "js.object.init-ascii-method" : source ? "js.object.init-source-function" : "js.object.init-function",
+      identity
+        ? "js.object.init-ascii-method"
+        : metadata
+          ? "js.object.init-source-function"
+          : "js.object.init-function",
     ),
     [
       builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature)),
@@ -265,6 +262,28 @@ export function emitFunctionObjectInit(
     ],
     null,
   );
+}
+
+/**
+ * (#8327) The text Function.prototype.toString answers for `fn` (§20.2.3.5: the source text matched by its
+ * production), where its function object carries one: a function expression, arrow function or declaration of a
+ * JavaScript file, from its first token after `export` and `default` (a declaration's text includes them, the
+ * production does not). A TypeScript file's text spells types no engine's `toString` shows, so none is carried; a
+ * method's or accessor's production starts after its `static`, which this slice does not cut, so none is carried yet.
+ * A function without text aborts at ToString (`ordinary-to-primitive.ts`).
+ */
+export function retainedSourceText(fn: FunctionObjectSource): string | undefined {
+  if (!(fn.flags & ts.NodeFlags.JavaScriptFile)) return undefined;
+  if (!ts.isFunctionExpression(fn) && !ts.isArrowFunction(fn) && !ts.isFunctionDeclaration(fn)) return undefined;
+  const source = fn.getSourceFile();
+  const isExport = ({ kind }: ts.Node) => kind === ts.SyntaxKind.ExportKeyword || kind === ts.SyntaxKind.DefaultKeyword;
+  const exported = fn.modifiers?.filter(isExport).at(-1);
+  // The production's first token: the first modifier that is not `export`/`default`, else the token after them.
+  const first = exported
+    ? (fn.modifiers?.find((modifier) => !isExport(modifier)) ??
+      fn.getChildren(source).find((child) => child.pos >= exported.end))
+    : fn;
+  return source.text.slice(first!.getStart(source), fn.end);
 }
 
 /**

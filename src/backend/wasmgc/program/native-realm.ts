@@ -498,7 +498,9 @@ export function reserveNativeProgramFoundation(
 
 /**
  * The final subtypes of the extensible ordinary carrier with one internal slot after its fields, at `field` (the index
- * their bodies read): the ASCII method bag, (#8167) a derived constructor's bag, Date's time value.
+ * their bodies read): (#8327) a function's source text, the ASCII method bag, (#8167) a derived constructor's bag,
+ * Date's time value. Two final subtypes with the same field list are one canonical type (iso-recursive typing), so a
+ * `ref.test` could not tell them apart: the source text is an anyref slot, distinct from the externref identity slot.
  */
 const ORDINARY_SLOT_SUBTYPES = {
   "source-function-bag": {
@@ -542,17 +544,6 @@ function reserveOrdinarySlotSubtype(
   });
 }
 
-function functionObjectRequirements(pack: NativeRealmReservations) {
-  const features = pack.requirements.description.objectUses.map((use) => use.feature);
-  const holdsSourceBag =
-    features.includes("js.object.init-source-function") ||
-    features.includes("js.object.source-text") ||
-    features.includes("js.object.has-source-text");
-  const holdsAsciiMethodBag = features.includes("js.object.init-ascii-method");
-  const holdsDerivedConstructors = features.includes("js.object.link-constructor-heritage");
-  return { features, holdsSourceBag, holdsAsciiMethodBag, holdsDerivedConstructors };
-}
-
 function reserveKernelResources(
   tx: PhysicalModuleReservations,
   pack: NativeRealmReservations,
@@ -581,7 +572,11 @@ function reserveKernelResources(
   const holdsDate = heldRows.some(({ id }) => id === DATE_PROTOTYPE_ID);
   const holdsBuffers = heldRows.some(({ id }) => id === ARRAY_BUFFER_PROTOTYPE_ID);
   const regexpLiterals = pack.strings.regexp?.literals;
-  const { features, holdsSourceBag, holdsAsciiMethodBag, holdsDerivedConstructors } = functionObjectRequirements(pack);
+  const features = pack.requirements.description.objectUses.map((use) => use.feature);
+  const holdsSourceBag =
+    features.includes("js.object.init-source-function") || features.includes("js.object.source-text");
+  const holdsAsciiMethodBag = features.includes("js.object.init-ascii-method");
+  const holdsDerivedConstructors = features.includes("js.object.link-constructor-heritage");
   // (#7933) A realm stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
   const collectionSizes = heldCollectionSizes(intrinsics);
   const holdsCollections = collectionSizes.length > 0 || usesCollectionStorage(features);
@@ -688,15 +683,11 @@ function reserveKernelResources(
   const promises = holdsPromises ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object) : undefined;
   const realmSymbols = reserveNativeRealmSymbols(tx, key + ":symbols", features, intrinsics, symbols, equality.equals);
   const species = reserveNativeRealmSpecies(tx, key, intrinsics);
-  const sourceBag = holdsSourceBag
-    ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "source-function-bag")
-    : undefined;
-  const asciiMethodBag = holdsAsciiMethodBag
-    ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "ascii-method-bag")
-    : undefined;
-  const derivedConstructorBag = holdsDerivedConstructors
-    ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "derived-constructor-bag")
-    : undefined;
+  const slotBag = (held: boolean, kind: keyof typeof ORDINARY_SLOT_SUBTYPES) =>
+    held ? reserveOrdinarySlotSubtype(tx, key, layouts.object, kind) : undefined;
+  const sourceBag = slotBag(holdsSourceBag, "source-function-bag");
+  const asciiMethodBag = slotBag(holdsAsciiMethodBag, "ascii-method-bag");
+  const derivedConstructorBag = slotBag(holdsDerivedConstructors, "derived-constructor-bag");
   const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
   const lookup = reserveNativeObjectLookupResources(
     tx,

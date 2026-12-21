@@ -228,6 +228,7 @@ export function programObjects(
   let argumentsObjects = false;
   const familyPrototypes = new Set<FamilyPrimitive>();
   let deletes = false;
+  let deletesToString = false;
   let createsFromPrototype = false;
   const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
   let namesRegExpStringMethod = false;
@@ -359,6 +360,7 @@ export function programObjects(
       objectStatic !== undefined;
     if (ownKeyListOf("Object", objectStatic) !== undefined) realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
+    deletesToString ||= ts.isDeleteExpression(node) && mayDeleteKey(node.expression, "toString");
     createsFromPrototype ||= objectStatic === "create";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     functions ||=
@@ -497,9 +499,19 @@ export function programObjects(
     mayHoldStringObjects,
     staticValues: heldStatics,
     deletes,
+    deletesToString,
     createsFromPrototype,
     regexpUnbuiltMatchParts,
   };
+}
+
+/** Whether `delete target` may remove a property named `key`: it names the key, or one the source does not spell. */
+function mayDeleteKey(target: ts.Expression, key: string): boolean {
+  const access = skipOuterExpressions(target);
+  if (ts.isPropertyAccessExpression(access)) return access.name.text === key;
+  if (!ts.isElementAccessExpression(access)) return false;
+  const index = skipOuterExpressions(access.argumentExpression);
+  return ts.isStringLiteralLike(index) ? index.text === key : !ts.isNumericLiteral(index);
 }
 
 function reserveArrayWrappers(

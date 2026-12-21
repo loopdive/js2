@@ -9,7 +9,7 @@
  * primitive, so it is skipped too: the realm's Get answers `undefined` for it, which is skipped the same way) and its
  * `toString` "[object Object]", (#7671) but in a program that can leave an object without the `toString` that constant
  * stands for (`ToPrimitiveBuilders.rootToString`); (F1b) a function's absent `toString` is Function.prototype.toString,
- * the closure’s source text when available, otherwise the hint’s fallback (`ToPrimitiveBuilders.sourceText`). (#7574) Where the
+ * the text its function object carries, else the hint's abort (`ToPrimitiveBuilders.sourceText`). (#7574) Where the
  * realm's root holds its own conversion methods, the chain's Get is an object's whole answer (a method its chain lacks
  * is absent: a null-prototype chain, a deleted method), and a function's `toString` is the one it owns, else (#7557)
  * the one the program wrote on Function.prototype (`ToPrimitiveBuilders.functionPrototype`), else
@@ -41,7 +41,7 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
   readonly isCallable: ((value: IrValueId, result: IrValueId) => IrInstr) | undefined;
   /** Whether the carrier `value` holds a primitive (none of the program's object kinds), into `result`. */
   readonly isPrimitive: (value: IrValueId, result: IrValueId) => IrInstr[];
-  /** (F1b) The hint's answer of Function.prototype's source text, which the closure does not carry, into `result`. */
+  /** (F1b) The hint's answer of Function.prototype.toString's source text of `object`, a function, into `result`. */
   readonly sourceText: (result: IrValueId) => IrInstr[];
   /** The run-time abort of a receiver whose conversion the realm lacks (a Date), as the answer it never produces. */
   readonly unsupported: (result: IrValueId) => IrInstr[];

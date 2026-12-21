@@ -165,12 +165,12 @@ import {
   type BuildIrUnitInventoryOptions,
   type IrBindingId,
   type IrClassId,
-  privateMemberMangledName,
   type IrNestedClassFieldCallAdmission,
   type IrSourceId,
   type IrUnitKind,
   type IrUnitId,
 } from "../ir/identity.js";
+import { privateMemberMangledName } from "../ir/unit-names.js";
 import {
   buildIrPlanningIdentityContext,
   requireIrPlanningSourceId,

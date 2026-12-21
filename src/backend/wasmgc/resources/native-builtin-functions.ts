@@ -126,8 +126,9 @@ export interface NativeBuiltinFunctionDependencies {
   readonly buffer?: TypeReservation;
   /** (#8038) Where the realm holds generator objects: their carrier. */
   readonly generator?: TypeReservation;
-  /** (#8167) Where the program defines derived classes: the bag that links a constructor to its heritage. */
+  /** (#8327) Where the program creates function objects that carry their source text: their bag. */
   readonly sourceBag?: TypeReservation;
+  /** (#8167) Where the program defines derived classes: the bag that links a constructor to its heritage. */
   readonly derivedConstructor?: TypeReservation;
   /** (#8114) Where the realm holds iterator objects: their carrier. */
   readonly iterator?: TypeReservation;

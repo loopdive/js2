@@ -47,13 +47,7 @@ import {
   moduleInitExportAssignment,
   MODULE_INIT_UNIT_NAME,
 } from "./modules/module-init.js";
-import {
-  memberBaseName,
-  classMemberLegacyName,
-  functionDisplayName,
-  objectMemberDisplayName,
-} from "./classes/class-method-names.js";
-export { privateMemberMangledName } from "./classes/class-method-names.js";
+import { memberBaseName, classMemberLegacyName, functionDisplayName, objectMemberDisplayName } from "./unit-names.js";
 import { classDefinitionExpressions, directFunctionKey } from "./classes/class-definition-expressions.js";
 import type { IrPreparationFailure } from "./outcomes.js";
 import type {
@@ -987,8 +981,9 @@ class SourceInventoryBuilder {
     lexicalOwnerId: IrLexicalOwnerId | null,
     inheritedTerminalOwnerId: IrUnitId | null,
     topLevelDeclaration: boolean,
-    compilerOrigin?: CompilerSourceOrigin,
-    hasStartup = false,
+    compilerOrigin: CompilerSourceOrigin | undefined,
+    /** (#8327) Whether a top-level class's source file runs a `<module-init>`, which owns its direct key functions. */
+    hasStartup: boolean,
   ): {
     firstStaticInitialization?: ts.Node;
     deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[];
@@ -1016,13 +1011,13 @@ class SourceInventoryBuilder {
     const fieldCallTerminalMembers: IrNestedClassFieldCallTerminalCandidate[] = [];
     const deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[] = [];
     const definitionExpressions = classDefinitionExpressions(node).map((entry) => entry.expression);
+    // (#8327) A function written as a computed key is created by the unit that evaluates the class definition: the
+    // `<module-init>` of a top-level class (scanned once that unit exists), else the enclosing unit. Without one it
+    // stays the class's, unowned, which the class value path refuses (`prepared-class-refusals.ts`).
+    const keyFunctionOwned = topLevelDeclaration ? hasStartup : inheritedTerminalOwnerId !== null;
     const scanDefinitionExpressions = (terminalOwnerId: IrUnitId | null): void => {
       for (const expression of definitionExpressions) {
-        if (
-          this.options.nestedClassMemberUnits &&
-          (hasStartup || terminalOwnerId !== null) &&
-          directFunctionKey(expression)
-        ) {
+        if (this.options.nestedClassMemberUnits && keyFunctionOwned && directFunctionKey(expression)) {
           if (topLevelDeclaration) deferredModuleInitScans.push((owner) => this.scanNode(expression, owner, owner));
           else this.scanNode(expression, lexicalOwnerId ?? classRecord.id, terminalOwnerId);
         } else this.scanNode(expression, classRecord.id, terminalOwnerId);
@@ -1281,7 +1276,7 @@ class SourceInventoryBuilder {
   private scanNode(node: ts.Node, lexicalOwnerId: IrLexicalOwnerId, terminalOwnerId: IrUnitId | null): void {
     const visit = (child: ts.Node): void => {
       if (ts.isClassDeclaration(child) || ts.isClassExpression(child)) {
-        this.processClass(child, lexicalOwnerId, terminalOwnerId, false, this.compilerOrigin(child));
+        this.processClass(child, lexicalOwnerId, terminalOwnerId, false, this.compilerOrigin(child), false);
         return;
       }
       if (ts.isFunctionDeclaration(child) && child.body) {

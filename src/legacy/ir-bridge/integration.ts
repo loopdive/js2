@@ -327,8 +327,8 @@ import {
   type IrClassId,
   type IrUnitInventory,
   type IrUnitId,
-  privateMemberMangledName,
 } from "../../ir/identity.js";
+import { privateMemberMangledName } from "../../ir/unit-names.js";
 import type { ProgramAbiDerivedUnitRecord } from "../../ir/prepared-program/program-abi.js";
 import {
   prepareModuleInitPrologueCalls,

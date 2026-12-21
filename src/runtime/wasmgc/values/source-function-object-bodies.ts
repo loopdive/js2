@@ -26,48 +26,53 @@ import {
   type SourceObjectDefinition,
 } from "./source-object-bodies.js";
 
-/** Anyref keeps this layout structurally distinct from the externref ASCII authorization slot. */
+const get = (index: number): Instr => ({ op: "local.get", index });
+/** Immutable internal identity for methods selected by the ASCII loop proof. */
+export const ASCII_METHOD_IDENTITY_FIELD = OBJECT_FIELD.nextSeq + 1;
+/** (#8327) Immutable source text of a function whose object carries one (`$SourceFunctionBag`). */
 export const SOURCE_TEXT_FIELD = OBJECT_FIELD.nextSeq + 1;
-export function sourceTextBody(
-  k: BuiltinFunctionPrototypeOperands,
-  bag: number,
-  check: boolean,
-): SourceObjectDefinition {
-  const object: Instr[] = [
+
+/**
+ * (#8327) `js.object.source-text(function) -> externref`: the text Function.prototype.toString answers for a function
+ * value, or null where its object carries none: a built-in or bound function (no source closure), or a source closure
+ * whose bag is not a `$SourceFunctionBag` (a method, an ASCII-identity method, a function of a TypeScript file).
+ */
+export function sourceTextBody(k: BuiltinFunctionPrototypeOperands, bag: number): SourceObjectDefinition {
+  const none: Instr[] = [{ op: "ref.null.extern" }];
+  const closureBag: Instr[] = [
     get(0),
     { op: "any.convert_extern" },
     { op: "ref.cast", typeIdx: k.rootTypeIdx },
     { op: "struct.get", typeIdx: k.rootTypeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
     { op: "any.convert_extern" },
+    { op: "local.tee", index: 1 },
   ];
-  if (check)
-    return {
-      locals: [],
-      body: [
-        get(0),
-        { op: "any.convert_extern" },
-        { op: "ref.test", typeIdx: k.rootTypeIdx },
-        {
-          op: "if",
-          blockType: { kind: "val", type: { kind: "i32" } },
-          then: [...object, { op: "ref.test", typeIdx: bag }],
-          else: [{ op: "i32.const", value: 0 }],
-        },
-      ],
-    };
+  const text: Instr[] = [
+    get(1),
+    { op: "ref.cast", typeIdx: bag },
+    { op: "struct.get", typeIdx: bag, fieldIdx: SOURCE_TEXT_FIELD },
+    { op: "extern.convert_any" },
+  ];
+  const result = { kind: "val", type: { kind: "externref" } } as const;
   return {
-    locals: [],
+    locals: [{ name: "bag", type: { kind: "anyref" } }],
     body: [
-      ...object,
-      { op: "ref.cast", typeIdx: bag },
-      { op: "struct.get", typeIdx: bag, fieldIdx: SOURCE_TEXT_FIELD },
-      { op: "extern.convert_any" },
+      get(0),
+      { op: "any.convert_extern" },
+      { op: "ref.test", typeIdx: k.rootTypeIdx },
+      {
+        op: "if",
+        blockType: result,
+        then: [
+          ...closureBag,
+          { op: "ref.test", typeIdx: bag },
+          { op: "if", blockType: result, then: text, else: none },
+        ],
+        else: none,
+      },
     ],
   };
 }
-const get = (index: number): Instr => ({ op: "local.get", index });
-/** Immutable internal identity for methods selected by the ASCII loop proof. */
-export const ASCII_METHOD_IDENTITY_FIELD = OBJECT_FIELD.nextSeq + 1;
 
 /**
  * Descriptor words: `constructor` writable and configurable (0xbd); (#7489) `caller` none of the three (0xb8); (#7840)

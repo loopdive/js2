@@ -16,7 +16,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
-import { sourceFunctionRows } from "./native-source-function-rows.js";
+import { sourceFunctionRows, type SourceFunctionOperands } from "./native-source-function-rows.js";
 import { descriptorReaders } from "./native-descriptor-readers.js";
 import {
   bindArgumentDefinition,
@@ -26,7 +26,7 @@ import {
   ASCII_TOKEN_REGION_BITMAP,
   ASCII_TOKEN_REGION_PARAMETERS,
 } from "../../../shared/contracts/ascii-token-region.js";
-import { GENERATOR_PROTOTYPE_ID, GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import {
   FRESH_RECORD_OPERANDS,
@@ -91,7 +91,6 @@ import {
 } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import {
   buildLinkConstructorHeritageDefinition,
-  buildSourceFunctionInitDefinition,
   buildSourceFunctionIsConstructorDefinition,
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import {
@@ -233,7 +232,9 @@ export interface NativeSourceObjectDependencies
   readonly buffers?: NativeRealmBuffers;
   /** (#7692) Where the program asks for them: the keys the realm left out of the built-in objects it holds. */
   readonly unheld?: UnheldKeys;
+  /** (#8327) Where the program creates function objects that carry their source text: their bag. */
   readonly sourceBag?: TypeReservation;
+  /** Where the program creates ASCII-identity methods: their bag. */
   readonly asciiMethodBag?: TypeReservation;
   /** (#7732) The realm's BigInt carriers, which its BigInt rows build and read. */
   readonly bigints: NativeBigIntReservations;
@@ -377,26 +378,19 @@ function objectIntegrityOperands(dependencies: NativeSourceObjectDependencies, t
     partialReceivers: nativePartialOwnKeyReceivers(d, kernel, kernel.requests.partialOwnKeys),
   };
 }
-function sourceFunctionInit(
+/** The operands a function object's init defines its properties with (`sourceFunctionRows`). */
+function sourceFunctionOperands(
   dependencies: NativeSourceObjectDependencies,
   tx: PhysicalModuleReservations,
-  methodBagType?: number,
-  sourceText = false,
-) {
+): SourceFunctionOperands {
   const key = literalKey(tx, dependencies);
-  const kernel = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
-  // (#8038) A realm that holds generator functions holds %GeneratorPrototype%.
-  const generatorPrototype = kernel.objects.find(({ id }) => id === GENERATOR_PROTOTYPE_ID)?.global;
-  return buildSourceFunctionInitDefinition({
-    kernel,
+  return {
+    kernel: nativeBuiltinFunctionOperands(tx, dependencies.kernel),
     create: createOperands(dependencies),
     prototypeKey: key("prototype"),
     constructorKey: key("constructor"),
     callerKey: key(SLOPPY_FUNCTION_OWN_CALLER_KEY),
-    sourceText,
-    ...(methodBagType !== undefined && { methodBagType }),
-    ...(generatorPrototype !== undefined && { generatorPrototype }),
-  });
+  };
 }
 const RECORD_SIGNATURES = {
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
@@ -1081,7 +1075,7 @@ const ROWS = {
       });
     },
   },
-  ...sourceFunctionRows(sourceFunctionInit, fail),
+  ...sourceFunctionRows(sourceFunctionOperands),
   "js.object.link-constructor-heritage": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [] },
     body: ({ kernel }, tx) => {

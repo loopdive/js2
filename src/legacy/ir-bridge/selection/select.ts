@@ -69,7 +69,8 @@ import {
 import { literalComputedInstanceMethodKey } from "../../../ir/classes/class-method-names.js";
 import { classBindingNames, staticMemberBindingIsUnsound } from "../../../ir/classes/class-overrides.js";
 import { callableParameterMayReceiveForeignSignature } from "./closure-signature-flow.js";
-import { privateMemberMangledName, type IrUnitId } from "../../../ir/identity.js";
+import type { IrUnitId } from "../../../ir/identity.js";
+import { privateMemberMangledName } from "../../../ir/unit-names.js";
 import {
   classNameIsAmbiguous,
   privateNameReadsNonField,

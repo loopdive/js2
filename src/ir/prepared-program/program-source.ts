@@ -15,6 +15,7 @@ import {
 } from "./program-source-units.js";
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
 import type { TypedIrProgramInput } from "../program/input-contracts.js";
+import { dropUnreadSourceText } from "../program/function-source-retention.js";
 import { legalizeDynamicGlobals } from "../program/dynamic-value-legalization.js";
 import { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "../abi-bindings.js";
@@ -1582,6 +1583,7 @@ export function prepareIrProgramSources(
       const owner = identity.terminalByUnitId.get(toPrimitiveOwner)!;
       appendLiftedSourceProvenance(shared.provenance, inventory, owner, derivedUnits);
     }
+    functions.splice(0, functions.length, ...dropUnreadSourceText(functions));
     if (nativeDelay)
       validateNativePromiseDelaySourceLowering(
         identity,

@@ -50,13 +50,16 @@ export function classDefinitionExpressions(
   return entries;
 }
 
-/** A function created directly as a key executes in the enclosing unit.
- * More complex expressions may contain multiple nested scopes. */
+/**
+ * (#8327) A function expression or arrow function written as the whole of a computed key: ClassDefinitionEvaluation
+ * creates it in the enclosing unit, so the inventory owns it there (`identity.ts`, `processClass`) and the class value
+ * path defines the member by its key's value. Any other key expression may hold a function in a scope of its own,
+ * which the class owns (#8159); a generator or async function needs a frame the key's unit does not lift.
+ */
 export function directFunctionKey(expression: ts.Expression): boolean {
   return (
     !!expression.parent &&
     ts.isComputedPropertyName(expression.parent) &&
-    (expression.flags & ts.NodeFlags.JavaScriptFile) !== 0 &&
     (ts.isFunctionExpression(expression) || ts.isArrowFunction(expression)) &&
     !expression.asteriskToken &&
     !(ts.getCombinedModifierFlags(expression) & ts.ModifierFlags.Async)

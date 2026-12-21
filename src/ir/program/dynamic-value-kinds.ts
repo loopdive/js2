@@ -85,9 +85,9 @@ export const KIND_TEST: Readonly<
  * formatter, "true"/"false", the kind's own name, or (O2b) an object's ((#7354 G1) an error's too) and (F2) a
  * function's OrdinaryToPrimitive (`ordinary-to-primitive.ts`), which calls an own conversion method, or (#7732) a
  * BigInt's exact radix-10 format (`js.object.bigint-to-string`), or (#7934) a Symbol's TypeError (step 2); a
- * function's absent `toString` is Function.prototype.toString, its source text, when carried by the
- * closure (#8327), otherwise the existing fallback. The last kind is reached untested because the chain is total over this table; an object stays
- * last, the complement of the others.
+ * function's absent `toString` is Function.prototype.toString, its source text: (#8327) the text its function object
+ * carries, else the run-time abort. The last kind is reached untested because the chain is total over this table; an
+ * object stays last, the complement of the others.
  */
 export const TO_STRING_ARM: Readonly<
   Record<CarrierKind, "as-string" | "format" | "boolean" | "name" | "bigint-format" | "type-error" | "to-primitive">
@@ -287,6 +287,11 @@ export interface ProgramObjects {
    * tag), or calls the folded `Object.create`, whose object's chain may not end at the root.
    */
   readonly deletes: boolean;
+  /**
+   * (#8327) Whether a deletion may remove the `toString` the realm holds by absence, Function.prototype's: it deletes
+   * under the key `toString`, or under a key the source does not spell. `delete o.a` cannot.
+   */
+  readonly deletesToString: boolean;
   readonly createsFromPrototype: boolean;
   /** The source literals for which exec cannot yet materialize all requested match properties. */
   readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
@@ -388,6 +393,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
   deletes: false,
+  deletesToString: false,
   createsFromPrototype: false,
   regexpUnbuiltMatchParts: new Set<RegExpMatchPart>(),
 });

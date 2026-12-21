@@ -150,11 +150,9 @@ function classRefusal(
   if (placement) return unsupported(`is ${placement}, where the Prepared path makes no class value yet (#7842)`);
   if (reads.reads.length > 0 && !program.identity.moduleInitUnitIdBySourceFile.has(file))
     return unsupported("is read in a script that runs no top-level code, which makes no class value");
-  if (
-    ts.isClassDeclaration(node) &&
-    !program.identity.moduleInitPopulationBySourceFile.get(file)?.length &&
-    classDefinitionExpressions(node).some(({ expression }) => directFunctionKey(expression))
-  )
+  // (#8327) The inventory owns a function written as a computed key under the enclosing initializer; where the
+  // source has none, it stays under the class, with no unit to run it in (`identity.ts`, `processClass`).
+  if (classDefinitionExpressions(node).some(({ expression }) => unownedKeyFunction(program.identity, expression)))
     return unsupported("has a computed function key without an enclosing initializer");
   const member = node.members.map(memberRefusal).find(Boolean);
   if (member) return unsupported(`has ${member}, which the Prepared path does not define yet`);
@@ -239,12 +237,10 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
   } else {
     if (ts.isPrivateIdentifier(member.name)) return "a private name";
     if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Async) return "an async method";
-    // (#8159) The inventory owns a function made in a computed key by the class, which is no unit to lift it in.
-    if (
-      evaluatedKey(member.name) &&
-      holds(member.name, ts.isFunctionLike) &&
-      !(ts.isComputedPropertyName(member.name) && directFunctionKey(member.name.expression))
-    )
+    // (#8159) The inventory owns a function made in a computed key by the class, which is no unit to lift it in;
+    // (#8327) a function that is the whole key is the enclosing unit's.
+    const key = evaluatedKey(member.name);
+    if (key && holds(member.name, ts.isFunctionLike) && !directFunctionKey(key))
       return "a computed key that makes a function";
   }
   return bodyRefusal(member);
@@ -265,6 +261,14 @@ function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   if (ownArgumentsObjectUse(member) !== "none") return "an `arguments` use";
   if (holds(member, isDirectEvalCall)) return "a direct `eval` call";
   return undefined;
+}
+
+/** Whether `expression` is a key function the inventory left without a terminal owner (`IrUnownedSupportUnitRecord`). */
+function unownedKeyFunction(identity: IrPlanningIdentityContext, expression: ts.Expression): boolean {
+  const unit = identity.unitIdByDeclaration.get(expression);
+  return (
+    directFunctionKey(expression) && unit !== undefined && identity.unitByUnitId.get(unit)?.terminalOwnerId === null
+  );
 }
 
 /** Whether the member's code, nested functions and arrows included (a nested class's not), holds a node `test` accepts. */

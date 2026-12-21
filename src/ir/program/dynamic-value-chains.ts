@@ -403,9 +403,16 @@ export type Conversion = (
 
 /** (#7486) The reasons of the conversions' run-time aborts. */
 const BUILTIN_ONLY = "ToPrimitive of an object whose method is a built-in, in a program that creates no function value";
+/** (F1b) The two conversions that need a function's Function.prototype.toString, by hint. */
+const FUNCTION_TEXT = { string: "ToString of a function", default: "+ of a function" } as const;
 const SOURCE_TEXT = {
-  string: "ToString of a function: its source text, which the closure does not carry",
-  default: "+ of a function: its source text, which the closure does not carry",
+  string: `${FUNCTION_TEXT.string}: its source text, which the closure does not carry`,
+  default: `${FUNCTION_TEXT.default}: its source text, which the closure does not carry`,
+} as const;
+/** (#8327) The realm holds that method by absence, so a program that may delete it cannot tell deleted from absent. */
+const DELETED_TO_STRING = {
+  string: `${FUNCTION_TEXT.string} in a program that may delete Function.prototype.toString`,
+  default: `${FUNCTION_TEXT.default} in a program that may delete Function.prototype.toString`,
 } as const;
 const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Symbol";
 const DATE_TO_PRIMITIVE = "ToPrimitive of a Date: Date.prototype's conversions, which the realm lacks";
@@ -424,7 +431,7 @@ export function conversionBuilders(
   program: LegalizationProgram,
   statics: () => ObjectStaticBuilders,
 ) {
-  const { kinds, admitted, intrinsic, fresh, anyKind, text, branch, kindChain } = builders;
+  const { kinds, admitted, intrinsic, fresh, anyKind, kindTest, text, branch, kindChain } = builders;
   const boxedNaN = (instr: IrInstr, result: IrValueId): IrInstr[] => {
     const nan = fresh();
     return [numberConst(NaN, nan), intrinsic(instr, "js.number.box", [nan], result)];
@@ -446,20 +453,21 @@ export function conversionBuilders(
         ? (method: IrValueId, r: IrValueId) => intrinsic(instr, "js.value.is_function", [method], r)
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
-      // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
+      // ToNumber reads any source text as NaN; ToString and `+` need the text itself: (#8327) the one the function
+      // object carries, where the realm's absent Function.prototype.toString cannot have been deleted (after a
+      // deletion the chain's next `toString` would be the root's, which this arm does not read).
       sourceText: (r: IrValueId) => {
         if (hint === "number") return boxedNaN(instr, r);
-        // The native realm models the built-in by absence. After deletion
-        // the next method on the chain could be Object.prototype.toString.
-        if (program.objects.deletes || holdsFamily(program, "reflect"))
-          return builders.abort(instr, SOURCE_TEXT[hint], r);
-        const hasText = fresh();
+        if (program.objects.deletesToString || holdsFamily(program, "reflect"))
+          return builders.abort(instr, DELETED_TO_STRING[hint], r);
+        const [source, none] = [fresh(), fresh()];
         return [
-          realmCall("js.object.has-source-text", [value], hasText),
+          realmCall("js.object.source-text", [value], source),
+          ...kindTest(instr, "null", source, none, TEST_RESULT),
           branch(
-            hasText,
-            (s) => [realmCall("js.object.source-text", [value], s)],
+            none,
             (s) => builders.abort(instr, SOURCE_TEXT[hint], s),
+            (s) => [carried(source, s)],
             r,
             CARRIER,
           ),
