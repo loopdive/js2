@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { sourceDirectEvalCallees } from "../../shared/intrinsic-prototype-writes.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { blockVarProperties } from "../functions/annexb-block-function-values.js";
 import { scriptGlobalDeclarationKeys } from "../../shared/eval-declaration-names.js";
@@ -48,7 +49,6 @@ export function scriptVarProperties(
     const otherMemberUses = new Set<string>();
     let dynamicScope = false;
     let dynamicCode = false;
-    let scriptEval = false;
     let globalDescriptor = false;
     let globalEscapes = false;
     const keyOf = (expression: ts.Expression | undefined) => {
@@ -74,11 +74,7 @@ export function scriptVarProperties(
         globalDescriptor = true;
         for (const key of PROPERTY_DESCRIPTOR_FIELDS) observed.add(key);
       }
-      if (ts.isIdentifier(node) && node.text === "eval" && !isNonReferenceName(node)) {
-        dynamicCode = true;
-        // A direct eval in a function activation cannot introduce bindings in its caller's Script.
-        if (inScriptActivation(node)) scriptEval = true;
-      }
+      if (ts.isIdentifier(node) && node.text === "eval" && !isNonReferenceName(node)) dynamicCode = true;
       if (ts.isWithStatement(node)) dynamicScope = true;
       if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
         const receiver = skipOuterExpressions(node.expression);
@@ -146,6 +142,7 @@ export function scriptVarProperties(
     visit(script);
     // (#8135) A write in a `with` body creates the same property when no record has the name. A direct eval in the
     // Script may declare the name; one in a function only there, where a read is refused (`resolvesImplicit`).
+    const scriptEval = dynamicCode && sourceDirectEvalCallees(script).some(inScriptActivation);
     if (scriptEval) implicit.clear();
     for (const source of sources)
       if (
