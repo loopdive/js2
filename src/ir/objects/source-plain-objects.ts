@@ -25,7 +25,7 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
-import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
+import { isGlobalFunctionValueSite, readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import {
   holdsRegExpExec,
   namesUnheldSymbol,
@@ -60,6 +60,7 @@ import {
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/intrinsic-prototype-writes.js";
 import {
+  GLOBAL_FUNCTION_IDS,
   OBJECT_STATIC_NAMES,
   isNativeNumberDecimalFormatMethod,
   REGEXP_EXEC_METHOD,
@@ -268,18 +269,6 @@ export function programObjects(
   // `receiver` is the unchanged global `Object`: a member read off it is a static of the constructor.
   const isObjectConstructor = (receiver: ts.Expression): boolean =>
     ts.isIdentifier(receiver) && receiver.text === "Object" && globals.isPristineGlobal(receiver);
-  // (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
-  const objectWraps = (node: ts.Identifier): readonly NativeWrapperConstructor[] => {
-    const site = node.parent;
-    if (!(ts.isCallExpression(site) || ts.isNewExpression(site)) || site.expression !== node) return [];
-    const [argument] = site.arguments ?? [];
-    if (argument === undefined) return [];
-    if (ts.isStringLiteralLike(argument)) return [WRAPPER_OF_PRIMITIVE.string];
-    if (ts.isNumericLiteral(argument)) return [WRAPPER_OF_PRIMITIVE.number];
-    if (argument.kind === ts.SyntaxKind.TrueKeyword || argument.kind === ts.SyntaxKind.FalseKeyword)
-      return [WRAPPER_OF_PRIMITIVE.boolean];
-    return Object.values(WRAPPER_OF_PRIMITIVE);
-  };
   // (#7557) The `toString` and the `call` of the object tag the front end folds (`objectTagCallReceiver`) name no
   // member the program reads: the fold answers the tag.
   const isFoldedTagName = (node: ts.Node): boolean => {
@@ -298,6 +287,14 @@ export function programObjects(
       (ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && codeStrictness?.(node) !== undefined,
     );
     callsStringMethods ||= ts.isPropertyAccessExpression(node) && NATIVE_STRING_METHOD_NAMES.has(node.name.text);
+    // A live global function value needs the function carrier even when no constructor is named.
+    if (
+      ts.isIdentifier(node) &&
+      isGlobalFunctionValueSite(node) &&
+      !isNonReferenceName(node) &&
+      globals.isPristineGlobal(node)
+    )
+      realmFamilies.add("function");
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
@@ -425,6 +422,9 @@ export function programObjects(
   // A program that names `Symbol` without holding the realm's refuses ToPrimitive of an object, which a detached
   // concat's body needs. A read of the property alone still returns the builtin.
   if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
+  // The same value may be reached through an alias of the global object.
+  if (globalObject && [...GLOBAL_FUNCTION_IDS.keys()].some((name) => memberNames.has(name)))
+    realmFamilies.add("function");
   if (mathOwnProperties) realmFamilies.add("math");
   // TypedArrays hold their buffer (#7978) and share Array.prototype.toString (#8187).
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
@@ -530,4 +530,17 @@ function reserveArrayWrappers(
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
     if (methodValues.has("concat")) wrappers.add(WRAPPER_OF_PRIMITIVE.string);
   }
+}
+
+// (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
+function objectWraps(node: ts.Identifier): readonly NativeWrapperConstructor[] {
+  const site = node.parent;
+  if (!(ts.isCallExpression(site) || ts.isNewExpression(site)) || site.expression !== node) return [];
+  const [argument] = site.arguments ?? [];
+  if (argument === undefined) return [];
+  if (ts.isStringLiteralLike(argument)) return [WRAPPER_OF_PRIMITIVE.string];
+  if (ts.isNumericLiteral(argument)) return [WRAPPER_OF_PRIMITIVE.number];
+  if (argument.kind === ts.SyntaxKind.TrueKeyword || argument.kind === ts.SyntaxKind.FalseKeyword)
+    return [WRAPPER_OF_PRIMITIVE.boolean];
+  return Object.values(WRAPPER_OF_PRIMITIVE);
 }

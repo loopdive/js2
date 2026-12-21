@@ -66,3 +66,16 @@ out += parseInt("19", 10);
     ),
   180000,
 );
+
+it(
+  "recognizes global function properties without a constructor reference",
+  () =>
+    agreesWithNode(
+      `var g = globalThis, f = g["parseInt"];
+var out = typeof f + ":" + f.name + ":" + f.length;`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  120000,
+);
