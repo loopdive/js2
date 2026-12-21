@@ -103,6 +103,23 @@ export function preservesPair(op: Instr, pair: Pair, pureCall: (op: Extract<Inst
   }
 }
 
+export function checkReceiverParent(owner: number, parent: number, slots: NativeReceiverSlots): Instr[] {
+  return [
+    get(parent),
+    { op: "ref.is_null" },
+    miss,
+    get(parent),
+    field(slots.object, OBJECT_FIELD.flags),
+    miss,
+    get(owner),
+    field(slots.object, OBJECT_FIELD.proto),
+    get(parent),
+    same,
+    eqz,
+    miss,
+  ];
+}
+
 // The own slot is null only for known absence. Insertion and prototype
 // changes retire it in place. The parent slot always contains a cell or the
 // tombstoned sentinel. Deletion invalidates that cell even on re-insertion.
@@ -124,20 +141,7 @@ function warmPair(
       ? [get(dispatchParent), eqz, miss]
       : reuse
         ? [get(parentValid), eqz, miss]
-        : [
-            get(parent),
-            { op: "ref.is_null" },
-            miss,
-            get(parent),
-            field(slots.object, OBJECT_FIELD.flags),
-            miss,
-            get(owner),
-            field(slots.object, OBJECT_FIELD.proto),
-            get(parent),
-            same,
-            eqz,
-            miss,
-          ];
+        : checkReceiverParent(owner, parent, slots);
   return [
     get(view),
     { op: "ref.is_null" },

@@ -331,7 +331,7 @@ function rewriteFunction(
         i = admitted.end - 1;
       } else if (pair) {
         const view = boundView(pair.owner);
-        if (tags && index !== undefined && witness !== undefined && helper) {
+        if (tags && index !== undefined && (witness !== undefined || dispatchParent !== undefined) && helper) {
           const temp = params + locals.length;
           const region = methodGroup(
             ops,
@@ -347,7 +347,7 @@ function rewriteFunction(
             bodies.module,
             locals,
             rewrite,
-            dispatch && { ...dispatch, checked: temp + 2 },
+            dispatch && { ...dispatch, checked: dispatchParent ?? temp + 2 },
           );
           if (region) {
             local({ kind: "anyref" });
