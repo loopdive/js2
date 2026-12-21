@@ -12,15 +12,31 @@ import {
 } from "./dynamic-function-operations.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
+import { statementIf, numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { forEachArgument, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
-import { argumentCount, namedKey, callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { argumentCount, namedKey, callbackCall, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { internalMethod, proxyGet } from "./dynamic-proxy.js";
 
-/** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
-export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId) {
+/** ValidateNonRevokedProxy without reading a user-visible property. */
+export function validateProxy(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId): IrInstr[] {
+  const handler = b.fresh(),
+    revoked = b.fresh();
+  return [
+    realmCall("js.object.proxy-handler", [object], handler),
+    ...b.kindTest(instr, "undefined", handler, revoked, BOOLEAN),
+    statementIf(revoked, typeError({ ...b, carrier: CARRIER }, "Cannot perform operation on a revoked proxy")),
+  ];
+}
+
+/** Capabilities survive revocation. IsArray instead validates every layer without invoking traps. */
+export function proxyBase(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  proxy: IrValueId,
+  mode: "capability" | "validate" = "capability",
+) {
   const slot = b.slot("proxy base", VALUE);
   const object = b.fresh(),
     target = b.fresh(),
@@ -30,11 +46,12 @@ export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValu
     base,
     b.admitted.filter((kind) => kind !== "proxy"),
   );
+  const validate = mode === "validate" ? validateProxy(b, instr, object) : [];
   const walk: IrInstr = {
     kind: "while.loop",
     cond: [readSlot(slot, object, CARRIER), ...b.kindTest(instr, "proxy", object, is, BOOLEAN)],
     condValue: is,
-    body: [realmCall("js.object.proxy-target", [object], target), writeSlot(slot, target)],
+    body: [...validate, realmCall("js.object.proxy-target", [object], target), writeSlot(slot, target)],
     result: null,
     resultType: null,
   };

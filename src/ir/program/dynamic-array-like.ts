@@ -8,6 +8,7 @@
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import { validateProxy } from "./dynamic-proxy-invocation.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { DETACHED_BUFFER_MESSAGE, REALM_BRAND, isFamilyPrimitive } from "./builtin-prototype-keys.js";
 import { OBJECT_TAG, article, canMakeWrapper, type CarrierKind, holdsFamily } from "./dynamic-value-kinds.js";
@@ -55,7 +56,16 @@ export function arrayLikeReceiver(
   const object = b.fresh();
   const kinds = receiverKinds(b, receiver, detached);
   const string = typeof onString === "function" ? onString : undefined;
-  const toObject = arrayLikeObject(b, instr, receiver, kinds, `Array.prototype.${method} receiver`, string, object);
+  // These methods first Get length or perform IsArray (concat). Both validate the receiver before user code.
+  const toObject: IrInstr[] = [];
+  if (kinds.includes("proxy")) {
+    const isProxy = b.fresh();
+    toObject.push(
+      ...b.kindTest(instr, "proxy", receiver, isProxy, BOOLEAN),
+      statementIf(isProxy, validateProxy(b, instr, receiver)),
+    );
+  }
+  toObject.push(...arrayLikeObject(b, instr, receiver, kinds, `Array.prototype.${method} receiver`, string, object));
   if (onString === undefined) return [...toObject, ...body(object)(result)];
   if (onString === STRING_ELEMENTS)
     return [...toObject, ...unlessStringObject(b, instr, b.program, object, undefined, body(object))(result)];

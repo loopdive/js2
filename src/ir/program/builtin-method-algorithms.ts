@@ -8,6 +8,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
+import { proxyBase } from "./dynamic-proxy-invocation.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import { builtinMethodChain, conversionMethodTests, receiverKinds } from "./dynamic-builtin-methods.js";
 import { arrayLikeObject } from "./dynamic-array-like.js";
@@ -231,9 +232,13 @@ const argumentBranded =
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
     const argument = call.args[0];
     if (argument === undefined) return boxedBoolean(b, call.instr, constant(false), result);
+    const { base, instrs } =
+      brands === REALM_BRAND.array && b.kinds.kindsOf(argument).includes("proxy")
+        ? proxyBase(b, call.instr, argument, "validate")
+        : { base: argument, instrs: [] };
     const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-      boxedBoolean(b, call.instr, brandOfKind(b, argument, kind, brands), r);
-    return b.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
+      boxedBoolean(b, call.instr, brandOfKind(b, base, kind, brands), r);
+    return [...instrs, ...b.answeringProxies.kindChain(call.instr, base, result, arm, b.kinds.kindsOf(base), CARRIER)];
   };
 
 /** (#7352) §23.1.2.2 IsArray of the call's first argument: the realm's array brand of an object, else `false`. */
