@@ -941,11 +941,14 @@ function isSeparateScript(sourceFile: ts.SourceFile, own: ts.FunctionDeclaration
 }
 
 /**
- * (#8141) `bindsOrEvaluates` for a dynamic function's own declaration, whose bindings are its own: it names `eval`, or
+ * (#8141) `bindsOrEvaluates` for a dynamic function's own declaration, whose bindings are its own: it references `eval`, or
  * stores into an identifier that no scope of the declaration binds (`resolvesBelowScript`), a global.
  */
 function leavesOwnScope(node: ts.Node): boolean {
-  if (ts.isIdentifier(node) && node.text === "eval") return true;
+  // A sloppy formal binding named eval cannot evaluate code. Keep every
+  // reference guarded, including calls and parameter initializers. Strict
+  // formals are rejected by the separate early-error check.
+  if (ts.isIdentifier(node) && node.text === "eval") return !(ts.isParameter(node.parent) && node.parent.name === node);
   if (identifierWritesOf(node).some((write) => !resolvesBelowScript(write.target))) return true;
   return ts.forEachChild(node, leavesOwnScope) === true;
 }

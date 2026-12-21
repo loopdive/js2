@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { programSymbolOnPartialShape } from "./symbol-realm-bodies.js";
+import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
 import {
@@ -36,6 +36,8 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
    */
   readonly partialObjectShapes: readonly {
     readonly singleton: number;
+    /** A well-known key proven absent initially. Live descriptors take precedence. */
+    readonly absentSymbolId?: number;
     readonly hiddenKeys: readonly Instr[][];
     readonly whole?: true;
   }[];
@@ -366,7 +368,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       op: "block",
       blockType: empty,
       body: [
-        ...programSymbolOnPartialShape(d, 0, 1),
+        ...symbolStorageIsComplete(d, 0, 1),
         { op: "br_if", depth: 0 },
         ...proven,
         ...created,

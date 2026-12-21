@@ -1,10 +1,11 @@
 ---
 id: 8358
 title: "Prepared IR path: %Iterator% and the eager iterator helpers (every, find, forEach, reduce, some, toArray)"
-status: in-progress
+status: done
+completed: 2026-12-22
 assignee: ttraenkler/claude-es2025
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 priority: high
 horizon: m
 feasibility: medium
@@ -49,3 +50,18 @@ realm cannot call": the iterator helpers (and the Set methods, not part of this 
 
 **Acceptance.** Correctness: the ES2025 list gains the eager helpers' rows, no pass lost on at least 300 related files.
 Quality: every new file has one concern; no helper repeats the receiver check, the callable check or the loop.
+
+## Result
+
+Measured 2026-12-21 at `46bd366c71` (base main `def3469abf`), `prepared-census.mts --harness real`. The 393 files under
+`built-ins/Iterator` plus `built-ins/Object/prototype/toString`: 0 → 135 pass, 203 fail, 55 compile errors. By helper:
+every 19/33, find 18/32, some 19/33, reduce 18/30, forEach 16/27, toArray 9/18. 331 related passing files: 300 pass, 31
+negative tests skipped, 0 lost. The official runner (`TEST262_COMPILER_PATH=ir`, standalone) on the 393 files plus 60 of
+the passing ones agrees on every file: 195 of 453 pass.
+
+What stops the rest: the lazy helpers and `Iterator.from` (#8371); a class whose heritage is lost at an initializer chunk
+boundary (#8311, open as PR 8380): with that change added, 52 of the 203 failing files pass too; 20 "a dynamic value flows
+into any"; 12 anonymous classes in a function; 10 `__proto__` keys in object literals.
+
+Object.prototype.toString of an heir of %IteratorPrototype% still ends at the named abort in a program that also names
+`Symbol.toStringTag`, as before.
