@@ -1,10 +1,10 @@
 ---
 id: 8345
 title: "RegExp VM: word boundary inside a lookbehind reads the wrong unit"
-status: in-progress
+status: in-review
 sprint: current
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 priority: medium
 feasibility: easy
 reasoning_effort: medium
@@ -58,4 +58,20 @@ Acceptance criteria:
 
 ## Result
 
-(filled in with the measured numbers)
+Measured 2026-12-22 with `scripts/run-test262-vitest.sh` (`TEST262_COMPILER_PATH=ir`, target standalone) at
+57296c1e84 on 1,593 files: every `built-ins/RegExp` file, every `String.prototype`
+`match` / `matchAll` / `replace` / `replaceAll` / `search` / `split` file and every RegExp literal file that passed
+in the official IR run on main 16b7a835 (1,570 files), plus the 23 ES2018 RegExp files that did not.
+
+| | official run (main 16b7a835) | this change |
+| --- | --- | --- |
+| pass of the 1,570 passing files | 1,570 | 1,570 |
+| `lookBehind/word-boundary.js` | fail | pass |
+| lost passes | | 0 |
+
+The base column is the official run, not a run of mine on the merge base. The other 22 non-passing files are
+unchanged (other mechanisms).
+
+`regexp-vm-arms.ts` shrinks by 15 lines. The multiline anchor arm changes its emitted bytes without changing its
+answers (it now reads its neighbour through the shared helper); the word-boundary arm changes its answers only
+inside a lookbehind.
