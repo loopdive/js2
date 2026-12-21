@@ -105,7 +105,7 @@ import { arrayPush } from "./dynamic-array-push.js";
 import { arrayReverse } from "./dynamic-array-reverse.js";
 import { arraySort } from "./dynamic-array-sort.js";
 import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
-import { arrayCalledThroughValue } from "./dynamic-array-constructors.js";
+import { arrayCalledThroughValue } from "./dynamic-held-array.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
 
 /**
