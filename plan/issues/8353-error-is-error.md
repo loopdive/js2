@@ -58,8 +58,18 @@ The static follows `ArrayBuffer.isView` (#8168), the one other static that only 
   primitive, a missing argument, a constructor, an ordinary object whose prototype is `Error.prototype`.
 - `Error.isError` has `length` 1, `name` "isError", is not a constructor, and its property is {writable: true,
   enumerable: false, configurable: true}.
-- A program that neither names `isError` nor asks a constructor for its own property names compiles to the same bytes
-  as before; one that asks (`Object.getOwnPropertyNames(Error)`) now gets `isError` in the list.
+- A program that neither spells `isError` as any key nor asks a constructor for its own property names compiles to the
+  same bytes as before; one that asks (`Object.getOwnPropertyNames(Error)`) now gets `isError` in the list. The key
+  need not be read off `Error`: `var o = { isError: f }` beside one `new Error` holds the function too (822 bytes, the
+  review's measurement).
+
+### Limits
+
+Both are how the sibling static `ArrayBuffer.isView` behaves, and both were found by the review:
+
+- A program that reaches `isError` only through a computed key (`Error[k]`) aborts at run time, where main answered
+  `undefined`: the realm does not hold the function, and says so instead of answering a miss.
+- `delete Error.isError; "isError" in Error` aborts at run time.
 
 ### Quality criteria
 
