@@ -65,7 +65,8 @@ export function dynamicObjectConstruction(
 /** ToObject of a with receiver. Unlike Object(value), a nullish value throws. */
 export function dynamicWithObject(b: RealmConstructionBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
   const value = instr.args[0]!;
-  return b.kindChain(
+  // ToObject preserves a Proxy itself. HasBinding and the selected reference perform the traps.
+  return b.answeringProxies.kindChain(
     instr,
     value,
     instr.result!,
