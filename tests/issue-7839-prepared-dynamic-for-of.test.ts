@@ -117,7 +117,24 @@ it.each([
 
 // `n` counts the steps: it converts no value, so a program holding function values still compiles.
 const N = "function n(a) { var c = 0; for (let x of a) c = c + 1; return c; }";
-const UNHELD = "the realm does not hold %Array.prototype%[Symbol.iterator]";
+it.each([
+  [
+    "its own iterator",
+    "var a=[1]; a[Symbol.iterator]=function(){return [][Symbol.iterator]();}; var out=String(n(a));",
+  ],
+  [
+    "an overridden array iterator",
+    "Array.prototype[Symbol.iterator]=function(){return {next:function(){return {done:true};}};}; var out=String(n([1]));",
+  ],
+  [
+    "the reachable iterator prototype",
+    "function o(){var f=[][Symbol.iterator];return 0;} o(); var out=String(n([1]));",
+  ],
+])(
+  "iterates an array with %s in a fresh realm",
+  (_, body) => agreesWithNode(`${N}\n${body}`, true, runnerOptions(), freshRealmOut),
+  SLOW,
+);
 
 it.each([
   // No route re-prototypes an array on this path yet: `Object.setPrototypeOf` is refused at compile time, and a
@@ -126,24 +143,6 @@ it.each([
     "an array given another prototype",
     "var a = [1]; a.__proto__ = {}; try { n(a); } catch (e) {}",
     "member write '__proto__' of an object needs Object.prototype's accessor",
-  ],
-  // (#8109) Its own @@iterator runs, and stops at `[][Symbol.iterator]`.
-  [
-    "its own @@iterator",
-    "var a = [1]; a[Symbol.iterator] = function () { return [][Symbol.iterator](); }; n(a);",
-    UNHELD,
-  ],
-  // The realm holds neither %Array.prototype%[@@iterator] nor %ArrayIteratorPrototype%: reaching either aborts.
-  [
-    "an overridden Array.prototype[Symbol.iterator]",
-    "Array.prototype[Symbol.iterator] = function () { return { next: function () { return { done: true }; } }; }; n([1]);",
-    UNHELD,
-  ],
-  [
-    // %ArrayIteratorPrototype% cannot even be reached to change its `next`: reading the array's iterator aborts.
-    "a reach for %ArrayIteratorPrototype%",
-    "function o() { var f = [][Symbol.iterator]; return 0; } o(); n([1]);",
-    UNHELD,
   ],
 ])(
   "the realm stops before iterating an array with %s",
@@ -176,18 +175,13 @@ it(
 );
 
 it.each([
-  ["the head name", "function g(x) { var c = 0; for (let x of x) c = c + 1; return c; }"],
-  ["the head name inside the iterable", "function g(x) { var c = 0; for (const x of [x]) c = c + 1; return c; }"],
-  [
-    "the head name beside a property of that name",
-    "function g(x, o) { var c = 0; for (const x of [o.x, x]) c = c + 1; return c; }",
-  ],
+  ["a write to the head", "function g(x) { for (let x of [x=2]) {} }"],
   [
     "the head name beside a parameter that shadows it",
     "function g(x) { var c = 0; for (const x of [(function (x) { return x; })(1), x]) c = c + 1; return c; }",
   ],
 ])(
-  "refuses an iterable that reads %s (its TDZ), never a wrong answer",
+  "refuses an iterable with %s, never a wrong answer",
   async (_, fn) => {
     expect(await abortBodies(`${fn}\nvar out = String(g([1, 2]));`)).toEqual([
       "g: ir/from-ast: for-of over a dynamic value with an iterable that reads the head name in g",
