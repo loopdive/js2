@@ -3,8 +3,8 @@ import { ts } from "../../ts-api.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { isLexicalBindingWrite, isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import type { ScopeBinding } from "../from-ast.js";
-import { irDynamic, irVal, type IrValueId } from "../nodes.js";
+import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
+import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 
 export type LexicalForInHead = "tdz" | "value" | "slot" | "cell";
@@ -99,4 +99,20 @@ export function bindLexicalForInKey(
   } else {
     scope.set(name, { kind: "local", value: key, type });
   }
+}
+
+/** #2952, #7106, #7377. The key ABI is externref. A private slot can view it
+ * as a host string or as a boxed native string. Direct binding writes need
+ * the dynamic carrier itself. An abrupt call target needs no slot or view. */
+export function forInKeyCarrier(
+  resolver: IrFromAstResolver | undefined,
+  privateSlot: boolean,
+  requiresDynamic: boolean,
+) {
+  const hostString = resolver?.resolveString?.()?.kind === "externref";
+  const dynamic = !hostString && resolver?.dynamicCarrierIsExternref?.() === true;
+  if (requiresDynamic && !dynamic)
+    demoteToLegacy("body-shape-rejected", "for-in lexical or with-record binding requires dynamic key representation");
+  const asType: IrType | undefined = hostString ? { kind: "string" } : dynamic ? irDynamic() : undefined;
+  return { keyType: !privateSlot && dynamic ? irDynamic() : irVal({ kind: "externref" }), asType };
 }

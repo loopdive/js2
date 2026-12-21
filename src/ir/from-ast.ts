@@ -72,7 +72,12 @@ import {
   type StringMethodResult,
 } from "./strings/string-method-surface.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
-import { bindLexicalForInKey, forInDeclaration, type LexicalForInHead } from "./bindings/for-in-lexical.js";
+import {
+  bindLexicalForInKey,
+  forInDeclaration,
+  forInKeyCarrier,
+  type LexicalForInHead,
+} from "./bindings/for-in-lexical.js";
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
@@ -471,6 +476,7 @@ import {
 } from "./functions/effective-type-annotations.js";
 import { admittedOpenCarrierHome, admittedOwnPropertyCallMethod } from "./selection-admissions.js";
 import { irClosureSignatureFromFunctionTypeNode } from "./functions/closure-signature-from-type-node.js";
+import { callAssignmentTarget, callTargetMutation, failCallTarget } from "./bindings/call-assignment-target.js";
 import { expressionStatementMutatesAtTopLevel, peelAssignmentChain } from "./bindings/assignment-statement-shape.js";
 import {
   mixedPrimitiveConditionalArms,
@@ -5067,6 +5073,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   if (ts.isParenthesizedExpression(expr)) {
     return lowerExpr(expr.expression, cx, hint);
   }
+  const invalidCall = callTargetMutation(expr, cx, lowerExpr);
+  if (invalidCall !== undefined) return invalidCall;
   // (#3583) Type-erased assertion wrappers emit nothing at runtime, so lowering
   // is the operand's lowering under the SAME hint — the hint comes from the
   // consuming context (declared type / param ABI / return ABI), which is what
@@ -10507,6 +10515,7 @@ function lowerStatementMutation(expression: ts.Expression, cx: LowerCtx): boolea
   const expr = peelParensExpr(expression);
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerStatementMutation(expr, cx));
+  if (callTargetMutation(expr, cx, lowerExpr) !== undefined) return true;
   if (lowerObjectEnvironmentExpression(expr, cx) !== undefined) return true;
   if (ts.isBinaryExpression(expr)) {
     const op = expr.operatorToken.kind;
@@ -11000,10 +11009,11 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   if (!plan)
     demoteToLegacy("body-shape-rejected", `ir/from-ast: dynamic for-in runtime is unavailable in ${cx.funcName}`);
   if (cx.unselected && hoisting.hasEmptyForInIteration(stmt, (id) => isGlobalUndefinedRead(id, cx))) return;
-  const head = forInHead(stmt, cx);
-  const lexical = head.lexical;
+  const callTarget = callAssignmentTarget(stmt.initializer, cx);
+  const head = callTarget ? undefined : forInHead(stmt, cx);
+  const lexical = head?.lexical;
   if (lexical === "tdz") {
-    emitBindingReferenceError(cx.builder, head.name.text, true);
+    emitBindingReferenceError(cx.builder, head!.name.text, true);
     return;
   }
   const receiver = forInReceiver(stmt.expression, cx);
@@ -11015,42 +11025,25 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   const counterSlot = cx.builder.declareSlot("__forin_i", { kind: "i32" });
   // The loop keeps the key in a slot of its own only where the head names no binding (`forInHead`).
   const keySlot =
-    head.target || head.lexical || head.throughRecords
+    !head || head.target || head.lexical || head.throughRecords
       ? undefined
       : cx.builder.declareSlot(`__forin_${head.name.text}`, { kind: "externref" });
   cx.builder.emitSlotWrite(counterSlot, cx.builder.emitConst({ kind: "i32", value: 0 }, i32));
 
-  // #2952 slice 6c — the head binding is now READABLE in the body. The key
-  // helper hands back an externref; when the active string carrier IS the
-  // host externref (`resolveString()`), that value is interchangeable with an
-  // `IrType.string`, so tag the binding `asType: string` and identifier reads
-  // compose with the ordinary string ops — the same `asType` idiom
-  // `lowerForOfString` uses for its `(ref $AnyString)` element slot. On a
-  // native-strings lane the carriers differ, so the tag is withheld and the
-  // selector's `forInHeadValueIsHostString` gate keeps head-value uses off
-  // the IR path entirely (fail-closed, not claim-then-demote).
-  const headIsHostString = cx.resolver?.resolveString?.()?.kind === "externref";
-  // (#7106 propertyHelper) On a native-strings lane the key externref IS the
-  // non-fast dynamic carrier of the key string (`emitBox` of a native string
-  // is `extern.convert_any`), so the head reads as `dynamic` — the selector's
-  // `forInHeadValueIsDynamicCarrier` admits exactly this lane.
-  const headIsDynamicCarrier = !headIsHostString && cx.resolver?.dynamicCarrierIsExternref?.() === true;
-  // (#7377) A binding takes the key as the dynamic value it is on the externref-carrier lane; anywhere else the
-  // store refuses the externref by name.
-  const keyType =
-    (head.target || head.lexical || head.throughRecords) && headIsDynamicCarrier ? irDynamic() : externref;
-  if ((head.lexical || head.throughRecords) && !headIsDynamicCarrier)
-    demoteToLegacy("body-shape-rejected", "for-in lexical or with-record binding requires dynamic key representation");
+  const { keyType, asType } = forInKeyCarrier(
+    cx.resolver,
+    keySlot !== undefined,
+    !!(head?.lexical || head?.throughRecords),
+  );
   lowerCountedLoop(stmt, cx, {
     cond: () => cx.builder.emitBinary("i32.lt_s", cx.builder.emitSlotRead(counterSlot), length, i32),
     step: (bodyCx) => {
-      if (keySlot !== undefined)
+      if (head && keySlot !== undefined)
         bodyCx.scope.set(head.name.text, {
           kind: "slot",
           slotIndex: keySlot,
           type: externref,
-          ...(headIsHostString ? { asType: { kind: "string" } as IrType } : {}),
-          ...(headIsDynamicCarrier ? { asType: irDynamic() } : {}),
+          ...(asType ? { asType } : {}),
         });
       const key = cx.builder.emitCall(plan.get, [keys, cx.builder.emitSlotRead(counterSlot)], keyType);
       // Two write positions, on purpose. The loop's own slot is written before `has`: nothing outside the loop reads
@@ -11060,6 +11053,10 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
       if (keySlot !== undefined) cx.builder.emitSlotWrite(keySlot, key);
       const live = cx.builder.emitCall(plan.has, [receiver, key], IR_BOOL);
       const liveBody = cx.builder.collectBodyInstrs(() => {
+        if (!head) {
+          failCallTarget(callTarget!, bodyCx, lowerExpr);
+          return;
+        }
         if (lexical) bindLexicalForInKey(lexical, head.name.text, key, cx.builder, bodyCx.scope);
         else if (head.throughRecords) objectEnvironmentPut(head.name, bodyCx)!(key);
         else if (head.target)
@@ -12016,6 +12013,8 @@ function lowerForOfDynamic(stmt: ts.ForOfStatement, cx: LowerCtx, iterableV: IrV
  */
 function forOfHeadStore(stmt: ts.ForOfStatement, cx: LowerCtx): (value: IrValueId, bodyCx: LowerCtx) => void {
   const init = stmt.initializer;
+  const callTarget = callAssignmentTarget(init, cx);
+  if (callTarget) return (_, bodyCx) => failCallTarget(callTarget, bodyCx, lowerExpr);
   if (!ts.isVariableDeclarationList(init))
     return isAssignmentPattern(init)
       ? (value, bodyCx) => lowerDynamicAssignment(init, value, bodyCx)
