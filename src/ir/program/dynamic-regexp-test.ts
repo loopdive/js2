@@ -22,7 +22,8 @@ import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js
 import { type Arm, I32, booleanConst, holdsObject } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import { regexpSearchResult } from "./regexp-search-result.js";
-import { globalMatch } from "./regexp-global-match.js";
+import { flagsString, globalMatch } from "./regexp-global-match.js";
+import { everyMatch, firstMatch, functionReplace } from "./regexp-function-replace.js";
 import { stringReplace } from "./dynamic-string-replace.js";
 import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
 import { REGEXP_GLOBAL_ANSWER } from "../../shared/contracts/regexp-global-answer.js";
@@ -73,12 +74,16 @@ export function regexpExec(b: ObjectStaticBuilders, call: BuiltinCall, result: I
 
 /**
  * (#7700) String.prototype.replace past RequireObjectCoercible: where `searchValue` is a realm RegExp, its @@replace
- * (§22.2.6.11) for the realm's own `exec` and a string replacement. ToString(this), IsCallable then ToString of
- * `replaceValue`, the flags read ({@link ownProtocol}), then the realm's search loop: from 0 for a global RegExp, whose
- * `lastIndex` the spec neither reads nor converts, else from ToNumber(lastIndex). (#7931) Any other search value is a
- * string search (`dynamic-string-replace.ts`), except in a program that names Symbol (any object may hold its own
- * @@replace) and for %RegExp.prototype% or an heir of it, whose @@replace is the realm's. A function replacement of a
- * RegExp search and a RegExp with an own property besides `lastIndex` are the run-time abort.
+ * (§22.2.6.11) for the realm's own `exec`. ToString(this), IsCallable of `replaceValue`, then the flags read
+ * ({@link ownProtocol}) and the realm's global answer ({@link byGlobal}). A string replacement is ToString, then the
+ * realm's search loop: from 0 for a global RegExp, whose `lastIndex` the spec neither reads nor converts, else from
+ * ToNumber(lastIndex). (#8347) A function replacement collects the realm exec's results (every match from 0, or the
+ * one from `lastIndex`) and calls the function for each (`regexp-function-replace.ts`) through the dispatcher's
+ * argument list; it needs the realm's `exec`, which a program whose RegExp literals may need indices withholds, and
+ * is tested for only in a program whose `replace` calls may pass one. (#7931) Any other search value is a string search
+ * (`dynamic-string-replace.ts`), except in a program that names Symbol (any object may hold its own @@replace) and
+ * for %RegExp.prototype% or an heir of it, whose @@replace is the realm's. A RegExp with an own property besides
+ * `lastIndex` is the run-time abort.
  */
 export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const {
@@ -106,14 +111,30 @@ export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result
     ...argumentString(b, instr, replacement, template),
     ...ownProtocol(b, search, unsupported, byGlobal(b, fromZero, fromLastIndex), r),
   ];
+  const exec: Arm = (r) => builtinExec(b, instr, search, subject, "js.object.regexp-exec", [], r);
+  const functional = (replaceValue: IrValueId): Arm => {
+    if (!holdsRegExpExec(b.program.objects))
+      return unsupported("with a function replacement, in a program whose RegExp literals may need indices");
+    const results = everyMatch(b, instr, search, subject, exec);
+    return (r) => {
+      const collected = b.fresh();
+      return [
+        ...ownProtocol(b, search, unsupported, byGlobal(b, results, firstMatch(b, instr, exec)), collected),
+        ...functionReplace(b, instr, replaceValue, subject, collected, r),
+      ];
+    };
+  };
   const strings: Arm = (r) => {
     const conversion = argumentString(b, instr, receiver, subject);
-    if (replacement === undefined) return [...conversion, ...replaced(r)];
-    const callable = b.fresh();
+    // (#8347) Only a program whose `replace` calls may pass a function tests for one (`argumentLists`, the fact that
+    // installs the list's reader): the kinds of a carried string literal cannot rule it out.
+    if (replacement === undefined || !b.program.objects.argumentLists) return [...conversion, ...replaced(r)];
+    const callable = b.holds(instr, replacement, ["function"]);
     return [
       ...conversion,
-      ...b.anyKind(instr, ["function"], replacement, callable),
-      b.branch(callable, unsupported("with a function replacement"), replaced, r, CARRIER),
+      ...(callable.known === false
+        ? replaced(r)
+        : [...callable.instrs, b.branch(callable.cond, functional(replacement), replaced, r, CARRIER)]),
     ];
   };
   const prototype = identityTest(
@@ -466,7 +487,7 @@ export function regexpMatchOrSearch(
   if (b.program.objects.namesSymbol) return unsupported(`in a program that may override Symbol.${method}`)(result);
   if (!holdsRegExpExec(b.program.objects))
     return unsupported("in a program whose RegExp literals may need indices")(result);
-  const [subject, name, key, flags, text, ref, reg] = Array.from({ length: 7 }, b.fresh);
+  const [subject, flags, reg] = Array.from({ length: 3 }, b.fresh);
   const builtin: Arm = (r) =>
     requireRegExp(
       b,
@@ -487,15 +508,9 @@ export function regexpMatchOrSearch(
     );
   const match: Arm = (r) => {
     if (method === "search") return regexpSearchResult(b, instr, reg, once, r);
-    const body: IrInstr[] = [
-      b.text("flags", name),
-      carried(name, key),
-      realmCall("js.object.get", [reg, key, reg], flags),
-      ...b.stringOf(instr, flags, text),
-      carried(text, ref),
-    ];
-    const global = holdsLiteral(b, body, ref, "g");
-    return [...body, b.branch(global, (v) => globalMatch(b, instr, reg, subject, ref, once, v), once, r, CARRIER)];
+    const body = flagsString(b, instr, reg, flags);
+    const global = holdsLiteral(b, body, flags, "g");
+    return [...body, b.branch(global, (v) => globalMatch(b, instr, reg, subject, flags, once, v), once, r, CARRIER)];
   };
   const fresh: Arm = (r) => {
     const [source, empty, sourceRef, flagsRef, made, outside] = Array.from({ length: 6 }, b.fresh);

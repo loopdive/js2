@@ -19048,6 +19048,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/regexp-function-replace.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/regexp-search-result.ts",
       "state": "clean",
       "layer": "ir-program"
