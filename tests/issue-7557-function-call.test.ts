@@ -236,6 +236,15 @@ var out = String(w.valueOf()) + String(o.hasOwnProperty("a")) + w.toString();`,
 describe("#7557 — onto #7580 agrees with node", () => {
   it.each([
     [
+      "Array.prototype.reverse reached by call mutates and returns the receiver",
+      'var a = Array(1, 2); var out = String(Array.prototype.reverse.call(a) === a) + ":" + a[0] + ":" + a[1];',
+    ],
+    ["a call of Function.prototype by name", "var out = typeof Function.prototype(1);"],
+    [
+      "a function's ToString where only the root's toString is written (never the root's answer)",
+      'var P = Function.prototype; Object.prototype.toString = function () { return "R"; }; var f = function () {}; var out = String(f);',
+    ],
+    [
       "a toString written on Function.prototype answers every function, where the root holds its own",
       `Function.prototype.toString = function () { return "X"; }; var R = Object.prototype;
 var f = function () {}; var mk = function () { return function () {}; }; var g = function () {};
@@ -292,19 +301,11 @@ var out = String(g()) + h() + typeof Function + (g instanceof Function) + (h.con
 describe("#7557 — what ends at the run-time abort", () => {
   it.each([
     [
-      "a function's ToString where only the root's toString is written (never the root's answer)",
-      'var P = Function.prototype; Object.prototype.toString = function () { return "R"; }; var f = function () {}; String(f);',
-    ],
-    [
       "a run-time radix outside 2 to 36",
       "var n = new Number(255); n.foo = Number.prototype.toString; try { n.foo(37); } catch (e) {}",
     ],
     // (#7737) A sloppy callee's undefined or primitive receiver is the global object or ToObject's wrapper now.
     ["a read of Function.prototype.toString", "var t = Function.prototype.toString;"],
-    [
-      "an Array.prototype method's missing body, reached by call",
-      "var a = Array(1, 2); Array.prototype.reverse.call(a);",
-    ],
     [
       "an own-property query of Function.prototype through call (its key unknown to the site)",
       'var f = function () {}; Object.prototype.hasOwnProperty.call(Function.prototype, "call");',
@@ -342,12 +343,3 @@ it(
   },
   SLOW,
 );
-
-describe("#7557 — what refuses", () => {
-  it.each([["a call of Function.prototype by name", "var k = function () {}; k(); Function.prototype(1);"]])(
-    "%s",
-    async (_label, source) => {
-      await refusal(source, runnerOptions());
-    },
-  );
-});

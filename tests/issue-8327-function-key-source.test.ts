@@ -5,6 +5,8 @@ import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./help
 import { runInNewContext, constants } from "node:vm";
 
 it.each([
+  "if(String(f)!=='function /* kept */ f ( ) {}')throw 1; function /* kept */ f ( ) {}",
+  "function f() {} if(f+1!=='function f() {}1')throw 1;",
   "var f=function /* exact */ ( ) { return 1; }; if(String(f)!=='function /* exact */ ( ) { return 1; }') throw 1;",
   "var f=() => 5; if(String(f)!=='() => 5') throw 1;",
   "class C { [function () {}](){return 2;} static [() => 4](){return 3;} } if(new C()['function () {}']()!==2 || C['() => 4']()!==3)throw 1;",

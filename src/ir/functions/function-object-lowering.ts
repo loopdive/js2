@@ -240,7 +240,9 @@ export function emitFunctionObjectInit(
   const identity = asciiPrefixMethodIdentity(fn);
   const source =
     !identity &&
-    (ts.isFunctionExpression(fn) || ts.isArrowFunction(fn)) &&
+    (ts.isFunctionExpression(fn) ||
+      ts.isArrowFunction(fn) ||
+      (ts.isFunctionDeclaration(fn) && fn.body && !fn.modifiers?.length)) &&
     fn.pos >= 0 &&
     (fn.flags & ts.NodeFlags.JavaScriptFile) !== 0
       ? fn.getText()
