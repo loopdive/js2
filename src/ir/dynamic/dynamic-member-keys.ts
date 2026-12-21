@@ -41,7 +41,7 @@ interface MemberKeyContext {
 }
 
 /** (#7106 S1c, #7354 O3) A raw externref receiver, which a member read or write boxes onto the dynamic carrier. */
-export function isRawExternrefReceiver(recvType: IrType, cx: MemberKeyContext): boolean {
+export function isRawExternrefReceiver(recvType: IrType, cx: Pick<MemberKeyContext, "resolver">): boolean {
   return asVal(recvType)?.kind === "externref" && cx.resolver?.stringIsExternref?.() !== true;
 }
 

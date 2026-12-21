@@ -10,7 +10,6 @@ import { prototypeMethodCandidate } from "../analysis/prototype-method-targets.j
 import { planRegExpLineTerminatorRange } from "../analysis/regexp-line-terminator-range.js";
 import { lowerRegExpLineTerminatorRange } from "../regexp/regexp-range-test-lowering.js";
 import { asciiPrefixMethodIdentity } from "../analysis/ascii-prefix-loop.js";
-import { NATIVE_STRING_METHOD_NAMES } from "../program/builtin-prototype-keys.js";
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
 import { ts } from "../../ts-api.js";
 import { isSyncGeneratorFunction } from "../async/generator-selection.js";
@@ -39,6 +38,7 @@ import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 import { describeIrType } from "../describe-ir-type.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { realmIntrinsicRead } from "../bindings/identifier-read.js";
+import { isRawExternrefReceiver } from "../dynamic/dynamic-member-keys.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
@@ -276,7 +276,16 @@ export function onPreparedDynamicLane(resolver: LaneResolver): boolean {
   return createsFunctionObjects(resolver);
 }
 
-/** Reads a held primitive method through its mutable realm prototype. */
+/**
+ * (#8266) A string, number or Boolean receiver by its static type. Its member is GetV's (§7.3.3): ToObject's wrapper
+ * owns no key but a string's indices and `length`, so the read reaches the realm's mutable wrapper prototype.
+ */
+function primitiveReceiver(receiver: ts.Expression, checker: ts.TypeChecker): boolean {
+  const flags = checker.getTypeAtLocation(receiver).flags;
+  return (flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0;
+}
+
+/** Reads a primitive receiver's method ({@link primitiveReceiver}) through its mutable realm prototype. */
 export function primitiveRealmMethodCall(
   access: ts.PropertyAccessExpression,
   checker: ts.TypeChecker | undefined,
@@ -289,7 +298,7 @@ export function primitiveRealmMethodCall(
       checker !== undefined && (checker.getTypeAtLocation(access.expression).flags & ts.TypeFlags.NumberLike) !== 0
     );
   }
-  if (!NATIVE_STRING_METHOD_NAMES.has(method) || !checker) return false;
+  if (!checker) return false;
   // The new primitive-receiver route can run only the realm's default Unicode mapping.
   // Stored methods and dynamic receivers already use identity dispatch, whose runtime guard
   // distinguishes the omitted locale from an explicit locale that needs Intl.
@@ -300,21 +309,42 @@ export function primitiveRealmMethodCall(
       if (!ts.isVoidExpression(first) && !isUnshadowedUndefined(first)) return false;
     }
   }
-  const flags = checker.getTypeAtLocation(access.expression).flags;
-  return (flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0;
+  return primitiveReceiver(access.expression, checker);
 }
 
-/** The dynamic call protocol evaluates the receiver, reads its current property, then evaluates the arguments. */
+/** What the carrier-route predicates read: the lane, the string representation and the static types. */
+type CarrierRouteContext = {
+  readonly checker?: ts.TypeChecker;
+  readonly resolver?: Pick<IrFromAstResolver, "createsFunctionObjects" | "stringIsExternref">;
+};
+
+/**
+ * The dynamic call protocol evaluates the receiver, reads its current property, then evaluates the arguments. On this
+ * lane a dynamic, closure, (#8266) raw externref or primitive receiver's method call takes it.
+ */
 export function usesCarrierMethodCall(
   access: ts.PropertyAccessExpression,
-  cx: { readonly checker?: ts.TypeChecker; readonly resolver?: Parameters<typeof createsFunctionObjects>[0] },
+  cx: CarrierRouteContext,
   receiverType?: IrType,
 ): boolean {
   return (
     createsFunctionObjects(cx.resolver) &&
     (receiverType?.kind === "dynamic" ||
       receiverType?.kind === "closure" ||
+      (receiverType !== undefined && isRawExternrefReceiver(receiverType, cx)) ||
       primitiveRealmMethodCall(access, cx.checker, receiverType))
+  );
+}
+
+/**
+ * (#7106 S1c, #8266) A member read (`recv.k`, `recv[k]`) whose receiver the dynamic reader takes on the carrier: a raw
+ * externref, or on this lane a primitive ({@link primitiveReceiver}). The caller boxes it, or refuses by name a value
+ * the carrier has no box for.
+ */
+export function usesCarrierMemberRead(receiver: ts.Expression, receiverType: IrType, cx: CarrierRouteContext): boolean {
+  return (
+    isRawExternrefReceiver(receiverType, cx) ||
+    (createsFunctionObjects(cx.resolver) && cx.checker !== undefined && primitiveReceiver(receiver, cx.checker))
   );
 }
 

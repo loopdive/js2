@@ -5,7 +5,7 @@
 // For reachable prototypes, exercise the actual realm identity instead (#7979).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compile, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
-import { abortBodies, abortsAtRunTime, agreesWithNode } from "./helpers/prepared-node-agreement.js";
+import { abortBodies, abortsAtRunTime, agreesWithNode, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 const options = (): Test262CompileOptions =>
   ({
@@ -37,7 +37,8 @@ describe("#7354 M1 — Prepared access to built-in prototypes", () => {
     [
       "a number literal's constructor",
       "function f(){ return (1).constructor; } f();",
-      "ir/from-ast: property access .constructor on f64 is not in slice 2 (f)",
+      // (#8266) A number's member is read from Number.prototype, which this program does not hold.
+      "dynamic operation member read 'constructor' of a number needs Number.prototype's properties has no Prepared intrinsic",
     ],
   ])(
     "refuses %s",
@@ -74,7 +75,13 @@ describe("#7354 M1 — Prepared access to built-in prototypes", () => {
     ]),
     // (#7930) Object.getPrototypeOf answers a primitive only through a wrapper prototype the program already obtains.
     ["Object.getPrototypeOf of a primitive", "function f(){ return Object.getPrototypeOf(1); } f();"],
-    // (#7608) globalThis is a value; its [[Prototype]] is a link the realm does not name.
-    ["the global object's prototype", "function f(){ return Object.getPrototypeOf(globalThis); } f();"],
   ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), 180_000);
+
+  // (#7608, #8143) globalThis is a value. Since #8143 made it a realm object, its [[Prototype]] is the realm's
+  // Object.prototype: ES5 §15.1 leaves the global object's [[Prototype]] to the implementation (node's is another
+  // object, so this is no Node agreement).
+  it("answers the global object's prototype with the realm's Object.prototype", async () => {
+    const source = "function f(){ return Object.getPrototypeOf(globalThis); } if (f() !== Object.prototype) throw 1;";
+    expect(await runPrepared(source)).toBe("returned");
+  }, 180_000);
 });

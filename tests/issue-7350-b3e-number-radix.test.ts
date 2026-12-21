@@ -157,10 +157,23 @@ describe("#7350 B3e — named run-time aborts", () => {
   );
 });
 
-describe("#7350 B3e — typed-number receivers still refuse (out of scope)", () => {
+// (#8266) A typed number's method is GetV's (§7.3.3): it is read from the realm's Number.prototype, which a program
+// holds once it can reach it (`new Number(…)`), and refused by name in a program that holds none.
+describe("#7350 B3e, #8266 — typed-number receivers", () => {
+  it.each(
+    atBothLevels([
+      [
+        "a literal and a variable",
+        "var w = new Number(0); var n = 255; var out = (255).toString(16) + n.toString(2) + n.toString() + (0.5).toString(2);",
+      ],
+    ]),
+  )("agree: %s", (_name, body) => agrees(body), SLOW);
   it.each(["var out = (255).toString(16);", "var n = 255; var out = n.toString();"])(
-    "%s",
-    async (body) => expect(await refusal(body + CALLS, runnerOptions())).toContain("on f64 not in slice 4"),
+    "refuse without Number.prototype: %s",
+    async (body) =>
+      expect(await refusal(body + CALLS, runnerOptions())).toContain(
+        "member read 'toString' of a number needs Number.prototype's properties",
+      ),
     SLOW,
   );
 });

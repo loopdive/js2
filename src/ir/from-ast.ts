@@ -6192,15 +6192,8 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
     return cx.builder.emitFnctorGet(recv, plan.shape, propName);
   }
 
-  if (recvType.kind === "string") {
-    if (!stringMemberReadLowerable(propName)) {
-      demoteToLegacy(
-        "property-access-unsupported",
-        `ir/from-ast: .${propName} on string is not in slice 2 (${cx.funcName})`,
-      );
-    }
+  if (recvType.kind === "string" && stringMemberReadLowerable(propName))
     return cx.builder.emitStringLen(recv, inferStringEncoding(expr.expression, cx));
-  }
 
   if (recvType.kind === "object") {
     // Slice 2 — named field read on a known shape.
@@ -6362,13 +6355,12 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
     return dynamicNamedPropertyRead(recv, propName, cx);
   }
   // (#7106 S1c) A raw externref receiver — the catch binding (`err.name`), a
-  // #7128 open carrier, a host handle — is the host carrier unboxed: box it
-  // into the canonical dynamic carrier (identity on the host strategy,
-  // `__any_from_extern` on gc) and take the same unified reader. Admitted by
-  // the selector for catch bindings and open carriers only.
-  if (isRawExternrefReceiver(recvType, cx)) {
-    return dynamicNamedPropertyRead(cx.builder.emitBox(recv, irDynamic()), propName, cx);
-  }
+  // #7128 open carrier (the two the selector admits), a host handle — is the
+  // host carrier unboxed: box it into the canonical dynamic carrier (identity
+  // on the host strategy, `__any_from_extern` on gc) and take the same unified
+  // reader, as (#8266) a primitive does on the Prepared lane (GetV, §7.3.3).
+  if (functionObjects.usesCarrierMemberRead(expr.expression, recvType, cx))
+    return dynamicNamedPropertyRead(memberCarrier(recv, expr.expression, cx), propName, cx);
 
   demoteToLegacy(
     "property-access-unsupported",
@@ -6524,7 +6516,7 @@ function lowerOrdinaryObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerC
       else value = lowerExpr(property.initializer, cx, IR_F64);
     } else if (ts.isShorthandPropertyAssignment(property)) value = lowerExpr(property.name, cx, IR_F64);
     else demoteToLegacy("body-shape-rejected", "unsupported ordinary descriptor member");
-    defineLiteralData(cx.builder, object, key, value, boundaryBox(value, cx.builder.typeOf(value), cx, true));
+    defineLiteralData(cx.builder, object, key, value, boundaryBox(value, cx.builder.typeOf(value), cx));
   }
   return object;
 }
@@ -7232,10 +7224,10 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
 
   // #3053 U1 / #2949 S5.4 — indexed read `recv[key]` on a dynamic receiver: the unified reader (#3053 U0), a
   // string-literal key as `.k`'s, (#7579) any other key the dynamic value its access converts (as a write's key).
-  // (#7557) A string-literal key on a raw externref receiver is the named read `recv.key` (`lowerPropertyAccess`).
+  // (#7557, #8266) A string-literal key on a raw externref or primitive receiver is the named read `recv.key`.
   if (
     recvType.kind === "dynamic" ||
-    isRawExternrefReceiver(recvType, cx) ||
+    functionObjects.usesCarrierMemberRead(expr.expression, recvType, cx) ||
     nativeIteratorReceiver(recvType, arg, cx)
   ) {
     const carrier = memberCarrier(recv, expr.expression, cx);
@@ -16815,15 +16807,14 @@ function lowerGeneratorClosureStart(
 // ---------------------------------------------------------------------------
 
 /**
- * A number or, where the position admits one (#7354 O1: an ordinary object's member, not a throw), a Boolean crossing
- * into an externref position under the number-boundary projection (the `numericThrow` option): its boundary box, never
- * a dynamic value, so a program without one stays free of them. `null` everywhere else.
+ * A number or a Boolean crossing into an externref position (#7354 O1 an ordinary object's member, #8266 a thrown
+ * value) under the number-boundary projection (the `numericThrow` option): its boundary box, never a dynamic value, so
+ * a program without one stays free of them. `null` everywhere else.
  */
-function boundaryBox(value: IrValueId, type: IrType, cx: LowerCtx, admitsBoolean: boolean): IrValueId | null {
+function boundaryBox(value: IrValueId, type: IrType, cx: LowerCtx): IrValueId | null {
   if (cx.numericThrow !== "number-boundary" || type.kind !== "val") return null;
   if (type.val.kind === "f64" && (type.signed ?? true)) return cx.builder.emitIntrinsic("js.number.box", [value]);
-  if (admitsBoolean && type.val.kind === "i32" && type.val.boolean === true)
-    return cx.builder.emitIntrinsic("js.boolean.box", [value]);
+  if (type.val.kind === "i32" && type.val.boolean === true) return cx.builder.emitIntrinsic("js.boolean.box", [value]);
   return null;
 }
 
@@ -16834,11 +16825,10 @@ function boundaryBox(value: IrValueId, type: IrType, cx: LowerCtx, admitsBoolean
  *
  * Coercion strategy mirrors the legacy
  * `compileThrowStatement` in `src/codegen/statements/exceptions.ts`:
- *   - f64                      → `js.number.box` only under the explicit
- *                                 numericThrow semantic projection. Its
- *                                 provider is checked during preparation.
- *   - f64 without projection / i32
- *                              → the historical typed legacy refusal.
+ *   - f64 / Boolean i32        → `js.number.box` / (#8266) `js.boolean.box`
+ *                                 only under the explicit numericThrow
+ *                                 semantic projection ({@link boundaryBox}).
+ *   - f64 / i32 without it     → the historical typed legacy refusal.
  *   - externref                → no-op; passed through.
  *   - object / class /
  *     closure / string / ref / ref_null
@@ -16861,13 +16851,13 @@ function lowerThrowStatement(stmt: ts.ThrowStatement, cx: LowerCtx): void {
   }
   const value = lowerExpr(stmt.expression, cx, irVal({ kind: "externref" }));
   const valueType = cx.builder.typeOf(value);
-  const boxed = boundaryBox(value, valueType, cx, false);
+  const boxed = boundaryBox(value, valueType, cx);
   if (boxed !== null) {
     cx.builder.emitThrow(boxed);
     return;
   }
   if (!throwOperandAdmissible(irOperandFamily(valueType, stmt.expression))) {
-    // Slice 9 still defers numerics (they need a box helper). Class instances
+    // Slice 9 still defers an unboxed number or Boolean. Class instances
     // are lowered again (#4097): #4035 declined them for a render gap that the
     // `__exn_render_prepare` user-class arm now closes on BOTH paths. (#7113)
     // `throwOperandAdmissible` is the rule the selector's closure walk reads.
