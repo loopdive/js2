@@ -29,6 +29,7 @@ import { isClassDefinition } from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
+import { asyncEntryCanThrow, isAsyncFunction } from "../async/generator-selection.js";
 import { selfContainedClass } from "./class-accessor-safety.js";
 import { classHeritage, isDerivedConstructor } from "./derived-constructors.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
@@ -230,6 +231,8 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
     if (ts.isPrivateIdentifier(member.name)) return "a private name";
     if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Async && member.asteriskToken)
       return "an async generator method";
+    if (asyncEntryCanThrow(member)) return "an async method whose parameter binding can throw";
+    if (isAsyncFunction(member) && holds(member, isForAwait)) return "a `for await`";
     // (#8159) The inventory owns a function made in a computed key by the class, which is no unit to lift it in.
     if (evaluatedKey(member.name) && holds(member.name, ts.isFunctionLike))
       return "a computed key that makes a function";
@@ -253,6 +256,8 @@ function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   if (holds(member, isDirectEvalCall)) return "a direct `eval` call";
   return undefined;
 }
+
+const isForAwait = (node: ts.Node): boolean => ts.isForOfStatement(node) && node.awaitModifier !== undefined;
 
 /** Whether the member's code, nested functions and arrows included (a nested class's not), holds a node `test` accepts. */
 function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {

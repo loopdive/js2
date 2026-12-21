@@ -15,7 +15,7 @@
 // the frame as the awaited promises settle (`dynamic-async-functions.ts`).
 
 import { IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
-import { ts } from "../../ts-api.js";
+import type { ts } from "../../ts-api.js";
 import type { ArgumentsFrame } from "../functions/arguments-object.js";
 import { unframedGeneratorBody } from "./async-linear-prepare.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -132,19 +132,6 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
     ? cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_START), [generator], irDynamic())!
     : generator;
   cx.builder.terminate({ kind: "return", values: [result] });
-}
-
-/**
- * (#8333) An async function's entry runs before its coroutine starts, so a throw of its parameter binding (a default's
- * initializer, a pattern's read) would leave the call where §27.7.5.1 rejects the promise: such a function refuses by
- * name until its binding runs in the coroutine.
- */
-export function refuseThrowingAsyncEntry(parameters: readonly ts.ParameterDeclaration[], name: string): void {
-  if (parameters.some((parameter) => parameter.initializer !== undefined || !ts.isIdentifier(parameter.name)))
-    demoteToLegacy(
-      "body-shape-rejected",
-      `ir/from-ast: an async function whose parameter binding can throw must reject its promise (${name})`,
-    );
 }
 
 /** The arguments count `cx`'s entry took, where it has an arguments object; one read by index or as an object refuses. */

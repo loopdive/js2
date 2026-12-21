@@ -581,6 +581,7 @@ import type { TopLevelThisPlan } from "./functions/this-binding.js";
 import { ordinaryElementKey } from "./objects/element-key.js";
 import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./classes/class-values.js";
 import {
+  asyncEntryCanThrow,
   generatorHome,
   isAsyncFunction,
   isClassFrameMethod,
@@ -16769,7 +16770,11 @@ function liftClosureBody(
   }
 
   if (isAsyncFunction(expr)) {
-    generatorClosures.refuseThrowingAsyncEntry(expr.parameters, liftedName);
+    if (asyncEntryCanThrow(expr))
+      demoteToLegacy(
+        "body-shape-rejected",
+        `ir/from-ast: an async function whose parameter binding can throw must reject its promise (${liftedName})`,
+      );
     const lowerBody = (unit: LowerCtx): void =>
       ts.isBlock(body)
         ? lowerStatementList(body.statements, unit)

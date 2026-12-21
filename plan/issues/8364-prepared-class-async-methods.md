@@ -48,10 +48,13 @@ start (#8124). An async method is the same unit shape with the coroutine flag:
   `lowerFunctionAstToIr`) ask it; no second predicate.
 - `src/ir/from-ast.ts`, `lowerFunctionAstToIr`: the existing `lowerGeneratorClosureStart` call takes the coroutine
   flag for a frame method that is no generator. No new lowering.
-- `src/ir/classes/prepared-class-refusals.ts`: the refusal narrows to "an async generator method".
+- `src/ir/classes/prepared-class-refusals.ts`: the refusal narrows to "an async generator method". What #8333 refuses
+  in a coroutine is refused here at select, before the member is claimed: a parameter binding that can throw
+  (`asyncEntryCanThrow`, now one predicate in `generator-selection.ts` for the closure and the class member) and a
+  `for await`.
 
-Reuse: everything of #8333 and #8124. Code-quality acceptance: no new function, no second class-method arm; the
-diff under `src/` is a renamed predicate and its three call sites.
+Reuse: everything of #8333 and #8124. Code-quality acceptance: no second class-method arm and no second
+"can throw" test; the diff under `src/` is a renamed predicate with its call sites, and the refusals.
 
 **Acceptance**
 
