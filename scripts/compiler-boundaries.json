@@ -19317,6 +19317,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-string-statics.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/string-method-algorithms.ts",
       "state": "clean",
       "layer": "ir-program"
