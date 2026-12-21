@@ -92,6 +92,8 @@ import {
   listsEveryOwnKey,
   provesConstructorOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
+import { TYPED_ARRAY_PROTOTYPE_ID } from "../../../runtime/contracts/realm-buffer-family.js";
+import { WELL_KNOWN_SYMBOL_IDS as symbolIds } from "../../../runtime/contracts/well-known-symbols.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { realmWrapperKinds, realmWrapperRepresentation, type NativeRealmWrappers } from "./native-realm-wrappers.js";
@@ -751,6 +753,16 @@ function operands(
         {
           singleton: tx.physicalIndex(pack.objects[index]!.global),
           hiddenKeys: shape.hidden.map((name) => literal(name)),
+          // §23.2.3 has no own @@toPrimitive. Only after a storage miss can
+          // conversion continue on the live prototype chain.
+          ...(row.id === TYPED_ARRAY_PROTOTYPE_ID
+            ? {
+                absentSymbol: [
+                  { op: "i32.const", value: symbolIds.toPrimitive },
+                  { op: "call", funcIdx: lookup.symbols.functions.box.handle },
+                ] satisfies Instr[],
+              }
+            : {}),
           ...(shape.whole ? { whole: true as const } : {}),
         },
       ];

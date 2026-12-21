@@ -36,6 +36,8 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
    */
   readonly partialObjectShapes: readonly {
     readonly singleton: number;
+    /** A well-known key proven absent initially. Live descriptors take precedence. */
+    readonly absentSymbol?: readonly Instr[];
     readonly hiddenKeys: readonly Instr[][];
     readonly whole?: true;
   }[];
@@ -329,7 +331,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       ]),
     },
   ]);
-  const shapeMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): Instr[] => [
+  const shapeMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys, absentSymbol }): Instr[] => [
     get(0),
     { op: "global.get", index: singleton },
     call(d.sameValue),
@@ -337,6 +339,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       op: "if",
       blockType: empty,
       then: [
+        ...(absentSymbol ? [get(1), ...absentSymbol, call(d.sameValue), { op: "br_if" as const, depth: 1 }] : []),
         get(1),
         { op: "any.convert_extern" },
         { op: "ref.test", typeIdx: d.propertyStringType },
