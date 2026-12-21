@@ -5,6 +5,7 @@
  * that order: the identifier read lowers by switching on the answer, and every other question about a read (the
  * `typeof` of a name nothing resolves) asks the same function, so the two cannot drift. Pure: it emits nothing.
  */
+import { GLOBAL_FUNCTION_IDS } from "../../runtime/contracts/native-realm-catalog.js";
 import ts from "typescript";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { isAmbientIntrinsicValueUse } from "../../shared/ambient-intrinsics.js";
@@ -94,6 +95,7 @@ export function classifyIdentifierRead<Binding>(
   if (moduleBinding) return { kind: "module-binding", binding: moduleBinding };
   if (resolver?.isPristineBuiltinGlobal && readsGlobalThisObject(expr, resolver.isPristineBuiltinGlobal))
     return { kind: "global-object" };
+  if (readsGlobalFunction(expr, resolver)) return { kind: "global-object-property", typeofRead: isTypeofOperand(expr) };
   const intrinsic = realmIntrinsicRead(expr, resolver);
   if (intrinsic !== undefined) return { kind: "realm-intrinsic", id: intrinsic };
   // Selector-admitted on the dynamic host-free lanes only.
@@ -149,6 +151,19 @@ export function realmIntrinsicRead(
   return method !== undefined && resolver.unboundGlobalName?.(expr) === "object-prototype"
     ? objectPrototypeMethodId(method)
     : undefined;
+}
+
+// Keep direct calls on their dedicated lowering path, especially direct eval.
+export function readsGlobalFunction(expr: ts.Identifier, resolver: IrFromAstResolver | undefined): boolean {
+  if (
+    !GLOBAL_FUNCTION_IDS.has(expr.text) ||
+    !resolver?.createsFunctionObjects?.() ||
+    !resolver.isPristineBuiltinGlobal?.(expr)
+  )
+    return false;
+  let site: ts.Expression = expr;
+  while (ts.isParenthesizedExpression(site.parent)) site = site.parent;
+  return !ts.isCallExpression(site.parent) || site.parent.expression !== site;
 }
 
 /** The build-time `typeof` answer for an absent global, from the same classification the read uses. */

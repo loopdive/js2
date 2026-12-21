@@ -38,7 +38,7 @@ import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.j
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 import { describeIrType } from "../describe-ir-type.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { realmIntrinsicRead } from "../bindings/identifier-read.js";
+import { readsGlobalFunction, realmIntrinsicRead } from "../bindings/identifier-read.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
@@ -569,6 +569,7 @@ export function readsDynamicGlobal(node: ts.Identifier, resolver: IrFromAstResol
   if (!createsFunctionObjects(resolver)) return false;
   return (
     resolver?.resolveModuleBinding?.(node)?.type.kind === "dynamic" ||
+    readsGlobalFunction(node, resolver) ||
     realmIntrinsicRead(node, resolver) !== undefined ||
     resolver?.readsScriptVarProperty?.(node) === true ||
     resolver?.unboundGlobalName?.(node) === "global-object"

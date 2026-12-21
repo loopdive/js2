@@ -46,6 +46,8 @@ import {
   DATA_VIEW_METHODS,
   SYMBOL_PROTOTYPE_ID,
   SYMBOL_PROTOTYPE_METHODS,
+  GLOBAL_FUNCTION_IDS,
+  GLOBAL_OBJECT_ID,
   DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
@@ -508,8 +510,16 @@ const WHOLE_INTRINSICS: ReadonlySet<string> = new Set([
   ITERATOR_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
 ]);
+// A global function is seeded for every named access to a held global object.
+// Preserve the miss guard for other owners of the same key.
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
-  stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));
+  stringKeys(
+    NATIVE_REALM_CATALOG.intrinsics
+      .filter(({ id }) => keep(id))
+      .flatMap(({ id, properties }) =>
+        id === GLOBAL_OBJECT_ID ? properties.filter((p) => !GLOBAL_FUNCTION_IDS.has(p.key.value)) : properties,
+      ),
+  );
 const ungatedCatalogKeys = catalogKeysWhere((id) => !GATED_INTRINSICS.has(id) && !WHOLE_INTRINSICS.has(id));
 const GATED_CATALOG_KEYS: readonly (readonly [readonly GatedFamily[], ReadonlySet<string>])[] = [
   ...GATED_INTRINSICS,

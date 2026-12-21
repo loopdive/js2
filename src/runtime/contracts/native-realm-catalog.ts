@@ -811,11 +811,24 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
 }
 /** The Script realm's global object. Unmodelled own keys still use the identity-only guard. */
 export const GLOBAL_OBJECT_ID = "%GlobalObject%";
+// These rows supply the function values. Calls through an alias retain the
+// named unavailable algorithm until the realm has that call implementation.
+const globalFunctions = [
+  callable("%eval%", "eval", 1, "eval", ["PerformEval"]),
+  callable("%parseInt%", "parseInt", 2, "parseInt", ["ToString", "ToInt32"]),
+  callable("%parseFloat%", "parseFloat", 1, "parseFloat", ["ToString"]),
+  callable("%isNaN%", "isNaN", 1, "isNaN", ["ToNumber"]),
+  callable("%isFinite%", "isFinite", 1, "isFinite", ["ToNumber"]),
+];
+export const GLOBAL_FUNCTION_IDS: ReadonlyMap<string, string> = new Map(
+  globalFunctions.map((row) => [row.callable!.initialName, row.id]),
+);
 const globalValueProperties = [
   data("NaN", { kind: "number", value: NaN }, false, false),
   data("Infinity", { kind: "number", value: Infinity }, false, false),
   data("undefined", { kind: "undefined" }, false, false),
   reference(JSON_OBJECT.name, intrinsicId(JSON_OBJECT.name)),
+  ...Array.from(GLOBAL_FUNCTION_IDS, ([name, id]) => reference(name, id)),
 ];
 const globalObjectRow: NativeRealmIntrinsic = {
   id: GLOBAL_OBJECT_ID,
@@ -1868,6 +1881,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...NATIVE_ERROR_CONSTRUCTORS.flatMap(errorRows),
     ...NATIVE_WRAPPER_CONSTRUCTORS.flatMap(wrapperRows),
     globalObjectRow,
+    ...globalFunctions,
     ...arrayRows(),
     ...dateRows(),
     ...[MATH, CONSOLE, JSON_OBJECT, REFLECT].flatMap(plainObjectRows),
@@ -1990,6 +2004,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("Date", DATE_PARSE_METHOD),
   // (#8168) Appended, so no earlier selector moves.
   realmMethodId("ArrayBuffer", ARRAY_BUFFER_IS_VIEW),
+  ...GLOBAL_FUNCTION_IDS.values(),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
