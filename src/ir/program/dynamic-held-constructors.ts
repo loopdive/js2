@@ -7,7 +7,12 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { NATIVE_WRAPPER_CONSTRUCTORS, realmConstructorId, type RealmConstructor } from "./builtin-prototype-keys.js";
+import {
+  TYPED_ARRAY_CONSTRUCTORS,
+  NATIVE_WRAPPER_CONSTRUCTORS,
+  realmConstructorId,
+  type RealmConstructor,
+} from "./builtin-prototype-keys.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import type { Construct } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -15,7 +20,7 @@ import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { passedArgument } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import type { LegalizationProgram } from "./dynamic-value-kinds.js";
+import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
 
 /** The realm constructors a value of `program` may be whose call and `new` the realm answers. */
@@ -24,10 +29,15 @@ const heldConstructors = (program: LegalizationProgram): readonly RealmConstruct
     (name) => realmConstructorId(name)!,
   );
 
-/** The [[Call]] rungs of the held constructors: each reads no `this`, and has its [[Construct]] here. */
+/** The [[Call]] rungs of the held constructors: each reads no `this`, and retains its [[Construct]]. */
 export const heldConstructorRungs = (program: LegalizationProgram): BuiltinRung[] =>
-  heldConstructors(program).map((ctor) => ({
-    name: ctor.name,
+  [
+    ...heldConstructors(program),
+    ...(holdsFamily(program, "typedArray") ? TYPED_ARRAY_CONSTRUCTORS.map((name) => realmConstructorId(name)!) : []),
+  ].map((ctor) => ({
+    // TypedArray constructors can arrive via an indexed read or an inherited
+    // constructor property. Their [[Construct]] already dispatches by element.
+    ...(ctor.family === "typedArray" ? {} : { name: ctor.name }),
     thisless: true,
     constructible: true,
     ids: [ctor.id],
