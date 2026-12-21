@@ -94,7 +94,7 @@ import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-h
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
 import { dynamicWithObject } from "./dynamic-object-constructors.js";
-import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
+import { appendArrayElement, spreadArrayElements, dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue, typedArrayElementWrite } from "./dynamic-typed-array.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
@@ -109,6 +109,8 @@ import {
   SUPER_CONSTRUCT_HELPER,
   REALM_BUILTIN_CALL_HELPER,
   REALM_DRAIN_JOBS_HELPER,
+  ARRAY_APPEND_HELPER,
+  ARRAY_SPREAD_HELPER,
   isArrayLiteralCall,
   realmConstructorOf,
   sourceRealmSelector,
@@ -208,6 +210,8 @@ function valueUses(
 const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: Call) => IrInstr[]> = new Map([
   [PREPARED_WITH_OBJECT, dynamicWithObject],
   [IR_DYNAMIC_IN, dynamicHasProperty],
+  [ARRAY_APPEND_HELPER, appendArrayElement],
+  [ARRAY_SPREAD_HELPER, spreadArrayElements],
   [IR_DYN_FOR_OF_ARRAY, dynamicForOfArray],
   [IR_DYN_LENGTH_OF_ARRAY_LIKE, dynamicLengthOfArrayLike],
   [IR_DYN_ITERATOR_OPEN, dynamicIteratorOpen],

@@ -3,7 +3,7 @@
 // #7579 (array PR B) — array literals and computed member keys on the Prepared path. A literal is the realm's array
 // (ArrayCreate, then CreateDataProperty per present element, left to right); a computed key is converted at run time
 // (ToString of a primitive; an object key aborts) and (#7692) a string key the receiver's chain lacks aborts where a
-// member the realm left out of a built-in object would answer the access. What stays out (iteration, spread,
+// member the realm left out of a built-in object would answer the access. What stays out (unavailable
 // method bodies) refuses or aborts; (#8142) ToPrimitive of an array is Array.prototype.toString's join.
 //
 // Each program computes the string `out` and is checked against node in a fresh realm, with a wrong answer that must
@@ -208,6 +208,7 @@ var out = typeof [][key] + typeof [][k] + typeof o[s];`,
     "for-of over a literal in a function",
     "var f = function () { var s = 0; for (var v of [1, 2]) s += v; return s; }; var out = String(f());",
   ],
+  ["bind", "var f = function () { return 1; }.bind(null); var out = String(f());"],
   ["Array.of", "var out = String(Array.of(1).length);"],
 ];
 
@@ -246,7 +247,41 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
 
   it.each([
     ["a spread element", "var a = [1, 2]; var b = [0, ...a]; var out = String(b.length);"],
-    ["JSON", "var out = JSON.stringify([1]);"],
-    ["bind", "var f = function () { return 1; }.bind(null); var out = String(f());"],
-  ])("refuses %s", async (_label, body) => refusal(body + CALLS, runnerOptions()), SLOW);
+    [
+      "holes before and after multiple iterables",
+      `var a = [1,,3], b = [, ...a, , ...[], 5, ,];
+var out = [b.length, 0 in b, 2 in b, 4 in b, 6 in b, b.join("-")].join("|");`,
+    ],
+    [
+      "an iterator and surrounding expressions in source order",
+      `var log = "", it = {};
+it[Symbol.iterator] = function() { log += "I"; var i = 0; return {
+  next: function() { log += "N"; return { value: ++i, done: i > 2 }; }
+}; };
+var a = [(log += "A", 0), ...it, (log += "B", 3), ..."𝄞x"];
+var out = log + "|" + a.length + "|" + a.join(",");`,
+    ],
+    [
+      "an abrupt iterator step before later elements",
+      `var out = "", it = {};
+it[Symbol.iterator] = function() { return {
+  next: function() { out += "N"; throw 42; }, return: function() { out += "R"; return {}; }
+}; };
+try { [1, ...it, (out += "bad")]; } catch(e) { out += e; }`,
+    ],
+    [
+      "an inherited index setter bypassed by element definition",
+      `var out = "";
+Object.defineProperty(Array.prototype, "0", {set: function() {out += "bad";}, configurable: true});
+var a = [...[7]];
+delete Array.prototype[0];
+out += a[0];`,
+    ],
+  ])("accumulates %s", async (_label, body) => agrees(body), SLOW);
+
+  it.each([["JSON", "var out = JSON.stringify([1]);"]])(
+    "refuses %s",
+    async (_label, body) => refusal(body + CALLS, runnerOptions()),
+    SLOW,
+  );
 });
