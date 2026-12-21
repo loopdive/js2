@@ -823,6 +823,10 @@ const globalFunctions = [
   callable("%parseFloat%", "parseFloat", 1, "parseFloat", ["ToString"]),
   callable("%isNaN%", "isNaN", 1, "isNaN", ["ToNumber"]),
   callable("%isFinite%", "isFinite", 1, "isFinite", ["ToNumber"]),
+  callable("%decodeURI%", "decodeURI", 1, "decodeURI", ["ToString"]),
+  callable("%decodeURIComponent%", "decodeURIComponent", 1, "decodeURIComponent", ["ToString"]),
+  callable("%encodeURI%", "encodeURI", 1, "encodeURI", ["ToString"]),
+  callable("%encodeURIComponent%", "encodeURIComponent", 1, "encodeURIComponent", ["ToString"]),
 ];
 export const GLOBAL_FUNCTION_IDS: ReadonlyMap<string, string> = new Map(
   globalFunctions.map((row) => [row.callable!.initialName, row.id]),
