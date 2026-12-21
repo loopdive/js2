@@ -15,6 +15,11 @@ language_feature: async-functions
 goal: ir-full-coverage
 sprint: current
 related: [8038, 8071, 8123, 7354]
+# 2026-12-21 (#8333): from-ast.ts +34. The coroutine arm sits where the generator arm sits, in the closure body's
+# lowering (`liftClosureBody`), and `lowerSuspension` is `lowerYield`'s value half, now shared with `await`; both read
+# from-ast's own expression lowering and boxing. The start itself lives in `async/generator-closures.ts`.
+loc-budget-allow:
+  - src/ir/from-ast.ts
 ---
 
 # #8333 — async functions on the Prepared path: the shared coroutine and Await driver

@@ -2281,7 +2281,6 @@ export function lowerFunctionAstToIr(
   if (isGenerator)
     lowerGeneratorClosureStart(
       (body) => lowerStatementList(stmts, body),
-      false,
       undefined,
       functionObject ?? lowerResolvedModuleBindingRead(name, generatorHome(options.ownFunctionObject, name), cx),
       cx,
@@ -16774,7 +16773,7 @@ function liftClosureBody(
             kind: "return",
             values: [coerceReturnValue(lowerExpr(body, unit, irDynamic()), unit, body)],
           });
-    lowerGeneratorClosureStart(lowerBody, true, selfV, dynamicFunctionObject(builder, selfV, signature), innerCx);
+    lowerGeneratorClosureStart(lowerBody, selfV, dynamicFunctionObject(builder, selfV, signature), innerCx, true);
   } else if (ts.isArrowFunction(expr) && !ts.isBlock(body)) {
     if (signature.returnType === null) {
       if (!allowConciseVoidBody) {
@@ -16806,13 +16805,7 @@ function liftClosureBody(
     }
     if (isSyncGeneratorFunction(expr)) {
       const functionObject = dynamicFunctionObject(builder, selfV, signature);
-      lowerGeneratorClosureStart(
-        (unit) => lowerStatementList(body.statements, unit),
-        false,
-        selfV,
-        functionObject,
-        innerCx,
-      );
+      lowerGeneratorClosureStart((unit) => lowerStatementList(body.statements, unit), selfV, functionObject, innerCx);
     } else lowerStatementList(body.statements, innerCx);
   }
 
@@ -16825,10 +16818,10 @@ function liftClosureBody(
  */
 function lowerGeneratorClosureStart(
   lowerBody: (cx: LowerCtx) => void,
-  coroutine: boolean,
   self: IrValueId | undefined,
   functionObject: IrValueId,
   cx: LowerCtx,
+  coroutine = false,
 ): void {
   generatorClosures.lowerGeneratorClosureStart(self, functionObject, cx, {
     bodyContext: (builder, scope, funcName, argumentsFrame): LowerCtx => ({
