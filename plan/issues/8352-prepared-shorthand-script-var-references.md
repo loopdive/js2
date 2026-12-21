@@ -1,10 +1,11 @@
 ---
 id: 8352
 title: "Prepared IR path: a shorthand `{ a }` reads and writes the Script var that is a global-object property"
-status: in-progress
+status: done
 assignee: ttraenkler/claude-es2025
 created: 2026-12-21
 updated: 2026-12-21
+completed: 2026-12-21
 priority: high
 horizon: s
 feasibility: easy
@@ -43,3 +44,12 @@ official IR run (main `16b7a835`) carry the text, 19 of them for this cause.
 - Shorthand reads and writes, with and without default, of a Script var, an undeclared name and a block function agree
   with node; a parameter of the same name is untouched; strict code throws the ReferenceError.
 - No lost pass among 300 related passing files.
+
+## Result
+
+2026-12-21, `prepared-census.mts --harness real`. The 53 files with the text: 0 → 19 pass. 321 related passing files:
+258 pass, 63 negative tests skipped, 0 lost. Both `obj-rest-valid-object.js` files pass once this is combined with object
+rest (#8334).
+
+The other 34 stop elsewhere: compound assignment in closures (11), `arguments` (5), `eval` (2), and single causes such
+as writes to `undefined`, `NaN` and `Infinity`.
