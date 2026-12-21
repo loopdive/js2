@@ -100,22 +100,26 @@ generator awaits its operand first, so it is an await suspension followed by the
 ## Result
 
 Measured with the lock-free census (`scripts/ir-census/prepared-census.mts --harness real --jobs 3`, 2026-12-21) on
-two frozen trees: base `f7a235c5be` (origin/main) and this branch at `24bb907b3c`. Sample: 510 files, namely 160
-random files of the ES2018 passing list plus 350 files of ES5/ES2015/ES2017 function, method, arrow, generator,
-Promise and async-function directories (`.tmp/s_guard.txt`); 201 of them are negative tests the census skips.
+two frozen trees: base `f7a235c5be` (origin/main) and this branch at `edd5be4d60` (after the review fixes). Sample:
+510 files, namely 160 random files of the ES2018 passing list plus 350 files of ES5/ES2015/ES2017 function, method,
+arrow, generator, Promise and async-function directories (`.tmp/s_guard.txt`); 201 of them are negative tests the
+census skips.
 
-| | base | this branch |
-|---|---|---|
-| pass | 189 | 211 |
-| fail | 23 | 32 |
-| compile_error | 94 | 63 |
-| crash | 3 | 3 |
+| | base | first push `24bb907b3c` | head `edd5be4d60` |
+|---|---|---|---|
+| pass | 189 | 211 | 203 |
+| fail | 23 | 32 | 35 |
+| compile_error | 94 | 63 | 68 |
+| crash | 3 | 3 | 3 |
 
-- 22 files gained (async arrow 9, async function expression 10, object async method 3), **0 lost**.
-- 9 files moved from a compile refusal to a run-time failure; none passed before. By cause: 3 need a throw of the
-  parameter binding (a default's) to reject the promise instead of throwing from the call; 2 direct `eval` in an async
-  body; 2 `AsyncFunction` constructor/prototype reads; 2 an async arrow inside an async function that reads the
-  parent's `arguments` or reassigns the function name.
+- Against base 14 files gained, **0 lost**. The first push had gained 22; the 8 it no longer gains have default
+  parameters, refused since the review until a throw of the binding can reject the promise.
+- 12 files moved from a compile refusal to a run-time failure; none passed before. By cause: 6 default-parameter
+  files (the refusal is the function's run-time abort); 2 direct `eval` in an async body; 2 `AsyncFunction`
+  constructor/prototype reads (#8368); 2 an async arrow inside an async function that reads the parent's `arguments`
+  or reassigns the function name.
+- Byte identity: 14 programs without async code (promise, generator, class, collection programs) have the same
+  module sha256 on base and head.
 - The official vitest runner was not used for this PR: another lane's run held its machine-wide lock.
 
 Known limits:
