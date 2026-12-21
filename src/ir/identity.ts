@@ -1219,7 +1219,9 @@ class SourceInventoryBuilder {
     const promoteNestedImplicitInitializer =
       directNestedClass &&
       !hasExecutableConstructor &&
-      (this.options.classFieldUnits || isBoundedPreparedNestedOrdinaryClass(node) || fieldCallInventoryCandidate);
+      ((this.options.classFieldUnits && ts.isClassExpression(node)) ||
+        isBoundedPreparedNestedOrdinaryClass(node) ||
+        fieldCallInventoryCandidate);
     if (!hasExecutableConstructor && firstInstanceField) {
       explicitConstructor =
         topLevelDeclaration || promoteNestedImplicitInitializer

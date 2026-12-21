@@ -83,4 +83,30 @@ the named-definition and unit-root duplicates are folded, not copied.
 
 ## Result
 
-RESULT_PLACEHOLDER
+Measured 2026-12-21, base f7a235c5be vs this branch, `scripts/ir-census/prepared-census.mts --harness real`:
+
+| Run | Base pass | Branch pass | Won | Lost |
+| --- | --- | --- | --- | --- |
+| ES2022 non-passing cluster (4,765 files; 9 negative tests skipped) | 5 | 212 | 207 | 0 |
+| of them the public-field universe (475 files) | 0 | 205 | 205 | 0 |
+| Guard: every passing file with `class` in its path and every 40th other passing file (3,876 files; 1,412 negative tests skipped) | 2,464 | 2,464 | 0 | 0 |
+
+The five base passes are TypedArray `at` and top-level-await files that already pass on the base commit (the
+cluster list is from the older official run). The two wins outside the universe are syntax tests of a class nothing
+reads. `scripts/prepared-byte-identity.mts`: 805 rows, identical on base and branch.
+
+Confirmation with the official runner (`TEST262_COMPILER_PATH=ir TEST262_TARGET=standalone
+scripts/run-test262-vitest.sh`, 2026-12-21) over the 212 census passes and the 3,876 guard files: 4,078 of 4,088
+pass in the loaded first run, 8 of the other 10 (10 s compile timeouts) pass when run alone. The two left are not
+class files: one TypedArray `at` timeout and the top-level-await script file, which the runner counts as a compile
+error. All 207 wins and all 3,876 guard files pass.
+
+What still blocks the 475 (census, this branch): 171 an instance field's computed key (next slice, #8356), 45 a
+direct `eval` in an initializer, 27 a `const f = function () {}` binding read from another unit or module-init chunk
+(not class code: `const f = function () {}; function g() { return f; }` fails on the base commit too), 8 a class
+statement inside a function (its unit aborts at run time, as on the base), 3 a field defined on a Proxy (the realm
+define does not reach the `defineProperty` trap), and single causes: `super` in an initializer, indirect `eval`, `in`
+over a module binding inside an initializer, a string element access after ASI.
+
+`tests/issue-7488-…` (9 cases) and `tests/issue-7500-…` (1 case) fail on the base commit as well: they pin refusals
+#8159 and #8167 removed.
