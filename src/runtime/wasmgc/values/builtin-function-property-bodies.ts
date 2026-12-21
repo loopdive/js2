@@ -39,6 +39,8 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
     readonly hiddenKeys: readonly Instr[][];
     readonly whole?: true;
   }[];
+  /** A key's array index as an i64, or -1. */
+  readonly arrayIndex: FuncHandle;
   readonly propertyStringType: number;
   readonly propertySymbolType: number;
   readonly provenOwnMisses: readonly { readonly singleton: number; readonly keys: readonly (readonly Instr[])[] }[];
@@ -321,12 +323,21 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
     {
       op: "if",
       blockType: empty,
-      then: keys.flatMap((key): Instr[] => [
+      // A realm builtin function has no initial indexed own properties. Its live bag has
+      // already missed, so an index continues on the actual prototype, even after deletion.
+      then: [
         get(1),
-        ...structuredClone(key),
-        call(d.sameValue),
+        call(d.arrayIndex),
+        { op: "i64.const", value: 0n },
+        { op: "i64.ge_s" },
         { op: "br_if", depth: 1 },
-      ]),
+        ...keys.flatMap((key): Instr[] => [
+          get(1),
+          ...structuredClone(key),
+          call(d.sameValue),
+          { op: "br_if", depth: 1 },
+        ]),
+      ],
     },
   ]);
   const shapeMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): Instr[] => [
