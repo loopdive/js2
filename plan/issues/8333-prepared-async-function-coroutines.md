@@ -1,7 +1,7 @@
 ---
 id: 8333
 title: "Prepared IR path: async functions as coroutines over the native generator frame, with Await on the realm's promises (§27.7)"
-status: in-progress
+status: in-review
 assignee: ttraenkler/claude-es2018-async
 created: 2026-12-21
 updated: 2026-12-21
@@ -83,4 +83,35 @@ compare job order with node.
 
 ## Result
 
-(filled in with the PR)
+Measured with the lock-free census (`scripts/ir-census/prepared-census.mts --harness real --jobs 3`, 2026-12-21) on
+two frozen trees: base `f7a235c5be` (origin/main) and this branch at `24bb907b3c`. Sample: 510 files, namely 160
+random files of the ES2018 passing list plus 350 files of ES5/ES2015/ES2017 function, method, arrow, generator,
+Promise and async-function directories (`.tmp/s_guard.txt`); 201 of them are negative tests the census skips.
+
+| | base | this branch |
+|---|---|---|
+| pass | 189 | 211 |
+| fail | 23 | 32 |
+| compile_error | 94 | 63 |
+| crash | 3 | 3 |
+
+- 22 files gained (async arrow 9, async function expression 10, object async method 3), **0 lost**.
+- 9 files moved from a compile refusal to a run-time failure; none passed before. By cause: 3 need a throw of the
+  parameter binding (a default's) to reject the promise instead of throwing from the call; 2 direct `eval` in an async
+  body; 2 `AsyncFunction` constructor/prototype reads; 2 an async arrow inside an async function that reads the
+  parent's `arguments` or reassigns the function name.
+- The official vitest runner was not used for this PR: another lane's run held its machine-wide lock.
+
+Known limits, all refused or failing by name, none silent:
+
+- an async **declaration** and a class async method are not admitted here (declarations: the ES2017 lane; class
+  methods, async generators and for-await-of: follow-up issues of this lane);
+- a throw while binding parameters leaves the call instead of rejecting its promise (§27.7.5.1 via
+  FunctionDeclarationInstantiation), follow-up;
+- what a generator frame cannot hold yet, a coroutine cannot either: a closure created in the body that captures a
+  written local, and an indexed `arguments` object (open generator PRs #8387 and #8383 of the ES2015 lane).
+
+`tests/issue-8333.test.ts` (6 programs, compared line by line with node, so job order is checked): return values and
+thenable adoption; one job for `await` of a value or a native promise and three for a thenable; two interleaved
+coroutines; throws before and after the first `await`; a rejection thrown into the frame in throw mode, caught,
+rethrown and run through `finally`; a native promise's `then` is not read and its `constructor` is read once.
