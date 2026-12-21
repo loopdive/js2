@@ -9,7 +9,8 @@
  *   1. `es5id:` in frontmatter → ES5
  *   2. `es6id:` in frontmatter → ES2015
  *   3. `features: [...]` in frontmatter → look up edition by feature tag (highest wins)
- *   4. Directory path heuristics (annexB → ES5, built-ins/es6/ → ES2015, etc.)
+ *   4. Directory path heuristics (annexB → ES5, built-ins/Promise/ → ES2015, etc.);
+ *      a harness self-test (test/harness/) by the newest syntax in it and its includes
  *   5. Fall-through → "Other"
  *
  * Usage:
@@ -20,6 +21,7 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
+import ts from "typescript";
 import { fileURLToPath } from "url";
 import { editionBucket } from "./lib/test262-edition-bucket.mjs";
 
@@ -411,6 +413,8 @@ interface Frontmatter {
   es6id?: string;
   esid?: string;
   features?: string[];
+  /** Harness files the test loads (`includes:`), by file name. */
+  includes?: string[];
   /** true when the file was readable but had no YAML frontmatter (legacy ES3/ES5 test) */
   noFrontmatter?: boolean;
 }
@@ -460,40 +464,43 @@ export function parseFrontmatter(filePath: string): Frontmatter {
   const esid = yaml.match(/^\s*esid:\s*(.+)$/m);
   if (esid) result.esid = esid[1]!.trim();
 
-  // features: [feat1, feat2] or multi-line list
-  const featLine = yaml.match(/^\s*features:\s*(.+)$/m);
-  if (featLine) {
-    const raw = featLine[1]!.trim();
-    if (raw.startsWith("[")) {
-      // Inline: features: [Array.prototype.includes, exponentiation]
-      const inner = raw.replace(/^\[|\]$/g, "");
-      result.features = inner
-        .split(",")
-        .map((f) => f.trim())
-        .filter(Boolean);
-    } else {
-      // Multi-line YAML list: find following lines starting with "  - "
-      const featIdx = yaml.indexOf("features:");
-      const afterFeatures = yaml.slice(featIdx + "features:".length);
-      const items: string[] = [];
-      for (const line of afterFeatures.split("\n")) {
-        const m = line.match(/^\s*-\s*(.+)$/);
-        if (m) {
-          items.push(m[1]!.trim());
-        } else if (items.length > 0 && line.trim() !== "" && !line.match(/^\s*-/)) {
-          break; // end of list
-        }
-      }
-      if (items.length > 0) result.features = items;
-    }
-  }
+  const features = frontmatterList(yaml, "features");
+  if (features) result.features = features;
+  const includes = frontmatterList(yaml, "includes");
+  if (includes) result.includes = includes;
 
   return result;
+}
+
+/** A YAML list field: inline (`features: [a, b]`) or one `- item` line per entry. */
+function frontmatterList(yaml: string, key: string): string[] | undefined {
+  const line = yaml.match(new RegExp(`^\\s*${key}:\\s*(.+)$`, "m"));
+  if (!line) return undefined;
+  const raw = line[1]!.trim();
+  if (raw.startsWith("[")) {
+    return raw
+      .replace(/^\[|\]$/g, "")
+      .split(",")
+      .map((f) => f.trim())
+      .filter(Boolean);
+  }
+  const items: string[] = [];
+  const listStart = yaml.indexOf(`${key}:`, line.index) + key.length + 1;
+  for (const entry of yaml.slice(listStart).split("\n")) {
+    const m = entry.match(/^\s*-\s*(.+)$/);
+    if (m) {
+      items.push(m[1]!.trim());
+    } else if (items.length > 0 && entry.trim() !== "" && !entry.match(/^\s*-/)) {
+      break; // end of list
+    }
+  }
+  return items.length > 0 ? items : undefined;
 }
 
 /**
  * Determine the ES edition year for a test file based on frontmatter.
  * Returns 5 for ES5, 2015..2025 for ES2015+, 0 for unknown.
+ * `filePath` is the test's path on disk: a harness self-test is read (#8270).
  */
 export function classifyEdition(fm: Frontmatter, filePath: string): number {
   // Priority 1: explicit es5id → ES5
@@ -504,15 +511,9 @@ export function classifyEdition(fm: Frontmatter, filePath: string): number {
 
   // Priority 3: features → find highest edition year
   if (fm.features && fm.features.length > 0) {
-    let max = 0;
-    for (const feat of fm.features) {
-      const yr = FEATURE_EDITION[feat];
-      if (yr !== undefined && yr > max) max = yr;
-    }
-    if (max > 0) return max;
     // Default any remaining tagged feature to the current draft edition.
     // Proposal-only records are bucketed separately before standard-edition classification.
-    return CURRENT_DRAFT_EDITION;
+    return newestFeatureEdition(fm.features) ?? CURRENT_DRAFT_EDITION;
   }
 
   // Priority 4: path heuristics
@@ -520,7 +521,7 @@ export function classifyEdition(fm: Frontmatter, filePath: string): number {
 
   // Annex B tests are mostly ES5/ES3 material
   if (norm.includes("/annexB/")) return 5;
-  if (norm.includes("/harness/")) return 5;
+  if (norm.includes("/harness/")) return harnessSelfTestEdition(fm, norm);
 
   // Tests in built-ins paths with known ES2015+ names
   if (norm.includes("/built-ins/Promise/")) return 2015;
@@ -569,6 +570,137 @@ export function classifyEdition(fm: Frontmatter, filePath: string): number {
   // are ES3 §15.1.2.1 / §12.10 / §15.3 and sit at ~37% combined, so "≤ ES3
   // 84%" was never a claim about ES3 support.
   return UNCLASSIFIED_LEGACY;
+}
+
+/** The newest edition FEATURE_EDITION gives any of `tags`; undefined when it knows none of them. */
+function newestFeatureEdition(tags: Iterable<string>): number | undefined {
+  let newest = 0;
+  for (const tag of tags) {
+    // Own keys only: the table's `__proto__: 2027` entry sets its prototype and adds no key.
+    if (Object.hasOwn(FEATURE_EDITION, tag)) newest = Math.max(newest, FEATURE_EDITION[tag]!);
+  }
+  return newest > 0 ? newest : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// (#8270) Syntax as the edition evidence of a harness self-test
+// ---------------------------------------------------------------------------
+
+/**
+ * Test262 puts no `features:` line on its harness self-tests, and many are
+ * written in ES2015+ (most `asyncHelpers-*` tests are async functions). Their
+ * syntax, and that of the harness files they include (the code under test), is
+ * the evidence: ES5 when none of it is newer. Built-ins (`globalThis`, `Map`)
+ * are not inferred, because harness code guards most of them with `typeof`;
+ * neither are literal forms (numeric separators, regular-expression flags).
+ */
+function harnessSelfTestEdition(fm: Frontmatter, testPath: string): number {
+  const harnessDir = join(dirname(testPath), "..", "..", "harness");
+  const sources = [testPath, ...(fm.includes ?? []).map((name) => join(harnessDir, name))];
+  return newestFeatureEdition(sources.flatMap((path) => syntaxFeatures(readSource(path)))) ?? 5;
+}
+
+/**
+ * A file's text, or "" when it cannot be read. A results row can name a file
+ * this checkout lacks; parseFrontmatter reads that as no evidence, and so does
+ * the harness rule.
+ */
+function readSource(path: string): string {
+  try {
+    return readFileSync(path, "utf-8");
+  } catch {
+    return "";
+  }
+}
+
+/** The FEATURE_EDITION tags of the post-ES5 syntax in `source`, repeats included. */
+function syntaxFeatures(source: string): string[] {
+  const tags: string[] = [];
+  const visit = (node: ts.Node): void => {
+    tags.push(...nodeFeatures(node));
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile("test.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS));
+  return tags;
+}
+
+const K = ts.SyntaxKind;
+
+/**
+ * Node kinds that are post-ES5 syntax by themselves. `yield`, `await` and
+ * `super` are absent: a script meets them only inside a generator, an async
+ * function or a method, which are tagged already.
+ */
+const KIND_FEATURES = new Map<ts.SyntaxKind, string>([
+  [K.ClassDeclaration, "class"],
+  [K.ClassExpression, "class"],
+  [K.NoSubstitutionTemplateLiteral, "template"],
+  [K.TemplateExpression, "template"],
+  [K.ObjectBindingPattern, "destructuring-binding"],
+  [K.ArrayBindingPattern, "destructuring-binding"],
+  [K.SpreadElement, "spread"],
+  [K.ComputedPropertyName, "computed-property-names"],
+  [K.ShorthandPropertyAssignment, "shorthand-property"],
+  [K.SpreadAssignment, "object-spread"],
+  [K.QuestionDotToken, "optional-chaining"],
+  [K.BigIntLiteral, "BigInt"],
+  [K.PropertyDeclaration, "class-fields-public"],
+  [K.PrivateIdentifier, "class-fields-private"],
+  [K.ClassStaticBlockDeclaration, "class-static-block"],
+]);
+
+/** Post-ES5 binary operators. */
+const OPERATOR_FEATURES = new Map<ts.SyntaxKind, string>([
+  [K.AsteriskAsteriskToken, "exponentiation"],
+  [K.AsteriskAsteriskEqualsToken, "exponentiation"],
+  [K.QuestionQuestionToken, "coalesce-expression"],
+  [K.BarBarEqualsToken, "logical-assignment-operators"],
+  [K.AmpersandAmpersandEqualsToken, "logical-assignment-operators"],
+  [K.QuestionQuestionEqualsToken, "logical-assignment-operators"],
+]);
+
+/** The tags of the post-ES5 syntax `node` itself is; its children are visited on their own. */
+function nodeFeatures(node: ts.Node): string[] {
+  if (ts.isFunctionLike(node)) return functionFeatures(node as ts.FunctionLikeDeclaration);
+  const tag = KIND_FEATURES.get(node.kind) ?? shapeFeature(node);
+  return tag ? [tag] : [];
+}
+
+/**
+ * A function's own form. FEATURE_EDITION has no tag for a method in an object
+ * literal; `shorthand-property`, the same ES2015 grammar change, stands in.
+ */
+function functionFeatures(fn: ts.FunctionLikeDeclaration): string[] {
+  const tags: string[] = [];
+  if (ts.isArrowFunction(fn)) tags.push("arrow-function");
+  if (ts.isMethodDeclaration(fn) && ts.isObjectLiteralExpression(fn.parent)) tags.push("shorthand-property");
+  if (ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async)
+    tags.push(fn.asteriskToken ? "async-iteration" : "async-functions");
+  else if (fn.asteriskToken) tags.push("generators");
+  return tags;
+}
+
+/** Post-ES5 syntax that only a node's flags, tokens or children tell. */
+function shapeFeature(node: ts.Node): string | undefined {
+  if (ts.isVariableDeclarationList(node)) {
+    // `await using` sets the Const bit too, so Using is read first.
+    if (node.flags & ts.NodeFlags.Using) return "explicit-resource-management";
+    return node.flags & ts.NodeFlags.Let ? "let" : node.flags & ts.NodeFlags.Const ? "const" : undefined;
+  }
+  if (ts.isForOfStatement(node)) return node.awaitModifier ? "async-iteration" : "for-of";
+  if (ts.isParameter(node))
+    return node.dotDotDotToken ? "rest-parameters" : node.initializer ? "default-parameters" : undefined;
+  if (ts.isBindingElement(node) && node.dotDotDotToken && ts.isObjectBindingPattern(node.parent)) return "object-rest";
+  if (ts.isBinaryExpression(node)) {
+    const operator = OPERATOR_FEATURES.get(node.operatorToken.kind);
+    if (operator) return operator;
+    const pattern = ts.isObjectLiteralExpression(node.left) || ts.isArrayLiteralExpression(node.left);
+    return node.operatorToken.kind === K.EqualsToken && pattern ? "destructuring-assignment" : undefined;
+  }
+  if (ts.isMetaProperty(node)) return node.keywordToken === K.NewKeyword ? "new.target" : "import.meta";
+  if (ts.isCatchClause(node)) return node.variableDeclaration ? undefined : "optional-catch-binding";
+  if (ts.isCallExpression(node)) return node.expression.kind === K.ImportKeyword ? "dynamic-import" : undefined;
+  return undefined;
 }
 
 /**
@@ -967,7 +1099,7 @@ async function main() {
     const fullPath = join(test262Root, file);
     const fm = parseFrontmatter(fullPath);
 
-    const edition = classifyEdition(fm, file);
+    const edition = classifyEdition(fm, fullPath);
     const key = editionBucket(record, hostFree);
 
     // Every non-proposal standard test, indexed by file path (all editions),
@@ -1164,8 +1296,9 @@ async function main() {
     let fromWalk = 0;
     for (const file of walkTestFiles(join(test262Root, "test"))) {
       if (fileEditions[file] !== undefined) continue;
-      const fm = parseFrontmatter(join(test262Root, "test", file));
-      const edition = isProposalScopeByPath(file, fm.features) ? -1 : classifyEdition(fm, `test/${file}`);
+      const path = join(test262Root, "test", file);
+      const fm = parseFrontmatter(path);
+      const edition = isProposalScopeByPath(file, fm.features) ? -1 : classifyEdition(fm, path);
       fileEditions[file] = EDITION_NAMES[edition] ?? `ES${edition}`;
       fromWalk++;
     }
