@@ -3145,7 +3145,7 @@ export type ScopeBinding =
  * subsequent outer reads/writes go through the cell).
  */
 interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLoweringPlans {
-  readonly evalValues?: { slot: number; values: ReadonlySet<ts.ExpressionStatement> };
+  readonly evalValues?: { slot: number; values: ReadonlySet<ts.Statement> };
   readonly builder: IrFunctionBuilder;
   /** Builder identity prevents a main-body proof leaking into lifted/nested bodies. */
   readonly booleanReturnBuilder?: IrFunctionBuilder;
@@ -12519,8 +12519,8 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
   }
   // #2952 slice 2 — statement-level if inside a body buffer.
   if (ts.isIfStatement(stmt)) {
-    lowerIfBodyStatement(stmt, cx);
-    return;
+    if (cx.evalValues?.values.has(stmt)) cx.builder.emitSlotWrite(cx.evalValues.slot, cx.builder.emitDynUndefined());
+    return void lowerIfBodyStatement(stmt, cx);
   }
   // #2952 slice 2 — unlabeled break / continue against the innermost loop.
   // (slice 3) Labeled forms resolve through cx.labelEnv in the same helper.

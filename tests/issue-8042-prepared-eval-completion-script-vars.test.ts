@@ -98,9 +98,12 @@ describe("#8042 literal eval completion values", () => {
     ]);
   });
 
+  it("uses the executed arm of an if statement", async () => {
+    await agrees('if (eval("if (true) 3;") !== 3) throw 1;');
+  });
+
   it.each([
     ["a real directive before an empty block", `"use strict"; if (eval('"use strict"; {}') !== "use strict") throw 1;`],
-    ["an expression statement inside a statement", 'if (eval("if (true) 3;") !== 3) throw 1;'],
     ["an expression statement before a final declaration-only statement", 'if (eval("4; {}") !== 4) throw 1;'],
     ["a text that declares a var", 'if ((0, eval)("var q = 1") !== undefined) throw 1;'],
   ])("refuses %s", async (_label, source) => {

@@ -26,7 +26,7 @@ import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { REALM_DRAIN_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
 import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
-import { switchCompletion } from "../eval/switch-completion.js";
+import { statementCompletion } from "../eval/statement-completion.js";
 import { irDynamic, type IrFuncRef, type IrValueId } from "../nodes.js";
 import { IrInvariantError } from "../outcomes.js";
 import {
@@ -77,7 +77,7 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
     lowerModuleInitStatements(statements.slice(0, -1), cx, lowerStatement);
     return [lowerCompletion(tail.expression, cx)];
   }
-  const values = switchCompletion(statements);
+  const values = statementCompletion(statements);
   if (values) {
     const slot = cx.builder.declareSlot("__eval_completion", { kind: "externref" });
     cx.builder.emitSlotWrite(slot, cx.builder.emitDynUndefined());
