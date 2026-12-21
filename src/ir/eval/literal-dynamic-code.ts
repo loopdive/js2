@@ -45,7 +45,6 @@ import { fitsFunctionSourceText, functionSourceText } from "../../shared/contrac
 import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
 import { isStrictContext } from "../../shared/is-strict-function.js";
 import { publishingEvalNames, hasUnmodelledPublishingEval } from "./global-var-eval.js";
-import { provenBlockPublication } from "./block-publication.js";
 import { readsBeforeAnyCode } from "../analysis/first-evaluation.js";
 import { hasOnlyLexicalEvalBindings, mayObserveUnmodelledEvalRealm } from "./lexical-block-eval.js";
 import { mayWriteGlobalKey } from "../realm/builtin-global-binding.js";
@@ -53,6 +52,7 @@ import { identifierWritesOf, isCommaExpression } from "../../shared/binding-writ
 import { moduleInitChunksRequired } from "../../shared/module-init-chunk-plan.js";
 import { namesBeforeScript, resolvesBelowScript, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { isolatedEvalOwner, hasIsolatedEvalBindings, lexicalEvalBlockText } from "./isolated-activation-eval.js";
+import { provenBlockPublication } from "./block-publication.js";
 import { MODULE_INIT_UNIT_NAME } from "../modules/module-init.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
@@ -414,8 +414,9 @@ export function literalDynamicCodeSiteRefusal(
   // script is found only when a receiver may write.
   let startup: { readonly script: ts.SourceFile | undefined } | undefined;
   const firstEvaluation = (site: ts.Node, name: ts.Expression): boolean =>
-    site.getSourceFile() === (startup ??= { script: soleStartupScript(code, sources) }).script &&
-    readsBeforeAnyCode(name);
+    site === proven?.site ||
+    (site.getSourceFile() === (startup ??= { script: soleStartupScript(code, sources) }).script &&
+      readsBeforeAnyCode(name));
   for (const [kind, sites, receiverMayWrite] of kinds)
     for (const site of sites) {
       const name = literalSiteCallee(site);
@@ -430,7 +431,7 @@ export function literalDynamicCodeSiteRefusal(
         return siteRefusal("compound eval requires an unresolvable reference");
       // A receiver can escape without any operation capable of replacing eval.
       // Keep the independent pristine-binding check below and reject unknown dynamic code.
-      const written = site !== proven?.site && !target && receiverMayWrite && !firstEvaluation(site, name);
+      const written = !target && receiverMayWrite && !firstEvaluation(site, name);
       if (written || !ts.isIdentifier(name) || contracts.resolver.isPristineBuiltinGlobal?.(name) !== true)
         return siteRefusal(NOT_PRISTINE[kind]);
     }
