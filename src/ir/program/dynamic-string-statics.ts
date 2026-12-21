@@ -6,7 +6,7 @@
  * ({@link CODE_UNITS}).
  */
 import { NATIVE_STRING_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
-import type { IrBinop, IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { stringStaticId, type NativeStringStatic } from "./builtin-prototype-keys.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
@@ -15,10 +15,10 @@ import { INDEX, forEachArgument, readSlot, writeSlot } from "./dynamic-index-loo
 import { argumentCount, rangeErrorAnswer, realmCall } from "./dynamic-realm-calls.js";
 import { I32 } from "./dynamic-value-chains.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
-import { F64, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { F64, booleanOf, carried, numberConst, numberOf, statementIf } from "./dynamic-value-types.js";
 
 /** The statics a value of `program` may be: those its source names, where it reads the String constructor. */
-export const heldStringStatics = (program: LegalizationProgram): readonly NativeStringStatic[] =>
+const heldStringStatics = (program: LegalizationProgram): readonly NativeStringStatic[] =>
   program.objects.realmFamilies.has("wrapper")
     ? NATIVE_STRING_STATICS.filter((name) => program.objects.methodValues.has(name))
     : [];
@@ -27,9 +27,10 @@ export const heldStringStatics = (program: LegalizationProgram): readonly Native
 export const heldStringStaticIds = (program: LegalizationProgram): readonly string[] =>
   heldStringStatics(program).map(stringStaticId);
 
-/** How one static fills `buffer`, which holds {@link Units.perArgument} code units for each argument. */
+/** How one static fills its buffer. */
 interface Units {
-  readonly perArgument: number;
+  /** The code units the buffer holds for `count` arguments: `instrs` define `value`. */
+  readonly capacity: { readonly instrs: IrInstr[]; readonly value: IrValueId };
   /** Before the first argument. */
   readonly start: IrInstr[];
   /** The code units of `numeric`, the ToNumber of the argument at `index`. */
@@ -42,9 +43,9 @@ const put = (buffer: IrValueId, at: IrValueId, unit: IrValueId): IrInstr =>
   realmCall("js.object.string-buffer-put", [buffer, at, unit]);
 
 /** ToUint16 of each argument (the buffer's put takes it) at the argument's own index. */
-function charCodeUnits(buffer: IrValueId): Units {
+function charCodeUnits(count: IrValueId, buffer: IrValueId): Units {
   return {
-    perArgument: 1,
+    capacity: { instrs: [], value: count },
     start: [],
     store: (numeric, index) => [put(buffer, index, numeric)],
     finish: (result) => [carried(buffer, result)],
@@ -60,49 +61,44 @@ const [LEAD_BASE, TRAIL_BASE] = [0xd800, 0xdc00];
  * §22.1.2.2 steps 2.b-d: a RangeError unless the Number is an integral code point, else UTF16EncodeCodePoint of it
  * (§11.1.1) at the write position, which a slot carries across arguments since an argument writes one unit or two.
  */
-function codePointUnits(b: FunctionMethodBuilders, instr: Call, buffer: IrValueId): Units {
+function codePointUnits(b: FunctionMethodBuilders, instr: Call, count: IrValueId, buffer: IrValueId): Units {
   const position = b.slot("fromCodePoint position", INDEX);
-  const number = (value: number): [IrInstr, IrValueId] => {
-    const result = b.fresh();
-    return [numberConst(value, result), result];
-  };
-  const [[zeroConst, zero], [oneConst, one], [lastConst, last]] = [number(0), number(1), number(LAST_CODE_POINT)];
-  const [[firstConst, first], [spanConst, span]] = [number(FIRST_SUPPLEMENTARY), number(SURROGATE_SPAN)];
-  const [[leadConst, leadBase], [trailConst, trailBase]] = [number(LEAD_BASE), number(TRAIL_BASE)];
-  const arithmetic = (op: IrBinop, lhs: IrValueId, rhs: IrValueId, result: IrValueId): IrInstr => ({
-    kind: "binary",
-    op,
-    lhs,
-    rhs,
-    result,
-    resultType: F64,
-  });
+  const [capacity, zero, one, last, first, span, leadBase, trailBase] = Array.from({ length: 8 }, b.fresh);
   /** `units` from `at` on, then the position after them. */
   const append = (at: IrValueId, units: readonly IrValueId[]): IrInstr[] => {
     let cursor = at;
     const stored = units.flatMap((unit) => {
       const [here, next] = [cursor, b.fresh()];
       cursor = next;
-      return [put(buffer, here, unit), arithmetic("f64.add", here, one, next)];
+      return [put(buffer, here, unit), numberOf("f64.add", here, one, next)];
     });
     return [...stored, writeSlot(position, cursor)];
   };
   const surrogates = (numeric: IrValueId, at: IrValueId): IrInstr[] => {
     const [offset, quotient, high, lead, low, rest, trail] = Array.from({ length: 7 }, b.fresh);
     return [
-      arithmetic("f64.sub", numeric, first, offset),
-      arithmetic("f64.div", offset, span, quotient),
+      numberOf("f64.sub", numeric, first, offset),
+      numberOf("f64.div", offset, span, quotient),
       { kind: "unary", op: "f64.floor", rand: quotient, result: high, resultType: F64 },
-      arithmetic("f64.add", high, leadBase, lead),
-      arithmetic("f64.mul", high, span, low),
-      arithmetic("f64.sub", offset, low, rest),
-      arithmetic("f64.add", rest, trailBase, trail),
+      numberOf("f64.add", high, leadBase, lead),
+      numberOf("f64.mul", high, span, low),
+      numberOf("f64.sub", offset, low, rest),
+      numberOf("f64.add", rest, trailBase, trail),
       ...append(at, [lead, trail]),
     ];
   };
   return {
-    perArgument: 2,
-    start: [zeroConst, oneConst, lastConst, firstConst, spanConst, leadConst, trailConst, writeSlot(position, zero)],
+    capacity: { instrs: [numberOf("f64.add", count, count, capacity)], value: capacity },
+    start: [
+      numberConst(0, zero),
+      numberConst(1, one),
+      numberConst(LAST_CODE_POINT, last),
+      numberConst(FIRST_SUPPLEMENTARY, first),
+      numberConst(SURROGATE_SPAN, span),
+      numberConst(LEAD_BASE, leadBase),
+      numberConst(TRAIL_BASE, trailBase),
+      writeSlot(position, zero),
+    ],
     store: (numeric) => {
       const [whole, integral, nonNegative, inRange, bounded, valid, basic, at] = Array.from({ length: 8 }, b.fresh);
       return [
@@ -135,9 +131,9 @@ function codePointUnits(b: FunctionMethodBuilders, instr: Call, buffer: IrValueI
 }
 
 const CODE_UNITS: Readonly<
-  Record<NativeStringStatic, (b: FunctionMethodBuilders, instr: Call, buffer: IrValueId) => Units>
+  Record<NativeStringStatic, (b: FunctionMethodBuilders, instr: Call, count: IrValueId, buffer: IrValueId) => Units>
 > = {
-  fromCharCode: (_b, _instr, buffer) => charCodeUnits(buffer),
+  fromCharCode: (_b, _instr, count, buffer) => charCodeUnits(count, buffer),
   fromCodePoint: codePointUnits,
 };
 
@@ -149,13 +145,12 @@ function fromCodes(
   vector: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  const [count, perArgument, capacity, buffer, zero] = Array.from({ length: 5 }, b.fresh);
-  const units = CODE_UNITS[name](b, instr, buffer);
+  const [count, buffer, zero] = Array.from({ length: 3 }, b.fresh);
+  const units = CODE_UNITS[name](b, instr, count, buffer);
   return [
     argumentCount(vector, count),
-    numberConst(units.perArgument, perArgument),
-    { kind: "binary", op: "f64.mul", lhs: count, rhs: perArgument, result: capacity, resultType: F64 },
-    realmCall("js.object.string-buffer", [capacity], buffer),
+    ...units.capacity.instrs,
+    realmCall("js.object.string-buffer", [units.capacity.value], buffer),
     ...units.start,
     numberConst(0, zero),
     ...forEachArgument(b, `${name} index`, vector, zero, count, (argument, index) => {

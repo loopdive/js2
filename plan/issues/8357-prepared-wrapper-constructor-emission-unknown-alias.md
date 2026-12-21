@@ -40,6 +40,9 @@ var out = check(function () { var B = Boolean; return B(1); });
 
 A compile that fails this way is a refusal after the unit was claimed, not a refusal at select.
 
+Hint from the review of #8328 (not re-measured here): with a `console.log` added, both programs compile and answer
+correctly, so the missing alias is one a program brings only together with another held built-in.
+
 ## Context
 
 The same test file pinned six run-time aborts (`aborts S.prototype`, `aborts Object.getOwnPropertyDescriptor(S,
