@@ -312,7 +312,9 @@ export function usesCarrierMethodCall(
 ): boolean {
   return (
     createsFunctionObjects(cx.resolver) &&
-    (receiverType?.kind === "dynamic" || primitiveRealmMethodCall(access, cx.checker, receiverType))
+    (receiverType?.kind === "dynamic" ||
+      receiverType?.kind === "closure" ||
+      primitiveRealmMethodCall(access, cx.checker, receiverType))
   );
 }
 
