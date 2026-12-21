@@ -962,7 +962,7 @@ function refuseImplicitDynamicFlows(
       converted ||
       ((ts.isCallExpression(e) || ts.isNewExpression(e)) && converts(e)) ||
       realmBuiltinOperand(e, globals) ||
-      ts.isSpreadAssignment(e.parent) ||
+      ts.isSpreadAssignment(parent) ||
       isTypedByAssignmentPattern(e);
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {
       const contextual = checker.getContextualType(node) ?? inferredResult(checker, node);

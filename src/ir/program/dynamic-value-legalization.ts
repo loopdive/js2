@@ -68,6 +68,7 @@ import {
   dynamicInstanceOf,
 } from "./dynamic-function-operations.js";
 import {
+  dynamicCopySource,
   dynamicCopySourceKeys,
   dynamicHasProperty,
   dynamicWithBinding,
@@ -113,6 +114,7 @@ import {
   DERIVED_RESULT_HELPER,
   KEY_FUNCTION_NAME_HELPER,
   PROPERTY_KEY_HELPER,
+  COPY_SOURCE_HELPER,
   COPY_SOURCE_KEYS_HELPER,
   SUPER_CONSTRUCT_HELPER,
   REALM_BUILTIN_CALL_HELPER,
@@ -229,6 +231,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
+  [COPY_SOURCE_HELPER, dynamicCopySource],
   [COPY_SOURCE_KEYS_HELPER, dynamicCopySourceKeys],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],

@@ -35,6 +35,11 @@ export type PatternShape<Pattern, Leaf> = { readonly rest: PatternTarget<Pattern
   | { readonly kind: "object"; readonly properties: readonly PatternProperty<Pattern, Leaf>[] }
 );
 
+/** Whether `node` runs CopyDataProperties: a spread in an object literal or pattern, or an object pattern's rest. */
+export const copiesDataProperties = (node: ts.Node): boolean =>
+  ts.isSpreadAssignment(node) ||
+  (ts.isBindingElement(node) && node.dotDotDotToken !== undefined && ts.isObjectBindingPattern(node.parent));
+
 export function bindingPatternShape(pattern: ts.BindingPattern): PatternShape<ts.BindingPattern, BindingLeaf> {
   const all: readonly ts.ArrayBindingElement[] = pattern.elements;
   const rest = all.find(

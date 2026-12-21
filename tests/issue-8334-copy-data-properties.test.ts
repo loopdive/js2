@@ -50,13 +50,89 @@ it("an object rest element takes the keys its pattern did not read, in every pat
   );
 }, 180000);
 
-it("a string source ends at the named abort", async () => {
-  const options = { ...runnerOptions(), deferTopLevelInit: true };
+it("a computed key is converted once, where it is evaluated, with or without a rest", async () => {
+  await agreesWithNode(
+    `
+    var log = "";
+    var key = { toString() { log += "K"; return "a"; } };
+    var holder = {};
+    function target() { log += "T"; return holder; }
+    ({ [key]: target().x } = { a: 1 });
+    var { [key]: v, ...rest } = { a: 2, b: 3 };
+    var out = log + "|" + holder.x + v + Object.keys(rest).join();
+  `,
+    true,
+    runnerOptions(),
+  );
+}, 180000);
+
+it("symbol keys, a null-prototype source and an own __proto__ key are copied as data properties", async () => {
+  await agreesWithNode(
+    `
+    var s = Symbol("s");
+    var { a, ...rest } = { a: 1, [s]: 2, b: 3 };
+    var out = Object.keys(rest).join() + rest[s];
+    var bare = Object.create(null);
+    bare.x = 1;
+    bare.y = 2;
+    var { x, ...others } = bare;
+    var copy = { ...bare };
+    out += "|" + Object.keys(copy).join() + Object.keys(others).join() + (Object.getPrototypeOf(copy) === Object.prototype);
+    var named = { ...JSON.parse('{"__proto__": 5, "a": 1}') };
+    out += "|" + Object.keys(named).join() + (Object.getPrototypeOf(named) === Object.prototype);
+    out += Object.prototype.hasOwnProperty.call(named, "__proto__");
+  `,
+    true,
+    runnerOptions(),
+  );
+}, 180000);
+
+it("a spread is no typed flow: its operand is read as a dynamic value where the literal has a type", async () => {
+  await agreesWithNode(
+    `
+    var src = { a: 5 };
+    var target = { a: 1, b: 2 };
+    target = { ...src, b: 3 };
+    var make = function () { return { ...src }; };
+    var out = target.a + "" + target.b + make().a;
+  `,
+    true,
+    runnerOptions(),
+  );
+}, 180000);
+
+it("an arguments object is a source in a program that holds Symbol", async () => {
+  await agreesWithNode(
+    `
+    var held = Symbol.iterator;
+    function f() {
+      var copy = { ...arguments };
+      var { 0: first, ...rest } = arguments;
+      return Object.keys(copy).join() + first + Object.keys(rest).join();
+    }
+    var out = f(5, 6);
+  `,
+    true,
+    runnerOptions(),
+  );
+}, 180000);
+
+it("a string source copies its indices from a String object, and an empty string nothing", async () => {
+  await agreesWithNode(
+    `
+    var name = "";
+    var o = { ...new String("ab"), ..."cd", ...name, id: 1, ...(name && { name }) };
+    var out = Object.keys(o).join() + o[0] + o[1];
+  `,
+    true,
+    runnerOptions(),
+  );
+  await agreesWithNode(`var none = { ..."" }; var out = String(Object.keys(none).length);`, true, runnerOptions());
   await expect(
     abortsAtRunTime(
-      `var o = { ...String("ab") };`,
-      options,
-      "CopyDataProperties of a string: needs its index properties",
+      `var o = { ..."ab" };`,
+      { ...runnerOptions(), deferTopLevelInit: true },
+      "CopyDataProperties of a string in a program without String objects",
     ),
   ).resolves.toBeDefined();
-}, 180000);
+}, 360000);

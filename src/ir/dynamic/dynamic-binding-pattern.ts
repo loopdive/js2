@@ -14,6 +14,7 @@ import type { BindingLeaf } from "../bindings/binding-pattern-plan.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
+import { emitCountingLoop } from "../control-flow/counting-loop.js";
 import { emitCopyDataProperties } from "../objects/copy-data-properties.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { createLiteralObject } from "../objects/literal-descriptors.js";
@@ -23,6 +24,7 @@ import {
   bindingPatternShape,
   type PatternElement,
   type PatternShape,
+  type PatternTarget,
 } from "../bindings/destructuring-pattern-shape.js";
 import { iterateDynamic } from "./dynamic-iteration.js";
 import { dynamicIndexRead } from "./dynamic-member-keys.js";
@@ -88,13 +90,12 @@ function lowerPattern<Pattern, Leaf>(pattern: Pattern, source: IrValueId, walk: 
   if (shape.kind === "object") {
     // §14.3.3.1: RequireObjectCoercible before the first property is read, also for an empty pattern.
     emitThrowTypeErrorIfNullish(builder, source, "Cannot destructure 'null' or 'undefined'", REALM_TYPE_ERROR);
-    const { rest } = shape;
     const keys = shape.properties.map((property) => {
-      const key = propertyKey(property.key, walk.host, rest !== undefined);
+      const key = propertyKey(property.key, walk.host);
       lowerTarget(property, () => builder.emitDynMemberGet(source, key), walk);
       return key;
     });
-    if (rest) lowerTarget({ target: rest, initializer: undefined }, () => objectRest(source, keys, walk.host), walk);
+    lowerRest(shape.rest, () => objectRest(source, keys, walk.host), walk);
     return;
   }
   if (walk.host.iteratesByProtocol) {
@@ -152,9 +153,7 @@ function lowerArrayElements<Pattern, Leaf>(
       walk,
     );
   });
-  const { rest } = shape;
-  if (rest)
-    lowerTarget({ target: rest, initializer: undefined }, () => arrayRest(steps, shape.elements.length, builder), walk);
+  lowerRest(shape.rest, () => arrayRest(steps, shape.elements.length, builder), walk);
 }
 
 /**
@@ -183,36 +182,34 @@ function arrayIteratorStep(array: IrValueId, done: number, index: IrValueId, bui
 function arrayRest(steps: PatternSteps, from: number, builder: IrFunctionBuilder): IrValueId {
   const zero = builder.emitConst({ kind: "f64", value: 0 }, F64);
   const rest = builder.emitCall(irRuntimeFuncRef(ARRAY_LITERAL_HELPER), [zero], irDynamic())!;
-  const count = builder.declareSlot("__pattern_rest_count", { kind: "f64" });
-  builder.emitSlotWrite(count, zero);
-  const position = () =>
-    builder.emitBinary(
-      "f64.add",
-      builder.emitSlotRead(count),
-      builder.emitConst({ kind: "f64", value: from }, F64),
-      F64,
-    );
-  let condValue!: IrValueId;
-  const cond = builder.collectBodyInstrs(() => {
-    condValue = steps.step(position);
-  });
-  const body = builder.collectBodyInstrs(() => {
-    const key = builder.emitDynToString(builder.emitBox(builder.emitSlotRead(count), irDynamic(JS_TAG_IDS.NumberF64)));
-    const value = steps.value(position);
-    emitDefineDataProperty(
-      builder,
-      builder.emitCoerceToExternref(rest),
-      builder.emitCoerceToExternref(key),
-      builder.emitCoerceToExternref(value),
-      FULL_DATA_DESCRIPTOR,
-    );
-  });
-  const update = builder.collectBodyInstrs(() => {
-    const one = builder.emitConst({ kind: "f64", value: 1 }, F64);
-    builder.emitSlotWrite(count, builder.emitBinary("f64.add", builder.emitSlotRead(count), one, F64));
-  });
-  builder.emitForLoop({ cond, condValue, body, update, loopLabel: builder.freshLoopLabel() });
+  const position = (count: () => IrValueId) => () =>
+    builder.emitBinary("f64.add", count(), builder.emitConst({ kind: "f64", value: from }, F64), F64);
+  emitCountingLoop(
+    builder,
+    "__pattern_rest_count",
+    (count) => steps.step(position(count)),
+    (count) => {
+      const key = builder.emitDynToString(builder.emitBox(count(), irDynamic(JS_TAG_IDS.NumberF64)));
+      const value = steps.value(position(count));
+      emitDefineDataProperty(
+        builder,
+        builder.emitCoerceToExternref(rest),
+        builder.emitCoerceToExternref(key),
+        builder.emitCoerceToExternref(value),
+        FULL_DATA_DESCRIPTOR,
+      );
+    },
+  );
   return rest;
+}
+
+/** A pattern's rest element, where it has one: its target stores what `read` collects. */
+function lowerRest<Pattern, Leaf>(
+  rest: PatternTarget<Pattern, Leaf> | undefined,
+  read: () => IrValueId,
+  walk: PatternWalk<Pattern, Leaf>,
+): void {
+  if (rest) lowerTarget({ target: rest, initializer: undefined }, read, walk);
 }
 
 /**
@@ -234,14 +231,16 @@ function lowerTarget<Pattern, Leaf>(
 }
 
 /**
- * The property an object-pattern element reads: its literal name, or its computed key's value; `asPropertyKey`: that
- * value's property key (ToPropertyKey), which a rest element compares with the source's own keys.
+ * The property key an object-pattern element reads: its literal name, or its computed key's value as a property key
+ * (§13.2.5.5 ComputedPropertyName: ToPropertyKey where the name is evaluated, before the element's target).
  */
-function propertyKey(name: ts.PropertyName, host: DynamicPatternHost<unknown>, asPropertyKey: boolean): IrValueId {
-  if (ts.isComputedPropertyName(name)) {
-    const value = host.lowerDynamic(name.expression);
-    return asPropertyKey ? host.builder.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [value], irDynamic())! : value;
-  }
+function propertyKey(name: ts.PropertyName, host: DynamicPatternHost<unknown>): IrValueId {
+  if (ts.isComputedPropertyName(name))
+    return host.builder.emitCall(
+      irRuntimeFuncRef(PROPERTY_KEY_HELPER),
+      [host.lowerDynamic(name.expression)],
+      irDynamic(),
+    )!;
   if (!ts.isIdentifier(name) && !ts.isStringLiteral(name) && !ts.isNumericLiteral(name))
     demoteToLegacy(
       "destructuring-param-complex",

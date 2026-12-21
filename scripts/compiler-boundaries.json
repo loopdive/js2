@@ -2320,7 +2320,7 @@
       "layer": "mixed-needs-split",
       "destination": "ir-core",
       "owner": "8334",
-      "nextBoundary": "Frontend emit helper for CopyDataProperties (object spread, object rest elements) and the syntactic predicate of its sites; moves with define-data-property.ts when the frontend inventory is split from ir-core."
+      "nextBoundary": "Frontend emit helper for CopyDataProperties (object spread, object rest elements); moves with define-data-property.ts when the frontend inventory is split from ir-core."
     },
     {
       "path": "src/ir/objects/define-data-property.ts",
@@ -13600,6 +13600,14 @@
       "destination": "legacy-ir-bridge",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/control-flow/counting-loop.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8334",
+      "nextBoundary": "Frontend emit helper for a counted loop the lowering writes itself (CopyDataProperties, an array pattern's rest element); moves with from-ast's frontend half."
     },
     {
       "path": "src/ir/control-flow/fixed-literal-loop-proof.ts",
