@@ -317,6 +317,23 @@ export interface RealmWrapperMethodKind extends RealmWrapperKind {
   /** Each method's function value and the TypeError of a receiver that is no such value. */
   readonly methods: readonly { readonly value: readonly Instr[]; readonly throwTypeError: readonly Instr[] }[];
 }
+export function wrapperThisValue(d: WrapperRepresentation, kind: RealmWrapperKind, failure: readonly Instr[]): Instr[] {
+  return [
+    local(0),
+    ...SLOT[kind.kind].isPrimitive(d),
+    { op: "if", blockType: { kind: "empty" }, then: [local(0), { op: "return" }] },
+    local(0),
+    asAny,
+    { op: "ref.test", typeIdx: kind.typeIdx },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [local(0), { op: "call", funcIdx: kind.read }, ...SLOT[kind.kind].toCarrier(d), { op: "return" }],
+    },
+    ...failure,
+  ];
+}
+
 export interface WrapperDataOperands extends WrapperRepresentation {
   /** The kinds the realm holds; with none, no wrapper exists and every answer is "no wrapper". */
   readonly kinds: readonly RealmWrapperMethodKind[];
@@ -342,16 +359,11 @@ export function buildWrapperDataDefinition(d: WrapperDataOperands): Body {
     ...test,
     { op: "if", blockType: { kind: "empty" }, then: [...value, { op: "return" }] },
   ];
-  const thisValue = (kind: RealmWrapperMethodKind, method: number): Instr[] => [
-    ...answer([local(0), ...SLOT[kind.kind].isPrimitive(d)], [local(0)]),
-    ...answer(isWrapper(kind), data(kind)),
-    ...kind.methods[method]!.throwTypeError,
-  ];
   const method = (selector: number): Instr[] =>
     d.kinds.flatMap((kind) =>
       answer(
         [local(1), ...kind.methods[selector - 1]!.value, { op: "call", funcIdx: d.sameValue }],
-        thisValue(kind, selector - 1),
+        wrapperThisValue(d, kind, kind.methods[selector - 1]!.throwTypeError),
       ),
     );
   // A method that is no held one falls through to `null`.

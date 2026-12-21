@@ -223,6 +223,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // DefinePropertyOrThrow (`Object.defineProperty`); ObjectDefineProperties over an object's own enumerable properties
   // (`Object.defineProperties`, `Object.create`'s second argument); FromPropertyDescriptor of an own property, or
   // `undefined` (`Object.getOwnPropertyDescriptor`).
+  "js.object.reflect-array-length": declaration(
+    "js.object.reflect-array-length",
+    [EXTERNAL, EXTERNAL, EXTERNAL],
+    [BOOLEAN],
+  ),
   "js.object.descriptor-define": declaration("js.object.descriptor-define", [EXTERNAL, EXTERNAL, EXTERNAL], []),
   "js.object.descriptors-define": declaration("js.object.descriptors-define", [EXTERNAL, EXTERNAL], []),
   // (#8166) FromPropertyDescriptor(ToPropertyDescriptor(attributes)) onto an object: only the fields it has.
@@ -397,6 +402,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7934) A new Symbol with a native-string description (null: none); a Symbol's description, a native string or
   // null (a well-known one's is its name); `typeof v === "symbol"`, the realm's own carrier test.
   "js.object.symbol-create": declaration("js.object.symbol-create", [EXTERNAL], [EXTERNAL]),
+  "js.object.symbol-for": declaration("js.object.symbol-for", [EXTERNAL], [EXTERNAL]),
+  "js.object.symbol-key-for": declaration("js.object.symbol-key-for", [EXTERNAL], [EXTERNAL]),
   "js.object.symbol-description": declaration("js.object.symbol-description", [EXTERNAL], [EXTERNAL]),
   "js.object.is-symbol": declaration("js.object.is-symbol", [EXTERNAL], [BOOLEAN]),
 });
@@ -408,6 +415,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
 const ACCESSOR_DEFINING: ReadonlySet<string> = new Set<OrdinaryObjectRuntimeFeature>([
   "js.object.define-accessor",
   "js.object.descriptor-define",
+  "js.object.reflect-array-length",
   "js.object.descriptors-define",
 ]);
 export const definesAccessors = (symbol: string): boolean => ACCESSOR_DEFINING.has(symbol);

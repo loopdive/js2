@@ -36,6 +36,7 @@ import {
   STRING_ITERATOR_ID,
   BIGINT_ID,
   SYMBOL_ID,
+  SYMBOL_STATICS,
   FUNCTION_PROTOTYPE_ID,
   BUILTIN_RUNG_NAMES,
   NATIVE_GETTER_IDS,
@@ -72,7 +73,7 @@ import {
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import { bigintOf } from "./dynamic-bigint.js";
-import { symbolOf } from "./dynamic-symbol.js";
+import { symbolFor, symbolKeyFor, symbolOf } from "./dynamic-symbol.js";
 import { consoleWrite } from "./dynamic-console.js";
 import { REFLECT_ALGORITHMS } from "./dynamic-reflect.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
@@ -311,6 +312,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             name: BUILTIN_RUNG_NAMES.symbol,
             thisless: true,
           }),
+          ...SYMBOL_STATICS.map((name) =>
+            identityRung(realmMethodId("Symbol", name), name === "for" ? symbolFor : symbolKeyFor, {
+              name,
+              thisless: true,
+            }),
+          ),
         ]
       : []),
     ...(objects.wrappers.has("Number")

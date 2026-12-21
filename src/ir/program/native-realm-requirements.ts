@@ -28,6 +28,7 @@ import {
   REGEXP_GETTER_IDS,
   REGEXP_LEGACY_STATIC_IDS,
   SYMBOL_DESCRIPTION_GETTER_ID,
+  SYMBOL_ID,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
   MATH_ID,
@@ -292,6 +293,7 @@ export const COMPUTED_KEY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.has-own",
   "js.object.own-descriptor",
   "js.object.descriptor-define",
+  "js.object.reflect-array-length",
 ]);
 /**
  * (#7350 condition 2) A constructor whose prototype object a realm holds member by member: whether a use creates an
@@ -595,7 +597,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // which every Symbol's member access reads through.
   {
     members: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
-    contracts: new Set(["js.object.symbol-create", "js.object.symbol-description", "js.object.is-symbol"]),
+    contracts: new Set([
+      "js.object.symbol-create",
+      "js.object.symbol-for",
+      "js.object.symbol-key-for",
+      "js.object.symbol-description",
+      "js.object.is-symbol",
+    ]),
     base: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
   },
   GENERATOR_FAMILY,
@@ -705,7 +713,11 @@ function heldSymbolKeyedValues(uses: readonly Use[], held: ReadonlySet<string>):
   const read = new Set(
     uses.flatMap(({ feature, selector }) => (feature === "js.object.well-known-symbol" ? [selector] : [])),
   );
-  return SYMBOL_KEYED_VALUES.flatMap(([symbol, owner, value]) => (read.has(symbol) && held.has(owner) ? [value] : []));
+  // A computed read or a property descriptor on %Symbol% exposes the same key without a selector call.
+  const fromConstructor = held.has(SYMBOL_ID);
+  return SYMBOL_KEYED_VALUES.flatMap(([symbol, owner, value]) =>
+    (fromConstructor || read.has(symbol)) && held.has(owner) ? [value] : [],
+  );
 }
 /** A property whose value is an intrinsic outside `ids` is no property the realm seeds (`Array.prototype.map`). */
 const holdsValue =

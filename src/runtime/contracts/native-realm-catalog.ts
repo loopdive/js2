@@ -37,6 +37,7 @@ import {
   type SpeciesConstructor,
 } from "../../shared/contracts/realm-species.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
+import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "./well-known-symbols.js";
 import {
   COLLECTION_DEFAULT_ITERATION,
   COLLECTION_ITERATOR_KINDS,
@@ -82,6 +83,7 @@ export type NativeRealmPropertyKey =
     };
 export type NativeRealmPropertyValue =
   | { readonly kind: "undefined" }
+  | { readonly kind: "well-known-symbol"; readonly id: number }
   | { readonly kind: "intrinsic"; readonly id: string }
   | { readonly kind: "string"; readonly value: string }
   | { readonly kind: "number"; readonly value: number };
@@ -499,6 +501,7 @@ export const BIGINT_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
 export const SYMBOL_ID = "%Symbol%";
 export const SYMBOL_PROTOTYPE_ID = "%Symbol.prototype%";
 export const SYMBOL_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
+export const SYMBOL_STATICS = ["for", "keyFor"] as const;
 /** (#7934) §20.4.3.2: the getter of `Symbol.prototype.description`, native (`native-realm-symbols.ts`). */
 export const SYMBOL_DESCRIPTION_GETTER_ID = "%get Symbol.prototype.description%";
 /**
@@ -573,6 +576,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Date: [DATE_UTC_METHOD],
   "Date.prototype": [...DATE_TIME_METHODS, ...DATE_FIELD_METHODS],
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
+  Symbol: SYMBOL_STATICS,
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
@@ -1449,13 +1453,28 @@ const bigintRows = (): NativeRealmIntrinsic[] =>
       ["valueOf", 0, ["ThisBigIntValue"]],
     ],
   );
-/**
- * (#7934) §20.4.1-3: Symbol (length 0) and %Symbol.prototype%. The well-known symbols are symbol values, which the
- * catalog's property values do not model (a read of one off the unchanged `Symbol` is the legalization's constant),
- * and the prototype's `@@toPrimitive` is a symbol key it does not model.
- */
-const symbolRows = (): NativeRealmIntrinsic[] =>
-  familyRows(
+/** Initial own-key order of %Symbol% after its methods, independent of the carrier IDs. */
+const SYMBOL_VALUE_KEYS = [
+  "asyncIterator",
+  "hasInstance",
+  "isConcatSpreadable",
+  "iterator",
+  "match",
+  "matchAll",
+  "replace",
+  "search",
+  "species",
+  "split",
+  "toPrimitive",
+  "toStringTag",
+  "unscopables",
+  "dispose",
+  "asyncDispose",
+] as const satisfies readonly WellKnownSymbolName[];
+
+/** §20.4.1-3. The constructor's own keys are complete. Its prototype still lacks @@toPrimitive. */
+function symbolRows(): NativeRealmIntrinsic[] {
+  const [ctor, ...rows] = familyRows(
     "Symbol",
     0,
     ["ToString"],
@@ -1469,6 +1488,12 @@ const symbolRows = (): NativeRealmIntrinsic[] =>
     ],
     [["description", SYMBOL_DESCRIPTION_GETTER_ID, ["ThisSymbolValue"]]],
   );
+  const { identityOnly: _whole, ...symbol } = ctor!;
+  const constants = SYMBOL_VALUE_KEYS.map((name) =>
+    data(name, { kind: "well-known-symbol", id: WELL_KNOWN_SYMBOL_IDS[name] }, false, false),
+  );
+  return [{ ...symbol, properties: [...symbol.properties, ...constants] }, ...rows];
+}
 
 /** RegExp identities used by native pattern allocation and ordinary method lookup. */
 function regexpRows(): NativeRealmIntrinsic[] {
@@ -1996,6 +2021,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("Date", DATE_PARSE_METHOD),
   // (#8168) Appended, so no earlier selector moves.
   realmMethodId("ArrayBuffer", ARRAY_BUFFER_IS_VIEW),
+  // (#8205) Append the registry methods without moving an existing selector.
+  ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
   ...GLOBAL_FUNCTION_IDS.values(),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");

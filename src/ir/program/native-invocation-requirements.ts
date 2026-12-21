@@ -82,8 +82,8 @@ export interface NativeInvocationRequirements {
   /** (#7844) Some entry takes that record (`js.closure.take-new-target`). */
   readonly takeNewTarget: boolean;
   /**
-   * (#7354 O2) The realm may call a source closure stored as an accessor half (`definesAccessors`): through method 0
-   * (a getter) and method 1 (a setter), whose arms are the dispatchable source closures. A closure that is not
+   * (#7354 O2) The realm may call a source closure for an accessor or ArraySetLength conversion through method 0
+   * (getter or ordinary conversion) and method 1 (setter or @@toPrimitive), whose arms are the dispatchable source closures. A closure that is not
    * dispatchable reaches the dispatcher's last arm, the run-time abort for a closure (`ClosureInvocationFailure`).
    * Not a `use`: no call site of the program binds it.
    */
@@ -263,7 +263,16 @@ function calculate(
     index = indexNativeStringValueOwners(demands);
   const typeMaps = new Map<IrUnitId, ReturnType<typeof nativeAsyncCallableValueTypes>>();
   const definitions = new Map<IrUnitId, Map<IrValueId, IrInstr>>();
-  let realmAccessors = false;
+  // ArraySetLength can call a source valueOf, toString or @@toPrimitive
+  // even when the program never defines an accessor.
+  const accesses = objectAccess?.uses;
+  let realmAccessors = !!(
+    source.units.length &&
+    accesses?.some((use) => use.feature === "js.object.create-array") &&
+    accesses.some(
+      (use) => use.feature === "js.object.set" && (use.constantKey === undefined || use.constantKey === "length"),
+    )
+  );
   for (const [occurrence, row] of demands.occurrences.entries()) {
     const buffer = demands.buffers[row.bufferIndex]!;
     if (buffer.view !== "projection" || row.instruction.kind !== "call") continue;

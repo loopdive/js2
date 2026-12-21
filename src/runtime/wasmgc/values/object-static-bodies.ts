@@ -37,6 +37,30 @@ const n = (value: number): Instr => ({ op: "i32.const", value });
 const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
 const EXTERNREF = { kind: "externref" } as const;
 
+/** Only the array length descriptor has a complete non-throwing rejection path.
+ * Preserve exceptions from descriptor getters and both length conversions. */
+export function buildReflectArrayLength(convert: FuncHandle, define: FuncHandle): SourceObjectDefinition {
+  const record = descriptorRecordLocals(3);
+  const [word, value, getter, setter] = record.slots as [number, number, number, number];
+  return {
+    locals: record.locals,
+    body: [
+      get(2),
+      call(convert),
+      ...storeDescriptorRecord(record.slots),
+      get(0),
+      get(1),
+      get(value),
+      get(getter),
+      get(setter),
+      get(word),
+      { op: "f64.convert_i32_u" },
+      n(0),
+      call(define),
+    ],
+  };
+}
+
 /** `js.object.descriptor-define(object, key, attributes)`: ToPropertyDescriptor, then DefinePropertyOrThrow. */
 export function buildDescriptorDefineDefinition(
   d: ObjectStaticOperands,

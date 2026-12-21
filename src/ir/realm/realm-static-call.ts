@@ -33,7 +33,7 @@ import {
 } from "./math-method-table.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import { STRING_FROM_CHAR_CODE } from "../../runtime/contracts/native-realm-catalog.js";
+import { STRING_FROM_CHAR_CODE, SYMBOL_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { foldMathExtrema, mathExtremaPlan } from "../../shared/contracts/math-extrema.js";
@@ -419,14 +419,19 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
   const name = nativeObjectStaticCall(call, globals.foldsBuiltinMember)?.name;
   const index = call.arguments.indexOf(operand);
   if (index >= 0 && realmMathPlan(call, globals.foldsBuiltinMember)) return true;
+  const member = ts.isPropertyAccessExpression(call.expression) ? call.expression : undefined;
   if (
     index >= 0 &&
     depth === 0 &&
-    ts.isPropertyAccessExpression(call.expression) &&
-    ts.isIdentifier(call.expression.expression) &&
-    ((call.expression.name.text === DATE_UTC_METHOD && call.expression.expression.text === "Date") ||
-      (call.expression.name.text === STRING_FROM_CHAR_CODE && call.expression.expression.text === "String")) &&
-    globals.isPristineGlobal(call.expression.expression)
+    member &&
+    ts.isIdentifier(member.expression) &&
+    ((member.name.text === DATE_UTC_METHOD && member.expression.text === "Date") ||
+      (member.name.text === STRING_FROM_CHAR_CODE && member.expression.text === "String") ||
+      // (#8205) The live registry method converts or checks its first argument at dispatch.
+      (index === 0 &&
+        member.expression.text === "Symbol" &&
+        SYMBOL_STATICS.some((method) => method === member.name.text))) &&
+    globals.isPristineGlobal(member.expression)
   )
     return true;
   return name !== undefined && index >= 0 && depth <= (DESCRIPTOR_DEPTH[name]?.[index] ?? 0);

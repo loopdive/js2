@@ -228,7 +228,7 @@ import { lowerDelete, lowerDeleteStatement } from "./objects/delete-lowering.js"
 import { createLiteralObject, defineLiteralAccessor, defineLiteralData } from "./objects/literal-descriptors.js";
 import {
   type DynamicPatternHost,
-  isObjectCatchPattern,
+  supportsCatchPattern,
   lowerDynamicAssignmentPattern,
   lowerDynamicBindingPattern,
 } from "./dynamic/dynamic-binding-pattern.js";
@@ -260,7 +260,7 @@ import type {
 import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./numeric/remainder-fast-path.js";
 import { lowerModuleInitBody, type ModuleInitResolver } from "./modules/module-init-chunk-lowering.js";
-import { isPreparedFallthroughTail, someReturnedValue, statementsThroughReturn } from "./functions/function-returns.js";
+import { isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
 import { describeIrType } from "./describe-ir-type.js";
 import { dynamicFunctionObject, enclosingFunctionBody } from "./functions/function-declaration-values.js";
 import * as hoisting from "./functions/function-hoisting.js";
@@ -2354,10 +2354,7 @@ function lowerStatementList(statements: readonly ts.Statement[], cx: LowerCtx): 
 }
 
 function lowerStatementSequence(statements: readonly ts.Statement[], cx: LowerCtx): void {
-  const stmts = statementsThroughReturn(
-    statements,
-    (d) => hoisting.matchingVarBinding(d, cx.scope)?.bodyVar !== undefined,
-  );
+  const stmts = hoisting.executableStatements(statements, cx, false);
   if (stmts.length < 1) {
     // #7104 — an empty dynamic-return body returns the carrier's undefined.
     if (cx.returnType?.kind === "dynamic") {
@@ -9090,15 +9087,13 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     return cx.builder.emitUnary("f64.convert_i32_s", emitProvenCharReadI32(expr, provenCharRead, cx), IR_F64);
   }
 
-  // #4385 — ES5 §15.3.4. `%Function.prototype%` is a callable intrinsic
-  // object. Evaluate arguments left-to-right for effects, discard them, then
-  // call the symbolic zero-arg provider which returns the lane's real
-  // undefined carrier. Intercept before receiver lowering: ambient Function
-  // has no general IR value representation, and treating `prototype` as an
-  // instance method is the original category error.
+  // #4385, #8212 — ES5 §15.3.4. Prepared has a callable Function.prototype
+  // in its realm. Let ordinary method lowering evaluate the receiver and
+  // arguments there. Only the legacy lane needs the symbolic provider.
   if (
     receiverIdentifier?.text === "Function" &&
     methodName === "prototype" &&
+    !functionObjectLoweringHost(cx).createsFunctionObjects() &&
     isAmbientReceiver(receiverIdentifier, receiverIsDirectModuleBinding, cx)
   ) {
     if (expr.arguments.some(ts.isSpreadElement)) {
@@ -12553,7 +12548,7 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
  * the statements after it are dead, so lowering stops there (#7106).
  */
 function lowerBodyStatements(statements: readonly ts.Statement[], cx: LowerCtx): void {
-  for (const s of statements) {
+  for (const s of hoisting.executableStatements(statements, cx, true)) {
     lowerStmt(s, cx);
     if (cx.builder.activeBufferBranched()) return;
   }
@@ -16905,7 +16900,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
     const name = declaration?.name;
     const catchIsCarrier = cx.resolver?.dynamicCarrierIsExternref?.() === true;
     const pattern = name && !ts.isIdentifier(name) ? name : undefined;
-    if (pattern && !(cx.unselected && catchIsCarrier && isObjectCatchPattern(pattern)))
+    if (pattern && !(cx.unselected && catchIsCarrier && supportsCatchPattern(pattern, cx.resolver)))
       demoteToLegacy("body-shape-rejected", `ir/from-ast: destructuring catch param not in slice 9 (${cx.funcName})`);
     const slotName = name && ts.isIdentifier(name) ? name.text : "pattern";
     const payloadSlot = name ? cx.builder.declareSlot(`__catch_${slotName}`, { kind: "externref" }) : -1;

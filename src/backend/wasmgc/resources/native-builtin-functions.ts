@@ -92,7 +92,8 @@ import {
   listsEveryOwnKey,
   provesConstructorOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
-import { wrapperOfConstant } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
+import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
+import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { realmWrapperKinds, realmWrapperRepresentation, type NativeRealmWrappers } from "./native-realm-wrappers.js";
 
 export { declareNativeBuiltinFunctionRequests as declareNativeBuiltinFunctionResources };
@@ -853,9 +854,25 @@ export function fillNativeBuiltinFunctionResources(
   for (const { abort } of pack.unmodelled?.rows ?? [])
     tx.fillFunction(abort, { locals: [], body: [{ op: "unreachable" }] });
   if (pack.errorCreate) tx.fillFunction(pack.errorCreate, buildErrorCreateDefinition(errorCreateOperands(d)));
+  // Select by intrinsic identity only. Calling an overridden method still
+  // goes through the normal lookup and source closure dispatcher.
+  const wrappers = owner.dependencies.wrappers;
+  const kinds = wrappers ? realmWrapperKinds(tx, wrappers) : [];
+  const representation =
+    wrappers &&
+    realmWrapperRepresentation(
+      owner.dependencies.descriptorDependencies.sameValueDependencies.values,
+      nativeBuiltinFunctionRequestDependencies(tx, pack.requests).strings.layout.anyStrTypeIdx,
+    );
   pack.entries.forEach((entry, index) => {
     tx.fillGlobal(entry.singleton, [{ op: "ref.null", typeIdx: entry.type.typeIndex }]);
-    tx.fillFunction(entry.algorithm, buildBuiltinFunctionAlgorithmDefinition(d, d.entries[index]!));
+    const wrapper = kinds.find((row) => entry.id === realmMethodId(row.kind + ".prototype", "valueOf"));
+    tx.fillFunction(
+      entry.algorithm,
+      wrapper && representation
+        ? { locals: [], body: wrapperThisValue(representation, wrapper, builtinFailure(d)) }
+        : buildBuiltinFunctionAlgorithmDefinition(d, d.entries[index]!),
+    );
     tx.fillFunction(entry.lifted, buildBuiltinFunctionLiftedDefinition(d, d.entries[index]!, index));
     tx.fillFunction(entry.getter, buildBuiltinFunctionSingletonDefinition(d, d.entries[index]!));
     tx.declareFunctionReference(entry.lifted);
