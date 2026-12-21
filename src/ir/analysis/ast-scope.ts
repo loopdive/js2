@@ -601,13 +601,13 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
 
 /**
  * (#7717) The key of an element access on `fn`'s own `arguments` that its entry frame serves: a literal array index,
- * or `"computed"` for a key evaluated at run time. The frame belongs to a function declaration or expression with
+ * or `"computed"` for a key evaluated at run time. The frame belongs to a function declaration, expression, class constructor or ordinary class method with
  * unique identifier formals and no rest element ((#7926) a default's list reads its frame unmapped: the incoming
  * arguments); a callee position (it observes the receiver) and a nested function's access are not served.
  */
 export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration): number | "computed" | undefined {
   if (
-    !(ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) ||
+    !(ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn) || hasClassArgumentsFrame(fn)) ||
     !ts.isElementAccessExpression(access) ||
     access.questionDotToken ||
     !ts.isIdentifier(access.expression) ||
@@ -639,9 +639,19 @@ export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration)
   return index;
 }
 
-/** A Prepared function expression that consumes its caller's actual argument count (and extras) at entry. */
+export function hasClassArgumentsFrame(fn: ts.SignatureDeclaration): boolean {
+  if (ts.isConstructorDeclaration(fn)) return true;
+  return (
+    ts.isMethodDeclaration(fn) &&
+    ts.isClassLike(fn.parent) &&
+    !fn.asteriskToken &&
+    !(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async)
+  );
+}
+
+/** A Prepared function expression or class callable that consumes its caller's actual argument count (and extras) at entry. */
 export function readsOwnArgumentsEntry(fn: ts.SignatureDeclaration): boolean {
-  if (!ts.isFunctionExpression(fn)) return false;
+  if (!ts.isFunctionExpression(fn) && !hasClassArgumentsFrame(fn)) return false;
   const use = ownArgumentsObjectUse(fn);
   return use === "length" || use === "indexed";
 }

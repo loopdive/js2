@@ -11,6 +11,7 @@ import {
   argumentsObjectOwner,
   argumentsUsePlan,
   ownArgumentsObjectUse,
+  hasClassArgumentsFrame,
   materializesStableArguments,
   mappedArgumentNames,
 } from "../analysis/ast-scope.js";
@@ -141,11 +142,11 @@ function requireDynamicIncoming(incoming: readonly IrValueId[], builder: IrFunct
 
 /**
  * Everything an indexed read takes at entry, before a nested call can replace it. (#7717) A function expression's
- * frame is a declaration's; a method or accessor takes none.
+ * frame is a declaration's; Prepared class constructors and ordinary methods also take one.
  *
  * The caller sets `count` (`emitDynArgumentsLength`) after this returns, never before: reading the count clears the
  * published extras (`__extra_args`) this frame takes. The count stays the caller's because a declaration reads it only
- * once its parameter preamble has run, and a constructor takes no count.
+ * once its parameter preamble has run, and a typed _init constructor takes no count.
  */
 export function functionArgumentsFrame(
   fn: ts.SignatureDeclaration,
@@ -153,7 +154,12 @@ export function functionArgumentsFrame(
   options: Pick<AstToIrOptions, "unselected" | "functionCodeStrict" | "resolver">,
   builder: IrFunctionBuilder,
 ): ArgumentsFrame | undefined {
-  if (!ts.isFunctionDeclaration(fn) && !ts.isFunctionExpression(fn)) return undefined;
+  if (
+    !ts.isFunctionDeclaration(fn) &&
+    !ts.isFunctionExpression(fn) &&
+    !(options.unselected && options.functionCodeStrict === true && hasClassArgumentsFrame(fn))
+  )
+    return undefined;
   const { use, writes, deletes, extras, computedReads } = argumentsUsePlan(fn);
   if (use === "indexed" && options.unselected && options.functionCodeStrict !== undefined) {
     const slots = new Map<number, MutablePosition>();
