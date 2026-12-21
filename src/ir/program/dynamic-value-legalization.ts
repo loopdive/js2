@@ -344,7 +344,14 @@ export function legalizeDynamicValues(
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).
+  const slots = [...(fn.slots ?? [])];
+  const slot = (name: string, type: IrSlotDef["type"]) => {
+    const index = slots.length;
+    slots.push({ index, name, type });
+    return index;
+  };
   const functionOperations = {
+    slot,
     ...builders,
     program,
     objects: objectKinds(admitted),
@@ -353,12 +360,6 @@ export function legalizeDynamicValues(
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the
   // realm holds (`dynamic-prototype-methods.ts`) or of a realm constructor (`dynamic-error-constructors.ts`, (#7350
   // B3a) `dynamic-wrapper-constructors.ts`) is written with.
-  const slots = [...(fn.slots ?? [])];
-  const slot = (name: string, type: IrSlotDef["type"]) => {
-    const index = slots.length;
-    slots.push({ index, name, type });
-    return index;
-  };
   const objectStatics = {
     ...builders,
     stringOf,
