@@ -6,7 +6,7 @@
  * here.
  */
 import { ts, forEachChild } from "../../ts-api.js";
-import { identifierValueSymbol, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { updatedIdentifier, identifierValueSymbol, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isSimpleParameterList, isStrictContext } from "../../shared/is-strict-function.js";
 import {
   isForOfVarHeadList,
@@ -481,10 +481,8 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
       }
     }
     if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
-      const op = node.operator;
-      if (op === ts.SyntaxKind.PlusPlusToken || op === ts.SyntaxKind.MinusMinusToken) {
-        if (ts.isIdentifier(node.operand)) writes.add(node.operand.text);
-      }
+      const target = updatedIdentifier(node);
+      if (target) writes.add(target.text);
     }
     forEachChild(node, visit);
   };

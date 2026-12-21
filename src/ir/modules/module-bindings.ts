@@ -4,7 +4,7 @@
 // selector and AST→IR builder. This module is deliberately leaf-shaped so the
 // fallback gate can import it without pulling in codegen/index.ts.
 
-import { isJsPropertyDeclarationTarget, stripParens } from "../../shared/binding-writes.js";
+import { updatedIdentifier, isJsPropertyDeclarationTarget, stripParens } from "../../shared/binding-writes.js";
 import { isExternalDeclaredClass, typeHasBigIntMember } from "../../checker/type-mapper.js";
 import { checkerOracleOf, type TypeOracle, type UndefinedRead } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
@@ -1520,11 +1520,8 @@ function sameFileExternFactoryCallIsProven(
         }
       }
       if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
-        if (
-          (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&
-          ts.isIdentifier(node.operand) &&
-          isReturnedBinding(node.operand)
-        ) {
+        const target = updatedIdentifier(node);
+        if (target && isReturnedBinding(target)) {
           bindingMayChange = true;
           return;
         }
