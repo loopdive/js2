@@ -36,6 +36,7 @@ import {
   vectorOf,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
+import { AWAIT_ALGORITHMS } from "./dynamic-async-functions.js";
 import { PROMISE_FINALLY_ALGORITHMS } from "./dynamic-promise-finally.js";
 import { PROMISE_STATIC_ALGORITHMS } from "./dynamic-promise-statics.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
@@ -148,31 +149,13 @@ function handlerOf(b: ObjectStaticBuilders, instr: IrInstr, handler: IrValueId, 
 }
 
 /**
- * §27.2.5.4 Promise.prototype.then(onFulfilled, onRejected) on the promise `promise` in the f64 `state`, with the
- * derived promise's `capability`: PerformPromiseThen's reaction, appended while `promise` is pending, else its job
- * enqueued with the result.
+ * PerformPromiseThen's steps 9-12 (§27.2.5.4.1) for `reaction` on `promise`: appended while the promise is pending,
+ * else its job enqueued with the promise's result.
  */
-function performThen(
-  b: ObjectStaticBuilders,
-  { instr, receiver: promise, args }: BuiltinCall,
-  state: IrValueId,
-  capability: IrValueId,
-  result: IrValueId,
-): IrInstr[] {
-  const [onFulfilled, onRejected] = [operand(b, instr, args[0]), operand(b, instr, args[1])];
-  const derived = capabilityOf(b, capability, "promise");
-  const resolve = capabilityOf(b, capability, "resolve");
-  const reject = capabilityOf(b, capability, "reject");
-  const [fulfilled, rejected, reaction, pending, isPending, settledWith] = Array.from({ length: 6 }, b.fresh);
+export function reactTo(b: ObjectStaticBuilders, instr: IrInstr, promise: IrValueId, reaction: IrValueId): IrInstr[] {
+  const [state, pending, isPending, settledWith] = Array.from({ length: 4 }, b.fresh);
   return [
-    ...onFulfilled.instrs,
-    ...onRejected.instrs,
-    ...derived.instrs,
-    ...resolve.instrs,
-    ...reject.instrs,
-    ...handlerOf(b, instr, onFulfilled.value, fulfilled),
-    ...handlerOf(b, instr, onRejected.value, rejected),
-    ...vectorOf(b, [resolve.value, reject.value, fulfilled, rejected], reaction),
+    realmCall("js.object.promise-state", [promise], state),
     numberConst(PROMISE_STATE.pending, pending),
     { kind: "binary", op: "f64.eq", lhs: state, rhs: pending, result: isPending, resultType: BOOLEAN },
     statementIf(
@@ -183,6 +166,34 @@ function performThen(
         ...enqueueReactionJob(b, instr, state, reaction, settledWith),
       ],
     ),
+  ];
+}
+
+/**
+ * §27.2.5.4 Promise.prototype.then(onFulfilled, onRejected) on the promise `promise`, with the derived promise's
+ * `capability`: PerformPromiseThen's reaction ({@link reactTo}).
+ */
+function performThen(
+  b: ObjectStaticBuilders,
+  { instr, receiver: promise, args }: BuiltinCall,
+  capability: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const [onFulfilled, onRejected] = [operand(b, instr, args[0]), operand(b, instr, args[1])];
+  const derived = capabilityOf(b, capability, "promise");
+  const resolve = capabilityOf(b, capability, "resolve");
+  const reject = capabilityOf(b, capability, "reject");
+  const [fulfilled, rejected, reaction] = Array.from({ length: 3 }, b.fresh);
+  return [
+    ...onFulfilled.instrs,
+    ...onRejected.instrs,
+    ...derived.instrs,
+    ...resolve.instrs,
+    ...reject.instrs,
+    ...handlerOf(b, instr, onFulfilled.value, fulfilled),
+    ...handlerOf(b, instr, onRejected.value, rejected),
+    ...vectorOf(b, [resolve.value, reject.value, fulfilled, rejected], reaction),
+    ...reactTo(b, instr, promise, reaction),
     carried(derived.value, result),
   ];
 }
@@ -194,7 +205,7 @@ function then(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): Ir
   const perform: Arm = (r) => [
     ...speciesConstructor(b, instr, receiver, ctor),
     ...newPromiseCapability(b, instr, ctor, capability),
-    ...performThen(b, call, state, capability, r),
+    ...performThen(b, call, capability, r),
   ];
   return [
     realmCall("js.object.promise-state", [receiver], state),
@@ -242,4 +253,5 @@ export const PROMISE_ALGORITHMS: readonly PromiseAlgorithm[] = [
   { id: PROMISE_ABSTRACT_FUNCTIONS.executor.id, algorithm: capabilityExecutor },
   ...PROMISE_STATIC_ALGORITHMS,
   ...PROMISE_FINALLY_ALGORITHMS,
+  ...AWAIT_ALGORITHMS,
 ];

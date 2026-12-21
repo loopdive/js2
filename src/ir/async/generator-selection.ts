@@ -71,3 +71,13 @@ export const isClassGeneratorMethod = (node: ts.Node): node is ts.MethodDeclarat
 /** (#8038) A sync `function*` declaration: a top-level one is a unit of its own, with a module home. */
 export const isSyncGeneratorDeclaration = (node: ts.Node): boolean =>
   ts.isFunctionDeclaration(node) && isSyncGeneratorFunction(node);
+
+/**
+ * (#8333) An async function that is no generator: a declaration, expression, arrow or method whose call answers a
+ * promise, which the Prepared path admits as a function value over a coroutine (`generator-closures.ts`).
+ */
+export const isAsyncFunction = (node: ts.Node): node is ts.FunctionLikeDeclaration =>
+  ts.isFunctionLike(node) &&
+  !(node as ts.FunctionLikeDeclaration).asteriskToken &&
+  ts.canHaveModifiers(node) &&
+  ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) === true;

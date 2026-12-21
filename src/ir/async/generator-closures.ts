@@ -9,12 +9,17 @@
 // at its lowering: the closure or unit becomes the run-time abort. An object literal's generator method is a closure;
 // a class's is a unit of its own that receives its function object from its trampoline (`leadingFunctionObject`) and
 // binds its `this` as an entry binding.
+//
+// (#8333) An async function's body is such a unit too, a coroutine: each `await` suspends its frame with the awaited
+// value, and its closure answers the promise AsyncFunctionStart makes for it (`IR_DYN_ASYNC_START`), which resumes
+// the frame as the awaited promises settle (`dynamic-async-functions.ts`).
 
+import { IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
 import type { ts } from "../../ts-api.js";
 import type { ArgumentsFrame } from "../functions/arguments-object.js";
 import { unframedGeneratorBody } from "./async-linear-prepare.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import { irUnitFuncRef } from "../callable-bindings.js";
+import { irRuntimeFuncRef, irUnitFuncRef } from "../callable-bindings.js";
 import { heldType } from "../functions/closure-captures.js";
 import type { ScopeBinding } from "../from-ast.js";
 import { liftSourceBody, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
@@ -49,18 +54,20 @@ export interface GeneratorBodyLowering<C extends GeneratorClosureContext> {
   ): C;
   /** Store `binding` in a slot of the body unit, as the entry stored it (`lowerMutableParameterStorage`). */
   storeSlot(binding: EntryValue, cx: C): void;
-  lowerStatements(statements: readonly ts.Statement[], cx: C): void;
+  /** The source body, in the body unit: a statement list, or (#8333) an async arrow's concise body. */
+  lowerBody(cx: C): void;
+  /** (#8333) An async function's: the closure answers the promise of its body unit's coroutine. */
+  readonly async?: true;
 }
 
 /**
- * End the closure or unit of a generator expression, (#8125) declaration or (#8124) method, whose entry `cx` has bound
- * and whose body is `statements`, with `return body(F, ...entry, count?)`: `F` is the function object, `entry` the
- * value of every entry binding and `count` the arguments count the entry took, which is all of a generator's
- * arguments object the body unit reads (`arguments.length`). A binding that holds `self` (a named expression's own
- * name; a declaration or class method has none) is `F` in the body.
+ * End the closure or unit of a generator expression, (#8125) declaration or (#8124) method, whose entry `cx` has bound,
+ * with `return body(F, ...entry, count?)`: `F` is the function object, `entry` the value of every entry binding and
+ * `count` the arguments count the entry took, which is all of a generator's arguments object the body unit reads
+ * (`arguments.length`). A binding that holds `self` (a named expression's own name; a declaration or class method has
+ * none) is `F` in the body. (#8333) An async function's returns the promise its body unit's coroutine settles.
  */
 export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
-  statements: readonly ts.Statement[],
   self: IrValueId | undefined,
   functionObject: IrValueId,
   cx: C,
@@ -108,14 +115,17 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
         else scope.set(binding.name, { kind: "local", value: received.value, type: binding.type });
       });
       builder.emitGenStart(fn);
-      lowering.lowerStatements(statements, bodyCx);
+      lowering.lowerBody(bodyCx);
     },
   );
   const unframed = unframedGeneratorBody(body);
   if (unframed) demoteToLegacy("body-shape-rejected", `ir/from-ast: ${name}: ${unframed}`);
   const call = [functionObject, ...entry.map((binding) => binding.value), ...counted];
-  const result = cx.builder.emitCall(irUnitFuncRef(body), call, irDynamic());
-  cx.builder.terminate({ kind: "return", values: [result!] });
+  const generator = cx.builder.emitCall(irUnitFuncRef(body), call, irDynamic())!;
+  const result = lowering.async
+    ? cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_START), [generator], irDynamic())!
+    : generator;
+  cx.builder.terminate({ kind: "return", values: [result] });
 }
 
 /** The arguments count `cx`'s entry took, where it has an arguments object; one read by index or as an object refuses. */

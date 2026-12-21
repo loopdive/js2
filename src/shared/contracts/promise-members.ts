@@ -52,7 +52,8 @@ export const NATIVE_PROMISE_STATICS = Object.freeze(["all", "allSettled", "any",
  * the promise and its [[AlreadyResolved]] record; (#8091) GetCapabilitiesExecutor's (§27.2.1.5) the capability record
  * it fills; an element function's (§27.2.4.1.2, §27.2.4.2.2-3, (#8096) §27.2.4.3.2) its element record
  * (`dynamic-promise-statics.ts`); (#8096) `finally`'s closures' (§27.2.5.3 steps 6-7) its `onFinally` and
- * constructor, or the value they pass on.
+ * constructor, or the value they pass on; (#8333) Await's closures' (§27.7.5.3 steps 3-6) the coroutine they resume and
+ * its promise's resolving functions (`dynamic-async-functions.ts`).
  */
 export const PROMISE_ABSTRACT_FUNCTIONS = Object.freeze({
   resolve: { id: "%PromiseResolveFunctions%", length: 1 },
@@ -66,6 +67,8 @@ export const PROMISE_ABSTRACT_FUNCTIONS = Object.freeze({
   catchFinally: { id: "%PromiseCatchFinallyFunctions%", length: 1 },
   valueThunk: { id: "%PromiseValueThunkFunctions%", length: 0 },
   thrower: { id: "%PromiseThrowerFunctions%", length: 0 },
+  awaitFulfilled: { id: "%AwaitFulfilledFunctions%", length: 1 },
+  awaitRejected: { id: "%AwaitRejectedFunctions%", length: 1 },
 } as const);
 export type PromiseAbstractFunction = keyof typeof PROMISE_ABSTRACT_FUNCTIONS;
 

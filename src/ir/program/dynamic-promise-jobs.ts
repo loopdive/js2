@@ -6,8 +6,9 @@
  *
  * A job is an argument vector whose first element is its kind: a reaction job `[state, reaction, argument]` (the state
  * its promise settled in picks the reaction's handler), a thenable job `[THENABLE, promise, thenable, then]`. A
- * reaction is `[resolve, reject, onFulfilled, onRejected]`: its capability's resolving functions and its handlers,
- * `undefined` where the call of `then` passed none that is callable.
+ * reaction is `[resolve, reject, onFulfilled, onRejected]`: its capability's resolving functions (`undefined` where it
+ * has no capability: an Await's, (#8333) `dynamic-async-functions.ts`) and its handlers, `undefined` where the call of
+ * `then` passed none that is callable.
  */
 import {
   PROMISE_ABSTRACT_FUNCTIONS,
@@ -147,7 +148,7 @@ export function settlePromise(
 }
 
 /** Call(`fn`, undefined, «`argument`») for its effects. */
-function callWith(b: ObjectStaticBuilders, instr: IrInstr, fn: IrValueId, argument: IrValueId): IrInstr[] {
+export function callWith(b: ObjectStaticBuilders, instr: IrInstr, fn: IrValueId, argument: IrValueId): IrInstr[] {
   const absent = b.fresh();
   return [
     b.intrinsic(instr, "js.value.undefined", [], absent),
@@ -158,7 +159,8 @@ function callWith(b: ObjectStaticBuilders, instr: IrInstr, fn: IrValueId, argume
 /**
  * NewPromiseReactionJob's job (§27.2.2.1) of a promise settled in the f64 `state`: the handler's result resolves the
  * derived promise and its throw rejects it; without a handler the argument passes through, fulfilling or rejecting as
- * the promise settled. Either way one resolving function is called once, after the handler.
+ * the promise settled. Either way one resolving function is called once, after the handler, where the reaction has a
+ * capability (step 1.f).
  */
 function reactionJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId, state: IrValueId): IrInstr[] {
   const [reaction, argument] = [argumentOf(b, job, 1), argumentOf(b, job, 2)];
@@ -174,6 +176,7 @@ function reactionJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId, st
     writeSlot(settled, value),
   ];
   const unhandled = b.holds(instr, handler, ["undefined"]);
+  const withoutCapability = b.holds(instr, fn, ["undefined"]);
   return [
     ...reaction.instrs,
     ...argument.instrs,
@@ -205,7 +208,8 @@ function reactionJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId, st
     ),
     readSlot(settler, fn, CARRIER),
     readSlot(settled, result, CARRIER),
-    ...callWith(b, instr, fn, result),
+    ...withoutCapability.instrs,
+    statementIf(withoutCapability.cond, [], callWith(b, instr, fn, result)),
   ];
 }
 
