@@ -94,8 +94,9 @@ describe("#7354 H2 — a written function declaration", () => {
   ])("reads %s from the home", (_label, body) => agreesWithNode(body), SLOW);
 
   it(
-    "a sloppy function called through the home ends at the abort where `this` would be the global object",
-    () => abortsAtRunTime("function f(){ return typeof this; } var h = f; f = h; var out = f();"),
+    "a sloppy function called through the home has the global object as its `this`",
+    () =>
+      agreesWithNode("function f(){ return typeof this + (this === globalThis); } var h = f; f = h; var out = f();"),
     SLOW,
   );
 
@@ -127,11 +128,18 @@ describe("#7354 H2 — a written function declaration", () => {
     SLOW,
   );
 
-  // Write forms the module-binding write path does not lower refuse at the write.
-  it.each([
-    ["logical assignment", "function f(){ return 1; } f ||= 0;", "unsupported body ExpressionStatement shape"],
-    ["destructuring", "function f(){ return 1; } [f] = [3];", "unsupported body ExpressionStatement shape"],
-  ])("refuses a %s of the name at the write", async (_label, source, message) => {
-    expect(await refusal(source)).toContain(message);
+  // (#8505) A destructuring writes the home; a function read before it keeps its value.
+  it(
+    "destructures into the home as node does",
+    () =>
+      agreesWithNode(
+        "function f(){ return 1; } var g = f; [f] = [function(){ return 2; }]; var out = String(f()) + g(); [f] = [3]; out += f;",
+      ),
+    SLOW,
+  );
+
+  // A write form the module-binding write path does not lower refuses at the write.
+  it("refuses a logical assignment of the name at the write", async () => {
+    expect(await refusal("function f(){ return 1; } f ||= 0;")).toContain("unsupported body ExpressionStatement shape");
   });
 });

@@ -3,15 +3,22 @@
 // #7354 H2 — the routes to a script binding other than an identifier reference. A script `var` or function
 // declaration is a property of the global object (§9.1.1.4, §16.1.7), so the global object as a value, dynamic code,
 // `with`, `Object.defineProperty` and a parameter initializer (§10.2.11) reach it too. The Prepared path models only
-// identifier writes (`preparedBindingRewritten`, module-binding-script-var.ts), which is sound because each of these
-// routes refuses or aborts at its own site. Each program writes the binding through one route, then reads it: it must
-// refuse or end at the run-time abort, never read a stale value. A slice that admits a route replaces its rows with
-// node agreement: (#7471) `delete` of the binding answers `false` and writes nothing (the last block).
+// identifier writes (`preparedBindingRewritten`, module-binding-script-var.ts), which is sound because each other route
+// either writes the binding's home, as node does, or refuses or aborts at its own site. Each program writes the binding
+// through one route, then reads it, never a stale value. A slice that admits a route moves it to `ADMITTED`: (#8505)
+// `with` and a parameter initializer for every binding, a property of the script's `this` for a top-level script `var`.
+// (#7471) `delete` of the binding answers `false` and writes nothing (the last block).
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
-import { agreesWithNode, preparedOptions, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import {
+  agreesWithNode,
+  freshRealmOut,
+  preparedOptions,
+  runnerOptions,
+  yieldToRpc,
+} from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 240_000;
 
@@ -42,9 +49,25 @@ const BINDINGS: Record<string, (route: (value: string) => string) => string> = {
     `var f = function(){ return 1; }; ${r("function(){ return 2; }")} var out = String(f());`,
 };
 
+const TOP_LEVEL = "at top level";
+const SCRIPT_VARS = ["a script var", "a script var holding a function expression"];
+/** The routes the path writes the home through: the bindings each reaches, at top level only or in a function too. */
+const ADMITTED: Record<string, { readonly bindings: readonly string[]; readonly inFunction: boolean }> = {
+  "script `this`": { bindings: SCRIPT_VARS, inFunction: false },
+  with: { bindings: Object.keys(BINDINGS), inFunction: true },
+  "with over an empty literal": { bindings: Object.keys(BINDINGS), inFunction: true },
+  "with over a literal": { bindings: Object.keys(BINDINGS), inFunction: true },
+  "a parameter initializer": { bindings: Object.keys(BINDINGS), inFunction: true },
+  "Object.defineProperty": { bindings: SCRIPT_VARS, inFunction: false },
+};
+const isAdmitted = ([route, binding, position]: readonly string[]): boolean => {
+  const admitted = ADMITTED[route!];
+  return admitted?.bindings.includes(binding!) === true && (admitted.inFunction || position === TOP_LEVEL);
+};
+
 const CASES = Object.entries(ROUTES).flatMap(([route, write]) =>
   Object.entries(BINDINGS).flatMap(([binding, program]) => [
-    [route, binding, "at top level", program(write)],
+    [route, binding, TOP_LEVEL, program(write)],
     [route, binding, "inside a called function", program((v) => `function w(){ ${write(v)} } w();`)],
   ]),
 );
@@ -64,8 +87,16 @@ async function outcome(source: string, options = preparedOptions()): Promise<str
   }
 }
 
-describe("#7354 H2 — each route to a script binding refuses or aborts at its site", () => {
-  it.each(CASES)(
+describe("#8505 — an admitted route writes the binding's home", () => {
+  it.each(CASES.filter(isAdmitted))(
+    "%s writing %s %s",
+    (_route, _binding, _position, source) => agreesWithNode(source!, true, runnerOptions(), freshRealmOut),
+    SLOW,
+  );
+});
+
+describe("#7354 H2 — each other route to a script binding refuses or aborts at its site", () => {
+  it.each(CASES.filter((row) => !isAdmitted(row)))(
     "%s writing %s %s",
     async (_route, _binding, _position, source) => {
       expect(["refused", "aborted"]).toContain(await outcome(source));
