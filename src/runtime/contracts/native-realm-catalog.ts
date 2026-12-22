@@ -74,6 +74,7 @@ import {
   ERROR_IS_ERROR,
   ES5_ERROR_CONSTRUCTORS,
   NATIVE_ERROR_CONSTRUCTORS,
+  errorParameters,
   type NativeErrorConstructor,
 } from "./realm-error-family.js";
 
@@ -829,15 +830,9 @@ const globalObjectRow: NativeRealmIntrinsic = {
   legacy: false,
   properties: globalValueProperties,
 };
-const ERROR_REQUIRES = [
-  "OrdinaryCreateFromConstructor",
-  "ToString",
-  "CreateNonEnumerableDataPropertyOrThrow",
-  "InstallErrorCause",
-];
 /**
- * (#7354 G1) §20.5.1-20.5.3, §20.5.6, (#8096) §20.5.7: a constructor (length 1, AggregateError's 2 with its
- * IterableToList of `errors`; own `prototype` read only; a NativeError's and AggregateError's [[Prototype]] is %Error%)
+ * (#7354 G1) §20.5.1-20.5.3, §20.5.6, (#8096) §20.5.7, (#8459) SuppressedError: a constructor
+ * ({@link errorParameters}; own `prototype` read only; every other one's [[Prototype]] is %Error%)
  * and its prototype object (`constructor`, `name`, `message` "", and Error.prototype's `toString`; [[Prototype]]
  * %Object.prototype% for Error.prototype, %Error.prototype% for the others).
  */
@@ -845,13 +840,13 @@ function errorRows(name: NativeErrorConstructor): NativeRealmIntrinsic[] {
   const id = `%${name}%`,
     prototype = `%${name}.prototype%`,
     base = name === "Error",
-    aggregate = name === "AggregateError";
+    { length, requires } = errorParameters(name);
   const ctor = callable(
     id,
     name,
-    aggregate ? 2 : 1,
+    length,
     name,
-    aggregate ? [...ERROR_REQUIRES, "IterableToList", "CreateArrayFromList"] : ERROR_REQUIRES,
+    requires,
     [reference("prototype", prototype, false, false), ...(base ? methodProperties(name, isError) : [])],
     true,
     "native",
@@ -2008,6 +2003,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("ArrayBuffer.prototype", "slice"),
   // (#8353) Appended, so no earlier selector moves.
   realmMethodId("Error", ERROR_IS_ERROR),
+  // (#8459) Appended, so no earlier selector moves.
+  "%SuppressedError%",
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
