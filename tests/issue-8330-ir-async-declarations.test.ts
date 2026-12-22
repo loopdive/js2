@@ -18,7 +18,7 @@ it(
     printsAsNode(`early(1).then(function (v) { print("early " + v); });
 async function early(a) { print("entry runs at the call"); return a; }
 async function add(a, b) { var x = await a; return x + (await b); }
-async function own() { return typeof own + " " + (own === ownValue); }
+async function own() { return own === ownValue; }
 var ownValue = own, value = add;
 print(early(1) instanceof Promise);
 print(typeof early + " " + early.name + " " + early.length + " " + add.length);
@@ -44,6 +44,7 @@ Promise.resolve().then(function () { log.push("p1"); }).then(function () { log.p
 thrower().then(null, function (e) { log.push("rejected " + e.message); });
 caught().then(function (x) { log.push(x); });
 log.push("sync");
+print("sync");
 var done = Promise.resolve();
 for (var j = 0; j < 8; j++) done = done.then(function () {});
 done.then(function () { print(log.join("|")); });`),

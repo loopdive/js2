@@ -1,10 +1,11 @@
 ---
 id: 8330
 title: "Prepared IR path: async function declarations as function values, and the ES2017 async breadth"
-status: in-progress
+status: done
+completed: 2026-12-22
 assignee: ttraenkler/sendev-async-closures
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 priority: high
 horizon: m
 feasibility: hard
@@ -126,4 +127,44 @@ bit), `functions/function-object-lowering.ts` (`constructorKindOf`), `runtime/co
 
 ## Result
 
-(filled in with the runs)
+Based on #8333 (PR 8401) at `7cb90dc9e2`, merged into this branch; it can land only after that PR.
+
+### Runs
+
+2026-12-22, `POOL=2`, `TEST262_COMPILER_PATH=ir`, target standalone, honest oracle, on the 302 files of the async
+family (`language/**/async-function`, `async-arrow-function`, `await`, async methods, `Array/fromAsync`). Before:
+run `fambase`, bundles built from this branch's merge of #8333 at `6423d278f3` without this change. After: run
+`famafter`, the same tree with it. The box was shared with three other lanes.
+
+|        | pass | compile error | fail | compile timeout |
+| ------ | ---- | ------------- | ---- | --------------- |
+| Before | 112  | 130           | 59   | 1               |
+| After  | 124  | 103           | 72   | 3               |
+
+No pass became a not-pass. The 12 new passes: 9 in `statements/async-function`, 3 in `expressions/await`.
+
+15 files moved from a compile error to a run-time stop, each at a named abort and none with a wrong answer: an async
+declaration whose parameter binding can throw (8, #8333's rule, below), a captured local across an `await` (2,
+#8348), `arguments` read by index (2) and a direct `eval` (1), both of which a sync declaration aborts at too, and
+the realm's missing `Array.fromAsync` (3). 2 files that failed before timed out compiling in the after run; both
+took 16 s and 18 s in the before run, against a nominal limit of 10 s, so this is the load.
+
+### Tests
+
+`tests/issue-8330-ir-async-declarations.test.ts`, 4 rows, the first three against node by printed lines: a call by
+name and through the value, hoisting and the declaration as its own name's value; `await` in `try`/`finally` with
+`return`, a returned thenable, a rejection caught and uncaught, and the job order; finding 1; the refusal by name of
+a throwing parameter binding. `tests/issue-8333.test.ts` passes on the merged head.
+
+### What changed against the plan
+
+- **Finding 2 (%AsyncFunction.prototype%) is not in this change.** It needs a second function-kind brand at about
+  twelve sites (the catalog, the realm requirements, the backend resources and the runtime bodies that read the
+  generator-function brand). That is its own issue; #8333's closures have the same gap.
+- **An error in parameter initialisation refuses by name** (`refuseThrowingAsyncEntry`, #8333's rule for closures,
+  applied to the declaration entry). For a declaration that is an abort body: the function stops when it is called.
+  The acceptance rows "a default and a pattern parameter" and "an error in parameter initialisation rejects" wait
+  for the binding to run inside the coroutine, in #8333's files.
+- **No constructor, no `prototype`:** not asserted here; they follow the function-kind brand of finding 2.
+- A string computed in an async body before its first `await` is held by the frame and stops at #8123's limit
+  ("its frame cannot hold value … of type string"), as in a generator.
