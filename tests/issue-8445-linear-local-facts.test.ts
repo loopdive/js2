@@ -6,6 +6,7 @@ import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import type { ValType } from "../src/wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
+import { neutralProgram } from "../src/wasm/physical/neutral-program.js";
 import { BACKENDS, constant, EMPTY, I32, INPUT, nullable, outcome, run } from "./helpers/neutral-programs.js";
 
 interface Program {
@@ -35,7 +36,8 @@ const when = (then: NeutralInstr[], otherwise?: NeutralInstr[]): NeutralInstr =>
 
 /**
  * One exported function `f: [i32] -> [i32]`. `X` and `Y` hold any object, `LINK` a left record or null and `LINKS` a
- * sequence of those. The types of `HELD`, a left record, and `NUMBER`, a number, have no null.
+ * sequence of those. The types of `HELD`, a left record, and `NUMBER`, a number, are declared without null: output widens
+ * them, as those of every Prepared program.
  */
 function build(body: (program: Program) => NeutralInstr[]): (tx: PhysicalModuleReservations) => void {
   return (tx) => {
@@ -317,13 +319,18 @@ describe("#8445 a declared type is not taken for more than it says", () => {
   it.each(Object.entries(DECLARED))("%s", (_name, body) => expectAgreement(body));
 });
 
-/** The conditions `f` tests and the traps behind them, once lowered. */
-function emitted(body: (program: Program) => NeutralInstr[]): { readonly tests: number; readonly traps: number } {
+/** The program in linear memory with its types as declared. */
+function lowered(program: (tx: PhysicalModuleReservations) => void) {
   const module = createEmptyModule();
   const tx = new PhysicalModuleReservations(module, "neutral");
-  build(body)(tx);
+  program(tx);
   tx.seal();
-  const f = lowerToLinearMemory(module).functions.find(({ name }) => name === "f")!;
+  return lowerToLinearMemory(neutralProgram(module));
+}
+
+/** The conditions `f` tests and the traps behind them, once lowered. */
+function emitted(body: (program: Program) => NeutralInstr[]): { readonly tests: number; readonly traps: number } {
+  const f = lowered(build(body)).functions.find(({ name }) => name === "f")!;
   const ops: string[] = [];
   walkInstructions(f.body, ({ op }) => ops.push(op));
   const count = (op: string): number => ops.filter((each) => each === op).length;
@@ -538,8 +545,8 @@ describe("#8445 a proven fact is not tested again", () => {
   });
 });
 
-// WasmGC gives every declared type a null, linear memory relies on the declared type. So a program that may bring null
-// where its type has none is refused.
+// Behind output, only a program pass declares a type without null, and linear memory relies on it. So a program that may
+// bring null there is refused, as WasmGC refuses it.
 describe("#8445 null does not get where the declared type has none", () => {
   it("in a variable", () => {
     expect(() => emitted(() => [get(LINK), set(HELD), constant(0)])).toThrow("may be null is used as");
@@ -566,6 +573,6 @@ describe("#8445 null does not get where the declared type has none", () => {
       tx.freezeReservations();
       tx.fillGlobal(global, initializer(left, lefts));
     };
-    expect(() => run("linear", program)).toThrow(message);
+    expect(() => lowered(program)).toThrow(message);
   });
 });

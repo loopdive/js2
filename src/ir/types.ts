@@ -26,8 +26,6 @@ export interface ExternClassMeta {
 
 export interface WasmModule {
   invocationContext?: InvocationContextSlots;
-  /** (#8381) A declared reference type without null has none, so output widens no type of the program. */
-  strictNull?: true;
   types: TypeDef[];
   /**
    * A retained, explicitly encoded recursive type group used by separately

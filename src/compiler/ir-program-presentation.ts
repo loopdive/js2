@@ -1044,7 +1044,6 @@ function copyModuleData(module: WasmModule): WasmModule {
 }
 function wideningSlots(mod: WasmModule): ReadonlyMap<object, ReadonlyMap<PropertyKey, ValType>> {
   const result = new Map<object, Map<PropertyKey, ValType>>();
-  if (mod.strictNull) return result;
   const add = (parent: object, key: PropertyKey, type: ValType): void => {
     if (type.kind !== "ref") return;
     const slots = result.get(parent) ?? new Map<PropertyKey, ValType>();

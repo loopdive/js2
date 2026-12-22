@@ -1320,10 +1320,10 @@ function lowerPreparedProgram(
   request: CompileOptions["propertyReadProfiling"],
 ): WasmModule {
   const program = neutralProgram(mod);
-  if (backend === "linear") return lowerToLinearMemory(program);
-  if (target !== "standalone") return gcProgram(program);
-  const fingerprint = (baseline: typeof program) => bundleArtifactHash(emitBinary(gcProgram(baseline)));
-  return gcProgram(finalizeInternalGcProgram(program, request && { request, fingerprint }));
+  const lower = backend === "linear" ? lowerToLinearMemory<typeof program> : gcProgram<typeof program>;
+  if (target === "wasi") return lower(program);
+  const fingerprint = (baseline: typeof program) => bundleArtifactHash(emitBinary(lower(baseline)));
+  return lower(finalizeInternalGcProgram(program, request && { request, fingerprint }));
 }
 
 /** Shared output contract; generation and its diagnostics finish before entry. */

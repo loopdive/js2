@@ -35,7 +35,7 @@ export function run(backend: Backend, build: (tx: PhysicalModuleReservations) =>
   const tx = new PhysicalModuleReservations(module, backend === "linear" ? "neutral" : "gc");
   build(tx);
   tx.seal();
-  if (backend === "wasmgc") widenNonDefaultableTypes(module);
+  widenNonDefaultableTypes(module);
   const lowered = backend === "linear" ? lowerToLinearMemory(neutralProgram(module)) : module;
   if (backend === "linear") lowered.exports.push({ name: "memory", desc: { kind: "memory", index: 0 } });
   return instantiate(emitBinary(lowered));
