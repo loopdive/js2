@@ -157,9 +157,13 @@ r.push(leap.toInstant().toString(), leap.toPlainDate().toString(), leap.toPlainT
 var mixed = Span.from("P1Y2M3W40DT30H");
 r.push(mixed.round({ largestUnit: "year", relativeTo: utc }).toString(), mixed.round({ smallestUnit: "week", relativeTo: "2019-01-31[UTC]" }).toString(), mixed.round({ largestUnit: "hour", relativeTo: { year: 2019, month: 1, day: 31, timeZone: "+01:00", offset: "+01:00" } }).toString());
 r.push(mixed.total({ unit: "day", relativeTo: utc }), mixed.total({ unit: "month", relativeTo: utc }), mixed.total({ unit: "hour", relativeTo: utc }), Span.compare("P1M", "P31D", { relativeTo: utc }), Span.compare("PT24H", "P1D", { relativeTo: utc }), attempt(() => Span.compare("P1M", "P31D", { relativeTo: "2019-01-31T00:00+01:00[UTC]" })));
+// the offset of a property bag or a string that is not that of the zone
+r.push(old.with({ offset: "+01:00" }).toString(), attempt(() => Span.compare("P1M", "P31D", { relativeTo: { year: 2020, month: 1, day: 1, offset: "+01:00", timeZone: "UTC" } })), Zoned.from("2020-01-01T00:00+00:00:30[UTC]", { offset: "use" }).toString());
+// two calendars or zones, even at the same time, and a calendar without arithmetic
+r.push(attempt(() => old.until(old.withTimeZone("+01:00"), { largestUnit: "day" })), attempt(() => utc.until(utc.withCalendar("gregory"), { largestUnit: Symbol() })), attempt(() => leap.withCalendar("gregory").daysInWeek), leap.withCalendar("gregory").hoursInDay, leap.toLocaleString());
 var out = r.join();`;
 
-/** Not taken from the library: the js-temporal polyfill 0.5.1 gives the same. */
+/** The js-temporal polyfill 0.5.1 gives the same, but knows the calendar gregory and refuses toLocaleString for an offset. */
 const ANSWER =
   "2024-02-29T23:30:15.123456789+05:30[+05:30],2019-01-31T06:00:00+00:00[UTC]," +
   "1969-12-31T23:59:59.999999999+00:00[GMT],-1,-1,1709229615123456789,RangeError,RangeError,TypeError," +
@@ -176,7 +180,8 @@ const ANSWER =
   "2024-02-29T23:30[!+05:30][u-ca=iso8601],2024-02-29T23:30:15.13+05:30," +
   "2024-02-29T23:30:15.123456789+05:30[+05:30],RangeError,2024-02-29T18:00:15.123456789Z,2024-02-29," +
   "23:30:15.123456789,30,null,RangeError,TypeError,P1Y4M1DT6H,P1Y4M,PT11694H,487.25,16.041666666666668,11694," +
-  "-1,0,RangeError";
+  "-1,0,RangeError,1969-12-31T23:59:59.999999999+00:00[GMT],RangeError,2019-12-31T23:59:30+00:00[UTC],RangeError," +
+  "RangeError,RangeError,24,2024-02-29T23:30:15.123456789+05:30[+05:30]";
 
 describe("with the library in front", () => {
   it("answers as the specification says, in node", () => {
