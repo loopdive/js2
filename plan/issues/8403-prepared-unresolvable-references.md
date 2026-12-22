@@ -141,18 +141,25 @@ Unit tests, each file alone (`VITEST_MAX_FORKS=1`): `issue-8403-prepared-unresol
 `issue-7471-prepared-delete` 39/39, `issue-7354-o5-for-in` 28/28,
 `issue-7932-prepared-arraybuffer-dataview` 6/6.
 
-JS-host lane output: eight programs, one per changed arm (`delete y`, a
+After the merge of main cf1d8e8887 (branch b09bc8bc23), run `ures-m3` (three chunks,
+`ures-m3-results-c{0..2}.jsonl`, 2026-12-22): cluster **9 of 9**; the same 304 neighbours
+**237 pass**, no pass → not-pass against either run above. The six passes beyond 231 are
+`arguments` files that came with main's #8269 (`expressions/call/S11.2.4_A1.{1,2}_T{1,2}`,
+`statements/function/S13_A11_T2`, `S13_A15_T4`). No neighbour run of main cf1d8e8887 itself was made.
+
+Unit tests at b09bc8bc23, same counts as above for the four files; `issue-8269-prepared-arguments-rebinding` passes.
+
+JS-host lane output (measured before that merge, not repeated): eight programs, one per changed arm (`delete y`, a
 `for (p in o)` head nothing binds, `new undefined`, `undefined()`,
 `new missingCtor(1)`, `typeof document`, a function-level implicit global, a
 control), compiled on the default target by main c5609537b1 and by the branch, as
 JS and as TS: 16 of 16 rows byte-identical. `scripts/byte-diff-corpus.mts --corpus sample` (`STRIDE=200`, 320 compiles per tree: 26 examples on default and wasi, 268 test262 files on default), main c5609537b1 vs the branch: IDENTICAL, 255 identical binaries, 0 rows differ, 0 crash rows, 0 order-dependent rows.
 
-Gates at 35d9c45f0f against origin/main c5609537b1: LOC budget (net +26 LOC over
-7 files, `src/ir/from-ast.ts` ±0), function budget, coercion sites, oracle
-ratchet, dead exports, compiler-boundaries inventory: all OK.
+Gates at b09bc8bc23 against origin/main cf1d8e8887: typecheck, LOC budget (net +26 LOC over
+8 files, `src/ir/from-ast.ts` ±0), function budget, coercion sites, oracle ratchet, dead exports: all OK.
 
 Code quality: no site lists identifier-read kinds beyond `readsGlobalValue`; the
 by-name `callsGlobalObjectProperty` and the `readsScriptVarProperty` clause of
-`lowerNewExpression` are gone; `isUnheldGlobalName` keeps its in-file uses. The
+`lowerNewExpression` are gone; `isUnheldGlobalName` keeps its in-file uses and is no longer exported. The
 adversarial review with fresh context is still to be run and recorded in the PR
 before its hold is released.
