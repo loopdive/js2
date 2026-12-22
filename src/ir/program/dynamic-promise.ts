@@ -31,7 +31,9 @@ import {
   getNamed,
   operand,
   realmCall,
+  ownAllocation,
   requiresNew,
+  type Allocation,
   typeErrorAnswer,
   vectorOf,
   type RealmConstruction,
@@ -46,6 +48,7 @@ export function dynamicPromiseConstruction(
   b: ObjectStaticBuilders,
   instr: RealmConstruction,
   args: readonly IrValueId[],
+  allocate: Allocation = ownAllocation,
 ): IrInstr[] {
   const result = instr.result!;
   const withoutNew = requiresNew(b, instr, "Promise", result);
@@ -58,7 +61,7 @@ export function dynamicPromiseConstruction(
     const [promise, absent] = [b.fresh(), b.fresh()];
     const resolving = createResolvingFunctions(b, instr, promise);
     return [
-      realmCall("js.object.create-promise", [], promise),
+      ...allocate((made) => [realmCall("js.object.create-promise", [], made)])(promise),
       ...resolving.instrs,
       b.intrinsic(instr, "js.value.undefined", [], absent),
       attempt(

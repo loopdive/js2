@@ -1,0 +1,65 @@
+---
+id: 8593
+title: "Prepared: Reflect.construct of a built-in constructor with another newTarget"
+status: in-progress
+sprint: current
+created: 2026-12-22
+updated: 2026-12-22
+priority: high
+horizon: s
+feasibility: medium
+reasoning_effort: medium
+task_type: implementation
+area: ir
+language_feature: reflect-construct
+es_edition: ES2015
+goal: ir-full-coverage
+depends_on: [8365, 8441]
+related: [7978, 7979, 8167, 8540]
+assignee: "ttraenkler/session-f"
+---
+
+# #8593 — `Reflect.construct(ArrayBuffer, args, newTarget)`
+
+## Problem
+
+`Reflect.construct` of a built-in target stops the program ("Reflect.construct of a built-in target"), except of a
+TypedArray constructor, which #7978 gave a path of its own. In test262, 58 files construct a built-in with a third
+argument (`Reflect.construct(X, …, …)` in `built-ins/` and `language/`, without the `is-a-constructor` files). On the
+branches of #8441 and #8365 merged (72401081, 2026-12-22) **none passes**; 28 of them build the newTarget in a second
+realm.
+
+#8441 (`class extends` of a built-in) already runs each family's construction and links its object to another
+prototype, but takes that prototype from an object the derived constructor made before.
+
+## Implementation Plan
+
+1. **One module for both**: `dynamic-builtin-super.ts` becomes `dynamic-builtin-construction.ts`, the [[Construct]] of a
+   built-in with a newTarget of its own. What differs between `super(…)` and `Reflect.construct` is where newTarget's
+   prototype is found, one operand of the shared `constructed`.
+2. **The step of the read**: `prototype` of a `Reflect.construct`'s newTarget may be an accessor, so when it is read can
+   be observed. Array, the Errors: before everything. The wrappers and Date: after the arguments' conversions. The
+   buffers, a TypedArray, a collection and a Promise read it between two steps of their own: `Allocation` is what a
+   construction writes around its allocation, passed to those four families by `dynamicRealmConstruction`. It replaces
+   the collection's `link` parameter and the TypedArray's own `newTarget` parameter. DataView checks its buffer again after
+   the read, which may detach it (§25.3.2.1 step 11).
+3. **Which built-ins**: `builtinHeritages` becomes `newTargetConstructors`, which also holds the targets the source
+   spells in `Reflect.construct(X, …)`. A call that spells its target tests only that one; a call through a value tests
+   all of them. A built-in that arrives only through a variable stays the named abort. Other programs do not change.
+4. `reflectConstruct` takes what constructs a built-in as an operand, after its IsConstructor checks, its argument list
+   and a bound target's unwrapping. `withTypedArrayTarget`, which repeated the first two, goes away.
+
+**Code quality.** No construction is written twice, no new module, no new realm contract or instruction kind; one test
+finds a TypedArray constructor for `new` through a value and for `Reflect.construct`.
+
+**Correctness.** Node agreement on the order of every read and conversion per family, on the fallback to the built-in's
+own prototype and on the TypeErrors (`tests/issue-8593-prepared-construct-builtin-with-new-target.test.ts`); no pass lost
+in the files that use `Reflect.construct`, extend a built-in or test the buffers.
+
+## Not in scope
+
+- RegExp: newTarget's `prototype` is read between two reads of the pattern, and its construction refuses a program that
+  names `Symbol`. It stays the named abort.
+- `Function` and `Proxy` as a target (dynamic code; no `prototype`).
+- A newTarget that is a Proxy is taken for no constructor, as before.
+- A second realm's newTarget (`$262.createRealm`), and `maxByteLength` (resizable buffers).

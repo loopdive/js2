@@ -34,7 +34,9 @@ import {
   getNamed,
   operand,
   realmCall,
+  ownAllocation,
   requiresNew,
+  type Allocation,
   typeErrorAnswer,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
@@ -290,13 +292,13 @@ export function dynamicCollectionConstruction(
   instr: RealmConstruction,
   ctor: RealmConstructor<"collection">,
   args: readonly IrValueId[],
-  link: (collection: IrValueId) => IrInstr[] = () => [],
+  allocate: Allocation = ownAllocation,
 ): IrInstr[] {
   const result = instr.result!;
   const withoutNew = requiresNew(b, instr, ctor.name, result);
   if (withoutNew) return withoutNew;
   const [iterable] = args;
-  const create = (r: IrValueId) => [...b.selectorCall("js.object.create-collection", [], ctor.selector, r), ...link(r)];
+  const create = allocate((r) => b.selectorCall("js.object.create-collection", [], ctor.selector, r));
   if (iterable === undefined) return create(result);
   const target = b.fresh();
   const absent = b.holds(instr, iterable, ["undefined", "null"]);

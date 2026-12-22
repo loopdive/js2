@@ -192,7 +192,7 @@ export function unlessSubclassMade(
   unsupported: Unsupported,
   then: Arm,
 ): Arm {
-  const heritages = [...(b.program.objects.builtinHeritages ?? [])];
+  const heritages = [...(b.program.objects.newTargetConstructors ?? [])];
   if (!heritages.some(({ family }) => family === "regexp")) return then;
   return (r) => {
     const prototype = b.fresh();

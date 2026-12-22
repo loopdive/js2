@@ -11,7 +11,7 @@ import { closureCall, realmCall } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, article, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { builtinMethodChain } from "./dynamic-builtin-methods.js";
-import { builtinSuperTests } from "./dynamic-builtin-super.js";
+import { builtinSuperTests } from "./dynamic-builtin-construction.js";
 import {
   getPrototype,
   throwing,
@@ -75,7 +75,7 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
  * constructor's `super(…)`, whose new object is `receiver`, the one its own [[Construct]] made from new.target's
  * `prototype` (OrdinaryCreateFromConstructor reads only that, and a class's `prototype` is fixed). A source parent's
  * body runs with `receiver` as `this` (after the record its class trampoline takes), and an object result replaces it;
- * a built-in the program names as a heritage makes its object (`dynamic-builtin-super.ts`), and any other built-in
+ * a built-in the program names as a heritage makes its object (`dynamic-builtin-construction.ts`), and any other built-in
  * parent is the run-time abort. A parent that is no function (a class that `extends null`) is a TypeError.
  */
 export function superConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
