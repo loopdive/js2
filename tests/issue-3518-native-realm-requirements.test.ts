@@ -391,6 +391,13 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%TypedArray.of%",
       "%Int8Array%",
       "%Uint8Array%",
+      // (#8332) Uint8Array's own base64 and hex built-ins
+      "%Uint8Array.prototype.setFromBase64%",
+      "%Uint8Array.prototype.setFromHex%",
+      "%Uint8Array.prototype.toBase64%",
+      "%Uint8Array.prototype.toHex%",
+      "%Uint8Array.fromBase64%",
+      "%Uint8Array.fromHex%",
       "%Int16Array%",
       "%Uint16Array%",
       "%Int32Array%",
