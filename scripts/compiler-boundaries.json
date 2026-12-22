@@ -2838,6 +2838,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/packed-arrays.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/cursor-guard-proofs.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -2884,6 +2889,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/receiver-arguments.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/profiled-field-order.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
