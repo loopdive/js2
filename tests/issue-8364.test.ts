@@ -51,17 +51,6 @@ detached().then(function (v) { print(v); });`),
 );
 
 it.each([
-  ["a default parameter", "async m(a = 1) {}", "has an async method whose parameter binding can throw"],
-  ["a pattern parameter", "static async m({ a }) {}", "has an async method whose parameter binding can throw"],
-])(
-  "refuses %s at select",
-  async (_what, member, text) => {
-    expect(await refusal(`class C { ${member} }\nnew C();`, runnerOptions())).toContain(text);
-  },
-  SLOW,
-);
-
-it.each([
   "class C { async get x() { return 7; } }",
   "class C { async set x(v) {} }",
   "class C { static async get x() { return 7; } }",

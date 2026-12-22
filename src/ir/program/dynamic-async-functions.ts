@@ -124,6 +124,18 @@ export function asyncFunctionStart(b: ObjectStaticBuilders, instr: Call): IrInst
   ];
 }
 
+/** `IR_DYN_ASYNC_REJECTED(error)`: AsyncFunctionStart's promise where the declaration instantiation threw `error`. */
+export function asyncFunctionRejected(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const promise = b.fresh();
+  const { instrs, reject } = createResolvingFunctions(b, instr, promise);
+  return [
+    realmCall("js.object.create-promise", [], promise),
+    ...instrs,
+    ...callWith(b, instr, reject, instr.args[0]!),
+    carried(promise, instr.result!),
+  ];
+}
+
 /** The Await closures' algorithms. */
 export const AWAIT_ALGORITHMS: readonly PromiseAlgorithm[] = (["awaitFulfilled", "awaitRejected"] as const).map(
   (kind) => ({ id: AWAIT_FUNCTIONS[kind].id, algorithm: awaitClosure(kind) }),

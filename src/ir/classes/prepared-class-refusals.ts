@@ -29,7 +29,6 @@ import { isClassDefinition } from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
-import { asyncEntryCanThrow } from "../async/generator-selection.js";
 import { selfContainedClass } from "./class-accessor-safety.js";
 import { classHeritage, isDerivedConstructor } from "./derived-constructors.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
@@ -229,7 +228,6 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
     if (member.parameters.some(isParameterProperty)) return "a parameter property";
   } else {
     if (ts.isPrivateIdentifier(member.name)) return "a private name";
-    if (asyncEntryCanThrow(member)) return "an async method whose parameter binding can throw";
     // (#8159) The inventory owns a function made in a computed key by the class, which is no unit to lift it in.
     if (evaluatedKey(member.name) && holds(member.name, ts.isFunctionLike))
       return "a computed key that makes a function";

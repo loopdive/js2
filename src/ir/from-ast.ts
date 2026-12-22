@@ -2276,9 +2276,12 @@ export function lowerFunctionAstToIr(
   // (#8167) A derived constructor's `this` is its frame's record, not the receiver.
   if (options.ambientThisStrict !== undefined && !derivedFrame)
     bindEntryThis(scope, builder, options.ambientThisStrict);
-  lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
-    if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
-  });
+  const bindEntry = (): void =>
+    lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
+      if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
+    });
+  if (answersFrame) generatorClosures.bindFrameEntry(fn, builder, bindEntry);
+  else bindEntry();
   // (#8124) A class method receives its function object; a declaration reads its module home.
   if (answersFrame)
     lowerGeneratorClosureStart(
@@ -16790,16 +16793,16 @@ function liftClosureBody(
     allocRegistry: cx.allocRegistry,
   };
 
-  lowerEntryParameterBindings(pendingBindings, innerCx, sourceScope, ({ parameter }) =>
-    storeMutableParameter(parameter),
-  );
-
-  for (const pending of pendingDestructures) {
-    lowerBindingPattern(pending.pattern, pending.value, false, innerCx);
-  }
+  generatorClosures.bindFrameEntry(expr, builder, () => {
+    lowerEntryParameterBindings(pendingBindings, innerCx, sourceScope, ({ parameter }) =>
+      storeMutableParameter(parameter),
+    );
+    for (const pending of pendingDestructures) {
+      lowerBindingPattern(pending.pattern, pending.value, false, innerCx);
+    }
+  });
 
   if (isAsyncFunction(expr)) {
-    generatorClosures.refuseThrowingAsyncEntry(expr, liftedName);
     const lowerBody = (unit: LowerCtx): void =>
       ts.isBlock(body)
         ? lowerStatementList(body.statements, unit)

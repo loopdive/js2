@@ -16,7 +16,11 @@
 // frame suspends at each `yield` too, and whose closure answers an object of its own over that coroutine
 // (`dynamic-async-generators.ts`).
 
-import { IR_DYN_ASYNC_GENERATOR_START, IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
+import {
+  IR_DYN_ASYNC_GENERATOR_START,
+  IR_DYN_ASYNC_REJECTED,
+  IR_DYN_ASYNC_START,
+} from "../../shared/contracts/async-function-helper.js";
 import type { ts } from "../../ts-api.js";
 import type { ArgumentsFrame } from "../functions/arguments-object.js";
 import { unframedGeneratorBody } from "./async-linear-prepare.js";
@@ -146,13 +150,23 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   cx.builder.terminate({ kind: "return", values: [result] });
 }
 
-/** (#8333) Refuses an async closure whose entry can throw ({@link asyncEntryCanThrow}); a class member is refused at select. */
-export function refuseThrowingAsyncEntry(fn: ts.Node, name: string): void {
-  if (asyncEntryCanThrow(fn))
-    demoteToLegacy(
-      "body-shape-rejected",
-      `ir/from-ast: an async function whose parameter binding can throw must reject its promise (${name})`,
-    );
+/**
+ * Run `bind`, the parameter binding of `fn`'s entry. (#8421) No `await` can suspend it, so an async function's runs before
+ * its coroutine starts, but its throw rejects the function's promise (§27.7.5.1) instead of leaving the call; a
+ * generator's, sync or async, does leave it (§27.5.3.1, §27.6.3.1).
+ */
+export function bindFrameEntry(fn: ts.Node, builder: IrFunctionBuilder, bind: () => void): void {
+  if (!asyncEntryCanThrow(fn)) {
+    bind();
+    return;
+  }
+  const payloadSlot = builder.declareSlot("__entry_error", { kind: "externref" });
+  const body = builder.collectBodyInstrs(bind);
+  const caught = builder.collectBodyInstrs(() => {
+    const error = builder.emitSlotReadAs(payloadSlot, irDynamic());
+    builder.emitEarlyReturn(builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_REJECTED), [error], irDynamic()));
+  });
+  builder.emitTry({ body, catchClause: { payloadSlot, body: caught } });
 }
 
 /** The arguments count `cx`'s entry took, where it has an arguments object; one read by index or as an object refuses. */
