@@ -151,21 +151,3 @@ export function isArraySearchElementDiagnostic(diag: ts.Diagnostic): boolean {
   }
   return false;
 }
-
-/**
- * (#8525) TypeScript checks the result of `y += "a"` against what `y` holds before the store, not against its declared
- * type: `number`, for a variable of the type `number | string`. A result that the declared type admits is no error.
- */
-export function isJsCompoundStoreFalsePositive(diag: ts.Diagnostic, checker: ts.TypeChecker): boolean {
-  if (diag.code !== 2322 || !diag.file || diag.start === undefined) return false;
-  if (!JS_SOURCE_FILE_RE.test(diag.file.fileName)) return false;
-  const target = findSmallestNodeAtPosition(diag.file, diag.start);
-  const store = target?.parent;
-  if (!target || !store || !ts.isBinaryExpression(store) || store.left !== target) return false;
-  if (store.operatorToken.kind !== ts.SyntaxKind.PlusEqualsToken) return false;
-  const variable = checker.getSymbolAtLocation(target)?.valueDeclaration;
-  return (
-    variable !== undefined &&
-    checker.isTypeAssignableTo(checker.getTypeAtLocation(store), checker.getTypeAtLocation(variable))
-  );
-}

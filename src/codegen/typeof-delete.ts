@@ -2142,11 +2142,6 @@ export function compileTypeofExpression(
   const typeofFuncIdx = ctx.funcMap.get("__typeof");
   if (typeofFuncIdx === undefined) return null;
   fctx.body.push({ op: "call", funcIdx: typeofFuncIdx });
-  if (ctx.wasi && ctx.nativeStrTypeIdx >= 0) {
-    // (#8525) The native helper always answers a native string; the WASI printer needs to see that.
-    fctx.body.push({ op: "any.convert_extern" }, { op: "ref.cast", typeIdx: ctx.anyStrTypeIdx });
-    return { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
-  }
   return { kind: "externref" };
 }
 

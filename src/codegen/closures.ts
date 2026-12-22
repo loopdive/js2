@@ -76,7 +76,6 @@ import {
   flushLateImportShifts as flushLateImportShiftsShared,
   getCol,
   getLine,
-  isAnyValue,
   registerCompileArrowAsClosure,
   resolveEnclosingClassName,
   valTypesMatch,
@@ -2155,7 +2154,7 @@ export function computeClosureWrapperSig(
     if (
       ctx.widenTupleCallbackParams === true &&
       (wasmType.kind === "ref" || wasmType.kind === "ref_null") &&
-      (isTupleType(paramType) || isAnyValue(wasmType, ctx)) // (#8525) nor is the ABI's value a union's box
+      isTupleType(paramType)
     ) {
       wasmType = { kind: "externref" };
     }
@@ -3417,7 +3416,7 @@ export function compileLiftedClosureBody(
       // The actual expression type may differ from the declared return type
       // (e.g. TS infers `any`->externref but codegen produces f64 for arithmetic).
       // Coerce the expression result to match the declared return type.
-      if (exprType.kind !== closureReturnType.kind && !isAnyValue(closureReturnType, ctx)) {
+      if (exprType.kind !== closureReturnType.kind) {
         const instrs = coercionInstrs(ctx, exprType, closureReturnType, liftedFctx);
         if (instrs.length > 0) {
           liftedFctx.body.push(...instrs);
@@ -3435,7 +3434,7 @@ export function compileLiftedClosureBody(
         // expr`, so coerce exactly as `normalizeReturnExpression` does for a
         // block body. prettier's `e => Object.keys(e).filter(...)`: the checker
         // says `string[]`, the native lowering yields the externref vec, and the
-        // uncoerced fallthrough failed validation. (#8525) A union result boxes any other kind the same way.
+        // uncoerced fallthrough failed validation.
         coerceType(ctx, liftedFctx, exprType, closureReturnType);
       }
       // (#4630) Concise parked-async body (`async () => expr`) — settle the
