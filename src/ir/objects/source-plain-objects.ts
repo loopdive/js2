@@ -439,7 +439,8 @@ export function programObjects(
   sourceFiles.forEach(visit);
   if (mathOwnProperties) realmFamilies.add("math");
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
-  if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists
+  // The traps of [[Call]] and [[Construct]] get an argument list, and the others the well-known symbols of a protocol.
+  if (realmFamilies.has("proxy")) realmFamilies.add("array").add("symbol");
   // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its
   // @@iterator, which is their `values` read as a value.
   if ((namesArrayIterationKind || iteratorKey) && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {

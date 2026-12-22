@@ -8,7 +8,9 @@
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import { OBJECT_OPERATION_FUNCTIONS } from "./dynamic-object-operations.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
+import { CARRIER, F64 } from "./dynamic-value-types.js";
 
 /**
  * A receiver of OrdinaryToPrimitive with a hint (§7.1.1: `string` for ToString, `number` for ToNumber, `default` for
@@ -63,19 +65,29 @@ const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(v
 export const toPrimitiveVariantOfHelper = (symbol: string): ToPrimitiveVariant | undefined =>
   VARIANT_OF_HELPER.get(symbol);
 
-/**
- * The shared function a helper symbol names, if it names one: the function's name, and whether it answers a Number
- * (ToNumber's slow arms) rather than a carrier.
- */
-export function sharedConversionFunction(
-  symbol: string,
-): { readonly name: string; readonly number: boolean } | undefined {
-  if (symbol === NUMBER_FALLBACK_HELPER) return { name: "__to_number_slow", number: true };
-  if (symbol === ARRAY_TO_LOCALE_STRING_HELPER) return { name: "__array_to_locale_string", number: false };
-  if (symbol === ARRAY_TO_STRING_HELPER) return { name: "__array_to_string", number: false };
-  const variant = VARIANT_OF_HELPER.get(symbol);
-  return variant && { name: toPrimitiveName(variant), number: false };
+/** A function the program holds once, whose body the legalization writes: its name, its operands and its answer. */
+export interface SharedFunction {
+  readonly name: string;
+  readonly parameters: readonly string[];
+  readonly resultType: IrType;
 }
+
+const conversion = (name: string, resultType: IrType = CARRIER): SharedFunction => ({
+  name,
+  parameters: ["value"],
+  resultType,
+});
+
+const SHARED_FUNCTIONS: ReadonlyMap<string, SharedFunction> = new Map<string, SharedFunction>([
+  [NUMBER_FALLBACK_HELPER, conversion("__to_number_slow", F64)],
+  [ARRAY_TO_LOCALE_STRING_HELPER, conversion("__array_to_locale_string")],
+  [ARRAY_TO_STRING_HELPER, conversion("__array_to_string")],
+  ...VARIANTS.map((variant) => [toPrimitiveHelper(variant), conversion(toPrimitiveName(variant))] as const),
+  ...OBJECT_OPERATION_FUNCTIONS,
+]);
+
+/** The shared function a helper symbol names, if it names one. */
+export const sharedFunction = (symbol: string): SharedFunction | undefined => SHARED_FUNCTIONS.get(symbol);
 
 /** A conversion site's call of the shared helper `symbol` on `value`, into `result` of `resultType`. */
 export function sharedConversionCall(

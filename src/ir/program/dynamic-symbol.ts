@@ -25,6 +25,7 @@ import {
   type RealmConstruction,
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import {
   holdsFamily,
@@ -64,7 +65,7 @@ export const wellKnownSymbol = (
  * `absentKinds`: the values that leave the operation on its ordinary path.
  */
 export const readSymbolProperty = (
-  b: Pick<ChainBuilders, "anyKind">,
+  b: Pick<ChainBuilders, "anyKind" | "kinds">,
   instr: IrInstr,
   object: IrValueId,
   key: IrValueId,
@@ -72,7 +73,7 @@ export const readSymbolProperty = (
   value: IrValueId,
   absent: IrValueId,
 ): IrInstr[] => [
-  realmCall("js.object.get", [object, key, object], value),
+  objectOperation(b, "get", [object, key, object], value),
   ...b.anyKind(instr, absentKinds, value, absent),
 ];
 

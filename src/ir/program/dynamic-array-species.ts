@@ -6,19 +6,38 @@
  * at the run-time abort (`unlessSymbolProtocol`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
+import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { proxyBase } from "./dynamic-proxy-invocation.js";
+import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { requireOwnSpecies, unlessSymbolProtocol } from "./dynamic-symbol.js";
-import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
+import { boxedBoolean } from "./dynamic-value-chains.js";
+import type { CarrierKind } from "./dynamic-value-kinds.js";
+import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-types.js";
 
 /** The realm's %Array%, the constructor whose species is ArrayCreate. */
 export const ARRAY_ID = "%Array%";
 
-/** IsArray(`value`) into the Boolean `answer`. */
-export const isArrayValue = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, answer: IrValueId) =>
-  b.kindChain(instr, value, answer, (kind, r) => arrayBrandOfKind(b, value, kind)(r), b.kinds.kindsOf(value), BOOLEAN);
+/** §7.2.2 IsArray(`value`) into the Boolean `answer`: the realm's array brand, (#8541) of a proxy its last target's. */
+export function isArrayValue(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, answer: IrValueId): IrInstr[] {
+  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
+    if (kind !== "proxy") return arrayBrandOfKind(b, value, kind)(r);
+    const { base, instrs } = proxyBase(b, instr, value);
+    return [...instrs, ...isArrayValue(b, instr, base, r)];
+  };
+  return b.answeringProxies.kindChain(instr, value, answer, arm, b.kinds.kindsOf(value), BOOLEAN);
+}
+
+/** (#7352) §23.1.2.2 Array.isArray: IsArray of the call's first argument. */
+export const isArray = (b: ObjectStaticBuilders, { instr, args: [value] }: BuiltinCall, result: IrValueId) =>
+  boxedBoolean(
+    b,
+    instr,
+    (r) => (value === undefined ? [booleanConst(false, r)] : isArrayValue(b, instr, value, r)),
+    result,
+  );
 
 /**
  * ArraySpeciesCreate(`receiver`, `length`) into `result`, where `isArray` is IsArray(`receiver`): an array receiver's
@@ -35,7 +54,7 @@ export function arraySpeciesCreate(
   const ordinary = (r: IrValueId) => [realmCall("js.object.create-array", [length], r)];
   const fromConstructor = (r: IrValueId): IrInstr[] => {
     const [ctor, valid] = [b.fresh(), b.fresh()];
-    const read = getNamed(b, receiver, "constructor", ctor);
+    const read = getNamedOf(b, receiver, "constructor", ctor);
     // Without a Symbol only %Array% has an intrinsic @@species, returning itself. Other functions have fixed
     // intrinsic prototype chains, and ordinary object creation cannot link a function as [[Prototype]]
     // (dynamic-object-statics.ts and dynamic-function-operations.ts). Their species is undefined.

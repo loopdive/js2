@@ -7,7 +7,8 @@
  * [[IsExtensible]], [[PreventExtensions]] and [[GetOwnProperty]]. Each looks up its trap on the handler (GetMethod),
  * calls it and checks the trap's answer against the target (the invariants of §10.5.1-10.5.10), or, without a trap,
  * runs the internal method on the target, (#8158) through a chain of proxies that forward. Calls and constructions
- * share this walk (dynamic-proxy-invocation.ts). Unsupported operations abort, including handlers that are proxies,
+ * share this walk (dynamic-proxy-invocation.ts). (#8541) [[Get]], [[HasProperty]], [[Set]] and [[Delete]] are one
+ * function each in the program (dynamic-object-operations.ts), which the built-ins call too. Unsupported operations abort, including handlers that are proxies,
  * invariant checks against a proxy target, and [[Set]] without a trap (OrdinarySet
  * would define the property on the proxy as its Receiver).
  */
@@ -33,6 +34,12 @@ import {
   type ThrowTypeError,
 } from "./dynamic-member-access.js";
 import {
+  objectOperation,
+  objectOperationHelper,
+  objectOperationType,
+  type ObjectOperation,
+} from "./dynamic-object-operations.js";
+import {
   callbackCall,
   getNamed,
   realmCall,
@@ -50,8 +57,6 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { unlessUnheldOwnKey } from "./own-property-guards.js";
-
-type WriteMode = Extract<MemberSite["mode"], { readonly kind: "write" }>;
 
 /** The kinds of a trap that GetMethod reads as none. */
 const NULLISH: readonly CarrierKind[] = ["undefined", "null"];
@@ -489,16 +494,9 @@ function booleanTrapResult(
   ];
 }
 
-/** §10.5.7 [[HasProperty]](key) of `proxy` into the Boolean `result`: the `in` operator's and Reflect.has's. */
-function proxyHas(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  proxy: IrValueId,
-  operand: IrValueId,
-  result: IrValueId,
-): IrInstr[] {
-  const key = b.fresh();
-  const has = internalMethod(b, instr, proxy, {
+/** §10.5.7 [[HasProperty]](key) of `proxy`, a Boolean. */
+const proxyHas = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, key: IrValueId): Arm =>
+  internalMethod(b, instr, proxy, {
     trap: "has",
     resultType: BOOLEAN,
     operands: [key],
@@ -513,8 +511,6 @@ function proxyHas(
       ),
     forward: (target) => (r) => hasProperty(b, instr, target, key, r),
   });
-  return [...toPropertyKey(b, instr, operand, key), ...has(result)];
-}
 
 /** `answer`, then `ok` where it is true, else the TypeError a strict write or delete throws for `trap`'s `false`. */
 const unlessFalsish =
@@ -532,16 +528,15 @@ const unlessFalsish =
     return [...answer(done), b.branch(done, ok, falsish, result, resultType)];
   };
 
-/** §10.5.8 [[Get]](key, receiver) of `proxy` into `result`, a carrier: the member read's and Reflect.get's. */
-export function proxyGet(
+/** §10.5.8 [[Get]](key, receiver) of `proxy`, a carrier. */
+const proxyGet = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   proxy: IrValueId,
   key: IrValueId,
   receiver: IrValueId,
-  result: IrValueId,
-): IrInstr[] {
-  return internalMethod(b, instr, proxy, {
+): Arm =>
+  internalMethod(b, instr, proxy, {
     trap: "get",
     resultType: CARRIER,
     operands: [key, receiver],
@@ -559,26 +554,21 @@ export function proxyGet(
     ],
     forward: (target) => (r) =>
       computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "read", receiver } }, r),
-  })(result);
-}
+  });
 
-/**
- * §10.5.9 [[Set]](key, value, proxy) of `proxy` into `result`: the Boolean (#8005) Reflect.set answers, or the unread
- * carrier of a PutValue, whose `false` strict code throws (`failure`).
- */
-function proxySet(
+/** §10.5.9 [[Set]](key, value, receiver) of `proxy`, a Boolean. */
+const proxySet = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   proxy: IrValueId,
   key: IrValueId,
-  { value, failure }: WriteMode,
-  throwTypeError: ThrowTypeError,
-  result: IrValueId,
-): IrInstr[] {
-  const set = internalMethod(b, instr, proxy, {
+  value: IrValueId,
+  receiver: IrValueId,
+): Arm =>
+  internalMethod(b, instr, proxy, {
     trap: "set",
     resultType: BOOLEAN,
-    operands: [key, value, proxy],
+    operands: [key, value, receiver],
     called: (target, answer, r) =>
       booleanTrapResult(
         b,
@@ -593,23 +583,10 @@ function proxySet(
       ),
     forward: () => (r) => b.abortAs(instr, "a Proxy's [[Set]] without a set trap", r, BOOLEAN),
   });
-  const unread: Arm = (r) => [b.unreadAnswer(instr, r, CARRIER)];
-  if (failure === "answer") return set(result);
-  if (failure === "throw") return unlessFalsish(b, "set", throwTypeError, set, unread, CARRIER)(result);
-  return [...set(b.fresh()), ...unread(result)];
-}
 
-/** §10.5.10 [[Delete]](key) of `proxy` into the Boolean `result`: `delete`'s and (#8005) Reflect.deleteProperty's. */
-function proxyDelete(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  proxy: IrValueId,
-  key: IrValueId,
-  strict: boolean,
-  throwTypeError: ThrowTypeError,
-  result: IrValueId,
-): IrInstr[] {
-  const remove = internalMethod(b, instr, proxy, {
+/** §10.5.10 [[Delete]](key) of `proxy`, a Boolean. */
+const proxyDelete = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, key: IrValueId): Arm =>
+  internalMethod(b, instr, proxy, {
     trap: "deleteProperty",
     resultType: BOOLEAN,
     operands: [key],
@@ -625,8 +602,58 @@ function proxyDelete(
     forward: (target) => (r) =>
       computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "delete", strict: false } }, r),
   });
-  const deleted: Arm = (r) => [booleanConst(true, r)];
-  return strict ? unlessFalsish(b, "deleteProperty", throwTypeError, remove, deleted, BOOLEAN)(result) : remove(result);
+
+/** A proxy's internal method for an operation's operands after the object. */
+const PROXY_OPERATIONS: {
+  readonly [O in ObjectOperation]: (
+    b: ObjectStaticBuilders,
+    instr: IrInstr,
+    proxy: IrValueId,
+    ...operands: readonly IrValueId[]
+  ) => Arm;
+} = { get: proxyGet, has: proxyHas, set: proxySet, delete: proxyDelete };
+
+/**
+ * (#8541) The bodies of the shared object operations (`dynamic-object-operations.ts`), by helper symbol: a proxy's
+ * internal method, else the realm's.
+ */
+export const OBJECT_OPERATION_ALGORITHMS = (Object.keys(PROXY_OPERATIONS) as ObjectOperation[]).map(
+  (operation) =>
+    [
+      objectOperationHelper(operation),
+      (b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] => {
+        const [object, ...operands] = instr.args as [IrValueId, ...IrValueId[]];
+        return byProxy(
+          b,
+          instr,
+          object,
+          (proxy) => PROXY_OPERATIONS[operation](b, instr, proxy, ...operands),
+          (ordinary) => (r) => [realmCall(`js.object.${operation}`, [ordinary, ...operands], r)],
+          objectOperationType(operation),
+        )(instr.result!);
+      },
+    ] as const,
+);
+
+/** The access `mode` of a site on its proxy receiver under the property key `key`. */
+function proxyAccess(
+  b: ObjectStaticBuilders,
+  { instr, recv: proxy, mode }: MemberSite,
+  key: IrValueId,
+  throwTypeError: ThrowTypeError,
+): Arm {
+  if (mode.kind === "read") return (r) => [objectOperation(b, "get", [proxy, key, mode.receiver ?? proxy], r)];
+  if (mode.kind === "delete") {
+    const remove: Arm = (r) => [objectOperation(b, "delete", [proxy, key], r)];
+    const deleted: Arm = (r) => [booleanConst(true, r)];
+    return mode.strict ? unlessFalsish(b, "deleteProperty", throwTypeError, remove, deleted, BOOLEAN) : remove;
+  }
+  const set: Arm = (r) => [objectOperation(b, "set", [proxy, key, mode.value, proxy], r)];
+  // PutValue's answer is unread; its `false` is strict code's TypeError.
+  const unread: Arm = (r) => [b.unreadAnswer(instr, r, CARRIER)];
+  if (mode.failure === "answer") return set;
+  if (mode.failure === "throw") return unlessFalsish(b, "set", throwTypeError, set, unread, CARRIER);
+  return (r) => [...set(b.fresh()), ...unread(r)];
 }
 
 /** The member access `site` on its proxy receiver into `result`: [[Get]], [[Set]] or [[Delete]] of ToPropertyKey(key). */
@@ -636,20 +663,13 @@ function proxyMemberAccess(
   result: IrValueId,
   throwTypeError: ThrowTypeError,
 ): IrInstr[] {
-  const { instr, recv: proxy, mode } = site;
   const key = b.fresh();
   b.kinds.learn(
     key,
     b.admitted.filter((kind) => kind === "string" || kind === "symbol"),
   );
-  const converted = toPropertyKey(b, instr, site.key, key);
-  const access =
-    mode.kind === "read"
-      ? proxyGet(b, instr, proxy, key, mode.receiver ?? proxy, result)
-      : mode.kind === "write"
-        ? proxySet(b, instr, proxy, key, mode, throwTypeError, result)
-        : proxyDelete(b, instr, proxy, key, mode.strict, throwTypeError, result);
-  return [...converted, ...access];
+  const converted = toPropertyKey(b, site.instr, site.key, key);
+  return [...converted, ...proxyAccess(b, site, key, throwTypeError)(result)];
 }
 
 /** (#8158) The internal methods of the `Object` statics' traps, each over its operands after the proxy. */
@@ -950,7 +970,11 @@ export const proxiesOf = (
     ? {
         proxies: {
           access: (site, result, throwTypeError) => proxyMemberAccess(statics(), site, result, throwTypeError),
-          has: (instr, proxy, operand, result) => proxyHas(statics(), instr, proxy, operand, result),
+          has: (instr, proxy, operand, result) => {
+            const b = statics();
+            const key = b.fresh();
+            return [...toPropertyKey(b, instr, operand, key), objectOperation(b, "has", [proxy, key], result)];
+          },
           internal: (instr, trap, proxy, operands, result) => {
             const b = statics();
             return internalMethod(b, instr, proxy, OBJECT_TRAP_METHODS[trap](b, instr, operands))(result);

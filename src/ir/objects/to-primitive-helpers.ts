@@ -8,9 +8,8 @@
  */
 import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "../nodes.js";
-import { F64 } from "../program/dynamic-value-types.js";
 import { retargetCalls } from "../program/retarget-calls.js";
-import { sharedConversionFunction } from "../program/to-primitive-variants.js";
+import { sharedFunction } from "../program/to-primitive-variants.js";
 
 /**
  * `functions` with each call of a variant's helper symbol retargeted to that variant's function, followed by those
@@ -25,12 +24,12 @@ export function liftToPrimitiveHelpers(
   const helpers = new Map<string, IrFuncRef>();
   const helperOf = ({ binding }: IrFuncRef): IrFuncRef | undefined => {
     if (binding.kind !== "runtime") return undefined;
-    const shared = sharedConversionFunction(binding.symbol);
+    const shared = sharedFunction(binding.symbol);
     if (shared === undefined) return undefined;
-    const { name, number } = shared;
+    const { name, parameters, resultType } = shared;
     let lifted = helpers.get(name);
     if (lifted === undefined) {
-      lifted = liftHelperFunction(host, name, binding.symbol, ["value"], undefined, number ? F64 : undefined);
+      lifted = liftHelperFunction(host, name, binding.symbol, parameters, undefined, resultType);
       helpers.set(name, lifted);
     }
     return lifted;

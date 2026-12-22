@@ -684,10 +684,11 @@ export function programDynamicContracts(
   );
   // Array.toString can call join, whose length and elements may themselves
   // require ToPrimitive. Break that cycle with a lifted call even for a
-  // declaration-only entry. Other initializer-free programs still inline.
+  // declaration-only entry. (#8541) An object operation that may meet a proxy
+  // has no in-place form. Other initializer-free programs still inline.
   const toPrimitiveOwner =
     (input.entrySource && identity.moduleInitUnitIdBySourceFile.get(input.entrySource)) ??
-    (objects.realmFamilies.has("array") ? conversionFallback : undefined);
+    (objects.realmFamilies.has("array") || objects.realmFamilies.has("proxy") ? conversionFallback : undefined);
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {

@@ -13,11 +13,11 @@ import { DETACHED_BUFFER_MESSAGE, REALM_BRAND, isFamilyPrimitive } from "./built
 import { OBJECT_TAG, article, canMakeWrapper, type CarrierKind, holdsFamily } from "./dynamic-value-kinds.js";
 import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
+import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   TO_OBJECT,
   argumentCount,
-  getNamed,
   isStringObject,
   realmCall,
   typeError,
@@ -87,7 +87,7 @@ export function arrayLikeObject(
   object: IrValueId,
 ): IrInstr[] {
   const unheld: Arm = (r) => b.abort(instr, `${reader} needs an unheld primitive wrapper`, r);
-  return b.kindChain(
+  return b.answeringProxies.kindChain(
     instr,
     value,
     object,
@@ -188,7 +188,7 @@ export function readArrayLikeLength(
   result: IrValueId,
 ): LengthRead {
   const [value, whole] = [b.fresh(), b.fresh()];
-  const length = getNamed(b, object, "length", value);
+  const length = getNamedOf(b, object, "length", value);
   return {
     key: length.key,
     instrs: [
@@ -247,7 +247,7 @@ export function indexKey(b: ObjectStaticBuilders, index: IrValueId, key: IrValue
 /** (#8098) Get(`object`, ToString(`index`)) of an integral Number `index` into `value`. */
 export function getIndex(b: ObjectStaticBuilders, object: IrValueId, index: IrValueId, value: IrValueId): IrInstr[] {
   const key = b.fresh();
-  return [...indexKey(b, index, key), realmCall("js.object.get", [object, key, object], value)];
+  return [...indexKey(b, index, key), objectOperation(b, "get", [object, key, object], value)];
 }
 
 /**
@@ -263,8 +263,8 @@ export function presentElement(
 ): IrInstr[] {
   const [has, value] = [b.fresh(), b.fresh()];
   return [
-    realmCall("js.object.has", [object, key], has),
-    statementIf(has, [realmCall("js.object.get", [object, key, object], value), ...present(value)], absent),
+    objectOperation(b, "has", [object, key], has),
+    statementIf(has, [objectOperation(b, "get", [object, key, object], value), ...present(value)], absent),
   ];
 }
 
@@ -395,7 +395,7 @@ export function setOrThrow(
 ): IrInstr[] {
   const ok = b.fresh();
   return [
-    realmCall("js.object.set", [object, key, value, object], ok),
+    objectOperation(b, "set", [object, key, value, object], ok),
     requireSuccess(b, ok, `Cannot set property in Array.prototype.${method}`),
   ];
 }
@@ -404,7 +404,7 @@ export function setOrThrow(
 export function deleteOrThrow(b: ObjectStaticBuilders, method: string, object: IrValueId, key: IrValueId): IrInstr[] {
   const deleted = b.fresh();
   return [
-    realmCall("js.object.delete", [object, key], deleted),
+    objectOperation(b, "delete", [object, key], deleted),
     requireSuccess(b, deleted, `Cannot delete property in Array.prototype.${method}`),
   ];
 }
