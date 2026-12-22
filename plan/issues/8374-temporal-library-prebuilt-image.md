@@ -184,6 +184,16 @@ functions, 114 shared operations, 50 s CPU to build, starts alone in 23 ms.
 - **`new Proxy(...)` with `Temporal`, and `BigInt(5)`:** the two programs of the gate trap linked and from source, at the same
   kind of place (`WeakMap.get(proxy)`, `Number(bigint)`). They say nothing about the image.
 
+### Compiler gaps the sample met, independent of the image
+
+| Gap | Shortest program that traps without library and image (main 999d893268) | Covered by |
+|---|---|---|
+| `Number` of a BigInt | `Number(BigInt(5))` | PR 8469 (`tests/issue-8378.test.ts` has the case; not run here) |
+| A bound function as `new.target` | `class A { constructor() {} } Reflect.construct(A, [], function () {}.bind())` | no open PR found |
+| A Proxy as key of a WeakMap | `new WeakMap().get(new Proxy({}, {}))` | no open PR found |
+
+The second stops `get-prototype-from-constructor-throws.js`, the third every Temporal call that gets a Proxy.
+
 ### A consumer that uses something the library does not
 
 Small programs, each with a wrong copy (2026-12-22). In the second column the consumer builds a shared operation the image
@@ -265,129 +275,193 @@ A type adds 39 to 87 kB and 4 to 9 s. Eight types come to about a minute of comp
 
 ## Production plan
 
-To be read by a fresh reviewer before code. The precondition, the same verdicts linked and from source, is met (above).
-Dependencies: #8455 and #8509 (the consumer calls shared functions), #8373 (`Temporal` as a provided global), #8375 (the
+Second version, 2026-12-22, after a review by a fresh agent (verdict on the first: not ready; its findings are answered at
+the end). Conditions: #8455 and #8509 before step 5, #8373 (`Temporal` as a provided global) before step 7, #8375 (the
 library).
+
+Two deliveries:
+
+- **First: an image of isolated library text.** This is the library alone (variant A below).
+- **Second, an issue of its own: script text in an image.** This is what a test harness needs (variant B). It waits for the
+  decision on PR 7526, and the first delivery does not depend on it.
 
 ### What an image is
 
 A compiled program with no consumer: the realm, the library, the shared operations and the reserved function shapes. It is
-stored as encoded Wasm sections and an index. The index maps a stable key to a function, type, global or tag.
+stored as encoded Wasm sections and an index from keys to functions, types, globals and tags.
 
-A consumer only appends. Its types, functions, globals and element entries come after the image's, so no index inside the
-image changes and the image's code is copied as bytes. The prototype decodes and encodes the whole module instead, which
-costs 0.8 to 1.2 s per file; copying should save most of that (not measured).
+A consumer only appends. Checked on 2026-12-22 with `PlainTime/length.js`: the image's type, function, global and code sections
+are byte for byte the beginning of the linked program's sections (1,770,107 bytes of code). Only the count in front of a
+section, the element section and the start entry differ. The linker therefore copies bytes and never decodes a body.
 
-### Who builds it, and when
+What appending needs, each a check that refuses:
 
-- One script, `scripts/build-program-image.mjs`, next to `prewarm-test262-harness-providers.mjs`.
-- CI builds it in the job that prepares the harness providers and hands it on with the same artifact. Its directory is
-  already keyed by the hash of the compiler bundle.
-- Locally it is built on first use, into the same cache directory.
-- The npm package contains the image, built by the release script. It is never committed.
-- Key: hash of the compiler bundle, the library source, the generator's reservations and the compile options that change
-  code. A different key is a miss, never a near match.
-- Cost: about 1 min CPU per key. Stored by the prototype it takes 17.9 MB, 1.1 MB compressed; the Wasm alone is 1.7 MB,
-  0.5 MB compressed.
+- The consumer brings no import the image lacks. An import would shift every defined index. On this path the exception tag
+  is the only candidate: it is reserved as imported or defined, and both sides must agree.
+- The consumer's declared function references are an element segment of their own.
+- One new start function calls the image's initialization, then the consumer's.
+- `finalizeInternalGcProgram` rewrites types across the module. It stays off for the image and for the consumer.
+- Appended types form recursion groups of their own and refer to the image's types by index.
 
-### The generator
+### Identity: what a key is
 
-Its input is an ordered list of source texts, the names each text exports, and the compile options. It does not know what the
-texts are: the library is one, a test harness can be another. Each text keeps its own scope, so that the library's 137
-top-level names do not meet the consumer's. It then reserves what a consumer may need:
+A resource has the same key in two programs only if it is the same thing. That is not so today: some keys are counters
+(`signature:0`, `shape:0` in `native-source-closure-requirements.ts`), and a source's identity comes from its file name and
+position. Matching by those would bind a consumer's closure to a wrong layout without a word.
 
-- every shared operation the texts themselves use, and those #8509 names as common. The list does not have to be complete:
-  a consumer builds a missing operation itself (see below).
-- every function shape and dispatcher up to 15 parameters and 15 arguments. A scan of 6,632 Temporal files with their
-  harness files found at most 14 of each; 2,792 of them load `temporalHelpers.js`, which has a function with 14 parameters.
-- the realm with every value the consumers may name, minus what does not fit (today 30 of 191 method names; #8455 should
-  lift that limit).
+| Resource | Key today | New key | Belongs to |
+|---|---|---|---|
+| Realm and runtime functions, globals, types | fixed name under the realm's key, which contains the source identity | the fixed name alone | image |
+| String literal global | its text | unchanged | image if held, else consumer |
+| Closure wrapper and its lifted function type | counter, name `__fn_wrap_<n>` | the lowered parameter and result types | image if held, else consumer |
+| Root wrapper | the first signature a program happens to use | a fixed key and a type of its own | image |
+| Capture shape | counter | the wrapper's key and the capture types | image if held, else consumer |
+| Built-in metadata type | the request's id | the built-in's catalog id | image |
+| Shared operation (#8509) | none on main | operation, constant operand and operand types | image if held, else consumer |
+| Function, global and initialization of a source text | source identity and ordinal | the same under a namespace per text | whoever compiled it |
+| Startup adapter | one fixed key | the same under the namespace | whoever compiled it |
+| Exception tag | fixed | unchanged | image |
 
-The library reads built-ins such as `String.prototype.slice` through the realm. A consumer that replaces them would change
-Temporal. The generator therefore binds them when the image is initialized. Owner of that change: #8375.
+- **A match is checked, not trusted.** The index stores a digest of the descriptor (type structure, signature, mutability).
+  A key with a different digest is the refusal `image holds another <key>`.
+- **Merged properties of a wrapper are part of the check.** Signatures that lower to the same types share a wrapper, and
+  their smallest argument count is merged (`native-closures.ts`). The consumer may not lower what the image was built with.
 
-### Linking rules
+### Facts about the whole program
 
-The special cases of the prototype, each replaced by a rule:
+The compiler decides much by looking at every source: whether a global is untouched, whether `Math.floor` may be called
+directly, whether a function needs `new.target`. The image cannot know its later consumer. Each kind of fact gets one rule.
 
-| Special case in the prototype | Rule |
-|---|---|
-| The consumer's own `var Temporal` is the image's | A provided global (#8373) is a reference to an export of the image. The consumer owns no storage for it. |
-| Two functions of the image have one name (`__str_equals`) | Functions, globals and types are matched by the key they were reserved under. Names are for debugging only. |
-| A check that the image's dispatcher knows the consumer's function shapes | Shapes are keys as well: a closure wrapper's key is its signature, the root wrapper has a fixed key of its own. An unreserved shape is a missing key. |
-| Harness names copied into `let` bindings so that they get a global each | An exported name is a declared root of the image: it is kept, it has storage of its own, and the index lists it. |
-| Functions the consumer declares but never calls | Only what the consumer's emitted code refers to is looked up. |
+| Kind of fact | Examples in `programDynamicContracts` | In the image | In the consumer |
+|---|---|---|---|
+| What the program holds | `programObjects`: families, method names, wrappers | held at the generator's setting | must be a subset, else refusal |
+| Something is absent from the program | `isPristineGlobal`, `foldsBuiltinMember` | for library text: about that text alone (see below); in shared operations: never used | about the consumer's text alone |
+| Something is present and costs code | `coercesReceiver`, `observesNewTarget`, `catches`, `sharedBuiltinCaller` | always taken as present | always taken as present |
 
-One rule outside the linker: a function that is only declared has no body in the IR, so no pass can copy a placeholder into
-the consumer. The prototype had bodies that abort, and the inliner copied one.
+- **A library does not see a program's changes to built-ins.** The specification's Temporal does not call a replaced
+  `Number.isFinite`. So a direct call in library text is right even when the consumer replaces the function. Where the
+  library reads a built-in at run time, it must keep the original itself: that is written in the library (#8375), never done
+  by the generator.
+- **A library may not write to a built-in.** Otherwise the consumer's own answer to "untouched" would be wrong. The generator
+  refuses such a text.
+- **The record of facts is one closed type.** Each field says which of the three kinds it is, so a new fact does not compile
+  until someone decides.
+
+First check, programs that replace a built-in, linked, 2026-12-22 (the runs from source are not finished):
+
+13 programs: 7 pass, 4 trap, 1 throws, 1 is refused by the compiler. Whether a failure comes from the image is open until the
+same programs have run from source.
 
 ### A missing key
 
-- **An operation the image lacks is built by the consumer** and appended like a function of its own. The compiler knows the
-  image's keys before it lowers, so this takes one pass. Its callees are the image's.
-- **Anything else is a refusal.** The linker answers with a named refusal: `image lacks <key>`. It never substitutes and never guesses.
-- Before that, the consumer's facts are compared with the image's (`programObjects`: held families, method names, facts that
-  take something away). A fact outside is the refusal `image does not hold <fact>`.
-- The driver then compiles the program from source with the library in front. That is slow but correct.
-- The test run reports how many files were refused, by key. A growing number fails the check, so that a gap does not hide
-  as a slow file.
+- **An operation, wrapper, capture shape or string literal the image lacks is built by the consumer** and appended. The
+  compiler knows the image's keys before it lowers, so one pass is enough. An appended wrapper needs a dispatcher arm the
+  image does not have, so a function of an unreserved shape is refused instead.
+- **Everything else is a refusal** with the key: `image lacks <key>`. The linker never substitutes.
+- **For a user's program** the driver then compiles from source with the library in front. That is slow and has no limit.
+- **In a test262 run there is no second compile.** The row fails with the refusal as its reason. From source such a file would
+  run into the time limit (30 s, retry 10 s) or the memory limit (1,024 MB) and hide the cause.
 
-### What the runner needs
+### Modules
 
-- **Which image:** one for Temporal files that load `temporalHelpers.js`, one for those that do not, or a single one for
-  both. The single one has 3.45 instead of 2.09 MB and starts in 52 to 89 instead of 23 ms. Recommended: the single one.
-- The worker reads the image once per process and passes it as a compile option. The first file of a process pays about
-  0.5 s.
-- A retry in a fresh process costs up to about 8 s CPU on the loaded development machine, with loading the compiler. That
-  leaves about 2 s to the limit of 10 s. A CI runner has to be measured before the runner change is merged.
-- Files that do not use `Temporal` do not touch the image.
-
-### What changes in CI and in the measuring mode
-
-The IR measurement runs in the mode `honest`: harness and test are one text, compiled together. An image that holds the
-harness is a different mode. It is announced on PR 7526 and decided there before it is built.
-
-| Where | Today | Change |
+| Module | Concern | Reuses |
 |---|---|---|
-| `test262-sharded.yml`, IR job | `TEST262_ORACLE_MODE: honest`, providers `false`, `JS2WASM_TEMPORAL_CACHE: ""` | a job that builds the image and hands it on, a variable with its path |
-| `tests/test262-shared.ts` | `REQUIRED_PREPARED` forces the lane `honest` | a lane of its own, chosen per file from its `includes` |
-| `scripts/test262-worker.mjs` | refuses every precompiled part on the strict path (`PREPARED_TRANSPORT_INVALID`) | accepts an image whose key it checks; all other parts stay refused |
-| `scripts/test262-prepared-request.mjs` | the report names job and source hash | the report also names the image's key |
-| result rows | no origin | each row says `image` or `source`, and why. A row that fell back is counted and visible, as `linked-harness-fallback` is today |
+| `src/ir/program/program-facts.ts` (new) | the closed record of whole-program facts, their kind, the comparison | the answers of `programDynamicContracts`, moved out of its body |
+| `src/wasm/physical/module-reservations.ts` | keys, descriptors, reservation against an image: a held key answers the image's index | the existing ledger; no second one |
+| `src/wasm/image/format.ts` (new) | read and write the stored image | `src/emit/encoder.ts` |
+| `src/wasm/image/link.ts` (new) | append sections, element segment, start function | section encoders of `src/emit/binary.ts`, exported instead of copied |
+| `src/compiler/program-image.ts` (new) | generator: texts and options in, image out | the ordinary Prepared pipeline |
+| `src/compiler/ir-program-driver.ts` | takes an image as an option, refusal or fallback | |
+| `scripts/build-program-image.mjs` (new) | command for CI and release | cache directory of `prewarm-test262-harness-providers.mjs` |
 
-Two variants for the decision:
+What exists and why it is not the base:
 
-- **A, library only in the image.** The mode stays honest in the present sense, since the harness is still compiled with each
-  test. The 58 % of the files without the helper profit. The other 42 % stay beyond the limit until #8455 and #8509 have
-  shrunk the helper.
-- **B, library and harness in the image.** All files profit. Recommended, with a guard: a nightly sample of files runs both
-  ways, and a difference in a verdict fails the run.
+- **`src/emit/object.ts` and `src/link/`** relocate every index of an object. Appending needs no relocation, since the consumer
+  is compiled against the image's indices. The linker also cannot read GC types.
+- **`linked-provider-runtime.ts`** links at run time through host imports. Standalone has no host.
 
-### Steps, one PR each
+What this removes: the counters in closure keys, and the realm's rule that the first signature becomes the root wrapper.
 
-1. Reservation keys as the identity of functions, globals and types, and declared functions without a body.
-2. The image as compile input and output, append-only linking, the refusals. Tested with a small library in `tests/`.
-   Condition: #8455 and #8509 have landed.
-3. The generator and the CI artifact.
-4. The driver and the test runner use it for `Temporal`.
+### Steps, one issue and one PR each
+
+| # | Step | Done when |
+|---|---|---|
+| 1 | Keys from content, root wrapper with a type of its own | Two programs compiled apart give one key to the same resource; a test compares keys and digests over a set of programs. Output changes only by the root type. |
+| 2 | The record of facts, with kinds and comparison | Output byte-identical. A field without a kind does not compile. |
+| 3 | Declared functions without a body in the IR | Output byte-identical. No pass can copy such a function. |
+| 4 | Image format, write and read | Written and read image equal byte for byte. |
+| 5 | Reservation against an image, append, refusals | A small library in `tests/` linked with programs that pass, and with one for every refusal. The programs that replace built-ins give the from-source answer or a refusal. |
+| 6 | Generator, command, CI artifact | Same input, same bytes. Its peak memory fits the CI step. |
+| 7 | Driver and test runner for `Temporal`, library only | The acceptance below. |
+
+Quality, for every step: no list of names in the compiler or the linker; no knowledge of test262; no second ledger or encoder;
+new modules below the size budgets without a grant.
 
 ### Acceptance
 
-- Correctness: the PlainTime files give the same verdicts linked and from source. Copies with a changed expected value fail.
-  A consumer cannot observe what the image holds beyond the ordinary realm (own keys, `in`, `typeof`). A consumer that
-  needs a missing key is refused by name.
-- Cost: at most 8 s CPU per file in a fresh process on a CI runner, start at most 250 ms.
-- Quality: no list of names in the linker, none in the generator. The compiler has no knowledge of test262: harness texts
-  and their exported names are input from the runner's script.
+- **Correctness.** The sampled files give the same verdict linked and from source, compared side by side with the kind of
+  failure. Wrong copies fail. What the image holds beyond the ordinary realm cannot be observed (own keys, `in`, `typeof`).
+- **Time.** The gate was at most 2 s added CPU and 100 ms start. The prototype needs 1.9 s in the median and 3.2 s at most to
+  compile, and starts in 48 ms in the median and 451 ms at most. Kept for the median. The slowest file must stay below 8 s
+  CPU in a fresh process on a CI runner, so that it fits a retry; that is a limit for the test run, not a goal.
+- **Memory.** A worker with the image stays below its 1,024 MB. Not measured yet; step 4 measures it.
+
+### Storage and cache
+
+- Key: hash of the compiler bundle and of the complete input of the generator, which is every text in order, its kind, its
+  exported names, the settings and the options. A different key is a miss, never a near match.
+- Built in CI with the harness providers and handed on in the same artifact, locally on first use, for npm by the release
+  script. Never committed.
+- About 1 min CPU per key. The Wasm is 2.1 MB, about 0.5 MB compressed.
+- Reserved shapes: up to 15 parameters and 15 arguments. A scan of 6,632 Temporal files with their harness found 14 at most.
+
+### The harness in the image: a question for the project lead
+
+2,792 of 6,632 Temporal files load `temporalHelpers.js`, which takes about 100 s to compile today. Two ways:
+
+- **A, library only in the image.** The harness is still compiled with each test. 58 % of the files profit. The other 42 %
+  wait for #8455, #8509 and #8538 to shrink the helper. Nothing about the measurement changes.
+- **B, library and harness.** All files profit, 1.4 to 5.5 s per file. The measurement changes: harness and test are no longer
+  one text. CLAUDE.md already knows such a mode, `TEST262_ORACLE_MODE=linked`, and expects a small disagreement with the
+  whole text.
+
+What B needs beyond A:
+
+- **Script text as a second kind of text.** Harness files share one global scope: `temporalHelpers.js` calls `assert`. Their
+  `var`s are properties of the global object, and a test can overwrite, redeclare or delete them. Library rules do not fit:
+  in script text no built-in may be taken as untouched.
+- **Strictness.** Today `"use strict"` stands before harness and test together. In an image only the test is strict. test262's
+  `INTERPRETING.md` puts the directive before the test. This moves verdicts by itself, so it lands first and from source.
+- **Runner.** `tests/test262-shared.ts` forces the mode `honest`; `scripts/test262-worker.mjs` refuses every precompiled part on
+  the strict path (`PREPARED_TRANSPORT_INVALID`); `scripts/test262-prepared-request.mjs` reports job and source hash only and
+  would add the image's key. A row says whether an image was used.
+- **A comparison from source.** One file takes 120 to 165 s CPU and up to 6 GB, so it runs in a job of its own with its own limits.
+- **Start time.** 492 ms in the median, 1,054 ms at most, mostly in `new` with a spread list.
+
+### Answers to the review
+
+| Finding | Answer |
+|---|---|
+| Keys are partly counters | Accepted: section "Identity", step 1, digest check |
+| Only `programObjects` was compared | Accepted: section "Facts", step 2, programs that replace built-ins |
+| The generator may not bind built-ins | Accepted: the library does it |
+| Fallback from source cannot work in CI | Accepted: a refusal is the row's result |
+| Precondition not shown | Accepted: see the sample above |
+| Gate changed without a reason | Accepted: gate kept for the median, limit explained |
+| Cache key lacks harness, order, names | Accepted |
+| Script semantics open | Accepted: second delivery |
+| Conditions for appending missing | Accepted, and the byte copy is checked |
+| No target structure | Accepted: section "Modules" |
+| Steps too large | Accepted: seven steps |
+| CI variants uneven | Accepted: A first, costs of B named |
+| Wrapper signature undefined | Accepted: lowered types, merged minimum is checked |
 
 ### Open
 
 - `Temporal` is in `STANDALONE_ABSENT_GLOBAL_NAMES` (`provided-global-name.ts`). With PR 8480 `"Temporal" in globalThis` and
   `Object.hasOwn(globalThis, "Temporal")` answer false until #8373 removes the name there.
-- Regular expression literals of a consumer: the matcher table needs slots a consumer fills. 2,793 of the scanned files
-  have one, nearly all through `temporalHelpers.js`. With the helper in the image its literals belong to the image, and few
-  files are left.
-- Generators of a consumer: their resume functions need the key of a consumer's own function.
+- Regular expression literals of a consumer: the matcher table needs slots a consumer fills. Until then they are refused.
+- Generators of a consumer: their resume functions need the key of a consumer's own function. Until then they are refused.
 - The script's own global properties belong to the consumer's initialization and need the same treatment.
 
 ## Corrections to earlier premises
