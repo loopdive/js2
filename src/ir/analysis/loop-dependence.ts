@@ -138,26 +138,31 @@ function lastCopyDecides(ownSlots: ReadonlySet<number>, { outer, inner, facts }:
   const isDecided = (def: SlotDef): boolean =>
     isFresh(def, outer) ||
     (def.kind === "merge" && (def.loop === outer || (def.loop === inner && def.inputs.every(isDecided))));
+  // From what the reads see back to the nest. The set grows while it is walked, because a function may be long.
   const seen = new Set<SlotDef>();
-  const holds = (def: SlotDef): boolean => {
-    if (def.kind !== "merge") return def.kind !== "unknown";
-    if (seen.has(def)) return true;
-    seen.add(def);
-    // The inputs of a loop are what comes from in front of it and what its own iteration leaves.
-    if (def.loop === outer) return def.inputs.slice(1).every(isDecided);
-    return def.inputs.every(holds);
-  };
-  return [...facts.ssa.reaching].every(([value, def]) => {
+  for (const [value, def] of facts.ssa.reaching) {
     const read = facts.defs.get(value);
-    return read?.kind !== "slot.read" || !ownSlots.has(read.slotIndex) || holds(def);
-  });
+    if (read?.kind === "slot.read" && ownSlots.has(read.slotIndex)) seen.add(def);
+  }
+  for (const def of seen) {
+    if (def.kind === "unknown") return false;
+    if (def.kind !== "merge") continue;
+    // The inputs of a loop are what comes from in front of it and what its own iteration leaves.
+    if (def.loop !== outer) for (const input of def.inputs) seen.add(input);
+    else if (!def.inputs.slice(1).every(isDecided)) return false;
+  }
+  return true;
 }
 
-/** What depends on the outer counter, through an operand or through a slot. */
+/**
+ * What differs between the iterations of the outer loop: it depends on the counter, through an operand or a slot, or it
+ * stores an element. `if (flag) c[3] += 1;` names no counter, but adds to what the iteration before left in the array.
+ */
 function varianceOf({ outer, inner, counter }: Nest): Pick<JammableNest, "ownSlots" | "varies"> {
   const values = new Set<IrValueId>();
   const ownSlots = new Set<number>();
   const varies = (instr: IrInstr): boolean => {
+    if (instr.kind === "vec.set") return true;
     if (instr.kind === "slot.read" && instr.slotIndex === counter.slot) return true;
     if ((instr.kind === "slot.read" || instr.kind === "slot.write") && ownSlots.has(instr.slotIndex)) return true;
     let nested = false;

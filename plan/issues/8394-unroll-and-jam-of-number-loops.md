@@ -85,7 +85,8 @@ An outer `for` whose body is `before; inner for; after`, with these facts, each 
 6. **No dependence between two of the four iterations.** Two accesses to one array, at least one of them a store, never
    name the same element. The indexes are compared as affine forms modulo 2^32, over all values of the inner counter.
    Arrays are told apart by their allocation. An array that comes from elsewhere may be any other one. Accesses within
-   one statement outside the inner loop may meet: their copies run in the old order.
+   one statement outside the inner loop may meet: their copies run in the old order. That takes four copies of every
+   store, also of one that names no counter: `if (flag) c[3] += 1;` adds four times.
 7. **It pays**: the inner loop carries a value that varies with the outer counter, in a local or in one array element,
    and the nest is not too large.
 
@@ -157,11 +158,10 @@ SIMD registers.
 
 ### How the proof was attacked
 
-- Random nests from two generators, one of them a reviewer's: about 3,000 programs with 3,200 jammed nests, 540 and 627
-  of them on the final state. No difference to JavaScript. Both generators find wrong programs when a condition of the
-  proof is switched off.
-- Each condition of the proof was switched off on its own. For each one a test fails; for nine of them only since a
-  review found that none did.
+- Random nests from three generators, two of them a reviewer's: on the final state 901 programs with 741 jammed nests, no
+  difference to JavaScript. Each generator finds wrong programs when a condition of the proof is switched off.
+- Each condition of the proof was switched off on its own. For each one a test fails; for eleven of them only since
+  two reviews found that none did.
 - One hole was found by reading the proof again, not by the random programs: in `if (a[j] > 0) found = j;` with `found`
   read after the loop, a value an earlier copy stored was lost. This is condition 4 now. The generator had never written
   such a local; it does now and finds the hole when the condition is off.
@@ -170,6 +170,9 @@ SIMD registers.
 - The review found a third: an inner condition computed in front of the loop (`for (; go; )`). The rewrite looked for it
   in the inner loop, so the program was refused, or an endless loop ended (condition 5). It also found that the form of an
   index looked into a shared value once per use, which doubled the time with each `p = (p + p) | 0`.
+- "Every store varies" was taken out for a short time, because no test failed without it. A second review then found
+  `if (flag) c[3] += 1;` run once instead of four times: a wrong result no generator had written a program for. The
+  condition is back with two tests, and a generator writes such stores now.
 
 ### Known limits
 

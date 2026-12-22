@@ -83,6 +83,8 @@ const JAMMED: Record<string, string> = {
   "a counter read after the loop": `let s = 0; let n = 0; for (n = 0; n < 21; n++) { s = n; for (let k = 0; k < 9; k++) s += a[k] * n; } c[0] = s * 1; c[1] = n * 1;`,
   "a length as the bound": sum("s += b[k] * d[i];", "d[i] = s;", "let i = 0; i < d.length; i++"),
   "a test all iterations share around a store that differs": `let flag = 0; if (a.length > 5) flag = 1; ${sum("s += a[i + k]; if (flag > 0) s = s * 0.5;")}`,
+  "a store behind a test all iterations share that adds to the element": `let flag = 0; if (a.length > 5) flag = 1; ${sum("s += a[i + k];", "c[i] = s; if (flag > 0) d[3] = d[3] * 0.5 + 1;")}`,
+  "two elements all iterations share that store into each other": `let flag = 0; if (a.length > 5) flag = 1; ${sum("s += a[i + k];", "c[i] = s; if (flag > 0) { d[3] = d[4] + 1; d[4] = d[3] * 2; }")}`,
   "an index computed in many steps": `let p = 1; ${"p = (p + p) | 0; ".repeat(40)} ${sum("s += a[(i + k + p) | 0];")}`,
   "a local all iterations share, stored twice": `let f = 3; ${sum("f = k; s += f * i; f = 2; s += f * a[i];")} c[0] = f * 1;`,
 };
@@ -102,6 +104,7 @@ const LEFT_ALONE: Record<string, string> = {
     "let s = 0; for (let i = 0; i < 12; i++) for (let k = 0; k < 9; k++) s = s * 0.5 + a[i * 9 + k]; c[0] = s;",
   "a sum that starts afresh only sometimes": `let s = 0; for (let i = 0; i < 21; i++) { if (a[i] > 1) s = 0; for (let k = 0; k < 9; k++) s = s * 0.5 + a[i + k]; c[i] = s; }`,
   "a local that only some iterations write": `let found = 5; ${sum("s += a[i + k];", "c[i] = s; if (i < 18) found = i;")} c[0] = found * 1;`,
+  "a local that only some iterations write, stored again behind a test": `let found = 5; ${sum("s += a[i + k];", "c[i] = s; if (i < 18) found = i;")} if (a[0] > 5) found = 1; c[0] = found * 1;`,
   "a local that only some steps of the inner loop write": `let found = 5; ${sum("s += a[i + k]; if (s < 9) found = k;")} c[0] = found * 1;`,
   "a condition that stores what the body reads": `let s = 0; let f = 0; let n = 0; for (n = 0; (f = n * 2, n) < 21; n++) { s = f; for (let k = 0; k < 9; k++) s += a[n + k]; } c[0] = s * 1; c[1] = f * 1;`,
   "steps so wide that a group passes the greatest int32": sum(
@@ -179,10 +182,12 @@ interface Parts {
     other: IrValueId,
     k: number,
   ) => void;
+  /** What follows the nest; `s` is the slot of its sum. */
+  readonly behind?: (b: IrFunctionBuilder, s: number) => void;
 }
 
 /** `for (i = 0; i < 8; i++) { s = 0; for (k = 0; k < 4; k++) s = s + from[i + 1]; to[i] = s; <after> }` */
-function handBuilt({ from = "own array", innerEnd, next, inInner, update, after }: Parts) {
+function handBuilt({ from = "own array", innerEnd, next, inInner, update, after, behind }: Parts) {
   const b = new IrFunctionBuilder(identities.next("nest"), [F64], true);
   const any = b.addParam("any", NUMBERS);
   b.openBlock();
@@ -227,6 +232,7 @@ function handBuilt({ from = "own array", innerEnd, next, inInner, update, after 
     update?.(b, to, i);
     b.emitSlotWrite(i, next ? next(b, i, k) : plusOne(i));
   });
+  behind?.(b, s);
   b.terminate({ kind: "return", values: [b.emitConst({ kind: "f64", value: 0 }, F64)] });
   const fn = b.finish();
   const nest = fn.blocks[0]!.instrs.find((instr): instr is IrInstrForLoop => instr.kind === "for.loop")!;
@@ -325,6 +331,28 @@ describe("#8394 the nest of hand-built IR", () => {
       };
     expect(isJammable({ after: update(false) })).toBe(true);
     expect(isJammable({ after: update(true) })).toBe(false);
+  });
+
+  it("looks at a function of any length", () => {
+    const behind = (b: IrFunctionBuilder, s: number) => {
+      const cond = b.emitConst({ kind: "i32", value: 1 }, I32);
+      for (let n = 0; n < 20_000; n++) {
+        b.emitIfStmt({ cond, then: b.collectBodyInstrs(() => b.emitSlotWrite(s, zero(b))), else: [] });
+      }
+      b.emitSlotRead(s);
+    };
+    expect(isJammable({ behind })).toBe(true);
+  });
+
+  it("gives up on an index computed in very many steps", () => {
+    let index!: IrValueId;
+    const { facts } = handBuilt({
+      after: (b, _, i) => {
+        index = b.emitSlotRead(i);
+        for (let n = 0; n < 20_000; n++) index = b.emitBinary("i32.add", index, index, I32);
+      },
+    });
+    expect(affineForms(facts, () => undefined)(index)).toBeUndefined();
   });
 
   it("computes an index modulo 2^32, as i32 arithmetic does", () => {
