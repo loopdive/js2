@@ -108,7 +108,8 @@ export function arrayLikeObject(
 
 /**
  * The object a `from` reads its elements off where `items`, of `kind`, has no iterator: {@link arrayLikeObject}, but for
- * a primitive without a prototype the program can reach, whose object holds nothing: only the reads could see it.
+ * a primitive without a prototype the program can reach, whose object holds nothing: only the reads could see it. (A
+ * String's object holds its characters; a program that iterates one always holds String.prototype.)
  */
 export const arrayLikeItems =
   (b: ObjectStaticBuilders, instr: IrInstr, items: IrValueId, kind: CarrierKind, reader: string): Arm =>

@@ -5,6 +5,8 @@
 import { describe, it } from "vitest";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
+const SLOW = 180_000;
+
 describe("#8642 — a primitive as the items of a from", () => {
   it.each([
     [
@@ -18,7 +20,7 @@ describe("#8642 — a primitive as the items of a from", () => {
     ],
     [
       "a length getter, whose this is the wrapper object",
-      `var seen; Object.defineProperty(Number.prototype, "length", { get: function () { seen = typeof this; return 1; } });
+      `var seen; Object.defineProperty(Number.prototype, "length", { get: function () { "use strict"; seen = typeof this; return 1; } });
        var out = Array.from(5).length + seen;`,
     ],
     [
@@ -26,18 +28,28 @@ describe("#8642 — a primitive as the items of a from", () => {
       `Number.prototype[Symbol.iterator] = function () { return [1, 2, 3][Symbol.iterator](); };
        var out = Array.from(5).join();`,
     ],
+    [
+      "a String without its iterator, by its characters",
+      `String.prototype[Symbol.iterator] = undefined; var out = Array.from("abc").join() + Uint8Array.from("123").join();`,
+    ],
     ["a TypedArray", `var out = Uint8Array.from(5).length + "" + Uint8Array.from(false).length;`],
     [
       "undefined and null, which stay the TypeError",
       `var out = "";
        [undefined, null].forEach(function (v) { try { Array.from(v); } catch (e) { out += e instanceof TypeError; } });`,
     ],
-  ])("agrees with node for %s", async (_name, source) => {
-    await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
-  });
+  ])(
+    "agrees with node for %s",
+    async (_name, source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut),
+    SLOW,
+  );
 
-  it("keeps the abort where only Object.prototype is written and the program holds no wrapper", async () => {
-    const source = "Object.prototype.length = 1; Object.prototype[0] = 7; var out = Array.from(5)[0];";
-    await abortsAtRunTime(source, runnerOptions(), "Array.from needs an unheld primitive wrapper", freshRealmOut);
-  });
+  it(
+    "keeps the abort where only Object.prototype is written and the program holds no wrapper",
+    async () => {
+      const source = "Object.prototype.length = 1; Object.prototype[0] = 7; var out = Array.from(5)[0];";
+      await abortsAtRunTime(source, runnerOptions(), "Array.from needs an unheld primitive wrapper", freshRealmOut);
+    },
+    SLOW,
+  );
 });

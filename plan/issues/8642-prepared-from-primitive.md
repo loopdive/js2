@@ -36,6 +36,8 @@ Prepared path. By §23.1.2.1 a primitive is read as any other value: its `@@iter
   wrapper for it.
 - `iterableOrArrayLike` (`src/ir/program/dynamic-array-from.ts`) applies it, for Array and TypedArray.
 
+A String whose `@@iterator` the program removed takes the same way and is read by its characters; main stops there.
+
 **Not here:**
 
 - `Array.fromAsync`, which is not on main. After PR 8509 its open step applies `arrayLikeItems` and its loop reads from

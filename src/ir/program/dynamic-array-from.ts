@@ -133,8 +133,8 @@ const fromArrayLike =
 
 /**
  * GetMethod(`items`, @@iterator) by the kind of `items` (§23.1.2.1 steps 4-5, (#8098) §23.2.2.1 steps 5-6,
- * `byIterableKind`): an object (a function too) or (#8129) a String by its `@@iterator` (`iteratorMethodOf`),
- * `iterated` over its values or `arrayLike` of its object (`arrayLikeItems`).
+ * `byIterableKind`): a value of any kind by its `@@iterator` (`iteratorMethodOf`), `iterated` over its
+ * values or `arrayLike` of its object (`arrayLikeItems`).
  */
 export function iterableOrArrayLike(
   b: ObjectStaticBuilders,
