@@ -97,7 +97,7 @@ lowering of reference forms, no private-only copy of a method's function value, 
 
 - `scripts/prepared-byte-identity.mts`: 805 rows, identical to main.
 - **Receivers.** An object of each kind is given private methods, called, asked with `in` and given them again. The
-  answers are Node's for 45 kinds: ordinary objects (null prototype, frozen, sealed, non-extensible, `Object.prototype`,
+  answers are Node's for 49 kinds: ordinary objects (null prototype, frozen, sealed, non-extensible, `Object.prototype`,
   `globalThis`, `Math`, `JSON`, `Reflect`), arrays, `arguments`, functions (arrows, classes, generators, built-ins,
   bound ones, `Function.prototype`, a promise's resolver), Proxies of an object and of a function, wrappers, Date,
   RegExp, Error, Map, Set, WeakMap, WeakSet, typed arrays, ArrayBuffer, DataView, promises, generator objects and
