@@ -132,9 +132,11 @@ expectation, not a measurement.
 1. Finish #8445, #8446 and #8456. Then measure V8, WasmGC, the prototype and `benchmarks/suites`.
 2. SIMD for strings and arrays: search, comparison, skipping white space and identifiers, arrays of numbers. WasmGC cannot
    load 128 bits from a GC array. Since 2026-12-22 this belongs to the owner of this issue: search and comparison (#8493),
-   white space and identifiers (#8494), loops over numbers (#8495, after #8369 and #8394).
+   loops over numbers (#8495, after #8369 and #8394). White space and identifiers gain too little from it: 0.3 % of Acorn
+   (#8494, which made `trim` faster on both backends without it).
 3. Small objects stored inside arrays and other objects, where aliasing and lifetime allow it.
-4. Memory released together: when objects provably live only during one call, its end resets the bump pointer.
+4. Memory released together: when objects provably live only during one call, its end resets the bump pointer (#8513).
+5. Threads on a shared memory for loops whose iterations do not depend on each other. Measured first (#8510).
 
 Items 3 and 4 get their own issue with a plan when the measurement of item 1 supports them.
 

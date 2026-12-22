@@ -48,48 +48,37 @@ export const C_LC_Z = 122;
  * Leaves i32 bool. Operand: the code unit is consumed via a local.
  */
 export function isWsBody(cLocal: number): NeutralInstr[] {
-  const get = (): PlainInstr => ({ op: "local.get", index: cLocal });
-  const eq = (code: number): NeutralInstr[] => [get(), { op: "i32.const", value: code }, { op: "i32.eq" }];
-  // c >= lo && c <= hi  (the contiguous Zs run U+2000..U+200A).
-  const inRange = (lo: number, hi: number): NeutralInstr[] => [
-    get(),
-    { op: "i32.const", value: lo },
-    { op: "i32.ge_u" },
-    get(),
-    { op: "i32.const", value: hi },
-    { op: "i32.le_u" },
-    { op: "i32.and" },
-  ];
+  const get: PlainInstr = { op: "local.get", index: cLocal };
+  const constant = (value: number): PlainInstr => ({ op: "i32.const", value });
+  const isOneOf = (...ranges: (readonly [first: number, last: number])[]): NeutralInstr[] =>
+    ranges.flatMap<NeutralInstr>(([first, last], index) => [
+      get,
+      constant(first),
+      ...(first === last
+        ? [{ op: "i32.eq" } as const]
+        : [{ op: "i32.sub" } as const, constant(last - first), { op: "i32.le_u" } as const]),
+      ...(index ? [{ op: "i32.or" } as const] : []),
+    ]);
+  // Nearly every character is ASCII, so it is asked about first and alone.
   return [
-    ...eq(C_SPACE),
-    ...eq(C_TAB),
-    { op: "i32.or" },
-    ...eq(C_LF),
-    { op: "i32.or" },
-    ...eq(C_VT),
-    { op: "i32.or" },
-    ...eq(C_FF),
-    { op: "i32.or" },
-    ...eq(C_CR),
-    { op: "i32.or" },
-    ...eq(C_NBSP),
-    { op: "i32.or" },
-    ...eq(C_BOM),
-    { op: "i32.or" },
-    ...eq(C_LS),
-    { op: "i32.or" },
-    ...eq(C_PS),
-    { op: "i32.or" },
-    ...eq(C_OGHAM_SP),
-    { op: "i32.or" },
-    ...inRange(C_ENQUAD, C_HAIR_SP),
-    { op: "i32.or" },
-    ...eq(C_NNBSP),
-    { op: "i32.or" },
-    ...eq(C_MMSP),
-    { op: "i32.or" },
-    ...eq(C_IDEO_SP),
-    { op: "i32.or" },
+    get,
+    constant(0x80),
+    { op: "i32.lt_u" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "i32" } },
+      then: isOneOf([C_SPACE, C_SPACE], [C_TAB, C_CR]),
+      else: isOneOf(
+        [C_NBSP, C_NBSP],
+        [C_OGHAM_SP, C_OGHAM_SP],
+        [C_ENQUAD, C_HAIR_SP],
+        [C_LS, C_PS],
+        [C_NNBSP, C_NNBSP],
+        [C_MMSP, C_MMSP],
+        [C_IDEO_SP, C_IDEO_SP],
+        [C_BOM, C_BOM],
+      ),
+    },
   ];
 }
 
