@@ -57,7 +57,7 @@ import {
   type RealmFamily,
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
-import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
+import type { NativeObjectStatic, NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/intrinsic-prototype-writes.js";
 import {
   OBJECT_STATIC_NAMES,
@@ -358,6 +358,7 @@ export function programObjects(
       isClassDefinition(node) ||
       objectStatic !== undefined;
     if (ownKeyListOf("Object", objectStatic) !== undefined) realmFamilies.add("array");
+    if (convertsStringLiteral(node, objectStatic)) wrappers.add(WRAPPER_OF_PRIMITIVE.string);
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
@@ -525,6 +526,29 @@ function reserveArrayWrappers(
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
     if (methodValues.has("concat")) wrappers.add(WRAPPER_OF_PRIMITIVE.string);
   }
+}
+
+/**
+ * (#8399) The argument an Object static converts with ToObject (§20.1.2), by the static: the object of `keys`,
+ * `getOwnPropertyNames` and `getOwnPropertyDescriptor`, the properties map of `defineProperties` and `create`.
+ */
+const TO_OBJECT_ARGUMENT: Readonly<Partial<Record<NativeObjectStatic, number>>> = {
+  keys: 0,
+  getOwnPropertyNames: 0,
+  getOwnPropertyDescriptor: 0,
+  defineProperties: 1,
+  create: 1,
+};
+
+/**
+ * (#8399) Whether `node` calls the Object static `name` with a string literal at the argument ToObject converts
+ * (`TO_OBJECT_ARGUMENT`), which makes a String object. As for {@link objectWraps}, a literal decides: any other
+ * string there is the static's run-time abort.
+ */
+function convertsStringLiteral(node: ts.Node, name: NativeObjectStatic | undefined): boolean {
+  const index = name === undefined ? undefined : TO_OBJECT_ARGUMENT[name];
+  const argument = index === undefined || !ts.isCallExpression(node) ? undefined : node.arguments[index];
+  return argument !== undefined && ts.isStringLiteralLike(argument);
 }
 
 // (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.

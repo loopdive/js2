@@ -13,6 +13,7 @@ import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { IterationSlots } from "./dynamic-iterator-record.js";
 import { numberConst } from "./dynamic-value-types.js";
+import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
@@ -46,6 +47,7 @@ import {
   IS_OBJECT,
   MEMBER_ACCESS_ARM,
   article,
+  canMakeWrapper,
   holdsFamily,
   isSymbolKind,
   type CarrierKind,
@@ -547,28 +549,44 @@ function ordinaryObjectStatic(
   const nullish = (kind: CarrierKind) => MEMBER_ACCESS_ARM[kind] === "type-error";
   const unlessUnheld = (object: IrValueId, key: IrValueId | undefined, then: Arm) =>
     unlessUnheldKey(b, instr, object, key && constantArgumentOf(b.definitions, key), then, key);
-  const ownPropertiesOfString = `Object.${name} of a string: needs the String object's own properties`;
+  /**
+   * (#8399) {@link byKind} after ToObject (§7.1.18) of a string: `object` over its String object, whose indices and
+   * `length` the kernel's own-property operations serve, where the program may hold one ({@link canMakeWrapper}); the
+   * run-time abort otherwise. A number or a Boolean stays with `other`: its wrapper owns nothing.
+   */
+  const byConverted = (
+    value: IrValueId,
+    object: (object: IrValueId) => Arm,
+    other: (kind: CarrierKind, r: IrValueId) => IrInstr[],
+    r: IrValueId,
+  ) => {
+    const string = (s: IrValueId): IrInstr[] => {
+      if (!canMakeWrapper(b.program.objects, "String"))
+        return b.abort(instr, `Object.${name} of a string: needs an unheld String object`, s);
+      const wrapper = b.fresh();
+      return [...toObjectOf(b, value, "string", wrapper)!.instrs, ...object(wrapper)(s)];
+    };
+    return byKind(value, object(value), (kind, s) => (kind === "string" ? string(s) : other(kind, s)), r);
+  };
   /**
    * ObjectDefineProperties(object, properties) after ToObject(properties), answering `object`. A number or a Boolean
-   * becomes a wrapper without own properties; a string's own index properties need the String object the realm lacks.
-   * `undefinedMap`: what an `undefined` map is: `Object.defineProperties` throws ToObject's TypeError, `Object.create`
-   * takes it as no properties at all.
+   * becomes a wrapper without own properties. `undefinedMap`: what an `undefined` map is: `Object.defineProperties`
+   * throws ToObject's TypeError, `Object.create` takes it as no properties at all.
    */
   const defineAll = (object: IrValueId, properties: IrValueId, r: IrValueId, undefinedMap: "TypeError" | "none") =>
-    byKind(
+    byConverted(
       properties,
-      unlessUnheld(properties, undefined, (s) => [
-        realmCall("js.object.descriptors-define", [object, properties]),
-        carried(object, s),
-      ]),
+      (map) =>
+        unlessUnheld(map, undefined, (s) => [
+          realmCall("js.object.descriptors-define", [object, map]),
+          carried(object, s),
+        ]),
       (kind, s) =>
         undefinedMap === "none" && kind === "undefined"
           ? [carried(object, s)]
           : nullish(kind)
             ? typeErrorAnswer(b, instr, TO_OBJECT, s)
-            : kind === "string"
-              ? b.abort(instr, ownPropertiesOfString, s)
-              : [carried(object, s)],
+            : [carried(object, s)],
       r,
     );
   const onObject = (object: Arm) =>
@@ -583,42 +601,36 @@ function ordinaryObjectStatic(
     case "defineProperties":
       return onObject(unlessUnheld(first, undefined, (r) => defineAll(first, second, r, "TypeError")));
     case "getOwnPropertyDescriptor":
-      return byKind(
+      return byConverted(
         first,
-        (r) =>
+        (object) => (r) =>
           withKey(second, (key) =>
             unlessUnheldOwnKey(
               b,
               instr,
               b.program,
-              first,
+              object,
               constantArgumentOf(b.definitions, second),
-              (s) => [realmCall("js.object.own-descriptor", [first, key], s)],
+              (s) => [realmCall("js.object.own-descriptor", [object, key], s)],
               second,
             )(r),
           ),
         (kind, r) =>
-          nullish(kind)
-            ? typeErrorAnswer(b, instr, TO_OBJECT, r)
-            : withKey(second, () =>
-                kind === "string" ? b.abort(instr, ownPropertiesOfString, r) : [undefinedValue(r)],
-              ),
+          nullish(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : withKey(second, () => [undefinedValue(r)]),
         result,
       );
     case "getOwnPropertyNames":
-    case "keys": {
-      return byKind(
+    case "keys":
+      return byConverted(
         first,
-        ownKeyList(b, instr, b.program, first, ownKeyListOf("Object", name)!),
+        (object) => ownKeyList(b, instr, b.program, object, ownKeyListOf("Object", name)!),
         (kind, r) => {
           if (nullish(kind)) return typeErrorAnswer(b, instr, TO_OBJECT, r);
-          if (kind === "string") return b.abort(instr, ownPropertiesOfString, r);
           const length = b.fresh();
           return [numberConst(0, length), realmCall("js.object.create-array", [length], r)];
         },
         result,
       );
-    }
     case "getPrototypeOf":
       // §20.1.2.12: ToObject(O).[[GetPrototypeOf]](); a primitive's wrapper links to the realm's wrapper prototype.
       return byKind(

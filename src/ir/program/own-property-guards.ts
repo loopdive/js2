@@ -126,9 +126,9 @@ function unheldSymbolKeyTests(
 }
 
 /**
- * (#7561) The run-time abort of an operation that reads stored own properties alone (a properties map, Object.keys,
- * (#7560) a read of its elements) where `object` is a String object with virtual indices and `key` may be one;
- * `then` otherwise, and wherever no String object can exist.
+ * (#7561) The run-time abort of an operation that reads stored own properties alone (a define, a properties map,
+ * (#7560) a read of its elements as an array-like) where `object` is a String object with virtual indices and `key`
+ * may be one; `then` otherwise, and wherever no String object can exist. (#8399) An own-key list is no such operation.
  */
 export function unlessStringObject(
   b: ChainBuilders,
@@ -150,9 +150,10 @@ export function unlessStringObject(
 }
 
 /**
- * (#7574, #7710, #8005) The own-key list `contract` of `object`, behind the abort where the realm may not hold every
- * key it lists: an enumerable list's behind {@link unlessStringObject} (every key a partial intrinsic lacks is a
- * non-enumerable built-in), any other's behind {@link unlessUnheldOwnKey}.
+ * (#7574, #7710, #8005) The own-key list `contract` of `object`, behind {@link unlessUnheldOwnKey}, the abort where
+ * the realm may not hold every key it lists; an enumerable list needs no guard (every key a partial intrinsic lacks is
+ * a non-enumerable built-in). (#8399) None guards against a String object: the realm that lists keys formats its
+ * virtual indices and reads their attribute.
  */
 export function ownKeyList(
   b: ChainBuilders,
@@ -162,6 +163,7 @@ export function ownKeyList(
   contract: OwnKeyListContract,
 ): Arm {
   const list: Arm = (r) => [realmCall(contract, [object], r)];
-  const guard = OWN_KEY_LISTS[contract].keys === "enumerable-strings" ? unlessStringObject : unlessUnheldOwnKey;
-  return guard(b, instr, program, object, undefined, list);
+  return OWN_KEY_LISTS[contract].keys === "enumerable-strings"
+    ? list
+    : unlessUnheldOwnKey(b, instr, program, object, undefined, list);
 }
