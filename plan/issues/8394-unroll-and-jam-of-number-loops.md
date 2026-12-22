@@ -1,10 +1,11 @@
 ---
 id: 8394
 title: "IR: run four iterations of an outer number loop at once (unroll-and-jam)"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 feasibility: medium
@@ -79,7 +80,8 @@ An outer `for` whose body is `before; inner for; after`, with these facts, each 
    before.
 4. **What is read after the loop comes from its last iteration.** Only the last copy writes the old slots, so
    `if (a[j] > 0) found = j;` with a later use of `found` keeps the nest as it is.
-5. **The inner loop runs equally often in all four iterations**: its condition does not vary with the outer counter.
+5. **The inner loop runs equally often in all four iterations**: its condition is computed in the loop and does not vary
+   with the outer counter.
 6. **No dependence between two of the four iterations.** Two accesses to one array, at least one of them a store, never
    name the same element. The indexes are compared as affine forms modulo 2^32, over all values of the inner counter.
    Arrays are told apart by their allocation. An array that comes from elsewhere may be any other one. Accesses within
@@ -131,9 +133,9 @@ machine, runs interleaved, all results identical). The times include filling the
 | polynomial in the inner loop | 1.08 | 0.96 |
 | matrix times vector (most of the time fills the arrays) | 1.05 | 0.59 |
 
-Of the 28 benchmarks in `benchmarks/suites` only `mixed/matrix-multiply` changes (701 to 1114 bytes); the others compile
-to the same bytes. Acorn compiles to the same bytes in the same time: it has no such loop. A jammed nest costs about 4 ms
-of compile time.
+Of the 28 benchmarks in `benchmarks/suites` only `mixed/matrix-multiply` changes (701 to 1114 bytes); 23 compile to the
+same bytes, and the four `dom/*` are refused as before. Acorn compiles to the same bytes: it has no such loop. A jammed
+nest costs about 5 ms of compile time.
 
 ### The two limits
 
@@ -155,15 +157,19 @@ SIMD registers.
 
 ### How the proof was attacked
 
-- Random nests, each with at most one unusual thing (stores at distance 1 to 20, conditional stores, steps, bounds,
-  shared locals, locals read after the loop): on the final state 436 programs with 1315 jammed nests, no difference to
-  JavaScript.
-- Each condition of the proof was switched off on its own. For each one a test fails.
+- Random nests from two generators, one of them a reviewer's: about 3,000 programs with 3,200 jammed nests, 540 and 627
+  of them on the final state. No difference to JavaScript. Both generators find wrong programs when a condition of the
+  proof is switched off.
+- Each condition of the proof was switched off on its own. For each one a test fails; for nine of them only since a
+  review found that none did.
 - One hole was found by reading the proof again, not by the random programs: in `if (a[j] > 0) found = j;` with `found`
   read after the loop, a value an earlier copy stored was lost. This is condition 4 now. The generator had never written
   such a local; it does now and finds the hole when the condition is off.
 - A second hole was found the same way: a counter that starts just below 2^31 made the test for a full group wrap, so a
   loop JavaScript never enters ran. The start must be a known constant now (condition 1).
+- The review found a third: an inner condition computed in front of the loop (`for (; go; )`). The rewrite looked for it
+  in the inner loop, so the program was refused, or an endless loop ended (condition 5). It also found that the form of an
+  index looked into a shared value once per use, which doubled the time with each `p = (p + p) | 0`.
 
 ### Known limits
 
