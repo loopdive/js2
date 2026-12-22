@@ -362,7 +362,7 @@ export function exportCarrierProjection(
 
 /** (#7354 H) The dynamic-value contracts of one program's sources, over its provenance. */
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
-  readonly toPrimitiveOwner?: IrUnitId;
+  readonly sharedFunctionOwner?: IrUnitId;
   readonly evalGlobalNames: ReadonlySet<string>;
   readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
   /** An implementation is needed only if a retained lowered function actually called it. */
@@ -685,7 +685,7 @@ export function programDynamicContracts(
   // Array.toString can call join, whose length and elements may themselves
   // require ToPrimitive. Break that cycle with a lifted call even for a
   // declaration-only entry. Other initializer-free programs still inline.
-  const toPrimitiveOwner =
+  const sharedFunctionOwner =
     (input.entrySource && identity.moduleInitUnitIdBySourceFile.get(input.entrySource)) ??
     (objects.realmFamilies.has("array") ? conversionFallback : undefined);
   let program: LegalizationProgram | undefined;
@@ -694,14 +694,14 @@ export function programDynamicContracts(
       objects,
       catches: sourceFiles.some(readsCatchPayload),
       sharedBuiltinCaller: builtinCaller,
-      sharedToPrimitive: toPrimitiveOwner !== undefined,
+      sharedToPrimitive: sharedFunctionOwner !== undefined,
       observesNewTarget: receivers.observesNewTarget,
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
     });
   return {
     ...provenance,
-    toPrimitiveOwner,
+    sharedFunctionOwner,
     evalGlobalNames,
     scriptVarProperties: propertyVars,
     declarationValues,
