@@ -72,7 +72,7 @@ import {
   type StringMethodResult,
 } from "./strings/string-method-surface.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
-import { bindLexicalForInKey, forInDeclaration, type LexicalForInHead } from "./bindings/for-in-lexical.js";
+import { bindLexicalForInKey, forInDeclaration, type ForInHead } from "./bindings/for-in-lexical.js";
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
@@ -295,6 +295,7 @@ import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./realm/ambien
 import {
   analyseClosureCaptures,
   bindCapturedLocal,
+  declareDynamicSlot,
   heldType,
   mutableCaptureCell,
   isCapturedByOrdinaryDescriptor,
@@ -2434,7 +2435,7 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
       `ir/from-ast: function declaration overlaps a non-simple parameter list in ${cx.funcName}`,
     );
   for (const [name, storage] of names) {
-    if (cx.scope.get(name)?.kind === "mappedParameter") continue;
+    if (hoisting.bodyVarBinding(cx.scope.get(name), body)) continue;
     if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
     else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
   }
@@ -2447,9 +2448,9 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
 /**
  * (#7354 L0c) A block's entry on the Prepared lane (its statements, or a case block's clauses together): each function
  * declaration of function code is a fresh cell of the block shadowing the outer name, valued like a body's. An Annex B
- * one (B.3.3.1) records its function's var binding, which its evaluation assigns (`evaluateBlockFunctionCell`). One
- * whose var binding a catch parameter of the name shadows refuses. A block function of global code is the script's
- * (`annexb-block-function-lowering.ts`).
+ * one (B.3.3.1) records its function's var binding, which its evaluation assigns (`evaluateBlockFunctionCell`). A simple
+ * catch parameter can hide that binding from ordinary reads without changing the Annex B target.
+ * A block function of global code is the script's (`annexb-block-function-lowering.ts`).
  */
 function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx): void {
   if (!functionObjects.onPreparedDynamicLane(cx.resolver)) return;
@@ -2469,9 +2470,10 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
     if (outer?.kind === "local" && outer.blockFunction?.scope === scope) continue;
     let varBinding: HoistedVarBinding | undefined;
     if (!cx.resolver?.isLexicalEvalBlockFunction?.(declaration) && hoisting.annexBApplies(declaration)) {
-      if ((outer?.kind !== "local" && outer?.kind !== "slot") || outer.bodyVar !== body)
+      const target = outer?.kind === "slot" ? (outer.catchBodyVar ?? outer) : outer;
+      if ((target?.kind !== "local" && target?.kind !== "slot") || target.bodyVar !== body)
         demoteToLegacy("body-shape-rejected", `ir/from-ast: the var binding of block function ${name} is shadowed`);
-      varBinding = outer;
+      varBinding = target;
     }
     bindHoistedCell(name, { blockFunction: { scope, ...(varBinding ? { varBinding } : {}) } }, cx);
   }
@@ -3136,6 +3138,8 @@ export type ScopeBinding =
        */
       i32Storage?: true;
       stringEncoding?: Encoding;
+      /** The body var hidden by this simple catch parameter, for Annex B assignment only. */
+      catchBodyVar?: HoistedVarBinding;
       /** (#7354 L0c) As a `local`'s: a hoisted `var` no function names. */
       bodyVar?: ts.Block;
     };
@@ -4741,18 +4745,9 @@ function bindUndefinedDynamicSlot(
   cx: LowerCtx,
   bodyVar?: ts.Block,
 ): void {
-  const representation = resolveMutableLocalRepresentation(irDynamic(), true, cx);
-  if (!representation)
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: dynamic var '${name}' has no slot (${cx.funcName})`);
-  const slotIndex = cx.builder.declareSlot(name, representation.storageType);
-  place(() => cx.builder.emitSlotWrite(slotIndex, cx.builder.emitDynUndefined()));
-  cx.scope.set(name, {
-    kind: "slot",
-    slotIndex,
-    type: representation.bindingType,
-    ...(representation.asType ? { asType: representation.asType } : {}),
-    ...(bodyVar ? { bodyVar } : {}),
-  });
+  const binding = declareDynamicSlot(name, bodyVar, cx);
+  place(() => cx.builder.emitSlotWrite(binding.slotIndex, cx.builder.emitDynUndefined()));
+  cx.scope.set(name, binding);
 }
 
 // #2956 L1: exported so the linear IR driver (backend/linear-integration.ts)
@@ -7605,7 +7600,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
     // call; the backend emits the mandated Wasm `drop` for its externref result.
     return result;
   }
-  const literalCode = lowerLiteralDynamicCodeSite(expr, cx, (id) => lowerExpr(id, cx, irDynamic()));
+  const literalCode = lowerLiteralDynamicCodeSite(expr, cx, () => functionObjectLoweringHost(cx));
   if (literalCode !== undefined) return literalCode;
   if (globalEval && !resolvesToSourceBinding(globalEval.evalIdentifier))
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: eval statement has no eval provider in ${cx.funcName}`);
@@ -10881,10 +10876,10 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
   //    is inferred from the lowered value.
   const iterableV = lowerExpr(stmt.expression, cx, irVal({ kind: "externref" }));
   const iterableT = cx.builder.typeOf(iterableV);
-  // (#7839, #7953, #8113) A dynamic value iterates as the realm array it must be; its head is any declaration or
-  // assignment target. (#8129) A string iterates as one, on the carrier, by the realm's String iterator.
+  // Raw references also need synchronous GetIterator, including its TypeError for non-iterables.
+  const rawReference = !stmt.awaitModifier && isRawExternrefReceiver(iterableT, cx);
   if (
-    (iterableT.kind === "dynamic" || iterableT.kind === "string") &&
+    (iterableT.kind === "dynamic" || iterableT.kind === "string" || rawReference) &&
     functionObjects.onPreparedDynamicLane(cx.resolver)
   ) {
     const host = functionObjectLoweringHost(cx);
@@ -11081,13 +11076,12 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   });
 }
 
-/**
- * The for-in receiver on the dynamic carrier. (#7377) Without a selector (the Prepared producer) it may have a
- * concrete type, a typed script var's number for one: a boxed primitive reaches the key snapshot, which aborts.
- */
+/** Prepared receivers include raw references from compound expressions. */
 function forInReceiver(expression: ts.Expression, cx: LowerCtx): IrValueId {
   const value = lowerExpr(expression, cx, irDynamic());
   const type = cx.builder.typeOf(value);
+  if (functionObjects.onPreparedDynamicLane(cx.resolver) && isRawExternrefReceiver(type, cx))
+    return boxDynamicStoreOperand(value, expression, cx);
   const boxed = type.kind === "dynamic" ? value : boxConcreteToDynamic(value, type, expression, cx);
   if (boxed !== null && cx.builder.typeOf(boxed).kind === "dynamic") return boxed;
   throw new IrUnsupportedError(
@@ -11097,22 +11091,16 @@ function forInReceiver(expression: ts.Expression, cx: LowerCtx): IrValueId {
   );
 }
 
-/**
- * (#7377) A Prepared head writes its script binding or an existing writable local. A function's `var` declaration
- * must have joined function-entry hoisting. The ordinary selector can still issue a loop-private slot. (#8135) A
- * `var` or name head the active `with` records resolve writes through them (`throughRecords`).
- */
-function forInHead(
-  stmt: ts.ForInStatement,
-  cx: LowerCtx,
-): {
-  readonly name: ts.Identifier;
-  readonly target: IdentifierWriteTarget | undefined;
-  readonly lexical?: LexicalForInHead;
-  readonly throughRecords?: true;
-} {
+/** A Prepared var uses script or hoisted storage. A with record takes precedence. */
+function forInHead(stmt: ts.ForInStatement, cx: LowerCtx): ForInHead<IdentifierWriteTarget> {
   const init = stmt.initializer;
   const headName = ts.isVariableDeclarationList(init) ? init.declarations[0]?.name : init;
+  if (
+    ts.isVariableDeclarationList(init) &&
+    init.declarations[0]?.initializer &&
+    (cx.moduleBindings || cx.objectEnvironment)
+  )
+    demoteToLegacy("body-shape-rejected", "for-in initializer requires a hoisted function var");
   if (
     cx.objectEnvironment &&
     headName &&
@@ -11133,8 +11121,11 @@ function forInHead(
         hoisting.isHoistedVar(declaration, cx.checker) &&
         binding &&
         hoisting.isDynamicForInBinding(binding)
-      )
+      ) {
+        // Annex B initializes a function var before the receiver, even on an empty enumeration.
+        if (declaration.initializer) lowerIdentifierAssignment(name, declaration.initializer, cx);
         return { name, target: { kind: "scope", binding } };
+      }
       throw new IrUnsupportedError(
         "body-shape-rejected",
         "build",
@@ -14662,18 +14653,19 @@ function expressionProducesDynamic(expr: ts.Expression, cx: LowerCtx): boolean {
 
 /** from-ast's carrier leaves: the bindings it lowered as the carrier, the calls that answer one. */
 function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
-  const canThrowUnresolvable = functionObjects.onPreparedDynamicLane(cx.resolver);
+  const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
   return {
     binding: (node) =>
       bindingHoldsDynamic(node, cx) ||
-      (canThrowUnresolvable && ts.isIdentifier(node) && classifyIdentifierRead(node, cx).kind === "unresolvable-read"),
+      (prepared && ts.isIdentifier(node) && classifyIdentifierRead(node, cx).kind === "unresolvable-read"),
     call: (call) => {
       if (ts.isIdentifier(call.expression)) {
-        // (#7106 Stage 4) A call THROUGH a dynamic binding (`format(actual)`)
-        // returns whatever the called value returns: the carrier.
+        // (#7106 Stage 4) A call through a dynamic binding (`format(actual)`) answers the carrier; a direct call its
+        // callee's result, which (#8269) the Prepared lane reads from the call's plan: it has no `calleeTypes`.
         if (cx.scope.has(call.expression.text)) return expressionProducesDynamic(call.expression, cx);
-        if (cx.directCalls?.get(call)?.signature.returnsImplicitUndefined) return true;
-        return cx.calleeTypes?.get(call.expression.text)?.returnType?.kind === "dynamic";
+        const planned = cx.directCalls?.get(call)?.signature;
+        if (planned?.returnsImplicitUndefined) return true;
+        return (prepared ? planned : cx.calleeTypes?.get(call.expression.text))?.returnType?.kind === "dynamic";
       }
       if (!ts.isPropertyAccessExpression(call.expression)) return false;
       if (functionObjects.usesCarrierMethodCall(call.expression, cx)) return true;
@@ -15575,13 +15567,17 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   const rightU = isUndefinedCompareOperand(expr.right, isShadowed);
   if (!leftU && !rightU) return null;
   const other = leftU ? expr.right : expr.left;
-  // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof.
+  // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof. (#8269) On the Prepared lane any
+  // receiver that lowers to the carrier does; elsewhere only a name, so the ordinary pipeline compiles as before.
   if (
     ts.isElementAccessExpression(other) &&
     argumentElement.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&
     !isScriptVarVec(other.expression, cx) &&
-    !(ts.isIdentifier(other.expression) && bindingHoldsDynamic(other.expression, cx))
+    !(
+      (functionObjects.onPreparedDynamicLane(cx.resolver) || ts.isIdentifier(other.expression)) &&
+      expressionProducesDynamic(other.expression, cx)
+    )
   ) {
     throw new IrUnsupportedError(
       "nullish-value-unsupported",
@@ -16684,7 +16680,7 @@ function liftClosureBody(
           functionCodeStrict,
           () => builder.emitCallablePack(selfV, signature),
           parameterValues,
-          builder,
+          { builder, resolver: cx.resolver, funcName: liftedName },
           scope,
         )
       : undefined;
@@ -16939,12 +16935,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
         for (const bound of collectPatternBindingNames(pattern)) catchScope.delete(bound);
         lowerBindingPattern(pattern, cx.builder.emitSlotReadAs(payloadSlot, irDynamic()), false, catchCx);
       } else if (name && ts.isIdentifier(name)) {
-        catchScope.set(name.text, {
-          kind: "slot",
-          slotIndex: payloadSlot,
-          type: irVal({ kind: "externref" }),
-          ...(catchIsCarrier ? { asType: irDynamic() } : {}),
-        });
+        catchScope.set(name.text, hoisting.catchParameterSlot(catchScope.get(name.text), payloadSlot, catchIsCarrier));
       }
       lowerBlockStatements(stmt.catchClause!.block.statements, catchCx);
     });

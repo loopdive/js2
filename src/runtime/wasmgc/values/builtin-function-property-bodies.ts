@@ -315,7 +315,24 @@ export function createdKeyMiss(
 /** Skip the trap only for a proven (constructor singleton, own-missing key) pair or a created key. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
   const created = createdKeyMiss(d, 0, 1, 0);
-  if (!d.provenOwnMisses.length && !d.partialObjectShapes.length && !created.length)
+  // A configurable, explicitly seeded Symbol is known absent after deletion.
+  // Match both the singleton and key. Other well-known Symbols may be omitted.
+  const deletedSymbols = [...d.objects, ...d.entries].flatMap((owner): Instr[] => {
+    if (!owner.identityOnly || d.boxFamilySymbol === undefined) return [];
+    const keys = owner.properties.flatMap(({ key, configurable }): Instr[] =>
+      typeof key === "number" && configurable
+        ? [get(1), n(key), call(d.boxFamilySymbol!), call(d.sameValue), { op: "br_if", depth: 1 }]
+        : [],
+    );
+    if (!keys.length) return [];
+    // Function singletons are internal refs. Compare the exposed function, not its storage bag.
+    const receiver: Instr[] =
+      "singleton" in owner
+        ? [{ op: "global.get", index: owner.singleton }, { op: "extern.convert_any" }]
+        : [{ op: "global.get", index: owner.global }];
+    return [get(0), ...receiver, call(d.sameValue), { op: "if", blockType: empty, then: keys }];
+  });
+  if (!d.provenOwnMisses.length && !d.partialObjectShapes.length && !created.length && !deletedSymbols.length)
     return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, abortUnmodelledRow(d, storage));
   const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): Instr[] => [
     get(0),
@@ -342,19 +359,6 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       ],
     },
   ]);
-  // A configurable, explicitly seeded Symbol is known absent after deletion.
-  // Match both the singleton and key. Other well-known Symbols may be omitted.
-  const deletedSymbols = d.objects.flatMap(({ identityOnly, global, properties }): Instr[] => {
-    if (!identityOnly || d.boxFamilySymbol === undefined) return [];
-    const keys = properties.flatMap(({ key, configurable }): Instr[] =>
-      typeof key === "number" && configurable
-        ? [get(1), n(key), call(d.boxFamilySymbol!), call(d.sameValue), { op: "br_if", depth: 1 }]
-        : [],
-    );
-    return keys.length
-      ? [get(0), { op: "global.get", index: global }, call(d.sameValue), { op: "if", blockType: empty, then: keys }]
-      : [];
-  });
   const stringMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): Instr[] => [
     get(0),
     { op: "global.get", index: singleton },
