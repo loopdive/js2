@@ -1,10 +1,11 @@
 ---
 id: 8360
 title: "Prepared IR path: JSON.rawJSON, JSON.isRawJSON and JSON.stringify of a raw object"
-status: in-progress
+status: done
 assignee: ttraenkler/session-g
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: medium
 horizon: s
 feasibility: medium
@@ -25,7 +26,7 @@ loc-budget-allow:
 ## Problem
 
 `JSON.rawJSON(text)` makes a frozen object that holds the text of one JSON primitive; `JSON.stringify` writes that text
-as it is. The realm holds both functions, but a call of either stops: they have no algorithm.
+as it is. The realm holds both functions, but no call of either runs: they have no algorithm.
 
 Measured 2026-12-22 on main `3639247a`, test262's runner, Prepared path, standalone, 21 files under `built-ins/JSON`
 (all of `rawJSON` and `isRawJSON`, five `parse/reviver-*`): 11 pass.
@@ -36,10 +37,11 @@ Measured 2026-12-22 on main `3639247a`, test262's runner, Prepared path, standal
   `isError` is. `rawJSON` is `dynamic-raw-json.ts`: ToString, the check of the first and last code unit, the realm's own
   parser for the validity, the object.
 - **Object:** contract `js.object.create-raw-json`, body `raw-json-body.ts`: made, branded and frozen in one body.
-- **Brand:** the sign bit of the flags word. The bits below it are taken here or by open PRs (8509, 8439).
+- **Brand:** the sign bit of the flags word. PR 8509 takes 0x10000000. PR 8439, which uses that bit too, is to
+  move its two brands to 0x20000000 and 0x40000000.
 - **`JSON.stringify`:** one branch before the container, emitted only where the source names `rawJSON`.
-- **One reader of a code unit:** `positions().unitAt`. It replaces the copies in `dynamic-string-iterators.ts` and
-  `regexp-global-match.ts`, whose surrogate test becomes `inRange`.
+- **One reader of a code unit and one test of a surrogate pair:** `positions().unitAt` and `pairAt`. They replace the
+  copies in `dynamic-string-iterators.ts` and `regexp-global-match.ts`.
 
 Acceptance:
 
@@ -57,4 +59,9 @@ Acceptance:
 | `rawJSON/returns-expected-object`, `parse/reviver-context-source-{array,object,primitive}-literal` | a call of `Object.getOwnPropertySymbols` |
 | `parse/reviver-forward-modifies-object` | a captured variable of the module without a cell |
 
-`"rawJSON" in raw` is the existing abort of a key search that may end outside the realm.
+The texts of the SyntaxErrors are not V8's in every case. A name the source does not spell (`JSON["raw" + "JSON"]`), a
+proxy of a raw object and `"toString" in raw` stop at the existing named aborts.
+
+## Result
+
+2026-12-22, main `3639247a` against this change: of the 21 files 11 pass before and 14 after, none lost.

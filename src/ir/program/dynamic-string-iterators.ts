@@ -14,9 +14,6 @@ import { carried } from "./dynamic-value-types.js";
 import { requireObjectCoercible } from "./string-method-algorithms.js";
 import { positions } from "./string-positions.js";
 
-/** The first code unit of each surrogate half, and how many each half spans. */
-const [LEADING, TRAILING, SURROGATES] = [0xd800, 0xdc00, 0x400];
-
 /** A String iterator's values: the code point at the index while it is below the string's length. */
 const STRING_SOURCE: IterationSource = {
   family: "String",
@@ -25,10 +22,8 @@ const STRING_SOURCE: IterationSource = {
     const instrs: IrInstr[] = [b.intrinsic(instr, "js.value.as_string", [string], text)];
     const p = positions(b.fresh, instrs);
     const at = p.integer(index);
-    const [one, two] = [p.constant(1), p.constant(2)];
-    const leading = p.inRange(p.unitAt(string, at), LEADING, SURROGATES);
-    const trailing = p.inRange(p.unitAt(string, p.add(at, one)), TRAILING, SURROGATES);
-    const width = p.select(leading, p.select(trailing, two, one), one);
+    // Past the end the code unit is no surrogate.
+    const width = p.select(p.pairAt(string, at), p.constant(2), p.constant(1));
     return { instrs, position: index, found: p.below(at, p.length(text)), end: p.asNumber(p.add(at, width)) };
   },
   value: (b, _instr, string, position, end) => (r) => {

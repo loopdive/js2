@@ -36,18 +36,9 @@ function advance(
     numberConst(Number.MAX_SAFE_INTEGER, limit),
     b.intrinsic(instr, "math.min", [positive, limit], index),
   ];
-  const p = positions(b.fresh, body),
-    at = p.integer(index),
-    one = p.constant(1);
-  const surrogate = (position: IrValueId, first: number) => p.inRange(p.unitAt(subject, position), first, 0x400);
-  const high = surrogate(at, 0xd800),
-    low = surrogate(p.add(at, one), 0xdc00);
-  const [pair, two] = [b.fresh(), b.fresh()];
-  body.push(
-    { kind: "binary", op: "i32.and", lhs: high, rhs: low, result: pair, resultType: BOOLEAN },
-    { kind: "binary", op: "i32.and", lhs: pair, rhs: unicode, result: two, resultType: BOOLEAN },
-  );
-  const amount = p.asNumber(p.select(two, p.constant(2), one));
+  const p = positions(b.fresh, body);
+  const wide = p.both(p.pairAt(subject, p.integer(index)), unicode);
+  const amount = p.asNumber(p.select(wide, p.constant(2), p.constant(1)));
   return [
     ...body,
     { kind: "binary", op: "f64.add", lhs: index, rhs: amount, result: next, resultType: F64 },

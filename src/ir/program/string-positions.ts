@@ -14,6 +14,9 @@ import { BOOLEAN, F64 } from "./dynamic-value-types.js";
 /** +∞ as a position: past the end of every string. */
 export const PAST_THE_END = 2 ** 31 - 1;
 
+/** The first code unit of each surrogate half, and how many each half spans. */
+const [LEADING, TRAILING, SURROGATES] = [0xd800, 0xdc00, 0x400];
+
 /** The length of the native string `text`, a Number, into `result`. */
 export const stringLength = (text: IrValueId, result: IrValueId): IrInstr => ({
   kind: "string.len",
@@ -47,6 +50,13 @@ export function positions(fresh: () => IrValueId, body: IrInstr[]) {
   const asNumber = unary("f64.convert_i32_s", F64);
   const min = (a: IrValueId, b: IrValueId) => select(below(a, b), a, b);
   const max = (a: IrValueId, b: IrValueId) => select(below(a, b), b, a);
+  const both = binary("i32.and", BOOLEAN);
+  /** (#8129) Whether `value` lies in `[first, first + count)`. */
+  const inRange = (value: IrValueId, first: number, count: number) =>
+    binary("i32.lt_u", BOOLEAN)(sub(value, constant(first)), constant(count));
+  /** The code unit of the string carrier `string` at `at`; past the end, whose code unit is NaN, 0. */
+  const unitAt = (string: IrValueId, at: IrValueId) =>
+    integer(emit((result) => realmCall("js.object.string-char-code-at", [string, at], result)));
   return {
     constant,
     integer,
@@ -57,25 +67,25 @@ export function positions(fresh: () => IrValueId, body: IrInstr[]) {
     below,
     min,
     max,
-    /** The code unit of the string carrier `string` at `at`; past the end, whose code unit is NaN, 0. */
-    unitAt: (string: IrValueId, at: IrValueId) =>
-      integer(emit((result) => realmCall("js.object.string-char-code-at", [string, at], result))),
+    unitAt,
+    inRange,
+    /** (#8360) Whether a surrogate pair of the string carrier `string` starts at `at`. */
+    pairAt: (string: IrValueId, at: IrValueId) =>
+      both(
+        inRange(unitAt(string, at), LEADING, SURROGATES),
+        inRange(unitAt(string, add(at, constant(1))), TRAILING, SURROGATES),
+      ),
+    both,
     /** The length of the native string `text`. */
     length: (text: IrValueId) => integer(emit((result) => stringLength(text, result))),
     /** Whether the Number `number` is NaN. */
     isNaN: (number: IrValueId) => binary("f64.ne", BOOLEAN)(number, number),
     /** Whether the Number `number`, whose ToIntegerOrInfinity is `at`, is an index below `length` (−0 is 0). */
     isIndex: (number: IrValueId, at: IrValueId, length: IrValueId) =>
-      binary("i32.and", BOOLEAN)(
-        binary("f64.eq", BOOLEAN)(asNumber(at), number),
-        binary("i32.lt_u", BOOLEAN)(at, length),
-      ),
+      both(binary("f64.eq", BOOLEAN)(asNumber(at), number), binary("i32.lt_u", BOOLEAN)(at, length)),
     /** §22.1.3.22 step 4: `n` from the end where it is negative, clamped to `[0, length]`. */
     relative: (n: IrValueId, length: IrValueId) =>
       select(below(n, constant(0)), max(add(length, n), constant(0)), min(n, length)),
-    /** (#8129) Whether `value` lies in `[first, first + count)`. */
-    inRange: (value: IrValueId, first: number, count: number) =>
-      binary("i32.lt_u", BOOLEAN)(sub(value, constant(first)), constant(count)),
     /** The end of the one code unit at `at`: `at` itself, an empty substring, where it is past the end. */
     unitEnd: (at: IrValueId, length: IrValueId) => select(below(at, length), add(at, constant(1)), at),
   };

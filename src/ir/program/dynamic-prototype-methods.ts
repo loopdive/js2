@@ -141,8 +141,9 @@ export interface BuiltinRung {
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /**
  * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow`, `Math.min`, `Math.max`,
- * (#7771) `JSON.parse` and (#8360) the raw JSON functions (`JSON.stringify` has a rung of its own), (#7709) the console's output methods and (#7979) the
- * native Reflect functions. A method without one has no rung: a call of it is the run-time abort.
+ * (#7771) `JSON.parse` and (#8360) the raw JSON functions (`JSON.stringify` has a rung of its own), (#7709) the
+ * console's output methods and (#7979) the native Reflect functions. A method without one has no rung: a call of it is
+ * the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   ...(["pow", "log", "atan2"] as const).map((name): [string, Algorithm] => [
