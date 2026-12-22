@@ -1,7 +1,8 @@
 ---
 id: 8407
 title: "Prepared IR path: the ES2025 Set methods (union, intersection, difference, symmetricDifference, isSubsetOf, isSupersetOf, isDisjointFrom)"
-status: in-progress
+status: done
+completed: 2026-12-22
 assignee: ttraenkler/claude-es2025
 created: 2026-12-22
 updated: 2026-12-22
@@ -43,3 +44,19 @@ ES2025 list (675 files, main `def3469abf`, `prepared-census.mts --harness real`,
 
 - Results, key order, the order of the argument's reads and the closing of its iterator agree with node.
 - No pass lost on at least 300 related files.
+
+## Result
+
+2026-12-22, over #8358:
+
+| Measurement | Before | After |
+|---|---|---|
+| The 151 files, `prepared-census.mts --harness real` | 0 pass | 56 pass, 7 fail, 88 compile errors |
+| These and 60 passing collection files, official runner (IR, standalone) | 60 of 211 | 116 of 211 |
+| 574 passing Map, Set, WeakMap and WeakSet files, census | 574 | 574, 0 lost |
+
+With PRs 8339, 8374 and 8397 and #8413 added in a scratch copy, 122 of 151 pass. The other 29: 8 `class extends Set`
+(#8167), 7 a class with a rest parameter, 7 a BigInt `size` (ToNumber of a BigInt), 4 an unannotated rest parameter, 3 a
+Boolean result of a Set method in a top-level `const`.
+
+A program that names none of the seven keeps its bytes.
