@@ -23,7 +23,7 @@ const PARAMETERS = {
 
 export type ObjectOperation = keyof typeof PARAMETERS;
 type ValuesOf<P extends readonly string[]> = { readonly [I in keyof P]: IrValueId };
-type ObjectOperands<O extends ObjectOperation> = ValuesOf<(typeof PARAMETERS)[O]>;
+export type ObjectOperands<O extends ObjectOperation> = ValuesOf<(typeof PARAMETERS)[O]>;
 
 /** The type of the operation's answer: the property's value, or a Boolean. */
 export const objectOperationType = (operation: ObjectOperation): IrType => (operation === "get" ? CARRIER : BOOLEAN);

@@ -8,7 +8,7 @@
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { indexKey, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
+import { getIndex, indexKey, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
 import { ARRAY_ID } from "./dynamic-array-species.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { byIterableKind, iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
@@ -119,12 +119,8 @@ const fromArrayLike =
       numberConst(FULL_DATA_DESCRIPTOR, descriptor),
       numberConst(0, zero),
       ...indexLoop(b, `${FROM} index`, zero, length, (index) => {
-        const [key, value] = [b.fresh(), b.fresh()];
-        return [
-          ...indexKey(b, index, key),
-          realmCall("js.object.get", [items, key, items], value),
-          ...defineMapped(b, map, array, descriptor, index, value),
-        ];
+        const value = b.fresh();
+        return [...getIndex(b, items, index, value), ...defineMapped(b, map, array, descriptor, index, value)];
       }),
       ...setLength(b, call.instr, FROM, array, read.key, length),
       carried(array, r),

@@ -14,7 +14,7 @@ import { proxyBase } from "./dynamic-proxy-invocation.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { requireOwnSpecies, unlessSymbolProtocol } from "./dynamic-symbol.js";
 import { boxedBoolean } from "./dynamic-value-chains.js";
-import type { CarrierKind } from "./dynamic-value-kinds.js";
+import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-types.js";
 
 /** The realm's %Array%, the constructor whose species is ArrayCreate. */
@@ -68,7 +68,7 @@ export function arraySpeciesCreate(
       CARRIER,
     );
     const constructed = (s: IrValueId): IrInstr[] =>
-      b.splitKinds(
+      b.answeringProxies.splitKinds(
         instr,
         ctor,
         (kind) => kind === "undefined",
@@ -80,7 +80,7 @@ export function arraySpeciesCreate(
     return [
       ...read.instrs,
       read.get,
-      ...b.anyKind(instr, ["undefined", "object", "function"], ctor, valid),
+      ...b.anyKind(instr, ["undefined", ...objectKinds(b.admitted)], ctor, valid),
       b.branch(
         valid,
         b.admitted.includes("symbol") ? constructed : ordinary,

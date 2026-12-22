@@ -8,9 +8,9 @@
  * calls it and checks the trap's answer against the target (the invariants of §10.5.1-10.5.10), or, without a trap,
  * runs the internal method on the target, (#8158) through a chain of proxies that forward. Calls and constructions
  * share this walk (dynamic-proxy-invocation.ts). (#8541) [[Get]], [[HasProperty]], [[Set]] and [[Delete]] are one
- * function each in the program (dynamic-object-operations.ts), which the built-ins call too. Unsupported operations abort, including handlers that are proxies,
- * invariant checks against a proxy target, and [[Set]] without a trap (OrdinarySet
- * would define the property on the proxy as its Receiver).
+ * function each in the program (dynamic-object-operations.ts), which the built-ins call too. Unsupported operations
+ * abort, including handlers that are proxies, invariant checks against a proxy target, and [[Set]] without a trap
+ * (OrdinarySet would define the property on the proxy as its Receiver).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -37,6 +37,7 @@ import {
   objectOperation,
   objectOperationHelper,
   objectOperationType,
+  type ObjectOperands,
   type ObjectOperation,
 } from "./dynamic-object-operations.js";
 import {
@@ -603,14 +604,9 @@ const proxyDelete = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, 
       computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "delete", strict: false } }, r),
   });
 
-/** A proxy's internal method for an operation's operands after the object. */
+/** A proxy's internal method for an operation's operands, the proxy first. */
 const PROXY_OPERATIONS: {
-  readonly [O in ObjectOperation]: (
-    b: ObjectStaticBuilders,
-    instr: IrInstr,
-    proxy: IrValueId,
-    ...operands: readonly IrValueId[]
-  ) => Arm;
+  readonly [O in ObjectOperation]: (b: ObjectStaticBuilders, instr: IrInstr, ...operands: ObjectOperands<O>) => Arm;
 } = { get: proxyGet, has: proxyHas, set: proxySet, delete: proxyDelete };
 
 /**
@@ -618,17 +614,17 @@ const PROXY_OPERATIONS: {
  * internal method, else the realm's.
  */
 export const OBJECT_OPERATION_ALGORITHMS = (Object.keys(PROXY_OPERATIONS) as ObjectOperation[]).map(
-  (operation) =>
+  <O extends ObjectOperation>(operation: O) =>
     [
       objectOperationHelper(operation),
       (b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] => {
-        const [object, ...operands] = instr.args as [IrValueId, ...IrValueId[]];
+        const operands = instr.args as ObjectOperands<O>;
         return byProxy(
           b,
           instr,
-          object,
-          (proxy) => PROXY_OPERATIONS[operation](b, instr, proxy, ...operands),
-          (ordinary) => (r) => [realmCall(`js.object.${operation}`, [ordinary, ...operands], r)],
+          operands[0]!,
+          () => PROXY_OPERATIONS[operation](b, instr, ...operands),
+          () => (r) => [realmCall(`js.object.${operation}`, operands, r)],
           objectOperationType(operation),
         )(instr.result!);
       },

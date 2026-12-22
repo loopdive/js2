@@ -55,9 +55,9 @@ Not in this issue: OrdinarySet with a receiver other than the target (`Reflect.s
 
 - Correctness: answers, trap order and the target's final state agree with node for the methods in
   `tests/prepared-array-methods-on-proxies.test.ts`; no test262 file that passes on main is lost.
-- Quality: no second path for a proxy in an Array algorithm (no `proxy` test in the Array modules but `IsArray`); no
-  in-place trap walk left at a member access; a program without proxies is
-  byte-identical but for `Array.isArray`.
+- Quality: no second path for a proxy in an Array algorithm (no `proxy` test in the Array modules but `IsArray` and the
+  older abort of `Array.from` where its constructor returns a proxy); no in-place trap walk left at a member access; a
+  program without proxies is byte-identical but for `Array.isArray` and accesses by a Symbol known only at run time.
 
 ## Result (2026-12-22)
 
@@ -85,8 +85,19 @@ main `eb67fb97`):
 | five Array methods on a value that may be a proxy | 92,664 (stop at a proxy) | 165,995 |
 
 A program with proxies pays a fixed 12 to 16 KB for the Symbol family and 26 KB for the shared functions its built-ins
-call; a further read costs about 2.4 KB instead of 3.2 KB. Compared by hash with the base `66092419`, five programs
-without proxies are identical and `Array.isArray` in one with a TypedArray is 36 bytes shorter.
+call; a further read costs about 2.4 KB instead of 3.2 KB. A program that holds a proxy pays for the shared functions
+of the Array methods it uses on ordinary arrays too (94,846 to 166,300 for five methods, the reviewer's measurement).
+Compared by hash with the base `66092419`, programs without proxies are identical (15 programs), apart from 18 to 42
+bytes less where `Array.isArray` is used.
+
+The review of 2026-12-22 led to these changes: a proxy as `constructor` is no longer a TypeError in
+ArraySpeciesCreate and TypedArraySpeciesCreate (its `@@species`, where it has one, is the run-time abort of any
+other); a Symbol key known only at run time stops only where it is one of the symbols the realm left out, so `concat`
+of a proxy that forwards answers; `ArrayBuffer.isView` answers for a proxy. The table of test262 results was measured
+before them.
+
+#8171 keeps the other internal methods: `getPrototypeOf`, `getOwnPropertyDescriptor`, `defineProperty` and their
+siblings are still written at every site.
 
 PR 8386 (revocable proxies) has to make `isArrayValue` throw for a revoked proxy: `concatSpreadable` runs it before the
 Get, which is not observable only while no proxy can be revoked.
