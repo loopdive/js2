@@ -531,6 +531,13 @@ const isCalledName = (node: ts.Node): boolean =>
   ts.isCallExpression(node.parent.parent) &&
   node.parent.parent.expression === node.parent;
 
+/** `Symbol.prototype`, whose `constructor` is %Symbol%. */
+const isSymbolPrototype = (node: ts.Node): boolean => {
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== "prototype") return false;
+  const owner = skipOuterExpressions(node.expression);
+  return ts.isIdentifier(owner) && owner.text === "Symbol";
+};
+
 /** (#8389) `ProgramObjects.regexpSymbolMethods` of a program that names `Symbol`. */
 function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet<string> {
   const names = new Set<string>(REGEXP_SYMBOL_METHODS.map(({ name }) => name));
@@ -542,7 +549,8 @@ function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet
       handedOn ||= SYMBOL_KEY_STATICS.has(node.text);
     }
     handedOn ||=
-      ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node) && !isInertIntrinsicUse(node);
+      isSymbolPrototype(node) ||
+      (ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node) && !isInertIntrinsicUse(node));
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
