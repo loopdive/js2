@@ -309,11 +309,17 @@ export function ${twinOf(entry)}(${params}): number { return (${expression}) * 1
   return instance.exports as unknown as Record<string, Fn>;
 }
 
+const agreesAt =
+  (subject: Subject, ours: Fn) =>
+  (args: Args): boolean =>
+    subject.agrees(ours(...args), subject.node(...args));
+
 /** The inputs on which `ours` does not agree with node under the subject's rule, as readable lines. */
 function disagreements(subject: Subject, ours: Fn): string[] {
+  const agrees = agreesAt(subject, ours);
   const show = (value: number): string => (Object.is(value, -0) ? "-0" : String(value));
   return subject.inputs
-    .filter((args) => !subject.agrees(ours(...args), subject.node(...args)))
+    .filter((args) => !agrees(args))
     .map(
       (args) =>
         `${subject.label} at (${args.map(show)}) = ${show(ours(...args))}, node: ${show(subject.node(...args))}`,
@@ -322,7 +328,9 @@ function disagreements(subject: Subject, ours: Fn): string[] {
 
 function expectAgreement(subject: Subject, exports: Record<string, Fn>): void {
   expect(disagreements(subject, exports[subject.entry]!).slice(0, 10)).toEqual([]);
-  expect(disagreements(subject, exports[twinOf(subject.entry)]!)).not.toEqual([]);
+  // Stops at the first disagreement: a trigonometric member's twin has about a million.
+  const twinAgrees = subject.inputs.every(agreesAt(subject, exports[twinOf(subject.entry)]!));
+  expect(twinAgrees, `${subject.label}, twin`).toBe(false);
 }
 
 describe("#7566 Math library agrees with node", () => {

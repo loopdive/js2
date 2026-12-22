@@ -3,6 +3,7 @@
 // #7896 — Math.sin, cos and tan from fdlibm. `tests/math-library.test.ts` compares the results with node over the
 // whole input set; this file covers what the module state of the argument reduction adds: repeated and nested calls,
 // calls from an argument's conversion, and which modules hold that state.
+import { readFileSync, readdirSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
 import { TRIG_STORAGE_CONTENTS, TRIG_STORAGE_FUNCTIONS } from "../src/stdlib/math/scratch.js";
@@ -107,5 +108,20 @@ describe("#7896 — the reduction's state is one resource of the modules that re
     const none = await compileIn(other);
     expect(none.success, JSON.stringify(none.errors)).toBe(true);
     expect(storageOf(none.wat)).toEqual({ globals: 0, tables: 0 });
+  });
+});
+
+describe("#7896 — the notice of V8's ieee754.cc", () => {
+  it("names every member whose module is ported from it", () => {
+    const library = new URL("../src/stdlib/math/", import.meta.url);
+    const ported = readdirSync(library)
+      .map((file) => readFileSync(new URL(file, library), "utf8"))
+      .filter((source) => source.includes("ported from V8's src/base/ieee754.cc"))
+      .flatMap((source) => [...source.matchAll(/name: "Math_(\w+)"/g)].map((match) => `Math.${match[1]}`));
+    expect(ported).toEqual(expect.arrayContaining(["Math.exp", "Math.sin", "Math.cos", "Math.tan"]));
+
+    const notices = readFileSync(new URL("../THIRD_PARTY_NOTICES.md", import.meta.url), "utf8");
+    const usedBy = notices.slice(notices.indexOf("Used by: `src/stdlib/math/`")).split("\n\n")[0]!;
+    expect(ported.filter((member) => !usedBy.includes(`\`${member}\``))).toEqual([]);
   });
 });

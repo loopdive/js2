@@ -100,7 +100,10 @@ export function __math_payne_complement(jz: number): number {
 }
 `;
 
-/** Answers how many more digits a fraction that cancelled to zero needs, after adding their products to q. */
+/**
+ * Answers how many more digits a fraction that cancelled to zero needs, after adding their products to q. The search
+ * for a nonzero digit ends within iq[0..3]: no double is near enough to a multiple of pi/2 to clear all 96 bits.
+ */
 const PAYNE_EXTEND_SOURCE = `
 export function __math_payne_extend(jz: number, jx: number, jv: number): number {
   let i: number = jz - 1;
@@ -109,7 +112,7 @@ export function __math_payne_extend(jz: number, jx: number, jv: number): number 
     i = i - 1;
   }
   let k: number = 1;
-  while (k <= 4 && __math_scratch_get(${IQ + 4} - k) === 0) k = k + 1;
+  while (__math_scratch_get(${IQ + 4} - k) === 0) k = k + 1;
   i = jz + 1;
   while (i <= jz + k) {
     __math_scratch_set(${F} + jx + i, __math_trig_table(${TWO_OVER_PI_OFFSET} + jv + i));
