@@ -97,3 +97,16 @@ const REVIEWED = [
 it("#8378 — review: a field, a getter, a mutated object, a late initializer and a chained assignment", async () => {
   await agreesWithNode(head(number) + REVIEWED, false, runnerOptions());
 });
+
+it("#8378 — a BigInt that only arrives at run time beside a Number is a TypeError the program can catch", async () => {
+  const mixes = ["^", "&", "|", "<<", ">>", ">>>", "-", "*", "/", "%"].flatMap((operator, i) => [
+    `function left${i}(v) { let s = 1; s = s ${operator} v; return s; } attempt(left${i});`,
+    `function right${i}(v) { let s = 1; let r = v ${operator} s; return r; } attempt(right${i});`,
+  ]);
+  await agreesWithNode(
+    `var out = ""; function attempt(f) { out += f(2) + " ";
+  try { out += f(BigInt(3)); } catch (e) { out += e.name; } out += " "; }\n${mixes.join("\n")}`,
+    false,
+    runnerOptions(),
+  );
+});

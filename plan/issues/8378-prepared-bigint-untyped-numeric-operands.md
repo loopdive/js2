@@ -194,7 +194,7 @@ way round. Two solvers decided the two questions, each reading the other's unfin
 3. The int32 path, `Number(v)`, the comparisons and the host's static calls ask the same `mayBeBigInt` instead of
    `holdsBigInts`, so a site takes the BigInt route exactly where its operands may be BigInts.
 
-### Results (2026-12-22, on #8377 at e6f9c89dba with #8471 at 95d32af961)
+### Results (2026-12-22, on #8377 at e6f9c89dba with #8471)
 
 - Matrix of storages, operands and operators against node: Numbers beside a BigInt 234 of 234; BigInts 192 of 208.
   Two solver instances instead of one fail 6 of 37 programs.
@@ -209,3 +209,10 @@ way round. Two solvers decided the two questions, each reading the other's unfin
   What remains is the packing of each intermediate Number: #8487.
 - `+` keeps its own site here; #8474 gives it the same shape on main, whose `numbersOrShared` replaces the one of
   `dynamic-numeric-operators.ts` on merging.
+- A BigInt that only arrives at run time (`f(BigInt(3))` into `s ^ v` with a Number `s`) is a TypeError the program can
+  catch, for `^ & | << >> >>> - * / %` on either side; #8471 alone ends at the run-time abort. The message is ToNumber's
+  ("Cannot convert a BigInt value to a number") where node says "Cannot mix BigInt and other types".
+- `s -= v` (also `*=`, `/=`, `%=`, `**=`) with a Number `s` and an untyped `v` stays the named run-time abort "compound assign
+  RHS has no numeric carrier", at the base too and without a BigInt in the program. `**` of a dynamic operand beside a
+  Number is #8473.
+- `programDynamicContracts` passed its size limit when the two branches met: `propagatedResult` is a function of its own.
