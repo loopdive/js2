@@ -90,6 +90,7 @@ import {
   holdsFamily,
   holdsIteratorPrototype,
   holdsRegExpExec,
+  namesUnheldSymbol,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -131,8 +132,8 @@ export interface BuiltinRung {
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /**
  * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow`, `Math.min`, `Math.max`,
- * (#7771) `JSON.parse`, (#7709) the console's output methods and (#7979) the native Reflect functions. A method
- * without one has no rung: a call of it is the run-time abort.
+ * (#7771) `JSON.parse` (`JSON.stringify` has a rung of its own), (#7709) the console's output methods and (#7979) the
+ * native Reflect functions. A method without one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   ...(["pow", "log", "atan2"] as const).map((name): [string, Algorithm] => [
@@ -144,7 +145,6 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
     (b, call, r) => mathExtrema(b, call, name, r),
   ]),
   [realmMethodId("JSON", "parse"), jsonParse],
-  [realmMethodId("JSON", "stringify"), jsonStringify],
   ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
   ...Object.entries(REFLECT_ALGORITHMS).map(([name, algorithm]): [string, Algorithm] => [
     realmMethodId("Reflect", name),
@@ -311,6 +311,11 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         return algorithm === undefined ? [] : [identityRung(id, algorithm, { name, thisless: true })];
       }),
     ),
+    // (#8363) The serializer converts objects, which a program that names `Symbol` without holding the realm's refuses:
+    // such a program has no rung, whose refusal in the realm's built-in caller no function would own.
+    ...(holdsFamily(program, "json") && !namesUnheldSymbol(objects)
+      ? [identityRung(realmMethodId("JSON", "stringify"), jsonStringify, { name: "stringify", thisless: true })]
+      : []),
     // (#8142) The wrapper constructors called through a value (`[].map(String)`).
     ...heldConstructorRungs(program),
     // (#7732) `BigInt` called through a value (`var f = BigInt; f(s)`).

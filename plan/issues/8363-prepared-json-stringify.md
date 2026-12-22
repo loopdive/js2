@@ -227,6 +227,42 @@ pass), for the neighbours against main `cf1d8e8887` (the 56 files that do not
 pass were re-run on main's sources and none passes there,
 `r8363neighnpbase-results-r8363neighnpbase.jsonl`).
 
+### Third review (2026-12-22, delta review of head `f874499acb`)
+
+- Major, fixed: a program with a `Symbol` binding of its own that contains a
+  dynamic `JSON.stringify`, or reads it as a value, was refused whole at compile
+  time where main compiled it. Traced, not only read: the serializer converts
+  objects (ToNumber of a `length`, ToString of a wrapper), and `toPrimitive`
+  refuses in such a program (`namesUnheldSymbol`). The refusal was raised while
+  legalizing the lifted `__json_serialize` or the realm's built-in caller,
+  which no source function owns, so no abort body could absorb it. Now
+  `dynamicJsonStringify` refuses at the call, so the calling function owns the
+  refusal as on main, and `heldBuiltinRungs` holds no `JSON.stringify` rung in
+  such a program, which leaves main's run-time abort. `concat`'s guard in
+  `source-plain-objects.ts` (dropping the name from `methodValues`) uses the
+  same predicate but would not be enough here: it covers a value, not a method
+  call at top level on a branch the program does not take. The regression test
+  holds four programs, each refused before the fix.
+- Minor, not built: `JSON.stringify` with a literal replacer or space, in a
+  program without a function value, was a compile-time refusal on main and is a
+  named run-time abort here. The kind lattice does not know better at the rung:
+  for `JSON.stringify({ a: 1 }, null, 2)`, `(v, ["a"])` and `(v, null, "")`,
+  `kindsOf` answers every admitted kind for each argument (printed at the rung,
+  2026-12-22), so a test of `known === false` never fires.
+- Other built-ins: 35 language and built-in features (closures, classes,
+  generators, promises, Proxy, Reflect, typed arrays, BigInt, Symbol, Map, Set,
+  Date, `with`, `eval`, …), each with a dead `JSON.stringify(v)` and with
+  `JSON.stringify` read as a value, plus the reviewer's 78 programs and 29
+  guarded and own-`Symbol` forms: 177 programs on main `c95e8af6e9` and on the
+  fix. Every program main ran correctly runs correctly here. The PR adds one
+  rung, `JSON.stringify`, and no other method or condition was found that
+  refuses a program whole for this reason.
+
+The target and neighbour sets on the fix (merge of main `c95e8af6e9`,
+2026-12-22, settings as above): 70 of 164 and 84 of 140 pass, each file with the
+verdict of the runs above (`r8363targetsym-results-r8363targetsym.jsonl`,
+`r8363neighsym-results-r8363neighsym.jsonl`).
+
 ## Not done
 
 - Serializing a Date: the realm's `Date.prototype.toJSON` and `toISOString`

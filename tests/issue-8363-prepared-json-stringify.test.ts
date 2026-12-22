@@ -130,3 +130,18 @@ it("aborts at run time by name for a Date, whose built-in toJSON the realm has n
     "JSON.stringify of a Date needs Date.prototype.toISOString",
   );
 }, 360000);
+
+it("compiles a program with a Symbol binding of its own, whose refusal of the serializer stays the calling function's", async () => {
+  // ToPrimitive of an object, which the serializer needs, refuses in such a program.
+  const ownSymbol = `function g() { var Symbol = { a: "q" }; return Symbol.a; }\n`;
+  const agrees = (body: string) => agreesWithNode(`${ownSymbol}${body}`, false, runnerOptions(), freshRealmOut);
+  await agrees(`${JSON_OF}var out = g();`);
+  await agrees(`${JSON_OF}var boxed = new Number(3); var out = g();`);
+  // Read as a value, or called as a method on a branch the program does not take.
+  await agrees(`var stringify = JSON.stringify; if (stringify.length !== 3) throw 1; var out = g();`);
+  await agrees(
+    `var f = [function () { return JSON.stringify; }];
+var out = g();
+if (out === "no") JSON.stringify({ a: 1 }, null);`,
+  );
+}, 360000);
