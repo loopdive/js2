@@ -8,10 +8,11 @@
  * it is written), a local stored into again whose first value has no typed slot on the lane, a local created with a
  * primitive and later stored a value that is known to be, or on some path is, of another type (`var n = 0; n = "s"`,
  * `n = c ? "s" : 1`), and a local a later store of which may be the dynamic value as its function shows (provenance's
- * `in-function` question). (#8049) That covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+` concatenates, so the local must hold the
- * value itself, never its ToNumber); a ToNumeric compound (`-=`, `++`) stores a number and never widens a number. A
- * dynamic store only the program shows (a script `var`'s dynamic home, a function's dynamic result) is still refused
- * by name, by from-ast.
+ * `in-function` question). (#8049) That covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+`
+ * concatenates, so the local must hold the value itself, never its ToNumber); a ToNumeric compound (`-=`, `++`) stores
+ * a number and never widens a number. Still refused by name, by from-ast: a dynamic store only the program shows (a
+ * script `var`'s dynamic home, a function's dynamic result), and a read the checker narrows to the local's own type of
+ * a local created with a value of several types (`let u = c ? "a" : 1; if (typeof u === "number") n = u`).
  *
  * The locals whose stores pass values among themselves are answered together, as the least fixpoint over them: all
  * start assumed typed, and one that then may hold the dynamic value leaves the assumption, until none does. A typed

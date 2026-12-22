@@ -62,6 +62,10 @@ clean `main` also gives `anyref`; its header still describes a store of another 
 
 - A local stored the result of a function that itself retypes a local (`n = other()`) is refused with
   `(f64) got dynamic`: only the program shows that result is dynamic. Same on main.
+- A read the checker narrows to one type, of a local created with several
+  (`let u = c ? "a" : 1; let y = 1; if (typeof u === "number") y = u;`), is refused with `(f64) got dynamic`: `u` lives
+  in the carrier, but its fixpoint answer looks only at the operands of its initializer. `jsTagsOfFact` of the
+  initializer has the answer. Same on main.
 - A binding element (`let [a] = [1]; a = "s"`): the resolver's question takes a variable declaration. Same on main.
 - A local created with an object and later stored a primitive (`let o = { a: 1 }; o = 5`). Same on main.
 - A nested function declaration that writes a local of its parent (`let a = 1; function w() { a = 2; } w();`) is

@@ -60,15 +60,17 @@ describe("#8391 a local stored a value of another known type lives on the dynami
 
   it("keeps a local typed whose stores all have its first type", async () => {
     await yieldToRpc();
-    const source = `function f() { var n = 0; for (var i = 0; i < 3; i++) { n = i * 2; n += 1; } return n; }
-      function g() { var r = 0; for (var i = 0; i < 3; i++) { r = i; if (i === 1) r = "s"; } return r; }
-      function h(c) { let m = c ? 1 : 2; m = c ? 3 : 4; return m; }
+    // Names no runtime helper uses for a local: the slots are read from the whole module.
+    const source = `function f() { var keptSum = 0; for (var i = 0; i < 3; i++) { keptSum = i * 2; keptSum += 1; } return keptSum; }
+      function g() { var retyped = 0; for (var i = 0; i < 3; i++) { retyped = i; if (i === 1) retyped = "s"; } return retyped; }
+      function h(c) { let keptUnion = c ? 1 : 2; keptUnion = c ? 3 : 4; return keptUnion; }
       var out = f() + h(true) + g();`;
     const result = await compile(source, { ...script(), emitWat: true } as Test262CompileOptions);
-    const slots = [...(result.wat ?? "").matchAll(/\(local \$\$slot_([nmr]) ([^\n]+)\)/g)].map((m) => [m[1], m[2]]);
-    expect(slots).toContainEqual(["n", "f64"]);
-    expect(slots).toContainEqual(["m", "f64"]);
-    expect(slots.some(([name]) => name === "r")).toBe(true);
-    expect(slots).not.toContainEqual(["r", "f64"]);
+    const slots = [...(result.wat ?? "").matchAll(/\(local \$\$slot_(keptSum|keptUnion|retyped) ([^\n]+)\)/g)];
+    expect(slots.map(([, name, type]) => `${name}:${type}`).sort()).toEqual([
+      "keptSum:f64",
+      "keptUnion:f64",
+      "retyped:anyref",
+    ]);
   }, 120_000);
 });

@@ -1295,7 +1295,7 @@ export function jsTagOfFact(fact: TypeFact): JsTag | undefined {
   }
 }
 
-/** (#8391) Every static JS tag a value of `fact` is known to have: of a union, those of its parts. Unknown parts add none. */
+/** (#8391) Every static JS tag a value of `fact` may have: of a union, its parts'. An unknown part adds none. */
 export function jsTagsOfFact(fact: TypeFact): ReadonlySet<JsTag> {
   const tags = new Set<JsTag>();
   for (const part of fact.kind === "union" ? fact.parts : [fact]) {
