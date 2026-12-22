@@ -11,6 +11,7 @@
  */
 import { ts, forEachChild } from "../../ts-api.js";
 import { isLexicalBindingWrite, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
+import { isConstantDeclarationList } from "../../shared/var-declaration-lists.js";
 import { demoteToLegacy, refuseUnselected } from "../outcomes.js";
 import { collectPatternBindingNames, isFunctionScopeBoundary } from "../analysis/ast-scope.js";
 import { getFunctionOwnLocals } from "../analysis/binding-info.js";
@@ -69,7 +70,7 @@ function isWriteToConstDeclaration(id: ts.Identifier): boolean {
     }
     if ((ts.isForOfStatement(n) || ts.isForInStatement(n) || ts.isForStatement(n)) && n.initializer) {
       const init = n.initializer;
-      if (ts.isVariableDeclarationList(init) && declares(init)) return (init.flags & ts.NodeFlags.Const) !== 0;
+      if (ts.isVariableDeclarationList(init) && declares(init)) return isConstantDeclarationList(init);
     }
     if (ts.isCatchClause(n) && n.variableDeclaration && binds(n.variableDeclaration.name)) return false;
     if (isFunctionScopeBoundary(n) && getFunctionOwnLocals(n).has(id.text)) return false;
@@ -95,7 +96,7 @@ export function declarationBindingWritten(declaration: ts.VariableDeclaration): 
 
 function bindingScopeOf(declaration: ts.VariableDeclaration): ts.Node {
   const list = declaration.parent;
-  if (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) {
+  if (list.flags & ts.NodeFlags.BlockScoped) {
     return ts.isVariableStatement(list.parent) ? blockScopeOf(list.parent.parent) : list.parent;
   }
   let scope: ts.Node = list;
@@ -155,7 +156,7 @@ function collectBlockDeclarations(statements: readonly ts.Statement[]): Readonly
   };
   for (const st of statements) {
     if (ts.isVariableStatement(st)) {
-      const isConst = (st.declarationList.flags & ts.NodeFlags.Const) !== 0;
+      const isConst = isConstantDeclarationList(st.declarationList);
       for (const d of st.declarationList.declarations) {
         for (const name of collectPatternBindingNames(d.name)) declare(name, isConst);
       }

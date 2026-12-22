@@ -17,6 +17,7 @@
 import { materializesStableArguments } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
+import { isUsingDeclarationList } from "../../shared/var-declaration-lists.js";
 import { isSyncGeneratorFunction } from "../async/generator-selection.js";
 import {
   isNonReferenceName,
@@ -323,6 +324,8 @@ export function programObjects(
     namesIterableCollection ||= COLLECTION_ITERATOR_KINDS.some((name) => name === ctor?.name);
     withEnvironment ||= ts.isWithStatement(node);
     iterates ||= iteratesValue(node);
+    // (#8591) A `using` declaration calls the method it reads by `Symbol.dispose`.
+    if (ts.isVariableDeclarationList(node) && isUsingDeclarationList(node)) functions = namesSymbol = true;
     iteratesString ||= iteratesStringAt(node, stringTyped);
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword) {
       const keys: ts.Node[] = [];
