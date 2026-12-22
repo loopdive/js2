@@ -226,7 +226,7 @@ export function fillPreparedPrimaryUnit(
   if (association && (association.fn !== fn || association.slot !== slot || owner!.completed.has(fn.unitId)))
     fail("source canonical lowering uses a changed function/slot or repeats completion");
   if (fn.closureSubtype && source && !association) fail("unbound source closure body");
-  const emitter = backend === "wasmgc" ? new WasmGcEmitter(resolver) : new LinearEmitter();
+  const emitter = backend === "wasmgc" ? new WasmGcEmitter(resolver) : new LinearEmitter({ stringRuntime: resolver });
   const lowered = lowerIrFunctionBody<Instr[], ValType>(
     fn,
     resolver,

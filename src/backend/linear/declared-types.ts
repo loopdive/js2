@@ -1,0 +1,132 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8381) The declared types of a neutral program as the linear backend sees them: which core Wasm type carries a
+// reference, which `JSValue` tag a record has, and the number that tells its type at run time.
+//
+// A reference that can hold any JavaScript value or object is a NaN-boxed QuickJS `JSValue` in an i64. So is a
+// reference to a string of unknown form, because only the tag tells a rope from a flat string. A reference to a record
+// or sequence of one other type is its address in an i32.
+
+import type { ValType } from "../../wasm/model/instructions.js";
+import type { ArrayTypeDef, FuncTypeDef, StructTypeDef, TypeDef } from "../../wasm/model/module-records.js";
+import type { RecordRole, RecordRoles } from "../../wasm/model/record-roles.js";
+import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
+import { JS_TAG } from "../../shared/contracts/quickjs-layout.js";
+import { I32, I64 } from "./emit.js";
+
+type Definition = FuncTypeDef | StructTypeDef | ArrayTypeDef;
+
+export class DeclaredTypes {
+  readonly #definitions: readonly Definition[];
+  readonly #parents: readonly (number | undefined)[];
+  readonly #roles: RecordRoles;
+  /** Preorder numbers over the subtype forest, from 1: a type and its subtypes are the interval `[first, last]`. */
+  readonly #ranges: { first: number; last: number }[] = [];
+
+  constructor(types: readonly TypeDef[], roles: RecordRoles) {
+    const flat = indexPhysicalTypes(types).entries.map((entry) => entry.definition);
+    this.#definitions = flat.map((d) => (d.kind === "sub" ? d.type : d));
+    this.#parents = flat.map((d) => {
+      const parent = d.kind === "sub" ? d.superType : d.kind === "struct" ? d.superTypeIdx : undefined;
+      return parent === null || parent === -1 ? undefined : parent;
+    });
+    this.#roles = roles;
+    this.#number();
+  }
+
+  #number(): void {
+    const children: number[][] = this.#parents.map(() => []);
+    const roots: number[] = [];
+    this.#parents.forEach((parent, type) => (parent === undefined ? roots : children[parent]!).push(type));
+    let next = 1;
+    const visit = (type: number): void => {
+      const first = next++;
+      children[type]!.forEach(visit);
+      this.#ranges[type] = { first, last: next - 1 };
+    };
+    roots.forEach(visit);
+  }
+
+  /** Every record and sequence type. */
+  objects(): readonly number[] {
+    return [...this.#definitions.keys()].filter((type) => this.definition(type).kind !== "func");
+  }
+  definition(type: number): Definition {
+    return this.#definitions[type]!;
+  }
+  record(type: number): StructTypeDef {
+    const d = this.definition(type);
+    return d.kind === "struct" ? d : fail(`type ${type} is not a record`);
+  }
+  sequence(type: number): ArrayTypeDef {
+    const d = this.definition(type);
+    return d.kind === "array" ? d : fail(`type ${type} is not a sequence`);
+  }
+  signature(type: number): FuncTypeDef {
+    const d = this.definition(type);
+    return d.kind === "func" ? d : fail(`type ${type} is not a function type`);
+  }
+  parent(type: number): number | undefined {
+    return this.#parents[type];
+  }
+  role(type: number): RecordRole | undefined {
+    return this.#roles.get(type);
+  }
+
+  /** The numbers of `type` and its subtypes; `type` itself has the first. */
+  range(type: number): { readonly first: number; readonly last: number } {
+    return this.#ranges[type]!;
+  }
+  isSubtype(type: number, of: number): boolean {
+    const { first } = this.range(type);
+    const outer = this.range(of);
+    return first >= outer.first && first <= outer.last;
+  }
+
+  /** The `JS_TAG_*` of a boxed reference to `type`, which its nearest ancestor with a role gives it. */
+  tag(type: number): number {
+    for (let at: number | undefined = type; at !== undefined; at = this.parent(at)) {
+      const role = this.role(at);
+      if (role === "flat-string") return JS_TAG.STRING;
+      if (role === "string-rope") return JS_TAG.STRING_ROPE;
+    }
+    return JS_TAG.MODULE;
+  }
+
+  /** Whether a value of `type` is a whole `JSValue`. */
+  isValue(type: ValType): boolean {
+    switch (type.kind) {
+      case "anyref":
+      case "eqref":
+      case "externref":
+      case "ref_extern":
+        return true;
+      case "ref":
+      case "ref_null":
+        return this.role(type.typeIdx) === "string";
+      default:
+        return false;
+    }
+  }
+  /** The core Wasm type of a local, global, parameter or result of `type`. */
+  carrier(type: ValType): ValType {
+    switch (type.kind) {
+      case "i32":
+      case "i64":
+      case "f32":
+      case "f64":
+        return type;
+      case "i8":
+      case "i16":
+      case "v128":
+      case "funcref":
+        return fail(`a value of type ${type.kind} is not supported`);
+      default:
+        return this.isValue(type) ? I64 : I32;
+    }
+  }
+}
+
+function fail(detail: string): never {
+  throw new Error(`linear backend: ${detail}`);
+}
