@@ -2247,7 +2247,7 @@ index e80e7761e4..8839fb5b42 100644
      ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
      ...(reflectLists ? { reflectLists: true as const } : {}),
 diff --git a/src/ir/objects/to-primitive-helpers.ts b/src/ir/objects/to-primitive-helpers.ts
-index cd38e3c727..e11cdc51f5 100644
+index cd38e3c727..30880dae7f 100644
 --- a/src/ir/objects/to-primitive-helpers.ts
 +++ b/src/ir/objects/to-primitive-helpers.ts
 @@ -6,6 +6,7 @@
@@ -2258,7 +2258,7 @@ index cd38e3c727..e11cdc51f5 100644
  import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
  import type { IrFuncRef, IrFunction } from "../nodes.js";
  import { F64 } from "../program/dynamic-value-types.js";
-@@ -25,6 +26,12 @@ export function liftToPrimitiveHelpers(
+@@ -25,6 +26,18 @@ export function liftToPrimitiveHelpers(
    const helpers = new Map<string, IrFuncRef>();
    const helperOf = ({ binding }: IrFuncRef): IrFuncRef | undefined => {
      if (binding.kind !== "runtime") return undefined;
@@ -2268,11 +2268,40 @@ index cd38e3c727..e11cdc51f5 100644
 +      if (op === undefined) helpers.set(binding.symbol, (op = liftOperationHelper(host, binding.symbol)!));
 +      return op;
 +    }
++    if (binding.symbol.startsWith("__ir_rung_")) {
++      let rung = helpers.get(binding.symbol);
++      if (rung === undefined)
++        helpers.set(binding.symbol, (rung = liftHelperFunction(host, binding.symbol.replace("__ir", "_"), binding.symbol, ["callee", "receiver", "args"])));
++      return rung;
++    }
      const shared = sharedConversionFunction(binding.symbol);
      if (shared === undefined) return undefined;
      const { name, number } = shared;
+@@ -36,6 +49,9 @@ export function liftToPrimitiveHelpers(
+     return lifted;
+   };
+   const retargeted = functions.map((fn) => retargetCalls(fn, helperOf));
++  // PROTOTYPE #8374, throwaway: the operations an image holds for its consumers.
++  for (const symbol of ((globalThis as any).__OPWITNESS ?? []) as string[])
++    helperOf({ binding: { kind: "runtime", symbol } } as any);
+   // `host.lifted` grows while a helper's own calls are retargeted.
+   for (let next = 0; next < host.lifted.length; next++)
+     retargeted.push(retargetCalls(legalize(host.lifted[next]!), helperOf));
+diff --git a/src/ir/passes/inline-small.ts b/src/ir/passes/inline-small.ts
+index e4183d248a..5ecde73e40 100644
+--- a/src/ir/passes/inline-small.ts
++++ b/src/ir/passes/inline-small.ts
+@@ -426,6 +426,8 @@ function inlineBodySize(
+     callee.blocks.length !== 1 ||
+     provenanceBearingUnitIds.has(callee.unitId) ||
+     recursiveSet.has(callee.unitId) ||
++    // PROTOTYPE #8374, throwaway: a placeholder for the image's function.
++    ((globalThis as any).__IMAGE && /^__(op_|rung_|realm_builtin_caller|to_primitive_|array_to_|to_number_slow)/.test(callee.name)) ||
+     callee.generatorBufferSlot !== undefined ||
+     callee.closureSubtype !== undefined ||
+     callee.asyncPlan !== undefined ||
 diff --git a/src/ir/prepared-program/program-consumer.ts b/src/ir/prepared-program/program-consumer.ts
-index aed59a3d30..6486b77e56 100644
+index aed59a3d30..a6bd90d6f5 100644
 --- a/src/ir/prepared-program/program-consumer.ts
 +++ b/src/ir/prepared-program/program-consumer.ts
 @@ -111,7 +111,7 @@ import { numberFormatRadixSupportDeclarations } from "../program/formatter-suppo
@@ -2293,6 +2322,22 @@ index aed59a3d30..6486b77e56 100644
    if (
      !signature ||
      signature.kind !== "func" ||
+@@ -1108,6 +1108,7 @@ function reservePhysicalProgramSlots(
+   const { reservations, globalsByKey, resourcesByBinding, functionsByKey } = context;
+   for (const global of plan.definedGlobals) {
+     const reserved = reservations.reserveGlobal(global.bindingId, global.name, global.type, global.mutable);
++    (reserved.object as any).__own = true; // PROTOTYPE #8374, throwaway
+     globalsByKey.set(global.referenceKey, reserved);
+     resourcesByBinding.set(global.bindingId, reserved);
+   }
+@@ -1116,6 +1117,7 @@ function reservePhysicalProgramSlots(
+   const slotOwners = new Map<WasmFunction, IrUnitId>();
+   for (const declared of plan.functions) {
+     const reserved = reservations.reserveFunction(declared.bindingId, declared.name, physicalSignature(declared));
++    (reserved.object as any).__own = true; // PROTOTYPE #8374, throwaway
+     slots.set(declared.unitId, reserved);
+     slotOwners.set(reserved.object, declared.unitId);
+     functionsByKey.set(irCallableBindingKey({ kind: "unit", unitId: declared.unitId }), reserved);
 diff --git a/src/ir/prepared-program/program-source-units.ts b/src/ir/prepared-program/program-source-units.ts
 index 61f7d08017..4d071106d8 100644
 --- a/src/ir/prepared-program/program-source-units.ts
@@ -2513,18 +2558,53 @@ index 1693a43341..c908a0d4ce 100644
   * {@link createDataElement} of `value` at the index `slot` holds, then that slot's successor: the append of a loop
   * that collects into `list` (filter's selection, sort's list of elements).
 diff --git a/src/ir/program/dynamic-builtin-call.ts b/src/ir/program/dynamic-builtin-call.ts
-index cb8194a9f1..58ac6c322d 100644
+index cb8194a9f1..3ab751db62 100644
 --- a/src/ir/program/dynamic-builtin-call.ts
 +++ b/src/ir/program/dynamic-builtin-call.ts
-@@ -55,6 +55,8 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
+@@ -8,6 +8,7 @@
+  * existed. None of them has a [[Construct]] ({@link heldNonConstructors}).
+  */
+ import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../runtime/contracts/native-realm-catalog.js";
++import { irRuntimeFuncRef } from "../core/callable-bindings.js";
+ import type { IrInstr, IrValueId } from "../core/nodes.js";
+ import type { Call } from "./builtin-method-algorithms.js";
+ import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
+@@ -55,7 +56,25 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
      detached: true,
      argumentVector: vector,
    };
+-  const tests = [...functionMethodRungs(b.program), ...valueRungs(b.program)].map((rung) => () => rung.test(b, call));
 +  // PROTOTYPE #8374, throwaway: a consumer of an image does not write the image's caller.
 +  if ((globalThis as any).__IMAGE) return b.abort(instr, "image", instr.result!);
-   const tests = [...functionMethodRungs(b.program), ...valueRungs(b.program)].map((rung) => () => rung.test(b, call));
++  const inPlace = functionMethodRungs(b.program);
++  const values = valueRungs(b.program);
++  // PROTOTYPE #8374, throwaway: one function per built-in (#8455).
++  const own = instr.target.binding.kind === "runtime" ? /^__ir_rung_(\d+)$/.exec(instr.target.binding.symbol) : null;
++  const shared = (globalThis as any).__CANON && !own;
++  const tests = own
++    ? [() => values[+own[1]!]!.test(b, call as any)]
++    : [
++        ...inPlace.map((rung) => () => rung.test(b, call)),
++        ...values.map((rung, index) => () =>
++          shared
++            ? identityTest(b, instr, rung.ids, callee, (r) => [
++                { kind: "call", target: irRuntimeFuncRef(`__ir_rung_${index}`), args: [callee, receiver, vector], result: r, resultType: CARRIER } as any,
++              ])
++            : rung.test(b, call),
++        ),
++      ];
    const fixed = (r: IrValueId): IrInstr[] => [
      ...(tests.length === 0 ? [] : reads.flatMap((read) => read.instrs)),
+     ...builtinMethodChain(
+@@ -65,7 +84,7 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
+       CARRIER,
+     )(r),
+   ];
+-  if (!holdsFromCharCode(b.program)) return fixed(instr.result!);
++  if (own || !holdsFromCharCode(b.program)) return fixed(instr.result!);
+   return builtinMethodChain(
+     b,
+     [() => identityTest(b, instr, STRING_FROM_CHAR_CODE_ID, callee, (r) => fromCharCode(b, instr, vector, r))],
 diff --git a/src/ir/program/dynamic-class-heritage.ts b/src/ir/program/dynamic-class-heritage.ts
 index 4c5eb2e72e..f698811efa 100644
 --- a/src/ir/program/dynamic-class-heritage.ts
@@ -2686,7 +2766,7 @@ index 199f05349c..39ed3fbfaa 100644
  /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
  export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
 diff --git a/src/ir/program/dynamic-value-legalization.ts b/src/ir/program/dynamic-value-legalization.ts
-index 974a106845..08e5eca793 100644
+index 974a106845..4b404a38fa 100644
 --- a/src/ir/program/dynamic-value-legalization.ts
 +++ b/src/ir/program/dynamic-value-legalization.ts
 @@ -1,4 +1,5 @@
@@ -2695,6 +2775,15 @@ index 974a106845..08e5eca793 100644
  import { proxiesOf } from "./dynamic-proxy.js";
  import { proxyInvoke, proxyBase } from "./dynamic-proxy-invocation.js";
  import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
+@@ -97,7 +98,7 @@ import {
+   dynamicIteratorValue,
+ } from "./dynamic-iterator-record.js";
+ import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
+-import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
++import { dynamicPrototypeMethodCall, heldBuiltinRungs } from "./dynamic-prototype-methods.js";
+ import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
+ import { dynamicWithObject } from "./dynamic-object-constructors.js";
+ import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 @@ -107,7 +108,9 @@ import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buff
  import { constructHeldThroughValue } from "./dynamic-held-constructors.js";
  import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
@@ -2713,14 +2802,24 @@ index 974a106845..08e5eca793 100644
    [ARRAY_TO_STRING_HELPER, sharedArrayToString],
    [ARRAY_TO_LOCALE_STRING_HELPER, sharedArrayToLocaleString],
    [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
-@@ -566,8 +570,11 @@ export function legalizeDynamicValues(
+@@ -525,7 +529,7 @@ export function legalizeDynamicValues(
+           return comparisons.relational(instr, relational, [instr.args[0]!, instr.args[1]!], instr.result!);
+         if (symbol === IR_DYN_DELETE_STRICT_HELPER || symbol === IR_DYN_DELETE_SLOPPY_HELPER)
+           return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
+-        const helper = symbol === undefined ? undefined : HELPER_ALGORITHMS.get(symbol);
++        const helper = symbol === undefined ? undefined : symbol.startsWith("__ir_rung_") ? (dynamicBuiltinCall as any) : HELPER_ALGORITHMS.get(symbol);
+         if (helper !== undefined) return helper(objectStatics, instr);
+         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
+         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
+@@ -566,8 +570,12 @@ export function legalizeDynamicValues(
          return instr.kind.startsWith("dyn.") ? gap(instr.kind) : [instr];
      }
    };
 -  const lower = (instr: IrInstr): IrInstr[] =>
 -    expandInvocation(objectStatics, mapNestedBuffers(instr, mapBuffer), expand).map(inCarrierForm);
 +  // PROTOTYPE #8374, throwaway
-+  const lifted = liftingLower(fn, { types: types as any, definitions, kinds, admitted, consumed: typeofs.consumed, stub: (i: any) => i.result === null ? [] : builders.abortAs(i, "image", i.result, i.resultType.kind === "dynamic" ? CARRIER : i.resultType) }, (instr) => [
++  let heldNames: Set<string | undefined> | undefined;
++  const lifted = liftingLower(fn, { types: types as any, definitions, kinds, admitted, consumed: typeofs.consumed, builtin: (name) => name === "call" || (heldNames ??= new Set(heldBuiltinRungs(program).map((r) => r.name))).has(name), stub: (i: any) => i.result === null ? [] : builders.abortAs(i, "image", i.result, i.resultType.kind === "dynamic" ? CARRIER : i.resultType) }, (instr) => [
 +    ...expandInvocation(objectStatics, instr, expand),
 +  ]);
 +  const lower = (instr: IrInstr): IrInstr[] => lifted(mapNestedBuffers(instr, mapBuffer)).map(inCarrierForm);
@@ -2771,10 +2870,10 @@ index 8043aeb926..8ae81fffad 100644
      ]),
 diff --git a/src/ir/program/operation-lift-proto.ts b/src/ir/program/operation-lift-proto.ts
 new file mode 100644
-index 0000000000..3b53b8a89f
+index 0000000000..cc2cd83ff5
 --- /dev/null
 +++ b/src/ir/program/operation-lift-proto.ts
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,189 @@
 +// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 +// PROTOTYPE #8374, throwaway: a dynamic operation of a source unit as a call of one shared function.
 +import { directUses, forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
@@ -2862,7 +2961,7 @@ index 0000000000..3b53b8a89f
 +/** `lower`, with every liftable operation of a source unit as a call. */
 +export function liftingLower(
 +  fn: IrFunction,
-+  c: { types: Map<IrValueId, IrType>; definitions: Defs; kinds: Any; admitted: readonly CarrierKind[]; consumed: ReadonlySet<IrValueId>; stub: (instr: IrInstr) => IrInstr[] },
++  c: { types: Map<IrValueId, IrType>; definitions: Defs; kinds: Any; admitted: readonly CarrierKind[]; consumed: ReadonlySet<IrValueId>; stub: (instr: IrInstr) => IrInstr[]; builtin: (name: string) => boolean },
 +  lower: (instr: IrInstr) => IrInstr[],
 +): (instr: IrInstr) => IrInstr[] {
 +  const template = [...templates.values()].find((t) => fn.name === t.name);
@@ -2881,7 +2980,7 @@ index 0000000000..3b53b8a89f
 +  return (instr) => {
 +    const simple = leaf(instr);
 +    const cls = simple ? operationClass(instr, c.definitions) : "nested";
-+    if (!lift || template || !simple || !LIFTABLE.test(cls) || (lift !== "all" && !lift.has(cls))) {
++    if (!lift || template || !simple || /^helper:(__ir_dyn_call_box|__ir_realm_intrinsic|__ir_realm_builtin_call|__ir_rung_\d+|__ir_array_literal)/.test(cls) || !LIFTABLE.test(cls) || (lift !== "all" && !lift.has(cls))) {
 +      const out = lower(instr);
 +      if (G.__RANK && simple) G.__RANK(cls, count(out), fn.name);
 +      return out;
@@ -2904,7 +3003,8 @@ index 0000000000..3b53b8a89f
 +      return params.length - 1;
 +    });
 +    if (params.some(({ type }) => !(type?.kind === "dynamic" || type?.kind === "string" || (type?.kind === "val" && ["f64", "i32", "externref"].includes(type.val.kind))))) return lower(instr);
-+    const method = methodName(instr, c.definitions);
++    const named = methodName(instr, c.definitions);
++    const method = named && (!canon || c.builtin(named.name)) ? named : undefined;
 +    const resultType = (instr as Any).resultType as IrType | null;
 +    const text = [staticKey(instr), JSON.stringify((instr as Any).kind === "call" ? (instr as Any).target.name : ""), ...operands.map((o) => (typeof o === "number" ? `#${o}` : o.map(staticKey).join())), ...params.map((p) => JSON.stringify([p.type, p.kinds], (k, v) => (typeof v === "bigint" ? `${v}n` : v))), method?.name ?? "", JSON.stringify(resultType)].join("|");
 +    const id = hash(text);
@@ -2912,7 +3012,7 @@ index 0000000000..3b53b8a89f
 +    if (G.__OPKEYS) G.__OPKEYS(symbol, cls, text);
 +    let t = templates.get(symbol);
 +    if (!t) {
-+      t = { symbol, name: `__op_${cls.replace(/\W+/g, "_")}_${method?.name ?? ""}_${id}`, instr, params: params.map(({ type, kinds }) => ({ type, ...(kinds ? { kinds } : {}) })), operands, ...(method ? { key: method.key } : {}) };
++      t = { symbol, name: `__op_${(cls === "method" && !method ? "call:value" : cls).replace(/\W+/g, "_")}_${method?.name ?? ""}_${id}`, instr, params: params.map(({ type, kinds }) => ({ type, ...(kinds ? { kinds } : {}) })), operands, ...(method ? { key: method.key } : {}) };
 +      templates.set(symbol, t);
 +    }
 +    if (!t.tried && !G.__IMAGE) {

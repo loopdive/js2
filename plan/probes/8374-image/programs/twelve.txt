@@ -1,0 +1,12 @@
+test262/test/built-ins/Temporal/PlainTime/argument-convert.js
+test262/test/built-ins/Temporal/PlainTime/basic.js
+test262/test/built-ins/Temporal/PlainTime/hour-undefined.js
+test262/test/built-ins/Temporal/PlainTime/infinity-throws-rangeerror.js
+test262/test/built-ins/Temporal/PlainTime/microsecond-undefined.js
+test262/test/built-ins/Temporal/PlainTime/millisecond-undefined.js
+test262/test/built-ins/Temporal/PlainTime/minute-undefined.js
+test262/test/built-ins/Temporal/PlainTime/nanosecond-undefined.js
+test262/test/built-ins/Temporal/PlainTime/negative-infinity-throws-rangeerror.js
+test262/test/built-ins/Temporal/PlainTime/negative-zero.js
+test262/test/built-ins/Temporal/PlainTime/second-undefined.js
+test262/test/built-ins/Temporal/PlainTime/subclass.js

@@ -1,35 +1,26 @@
-import { load } from "./match.mjs";
-import { link } from "./link.mjs";
-import { emitBinary } from "./emit.mjs";
-Error.stackTraceLimit = 20;
-const r = link(load("image2"), load(process.argv[2]));
-const memo = new Map();
-let n = 0;
-const T = (v) => {
-  if (Array.isArray(v)) {
-    if (memo.has(v)) return memo.get(v);
-    const o = [];
-    memo.set(v, o);
-    for (const x of v) {
-      if (x?.op === "throw") {
-        o.push({ op: "unreachable" });
-        n++;
-      } else o.push(T(x));
-    }
-    return o;
-  }
-  if (!v || typeof v !== "object") return v;
-  const o = {};
-  for (const k in v) o[k] = T(v[k]);
-  return o;
-};
-for (const f of r.m.functions) f.body = T(f.body);
-const b = emitBinary(r.m);
-const M = new WebAssembly.Module(b);
-try {
-  new WebAssembly.Instance(M, {});
-  console.log("ok");
-} catch (e) {
-  console.log(n, e.stack);
+process.argv = [process.argv[0], "x", "none", "none"];
+const { text } = await import("./proof.mjs");
+import { opt } from "./stab.mjs";
+const C = await import(process.cwd() + "/.tmp/bundles/pt3.mjs");
+globalThis.__IMAGE = true;
+let mod;
+globalThis.__LINK = (m) => (
+  (mod = m),
+  { ...m, functions: [], types: [], globals: [], exports: [], tags: [], declaredFuncRefs: [], startFuncIdx: undefined }
+);
+const r = await C.compile("var Temporal;\n" + text("prelude:temporalHelpers.js"), opt);
+if (!mod)
+  console.log(
+    r.errors
+      .filter((e) => e.severity === "error")
+      .map((e) => e.message.slice(0, 400))
+      .join("\n"),
+  );
+for (const k in mod) {
+  const v = mod[k];
+  if (typeof v === "function") continue;
+  const n = Array.isArray(v) ? v.length : v instanceof Map || v instanceof Set ? v.size : v;
+  if (n && n !== 0) console.log(k, typeof n === "object" ? JSON.stringify(n).slice(0, 100) : n);
 }
-console.log(r.m.functions.length, r.m.functions.at(-1).name);
+for (const k of ["elements", "tables", "dataSegments"])
+  if (mod?.[k]?.length) console.log(k, JSON.stringify(mod[k]).slice(0, 500));

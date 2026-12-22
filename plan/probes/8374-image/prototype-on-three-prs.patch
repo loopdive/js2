@@ -1,0 +1,566 @@
+diff --git a/src/backend/wasmgc/program/native-realm.ts b/src/backend/wasmgc/program/native-realm.ts
+index 8db0aaec4a..13d719526e 100644
+--- a/src/backend/wasmgc/program/native-realm.ts
++++ b/src/backend/wasmgc/program/native-realm.ts
+@@ -1013,6 +1013,11 @@ export function fillNativeRealmResources(
+     k = owner.kernel;
+   if (tx.state !== "filling" || owner.phase !== "reserved" || !k) fail("invalid or duplicate canonical realm fill");
+   requireCompletedNativeStringValues(tx, pack.strings);
++  if ((globalThis as any).__IMAGE) {
++    fillNativeInvocationSubstrateResources(tx, pack.substrate);
++    owner.phase = "complete"; // PROTOTYPE #8374, throwaway
++    return fillNativeSourceObjectResources(tx, k.sourceObjects);
++  }
+   owner.phase = "filling";
+   try {
+     fillNativeInvocationSubstrateResources(tx, pack.substrate);
+@@ -1132,7 +1137,7 @@ export function requireCompletedNativeRuntimeSlots(
+ ): EmittedNativeRealmSlots | undefined {
+   if (!pack && !invocation) return undefined;
+   if (invocation) requireCompletedNativeInvocation(tx, invocation);
+-  if (pack) requireCompletedNativeRealmBootstrap(tx, pack);
++  if (pack && !(globalThis as any).__IMAGE) requireCompletedNativeRealmBootstrap(tx, pack);
+   const inventory = pack && owners.get(pack)!.inventory;
+   if (pack && !inventory) fail("realm inventory was never enumerated");
+   const sourceObjects = inventory?.sourceObjects ?? [];
+diff --git a/src/backend/wasmgc/resources/native-source-objects.ts b/src/backend/wasmgc/resources/native-source-objects.ts
+index 5c2b7b825c..b10db02c15 100644
+--- a/src/backend/wasmgc/resources/native-source-objects.ts
++++ b/src/backend/wasmgc/resources/native-source-objects.ts
+@@ -1518,6 +1518,18 @@ export function fillNativeSourceObjectResources(
+ ): ReadonlyMap<number, readonly Instr[]> {
+   const owner = requireOwner(tx, pack);
+   if (owner.filled) fail("duplicate canonical fill");
++  if ((globalThis as any).__IMAGE) {
++    // PROTOTYPE #8374, throwaway: only what the consumer's own bodies read.
++    const values = new Map<number, readonly Instr[]>();
++    for (const { feature } of pack.served) {
++      if (feature !== "js.object.intrinsic") continue;
++      const own = (owner.own.get(feature) ?? []).map(({ token }) => token.handle);
++      for (const { selector, value } of adapterOf(feature)?.body(owner.dependencies, tx, undefined, own).intrinsicValues ?? [])
++        values.set(selector, value);
++    }
++    owner.filled = true;
++    return values;
++  }
+   const { toPropertyDescriptor } = owner;
+   const handles: Helpers = toPropertyDescriptor && { toPropertyDescriptor: toPropertyDescriptor.handle };
+   if (toPropertyDescriptor)
+diff --git a/src/compiler.ts b/src/compiler.ts
+index d93bfb4c26..8d7c67902e 100644
+--- a/src/compiler.ts
++++ b/src/compiler.ts
+@@ -1407,7 +1407,9 @@ function finalizePipelineModule(
+   try {
+     if (input.preparedStartup && targetProfile.target === "standalone" && targetProfile.backend === "wasmgc") {
+       const request = options.propertyReadProfiling;
+-      encodingModule = finalizeInternalGcProgram(
++      const link = (globalThis as any).__LINK; // PROTOTYPE #8374, throwaway
++      if (link) encodingModule = link(mod);
++      else encodingModule = finalizeInternalGcProgram(
+         mod,
+         request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(baseline)) },
+       );
+diff --git a/src/compiler/ir-program-driver.ts b/src/compiler/ir-program-driver.ts
+index ccfd19c7b1..cf741c52a4 100644
+--- a/src/compiler/ir-program-driver.ts
++++ b/src/compiler/ir-program-driver.ts
+@@ -28,18 +28,23 @@ export function runIrProgramDriver(
+   const runtimePolicies =
+     input.runtimePolicies &&
+     (freezePreparedIrValue(input.runtimePolicies) as IrWholeProgramPreparationInput["runtimePolicies"]);
++  const mark = (globalThis as any).__MARK ?? (() => {}); // PROTOTYPE #8374, throwaway
++  mark("front");
+   const prepared = prepareWholeIrProgram({ ...input, policy, runtimePolicies });
++  mark("prepare");
+   if (prepared.kind === "invariant") throw new IrProgramDriverInvariantError(prepared);
+   if (prepared.kind === "unsupported") {
+     return Object.freeze({ kind: "unsupported", phase: "preparation", failure: prepared });
+   }
+   const accepted = acceptPreparedIrProgram(prepared.program, backendOptions);
++  mark("accept");
+   if (accepted.kind === "invariant") throw new IrProgramDriverInvariantError(accepted);
+   if (accepted.kind === "unsupported") {
+     return Object.freeze({ kind: "unsupported", phase: "acceptance", failure: accepted });
+   }
+   // C authenticates and consumes this exact token once. Exceptions stay fatal.
+   const emission = emitAcceptedIrProgram(accepted);
++  mark("emit");
+   validatePreparedStage("physical module", () => {
+     assertPhysicalModule(emission.module);
+     verifyEmittedLayout(emission);
+diff --git a/src/ir/dynamic/source-dynamic-contracts.ts b/src/ir/dynamic/source-dynamic-contracts.ts
+index dbbb2652e1..4c9b037482 100644
+--- a/src/ir/dynamic/source-dynamic-contracts.ts
++++ b/src/ir/dynamic/source-dynamic-contracts.ts
+@@ -658,7 +658,17 @@ export function programDynamicContracts(
+       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
+       : { functionCodeStrict };
+   };
+-  const receivers = receiverBindings(checker, sourceFiles, codeStrictness, literalCode);
++  let receivers = receiverBindings(checker, sourceFiles, codeStrictness, literalCode);
++  // PROTOTYPE #8374, throwaway: the other whole-program facts at their widest too.
++  const widest = !!(globalThis as any).__FULL_OBJECTS;
++  const without: string | undefined = (globalThis as any).__WITHOUT;
++  if (widest) {
++    const own: any = receivers;
++    receivers = Object.fromEntries(
++      ["closuresBindReceivers", "closuresReadArgumentsEntry", "ambientThisMayBeGlobal", "observesNewTarget", "coercesReceiver"]
++        .map((name) => [name, name === without ? own[name] : true]),
++    ) as any;
++  }
+   // A sloppy receiver binding can produce the realm global object or a primitive wrapper (OrdinaryCallBindThis).
+   const objects = receivers.coercesReceiver
+     ? {
+@@ -695,7 +705,7 @@ export function programDynamicContracts(
+   const legalizationProgram = (): LegalizationProgram =>
+     (program ??= {
+       objects,
+-      catches: sourceFiles.some(readsCatchPayload),
++      catches: (widest && without !== "catches") || sourceFiles.some(readsCatchPayload),
+       sharedBuiltinCaller: builtinCaller,
+       sharedToPrimitive: toPrimitiveOwner !== undefined,
+       observesNewTarget: receivers.observesNewTarget,
+diff --git a/src/ir/objects/source-plain-objects.ts b/src/ir/objects/source-plain-objects.ts
+index ce7c588e0b..ae3079345f 100644
+--- a/src/ir/objects/source-plain-objects.ts
++++ b/src/ir/objects/source-plain-objects.ts
+@@ -477,7 +477,7 @@ export function programObjects(
+   // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
+   // read its @@iterator), needs String.prototype held, but makes no String object.
+   if (iteratesString) realmFamilies.add("stringIterator");
+-  const mayHoldStringObjects = wrappers.has("String");
++  const mayHoldStringObjects = wrappers.has("String") || !!(globalThis as any).__FULL_OBJECTS;
+   if (callsStringMethods || iteratesString) {
+     wrappers.add("String");
+     realmFamilies.add("wrapper");
+@@ -487,6 +487,33 @@ export function programObjects(
+     wrappers.add("Number");
+     realmFamilies.add("wrapper");
+   }
++  // PROTOTYPE #8374, throwaway: named facts at their widest.
++  const full = (globalThis as any).__FULL_OBJECTS as undefined | Record<string, any>;
++  if (full) {
++    const f = (n: string) => full.flags.includes(n);
++    present ||= f("present"); functions ||= f("functions"); namesSymbol ||= f("namesSymbol"); iteratorKey ||= f("iteratorKey");
++    delegatesYield ||= f("delegatesYield"); derivedClasses ||= f("derivedClasses"); argumentsObjects ||= f("argumentsObjects");
++    reflectLists ||= f("reflectLists"); readsDescriptors ||= f("readsDescriptors"); globalObject ||= f("globalObject");
++    deletes ||= f("deletes"); createsFromPrototype ||= f("createsFromPrototype"); mathOwnProperties ||= f("mathOwnProperties");
++    if (f("mutableObjectStatics")) { readsObjectValue = true; foldsObjectStatic = false; }
++    full.families.forEach((x: any) => realmFamilies.add(x));
++    full.wrappers.forEach((w: any) => wrappers.add(w));
++    full.primitives.forEach((x: any) => familyPrototypes.add(x));
++    if (f("protoNames")) PROTOTYPE_METHOD_NAMES.forEach((n) => prototypeMethodNames.add(n));
++    if (f("methodValues")) VALUE_BUILTIN_NAMES.forEach((n) => methodValues.add(n));
++    if (full.methods) full.methods([...VALUE_BUILTIN_NAMES]).forEach((n: string) => methodValues.add(n));
++    if (f("statics")) [...HELD_OBJECT_STATICS, ...OBJECT_STATIC_NAMES].forEach((n) => (heldStatics as Set<string>).add(n));
++    regexpUnbuiltMatchParts.clear();
++  }
++  const sink = (globalThis as any).__FACTS_SINK;
++  if (sink) {
++    sink({
++      flags: Object.entries({ present, functions, namesSymbol, iteratorKey, delegatesYield, derivedClasses, argumentsObjects, reflectLists, readsDescriptors, globalObject, deletes, createsFromPrototype, mathOwnProperties, withEnvironment }).filter(([, v]) => v).map(([k]) => k),
++      families: [...realmFamilies], wrappers: [...wrappers], primitives: [...familyPrototypes], protoNames: [...prototypeMethodNames],
++      methodValues: [...methodValues], statics: [...heldStatics], regexpUnbuilt: [...regexpUnbuiltMatchParts], members: [...memberNames],
++    });
++    throw Error("FACTS_SINK");
++  }
+   return {
+     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
+     ...(reflectLists ? { reflectLists: true as const } : {}),
+diff --git a/src/ir/objects/to-primitive-helpers.ts b/src/ir/objects/to-primitive-helpers.ts
+index cd38e3c727..30880dae7f 100644
+--- a/src/ir/objects/to-primitive-helpers.ts
++++ b/src/ir/objects/to-primitive-helpers.ts
+@@ -6,6 +6,7 @@
+  * hold: a variant no site calls has no function, so it asks nothing of the program (its algorithm calls through the
+  * dispatcher, which a program with a closure that is not dispatchable cannot hold).
+  */
++import { liftOperationHelper } from "../program/operation-lift-proto.js";
+ import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
+ import type { IrFuncRef, IrFunction } from "../nodes.js";
+ import { F64 } from "../program/dynamic-value-types.js";
+@@ -25,6 +26,18 @@ export function liftToPrimitiveHelpers(
+   const helpers = new Map<string, IrFuncRef>();
+   const helperOf = ({ binding }: IrFuncRef): IrFuncRef | undefined => {
+     if (binding.kind !== "runtime") return undefined;
++    if (binding.symbol.startsWith("__ir_op_")) {
++      // PROTOTYPE #8374, throwaway
++      let op = helpers.get(binding.symbol);
++      if (op === undefined) helpers.set(binding.symbol, (op = liftOperationHelper(host, binding.symbol)!));
++      return op;
++    }
++    if (binding.symbol.startsWith("__ir_rung_")) {
++      let rung = helpers.get(binding.symbol);
++      if (rung === undefined)
++        helpers.set(binding.symbol, (rung = liftHelperFunction(host, binding.symbol.replace("__ir", "_"), binding.symbol, ["callee", "receiver", "args"])));
++      return rung;
++    }
+     const shared = sharedConversionFunction(binding.symbol);
+     if (shared === undefined) return undefined;
+     const { name, number } = shared;
+@@ -36,6 +49,9 @@ export function liftToPrimitiveHelpers(
+     return lifted;
+   };
+   const retargeted = functions.map((fn) => retargetCalls(fn, helperOf));
++  // PROTOTYPE #8374, throwaway: the operations an image holds for its consumers.
++  for (const symbol of ((globalThis as any).__OPWITNESS ?? []) as string[])
++    helperOf({ binding: { kind: "runtime", symbol } } as any);
+   // `host.lifted` grows while a helper's own calls are retargeted.
+   for (let next = 0; next < host.lifted.length; next++)
+     retargeted.push(retargetCalls(legalize(host.lifted[next]!), helperOf));
+diff --git a/src/ir/passes/inline-small.ts b/src/ir/passes/inline-small.ts
+index e4183d248a..5ecde73e40 100644
+--- a/src/ir/passes/inline-small.ts
++++ b/src/ir/passes/inline-small.ts
+@@ -426,6 +426,8 @@ function inlineBodySize(
+     callee.blocks.length !== 1 ||
+     provenanceBearingUnitIds.has(callee.unitId) ||
+     recursiveSet.has(callee.unitId) ||
++    // PROTOTYPE #8374, throwaway: a placeholder for the image's function.
++    ((globalThis as any).__IMAGE && /^__(op_|rung_|realm_builtin_caller|to_primitive_|array_to_|to_number_slow)/.test(callee.name)) ||
+     callee.generatorBufferSlot !== undefined ||
+     callee.closureSubtype !== undefined ||
+     callee.asyncPlan !== undefined ||
+diff --git a/src/ir/prepared-program/program-consumer.ts b/src/ir/prepared-program/program-consumer.ts
+index 36d72a98cc..dc6b842373 100644
+--- a/src/ir/prepared-program/program-consumer.ts
++++ b/src/ir/prepared-program/program-consumer.ts
+@@ -1109,6 +1109,7 @@ function reservePhysicalProgramSlots(
+   const { reservations, globalsByKey, resourcesByBinding, functionsByKey } = context;
+   for (const global of plan.definedGlobals) {
+     const reserved = reservations.reserveGlobal(global.bindingId, global.name, global.type, global.mutable);
++    (reserved.object as any).__own = true; // PROTOTYPE #8374, throwaway
+     globalsByKey.set(global.referenceKey, reserved);
+     resourcesByBinding.set(global.bindingId, reserved);
+   }
+@@ -1117,6 +1118,7 @@ function reservePhysicalProgramSlots(
+   const slotOwners = new Map<WasmFunction, IrUnitId>();
+   for (const declared of plan.functions) {
+     const reserved = reservations.reserveFunction(declared.bindingId, declared.name, physicalSignature(declared));
++    (reserved.object as any).__own = true; // PROTOTYPE #8374, throwaway
+     slots.set(declared.unitId, reserved);
+     slotOwners.set(reserved.object, declared.unitId);
+     functionsByKey.set(irCallableBindingKey({ kind: "unit", unitId: declared.unitId }), reserved);
+diff --git a/src/ir/program/dynamic-builtin-call.ts b/src/ir/program/dynamic-builtin-call.ts
+index cb8194a9f1..3ab751db62 100644
+--- a/src/ir/program/dynamic-builtin-call.ts
++++ b/src/ir/program/dynamic-builtin-call.ts
+@@ -8,6 +8,7 @@
+  * existed. None of them has a [[Construct]] ({@link heldNonConstructors}).
+  */
+ import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../runtime/contracts/native-realm-catalog.js";
++import { irRuntimeFuncRef } from "../core/callable-bindings.js";
+ import type { IrInstr, IrValueId } from "../core/nodes.js";
+ import type { Call } from "./builtin-method-algorithms.js";
+ import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
+@@ -55,7 +56,25 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
+     detached: true,
+     argumentVector: vector,
+   };
+-  const tests = [...functionMethodRungs(b.program), ...valueRungs(b.program)].map((rung) => () => rung.test(b, call));
++  // PROTOTYPE #8374, throwaway: a consumer of an image does not write the image's caller.
++  if ((globalThis as any).__IMAGE) return b.abort(instr, "image", instr.result!);
++  const inPlace = functionMethodRungs(b.program);
++  const values = valueRungs(b.program);
++  // PROTOTYPE #8374, throwaway: one function per built-in (#8455).
++  const own = instr.target.binding.kind === "runtime" ? /^__ir_rung_(\d+)$/.exec(instr.target.binding.symbol) : null;
++  const shared = (globalThis as any).__CANON && !own;
++  const tests = own
++    ? [() => values[+own[1]!]!.test(b, call as any)]
++    : [
++        ...inPlace.map((rung) => () => rung.test(b, call)),
++        ...values.map((rung, index) => () =>
++          shared
++            ? identityTest(b, instr, rung.ids, callee, (r) => [
++                { kind: "call", target: irRuntimeFuncRef(`__ir_rung_${index}`), args: [callee, receiver, vector], result: r, resultType: CARRIER } as any,
++              ])
++            : rung.test(b, call),
++        ),
++      ];
+   const fixed = (r: IrValueId): IrInstr[] => [
+     ...(tests.length === 0 ? [] : reads.flatMap((read) => read.instrs)),
+     ...builtinMethodChain(
+@@ -65,7 +84,7 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
+       CARRIER,
+     )(r),
+   ];
+-  if (!holdsFromCharCode(b.program)) return fixed(instr.result!);
++  if (own || !holdsFromCharCode(b.program)) return fixed(instr.result!);
+   return builtinMethodChain(
+     b,
+     [() => identityTest(b, instr, STRING_FROM_CHAR_CODE_ID, callee, (r) => fromCharCode(b, instr, vector, r))],
+diff --git a/src/ir/program/dynamic-value-legalization.ts b/src/ir/program/dynamic-value-legalization.ts
+index caa9f755bf..02c01454c3 100644
+--- a/src/ir/program/dynamic-value-legalization.ts
++++ b/src/ir/program/dynamic-value-legalization.ts
+@@ -1,4 +1,5 @@
+ // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
++import { liftingLower } from "./operation-lift-proto.js";
+ import { proxiesOf } from "./dynamic-proxy.js";
+ import { proxyInvoke, proxyBase } from "./dynamic-proxy-invocation.js";
+ import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
+@@ -97,7 +98,7 @@ import {
+   dynamicIteratorValue,
+ } from "./dynamic-iterator-record.js";
+ import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
+-import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
++import { dynamicPrototypeMethodCall, heldBuiltinRungs } from "./dynamic-prototype-methods.js";
+ import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
+ import { dynamicWithObject } from "./dynamic-object-constructors.js";
+ import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
+@@ -531,7 +532,7 @@ export function legalizeDynamicValues(
+           return comparisons.relational(instr, relational, [instr.args[0]!, instr.args[1]!], instr.result!);
+         if (symbol === IR_DYN_DELETE_STRICT_HELPER || symbol === IR_DYN_DELETE_SLOPPY_HELPER)
+           return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
+-        const helper = symbol === undefined ? undefined : HELPER_ALGORITHMS.get(symbol);
++        const helper = symbol === undefined ? undefined : symbol.startsWith("__ir_rung_") ? (dynamicBuiltinCall as any) : HELPER_ALGORITHMS.get(symbol);
+         if (helper !== undefined) return helper(objectStatics, instr);
+         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
+         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
+@@ -572,8 +573,12 @@ export function legalizeDynamicValues(
+         return instr.kind.startsWith("dyn.") ? gap(instr.kind) : [instr];
+     }
+   };
+-  const lower = (instr: IrInstr): IrInstr[] =>
+-    expandInvocation(objectStatics, mapNestedBuffers(instr, mapBuffer), expand).map(inCarrierForm);
++  // PROTOTYPE #8374, throwaway
++  let heldNames: Set<string | undefined> | undefined;
++  const lifted = liftingLower(fn, { types: types as any, definitions, kinds, admitted, consumed: typeofs.consumed, builtin: (name) => name === "call" || (heldNames ??= new Set(heldBuiltinRungs(program).map((r) => r.name))).has(name), stub: (i: any) => i.result === null ? [] : builders.abortAs(i, "image", i.result, i.resultType.kind === "dynamic" ? CARRIER : i.resultType) }, (instr) => [
++    ...expandInvocation(objectStatics, instr, expand),
++  ]);
++  const lower = (instr: IrInstr): IrInstr[] => lifted(mapNestedBuffers(instr, mapBuffer)).map(inCarrierForm);
+   // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
+   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
+   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
+diff --git a/src/ir/program/native-realm-requirements.ts b/src/ir/program/native-realm-requirements.ts
+index 456e9e65fd..2ae331cdd1 100644
+--- a/src/ir/program/native-realm-requirements.ts
++++ b/src/ir/program/native-realm-requirements.ts
+@@ -863,6 +863,8 @@ function calculate(
+     ...heldPrototypeMethods(access.uses),
+     ...heldSymbolKeyedValues(access.uses, families),
+   ]);
++  // PROTOTYPE #8374, throwaway: hold every value the catalog can hold.
++  if ((globalThis as any).__FULL_REALM) for (const id of NATIVE_VALUE_INTRINSICS) if (!(globalThis as any).__FULL_SKIP?.(id)) held.add(id);
+   const scriptProperties = program.startup.flatMap(({ bindings }) =>
+     bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
+   );
+diff --git a/src/ir/program/operation-lift-proto.ts b/src/ir/program/operation-lift-proto.ts
+new file mode 100644
+index 0000000000..cc2cd83ff5
+--- /dev/null
++++ b/src/ir/program/operation-lift-proto.ts
+@@ -0,0 +1,189 @@
++// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
++// PROTOTYPE #8374, throwaway: a dynamic operation of a source unit as a call of one shared function.
++import { directUses, forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
++import { irRuntimeFuncRef } from "../core/callable-bindings.js";
++import type { IrType } from "../core/types.js";
++import { liftSourceBody, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
++import { irUnitFuncRef } from "../callable-bindings.js";
++import { realmIntrinsicOfHelper } from "./dynamic-realm-calls.js";
++import type { CarrierKind } from "./dynamic-value-kinds.js";
++import { CARRIER } from "./dynamic-value-types.js";
++import { closureMethodArity } from "../core/closure-invocation-callables.js";
++
++type Defs = Map<IrValueId, IrInstr>;
++type Any = any;
++const G = globalThis as Any;
++interface Template {
++  readonly symbol: string;
++  readonly name: string;
++  readonly instr: IrInstr;
++  readonly params: readonly { type: IrType; kinds?: readonly CarrierKind[] }[];
++  /** For each operand in order: a parameter's index or the instructions that rebuild a constant. */
++  readonly operands: readonly (number | readonly IrInstr[])[];
++  readonly key?: readonly IrInstr[];
++  inline?: boolean;
++  tried?: boolean;
++  learned?: readonly CarrierKind[];
++}
++/** Names a constant read answers specially (`dynamic-member-access.ts` `constantRead`). */
++const NAMED = new Set<string>(["prototype", "length", "description", "constructor", "stack", "stackTraceLimit", "__proto__", "caller", "arguments", "name", "message"]);
++const templates: Map<string, Template> = (G.__OPT ??= new Map());
++const count = (instrs: readonly IrInstr[]): number => {
++  let n = 0;
++  for (const i of instrs) forEachInstrDeep(i, () => n++);
++  return n;
++};
++const uncoerced = (v: IrValueId, d: Defs): IrValueId => {
++  let i = d.get(v);
++  while (i?.kind === "coerce.to_externref") i = d.get((v = i.value));
++  return v;
++};
++function rebuild(v: IrValueId, d: Defs): readonly IrInstr[] | undefined {
++  const i = d.get(v) as Any;
++  if (!i) return undefined;
++  if (i.kind === "string.const" || i.kind === "const" || i.kind === "dyn.undefined") return [i];
++  if (i.kind === "box" || i.kind === "coerce.to_externref") {
++    const inner = rebuild(i.value, d);
++    return inner && [...inner, i];
++  }
++  if (i.kind === "call" && i.args.length === 0 && i.target.binding.kind === "runtime" && realmIntrinsicOfHelper(i.target.binding.symbol) !== undefined)
++    return [i];
++  return undefined;
++}
++function methodName(instr: Any, d: Defs): { name: string; key: readonly IrInstr[] } | undefined {
++  if (instr.kind !== "call" || closureMethodArity(instr.target.name) === undefined) return undefined;
++  const callee = d.get(uncoerced(instr.args[1], d)) as Any;
++  if (callee?.kind !== "dyn.member_get" || callee.recv !== uncoerced(instr.args[0], d)) return undefined;
++  const key = rebuild(callee.key, d);
++  const text = key?.[0] as Any;
++  return key && text.kind === "string.const" ? { name: text.value, key } : undefined;
++}
++/** The class an operation is ranked and switched by. */
++export function operationClass(instr: IrInstr, d: Defs): string {
++  const i = instr as Any;
++  if (i.kind === "dyn.construct") return rebuild(i.callee, d) ? "construct:realm" : "construct:value";
++  if (i.kind === "dyn.eq") return i.loose ? "eq:loose" : "eq:strict";
++  if (i.kind === "dyn.member_get" || i.kind === "dyn.member_set") return i.kind + (rebuild(i.key, d) ? ":const" : ":computed");
++  if (i.kind !== "call") return i.kind;
++  if (closureMethodArity(i.target.name) !== undefined) {
++    const m = methodName(i, d);
++    return m ? "method" : rebuild(i.args[1], d) ? "call:realm" : "call:value";
++  }
++  return i.target.binding.kind === "runtime" ? "helper:" + i.target.binding.symbol.replace(/%.*/, "%") : "call:direct";
++}
++const LIFTABLE = /^(dyn\.member_get|dyn\.member_set|construct|eq:loose|method|call:realm|call:value|helper:|dyn\.instanceof|dyn\.to_string|dyn\.to_number|dyn\.typeof|dyn\.object_tag)/;
++const strip = (i: Any): Any => ({ ...i, site: undefined, alloc: undefined, result: undefined, value: i.kind === "const" || i.kind === "string.const" ? i.value : undefined });
++const staticKey = (i: Any): string =>
++  JSON.stringify(strip(i), (k, v) => (typeof v === "bigint" ? `${v}n` : ["args", "recv", "key", "callee", "lhs", "rhs", "target"].includes(k) && i.kind !== "call" ? undefined : k === "args" ? undefined : v instanceof Set ? [...v] : v));
++const hash = (s: string): string => {
++  let a = 5381, b = 52711;
++  for (let i = 0; i < s.length; i++) { a = (a * 33) ^ s.charCodeAt(i); b = (b * 31) ^ s.charCodeAt(i); }
++  return (a >>> 0).toString(36) + (b >>> 0).toString(36);
++};
++const leaf = (i: IrInstr): boolean => { let n = 0; forEachInstrDeep(i, () => n++); return n === 1; };
++
++/** `lower`, with every liftable operation of a source unit as a call. */
++export function liftingLower(
++  fn: IrFunction,
++  c: { types: Map<IrValueId, IrType>; definitions: Defs; kinds: Any; admitted: readonly CarrierKind[]; consumed: ReadonlySet<IrValueId>; stub: (instr: IrInstr) => IrInstr[]; builtin: (name: string) => boolean },
++  lower: (instr: IrInstr) => IrInstr[],
++): (instr: IrInstr) => IrInstr[] {
++  const template = [...templates.values()].find((t) => fn.name === t.name);
++  if (template) {
++    // The helper's own operation: what the site knew of its operands.
++    template.params.forEach((p, n) => p.kinds && c.kinds.learn(fn.params[n]!.value, p.kinds));
++    const call = [...c.definitions.values()].find((i: Any) => i.__op) as Any ?? fn.blocks[0]!.instrs.find((i: Any) => i.__op);
++    if (template.key && call) {
++      const callee = uncoerced(call.args[1], c.definitions);
++      const key = (fn.blocks[0]!.instrs.filter((i: Any) => i.__key).at(-1) as Any).result;
++      c.definitions.set(callee, { kind: "dyn.member_get", recv: uncoerced(call.args[0], c.definitions), key, result: callee, resultType: { kind: "dynamic" } } as Any);
++    }
++  }
++  const lift: Set<string> | "all" | undefined = G.__LIFT;
++  if (template && G.__IMAGE) return (instr) => ((instr as Any).__op ? c.stub(instr) : []);
++  return (instr) => {
++    const simple = leaf(instr);
++    const cls = simple ? operationClass(instr, c.definitions) : "nested";
++    if (!lift || template || !simple || /^helper:(__ir_dyn_call_box|__ir_realm_intrinsic|__ir_realm_builtin_call|__ir_rung_\d+|__ir_array_literal)/.test(cls) || !LIFTABLE.test(cls) || (lift !== "all" && !lift.has(cls))) {
++      const out = lower(instr);
++      if (G.__RANK && simple) G.__RANK(cls, count(out), fn.name);
++      return out;
++    }
++    const uses = directUses(instr);
++    if ((instr as Any).result != null && c.consumed.has((instr as Any).result)) return lower(instr);
++    const params: { type: IrType; kinds?: readonly CarrierKind[]; value: IrValueId }[] = [];
++    // Canonical: the set of helpers is finite, so an image can hold it. A constant stays one only where the operation
++    // selects its algorithm by it (a realm constructor); a site's knowledge of kinds is dropped.
++    const canon = !!G.__CANON;
++    const i = instr as Any;
++    const selects = (v: IrValueId): boolean =>
++      !canon || (v === i.callee) || (i.kind === "call" && i.args[1] === v && closureMethodArity(i.target.name) !== undefined) || (i.kind === "dyn.member_get" && v === i.key && NAMED.has((rebuild(v, c.definitions)?.[0] as Any)?.value));
++    const operands = uses.map((v) => {
++      const constant = selects(v) ? rebuild(v, c.definitions) : undefined;
++      if (constant) return constant;
++      const known = c.kinds.kindsOf(v) as readonly CarrierKind[];
++      const type = c.types.get(v)!;
++      params.push({ value: v, type, ...(type?.kind === "dynamic" && !canon && known.length < c.admitted.length ? { kinds: known } : {}) });
++      return params.length - 1;
++    });
++    if (params.some(({ type }) => !(type?.kind === "dynamic" || type?.kind === "string" || (type?.kind === "val" && ["f64", "i32", "externref"].includes(type.val.kind))))) return lower(instr);
++    const named = methodName(instr, c.definitions);
++    const method = named && (!canon || c.builtin(named.name)) ? named : undefined;
++    const resultType = (instr as Any).resultType as IrType | null;
++    const text = [staticKey(instr), JSON.stringify((instr as Any).kind === "call" ? (instr as Any).target.name : ""), ...operands.map((o) => (typeof o === "number" ? `#${o}` : o.map(staticKey).join())), ...params.map((p) => JSON.stringify([p.type, p.kinds], (k, v) => (typeof v === "bigint" ? `${v}n` : v))), method?.name ?? "", JSON.stringify(resultType)].join("|");
++    const id = hash(text);
++    const symbol = `__ir_op_${id}`;
++    if (G.__OPKEYS) G.__OPKEYS(symbol, cls, text);
++    let t = templates.get(symbol);
++    if (!t) {
++      t = { symbol, name: `__op_${(cls === "method" && !method ? "call:value" : cls).replace(/\W+/g, "_")}_${method?.name ?? ""}_${id}`, instr, params: params.map(({ type, kinds }) => ({ type, ...(kinds ? { kinds } : {}) })), operands, ...(method ? { key: method.key } : {}) };
++      templates.set(symbol, t);
++    }
++    if (!t.tried && !G.__IMAGE) {
++      // A refusal stays the site's; a small expansion stays in place.
++      const out = lower(instr);
++      t.tried = true;
++      const learned = (instr as Any).result == null ? undefined : (c.kinds.kindsOf((instr as Any).result) as readonly CarrierKind[]);
++      if (learned && learned.length < c.admitted.length) t.learned = learned;
++      if (count(out) <= (G.__LIFT_MIN ?? 24)) { t.inline = true; return out; }
++    } else if (t.inline) return lower(instr);
++    if (t.learned) c.kinds.learn((instr as Any).result, t.learned);
++    const type = resultType?.kind === "dynamic" ? CARRIER : resultType;
++    const site = instr.site === undefined ? {} : { site: instr.site };
++    if (G.__RANK) G.__RANK(cls + " (call)", 1, fn.name);
++    return [{ kind: "call", target: irRuntimeFuncRef(symbol), args: params.map((p) => p.value), result: (instr as Any).result ?? null, resultType: type, ...site } as Any];
++  };
++}
++
++/** The shared function of an operation symbol, lifted into `host`. */
++export function liftOperationHelper(host: LiftedFunctionHost, symbol: string) {
++  const t = templates.get(symbol);
++  if (!t) return undefined;
++  const parameters = t.params.map((p, i) => [`p${i}`, p.type] as const);
++  const resultType = (t.instr as Any).resultType as IrType | null;
++  return irUnitFuncRef(
++    liftSourceBody(host, t.name, parameters, resultType ? [resultType] : [], (builder, args) => {
++      const b = builder as Any;
++      const fresh = (type: IrType | null) => { const v = b.allocator.fresh(); if (type) b.valueTypes.set(v, type); return v as IrValueId; };
++      const put = (instrs: readonly IrInstr[], mark?: string) => {
++        let last: IrValueId = undefined as Any;
++        for (const i of instrs as readonly Any[]) {
++          const result = fresh(i.resultType);
++          b.pushInstr({ ...i, site: undefined, ...(i.alloc === undefined ? {} : { alloc: b.allocId("string", i.resultType) }), ...(i.kind === "box" || i.kind === "coerce.to_externref" ? { value: last } : {}), result, ...(mark ? { [mark]: true } : {}) });
++          last = result;
++        }
++        return last;
++      };
++      const values = t.operands.map((o) => (typeof o === "number" ? args[o]! : put(o)));
++      if (t.key) put(t.key, "__key");
++      const old = directUses(t.instr);
++      const map = new Map(old.map((v, i) => [v, values[i]!]));
++      const result = resultType ? fresh(resultType) : null;
++      const i = { ...(t.instr as Any), site: undefined, ...((t.instr as Any).alloc === undefined ? {} : { alloc: b.allocId("string", resultType) }), result, __op: true };
++      for (const f of ["value", "recv", "key", "callee", "lhs", "rhs", ...(i.kind === "dyn.instanceof" ? ["target"] : [])]) if (typeof i[f] === "number") i[f] = map.get(i[f]);
++      if (i.args) i.args = values.slice(values.length - i.args.length);
++      b.pushInstr(i);
++      builder.terminate({ kind: "return", values: result === null ? [] : [result] });
++    }),
++  );
++}
+diff --git a/src/wasm/physical/module-reservations.ts b/src/wasm/physical/module-reservations.ts
+index 9d4bd56097..6b98f9d844 100644
+--- a/src/wasm/physical/module-reservations.ts
++++ b/src/wasm/physical/module-reservations.ts
+@@ -1027,6 +1027,18 @@ export class PhysicalModuleReservations {
+ 
+   /** Only completed, unchanged actual resources contribute to this census. */
+   seal(): PhysicalModuleCensus {
++    // PROTOTYPE #8374, throwaway: a body the image holds is a stub in its consumer.
++    if ((globalThis as any).__IMAGE)
++      for (const token of this.#tokens) {
++        if (token.kind === "function" && !this.#filledFunctions.has(token)) {
++          (token.object as any).__stub = true;
++          this.fillFunction(token, { locals: [], body: [{ op: "unreachable" }] });
++        }
++        if (token.kind === "global" && !this.#filledGlobals.has(token)) {
++          (token.object as any).__stub = true;
++          this.#filledGlobals.set(token, { init: token.object.init, text: this.#snapshot(token.object.init) });
++        }
++      }
+     this.#closePhase("filling");
+     for (const token of this.#tokens) {
+       if (token.kind === "function" && !this.#filledFunctions.has(token))

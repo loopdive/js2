@@ -33,3 +33,38 @@ if (Temporal === 1) {
   });
   __shape(Object.getOwnPropertyDescriptors({}));
 }
+function __shapeArgs(a, b) {
+  for (var k in a) {
+    if (k === b) return arguments.length;
+  }
+  return arguments.length + (this === a ? 1 : 0);
+}
+if (Temporal === 1) {
+  __shapeArgs({});
+  __shapeArgs({}, "x");
+  __shape(__shapeArgs);
+  __shapeArgs.apply(null, [1, 2]);
+  new __shapeArgs(1);
+  try {
+    __shape(1);
+  } catch (e) {
+    __shape(e);
+  }
+}
+function __countArgs(a, b, c, d) {
+  if (arguments.length > 2) {
+    return d;
+  }
+  return arguments.length > 1 ? b : a;
+}
+function __argsObject() {
+  return arguments;
+}
+if (Temporal === 1) {
+  __countArgs(Temporal, "x");
+  __countArgs(__shape, Temporal, 1);
+  __shape(__countArgs);
+  __countArgs(Temporal, 1, 2, 3, 4);
+  __shape(__argsObject);
+  __argsObject(Temporal, 1);
+}
