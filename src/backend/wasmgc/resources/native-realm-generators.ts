@@ -5,17 +5,28 @@
  * generator function's factory calls with its suspended frame (`prepared-native-generator-frame.ts`); and the rows of
  * `js.object.generator-*` ({@link GENERATOR_STORAGE_ROWS}).
  */
-import { GENERATOR_PROTOTYPE_ID, REALM_BRAND } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
+  ASYNC_GENERATOR_PROTOTYPE_ID,
+  GENERATOR_PROTOTYPE_ID,
+  REALM_BRAND,
+} from "../../../runtime/contracts/native-realm-catalog.js";
+import type { SuspensionMark } from "../../../shared/contracts/frame-auxiliaries.js";
+import {
+  buildAsyncGeneratorCreate,
+  buildAsyncGeneratorRecord,
   buildGeneratorCreate,
-  buildGeneratorDelegated,
   buildGeneratorDone,
+  buildGeneratorMarked,
   buildGeneratorResume,
   type GeneratorOperands,
 } from "../../../runtime/wasmgc/values/realm-generator-bodies.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
-import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
+import {
+  heldPrototype,
+  nativeBuiltinFunctionOperands,
+  type NativeBuiltinFunctionReservations,
+} from "./native-builtin-functions.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 
 const EXT = { kind: "externref" } as const;
@@ -53,8 +64,6 @@ export function reserveNativeRealmGenerators(tx: PhysicalModuleReservations, key
     functions: Object.freeze([create]),
     fill(kernel: NativeBuiltinFunctionReservations, layouts: NativeObjectLayoutReservations): void {
       const { objects, initializer, match, text } = nativeBuiltinFunctionOperands(tx, kernel);
-      const prototype = objects.find(({ id }) => id === GENERATOR_PROTOTYPE_ID);
-      if (!prototype) throw new Error("native realm generators: %GeneratorPrototype% is not held");
       tx.fillFunction(
         create,
         buildGeneratorCreate({
@@ -62,7 +71,7 @@ export function reserveNativeRealmGenerators(tx: PhysicalModuleReservations, key
           objectTypeIdx: layouts.object.typeIndex,
           mapTypeIdx: layouts.propMap.typeIndex,
           initializer,
-          prototype: prototype.global,
+          prototype: heldPrototype(objects, GENERATOR_PROTOTYPE_ID),
           brand: REALM_BRAND.generator,
           get: kernel.functions.get.handle,
           match,
@@ -83,6 +92,8 @@ const operandsOf = (tx: PhysicalModuleReservations, carrier: TypeReservation, st
 export interface GeneratorStorageDependencies {
   /** Where the realm holds generator objects: their carrier and step type. */
   readonly generators?: Pick<NativeRealmGenerators, "carrier" | "stepTypeIdx">;
+  readonly layouts: NativeObjectLayoutReservations;
+  readonly kernel: NativeBuiltinFunctionReservations;
 }
 
 function storageOperands(
@@ -93,7 +104,14 @@ function storageOperands(
   return operandsOf(tx, generators.carrier, generators.stepTypeIdx);
 }
 
-/** The rows of `js.object.generator-*` (`realm-generator-bodies.ts`). */
+/** The row asking whether a generator's last resume stopped at a suspension with `mark`. */
+const markedRow = (mark: SuspensionMark) => ({
+  signature: { params: [EXT], results: [I32] },
+  body: (dependencies: GeneratorStorageDependencies, tx: PhysicalModuleReservations) =>
+    buildGeneratorMarked(storageOperands(dependencies, tx), mark),
+});
+
+/** The rows of `js.object.generator-*` and (#8386) the async generator objects' (`realm-generator-bodies.ts`). */
 export const GENERATOR_STORAGE_ROWS = {
   "js.object.generator-resume": {
     signature: { params: [EXT, EXT, I32], results: [EXT] },
@@ -105,9 +123,24 @@ export const GENERATOR_STORAGE_ROWS = {
     body: (dependencies: GeneratorStorageDependencies, tx: PhysicalModuleReservations) =>
       buildGeneratorDone(storageOperands(dependencies, tx)),
   },
-  "js.object.generator-delegated": {
-    signature: { params: [EXT], results: [I32] },
+  "js.object.generator-delegated": markedRow("delegated"),
+  "js.object.generator-awaited": markedRow("awaited"),
+  "js.object.create-async-generator": {
+    signature: { params: [EXT], results: [EXT] },
+    body: (dependencies: GeneratorStorageDependencies, tx: PhysicalModuleReservations) => {
+      const { objects, initializer } = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
+      return buildAsyncGeneratorCreate({
+        ...storageOperands(dependencies, tx),
+        objectTypeIdx: dependencies.layouts.object.typeIndex,
+        mapTypeIdx: dependencies.layouts.propMap.typeIndex,
+        initializer,
+        prototype: heldPrototype(objects, ASYNC_GENERATOR_PROTOTYPE_ID),
+      });
+    },
+  },
+  "js.object.async-generator-record": {
+    signature: { params: [EXT], results: [EXT] },
     body: (dependencies: GeneratorStorageDependencies, tx: PhysicalModuleReservations) =>
-      buildGeneratorDelegated(storageOperands(dependencies, tx)),
+      buildAsyncGeneratorRecord(storageOperands(dependencies, tx)),
   },
 } as const;

@@ -45,6 +45,8 @@ export interface DynamicPatternHost<Leaf> {
   readonly funcName: string;
   /** (#8109) An array pattern iterates by the protocol (`iteratesByProtocol`), else as a realm array. */
   readonly iteratesByProtocol: boolean;
+  /** (#8412) Runs behind the `try` of each array pattern that iterates by the protocol. */
+  readonly iterated?: () => void;
 }
 
 /** A caught value may be any iterable. Array patterns need its actual iterator. */
@@ -95,6 +97,7 @@ function lowerPattern<Pattern, Leaf>(pattern: Pattern, source: IrValueId, walk: 
   }
   if (walk.host.iteratesByProtocol) {
     iterateDynamic(builder, source, (iteration) => lowerArrayElements(shape, iteration, walk));
+    walk.host.iterated?.();
     return;
   }
   const array = builder.emitCall(irRuntimeFuncRef(IR_DYN_FOR_OF_ARRAY), [source], irDynamic())!;

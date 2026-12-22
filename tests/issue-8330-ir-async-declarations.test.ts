@@ -5,7 +5,7 @@
 // node runs the same source, and the lines (so the order of the jobs) must agree. A sync declaration whose inferred
 // result is a Promise is a function value too: only a host export presents a Promise slot.
 import { afterEach, expect, it, vi } from "vitest";
-import { abortBodies, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortBodies, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -82,18 +82,5 @@ f = other;
 g(1).then(function (v) { print(v); });
 g(4).then(function (v) { print(v); });
 print(f(3));`),
-  SLOW,
-);
-
-it.each([
-  "async function* g() {} print(typeof g.prototype);",
-  "function* sg() {} async function* g() { yield 1; } g.prototype = sg.prototype; print(g().next().value);",
-])(
-  "an async generator declaration is refused, not run as a sync generator: %s",
-  async (source) => {
-    expect(await refusal(source, runnerOptions())).toContain(
-      "complete synchronous numeric or Boolean function declarations are required",
-    );
-  },
   SLOW,
 );

@@ -8,7 +8,7 @@
  * - (#7840) A class takes part in the value path when it has member units, a read of its binding, or is an expression.
  *   Such a class is refused when it is not a top-level declaration or a top-level or self-contained expression in a program's
  *   only source (#7842), off the standalone native lane, or for a member the path does not make yet: a field, a
- *   static block, a private name, an async method, or a static method named `constructor`. A read of its
+ *   static block, a private name, or a static method named `constructor`. A read of its
  *   binding must follow the class statement (its TDZ, #7842), and nothing may write it.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
@@ -29,6 +29,7 @@ import { isClassDefinition } from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
+import { asyncEntryCanThrow } from "../async/generator-selection.js";
 import { selfContainedClass } from "./class-accessor-safety.js";
 import { classHeritage, isDerivedConstructor } from "./derived-constructors.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
@@ -228,7 +229,7 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
     if (member.parameters.some(isParameterProperty)) return "a parameter property";
   } else {
     if (ts.isPrivateIdentifier(member.name)) return "a private name";
-    if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Async) return "an async method";
+    if (asyncEntryCanThrow(member)) return "an async method whose parameter binding can throw";
     // (#8159) The inventory owns a function made in a computed key by the class, which is no unit to lift it in.
     if (evaluatedKey(member.name) && holds(member.name, ts.isFunctionLike))
       return "a computed key that makes a function";

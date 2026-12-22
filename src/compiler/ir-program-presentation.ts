@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isAsyncFunction } from "../ir/async/generator-selection.js";
 import {
   createsFunctionObjects,
   exportCarrierProjection,
@@ -10,8 +11,6 @@ import {
   isClassValueDeclaration,
   valueBindingName,
 } from "../ir/functions/function-declaration-values.js";
-import { isAsyncFunction } from "../ir/async/generator-selection.js";
-import { hasAsyncModifier } from "../ir/async/promise-delay.js";
 import { isClassMemberDeclaration } from "../ir/classes/class-values.js";
 import { newTargetParameter } from "../ir/functions/this-binding.js";
 import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
@@ -407,9 +406,9 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         // (#8330) A Promise result is a host export's presentation: inside the program its declaration is a function
         // value whose call answers the promise object.
         const presented = signature?.result === "promise" && !hostExport ? undefined : signature;
-        // (#8038) A sync generator is a function value too: its call answers a generator object; (#8330) so is an
+        // (#8038, #8386) A generator is a function value too: its call answers a generator object; (#8330) so is an
         // async function where the lane makes function objects.
-        const value = !hasAsyncModifier(node) || (createsFunctionObjects(input.policy) && isAsyncFunction(node));
+        const value = createsFunctionObjects(input.policy) || !isAsyncFunction(node);
         if (!presented && (hostExport ? exportsAsValue(input.checker, node, input) : value))
           declarations.push(Object.freeze({ ...loc, slots: "none" }));
         else if (!presented)
