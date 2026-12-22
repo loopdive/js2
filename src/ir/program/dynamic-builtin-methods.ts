@@ -16,6 +16,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { IR_CLOSURE_BOUND } from "../core/closure-invocation-callables.js";
 import {
   ARRAY_TO_STRING_ID,
+  REGEXP_TO_STRING_ID,
   ERROR_TO_STRING_ID,
   WRAPPER_DATA,
   WRAPPER_OF_PRIMITIVE,
@@ -41,6 +42,7 @@ import {
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { arrayToString } from "./dynamic-array-join.js";
+import { regexpToString } from "./regexp-to-string.js";
 import { objectTagOf } from "./dynamic-object-tag.js";
 import { numberToStringRadix, type RadixArgument } from "./number-to-string-radix.js";
 import { bigintMethodAnswer } from "./dynamic-bigint.js";
@@ -299,7 +301,7 @@ export interface ConversionMethod {
  * The realm's conversion methods a method read under `name` may be, in the order a call tests them:
  * Error.prototype.toString where a value may be an error, a wrapper prototype's `valueOf` / `toString` where a value
  * may be a wrapper, (#7732, #7934) a family primitive's prototype's where a value may be a BigInt or a Symbol, (#7574) Object.prototype's where the
- * program can obtain the root. The one list OrdinaryToPrimitive,
+ * program can obtain the root, (#8424) RegExp.prototype.toString where a value may be a RegExp. The one list OrdinaryToPrimitive,
  * P1's call, the object tag and (#7557) the built-in caller share.
  */
 export function conversionMethods(program: LegalizationProgram, name: string): ConversionMethod[] {
@@ -350,6 +352,21 @@ export function conversionMethods(program: LegalizationProgram, name: string): C
             test: (b: BuiltinMethodBuilders, call: ConversionCall) =>
               identityTest(b, call.instr, ARRAY_TO_STRING_ID, call.method, (r) =>
                 arrayToString(b, call.instr, call.receiver, thisValueKinds(b, call), r),
+              ),
+          },
+        ]
+      : []),
+    ...(name === "toString" && holdsFamily(program, "regexp")
+      ? [
+          {
+            ids: [REGEXP_TO_STRING_ID],
+            test: (b: BuiltinMethodBuilders, call: ConversionCall) =>
+              identityTest(
+                b,
+                call.instr,
+                REGEXP_TO_STRING_ID,
+                call.method,
+                regexpToString(b, call.instr, call.receiver, thisValueKinds(b, call)),
               ),
           },
         ]
