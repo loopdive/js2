@@ -51,6 +51,7 @@ import {
   GENERATOR_OBJECT_IDS,
   DEFAULT_ITERATORS,
   iteratorNextId,
+  ITERATOR_METHOD_IDS,
   LAZY_ITERATOR_IDS,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
@@ -414,11 +415,16 @@ const pinnedMembers =
   };
 /**
  * (#8121) The iterator helpers a key of the program reaches on %IteratorPrototype%, which both iterator families' chains
- * pass: each held instead of missing; (#8358) and %Iterator%'s statics, which a list of its own names reaches too.
+ * pass: each held instead of missing; (#8358) and %Iterator%'s statics, which a list of its own names reaches too;
+ * (#8371) and those the built-in caller compares its callee with.
  */
-const iteratorHelpers = (uses: readonly Use[]): readonly string[] => {
+const iteratorHelpers = (uses: readonly Use[], named: ReadonlySet<string>): readonly string[] => {
   const methods = pinDataMethods(uses);
-  return [...methods(ITERATOR_PROTOTYPE_ID, "computed"), ...methods(ITERATOR_ID, "static")];
+  return [
+    ...methods(ITERATOR_PROTOTYPE_ID, "computed"),
+    ...methods(ITERATOR_ID, "static"),
+    ...ITERATOR_METHOD_IDS.filter((id) => named.has(id)),
+  ];
 };
 /** The `NATIVE_VALUE_INTRINSICS` ids of the constructors `names` and their members (`%String%`, `%String.x%`). */
 const familyIntrinsics = (names: readonly string[]): readonly string[] =>

@@ -99,6 +99,7 @@ import {
   reachesIteratorPrototype,
   holdsRegExpExec,
   type LegalizationProgram,
+  type ProgramObjects,
 } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
@@ -168,13 +169,32 @@ const identityRung = (
   test: (b, call) => identityTest(b, call.instr, id, call.callee, (r) => algorithm(b, call, r)),
 });
 
-/** (#8358) The rungs of the %IteratorPrototype% helpers of `helpers`, by name. */
-const iteratorHelperRungs = (helpers: Readonly<Record<string, Helper>>): BuiltinRung[] =>
-  Object.entries(helpers).map(([name, helper]) =>
-    identityRung(realmMethodId("IteratorPrototype", name), (b, call, r) => iteratorHelper(b, name, helper, call, r), {
-      name,
-    }),
+/** (#8358) The rung of the %IteratorPrototype% helper `name`, answered at the sites `named` tells. */
+const iteratorHelperRung = (name: string, helper: Helper, named: Pick<BuiltinRung, "name">): BuiltinRung =>
+  identityRung(
+    realmMethodId("IteratorPrototype", name),
+    (b, call, r) => iteratorHelper(b, name, helper, call, r),
+    named,
   );
+
+/**
+ * (#8371) The rungs of the lazy helpers and Iterator.from the source may reach, and of the methods of what they make.
+ * They have no name, so only the realm's caller holds their bodies: `map`, `filter` and `from` are most often an
+ * Array's, whose sites would each hold one.
+ */
+function lazyIteratorRungs({ lazyIteratorNames, methodValues }: ProgramObjects): BuiltinRung[] {
+  const reached = (name: string): boolean => lazyIteratorNames.has(name) || methodValues.has(name);
+  return [
+    ...Object.entries(LAZY_HELPERS).flatMap(([name, helper]) =>
+      reached(name) ? [iteratorHelperRung(name, helper, {})] : [],
+    ),
+    ...(reached("from") ? [identityRung(realmMethodId("Iterator", "from"), iteratorFrom, {})] : []),
+    ...LAZY_ITERATOR_METHODS.flatMap((method) => [
+      identityRung(lazyIteratorMethodId("helper", method), HELPER_METHODS[method], {}),
+      identityRung(lazyIteratorMethodId("wrapper", method), WRAPPER_METHODS[method], {}),
+    ]),
+  ];
+}
 
 /**
  * Whether a value of the program may be `rung`'s built-in: the source reads its name as a value
@@ -419,19 +439,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...heldIteratorNexts(program).map(([id, next]) => identityRung(id, next, { name: "next" })),
     // (#8358) %IteratorPrototype%'s helpers.
-    ...(reachesIteratorPrototype(program) ? iteratorHelperRungs(EAGER_HELPERS) : []),
-    // (#8371) The lazy ones and Iterator.from; the methods of what they make have no name, so only the realm's caller
-    // holds their bodies.
-    ...(holdsFamily(program, "lazyIterator")
-      ? [
-          ...iteratorHelperRungs(LAZY_HELPERS),
-          identityRung(realmMethodId("Iterator", "from"), iteratorFrom, { name: "from" }),
-          ...LAZY_ITERATOR_METHODS.flatMap((method) => [
-            identityRung(lazyIteratorMethodId("helper", method), HELPER_METHODS[method], {}),
-            identityRung(lazyIteratorMethodId("wrapper", method), WRAPPER_METHODS[method], {}),
-          ]),
-        ]
+    ...(reachesIteratorPrototype(program)
+      ? Object.entries(EAGER_HELPERS).map(([name, helper]) => iteratorHelperRung(name, helper, { name }))
       : []),
+    ...(holdsFamily(program, "lazyIterator") ? lazyIteratorRungs(objects) : []),
     // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`, where the source spells its key.
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
       ? [identityRung(ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {})]

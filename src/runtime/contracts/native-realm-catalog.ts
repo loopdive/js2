@@ -629,6 +629,8 @@ export const LAZY_ITERATOR_IDS = LAZY_ITERATOR_KINDS.flatMap((kind) => [
 ]);
 const ITERATOR_STATIC_IDS = ITERATOR_STATICS.map(([name]) => realmMethodId("Iterator", name));
 const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map(([name]) => realmMethodId("IteratorPrototype", name));
+/** (#8371) The methods of %Iterator% and of %IteratorPrototype%. */
+export const ITERATOR_METHOD_IDS: readonly string[] = [...ITERATOR_STATIC_IDS, ...ITERATOR_HELPER_IDS];
 export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
@@ -1693,12 +1695,16 @@ function generatorRows(): NativeRealmIntrinsic[] {
  * `next`, each held on its own; (#8126) §24.1.5.2, §24.2.5.2: %MapIteratorPrototype% and %SetIteratorPrototype% alike;
  * (#8129) §22.1.5.1: %StringIteratorPrototype% alike; (#8371) the iterators made over another, with `return`.
  */
+interface IteratorObjectMethods {
+  readonly names?: readonly string[];
+  /** What a method requires of the objects it iterates over. */
+  readonly iterates?: readonly string[];
+}
 function iteratorObjectRows(
   { prototype, tag }: { readonly prototype: string; readonly tag?: string },
-  names: readonly string[] = ITERATOR_OBJECT_METHODS,
+  { names = ITERATOR_OBJECT_METHODS, iterates = [] }: IteratorObjectMethods = {},
 ): NativeRealmIntrinsic[] {
-  const typedArrays = prototype === ITERATOR_OBJECTS.Array.prototype;
-  const requires = ["RequireInternalSlot", ...(typedArrays ? ["TypedArrayLength"] : []), "CreateIterResultObject"];
+  const requires = ["RequireInternalSlot", ...iterates, "CreateIterResultObject"];
   const methods = names.map((name): Method => [name, 0, requires]);
   return [
     ordinaryObject(
@@ -1905,8 +1911,12 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...regexpRows(),
     ...KEYED_COLLECTIONS.flatMap(collectionRows),
     ...generatorRows(),
-    ...Object.values(ITERATOR_OBJECTS).flatMap((family) => iteratorObjectRows(family)),
-    ...Object.values(LAZY_ITERATOR_OBJECTS).flatMap((family) => iteratorObjectRows(family, LAZY_ITERATOR_METHODS)),
+    ...Object.entries(ITERATOR_OBJECTS).flatMap(([kind, family]) =>
+      iteratorObjectRows(family, kind === "Array" ? { iterates: ["TypedArrayLength"] } : {}),
+    ),
+    ...Object.values(LAZY_ITERATOR_OBJECTS).flatMap((family) =>
+      iteratorObjectRows(family, { names: LAZY_ITERATOR_METHODS }),
+    ),
     ...proxyRows(),
     ...bufferRows(
       "ArrayBuffer",
