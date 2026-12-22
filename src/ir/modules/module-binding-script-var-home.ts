@@ -19,9 +19,9 @@
  * carrier cannot hold yet is refused at its store, not here. A string home
  * needs the presentation's string policies (#7354 Str).
  *
- * (#7831, #8436) A top-level `let`/`const` has the same `dynamic` home on that lane, unless it holds only the numbers,
- * booleans or strings its checker type says; the resolver types those. (#8413) So a Map has it too: only the ordinary
- * pipeline stores its native struct. The binding's TDZ global, not a reads proof, guards a read before its initializer.
+ * (#7831) A top-level `let`/`const` of a type the resolver has no typed storage for, (#8413) a Map too, or (#8508) one of
+ * whose values, the first or a later store, may be the dynamic value or of another type, has the same `dynamic` home on
+ * that lane. The binding's TDZ global, not a reads proof, guards a read before its initializer.
  *
  * Not shared with codegen's classifier: that one reads back the slot legacy's
  * allocation chose (including legacy's own zero for an unwritten typed slot),
@@ -42,6 +42,9 @@ import {
 } from "./module-bindings.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { moduleDeclares } from "./module-declares.js";
+
+/** The types the resolver has a typed `let`/`const` storage for: none for a union of them or a BigInt. */
+const TYPED_LEXICAL_STORAGE = ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.StringLike;
 
 /**
  * The `scriptVarHome` and (#7831) `lexicalHome` resolver options of a pipeline whose IR owns every top-level
@@ -88,14 +91,16 @@ export function irOwnedScriptVarHome(
   return (declaration) => {
     if (!isNamedBinding(declaration)) return undefined;
     const leaf = ts.isBindingElement(declaration);
-    // (#7831) A `let`/`const` stores no hoisted `undefined` and has one declarator: only the startup and value rules.
+    // (#7831) A `let`/`const` stores no hoisted `undefined` and has one declarator: only the startup and store rules.
     // (#7953) A pattern leaf holds what a [[Get]] answered, whatever the checker types it.
-    if (moduleBindingLexicalFlags(declaration) !== 0)
+    if (moduleBindingLexicalFlags(declaration) !== 0) {
+      const typed = (checker.getTypeAtLocation(declaration.name).flags & TYPED_LEXICAL_STORAGE) !== 0;
       return storesDynamic &&
         ownsStartup(declaration) &&
-        (leaf || (declaration.type === undefined && (!isScalar(checker, declaration) || storesDynamic(declaration))))
+        (leaf || (declaration.type === undefined && (!typed || storesDynamic(declaration))))
         ? "dynamic"
         : undefined;
+    }
     if (storesDynamic && isBareFunctionVar(declaration)) return undefined;
     // (#7354 Fa, N1) The var's home would not hold the hoisted function, and a direct call of the name binds the
     // declaration: a var sharing its name with a function declaration has no sound home.
@@ -147,13 +152,6 @@ function entryExportsOnlyLocalBindings(checker: ts.TypeChecker, entry: ts.Source
   } catch {
     return false;
   }
-}
-
-/** The binding's checker type is a number, boolean or string, or a union of them: the kinds the resolver types itself. */
-function isScalar(checker: ts.TypeChecker, { name }: NamedVariableDeclaration): boolean {
-  const type = checker.getTypeAtLocation(name);
-  const scalar = ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.StringLike;
-  return (type.isUnion() ? type.types : [type]).every((part) => (part.flags & scalar) !== 0);
 }
 
 function isNamedBinding(

@@ -76,7 +76,7 @@ export interface SourceDynamicProvenance {
  * unannotated-result contract, which asks `carries` of each returned value; `parameterIsDynamic` the parameter contract.
  */
 export function sourceDynamicProvenance(
-  { checker, oracle }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle },
+  { checker, oracle = checkerOracleOf(checker) }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle },
   startupSources: readonly ts.SourceFile[],
   pristine: (identifier: ts.Identifier) => boolean,
   dynamicCarrier: boolean,
@@ -96,23 +96,30 @@ export function sourceDynamicProvenance(
     isAssignedByPatternOrForOfHead(write.target) ||
     isInWithBody(write.target) ||
     (write.kind === "value" ? walk(write.expr, question) : question === "may-carry" && write.kind !== "numeric");
+  // A store the write list does not show: a later assignment of another JavaScript type retypes the binding (the
+  // resolver's own verdict, asked of its oracle), and (#7372 2a-3) an Annex B block function of the name stores a
+  // function object.
+  const storesAnotherType = (declaration: ts.VariableDeclaration): boolean =>
+    heterogeneousAssignmentRetypesModuleBinding(oracle, declaration) ||
+    (ts.isIdentifier(declaration.name) &&
+      annexBWritesScriptBinding(declaration.getSourceFile(), declaration.name.text));
   // Every store, the declaration's own included. Fail-closed: without a write list (`with`, direct `eval`) anything
-  // may be stored. (#7372 2a-3) An Annex B block function of the name stores a function object.
-  // A later assignment of another JavaScript type retypes the binding: the resolver's own verdict, asked of its oracle.
+  // may be stored.
   const storesCarry = (declaration: ts.VariableDeclaration): boolean => {
-    if (
-      heterogeneousAssignmentRetypesModuleBinding(oracle ?? checker, declaration) ||
-      (ts.isIdentifier(declaration.name) &&
-        annexBWritesScriptBinding(declaration.getSourceFile(), declaration.name.text))
-    )
-      return true;
-    if (moduleBindingLexicalFlags(declaration) === 0)
-      return scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true;
-    // The initializer of a `let` or `const` is none of its writes. `with` and direct `eval` refuse at their own site, so
-    // they do not cost a binding of numbers its typed global.
+    const lexical = moduleBindingLexicalFlags(declaration);
+    if (lexical === 0)
+      return (
+        storesAnotherType(declaration) ||
+        (scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true)
+      );
+    // The initializer of a `let` or `const` is none of its writes. (#8466) A write to a `const` throws and stores
+    // nothing. `with` and direct `eval` refuse at their own site, so they do not cost a binding of numbers its typed
+    // global.
     const { initializer, name } = declaration;
+    if (initializer !== undefined && walk(initializer, "may-carry")) return true;
+    if ((lexical & ts.NodeFlags.Const) !== 0) return false;
     return (
-      (initializer !== undefined && walk(initializer, "may-carry")) ||
+      storesAnotherType(declaration) ||
       !ts.isIdentifier(name) ||
       (preparedOtherWrites(checker, name)?.some((write) => storeCarries(write, "may-carry")) ?? true)
     );
@@ -126,7 +133,7 @@ export function sourceDynamicProvenance(
   );
   const locals = sourceDynamicLocals(
     checker,
-    oracle ?? checkerOracleOf(checker),
+    oracle,
     dynamicCarrier,
     (initializer) => walk(initializer, "in-function"),
     (write) => storeCarries(write, "in-function"),
