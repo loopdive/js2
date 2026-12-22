@@ -317,7 +317,8 @@ function lowerUnitOnce(
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
   const sourceRoots = population ?? declaration;
   const home = ts.isFunctionDeclaration(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
-  Object.assign(resolver, prepareSourceBuiltinResolvers(input, sourceRoots, dynamicContracts));
+  const builtins = prepareSourceBuiltinResolvers(input, sourceRoots, dynamicContracts);
+  Object.assign(resolver, builtins);
   const signature = lowering.signatures.get(unit.id);
   const lowered = lowerFunctionAstToIr(declaration, {
     booleanReturnBoundary: sourceBooleanAnyResult(input.checker, declaration) ? declaration : undefined,
@@ -377,15 +378,7 @@ function lowerUnitOnce(
     refusalOwners(lowering, abortBodies),
     (call) =>
       isLiteralFunctionSite(lowering.literalCode, call) ||
-      (ts.isCallExpression(call) &&
-        ([
-          resolver.preparedIsNaNCall,
-          resolver.preparedIsFiniteCall,
-          resolver.preparedNumberCall,
-          resolver.preparedBooleanCall,
-        ].some((plan) => plan?.(call) === true) ||
-          resolver.preparedParseCall?.(call) !== undefined ||
-          (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true))),
+      (ts.isCallExpression(call) && builtins.preparedConversionCall(call)),
   );
   return { lowered, functions };
 }

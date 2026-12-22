@@ -52,7 +52,7 @@ import { programObjects } from "../objects/source-plain-objects.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
 import { realmObjectOf } from "../program/builtin-prototype-keys.js";
-import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
+import { answersPrimitive, realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
 import { isTypedByAssignmentPattern } from "../bindings/destructuring-pattern-shape.js";
 import {
   unboundProgramGlobal,
@@ -671,11 +671,12 @@ export function programDynamicContracts(
   const provenance = sourceDynamicProvenance(
     input,
     startupSources,
-    globals,
+    globals.isPristineGlobal,
     nativeDynamicLane(policy),
     input.inventoryOptions?.resolvedDependencies,
     input.entrySource,
     (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
+    answersPrimitive(checker, sourceFiles, globals),
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     // (#8049) A closure's parameter holds the dynamic value under its all-dynamic signature.
     (declaration, parameter) =>

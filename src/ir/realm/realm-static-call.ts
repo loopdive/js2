@@ -12,6 +12,7 @@
  * (#7350 B3a) Beside it, a constant a realm constructor holds (`Number.MAX_VALUE`) and the conversion calls of the
  * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`), (#7697) and those of `parseInt` / `parseFloat`.
  */
+import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
@@ -274,28 +275,16 @@ function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (identifier:
   return IR_MATH_METHOD_TABLE[callee.method];
 }
 
-/** The global functions whose direct call is a conversion on this path (`prepareConversionResolvers`). */
-const CONVERSION_FUNCTIONS: ReadonlySet<string> = new Set([
-  "Number",
-  "String",
-  "Boolean",
-  "isNaN",
-  "isFinite",
-  "parseInt",
-  "parseFloat",
-]);
-
-/** Whether `call` is lowered to a number, Boolean or string: a `Math` intrinsic or a conversion function of the realm. */
-export function answersPrimitive(call: ts.CallExpression, globals: RealmGlobals): boolean {
-  if (realmMathPlan(call, globals.foldsBuiltinMember) !== undefined) return true;
-  const callee = call.expression;
-  return (
-    ts.isIdentifier(callee) &&
-    CONVERSION_FUNCTIONS.has(callee.text) &&
-    globals.isPristineGlobal(callee) &&
-    !call.questionDotToken &&
-    !call.arguments.some(ts.isSpreadElement)
-  );
+/** Whether a call is lowered to a number, Boolean or string: a `Math` intrinsic or one of the program's conversions. */
+export function answersPrimitive(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  globals: RealmGlobals,
+): (call: ts.CallExpression) => boolean {
+  const statements = sourceFiles.flatMap((source) => [...source.statements]);
+  const conversions = prepareConversionResolvers(checker, sourceFiles, statements, globals.isPristineGlobal);
+  return (call) =>
+    realmMathPlan(call, globals.foldsBuiltinMember) !== undefined || conversions.preparedConversionCall(call);
 }
 
 /** Only primitive, known inputs. Never run user conversion or an approximation at compile time. */

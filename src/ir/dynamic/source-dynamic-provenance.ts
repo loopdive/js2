@@ -42,7 +42,7 @@ import type {
   IrModuleBindingResolverOptions,
   IrScriptVarHome,
 } from "../modules/module-bindings.js";
-import { answersPrimitive, realmConstantRead, type RealmGlobals } from "../realm/realm-static-call.js";
+import { realmConstantRead } from "../realm/realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
@@ -70,23 +70,24 @@ export interface SourceDynamicProvenance {
 }
 
 /**
- * The provenance of a program, over its `startupSources` (see `irOwnedScriptVarHome`); `globals` are the program's,
- * over every source. Without a `dynamicCarrier` on the lane no `var` gets the dynamic home. `resultIsDynamic` is the
+ * The provenance of a program, over its `startupSources` (see `irOwnedScriptVarHome`); `pristine` is the program's
+ * `pristineBuiltinGlobal`, over every source, and `answersPrimitive` whether a call is lowered to a number, Boolean or
+ * string. Without a `dynamicCarrier` on the lane no `var` gets the dynamic home. `resultIsDynamic` is the
  * unannotated-result contract, which asks `carries` of each returned value; `parameterIsDynamic` the parameter contract.
  */
 export function sourceDynamicProvenance(
   { checker, oracle }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle },
   startupSources: readonly ts.SourceFile[],
-  globals: RealmGlobals,
+  pristine: (identifier: ts.Identifier) => boolean,
   dynamicCarrier: boolean,
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
   entrySource: ts.SourceFile | undefined,
   readsScriptVarProperty: ((node: ts.Identifier) => boolean) | undefined,
+  answersPrimitive: (call: ts.CallExpression) => boolean,
   resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
   parameterIsDynamic: (declaration: ts.SignatureDeclaration, parameter: ts.ParameterDeclaration) => boolean,
 ): SourceDynamicProvenance {
   const any = checker.getAnyType();
-  const pristine = globals.isPristineGlobal;
   const homes = new Map<IrModuleBindingDeclaration, IrScriptVarHome | undefined>();
   const results = new Map<ts.FunctionDeclaration, boolean>();
   // The top-level `var` whose own stores are being answered.
@@ -193,7 +194,7 @@ export function sourceDynamicProvenance(
   };
   const callCarries = (call: ts.CallExpression): boolean => {
     const callee = sourceFunctionCallee(checker, call);
-    if (callee === undefined) return !answersPrimitive(call, globals);
+    if (callee === undefined) return !answersPrimitive(call);
     return once(results, callee, true, () => resultIsDynamic(callee, carries));
   };
   // (#8049) What the dispatcher answers, as far as a function shows: a member of a receiver that may be the dynamic

@@ -33,9 +33,11 @@ number, boolean or string and no store may carry the dynamic value.**
 1. `irOwnedScriptVarHome` (`module-binding-script-var-home.ts`) asks that. #8305's special case and `holdsUntypedValue` go.
 2. `storesCarry` (`source-dynamic-provenance.ts`) asks the initializer of a `let` or `const` too; `scriptVarWrites` lists only
    the later writes.
-3. `callCarries` answers no for a call that is lowered to a primitive (`answersPrimitive`, `realm-static-call.ts`): a `Math`
-   intrinsic and `Number`, `String`, `Boolean`, `isNaN`, `isFinite`, `parseInt`, `parseFloat`. Without it `let n = Math.floor(x)`
-   would lose its `f64` global.
+3. `callCarries` answers no for a call that is lowered to a primitive: a `Math` intrinsic (`realmMathPlan`) or a conversion
+   (`preparedConversionCall`, the plans of `Number`, `String`, `Boolean`, `isNaN`, `isFinite`, `parseInt` and `parseFloat`, whose
+   list `lowerUnitOnce` spelled out before). Without it `let n = Math.floor(x)` would lose its `f64` global.
+4. A direct `eval` or a `with` elsewhere in the program does not make a numeric `let` dynamic, as it does a `var`: both refuse
+   at their own site, and the test262 harness has a direct `eval`.
 
 **#8305 is covered.** Its case, a replaced `String.prototype.indexOf` that returns an object, is a store that may carry the
 dynamic value, like every method result. Its test passes unchanged.

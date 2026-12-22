@@ -107,15 +107,21 @@ export function prepareConversionResolvers(
 ) {
   const plan = (name: ConversionName) => ambientConversionCalls(checker, sourceFiles, declaration, name, pristine);
   const stringCall = plan("String");
-  const parseCalls = (["parseInt", "parseFloat"] as const).map((name) => [name, plan(name)] as const);
-  return {
-    preparedParseCall: (call: ts.CallExpression): ParseName | undefined =>
-      parseCalls.find(([, admits]) => admits(call))?.[0],
+  const calls = {
     preparedNumberCall: plan("Number"),
     preparedBooleanCall: plan("Boolean"),
-    isAmbientStringBinding: (node: ts.Identifier): boolean =>
-      ts.isCallExpression(node.parent) && node.parent.expression === node && stringCall(node.parent),
     preparedIsNaNCall: plan("isNaN"),
     preparedIsFiniteCall: plan("isFinite"),
+  };
+  const parseCalls = (["parseInt", "parseFloat"] as const).map((name) => [name, plan(name)] as const);
+  const conversions = [stringCall, ...Object.values(calls), ...parseCalls.map(([, admits]) => admits)];
+  return {
+    ...calls,
+    /** Any of the conversions: the call converts its arguments itself and answers a primitive. */
+    preparedConversionCall: (call: ts.CallExpression): boolean => conversions.some((admits) => admits(call)),
+    preparedParseCall: (call: ts.CallExpression): ParseName | undefined =>
+      parseCalls.find(([, admits]) => admits(call))?.[0],
+    isAmbientStringBinding: (node: ts.Identifier): boolean =>
+      ts.isCallExpression(node.parent) && node.parent.expression === node && stringCall(node.parent),
   };
 }
