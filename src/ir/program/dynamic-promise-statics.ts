@@ -31,7 +31,7 @@ import { forEachIterated } from "./dynamic-for-of.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callCapability, capabilityOf, invokeThen, newPromiseCapability } from "./dynamic-promise-capability.js";
 import type { PromiseAlgorithm } from "./dynamic-promise.js";
-import { promiseFunction } from "./dynamic-promise-jobs.js";
+import { promiseFunction, settlement } from "./dynamic-promise-jobs.js";
 import {
   argumentOf,
   attempt,
@@ -130,11 +130,16 @@ const reject: Algorithm = (b, { instr, receiver, args }, result) => {
 
 /**
  * (#8420) §27.2.4.8 Promise.try(callback, ...args): C's capability, resolved with what Call(callback, undefined, args)
- * returns or rejected with what it throws, its TypeError for a value that is not callable included.
+ * returns or rejected with what it throws, its TypeError for a value that is not callable included. A throw of the
+ * capability's own function reaches the caller.
  */
 const tryCall: Algorithm = (b, { instr, receiver, args, argumentVector }, result) => {
   const callback = operand(b, instr, args[0]);
-  const [capability, absent, value] = [b.fresh(), b.fresh(), b.fresh()];
+  const [capability, absent] = [b.fresh(), b.fresh()];
+  const [resolve, reject, promise] = (["resolve", "reject", "promise"] as const).map((field) =>
+    capabilityOf(b, capability, field),
+  );
+  const settle = settlement(b, instr, resolve!.value, reject!.value);
   const callable = b.holds(instr, callback.value, ["function"]);
   const call: Arm = (r) => {
     if (argumentVector === undefined)
@@ -145,29 +150,18 @@ const tryCall: Algorithm = (b, { instr, receiver, args, argumentVector }, result
       ...callSpliced(b, callback.value, absent, argumentVector, 1, none, r),
     ];
   };
-  const promise = capabilityOf(b, capability, "promise");
+  const refused: Arm = (r) => typeErrorAnswer(b, instr, "Promise.try callback is not a function", r);
   return [
     ...callback.instrs,
     ...newPromiseCapability(b, instr, receiver, capability),
-    attempt(
-      b,
-      "Promise.try error",
-      [
-        b.intrinsic(instr, "js.value.undefined", [], absent),
-        ...callable.instrs,
-        b.branch(
-          callable.cond,
-          call,
-          (r) => typeErrorAnswer(b, instr, "Promise.try callback is not a function", r),
-          value,
-          CARRIER,
-        ),
-        ...callCapability(b, instr, capability, "resolve", value),
-      ],
-      (error) => callCapability(b, instr, capability, "reject", error),
-    ),
-    ...promise.instrs,
-    carried(promise.value, result),
+    ...resolve!.instrs,
+    ...reject!.instrs,
+    b.intrinsic(instr, "js.value.undefined", [], absent),
+    ...callable.instrs,
+    settle.completed((r) => [b.branch(callable.cond, call, refused, r, CARRIER)]),
+    ...settle.call,
+    ...promise!.instrs,
+    carried(promise!.value, result),
   ];
 };
 

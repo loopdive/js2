@@ -35,3 +35,24 @@ attempt.call(C, function () { throw 2; });
 });`),
   SLOW,
 );
+
+it(
+  "an error of the capability's own function reaches the caller and settles nothing else",
+  async () =>
+    printsAsNode(`function R(executor) {
+  executor(
+    function (v) { print("res " + v); if (v === "bad") throw new Error("boom"); },
+    function (e) { print("rej " + e.message); if (e.message === "bad") throw new Error("bang"); },
+  );
+}
+R.try = Promise.try;
+[
+  function () { return "good"; },
+  function () { return "bad"; },
+  function () { throw new Error("good"); },
+  function () { throw new Error("bad"); },
+].forEach(function (callback) {
+  try { R.try(callback); print("returned"); } catch (e) { print("threw " + e.message); }
+});`),
+  SLOW,
+);

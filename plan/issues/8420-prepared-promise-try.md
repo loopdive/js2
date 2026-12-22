@@ -30,6 +30,10 @@ through a value the run-time abort. By `prepared-census.mts --harness real` on m
 callback's call that resolves or rejects the capability. The call takes the site's own arguments, or the caller's argument
 vector from its second element on (`callSpliced`, as Function.prototype.call does), so any number of them is passed.
 
+Review, 2026-12-22: only the callback's Call is the completion. `resolve` ran inside the same `attempt`, so its throw called
+`reject` too. The reaction job already records which function settles and calls it afterwards; that step is now
+`settlement` (`dynamic-promise-jobs.ts`), which both use.
+
 **Code quality.** One function over existing steps; no new contract.
 
 ## Acceptance criteria
