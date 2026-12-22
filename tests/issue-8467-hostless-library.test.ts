@@ -17,6 +17,10 @@ describe("a name the DOM library declares is the program's own", () => {
       "functions",
       "function open(x) { return x + 1; } function stop() { return open(1); } var toString = function () { return 5; }; var out = [stop(), toString()].join();",
     ],
+    [
+      "the host names a test harness declares",
+      "var $262 = { tag: 4 }; var print = function (x) { return x + $262.tag; }; function window() { return 7; } var out = print(1) + ',' + window();",
+    ],
     // §6.2.5.5 GetValue, step 3.a: an unresolvable reference throws a ReferenceError.
     [
       "none without a declaration",
