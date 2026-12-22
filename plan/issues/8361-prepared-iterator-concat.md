@@ -14,6 +14,9 @@ goal: ir-full-coverage
 sprint: current
 depends_on: [8371, 8397]
 related: [8358, 8371, 8397, 8360]
+# 2026-12-22: one appended row of the selector list, with its comment. The list is one table and cannot be split.
+loc-budget-allow:
+  - src/runtime/contracts/native-realm-catalog.ts
 ---
 
 # #8361 — Iterator.concat
@@ -63,29 +66,33 @@ their bytes. Quality: one new module with one concern; no arm of `next` is writt
 ## Result, 2026-12-22
 
 Official runner (`TEST262_COMPILER_PATH=ir`, standalone, honest oracle) on the 32 files of `built-ins/Iterator/concat`:
-1 → @PASS@ pass, base `01d23274e3` and this branch both run here. @PROP@
+1 pass on `01d23274e3`, **21 pass** here (merged with `03e9a4c00d`). The plan expected one more, `prop-desc`.
 
-What stops the other 10:
+What stops the other 11:
 
 | Files | Stop | Owner |
 |---|---|---|
-| `iterable-primitive-wrapper-objects`, `throws-typeerror-when-{iterable-not-an-object,iterator-method-not-callable,iterator-not-an-object}` | a BigInt literal | unknown |
-| `get-iterator-method-only-once` | an array literal with a spread element | unknown |
-| `many-arguments` | a call through a value with a spread argument | unknown |
-| `next-method-called-with-zero-arguments`, `return-method-called-with-zero-arguments` | `arguments.length` outside the function's entry | unknown |
-| `inner-iterator-created-in-order` | "a dynamic value flows into any without a conversion (BinaryExpression)" | unknown |
-| `next-method-returns-throwing-value-done` | `class … extends Error` | #8167 |
+| `iterable-primitive-wrapper-objects`, `throws-typeerror-when-{iterable-not-an-object,iterator-method-not-callable,iterator-not-an-object}` | a BigInt literal | PR 8397 |
+| `get-iterator-method-only-once` | an array literal with a spread element | PR 8384, not checked |
+| `many-arguments` | a call through a value with a spread argument | PR 8384 |
+| `next-method-called-with-zero-arguments`, `return-method-called-with-zero-arguments` | `arguments.length` outside the function's entry | none known |
+| `inner-iterator-created-in-order` | "a dynamic value flows into any without a conversion (BinaryExpression)" | none known |
+| `next-method-returns-throwing-value-done` | `class … extends Error` | PR 8477; with it the file ends at a run-time abort in `js.object.get`, reported by its author on a merge without this branch |
+| `prop-desc` | the runner's own stand-in for the global `Iterator` (`scripts/test262-iterator-binding.mjs`) copies the statics by assignment, so they are enumerable. `verifyProperty` on the realm's %Iterator% passes. `from/prop-desc` fails for the same reason | a global `Iterator` on the Prepared path |
 
-Related files: @LAZY@
+Related files: being measured.
 
 Node 22 has no `Iterator.concat`; the test programs' logs are what JavaScriptCore (bun 1.4.4) prints for them.
 
-**Size** (optimizer off). A program that holds %Iterator% carries the new method's row: +47 to +55 bytes for a `for-of` over
-a generator, a Map or `Array.from`; a `for-of` over an array alone is byte-identical. So "programs without a helper keep
-their bytes" holds only for programs without %Iterator%. A program with a lazy helper grows by 0.9 to 1.8 KB (`map` 116,809 →
-117,756). In a program that holds iterators, `x.concat(…)` on a receiver whose type is not known may be Iterator.concat
-and brings the lazy iterators in: 84,598 → 107,664 bytes. `x.map(…)` has had the same rule since #8371; an array's or a
-String's `concat` does not.
+**Size** (optimizer off; the first and third row on `01d23274e3`, the second on `03e9a4c00d`). "Programs without a helper
+keep their bytes" holds only for a program without %Iterator%, such as a `for-of` over an array:
+
+| Program | Growth |
+|---|---|
+| holds %Iterator% (`for-of` over a generator, a Map; `Array.from`) | 47 to 55 bytes, the method's row |
+| holds a generator and calls an array's `concat` | 722 bytes: Iterator.concat as a function object, without its algorithm |
+| has a lazy helper (`map` 116,809 → 117,756; `flatMap` 120,499 → 122,227) | 0.9 to 1.8 KB |
+| holds iterators and calls `x.concat(…)` on a receiver of unknown type | 23 KB (84,598 → 107,664): it may be Iterator.concat, so the lazy iterators come in, as for `x.map(…)` since #8371 |
 
 **As before:** Object.prototype.toString of a helper object is the named abort in a program that holds a symbol as a value
 (`{ [Symbol.iterator]: … }`), for `map`'s object on the base too (#8358).
