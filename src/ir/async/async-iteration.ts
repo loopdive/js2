@@ -4,7 +4,7 @@
 // `yield*` of an async generator ({@link delegateAsync}). The frame awaits between the protocol's calls
 // (`program/dynamic-async-iterator-record.ts`).
 //
-// An iterable without `@@asyncIterator` iterates by its sync iterator behind %AsyncFromSyncIteratorPrototype% (§27.1.4).
+// An iterable without `@@asyncIterator` iterates by its sync iterator behind %AsyncFromSyncIteratorPrototype% (§27.1.5).
 // No program reaches that object, so the frame runs its steps itself and keeps their jobs: one for the promise of the
 // result object, which a step that throws rejects, and before it one for the step's value.
 import {
@@ -37,7 +37,7 @@ type MethodCall = Pick<DelegatedCall, "mode"> & Partial<DelegatedCall>;
 interface AsyncIteration {
   /** Call the method and await its answer, which sets `done` and, unless that is the end, `value`. */
   readonly step: (call: MethodCall, readsLastValue: boolean) => void;
-  /** AsyncIteratorClose (§7.4.12) of a normal completion. */
+  /** AsyncIteratorClose (§7.4.15) of a normal completion. */
   readonly close: () => void;
   readonly done: () => IrValueId;
   readonly value: () => IrValueId;
@@ -81,7 +81,7 @@ const answered = ({ ask }: IterationParts, call: MethodCall, awaited: IrValueId)
   ask(IR_DYN_ASYNC_ITERATOR_ANSWER, { mode: call.mode, received: () => awaited });
 
 /** The step of an async iterator. */
-function asyncStep(parts: IterationParts, call: MethodCall, readsLastValue: boolean): void {
+function afromSyncStep(parts: IterationParts, call: MethodCall, readsLastValue: boolean): void {
   const { ask, either, not, done, readDone, readValue, emitAwait } = parts;
   const result = answered(parts, call, emitAwait(ask(IR_DYN_ASYNC_ITERATOR_CALL, call)));
   readDone(result);
@@ -97,10 +97,10 @@ function asyncClose(parts: IterationParts, call: MethodCall): void {
 }
 
 /**
- * The step of a sync iterator (AsyncFromSyncIteratorContinuation, §27.1.4.4): a rejected value of an unfinished `next`
+ * The step of a sync iterator (AsyncFromSyncIteratorContinuation, §27.1.5.4): a rejected value of an unfinished `next`
  * or `throw` closes the iterator. A `return` it does not have answers without a job for a value.
  */
-function syncStep(parts: IterationParts, call: MethodCall): void {
+function fromSyncStep(parts: IterationParts, call: MethodCall): void {
   const { builder, record, ask, either, not, is, done, value, setValue, readDone, readValue, emitAwait } = parts;
   const closingSlot = builder.declareSlot("__async_iteration_closing", { kind: "i32" });
   const errorSlot = builder.declareSlot("__async_iteration_error", { kind: "externref" });
@@ -137,13 +137,13 @@ function openAsyncIteration(builder: IrFunctionBuilder, iterable: IrValueId, emi
   return {
     step: (call, readsLastValue) =>
       byKind(
-        () => asyncStep(parts, call, readsLastValue),
-        () => syncStep(parts, call),
+        () => afromSyncStep(parts, call, readsLastValue),
+        () => fromSyncStep(parts, call),
       ),
     close: () =>
       byKind(
         () => asyncClose(parts, closing),
-        () => syncStep(parts, closing),
+        () => fromSyncStep(parts, closing),
       ),
     done: parts.done,
     value: parts.value,

@@ -49,17 +49,56 @@ on("step", sum(iterator("iterator", {}, function () { throw "bad step"; })));
 ticks(40);`,
 );
 
-// §27.1.4.2.1 rejects without a close where `next` itself throws; V8 calls `return`.
-it(
-  "a `next` of a sync iterator that throws does not close it",
-  async () => {
-    const program = `${TICKS}${ITERATOR}
+// V8 departs from the specification here, so each row pins the lines of the step it names. V8 closes the sync iterator in
+// the first four, and calls `next` with the reason in the last two.
+const LOOP = `${ITERATOR}
 var run = async function (xs) { for await (var x of xs) print("no"); };
-on("step", run(iterator("iterator", { return: function () { return {}; } }, function () { throw "bad step"; }))); ticks(9);`;
-    expect(await preparedLines(program)).toEqual(["0 open iterator", "0 next 0 undefined", "1 step threw bad step"]);
-  },
-  SLOW,
-);
+function next(answer) { on("loop", run(iterator("iterator", { return: function () { return {}; } }, answer))); ticks(9); }
+`;
+const DELEGATE = `${ITERATOR}
+async function* g(xs) { yield* xs; }
+function returnRejected(kind, answers) {
+  var i = g(iterator(kind, answers, counting)); i.next(); on("star", i.return(Promise.reject("no"))); ticks(12); }
+`;
+const NEXT_THREW =
+  "§27.1.5.2.1: Let result be Completion(IteratorNext(syncIteratorRecord)). IfAbruptRejectPromise(result, promiseCapability).";
+const AWAITED_THREW =
+  "§27.9.3.7: Let awaited be Completion(Await(resumptionValue.[[Value]])). If awaited is a throw completion, return ? awaited.";
+const loopThrows = (error: string) => ["0 open iterator", "0 next 0 undefined", `1 loop threw ${error}`];
+for (const [what, step, program, lines] of [
+  ["a sync `next` that throws", NEXT_THREW, `${LOOP}next(function () { throw "bad step"; });`, loopThrows("bad step")],
+  [
+    "a sync `next` that answers no object",
+    NEXT_THREW,
+    `${LOOP}next(function () { return 1; });`,
+    loopThrows("TypeError"),
+  ],
+  [
+    "a throwing `done` getter",
+    "§27.1.5.4: Let done be Completion(IteratorComplete(result)). IfAbruptRejectPromise(done, promiseCapability).",
+    `${LOOP}next(function () { return { get done() { throw "done"; } }; });`,
+    loopThrows("done"),
+  ],
+  [
+    "a throwing `value` getter",
+    "§27.1.5.4: Let value be Completion(IteratorValue(result)). IfAbruptRejectPromise(value, promiseCapability).",
+    `${LOOP}next(function () { return { done: false, get value() { throw "value"; } }; });`,
+    loopThrows("value"),
+  ],
+  [
+    "`return` of a rejected promise at a `yield*`, which throws into the iterator",
+    AWAITED_THREW,
+    `${DELEGATE}returnRejected("asyncIterator", { throw: function (e) { return { value: "t" + e, done: false }; } });`,
+    ["0 open asyncIterator", "0 next 1 undefined", "1 throw no", "3 star tno:false"],
+  ],
+  [
+    "`return` of a rejected promise at a `yield*` over an iterator without `throw`, which closes it",
+    AWAITED_THREW,
+    `${DELEGATE}returnRejected("iterator", { return: function () { return {}; } });`,
+    ["0 open iterator", "0 next 1 undefined", "2 return 0 undefined", "4 star threw TypeError"],
+  ],
+] as const)
+  it(`${what} (${step})`, async () => expect(await preparedLines(TICKS + program)).toEqual(lines), SLOW);
 
 agrees(
   "`for await` closes: without `return`, with a rejected or non-object answer, and a throw of the body wins",
