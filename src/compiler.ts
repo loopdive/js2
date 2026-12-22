@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "./ts-api.js";
+import { lowerToLinearMemory } from "./backend/linear/module-lowering.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
   analyzeFiles,
@@ -1402,6 +1403,8 @@ function finalizePipelineModule(
   try {
     if (input.preparedStartup && targetProfile.target === "standalone" && targetProfile.backend === "wasmgc") {
       encodingModule = finalizePreparedEncoding(mod, options, relocatableObject);
+    } else if (input.preparedStartup && targetProfile.backend === "linear") {
+      encodingModule = lowerToLinearMemory(mod);
     }
     if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));

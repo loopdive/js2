@@ -446,6 +446,14 @@
       "minModules": 55
     },
     {
+      "id": "backend-linear",
+      "status": "active",
+      "roots": ["src/backend/linear"],
+      "required": true,
+      "entries": ["src/backend/linear/bump-allocator.ts", "src/backend/linear/module-lowering.ts"],
+      "minModules": 5
+    },
+    {
       "id": "native-runtime",
       "status": "active",
       "roots": ["src/runtime/wasmgc"],
@@ -724,6 +732,7 @@
       "native-runtime",
       "standalone-platform"
     ],
+    "backend-linear": ["backend-linear", "foundation", "wasm-model", "wasm-physical"],
     "native-runtime": ["native-runtime", "foundation", "runtime-contracts", "wasm-model", "wasm-physical"],
     "standalone-platform": [
       "standalone-platform",
@@ -747,6 +756,7 @@
       "ir-program",
       "runtime-contracts",
       "backend-wasmgc",
+      "backend-linear",
       "native-runtime",
       "standalone-platform"
     ],
@@ -764,6 +774,7 @@
       "ir-program",
       "runtime-contracts",
       "backend-wasmgc",
+      "backend-linear",
       "native-runtime",
       "standalone-platform",
       "compiler",
@@ -785,6 +796,7 @@
       "ir-program",
       "runtime-contracts",
       "backend-wasmgc",
+      "backend-linear",
       "native-runtime",
       "standalone-platform",
       "compiler",
@@ -806,6 +818,7 @@
       "ir-program",
       "runtime-contracts",
       "backend-wasmgc",
+      "backend-linear",
       "native-runtime",
       "standalone-platform",
       "compiler",
@@ -827,6 +840,7 @@
       "ir-program",
       "runtime-contracts",
       "backend-wasmgc",
+      "backend-linear",
       "native-runtime",
       "standalone-platform",
       "compiler",
@@ -2077,6 +2091,11 @@
         "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts"
       ],
       "minModules": 7
+    },
+    {
+      "layer": "backend-linear",
+      "entries": ["src/backend/linear/bump-allocator.ts", "src/backend/linear/module-lowering.ts"],
+      "minModules": 5
     }
   ],
   "nonModules": [
@@ -18870,6 +18889,11 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/runtime/contracts/realm-error-family.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/ir/program/native-realm-requirements.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19729,7 +19753,6 @@
       "layer": "foundation"
     },
     {
-      "path": "src/shared/contracts/regexp-unicode-ranges.ts",
       "path": "src/shared/contracts/math-extrema.ts",
       "state": "clean",
       "layer": "foundation"
@@ -20636,6 +20659,91 @@
       "path": "src/runtime/contracts/iterator-objects.ts",
       "state": "clean",
       "layer": "runtime-contracts"
+    },
+    {
+      "path": "src/backend/linear/bump-allocator.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/declared-types.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/emit.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/function-lowering.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/heap.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/module-lowering.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/module-sink.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/object-lowering.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/operand-stack.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/record-layout.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/static-image.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/type-tests.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/value-code.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/shared/contracts/quickjs-layout.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/wasm/model/record-roles.ts",
+      "state": "clean",
+      "layer": "wasm-model"
+    },
+    {
+      "path": "src/wasm/physical/neutral-program.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
+    },
+    {
+      "path": "src/wasm/physical/numeric-signatures.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
     }
   ]
 }
