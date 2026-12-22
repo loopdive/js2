@@ -137,3 +137,19 @@ Each keeps the realm array today and is a possible extension:
 Two places are slower than they need to be, not refused: a filled literal whose length only the run knows grows instead of
 being allocated once, and the result of a `Math` function does not count as a proven number, so a local that takes a
 vector's number and such a result is boxed.
+
+## Result (2026-12-22)
+
+Thread CPU per call against the same function in V8 (Node 24.24.0, shared machine, so only the ratios are used):
+
+| Benchmark | Main `3a2742efed` | This change |
+| --- | --- | --- |
+| `mixed/matrix-multiply` | 91× | 1.7× |
+| `mixed/sieve` | 110× | 2.0 to 2.2× |
+
+- Acorn: 23 of 23 exact ASTs and 2 of 2 API cases. The module is byte-identical to main's: no array of it is proven.
+- Correctness: every program of the test file agrees with the JS engine. About 1,500 generated programs were compared with
+  main and the JS engine: no wrong result, and none that main compiles is refused.
+- Test262: the 220 sampled files on the IR path have the same verdicts as on main.
+- One expectation changed: `tests/issue-8049-…` compared slot types of a function that main replaces by an abort body
+  (`d -= arr[0]` with a dynamic element). It now compiles, and the test asserts that too.
