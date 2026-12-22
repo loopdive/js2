@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: spread
 goal: ir-full-coverage
-related: [8316, 8383, 8337, 8511]
+related: [8261, 8316, 8337, 8383, 8434, 8511, 8518]
 depends_on: [8316]
 ---
 
@@ -56,4 +56,27 @@ call?" answers no for it, and the paths that exist do the rest.
 
 ## Result
 
-Figures follow the measurement on main.
+Measured 2026-12-22.
+
+- The programs of the table and the forms around them agree with node: the 22 cases of `tests/issue-8532.test.ts`.
+- test262: all 218 files with a spread argument in a call, before (62056781bc: #8316's head with main eb67fb97e8) and
+  after: 41 to 43 pass, none lost, 63 are negative tests, which the census skips. New:
+  `Array/prototype/toLocaleString/invoke-element-tolocalestring` and
+  `arguments-object/func-decl-args-trailing-comma-spread-operator`. Three more compile, or get past the spread, and stop
+  at the next limit. Before, 6 files stopped first at one of the refusals above; the others stop earlier at classes,
+  `Proxy` or `import()`.
+- Time per call with 10,000 elements, load 60 on the machine: `Math.max(...xs)` 5 ms, `a.push(...xs)` 10 ms, `f(...xs)`
+  with a rest parameter 7 ms; node 0.07 ms. `Math.max.apply(null, xs)` takes 1 ms here. The difference is #8316's
+  collecting: each element is defined on the list under a string key. Dense array storage (#8434) is the cure.
+- Four programs without a spread argument in such a call keep their bytes.
+
+### Not covered
+
+- `Math.floor(...[1.5])` and the other one-argument methods stop at "call through a value of a built-in the realm cannot
+  call" until #8511 lands; on a trial merge with it `floor`, `sign`, `trunc`, `round` and `imul` agree with node,
+  `hypot` and `log2` keep the named abort. `splice` waits for #8518.
+- `String(...xs)` and `Number(...xs)` end in the same abort. `parseInt(...xs)`, `isNaN(...xs)`, `Number.isNaN(...xs)`,
+  a spread in an optional call (`o?.m(...xs)`) and in a call of a parenthesised callee are refused.
+- `new C(...xs)` belongs to #8337, a spread in an array literal to #8261.
+- `return f(...xs)`, where `f` returns nothing, is refused as any `return` of such a call through a value is ("source
+  declaration and prepared callable slots disagree"); without a spread the direct call works.
