@@ -113,7 +113,7 @@ None of the 57 stops at the lookup any more. Of the 54 that still fail, 52 stop 
 - The six new passes outside the helper files are the `propertyIsEnumerable` tests of `parseInt`, `parseFloat`,
   `encodeURI`, `encodeURIComponent`, `decodeURI` and `decodeURIComponent`.
 - `scripts/prepared-byte-identity.mts`, 805 programs, base against head: no difference.
-- `tests/issue-8414-prepared-global-object-own-property-lookup.test.ts`: the table above against node, and the named
+- `tests/issue-8414-prepared-global-object-own-property-lookup.test.ts`: every kind of name in every form of the lookup, and the named
   aborts of what is left over.
 
 Still a named abort or refusal, as on the base: the descriptor and the value of an unstored key, a write, define or
