@@ -518,7 +518,7 @@ export interface DynamicSourceInput {
  * dynamic-code sites. A `Function` site makes a value of its source's declaration as a declaration read as a value
  * does; no site runs code the program does not hold, so none hides a global binding's write.
  * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
- * (#7777) `conversionFallback` owns recursive conversion helpers when the entry lacks an initializer.
+ * (#7777, #8455) `sharedFunctionFallback` owns the shared functions that a program without an entry initializer needs.
  * (#8093) `moduleExports`: the program's export resolution, which
  * names the binding a namespace import's member reads.
  */
@@ -530,14 +530,14 @@ export function programDynamicContracts(
   {
     literalCode = NO_LITERAL_DYNAMIC_CODE,
     numberFormatOwner,
-    conversionFallback,
+    sharedFunctionFallback,
     identity,
     propertyReadBase,
     moduleExports,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly numberFormatOwner: IrSourceId;
-    readonly conversionFallback?: IrUnitId;
+    readonly sharedFunctionFallback?: IrUnitId;
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
     readonly propertyReadBase?: IrFunctionIdentity;
     readonly moduleExports: ModuleExports;
@@ -682,12 +682,12 @@ export function programDynamicContracts(
         ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
         : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
   );
-  // Array.toString can call join, whose length and elements may themselves
-  // require ToPrimitive. Break that cycle with a lifted call even for a
-  // declaration-only entry. Other initializer-free programs still inline.
+  // An entry without an initializer: Array.toString can call join, whose length and elements may themselves
+  // require ToPrimitive, a cycle only a lifted call breaks; and the built-in caller, made by every module's
+  // initializer, calls shared functions alone. Other such programs still convert in place.
   const sharedFunctionOwner =
     (input.entrySource && identity.moduleInitUnitIdBySourceFile.get(input.entrySource)) ??
-    (objects.realmFamilies.has("array") ? conversionFallback : undefined);
+    (builtinCaller || objects.realmFamilies.has("array") ? sharedFunctionFallback : undefined);
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {

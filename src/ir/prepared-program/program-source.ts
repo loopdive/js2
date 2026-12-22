@@ -1379,7 +1379,7 @@ export function prepareIrProgramSources(
     const contractOptions = {
       literalCode: code,
       numberFormatOwner: entryId,
-      conversionFallback: entryOwner?.id ?? inventory.terminalUnits[0]?.id,
+      sharedFunctionFallback: entryOwner?.id ?? inventory.terminalUnits[0]?.id,
       identity,
       propertyReadBase: readBase,
       moduleExports,

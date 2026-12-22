@@ -9,7 +9,9 @@
  *
  * (#8455) The ladder answers a value's built-in by a call of that built-in's shared function
  * ({@link dynamicBuiltinFunction}, the algorithm a method call writes at its site). One body holding every algorithm
- * grew with the built-ins a program holds until an engine took seconds and gigabytes to compile it.
+ * grew with the built-ins a program holds until an engine took seconds and gigabytes to compile it. In place stay
+ * the function methods, which pass the argument vector on, and `String.fromCharCode`, a loop over the whole vector that
+ * is no rung of the held built-ins.
  */
 import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
@@ -64,14 +66,14 @@ function callerCall(b: FunctionMethodBuilders, instr: Call): { readonly call: Ca
   return { call, reads: reads.flatMap((read) => read.instrs) };
 }
 
-/** The rung of a shared function, by the first of its built-ins: no two rungs share one. */
-const rungId = (rung: BuiltinRung): string => rung.ids[0]!;
+/** The key of a rung's shared function, the same in every program that holds the rung. */
+const rungKey = (rung: BuiltinRung): string => rung.key ?? rung.ids[0]!;
 
 /** (#8455) The legalized body of the shared function of a built-in: its algorithm, for a callee the ladder tested. */
-export function dynamicBuiltinFunction(b: FunctionMethodBuilders, instr: Call, id: string): IrInstr[] {
+export function dynamicBuiltinFunction(b: FunctionMethodBuilders, instr: Call, key: string): IrInstr[] {
   const { call, reads } = callerCall(b, instr);
   const { instrs, answer } = valueRungs(b.program)
-    .find((rung) => rungId(rung) === id)!
+    .find((rung) => rungKey(rung) === key)!
     .test(b, call);
   return [...reads, ...instrs, ...answer(instr.result!)];
 }
@@ -84,9 +86,10 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
   const shared =
     (rung: BuiltinRung): Arm =>
     (result) => [
-      { ...instr, target: irRuntimeFuncRef(builtinFunctionHelper(rungId(rung))), result, resultType: CARRIER },
+      { ...instr, target: irRuntimeFuncRef(builtinFunctionHelper(rungKey(rung))), result, resultType: CARRIER },
     ];
   const fixed = (r: IrValueId): IrInstr[] => [
+    // Only a function method's answer reads them here: a value rung's test reads the callee alone.
     ...(methods.length === 0 ? [] : reads),
     ...builtinMethodChain(
       b,

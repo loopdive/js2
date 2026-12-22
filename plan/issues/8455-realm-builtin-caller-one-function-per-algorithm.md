@@ -73,8 +73,11 @@ caller keeps the identity tests and calls it. The first step of #8509.
 | `src/ir/program/dynamic-builtin-call.ts` | `dynamicBuiltinFunction` writes one algorithm; the ladder's arm is a call |
 | `src/ir/program/dynamic-value-legalization.ts` | legalizes the new helper symbol |
 
-- A function belongs to a rung of `heldBuiltinRungs`, so there is no second list of built-ins. A rung with several
-  built-ins of one algorithm is named after the first.
+- A function belongs to a rung of `heldBuiltinRungs`, so there is no second list of built-ins. Its name is the id of the
+  built-in. A rung whose built-ins vary with the program (the wrappers' `valueOf` and `toString`, the native getters) has a
+  key of its own, because an image (#8374) finds the function by that name.
+- The owner is the entry's initializer, else the program's first unit. Every module's initializer makes the caller, also
+  where the entry only re-exports.
 - Function.prototype's `call`, `apply` and `bind` stay in the caller, because they pass its argument vector on.
   `String.fromCharCode` stays as well: its loop over the arguments is the caller's own.
 - A method call that knows its built-in still writes the algorithm at its site. #8509 decides about those.
