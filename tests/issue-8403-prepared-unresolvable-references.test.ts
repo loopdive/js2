@@ -111,61 +111,53 @@ var out = "" + (delete dynamic) + typeof dynamic + (delete dynamic) + (delete lo
   SLOW,
 );
 
-// The checker answers a source's `let closed` with the lib's declaration alone, so a name that looks lib-only may be the
-// source's own binding: a write of it reaches that binding and creates no property of the global object.
+// The names are the DOM library's, which a standalone program does not load (#8467): a source's `let closed` is its own
+// binding, a write of it creates no property of the global object, and an undeclared `name` is an ordinary sloppy write.
 it.each([
   ["a var from a function", 'var name = "x"; function f() { name = "z"; } f(); var out = name;'],
   ["a let from a function", 'let name = "x"; function f() { name = "z"; } f(); var out = name;'],
   ["a var in a for-in head", 'var name = "x"; function f() { for (name in { k: 1 }) {} } f(); var out = name;'],
+  ["a let in a for-in head", 'let closed = "a"; function f() { for (closed in { k: 1 }) {} } f(); var out = closed;'],
+  ["a let in a for-of head", 'let closed = "a"; function f() { for (closed of ["k"]) {} } f(); var out = closed;'],
   ["a boolean let", 'let closed = false; function f() { closed = true; } f(); var out = "" + closed;'],
   ["a string let", 'let origin = "a"; function f() { origin = "b"; } f(); var out = origin;'],
   ["a number let", 'let screenX = 1; function f() { screenX = 2; } f(); var out = "" + screenX;'],
+  ["an object let", 'let event = { a: 1 }; function f() { event = { a: 2 }; } f(); var out = "" + event.a;'],
   [
     "a let read beside its write",
     'let length = 3; function f() { length = 4; return length + 1; } var out = "" + f() + length;',
   ],
   ["a var under typeof", 'var name = "x"; function f() { return typeof name; } name = 1; var out = f() + typeof name;'],
-])("a write reaches the source's own binding of a name the lib declares: %s", (_label, source) => agrees(source), SLOW);
-
-// Forms the path does not lower for such a name end by name or at the run-time abort, never with a wrong value.
-it.each([
-  [
-    "a var beside the global object",
-    'var g = this; var name = "x"; name = "y"; var out = g.name + name;',
-    'undeclared identifier "name"',
-  ],
+  ["a var read by a function", 'var name = "x"; function f() { return name; } name = "y"; var out = f();'],
+  ["a var beside the global object", 'var g = this; var name = "x"; name = "y"; var out = g.name + name;'],
   [
     "a var, the global object passed on",
     'var name = "x"; function id(o) { return o; } id(this); name = "y"; var out = name;',
-    'undeclared identifier "name"',
   ],
-  [
-    "a class",
-    'class Event { m() { return 4; } } var out = "" + new Event().m(); Event = 3; out += Event;',
-    'unknown class "Event"',
-  ],
-  [
-    "a let in a for-of head",
-    'let closed = "a"; function f() { for (closed of ["k"]) {} } f(); var out = closed;',
-    "initializer is dynamic",
-  ],
-  [
-    "a let in a for-in head",
-    'let closed = "a"; function f() { for (closed in { k: 1 }) {} } f(); var out = closed;',
-    "initializer is dynamic",
-  ],
-  ["a name nothing in the source declares", 'name = 5; var out = "" + name;', 'undeclared identifier "name"'],
-])(
-  "refuses a write of a name the lib declares: %s",
-  async (_label, source, reason) => expect(await refusal(source, runnerOptions())).toContain(reason),
+  ["a name nothing in the source declares", 'name = 5; var out = "" + name;'],
+])("a write reaches the binding of a name the DOM library declares: %s", (_label, source) => agrees(source), SLOW);
+
+// Forms the path does not lower for such a name end by name or at the run-time abort, never with a wrong value.
+it(
+  "refuses a write of a class whose name the DOM library declares",
+  async () =>
+    expect(
+      await refusal(
+        'class Event { m() { return 4; } } var out = "" + new Event().m(); Event = 3; out += Event;',
+        runnerOptions(),
+      ),
+    ).toContain("class Event has a binding the program writes"),
   SLOW,
 );
 
-it.each([
-  ["event", 'let event = { a: 1 }; function f() { event = { a: 2 }; } f(); var out = "" + event.a;'],
-  ["parent", 'let parent = null; function set(p) { parent = p; } set({ v: 1 }); var out = "" + parent.v;'],
-])(
-  "aborts at a write of an object to a let the lib types: %s",
-  async (_name, source) => void (await abortsAtRunTime(source, runnerOptions(), undefined, freshRealmOut)),
+it(
+  "aborts at a write of a parameter to a null let whose name the DOM library declares",
+  async () =>
+    void (await abortsAtRunTime(
+      'let parent = null; function set(p) { parent = p; } set({ v: 1 }); var out = "" + parent.v;',
+      runnerOptions(),
+      undefined,
+      freshRealmOut,
+    )),
   SLOW,
 );

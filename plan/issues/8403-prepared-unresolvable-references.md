@@ -248,3 +248,16 @@ Measured with that fix (2026-12-22, local box), at 8547f49a64 (merged with main 
 - Unit tests: `issue-8403` 27/27 (16 rows fail with the previous `script-var-properties.ts`),
   `issue-7471-prepared-delete` 39/39, `issue-7354-o5-for-in` 28/28, `issue-7932` 6/6, `issue-8352` 4/4. The 26
   neighbouring files of the first round at 429b43ae5d: the same seven fail, on the same rows.
+
+### Merge with main's DOM-free library (2026-12-22, main be15fa7e0f)
+
+Main's #8467 gives a standalone program a library without the DOM. The names of the second review (`name`, `closed`,
+`event`, `parent`, `Event` and so on) are ordinary names there: `name = 5` with nothing declaring `name` creates a
+property again, and the wrong value of `function f() { return name; } name = "y";` named above is gone on main too.
+Seven tests that pinned the old refusals and aborts now pin what the programs answer; `class Event` written to and a
+parameter written to `let parent = null` still refuse and abort, as on main.
+
+Every program of the earlier reviews and the nine of the rewritten tests, 2,658 in all, against node and main
+be15fa7e0f through the Prepared entry (6693664d2e, local box): 123 newly agree with node, none that agreed on main is
+lost, no new wrong answer; 17 programs differ from node in the same way on both; three that main refuses now abort at
+run time.
