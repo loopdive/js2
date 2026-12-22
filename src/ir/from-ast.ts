@@ -2419,9 +2419,8 @@ function lowerStatementSequence(statements: readonly ts.Statement[], cx: LowerCt
 /**
  * (#7354 L0c) A function body's entry on the Prepared lane: each name it binds at entry (`hoistedBodyNames`) and each
  * top-level declaration with the all-dynamic contract holds the carrier's `undefined`, in a cell where a function
- * captures it (so it reads a sibling, itself or a `var` at call time) or else a slot, and a captured parameter moves
- * into a cell (`sharedStorage`); then the declarations get their values in source order, so a later one of the same name
- * wins. Answers the declarations, whose statements need no more lowering.
+ * captures it (so it reads a sibling, itself or a `var` at call time) or else a slot; then the declarations get their
+ * values in source order, so a later one of the same name wins. Answers the statements that need no more lowering.
  */
 function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Statement> {
   const { declarations, parameters, names, overlapsNonSimpleParameters } = hoisting.functionEntry(
@@ -16749,6 +16748,7 @@ function liftClosureBody(
   }
 
   if (ts.isArrowFunction(expr) && !ts.isBlock(body)) {
+    bindSharedParameters(expr.parameters, innerCx);
     if (signature.returnType === null) {
       if (!allowConciseVoidBody) {
         demoteToLegacy("body-shape-rejected", `ir/from-ast: void host callbacks must be block-bodied (${liftedName})`);

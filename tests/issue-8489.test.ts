@@ -89,6 +89,37 @@ agrees(
   "const g = () => a; function a() { } return typeof g();",
 );
 
+it(
+  "a parameter of an arrow function whose body is an expression",
+  () =>
+    printsAsNode(`var assign = (a) => (a = 2, () => a); print(assign(1)());
+var inc = (a) => (a++, () => a); print(inc(1)());
+var add = (a) => (a += "z", () => a); print(add("q")());
+var count = (a) => () => ++a; var c = count(1); c(); print(c());
+var pat = ([a, b]) => (a = 5, () => a + b); print(pat([1, 2])());
+var deep = (a) => (b) => (a += b, b = 9, () => a + b); print(deep(1)(2)());
+var trimmed = (xs) => xs.map((s) => (s = s.trim()) && xs.filter((t) => t !== s).length); print(trimmed([" a", "b ", "c"]).join());`),
+  SLOW,
+);
+
+it(
+  "a computed key, which runs outside its method",
+  () =>
+    printsAsNode(`var method = (a) => (a = a + "x", { [a]() { return a; } }); print(method("q").qx());
+var getter = (a) => (a = a + "x", { get [a]() { return 5; } }); print(getter("q").qx);
+var writes = function () { let k = "a"; const g = () => k; const o = { [k = "b"]() { return 1; } }; return Object.keys(o).join() + g(); }; print(writes());
+var alone = function () { let k = "a"; const o = { [k = "b"]() { return 1; } }; return Object.keys(o).join() + k; }; print(alone());`),
+  SLOW,
+);
+
+it(
+  "compiles a function nobody calls",
+  () =>
+    printsAsNode(`function never(xs) { return xs.map((s) => (s = s.trim()) && xs.filter((t) => t !== s).length); }
+var also = (a) => (a++, { get [a]() { return a; } }); print("hello"); print("again");`),
+  SLOW,
+);
+
 agrees(
   "a write of another binding of the same name",
   "let r = ''; { let k = 1; const g = () => k; r += g(); } { let k = 5; k = 6; r += k; } return r;",
@@ -112,6 +143,11 @@ var pat = function ({ x }, [y]) { const g = () => x + y; x = 10; return g(); }; 
 it.each([
   ["a closure in the head of a `for`", "let g; for (let i = 0, h = () => i; i < 2; i++) g = h; return g();", '"i"'],
   ["a closure made before the declaration", "const g = () => k; let k = 1; k = 2; return g();", '"k"'],
+  [
+    "a closure in the parameter list over a written parameter",
+    "const f = function (p, q = () => p) { p = 5; return q(); }; return f(1);",
+    '"p"',
+  ],
   ["a number that becomes a string", "let k = 1; const g = () => k; k = 'a'; return g();", '"k" (f64) got string'],
 ])(
   "refuses %s by name",

@@ -103,7 +103,7 @@ export function bindSharedLocal(
 export const sharedStorageOf = (declaration: LocalDeclaration, cx: LaneContext): SharedStorage | undefined =>
   cx.checker && onPreparedDynamicLane(cx.resolver) ? sharedStorage(declaration, cx.checker) : undefined;
 
-/** Move each parameter that needs a cell into one, at the body's entry. */
+/** Move each parameter that needs a cell into one, at the entry of a body or of an arrow function's expression. */
 export function bindSharedParameters(
   parameters: readonly ts.ParameterDeclaration[],
   cx: CaptureCellContext & LaneContext,
@@ -154,7 +154,9 @@ type CapturingFunction =
 
 /**
  * Conservatively collect writes in the function-like enclosing a lifted closure. (#8489) With the `captured` symbols of
- * the closure's own references, a write of another binding of the same name is none.
+ * the closure's own references, a write of another binding of the same name is none. The Prepared lane has the cell by
+ * now; the scan stays so that a closure made before it (in a parameter list, over a written parameter) is refused and
+ * never copies a value somebody writes later.
  */
 function collectOuterWrites(
   fn: CapturingFunction,
