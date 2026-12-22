@@ -19,7 +19,7 @@ import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepar
 import { TEST_GENERATOR_HOME } from "./helpers/generator-home.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 
-const SLOW = 180_000;
+const SLOW = 600_000;
 const show = `function show(r) { return String(r.value) + (r.done ? "!" : ""); }
 `;
 

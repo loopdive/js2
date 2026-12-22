@@ -135,7 +135,10 @@ export function linkFunctionPrototype(b: ObjectStaticBuilders, fn: IrValueId, id
 export const asyncFunction = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
   linkFunctionPrototype(b, instr.args[0]!, ASYNC_FUNCTION_PROTOTYPE_ID);
 
-/** `IR_DYN_ASYNC_REJECTED(error)`: AsyncFunctionStart's promise where the declaration instantiation threw `error`. */
+/**
+ * `IR_DYN_ASYNC_REJECTED(error)`: the promise EvaluateAsyncFunctionBody (§15.8.4) and EvaluateAsyncConciseBody (§15.9.3)
+ * reject where FunctionDeclarationInstantiation threw `error`.
+ */
 export function asyncFunctionRejected(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const promise = b.fresh();
   const { instrs, reject } = createResolvingFunctions(b, instr, promise);
