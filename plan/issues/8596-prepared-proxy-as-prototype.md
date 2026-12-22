@@ -62,6 +62,9 @@ test262, Prepared path, standalone, the 322 files of `Proxy`, `Reflect`, `Object
 that name a proxy: 176 pass on #8541 and #8559 (heads `c4a9f293`, `fdb0f41a`), 185 with this (`1373eb27`), none lost. One
 gain, `Proxy/revocable/length`, was a timeout on the base; the other 8 are of `Proxy/{get,has,set}`.
 
+Again with main `6c3dbb61` and #8064 merged in, the same 322 files: 186 pass, none lost (the one more passes since the
+merge). The five sites of the review abort for such an object too.
+
 Of the 20 files with a proxy as a prototype, 8 pass. The rest: 4 set the prototype of an existing array to a proxy
 (#8211), 3 of `Proxy/has` need #8574 or a member of RegExp.prototype the realm leaves out, 3 stop for a reason that is
 not the prototype, and 2 run into the 10 s compile limit.
