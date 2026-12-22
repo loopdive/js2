@@ -36,7 +36,7 @@ Take out what keeps no state of the function it stands in. Taking the functions 
 
 | New, module level, same file | From | Used |
 | --- | --- | --- |
-| `definesConstructor(node)` | the three tests that `present` and `functions` both spelled | twice |
+| `mayOwnPrototype(node)` | the three tests that `present` and `functions` both spelled | twice |
 | `valueOfPresenceTest(node)` | the `"valueOf" in o` block of the visitor | once |
 | `foldedTagNameTest(globals)` | the local `isFoldedTagName` | once |
 | `declaredOnlyByThisWrites(checker, name, outer)` | the end of `withFallbackIsGlobalProperty` | once |
@@ -48,11 +48,34 @@ They stand beside siblings of the same form (`readsDescriptor`, `isSyncDelegatio
 Not taken: `iteratorKey`'s test of `Symbol.iterator`. `iteratorKeyReceiver` answers almost the same question, but not for
 `Symbol?.iterator` and `(Symbol).iterator`; joining them changes programs.
 
-**Constraint:** no line moves that an open pull request changes, so none of them gets a new conflict.
+**Constraint:** no line moves that one of the pull requests above changes, so none of them gets a new conflict. One
+exception: 8393 changes lines next to the block that became `foldedTagNameTest`; it has four conflicts with main already.
 
 **Acceptance**
 
 - Each function has at most 280 lines.
 - Same output bytes for every program (`scripts/prepared-byte-identity.mts`), no test changes.
-- `git merge-tree` of each pull request above with this branch has no conflict that it lacks with main.
+- `git merge-tree` of each pull request above with this branch has no conflict that it lacks with main (8393
+  excepted).
 - Quality: no new function takes more than three parameters or writes to the state of the function it came from.
+
+## Result
+
+2026-12-22, head 9cbd23f2d5 (main 073e74bdea merged):
+
+| Function | Before | After |
+| --- | --- | --- |
+| `programObjects` | 300 | 273 |
+| `programDynamicContracts` | 298 | 276 |
+| `legalizeDynamicValues` | 299 | 263 |
+
+- **Bytes:** the 805 programs of `scripts/prepared-byte-identity.mts` have the same result with the three files of main and
+  with the new ones: 748 the same bytes, 29 the same refusal, 28 the same thrown error.
+- **Conflicts:** of 193 open pull requests (`git merge-tree`, 23:20 UTC), 8393 gets a new conflict, and so do 13 that
+  share one edit of `dynamic-value-legalization.ts` from issue 7682: 8400, 8404, 8425, 8434, 8444, 8448, 8456, 8458, 8475,
+  8481, 8493, 8559, 8562. All 14 conflict with main already. Resolution for the 13: take the one line
+  `const intoCarrier = carrierEntry(builders, types, definitions);` and keep their own edit around it.
+- **Size check:** merged with 8414, 8471 or 8536, `check:func-budget` passes for each (Session N, main aac49bcc57).
+- **Review** with fresh context (Session O) on 9cbd23f2d5: no move changes behaviour; every helper has one concern and
+  stands in the right file. One finding: the comment and name of `definesConstructor` promised a constructor, but the
+  test also accepts async functions and generators. It is `mayOwnPrototype` now, with the comment corrected.

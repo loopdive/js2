@@ -215,8 +215,8 @@ function isSyncDelegation(node: ts.Node): boolean {
   return fn !== undefined && isSyncGeneratorFunction(fn);
 }
 
-/** A function or (#7840) a class that is a constructor, so its `prototype` is an ordinary object. */
-const definesConstructor = (node: ts.Node): boolean =>
+/** A function or (#7840) a class whose value may own a `prototype` object. An async function counts too, though it has none. */
+const mayOwnPrototype = (node: ts.Node): boolean =>
   ts.isFunctionExpression(node) || isFunctionLocalDeclaration(node) || isClassDefinition(node);
 
 /** The `"valueOf"` literals of a presence test (`"valueOf" in o`) that can ask for no other key. */
@@ -413,13 +413,13 @@ export function programObjects(
       if (read?.member !== undefined && OBJECT_STATIC_NAMES.includes(read.member)) staticValues.add(read.member);
     }
     const objectStatic = ts.isCallExpression(node) ? nativeObjectStaticCall(node, () => true)?.name : undefined;
-    present ||= ts.isObjectLiteralExpression(node) || definesConstructor(node) || objectStatic !== undefined;
+    present ||= ts.isObjectLiteralExpression(node) || mayOwnPrototype(node) || objectStatic !== undefined;
     if (ownKeyListOf("Object", objectStatic) !== undefined) realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     functions ||=
-      definesConstructor(node) || ts.isArrowFunction(node) || ts.isAccessor(node) || isObjectLiteralMethod(node);
+      mayOwnPrototype(node) || ts.isArrowFunction(node) || ts.isAccessor(node) || isObjectLiteralMethod(node);
     iteratorKey ||=
       ts.isPropertyAccessExpression(node) &&
       node.name.text === "iterator" &&
