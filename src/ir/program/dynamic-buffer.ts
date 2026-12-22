@@ -11,8 +11,10 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
+  BUFFER_CREATION,
   DATA_VIEW_ACCESSES,
   REALM_BRAND,
+  SHARED_BUFFER_CREATION,
   type DataViewMethod,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
@@ -24,10 +26,17 @@ import { i32Const } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
-/** The buffers that own their bytes: each constructor's brand and the contract that creates its objects. */
+/**
+ * The buffers that own their bytes: each constructor's brand, the contract that creates its objects, and what
+ * its form of varying length is called.
+ */
 export const BYTE_BUFFERS = {
-  ArrayBuffer: { brand: REALM_BRAND.arrayBuffer, create: "js.object.create-array-buffer" },
-  SharedArrayBuffer: { brand: REALM_BRAND.sharedArrayBuffer, create: "js.object.create-shared-array-buffer" },
+  ArrayBuffer: { brand: REALM_BRAND.arrayBuffer, create: BUFFER_CREATION.ArrayBuffer, varying: "resizable" },
+  SharedArrayBuffer: {
+    brand: REALM_BRAND.sharedArrayBuffer,
+    create: SHARED_BUFFER_CREATION.SharedArrayBuffer,
+    varying: "growable",
+  },
 } as const;
 export type ByteBuffer = keyof typeof BYTE_BUFFERS;
 
@@ -64,7 +73,7 @@ export function unlessUndefined(
   return [...b.anyKind(instr, ["undefined"], value, test), statementIf(test, absent, present())];
 }
 
-/** `new ArrayBuffer(length)` or its shared sibling: a resizable buffer's options argument is not modelled. */
+/** `new ArrayBuffer(length)` or its shared sibling: the options argument (`maxByteLength`) is not modelled. */
 function byteBuffer(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -72,7 +81,7 @@ function byteBuffer(
   args: readonly IrValueId[],
   result: IrValueId,
 ) {
-  if (args.length > 1) return b.abort(instr, `${name} options (a resizable buffer)`, result);
+  if (args.length > 1) return b.abort(instr, `${name} options (a ${BYTE_BUFFERS[name].varying} buffer)`, result);
   const length = b.fresh();
   return [...toIndex(b, instr, args[0], length), realmCall(BYTE_BUFFERS[name].create, [length], result)];
 }
@@ -89,7 +98,7 @@ function dataView(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValu
     const [offset, view] = [b.fresh(), b.fresh()];
     return [
       ...toIndex(b, instr, byteOffset, offset),
-      realmCall("js.object.create-data-view", [buffer, offset], view),
+      realmCall(BUFFER_CREATION.DataView, [buffer, offset], view),
       ...unlessUndefined(b, instr, byteLength, () => {
         const length = b.fresh();
         return [...toIndex(b, instr, byteLength, length), realmCall("js.object.data-view-length", [view, length])];

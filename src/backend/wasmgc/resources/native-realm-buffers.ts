@@ -3,9 +3,9 @@
  * (#7932) The buffers of a realm that holds the buffer family (`ArrayBuffer`, `DataView`, where it holds them (#7978)
  * the TypedArrays and (#8365) `SharedArrayBuffer`): the carrier all share, a subtype of the ordinary object, the
  * functions that serve the family's contracts and the prototypes' getters, which the kernel's entries call
- * (`NativeBuiltinFunctionDependencies.algorithms`), and a TypedArray's internal methods, which the kernel entries a TypedArray changes ask first
- * ({@link withTypedArrayAccessOf}). Reserved before the kernel, which admits the subtype, and filled once the kernel
- * they read exists. The bodies are `realm-buffer-bodies.ts`, `realm-typed-array-*.ts` and `realm-uint8-array-*.ts`.
+ * (`NativeBuiltinFunctionDependencies.algorithms`), and a TypedArray's internal methods, which the kernel entries a
+ * TypedArray changes ask first ({@link withTypedArrayAccessOf}). Reserved before the kernel, which admits the subtype,
+ * and filled once the kernel they read exists. The bodies are `realm-buffer-bodies.ts`, `realm-typed-array-*.ts` and `realm-uint8-array-*.ts`.
  */
 import { irIntrinsicFuncRef } from "../../../ir/core/callable-bindings.js";
 import { asVal, type IrType } from "../../../ir/core/types.js";
