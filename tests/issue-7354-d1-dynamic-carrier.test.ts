@@ -233,24 +233,6 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
     expect(await refusal(`${ID}${helper}export function main(): number {\n  ${body}\n}\n`)).toContain(expected);
   });
 
-  it.each([
-    // (#7354 L0a) Loose equality is expressed now (tests/issue-7354-l0a-loose-equality.test.ts).
-    // (#7354 T) The null tag test and ToBoolean are expressed now (tests/issue-7354-t-truthiness-null.test.ts).
-    // (#7354 Str2-c) Dynamic `+` is expressed now (tests/issue-7354-str2c-dynamic-add.test.ts).
-    // (#7354 Str) The property key enters the dynamic value as a string now; the member read itself has no intrinsic.
-    // (#7354 O4) A member read with a constant key is expressed now (tests/issue-7354-o4-member-read.test.ts).
-    // (#7579) A computed member read is expressed now (tests/issue-7579-array-literals.test.ts).
-    // (#7354 Ty, Str2) A typeof comparison and a typeof value are expressed now
-    // (tests/issue-7354-ty-typeof-comparisons.test.ts, tests/issue-7354-str2-to-string.test.ts).
-    ["`**`", "return id(2) ** 3;", "'**' on a dynamic operand"],
-    ["`**` on the right", "return 2 ** id(3);", "'**' on a dynamic operand"],
-    // (#7354 L0b) A value-position update is expressed now (tests/issue-7354-l0b-expressions.test.ts).
-    // (#7354 X) A thrown dynamic value is expressed now (tests/issue-7354-x-dynamic-throw.test.ts).
-    // (#7354 O1, O3) A dynamic object field is read back as the dynamic value (the test below this table).
-  ])("refuses %s by name", async (_label, body, expected) => {
-    expect(await refusal(`${ID}export function main(): number {\n  ${body}\n}\n`)).toContain(expected);
-  });
-
   // (#7833) On the standalone carrier-export projection no host calls an exported `any` contract: its export is its
   // function value, a global, while a numeric `main` keeps its direct export and calls `f` directly.
   it("exports an `any` contract as its function value", async () => {

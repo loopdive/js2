@@ -147,13 +147,13 @@ fs.writeFileSync(args[args.indexOf("-o") + 1], Buffer.concat([input, section]));
   }, 60_000);
 
   it("treats a function body the path could not lower as a refusal and names it", async () => {
-    const js = `export function bench() { return document.title.length; }\n`;
+    const js = `export function bench() { var x = 1; { let x = 2; x++; } return x; }\n`;
     const build = await compilePreparedBenchmark(typedEntryProgram(js, [{ name: "bench", arity: 0 }]), {
       target: "standalone",
     });
     expect(build).toMatchObject({ ok: false, stage: "abort-body" });
     if (build.ok) return;
-    expect(build.error).toMatch(/^1 abort body\(ies\): bench: .*"document" is not in scope/);
+    expect(build.error).toMatch(/^1 abort body\(ies\): bench: .*redeclaration of 'x'/);
   }, 60_000);
 });
 

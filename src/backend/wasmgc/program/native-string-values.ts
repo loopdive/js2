@@ -723,6 +723,7 @@ export function reserveNativeStringValueResources(
     fn(number.values.functions.boxNumber);
     fn(number.values.functions.unboxNumber);
     fn(number.values.functions.isNumber);
+    fn(number.values.functions.unboxNumberRest);
     if (number.booleanBoxes) {
       fn(number.booleanBoxes.boxBoolean);
       number.booleanBoxes.globals.forEach(global);

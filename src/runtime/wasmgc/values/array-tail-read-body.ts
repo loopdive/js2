@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import { counterLoopInstrs } from "./emit-idioms.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
 import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
@@ -32,20 +33,38 @@ type Push = {
   objInsertIdx: FuncHandle;
 };
 type TailMode =
-  | { kind: "read" | "pop" | "index" | "field" }
+  | { kind: "read" | "pop" | "shift" | "index" | "field" }
   | { kind: "scan"; indexRead: FuncHandle; fieldRead: FuncHandle }
   | Push;
 
-/** Read or mutate the tail after proving the live Array descriptors. */
+/** Push and shift use the same local slots after lengthEntry, with different types. */
+function mutationLocals(kind: TailMode["kind"], d: Operands): LocalDef[] {
+  if (kind === "shift")
+    return [
+      { name: "elements", type: { kind: "ref_null", typeIdx: d.mapTypeIdx } },
+      { name: "at", type: { kind: "i32" } },
+    ];
+  if (kind !== "push") return [];
+  return [
+    { name: "prototype", type: { kind: "ref_null", typeIdx: d.objectTypeIdx } },
+    { name: "capacity", type: { kind: "i32" } },
+    { name: "indexKey", type: { kind: "externref" } },
+    { name: "load", type: { kind: "i32" } },
+    { name: "sequence", type: { kind: "i32" } },
+  ];
+}
+
+/** Read or mutate the tail, or (#8512) take the first element, after proving the live Array descriptors. */
 export function buildArrayTail(
   d: Operands,
   indexKey: FuncHandle,
   mode: TailMode,
 ): { locals: LocalDef[]; body: Instr[] } {
   const popping = mode.kind === "pop";
+  const shifting = mode.kind === "shift";
   const pushing = mode.kind === "push";
   const reading = mode.kind === "read";
-  const first = mode.kind === "scan" ? 5 : popping ? 1 : 2;
+  const first = mode.kind === "scan" ? 5 : popping || shifting ? 1 : 2;
   const [value, object, entry, length, lengthEntry, prototype, capacity, key, load, sequence] = [
     first,
     first + 1,
@@ -58,6 +77,7 @@ export function buildArrayTail(
     first + 8,
     first + 9,
   ];
+  const [elements, at] = [prototype, capacity];
   const index = [get(length), n(1), { op: "i32.sub" }] satisfies Instr[];
   const objectField = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx });
   const entryField = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx });
@@ -78,7 +98,7 @@ export function buildArrayTail(
     ...property,
     { op: "call", funcIdx: d.findOrdinary },
   ];
-  const ownData = (property: readonly Instr[], writable = false, owner = object, depth = 0): Instr[] => [
+  const ownEntry = (property: readonly Instr[], writable: boolean, owner: number, depth: number): Instr[] => [
     ...find(owner, property),
     tee(entry),
     { op: "ref.is_null" },
@@ -86,6 +106,9 @@ export function buildArrayTail(
     ...maskOwnDataEntryFlags(d.entryTypeIdx, entry, writable),
     ...(writable ? [n(flags.writable), { op: "i32.ne" } as const] : []),
     atDepth(depth),
+  ];
+  const ownData = (property: readonly Instr[], writable = false, owner = object, depth = 0): Instr[] => [
+    ...ownEntry(property, writable, owner, depth),
     get(entry),
     entryField(PROP_ENTRY_FIELD.value),
   ];
@@ -236,41 +259,40 @@ export function buildArrayTail(
       ],
     };
   }
-  const finishPop: Instr[] = popping
-    ? [
-        tee(value),
-        { op: "ref.is_null" },
-        miss,
-        get(entry),
-        entryField(PROP_ENTRY_FIELD.flags),
-        n(flags.configurable),
-        { op: "i32.and" },
-        { op: "i32.eqz" },
-        miss,
-        // The old length already bounds every live index. Deleting its last entry
-        // leaves no other index that shrinking by one has to visit.
-        ...tombstoneOwnEntry(d, object, entry),
-        get(lengthEntry),
-        ...index,
-        { op: "ref.i31" },
-        { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.value },
-        get(value),
-      ]
-    : [];
+  /** After `answer` leaves the result and the last element's entry in `entry`: `move`, then drop that element. */
+  const dropLast = (answer: readonly Instr[], move: readonly Instr[]): Instr[] => [
+    ...answer,
+    tee(value),
+    { op: "ref.is_null" },
+    miss,
+    get(entry),
+    entryField(PROP_ENTRY_FIELD.flags),
+    n(flags.configurable),
+    { op: "i32.and" },
+    { op: "i32.eqz" },
+    miss,
+    ...move,
+    // The old length already bounds every live index. Deleting its last entry
+    // leaves no other index that shrinking by one has to visit.
+    ...tombstoneOwnEntry(d, object, entry),
+    get(lengthEntry),
+    ...index,
+    { op: "ref.i31" },
+    { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.value },
+    get(value),
+  ];
+  const removed = (): Instr[] => {
+    if (!shifting) return dropLast(ownData([...index, { op: "call", funcIdx: indexKey }]), []);
+    const ownElement = [...ownEntry([get(at), { op: "call", funcIdx: indexKey }], true, object, 2), get(entry)];
+    const { first, move } = shiftElements(d, { object, length, elements, at }, ownElement);
+    return dropLast(first, move);
+  };
   return {
     locals: [
       ...readLocals,
       { name: "length", type: { kind: "i32" } },
       ...(!reading ? [{ name: "lengthEntry", type: { kind: "ref_null" as const, typeIdx: d.entryTypeIdx } }] : []),
-      ...(pushing
-        ? [
-            { name: "prototype", type: { kind: "ref_null" as const, typeIdx: d.objectTypeIdx } },
-            { name: "capacity", type: { kind: "i32" as const } },
-            { name: "indexKey", type: { kind: "externref" as const } },
-            { name: "load", type: { kind: "i32" as const } },
-            { name: "sequence", type: { kind: "i32" as const } },
-          ]
-        : []),
+      ...mutationLocals(mode.kind, d),
     ],
     body: [
       {
@@ -313,13 +335,67 @@ export function buildArrayTail(
                 objectField,
                 find,
               )
-            : [...ownData([...index, { op: "call", funcIdx: indexKey }]), ...finishPop]),
+            : reading
+              ? ownData([...index, { op: "call", funcIdx: indexKey }])
+              : removed()),
           // A null value signals a miss; the pop arm checks it before mutating.
           { op: "extern.convert_any" },
           { op: "return" },
         ],
       },
       { op: "ref.null.extern" },
+    ],
+  };
+}
+
+/**
+ * (#8512) The elements of an array for a shift. `first` collects every index's entry, by `ownElement` of the index in
+ * `at` (which misses for a hole, an accessor or a read-only element), and answers the first value; `move` then hands
+ * each value to the entry before, with no second lookup. No step can run JS, so nothing changes before the last proof.
+ */
+function shiftElements(
+  d: Operands,
+  { object, length, elements, at }: { object: number; length: number; elements: number; at: number },
+  ownElement: Instr[],
+): { first: Instr[]; move: Instr[] } {
+  const element = (offset: number): Instr[] => [
+    get(elements),
+    get(at),
+    ...(offset ? [n(offset), { op: "i32.sub" } as const] : []),
+    { op: "array.get", typeIdx: d.mapTypeIdx },
+  ];
+  const value = { typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.value };
+  return {
+    first: [
+      // `length` is a property as well: a table with no more entries than elements has a hole, however long it is.
+      get(object),
+      { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.count },
+      get(length),
+      { op: "i32.le_s" },
+      miss,
+      get(length),
+      { op: "array.new_default", typeIdx: d.mapTypeIdx },
+      set(elements),
+      n(0),
+      set(at),
+      ...counterLoopInstrs<Instr>({
+        i: at,
+        bound: [get(length)],
+        body: [get(elements), get(at), ...ownElement, { op: "array.set", typeIdx: d.mapTypeIdx }],
+      }),
+      n(0),
+      set(at),
+      ...element(0),
+      { op: "struct.get", ...value },
+    ],
+    move: [
+      n(1),
+      set(at),
+      ...counterLoopInstrs<Instr>({
+        i: at,
+        bound: [get(length)],
+        body: [...element(1), ...element(0), { op: "struct.get", ...value }, { op: "struct.set", ...value }],
+      }),
     ],
   };
 }

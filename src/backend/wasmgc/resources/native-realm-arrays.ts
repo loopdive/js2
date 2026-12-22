@@ -331,8 +331,8 @@ export function nativeRealmOwnKeyListDefinition(
 const I32 = { kind: "i32" } as const;
 const F64 = { kind: "f64" } as const;
 type Body = Extract<Row, { body: unknown }>["body"];
-function arrayOperation(kind: "read" | "pop" | "push" | "index" | "field"): Row {
-  const params = kind === "pop" ? [EXTERNREF] : [EXTERNREF, kind === "index" ? F64 : EXTERNREF];
+function arrayOperation(kind: "read" | "pop" | "shift" | "push" | "index" | "field"): Row {
+  const params = kind === "pop" || kind === "shift" ? [EXTERNREF] : [EXTERNREF, kind === "index" ? F64 : EXTERNREF];
   const body: Body = ({ kernel, arrays, storage }, tx) => {
     if (!arrays) return MISSED_ARRAY_READ;
     const operands = nativeBuiltinFunctionOperands(tx, kernel);
@@ -385,6 +385,7 @@ const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
 export const ARRAY_ACCESS_ROWS: Record<
   | "js.object.try-array-push-one"
   | "js.object.try-array-pop"
+  | "js.object.try-array-shift"
   | "js.object.try-array-tail-read"
   | "js.object.try-array-backward-mask-scan"
   | "js.object.try-scope-scan-guard"
@@ -394,6 +395,7 @@ export const ARRAY_ACCESS_ROWS: Record<
 > = {
   "js.object.try-array-push-one": arrayOperation("push"),
   "js.object.try-array-pop": arrayOperation("pop"),
+  "js.object.try-array-shift": arrayOperation("shift"),
   "js.object.try-array-tail-read": arrayOperation("read"),
   "js.object.try-array-backward-mask-scan": backwardArrayScanRow,
   "js.object.try-scope-scan-guard": {
