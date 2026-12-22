@@ -93,6 +93,17 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
 };
 
 /**
+ * (#8347) Whether the `replace` member `access` may be called with a function replacement: any use but a call of it
+ * whose second argument is absent or a string literal.
+ */
+const mayReplaceWithFunction = (access: ts.PropertyAccessExpression | ts.ElementAccessExpression): boolean => {
+  const call = access.parent;
+  if (!ts.isCallExpression(call) || call.expression !== access) return true;
+  const replacement = call.arguments[1];
+  return replacement !== undefined && !ts.isStringLiteralLike(replacement);
+};
+
+/**
  * How a read of a wrapper constructor obtains a wrapper of it: (#7561) `new X(…)` and `X.prototype` do; (#8142) so
  * does `X` read as a value (`[].map(String)`), which is also called or constructed through that value.
  */
@@ -234,7 +245,7 @@ export function programObjects(
   let needsMatchArray = false;
   const realmObjects = new Set<RealmObject>();
   let parsesJson = false;
-  let reflectLists = false;
+  let argumentLists = false;
   let readsDescriptors = false;
   let mathOwnProperties = false;
   let foldsObjectStatic = false;
@@ -315,7 +326,7 @@ export function programObjects(
       !ts.isTypeOfExpression(outermostParenthesized(node).parent);
     // (#7979) Reflect.apply and Reflect.construct read their argument list through the built-in caller; a Reflect read
     // as a value may reach either.
-    reflectLists ||=
+    argumentLists ||=
       read?.object?.family === "reflect" &&
       (read.member === undefined || read.member === "apply" || read.member === "construct");
     // (#8005) Reflect.ownKeys answers a realm array.
@@ -393,6 +404,8 @@ export function programObjects(
             : undefined;
     if (memberRead !== undefined && member !== undefined) {
       memberNames.add(member);
+      // (#8347) A RegExp replace's function replacement takes the captures as an argument list.
+      argumentLists ||= member === "replace" && mayReplaceWithFunction(memberRead);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||=
         ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(memberRead.expression);
@@ -478,7 +491,7 @@ export function programObjects(
   }
   return {
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
-    ...(reflectLists ? { reflectLists: true as const } : {}),
+    ...(argumentLists ? { argumentLists: true as const } : {}),
     ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) ? { readsDescriptors: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
