@@ -21,8 +21,8 @@ import {
 } from "./builtin-caller-bodies.js";
 
 export interface NativeClosureMethodEntry extends ClosureInvocationArityEntry {
-  /** Exact selected allocation carrier, including capture or builtin metadata identity. */
-  readonly allocationTypeIdx: number;
+  /** The wrapper of the closure's signature. Every closure of that signature is a subtype, whatever it captures. */
+  readonly wrapperTypeIdx: number;
   readonly params: readonly ValType[];
   readonly arguments: ClosureArgumentConversion;
   readonly result: ClosureResultConversion;
@@ -149,7 +149,7 @@ export function buildNativeClosureMethodMatch(
 ): Instr[] {
   return [
     { op: "local.get", index: anyLocal },
-    { op: "ref.test", typeIdx: entry.allocationTypeIdx },
+    { op: "ref.test", typeIdx: entry.wrapperTypeIdx },
     { op: "local.get", index: funcLocal },
     { op: "ref.test", typeIdx: entry.funcTypeIdx },
     { op: "i32.and" },
