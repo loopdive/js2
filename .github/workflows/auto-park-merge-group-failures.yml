@@ -36,6 +36,7 @@ on:
 permissions:
   pull-requests: write # add label + comment
   issues: write # labels live on the issues API
+  contents: read # verify synthetic merge parents
   actions: read # read the run's jobs to distinguish failure vs cancellation
 
 concurrency:
@@ -48,12 +49,11 @@ jobs:
   park:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Gate at the workflow level FIRST: only merge_group runs that concluded
-    # failure are candidates. The script then does the real-vs-cancellation
-    # job-level check (a run-level failure can still be a cancellation).
+    # GitHub can cancel a run after an individual check has failed.
+    # The helper verifies the failed steps and queue ancestry before parking.
     if: >-
       github.event.workflow_run.event == 'merge_group' &&
-      github.event.workflow_run.conclusion == 'failure'
+      contains(fromJSON('["failure","cancelled"]'), github.event.workflow_run.conclusion)
     steps:
       - uses: actions/checkout@v5
         with:

@@ -72,7 +72,7 @@ import {
   type StringMethodResult,
 } from "./strings/string-method-surface.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
-import { bindLexicalForInKey, forInDeclaration, type LexicalForInHead } from "./bindings/for-in-lexical.js";
+import { bindLexicalForInKey, forInDeclaration, type ForInHead } from "./bindings/for-in-lexical.js";
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
@@ -2038,8 +2038,8 @@ export function lowerFunctionAstToIr(
       override,
       `param ${p.name.text} of ${name}`,
     );
-    // (#7926) A dynamic parameter's default is taken in the body's entry (`lowerEntryParameterBindings`).
-    if (p.questionToken || p.dotDotDotToken || (p.initializer && type.kind !== "dynamic")) {
+    // (#7926, #8383) A dynamic parameter's default and rest Array are the body's entry's (`takeEntry`).
+    if (p.questionToken || ((p.dotDotDotToken || p.initializer) && type.kind !== "dynamic")) {
       demoteToLegacy(
         "param-shape-rejected",
         `ir/from-ast: rest/default/optional param not in Phase 1 IR scope (${name})`,
@@ -2275,12 +2275,12 @@ export function lowerFunctionAstToIr(
   }
 
   // (#7106 S1e) The count is read at entry, before a nested call can replace it (legacy's prologue).
-  if (cx.argumentsFrame) cx.argumentsFrame.count ??= builder.emitDynArgumentsLength(fn.parameters.length);
+  const entryBindings = argumentObject.takeEntry(pendingBindings, parameterValues, cx.argumentsFrame, builder);
   // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry; (#7840) a class member's too.
   // (#8167) A derived constructor's `this` is its frame's record, not the receiver.
   if (options.ambientThisStrict !== undefined && !derivedFrame)
     bindEntryThis(scope, builder, options.ambientThisStrict);
-  lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
+  lowerEntryParameterBindings(entryBindings, cx, sourceScope, ({ parameter, ...bound }) => {
     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
   });
   // (#8124) A class method receives its function object; a declaration reads its module home.
@@ -7685,8 +7685,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // resolution puts inner-scope names first.
   const binding = cx.scope.get(calleeName);
   if (binding?.kind === "local" && (binding.type.kind === "closure" || binding.type.kind === "callable")) {
-    // (#7354 C2) A direct closure call installs no receiver; where a closure may read one, the dispatcher's call does.
-    if (cx.resolver?.closuresBindReceivers?.() === true)
+    // (#7354 C2, #8383) A direct closure call installs no receiver and hands on no extras: the dispatcher's call does.
+    if (functionObjects.callsThroughDispatcher(expr, binding.type.signature, cx.resolver))
       return functionObjects.lowerBindingCall(expr, undefined, functionObjectLoweringHost(cx));
     return lowerClosureCall(binding.value, binding.type.signature, expr.arguments, cx, statementPosition);
   }
@@ -11090,13 +11090,12 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   });
 }
 
-/**
- * The for-in receiver on the dynamic carrier. (#7377) Without a selector (the Prepared producer) it may have a
- * concrete type, a typed script var's number for one: a boxed primitive reaches the key snapshot, which aborts.
- */
+/** Prepared receivers include raw references from compound expressions. */
 function forInReceiver(expression: ts.Expression, cx: LowerCtx): IrValueId {
   const value = lowerExpr(expression, cx, irDynamic());
   const type = cx.builder.typeOf(value);
+  if (functionObjects.onPreparedDynamicLane(cx.resolver) && isRawExternrefReceiver(type, cx))
+    return boxDynamicStoreOperand(value, expression, cx);
   const boxed = type.kind === "dynamic" ? value : boxConcreteToDynamic(value, type, expression, cx);
   if (boxed !== null && cx.builder.typeOf(boxed).kind === "dynamic") return boxed;
   throw new IrUnsupportedError(
@@ -11106,22 +11105,16 @@ function forInReceiver(expression: ts.Expression, cx: LowerCtx): IrValueId {
   );
 }
 
-/**
- * (#7377) A Prepared head writes its script binding or an existing writable local. A function's `var` declaration
- * must have joined function-entry hoisting. The ordinary selector can still issue a loop-private slot. (#8135) A
- * `var` or name head the active `with` records resolve writes through them (`throughRecords`).
- */
-function forInHead(
-  stmt: ts.ForInStatement,
-  cx: LowerCtx,
-): {
-  readonly name: ts.Identifier;
-  readonly target: IdentifierWriteTarget | undefined;
-  readonly lexical?: LexicalForInHead;
-  readonly throughRecords?: true;
-} {
+/** A Prepared var uses script or hoisted storage. A with record takes precedence. */
+function forInHead(stmt: ts.ForInStatement, cx: LowerCtx): ForInHead<IdentifierWriteTarget> {
   const init = stmt.initializer;
   const headName = ts.isVariableDeclarationList(init) ? init.declarations[0]?.name : init;
+  if (
+    ts.isVariableDeclarationList(init) &&
+    init.declarations[0]?.initializer &&
+    (cx.moduleBindings || cx.objectEnvironment)
+  )
+    demoteToLegacy("body-shape-rejected", "for-in initializer requires a hoisted function var");
   if (
     cx.objectEnvironment &&
     headName &&
@@ -11142,8 +11135,11 @@ function forInHead(
         hoisting.isHoistedVar(declaration, cx.checker) &&
         binding &&
         hoisting.isDynamicForInBinding(binding)
-      )
+      ) {
+        // Annex B initializes a function var before the receiver, even on an empty enumeration.
+        if (declaration.initializer) lowerIdentifierAssignment(name, declaration.initializer, cx);
         return { name, target: { kind: "scope", binding } };
+      }
       throw new IrUnsupportedError(
         "body-shape-rejected",
         "build",
@@ -16720,7 +16716,7 @@ function liftClosureBody(
     (readsArgumentsEntry
       ? argumentObject.functionArgumentsFrame(expr, parameterValues, { ...cx, functionCodeStrict }, builder)
       : undefined);
-  if (argumentsFrame) argumentsFrame.count ??= builder.emitDynArgumentsLength(expr.parameters.length);
+  const entryBindings = argumentObject.takeEntry(pendingBindings, parameterValues, argumentsFrame, builder);
   // (#8135) A closure created in a `with` body runs in its records.
   const objectEnvironment = objectEnvironments.closureRecords(expr, new Map(scope), (name) => {
     const binding = scope.get(name);
@@ -16777,9 +16773,7 @@ function liftClosureBody(
     allocRegistry: cx.allocRegistry,
   };
 
-  lowerEntryParameterBindings(pendingBindings, innerCx, sourceScope, ({ parameter }) =>
-    storeMutableParameter(parameter),
-  );
+  lowerEntryParameterBindings(entryBindings, innerCx, sourceScope, ({ parameter }) => storeMutableParameter(parameter));
 
   for (const pending of pendingDestructures) {
     lowerBindingPattern(pending.pattern, pending.value, false, innerCx);
