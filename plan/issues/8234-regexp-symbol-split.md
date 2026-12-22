@@ -24,6 +24,10 @@ The realm omitted RegExp.prototype[Symbol.split]. Install the symbol-keyed metho
 
 Check the receiver and convert the subject before species lookup. Share SpeciesConstructor with Promise while keeping its default intact. Propagate abrupt completion and reject invalid species. Use the private sticky matcher for native patterns and check the protocol again after limit conversion. Custom constructors, non-native matchers and invalidated protocol assumptions remain unsupported.
 
+## Implementation Plan
+
+Keep the native symbol operation in `src/ir/program/dynamic-regexp-split.ts` and the realm registration in the existing catalog. Share `argumentString`, `speciesConstructor`, `ownProtocol` and the String splitter’s `splitLimit` conversion. Each operation stays at its observable position. The quality criterion is one implementation of the omitted or undefined split limit and one species resolver for Promise, ArrayBuffer and RegExp. A limit conversion that changes the matcher must invalidate the second guard before native execution.
+
 ## Verification
 
 - 29 tests passed across the new controls and the String split, RegExp dispatch, RegExp realm and Promise suites.

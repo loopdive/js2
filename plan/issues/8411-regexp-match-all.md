@@ -48,9 +48,30 @@ Reused, with a copy removed each: `iteratorNext`, the frame of every family's `n
 ### Acceptance criteria
 
 - The matchAll files pass where these methods were the only obstacle; no file that passed stops passing.
-- Programs that neither use matchAll nor hold %Symbol% keep their bytes.
+- Programs that neither use matchAll nor hold %Symbol% beside a RegExp keep their size.
 - Code quality: no second loop over matches, no second iterator frame, no unit over the size budgets.
 
 ## Result
 
-RESULT
+Census on the Prepared path, real harness, 2026-12-22. Base: 6e2bec9d0f (#8410), this change: 50affe1149. The base also
+holds #8395's Symbol.prototype fix, which this run did not.
+
+| Set | Base | This change |
+| --- | --- | --- |
+| `RegExp/prototype/Symbol.matchAll` (26 files) | 0 | 25 |
+| `String/prototype/matchAll` (25) | 4 | 21 |
+| `RegExpStringIteratorPrototype` (17) | 0 | 16 |
+| all 74 files that use matchAll | 5 | 63 |
+
+- 449 files of the sets of #8389 and #8395 were run too: none that passed fails.
+- What still fails among the 74: BigInt, duplicate named groups, `Array[Symbol.species]` read off %Object%, deleting or
+  nulling a method on RegExp.prototype or an iterator prototype (the same abort for @@split and the String iterator),
+  `$262.IsHTMLDDA`, a cross-realm Symbol, a closure's capture, and `/\P{ASCII}/gv`: the matcher is made from strings at run
+  time (step 5), and that compiler has no Unicode property tables, so it aborts by name.
+- Size of ordinary programs, sixteen small ones: ten without Symbol, or with Symbol and no RegExp, are unchanged. The
+  six that hold %Symbol% and a RegExp grow by 849 to 858 bytes, one more row of the symbol methods, which the realm seeds
+  whether or not the program can reach the key (`heldSymbolKeyedValues`). Narrowing that to `regexpSymbolMethods` would
+  save about 850 bytes a row; it needs the set in the realm's description and is left for its own issue.
+- `next` read as a value (`next.call(it)`) needed the walk to look at the families after the last one is added
+  (`programObjects`).
+- A Proxy as the species' result, a Proxy as the RegExp, and a program with a `d` literal abort by name.

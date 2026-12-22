@@ -535,6 +535,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set(BUFFER_CONTRACTS),
     base: BUFFER_BASE,
     pinned: pinnedMembers([
+      { name: "ArrayBuffer", creates: (use) => use.feature === "js.object.create-array-buffer", always: [] },
       { name: "DataView", creates: (use) => use.feature === "js.object.create-data-view", always: [] },
     ]),
     throws: ["%RangeError%"],
