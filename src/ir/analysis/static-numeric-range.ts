@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import type { TypeOracle } from "../../checker/oracle.js";
+import { checkerOracleOf, type TypeOracle } from "../../checker/oracle.js";
 
 export interface StaticIntegerRangeContext {
   readonly oracle: Pick<TypeOracle, "variableDeclarationOf">;
@@ -12,12 +12,20 @@ export interface StaticIntegerRange {
   readonly max: number;
 }
 
+export function staticRangeContextOf(source: {
+  readonly oracle?: TypeOracle;
+  readonly checker?: ts.TypeChecker;
+}): StaticIntegerRangeContext | undefined {
+  const oracle = source.oracle ?? (source.checker && checkerOracleOf(source.checker));
+  return oracle && { oracle };
+}
+
 /** Conservative integer range proof for literals, `const` bindings and counted loops. */
 export function staticIntegerRange(
-  ctx: StaticIntegerRangeContext,
+  ctx: StaticIntegerRangeContext | undefined,
   expression: ts.Expression,
 ): StaticIntegerRange | undefined {
-  return staticIntegerRangeInner(ctx, expression, new Set());
+  return ctx && staticIntegerRangeInner(ctx, expression, new Set());
 }
 
 function staticIntegerRangeInner(
@@ -108,7 +116,7 @@ function constIdentifierRange(
   return staticIntegerRangeInner(ctx, declaration.initializer, visiting);
 }
 
-/** `for (counter = start; counter < bound; counter += step)`, whose counter only the header writes. */
+/** `for (counter = start; counter < bound; counter += step)`, into whose counter nothing else stores while it runs. */
 interface CountedLoop {
   readonly start: StaticIntegerRange;
   readonly bound: StaticIntegerRange;
@@ -133,6 +141,10 @@ function countedLoopOf(
   return { start, step, bound: inclusive ? { min: limit.min + 1, max: limit.max + 1 } : limit };
 }
 
+function isLexical(declaration: ts.VariableDeclaration): boolean {
+  return (declaration.parent.flags & ts.NodeFlags.BlockScoped) !== 0;
+}
+
 /** The loop whose header declares the variable. */
 function loopOfCounter(declaration: ts.VariableDeclaration): ts.ForStatement | undefined {
   const list = declaration.parent;
@@ -150,7 +162,7 @@ function countedLoopIdentifierRange(
   visiting: Set<ts.VariableDeclaration>,
 ): StaticIntegerRange | undefined {
   const loop = loopOfCounter(declaration);
-  if (!loop || !isWithin(identifier, loop.statement)) return undefined;
+  if (!loop || !runsInBody(identifier, loop, declaration)) return undefined;
   const counted = countedLoopOf(ctx, declaration, loop, visiting);
   if (!counted) return undefined;
   const max = counted.bound.max - 1;
@@ -187,27 +199,41 @@ function boundsCounter(
   );
 }
 
-function isWithin(node: ts.Node, ancestor: ts.Node): boolean {
-  return ts.findAncestor(node, (current) => current === ancestor) !== undefined;
+/** The body of a function or a field of a class: it runs when it is called, not where it stands. */
+function isDeferred(node: ts.Node): boolean {
+  return ts.isFunctionLike(node) || ts.isClassLike(node);
 }
 
 /**
- * Something besides the header may store into the counter while the loop runs: the body, or a function it calls. Only
- * a `var` is in scope of a function outside the loop.
+ * The node sees the counter of an iteration. A function in the body may be called after the loop: it has captured the
+ * iteration's own `let`, but the one `var` of the function, which holds the exit value by then or a later store.
+ */
+function runsInBody(node: ts.Node, loop: ts.ForStatement, counter: ts.VariableDeclaration): boolean {
+  const leaves = isLexical(counter) ? () => false : isDeferred;
+  return ts.findAncestor(node, (at) => (leaves(at) ? "quit" : at === loop.statement)) !== undefined;
+}
+
+/**
+ * Something besides the incrementor may store into the counter while the loop runs: the body, another declarator of
+ * the header, or a function one of them calls. Only a `var` is in scope of a function outside the loop.
  */
 function isWrittenDuring(
   ctx: StaticIntegerRangeContext,
   loop: ts.ForStatement,
   counter: ts.VariableDeclaration,
 ): boolean {
-  const isLexical = (counter.parent.flags & ts.NodeFlags.BlockScoped) !== 0;
   const writes = (node: ts.Node): boolean =>
     identifierWritesOf(node).some(({ target }) => ctx.oracle.variableDeclarationOf(target) === counter) ||
     forEachChild(node, writes) === true;
-  const functionWrites = (node: ts.Node): boolean =>
-    ts.isFunctionLike(node) ? writes(node) : forEachChild(node, functionWrites) === true;
-  const scope = isLexical ? loop : (ts.findAncestor(counter, ts.isFunctionLike) ?? counter.getSourceFile());
-  return writes(loop.statement) || forEachChild(scope, functionWrites) === true;
+  const deferredWrites = (node: ts.Node): boolean =>
+    isDeferred(node) ? writes(node) : forEachChild(node, deferredWrites) === true;
+  const scope = isLexical(counter) ? loop : (ts.findAncestor(counter, ts.isFunctionLike) ?? counter.getSourceFile());
+  const header = (counter.parent as ts.VariableDeclarationList).declarations;
+  return (
+    writes(loop.statement) ||
+    header.some((other) => other !== counter && writes(other)) ||
+    forEachChild(scope, deferredWrites) === true
+  );
 }
 
 /** What one run of the loop's incrementor adds to the counter. */

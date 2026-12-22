@@ -453,7 +453,7 @@ describe("canonical provider identities and catalogs", () => {
         expect(semanticProviders).not.toContain(provider);
       for (const [provider, familyMismatch] of [
         [NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS[0]!, nativeAsyncProviderMismatch],
-        [VECTOR_CALLABLE_RUNTIME_PROVIDERS[0]!, vectorProviderMismatch],
+        [VECTOR_CALLABLE_RUNTIME_PROVIDERS[1]!, vectorProviderMismatch],
         [ORDINARY_OBJECT_RUNTIME_PROVIDERS[0]!, ordinaryObjectProviderMismatch],
       ] as const) {
         expect(callables.semanticCallableProviderMismatch(provider)).toBeUndefined();

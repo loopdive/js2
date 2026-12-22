@@ -229,7 +229,7 @@ function isAssignmentOperator(kind: ts.SyntaxKind): boolean {
 // #2766 — exported so the IR `lowerForStatement` (src/ir/from-ast.ts) can reuse
 // the exact same counted-loop non-mutation proof when porting the
 // `safeIndexedArrays` in-bounds proof into the IR.
-export function loopBodyMutatesIndexOrArray(body: ts.Statement, indexName: string, arrayName: string): boolean {
+export function loopBodyMutatesIndexOrArray(body: ts.Node, indexName: string, arrayName: string): boolean {
   let mutates = false;
 
   function visit(node: ts.Node): void {

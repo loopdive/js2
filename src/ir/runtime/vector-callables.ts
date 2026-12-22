@@ -15,8 +15,9 @@ import {
   type IrNativeAsyncCallableDemand,
 } from "./native-async-callables.js";
 
-/** An element carrier the native backend lays a vector out with. */
-export type VectorCallableElement = "externref" | "f64";
+/** The element carriers the native backend lays a vector out with, in the order a plan names them. */
+export const VECTOR_CALLABLE_ELEMENTS = Object.freeze(["f64", "externref"] as const);
+export type VectorCallableElement = (typeof VECTOR_CALLABLE_ELEMENTS)[number];
 
 function elementSetDeclaration(element: VectorCallableElement): IrRuntimeCallableDeclaration {
   const elementType: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: element }) });
@@ -33,10 +34,9 @@ function elementSetDeclaration(element: VectorCallableElement): IrRuntimeCallabl
 }
 
 /** The grow/copy/store helper of each element carrier, not a general vector or allocation catalog. */
-export const VECTOR_CALLABLE_DECLARATIONS = Object.freeze({
-  externref: elementSetDeclaration("externref"),
-  f64: elementSetDeclaration("f64"),
-} satisfies Record<VectorCallableElement, IrRuntimeCallableDeclaration>);
+export const VECTOR_CALLABLE_DECLARATIONS = Object.freeze(
+  Object.fromEntries(VECTOR_CALLABLE_ELEMENTS.map((element) => [element, elementSetDeclaration(element)])),
+) as Readonly<Record<VectorCallableElement, IrRuntimeCallableDeclaration>>;
 
 const DECLARATIONS: readonly IrRuntimeCallableDeclaration[] = Object.values(VECTOR_CALLABLE_DECLARATIONS);
 
@@ -52,7 +52,7 @@ export function irVectorCallableDeclaration(ref: IrFuncRef): IrRuntimeCallableDe
 
 /** Symbolic resolver obligation only; physical vector/growth resources remain backend-owned. */
 export const VECTOR_CALLABLE_RUNTIME_PROVIDERS: readonly RuntimeProviderDefinition[] = Object.freeze(
-  (["externref", "f64"] as const).map((element) =>
+  VECTOR_CALLABLE_ELEMENTS.map((element) =>
     Object.freeze({
       id: `native.js.vector.elem-set.${element}` as const,
       feature: VECTOR_CALLABLE_DECLARATIONS[element].feature,

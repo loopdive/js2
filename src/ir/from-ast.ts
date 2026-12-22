@@ -61,6 +61,7 @@ import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
 import { expressionIsDefinitelyBoolean } from "./numeric/definitely-boolean-expression.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
+import { staticIntegerRange, staticRangeContextOf } from "./analysis/static-numeric-range.js";
 import { constBindingNumber, isStaticArrayIndex, staticElementKey } from "../shared/array-index-key.js";
 import {
   staticStringMethodArgument,
@@ -353,6 +354,7 @@ import {
 import {
   annotatedArrayElementValType,
   canonicalCountedPushPlanForLiteral,
+  emitDenseFillVec,
   emitForwardingAwareLinearVecLen,
   emitSafeNarrowedI32VecGet,
   emitSafeVecGet,
@@ -5477,6 +5479,9 @@ function lowerArrayLiteral(expr: ts.ArrayLiteralExpression, cx: LowerCtx, hint: 
     const denseFill = denseFillPlanForLiteral(expr);
     if (denseFill && vecValueType.kind !== "i32") {
       const bound = lowerExpr(denseFill.bound, cx, irVal({ kind: "f64" }));
+      const range = staticIntegerRange(staticRangeContextOf(cx), denseFill.bound);
+      if (range && range.max < 2 ** 31)
+        return emitDenseFillVec(cx.builder, { elementType: hintElemIr, vecType: vecResultType }, bound, range);
       return cx.builder.emitCall(irIntrinsicFuncRef(vecNewSizedProviderSymbol(hint, vec)), [bound], vecResultType);
     }
     return cx.builder.emitVecNewFixed([], hintElemIr, vecResultType);
@@ -15256,16 +15261,11 @@ function emitNumberBinary(
     // non-finite, out-of-i64, or zero-divisor constants) skips speculation.
     case ts.SyntaxKind.PercentToken: {
       const divisor = numberOperandSource(right, op, cx);
-      const rangeContext = cx.oracle
-        ? { oracle: cx.oracle }
-        : cx.checker
-          ? { oracle: checkerOracleOf(cx.checker) }
-          : undefined;
       return emitNumberRemainder(
         cx.builder,
         lhs,
         rhs,
-        remainderFastPathPlan(rangeContext, left, divisor),
+        remainderFastPathPlan(staticRangeContextOf(cx), left, divisor),
         fmodRefFor(divisor, cx.checker, cx.oracle),
       );
     }

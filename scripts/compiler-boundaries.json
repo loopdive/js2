@@ -18809,6 +18809,22 @@
       "nextBoundary": "Checker-and-source proof that a local array of the Prepared native lane only ever holds numbers (#8369), so from-ast lays it out as a vector; moves with source-dynamic-provenance.ts under frontend/ts."
     },
     {
+      "path": "src/ir/dynamic/number-vector-elements.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8369",
+      "nextBoundary": "Checker-and-source proof of which elements a proven number vector surely has (#8369); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/arrays/array-length-proof.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8369",
+      "nextBoundary": "Checker-and-source proof of the least length of a local array before a node (#8369); moves with source-number-vectors.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/realm/pristine-prototypes.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
