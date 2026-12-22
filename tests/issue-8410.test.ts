@@ -68,3 +68,11 @@ it("keeps the realm's @@match and @@search in a program that calls Symbol and re
     var out = thrown + "axbx".includes("x") + "axbx".match(/x/g).length + "axbx".search(/x/) + typeof s;
   `);
 }, 180000);
+
+it("asks for a @@match the program names through Symbol.prototype's constructor", async () => {
+  await agrees(`
+    var k = "mat" + "ch", o = { toString: function () { return "b"; } }, out;
+    o[Symbol.prototype.constructor[k]] = true;
+    try { out = "abc".includes(o); } catch (e) { out = e.constructor.name; }
+  `);
+}, 180000);
