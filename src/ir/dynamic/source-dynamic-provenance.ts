@@ -21,7 +21,7 @@
  * (`t = a + b; a = b; b = t`), and functions that only return each other's, are typed, and a dynamic value that
  * enters such a cycle anywhere widens all of it.
  */
-import type { TypeOracle } from "../../checker/oracle.js";
+import { checkerOracleOf, type TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
@@ -126,6 +126,7 @@ export function sourceDynamicProvenance(
   );
   const locals = sourceDynamicLocals(
     checker,
+    oracle ?? checkerOracleOf(checker),
     dynamicCarrier,
     (initializer) => walk(initializer, "in-function"),
     (write) => storeCarries(write, "in-function"),
