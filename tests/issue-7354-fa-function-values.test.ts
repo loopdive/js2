@@ -143,11 +143,6 @@ describe("#7354 Fa — function values on the Prepared path", () => {
       "script var f shares its binding with a function declaration",
     ]),
     // Literals without the all-dynamic contract keep the annotated-closure rule.
-    [
-      "a rest parameter",
-      "var f = function (...a) { return a; }; f();",
-      "module-level closure binding 'f' not in module-init Slice 2 scope",
-    ],
     // (#7743) An arrow function in a var is a function value now: an agreement test below.
     // (#7354 F1) A closure returned as a dynamic result is a function value
     // (tests/issue-7354-f1-function-expressions.test.ts), called through a value in slice F2. (#7354 L0c) A captured
@@ -269,7 +264,6 @@ describe("#7354 Fa — the closure contracts", () => {
   });
 
   it.each([
-    ["a rest parameter", "var f = function (...a) {};"],
     ["an async generator", "var f = async function* () {};"],
     ["an async function", "var f = async function () {};"],
     // (#7354 O2) Inside an exported function (a typed program) the checker types a descriptor literal's closures,
@@ -313,7 +307,7 @@ describe("#7354 Fa — the closure contracts", () => {
       ["var f = function (a) { return a; }; function w(o) { ({ f = 3 } = o); }"],
     ],
     ["in a program of two scripts", ["var f = function (a) { return a; };", "var k = 1;"]],
-    ["initialized with a literal without the contract", ["var f = function (...a) { return a; };"]],
+    ["initialized with a literal without the contract", ["var f = async function* (a) { yield a; };"]],
     // (#7372 2a-3) An Annex B block function of the name writes the var when it is evaluated (§B.3.2.2).
     ["redeclared by a block-level function", ["var f = function (a) { return 1; }; { function f(a) { return 2; } }"]],
     // A top-level `this.f = ...` writes the Script global's `f`, so the var no longer holds its closure.

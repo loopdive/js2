@@ -140,6 +140,12 @@ var pat = function ({ x }, [y]) { const g = () => x + y; x = 10; return g(); }; 
   SLOW,
 );
 
+agrees(
+  "a number that becomes a string",
+  "let k = 1; const g = () => k; k = 'a'; return g();",
+  "let k = 1; const g = () => k; const r = g(); k = 'a'; return r + g() + k;",
+);
+
 it.each([
   ["a closure in the head of a `for`", "let g; for (let i = 0, h = () => i; i < 2; i++) g = h; return g();", '"i"'],
   [
@@ -147,7 +153,6 @@ it.each([
     "const f = function (p, q = () => p) { p = 5; return q(); }; return f(1);",
     '"p"',
   ],
-  ["a number that becomes a string", "let k = 1; const g = () => k; k = 'a'; return g();", '"k" (f64) got string'],
 ])(
   "refuses %s by name",
   async (_what, body, named) => {

@@ -101,8 +101,9 @@ generator whose frame would hold a cell.
 Tests outside this issue's own file:
 
 - `tests/issue-8489.test.ts` loses its row "refuses a closure made before the declaration"; the program agrees with
-  node now, as a row of `tests/issue-8477.test.ts`.
+  node now, as a row of `tests/issue-8477.test.ts`. With main merged in, "a number that becomes a string" agrees too.
 - `tests/issue-7354-fa-function-values.test.ts`: an annotated declaration that calls a constant closure of the body
   around it is still refused, with another reason. A second row of that file was red on main already: since #8143 a
   script `var` is a property of an escaping global object, so its closure is not static. The row moves to the table of
-  refusals, in the same words as PR 8376.
+  refusals, in the same words as PR 8376. Three rows about a rest parameter are red on main since #8383: two go, one
+  names another literal without the contract.
