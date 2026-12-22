@@ -1,6 +1,6 @@
 ---
 id: 8336
-title: "Prepared IR path: public class fields — instance fields in the constructor unit, static fields at the definition"
+title: "Prepared IR path: public class fields, defined by initializer units of the class"
 status: in-progress
 assignee: ttraenkler/claude-es2022-class-elements
 created: 2026-12-21
@@ -19,20 +19,15 @@ depends_on: [7840, 7844, 8159, 8167]
 related: [7446, 7488, 7961]
 loc-budget-allow:
   - src/ir/from-ast.ts
-  # 2026-12-21 (#8336): +30 lines. The seams only from-ast owns: the base constructor's entry and the `super(…)`
-  # return each call `emitConstructorFields` (one statement each), `classValueHost` gains the field initializer's
-  # lowering, and `lowerNamedDefinition` replaces the object literal's three-way NamedEvaluation chain so a field
-  # initializer shares it (it calls `lowerClosureExpression` and `lowerExpr`, which live here). The field logic is in
-  # classes/class-fields.ts, the `this` helpers in functions/this-binding.ts.
+  # 2026-12-22 (#8336): +30 lines, the seams only from-ast owns: the `classInitializer` option, the two places a unit's
+  # scope and body start, and `lowerNamedDefinition`, which replaces the object literal's NamedEvaluation chain so a
+  # field initializer shares it. The field logic is in classes/class-initializers.ts.
   - src/ir/identity.ts
-  # 2026-12-21 (#8336): +20 lines. The `classFieldUnits` inventory option (7 of them its doc comment): an
-  # initializer-less instance field makes the implicit constructor a unit, and module-init keeps its
-  # static-initialization refusal for a static block only. The class walk is `processClass`'s.
-  - src/ir/prepared-program/program-source.ts
-  # 2026-12-21 (#8336): +1 line, the `classFieldUnits` option next to its `nestedClassMemberUnits` sibling.
+  # 2026-12-22 (#8336): +27 lines: `processClass` makes the two initializer units under the option
+  # `classInitializerUnits` and hands them the per-field support units. The class walk stays one function.
 func-budget-allow:
   - src/ir/from-ast.ts::lowerFunctionAstToIr
-  # 2026-12-21 (#8336): +3 lines, the base constructor's entry seam above (one guarded call and its comment).
+  # 2026-12-22 (#8336): +6 lines, the two guarded statements above.
 ---
 
 # #8336 — public class fields on the Prepared path
@@ -91,6 +86,15 @@ Removed from the first version: the synthetic constructor and its two maps, `uni
 refusal of more than one `super(…)` site. `isStaticElement` (`shared/class-syntax.ts`) replaces the copies of the
 static-modifier test under `src/ir`.
 
+Kept on purpose: `classFields` leaves out a private field without an initializer. A class that nothing reads and that
+only declares `#x;` defines nothing observable and compiles on main; 53 passing guard files (52 of them
+`language/identifiers/*-class*.js`) are such classes, and counting `#x` as a field would refuse them. Private fields
+remove the exemption with the refusal.
+
+Known gaps, each refused by name or with its own issue: a field defined on a Proxy (#8404); a block's, loop's or
+`catch`'s lexical binding read from an initializer of a class expression at the top level (a member's read of one is
+refused on main too; the closure form of #8421 is the remedy for both).
+
 What follows fits the same units: private fields and accessor storage are further elements of the ordered list, private
 methods are installed at the start of the same unit, an instance field's computed key is evaluated with the static
 ones and stored, and a static block is an element of the static unit with a `var` scope of its own. #8421 lowers the
@@ -102,30 +106,4 @@ predicate, no per-lane copy of a constructor, and no caller that repeats which c
 
 ## Result
 
-Measured 2026-12-21, base f7a235c5be vs this branch, `scripts/ir-census/prepared-census.mts --harness real`:
-
-| Run | Base pass | Branch pass | Won | Lost |
-| --- | --- | --- | --- | --- |
-| ES2022 non-passing cluster (4,765 files; 9 negative tests skipped) | 5 | 212 | 207 | 0 |
-| of them the public-field universe (475 files) | 0 | 205 | 205 | 0 |
-| Guard: every passing file with `class` in its path and every 40th other passing file (3,876 files; 1,412 negative tests skipped) | 2,464 | 2,464 | 0 | 0 |
-
-The five base passes are TypedArray `at` and top-level-await files that already pass on the base commit (the
-cluster list is from the older official run). The two wins outside the universe are syntax tests of a class nothing
-reads. `scripts/prepared-byte-identity.mts`: 805 rows, identical on base and branch.
-
-Confirmation with the official runner (`TEST262_COMPILER_PATH=ir TEST262_TARGET=standalone
-scripts/run-test262-vitest.sh`, 2026-12-21) over the 212 census passes and the 3,876 guard files: 4,078 of 4,088
-pass in the loaded first run, 8 of the other 10 (10 s compile timeouts) pass when run alone. The two left are not
-class files: one TypedArray `at` timeout and the top-level-await script file, which the runner counts as a compile
-error. All 207 wins and all 3,876 guard files pass.
-
-What still blocks the 475 (census, this branch): 171 an instance field's computed key (next slice, #8356), 45 a
-direct `eval` in an initializer, 27 a `const f = function () {}` binding read from another unit or module-init chunk
-(not class code: `const f = function () {}; function g() { return f; }` fails on the base commit too), 8 a class
-statement inside a function (its unit aborts at run time, as on the base), 3 a field defined on a Proxy (the realm
-define does not reach the `defineProperty` trap), and single causes: `super` in an initializer, indirect `eval`, `in`
-over a module binding inside an initializer, a string element access after ASI.
-
-`tests/issue-7488-…` (9 cases) and `tests/issue-7500-…` (1 case) fail on the base commit as well: they pin refusals
-#8159 and #8167 removed.
+TO MEASURE
