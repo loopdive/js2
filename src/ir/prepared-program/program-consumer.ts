@@ -66,7 +66,6 @@ import {
   preparedNativeStringResolver,
   type NativeStringValueReservationInput,
 } from "../../backend/wasmgc/program/native-string-values.js";
-import { stringRecordRoles } from "../../runtime/wasmgc/values/string-layouts.js";
 import { collectNativeStringValueDemands, ownsNativeStrings } from "../program/native-string-value-demands.js";
 import { reserveNativeRefCells } from "../../backend/wasmgc/resources/native-ref-cells.js";
 import {
@@ -1448,7 +1447,7 @@ function materializePhysicalProgram(
   publishPhysicalExports(plan, abi, reconciliation);
 
   if (nativePack) publishNativeStringValueOutput(reservations, nativePack);
-  if (linear) module.neutral = { recordRoles: stringTypes ? stringRecordRoles(stringTypes.layout) : new Map() };
+  if (linear) module.neutral = { recordRoles: stringTypes?.recordRoles ?? new Map() };
   reservations.seal();
   if (sourceClosures) requireCompletedNativeSourceClosures(reservations, sourceClosures);
   const realmSlots = requireCompletedNativeRuntimeSlots(reservations, realm, invocationPack);
