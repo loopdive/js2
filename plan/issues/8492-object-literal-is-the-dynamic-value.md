@@ -50,6 +50,15 @@ Found with #8415 (six `Array.fromAsync` files) and with the Temporal lane (`temp
 **Correctness criterion:** the test file agrees with node; no program of `check:prepared-bytes` and no file of the
 before/after sample changes to a worse verdict.
 
+## Result
+
+2026-12-22, head `52d357d6d2`, base main `b8631823f1`, one run per side (Session K):
+
+- 520 test262 files (every 10th of `language/expressions/object`, `language/expressions/assignment`, `built-ins/Object`,
+  `language/statements/for-in`): 437 pass before, 438 after, none lost.
+- 16 neighbouring root test files: the same result per test on both sides; four outdated expectations fail on both (#8544).
+- `scripts/prepared-byte-identity.mts`: 805 programs, no difference. Only 7 of them hold an object literal.
+
 ## Left
 
 - `Object.create(null)` has the same gap where the front end proves `Object` unchanged; #8463 gives it a kind.
