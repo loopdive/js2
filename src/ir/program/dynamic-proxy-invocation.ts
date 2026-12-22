@@ -2,12 +2,7 @@
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { callWithList } from "./dynamic-function-methods.js";
 import { argumentArray } from "./dynamic-array-like.js";
-import {
-  whereConstructor,
-  whereSourceClosure,
-  ordinaryConstruct,
-  getPrototype,
-} from "./dynamic-function-operations.js";
+import { whereConstructor, constructList, getPrototype } from "./dynamic-function-operations.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
@@ -65,29 +60,18 @@ export function proxyCall(
   return (r) => [...callable.instrs, b.branch(callable.cond, invoke, notCallable, r, CARRIER)];
 }
 
-/** [[Construct]] of the proxy's `target` with the proxy's `newTarget` (§10.5.13 step 7). */
-function forwardedConstruct(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  target: IrValueId,
-  vector: IrValueId,
-  newTarget: IrValueId,
-): Arm {
-  // The existing invocation record can publish only the actual callee.
-  if (b.program.observesNewTarget) return (r) => b.abort(instr, "new.target in a forwarded proxy constructor", r);
-  const f = b.functionOperations;
-  const throughGet =
-    (proxy: IrValueId): Arm =>
-    (r) => {
-      const name = namedKey(b, "prototype");
-      return [...name.instrs, objectOperation(b, "get", [proxy, name.key, proxy], r)];
-    };
-  const readPrototype = byProxy(b, instr, newTarget, throughGet, (fn) => (r) => getPrototype(f, fn, r), CARRIER);
-  const invoke = (fn: IrValueId, object: IrValueId, answer: IrValueId) => callWithList(fn, object)(vector)(answer);
-  return whereSourceClosure(f, target, ordinaryConstruct(f, instr, target, invoke, newTarget, readPrototype), (r) =>
-    b.abort(instr, "a forwarded proxy with a built-in constructor", r),
-  );
-}
+/** Get(`newTarget`, "prototype") where `newTarget` may be a proxy. */
+const readPrototype =
+  (b: ObjectStaticBuilders, instr: IrInstr) =>
+  (newTarget: IrValueId): Arm => {
+    const throughGet =
+      (proxy: IrValueId): Arm =>
+      (r) => {
+        const name = namedKey(b, "prototype");
+        return [...name.instrs, objectOperation(b, "get", [proxy, name.key, proxy], r)];
+      };
+    return byProxy(b, instr, newTarget, throughGet, (fn) => (r) => getPrototype(b.functionOperations, fn, r), CARRIER);
+  };
 
 /**
  * §10.5.13 [[Construct]] of `proxy` with `newTarget` and the arguments `withList` reads once both are known to be
@@ -119,7 +103,11 @@ export function proxyConstruct(
           r,
           CARRIER,
         ),
-      forward: (target) => forwardedConstruct(b, instr, target, vector, newTarget),
+      // (§10.5.13 step 7) The proxy stays new.target, whatever the target is.
+      forward: (target) =>
+        constructList(f, instr, target, vector, newTarget, "a forwarded proxy with a built-in constructor", {
+          readPrototype: readPrototype(b, instr),
+        }),
     });
   };
   /** `then` where the innermost target of `value` is a constructor. */

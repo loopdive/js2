@@ -220,6 +220,9 @@ function construction(
   );
 }
 
+/** Get(`newTarget`, "prototype") of [[Construct]]. */
+type ReadPrototype = (newTarget: IrValueId) => Arm;
+
 /** [[Construct]]'s call of `fn` with the new `object` as `this`, its result into `answer`. */
 type Invoke = (fn: IrValueId, object: IrValueId, answer: IrValueId) => IrInstr[];
 
@@ -260,7 +263,7 @@ export function ordinaryConstruct(
   callee: IrValueId,
   invoke: Invoke,
   newTarget: IrValueId = callee,
-  readPrototype: (result: IrValueId) => IrInstr[] = (result) => getPrototype(b, newTarget, result),
+  readPrototype: ReadPrototype = (value) => (r) => getPrototype(b, value, r),
 ): Arm {
   return (r) => {
     const [prototype, object, answer] = [b.fresh(), b.fresh(), b.fresh()];
@@ -270,7 +273,7 @@ export function ordinaryConstruct(
         : b.abort(instr, `new with a 'prototype' that is ${article(kind)}, not an ordinary object`, s);
     const isObject = b.holds(instr, answer, b.objects);
     return [
-      ...readPrototype(prototype),
+      ...readPrototype(newTarget)(prototype),
       // A primitive prototype always allocates with the realm default. Split
       // once, then retain the per-kind object decisions and proxy refusal.
       ...b.splitKinds(
@@ -386,15 +389,18 @@ export function reflectConstruct(
   return whereConstructor(b, instr, target, checked, typeError)(result);
 }
 
-/** Apply bound arguments only after validating both constructors and reading the argument list. */
-function constructList(
+/**
+ * [[Construct]] of `target` with the arguments `list`, after the checks of both constructors. For a bound function its
+ * target runs, the bound arguments first, and is the new.target where the bound function was (§10.4.1.2).
+ */
+export function constructList(
   b: Builders,
   instr: IrInstr,
   target: IrValueId,
   list: IrValueId,
   newTarget: IrValueId,
   reason: string,
-  nonConstructor?: Arm,
+  { nonConstructor, readPrototype }: { readonly nonConstructor?: Arm; readonly readPrototype?: ReadPrototype } = {},
 ): Arm {
   return (r) => {
     const walk = bindsFunctions(b.program) ? unwrapConstructor(b, instr, target, { list, newTarget }) : undefined;
@@ -407,6 +413,7 @@ function constructList(
       fn,
       (callee, object, answer) => callWithList(callee, object)(args)(answer),
       nt,
+      readPrototype,
     );
     const invoke = whereSourceClosure(b, fn, construct, (s) => b.abort(instr, reason, s));
     const valid = nonConstructor ? constructorBit(b, instr, fn, invoke, nonConstructor) : invoke;
@@ -425,7 +432,7 @@ function boundConstruct(
     const site = b.fresh();
     return [
       ...siteVector(b, args, site),
-      ...constructList(b, instr, callee, site, callee, "new on a bound built-in function", nonConstructor)(r),
+      ...constructList(b, instr, callee, site, callee, "new on a bound built-in function", { nonConstructor })(r),
     ];
   };
 }
