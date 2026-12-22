@@ -63,6 +63,7 @@ import {
   requireNativeDeclaredReservation,
   preflightNativeResourceRecipe,
 } from "./native-resource-declarations.js";
+import { firstSlot } from "./native-slot-carriers.js";
 
 export interface NativeMixedObjectAccessDependencies {
   readonly realm: NativeObjectRealmDeclarations;
@@ -407,6 +408,7 @@ function canonicalDependencies(tx: PhysicalModuleReservations, d: NativeMixedObj
       ...strings,
       objectTypeIdx: lookup.layouts.object.typeIndex,
       stringObjectTypeIdx: own.layouts.types.String.typeIndex,
+      firstSlot: firstSlot(lookup.layouts.object),
       propEntryTypeIdx: lookup.layouts.propEntry.typeIndex,
       indexIdx: d.stringOwn.arrayIndex.handle,
     }),
