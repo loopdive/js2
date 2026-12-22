@@ -80,6 +80,16 @@ export function dateUTC(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVa
   return [...dateCalendarTime(b, call, time), b.intrinsic(call.instr, "js.number.box", [time], result)];
 }
 
+/** (#8441) A new Date of the calendar parts in the arguments of `call`, at least two, into `result`. */
+export function dateOfArguments(
+  b: ObjectStaticBuilders,
+  call: Parameters<typeof dateCalendarTime>[1],
+  result: IrValueId,
+): IrInstr[] {
+  const time = b.fresh();
+  return [...dateCalendarTime(b, call, time), realmCall("js.object.create-date", [time], result)];
+}
+
 /** Construct a Date from evaluated arguments, copying a Date input by its private slot. */
 export function dynamicDateConstruction(
   b: ObjectStaticBuilders,
@@ -93,10 +103,7 @@ export function dynamicDateConstruction(
     const time = b.fresh();
     return [numberConst(FROZEN_CLOCK_TIME, time), realmCall("js.object.create-date", [time], result)];
   }
-  if (args.length > 1) {
-    const time = b.fresh();
-    return [...dateCalendarTime(b, { instr, args }, time), realmCall("js.object.create-date", [time], result)];
-  }
+  if (args.length > 1) return dateOfArguments(b, { instr, args }, result);
   return b.kindChain(
     instr,
     input,

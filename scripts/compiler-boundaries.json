@@ -19074,6 +19074,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-builtin-super.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-class-heritage.ts",
       "state": "clean",
       "layer": "ir-program"

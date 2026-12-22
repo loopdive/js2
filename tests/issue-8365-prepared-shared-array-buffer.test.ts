@@ -55,6 +55,20 @@ note("slice-order", function () {
 });
 `));
 
+  it("makes the object of a subclass, and ignores options that are no object", () =>
+    agrees(`
+class S extends SharedArrayBuffer { twice() { return this.byteLength * 2; } }
+class T extends S {}
+note("subclass", function () {
+  var t = new T(8);
+  return [t.byteLength, t.twice(), new S().byteLength, new Uint8Array(t).length, t instanceof T].join();
+});
+note("prototype", function () { return Object.getPrototypeOf(new T(1)) === T.prototype; });
+note("options", function () {
+  return [undefined, null, 1].map(function (o) { return new SharedArrayBuffer(4, o).byteLength; }).join();
+});
+`));
+
   it("keeps the two buffers apart", () =>
     agrees(`
 var shared = new SharedArrayBuffer(4), plain = new ArrayBuffer(4);

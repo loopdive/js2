@@ -371,6 +371,14 @@ export const WRAPPER_CONVERSIONS = {
 export const realmConstructorId = (name: string): RealmConstructor | undefined => REALM_CONSTRUCTORS.get(name);
 export const REGEXP_ID = realmConstructorId("RegExp")!.id;
 
+/**
+ * (#8441) A realm constructor whose object a class's `super(…)` makes: not `Function`, whose source text is dynamic
+ * code, nor `Proxy`, which has no `prototype` for a class to inherit.
+ */
+export type HeritageConstructor = RealmConstructor<Exclude<keyof RealmFamilyNames, "function" | "proxy">>;
+export const isHeritageConstructor = (ctor: RealmConstructor): ctor is HeritageConstructor =>
+  ctor.family !== "function" && ctor.family !== "proxy";
+
 const REALM_CONSTRUCTORS_BY_ID: ReadonlyMap<string, RealmConstructor> = new Map(
   [...REALM_CONSTRUCTORS.values()].map((ctor) => [ctor.id, ctor]),
 );

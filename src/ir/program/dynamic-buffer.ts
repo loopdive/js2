@@ -22,9 +22,9 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireBrand, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
-import { i32Const } from "./dynamic-value-chains.js";
+import { holdsObject, i32Const } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /**
  * The buffers that own their bytes: each constructor's brand, the contract that creates its objects, and what
@@ -75,7 +75,10 @@ export function unlessUndefined(
   return [...b.anyKind(instr, ["undefined"], value, test), statementIf(test, absent, present())];
 }
 
-/** `new ArrayBuffer(length)` or its shared sibling: the options argument (`maxByteLength`) is not modelled. */
+/**
+ * `new ArrayBuffer(length, options)` or its shared sibling: an options object may ask for a buffer of varying length,
+ * which is not modelled.
+ */
 function byteBuffer(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -83,9 +86,16 @@ function byteBuffer(
   args: readonly IrValueId[],
   result: IrValueId,
 ) {
-  if (args.length > 1) return b.abort(instr, `${name} options (a ${BYTE_BUFFERS[name].varying} buffer)`, result);
-  const length = b.fresh();
-  return [...toIndex(b, instr, args[0], length), realmCall(BYTE_BUFFERS[name].create, [length], result)];
+  const [byteLength, options] = args;
+  const { create: contract, varying } = BYTE_BUFFERS[name];
+  const create: Arm = (r) => {
+    const length = b.fresh();
+    return [...toIndex(b, instr, byteLength, length), realmCall(contract, [length], r)];
+  };
+  const object = options === undefined ? undefined : holdsObject(b, instr, options);
+  if (object === undefined || object.known === false) return create(result);
+  const varies: Arm = (r) => b.abort(instr, `${name} options (a ${varying} buffer)`, r);
+  return [...object.instrs, b.branch(object.cond, varies, create, result, CARRIER)];
 }
 
 /**
