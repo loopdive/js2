@@ -425,7 +425,7 @@ it("rejects a shared parent proof after alias effects or reassignment", () => {
     { op: "record.set", type: 1, field: OBJECT_FIELD.proto },
     { op: "record.set", type: 1, field: OBJECT_FIELD.flags },
     { op: "global.set", index: slots.state },
-    { op: "call_ref", typeIdx: 2 },
+    { op: "function.call", type: 2 },
   ] satisfies NeutralInstr[]) {
     mod.functions[2]!.body.push(effect);
     expect(audit()).toBeUndefined();

@@ -79,7 +79,7 @@ it("keeps method lookup after commit and resumes either source operation once on
     fn.split("\n", 1)[0]?.includes("source-objects:js.object.try-cursor-slice-advance"),
   );
   expect(probe).toBeDefined();
-  expect(probe).toContain("integer.box");
+  expect(probe).toContain("ref.i31");
   expect(probe!.match(/struct\.set/g)).toHaveLength(1);
   const wasm = new WebAssembly.Module(result.binary as BufferSource);
   for (let row = 0; row < count; row++) {

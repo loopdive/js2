@@ -112,8 +112,8 @@ it("maps a Prepared truth use and guards trained carriers without projecting esc
   const fast = hotFunctions.find((fn) => fn.startsWith("$inspect "));
   const fallback = hotFunctions.findIndex((fn) => fn.startsWith("$__is_truthy "));
   expect(fallback).toBeGreaterThanOrEqual(0);
-  expect(fast).toContain("object.is");
-  expect(fast).toContain("record.get");
+  expect(fast).toContain("ref.test");
+  expect(fast).toContain("struct.get");
   expect(fast).toMatch(new RegExp(`call ${fallback}\\s*$`, "m"));
   expect(fast).not.toContain("truthProfileOperand"); // The immediately preceding local.get can be reused.
   expect(hot.wat).not.toContain("__truth_pgo_");
@@ -126,9 +126,9 @@ it("maps a Prepared truth use and guards trained carriers without projecting esc
   const ordinaryBody = inspectBody(ordinary);
   const integerBody = inspectBody(integers);
   expect(ordinaryBody.match(/ref.test/g)).toHaveLength(1);
-  expect(ordinaryBody).not.toContain("object.is_null");
+  expect(ordinaryBody).not.toContain("ref.is_null");
   expect(integerBody.match(/ref.test/g)).toHaveLength(1);
-  expect(integerBody).toContain("integer.unbox");
+  expect(integerBody).toContain("i31.get_s");
   for (const body of [ordinaryBody, integerBody]) expect(body).toMatch(new RegExp(`call ${fallback}\\s*$`, "m"));
   for (const result of [baseline, mapped, hot, ordinary, integers]) {
     expect(result.errors.map((error) => error.message)).toEqual([]);

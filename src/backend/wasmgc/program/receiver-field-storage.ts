@@ -296,7 +296,7 @@ export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage<Neutra
                   payload.type === element.typeIdx &&
                   payload.field === PROP_ENTRY_FIELD.value &&
                   cast?.op === "object.as" &&
-                  !cast.nullable &&
+                  cast.nullable &&
                   cast.type === owner.object
                 )
                   i += 2;
