@@ -51,6 +51,15 @@ machine shows it in the median as well.
 | the same | A function without a property read is skipped today (`receiverPaths` answers `undefined`); the comparison has to be replaced there too. |
 | `src/ir/program/dynamic-builtin-call.ts` | The function methods' rungs read the arguments in their answers, not in front of the ladder. |
 
+The condition that goes (`src/backend/wasmgc/program/fused-property-numbers.ts` line 123, at 4e03f418be) is the last of three:
+
+```ts
+if (right?.op === "call" && identity.getters.has(index(right)) && fromProperty(ops, i - 2)) {
+```
+
+`fromProperty(ops, i - 2)` asks whether the left side comes from a property read. Line 108, `if (!paths) return fn;`, skips a
+function that has no such read.
+
 - No new intrinsic and no new helper: one condition less in the backend, one move in the IR.
 - The rule holds for every value on the left: `===` with an object on the right is true only for the same object.
 
