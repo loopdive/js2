@@ -83,7 +83,15 @@ with PRs 8484, 8478 and 8518.
 | `temporalHelpers.js` with `assert.js`, `sta.js` | 89.4 | 67.7 | 91.5 | 68.1 |
 
 Programs of up to 100,000 IR instructions show no difference beyond the noise. The timed build differed from the final
-code in one point: the two ABI modules now look the types up per function instead of per use.
+code in one point: the two ABI modules now look the types up per function instead of per use. The repeat with the final
+code, same day, 5 runs, all rows on the throwaway merge, bytes equal:
+
+| Program | Best | Median | Peak memory |
+| --- | --: | --: | --: |
+| short test262 file with `propertyHelper.js` | 8.1 → 7.7 | 8.7 → 8.6 | 525 → 519 MB |
+| `TypedArray/prototype/reverse/name.js` | 26.3 → 25.3 | 28.2 → 25.9 | 1,234 → 1,162 MB |
+| the Temporal library with PlainTime | 12.0 → 11.8 | 13.8 → 13.2 | 560 → 549 MB |
+| `temporalHelpers.js` with `assert.js`, `sta.js` | 72.1 → 50.6 | 74.3 → 59.1 | 2,478 → 2,152 MB |
 
 Bytes: the 805 proving programs of `scripts/prepared-byte-identity.mts` (748 modules, 29 refusals, 28 errors) are equal,
 with `JS2WASM_VALIDATE_PREPARED` on and off.
