@@ -58,14 +58,19 @@ export function declareDynamicSlot(
   return { kind: "slot", slotIndex, type: irVal(storage), asType: irDynamic(), ...(bodyVar ? { bodyVar } : {}) };
 }
 
+/** Binds `name` to a new cell holding `value`. Answers whether a cell can hold a value of its type. */
+export function bindNewCell(name: string, value: IrValueId, cx: CaptureCellContext): boolean {
+  const inner = refCellInnerType(cx.builder.typeOf(value), cx);
+  if (!inner) return false;
+  const cell = cx.builder.emitRefCellNew(value, inner);
+  cx.scope.set(name, { kind: "local", value: cell, type: { kind: "boxed", inner } });
+  return true;
+}
+
 /** `name`'s local moves into a cell of its type, which this scope's later reads and writes go through. */
 export function bindCapturedLocal(name: string, cx: CaptureCellContext): void {
   const live = cx.scope.get(name);
-  if (live?.kind !== "local" || live.type.kind === "boxed") return;
-  const inner = refCellInnerType(live.type, cx);
-  if (!inner) return;
-  const cell = cx.builder.emitRefCellNew(live.value, inner);
-  cx.scope.set(name, { kind: "local", value: cell, type: { kind: "boxed", inner } });
+  if (live?.kind === "local" && live.type.kind !== "boxed") bindNewCell(name, live.value, cx);
 }
 
 /**

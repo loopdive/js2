@@ -296,6 +296,7 @@ import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./realm/ambien
 import {
   analyseClosureCaptures,
   bindCapturedLocal,
+  bindNewCell,
   declareDynamicSlot,
   heldType,
   mutableCaptureCell,
@@ -4066,10 +4067,6 @@ function lowerVarDecl(stmt: ts.VariableStatement, cx: LowerCtx): void {
     if (cx.sourceMap) withNodeSourceSite(cx, d, () => lowerVariableDeclaration(d, isConst, cx));
     else lowerVariableDeclaration(d, isConst, cx);
   }
-  // (#7354 L0c) A `let` a closure shares gets its cell where it is bound: per iteration in a loop body.
-  if (stmt.declarationList.flags & ts.NodeFlags.Let && functionObjects.onPreparedDynamicLane(cx.resolver))
-    for (const d of stmt.declarationList.declarations)
-      if (hoisting.sharesCell(d, cx.checker!)) bindCapturedLocal((d.name as ts.Identifier).text, cx);
 }
 
 // ---------------------------------------------------------------------------
@@ -4466,6 +4463,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     !widenDynamic &&
     !isConst &&
     cx.mutatedLets.has(name) &&
+    !hoisting.livesInSharedCell(d, cx) &&
     cx.i32Slots?.has(d) === true &&
     d.initializer !== undefined &&
     isCanonI32Lowerable(d.initializer, promotedI32Probe(cx));
@@ -4625,9 +4623,9 @@ function stringBuilderRole(
 }
 
 /**
- * Bind a declared local name: an identifier declaration or a destructuring
- * leaf. A name an accessor closure captures gets a ref cell, a reassigned
- * `let` a slot, and every other name an SSA local.
+ * Bind a declared local name, an identifier's or a destructuring leaf's. (#7354 L0c, #8503) A `let` a closure shares
+ * gets its cell here, per iteration in a loop body, whichever side writes it; a name an accessor closure captures a
+ * ref cell, a reassigned `let` a slot, and every other name an SSA local.
  */
 function bindLocalName(
   declaration: ts.VariableDeclaration | ts.BindingElement,
@@ -4638,6 +4636,7 @@ function bindLocalName(
   { widenDynamic = false, promoteI32Slot = false, stringEncoding }: LocalNameStorage = {},
 ): void {
   const inferred = cx.builder.typeOf(value);
+  if (hoisting.livesInSharedCell(declaration, cx) && bindNewCell(name, value, cx)) return;
   if (bindOrdinaryDescriptorCapture(declaration, name, value, inferred, cx)) return;
   // Slice 6 part 2 (#1181): mutable `let` bindings whose name is
   // reassigned anywhere in the function body bind as a `slot`

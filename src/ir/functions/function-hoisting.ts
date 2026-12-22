@@ -165,8 +165,8 @@ export function alreadyHoistedStatements(
   return hoisted;
 }
 
-/** A binding of a function that a function inside it may share: a `var`, a `let` statement's or a parameter. */
-export type CapturedBinding = ts.VariableDeclaration | ts.ParameterDeclaration;
+/** A binding of a function that a function inside it may share: a `var`, a `let` statement's, its leaf or a parameter. */
+export type CapturedBinding = ts.VariableDeclaration | ts.BindingElement | ts.ParameterDeclaration;
 
 interface BodyBindings {
   readonly names: ReadonlyMap<string, HoistedStorage>;
@@ -201,6 +201,14 @@ export function hoistedBodyNames(body: ts.Block, checker: ts.TypeChecker): Reado
 export function sharesCell(declaration: CapturedBinding, checker: ts.TypeChecker): boolean {
   const body = enclosingFunctionBody(declaration);
   return body !== undefined && ts.isBlock(body) && bodyBindings(body, checker).captured.has(declaration);
+}
+
+/** {@link sharesCell} on the Prepared lane, the one whose bindings are made in the cell. */
+export function livesInSharedCell(
+  declaration: CapturedBinding,
+  cx: Pick<AstToIrOptions, "resolver" | "checker">,
+): boolean {
+  return onPreparedDynamicLane(cx.resolver) && sharesCell(declaration, cx.checker!);
 }
 
 function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
@@ -261,9 +269,10 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
   return bindings;
 }
 
-/** A parameter of `body`'s function, or a `let` statement's binding in it. */
-function isCellBinding(declaration: ts.Declaration, body: ts.Block): declaration is CapturedBinding {
-  if (ts.isParameter(declaration)) return declaration.parent === body.parent;
+/** A parameter of `body`'s function, or a `let` statement's binding in it, a pattern's leaf too. */
+function isCellBinding(binding: ts.Declaration, body: ts.Block): binding is CapturedBinding {
+  if (ts.isParameter(binding)) return binding.parent === body.parent;
+  const declaration = ts.isBindingElement(binding) ? ts.walkUpBindingElementsAndPatterns(binding) : binding;
   const list = declaration.parent;
   return (
     ts.isVariableDeclaration(declaration) &&
