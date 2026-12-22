@@ -100,11 +100,32 @@ export const TYPED_ARRAY_ID = "%TypedArray%";
 /** A realm holds the TypedArrays whole: where it holds this prototype, it holds every TypedArray row. */
 export const TYPED_ARRAY_PROTOTYPE_ID = "%TypedArray.prototype%";
 /**
+ * (#8332) The text forms of a Uint8Array's bytes (ES2026, §23.3): the alphabets, whose position is the selector the
+ * realm's bodies read, and the `lastChunkHandling` modes of FromBase64, likewise. The first of each is the default of
+ * an absent option; `hex` is no `alphabet` option, it is FromHex's and toHex's selector.
+ */
+export const BASE64_ALPHABETS = Object.freeze(["base64", "base64url"] as const);
+export const UINT8_ARRAY_TEXT_ALPHABETS = Object.freeze([...BASE64_ALPHABETS, "hex"] as const);
+export type Uint8ArrayTextAlphabet = (typeof UINT8_ARRAY_TEXT_ALPHABETS)[number];
+export const LAST_CHUNK_HANDLINGS = Object.freeze(["loose", "strict", "stop-before-partial"] as const);
+export type LastChunkHandling = (typeof LAST_CHUNK_HANDLINGS)[number];
+/**
+ * Their contracts: FromBase64 and FromHex (§23.3.4, §23.3.6) as two answers of one decoding, the length of its
+ * [[Bytes]] under a maximum length (-1 where its [[Error]] is a SyntaxError) and, writing them into a Uint8Array of
+ * that maximum length, its [[Read]]; and the encoding of a Uint8Array's bytes.
+ */
+export const UINT8_ARRAY_TEXT_CONTRACTS = [
+  "js.object.uint8-array-decoded-length",
+  "js.object.uint8-array-decode",
+  "js.object.uint8-array-encode",
+] as const;
+/**
  * The realm contracts the TypedArrays' functions serve: construction, a view's window, the write of a converted
  * element, the element index a key names on an object (`typed-array-key`, the integer-indexed exotic object's
  * CanonicalNumericIndexString), a TypedArray's builtinTag, (#8070) its [[ArrayLength]] (`typed-array-count`), the
  * slots a new TypedArray on the same buffer reads ((#8098) its element type, its [[ViewedArrayBuffer]] and the byte
- * offset of an element) and (#8168) IsTypedArrayOutOfBounds.
+ * offset of an element), (#8168) IsTypedArrayOutOfBounds and (#8332) a Uint8Array's text forms
+ * ({@link UINT8_ARRAY_TEXT_CONTRACTS}).
  */
 export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.create-typed-array",
@@ -118,6 +139,7 @@ export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.typed-array-buffer",
   "js.object.typed-array-byte-offset",
   "js.object.typed-array-out-of-bounds",
+  ...UINT8_ARRAY_TEXT_CONTRACTS,
 ] as const);
 export type TypedArrayContract = (typeof TYPED_ARRAY_CONTRACTS)[number];
 export const BUFFER_FAMILY_CONTRACTS = Object.freeze([...BUFFER_CONTRACTS, ...TYPED_ARRAY_CONTRACTS]);
@@ -160,6 +182,21 @@ export const TYPED_ARRAY_METHODS = Object.freeze(Object.keys(TYPED_ARRAY_METHOD_
 export const TYPED_ARRAY_STATIC_LENGTHS = Object.freeze({ from: 1, of: 0 } as const);
 export type TypedArrayStatic = keyof typeof TYPED_ARRAY_STATIC_LENGTHS;
 export const TYPED_ARRAY_STATICS = Object.freeze(Object.keys(TYPED_ARRAY_STATIC_LENGTHS) as TypedArrayStatic[]);
+/**
+ * (#8332) Uint8Array's own statics and its prototype's own methods (ES2026, §23.3) and their `length`: no other
+ * TypedArray constructor has them.
+ */
+export const UINT8_ARRAY_STATIC_LENGTHS = Object.freeze({ fromBase64: 1, fromHex: 1 } as const);
+export type Uint8ArrayStatic = keyof typeof UINT8_ARRAY_STATIC_LENGTHS;
+export const UINT8_ARRAY_STATICS = Object.freeze(Object.keys(UINT8_ARRAY_STATIC_LENGTHS) as Uint8ArrayStatic[]);
+export const UINT8_ARRAY_METHOD_LENGTHS = Object.freeze({
+  setFromBase64: 1,
+  setFromHex: 1,
+  toBase64: 0,
+  toHex: 0,
+} as const);
+export type Uint8ArrayMethod = keyof typeof UINT8_ARRAY_METHOD_LENGTHS;
+export const UINT8_ARRAY_METHODS = Object.freeze(Object.keys(UINT8_ARRAY_METHOD_LENGTHS) as Uint8ArrayMethod[]);
 const bufferGetterIds = (owners: readonly BufferAccessorOwner[]): readonly string[] =>
   owners.flatMap((owner) => BUFFER_ACCESSORS[owner].map((name) => bufferGetterId(owner, name)));
 export const BUFFER_GETTER_IDS = bufferGetterIds(BUFFER_CONSTRUCTORS);
@@ -170,12 +207,18 @@ export const TYPED_ARRAY_BASE_IDS: readonly string[] = Object.freeze([
   ...["TypedArray", ...TYPED_ARRAY_CONSTRUCTORS].flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
   ...TYPED_ARRAY_GETTER_IDS,
 ]);
+/** (#8332) Uint8Array's own functions: a realm holds each as the program reads it, and their bodies with any of them. */
+export const UINT8_ARRAY_FUNCTION_IDS: readonly string[] = Object.freeze([
+  ...UINT8_ARRAY_STATICS.map((name) => `%Uint8Array.${name}%`),
+  ...UINT8_ARRAY_METHODS.map((name) => `%Uint8Array.prototype.${name}%`),
+]);
 /**
- * Every row of the TypedArrays: the base, (#8070) %TypedArray.prototype%'s methods and (#8098) %TypedArray%'s statics,
- * held as the program reads them.
+ * Every row of the TypedArrays: the base, (#8070) %TypedArray.prototype%'s methods, (#8098) %TypedArray%'s statics and
+ * (#8332) Uint8Array's own, held as the program reads them.
  */
 export const TYPED_ARRAY_ROW_IDS: readonly string[] = Object.freeze([
   ...TYPED_ARRAY_BASE_IDS,
   ...TYPED_ARRAY_STATICS.map((name) => `%TypedArray.${name}%`),
   ...TYPED_ARRAY_METHODS.map((name) => `%TypedArray.prototype.${name}%`),
+  ...UINT8_ARRAY_FUNCTION_IDS,
 ]);
