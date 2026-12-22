@@ -94,6 +94,7 @@ export function sourceDynamicProvenance(
   resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
   parameterIsDynamic: (declaration: ts.SignatureDeclaration, parameter: ts.ParameterDeclaration) => boolean,
 ): SourceDynamicProvenance {
+  const typeOracle = oracle ?? checkerOracleOf(checker);
   const any = checker.getAnyType();
   const homes = new Map<IrModuleBindingDeclaration, IrScriptVarHome | undefined>();
   const results = new Map<ts.FunctionDeclaration, boolean>();
@@ -119,9 +120,10 @@ export function sourceDynamicProvenance(
   // read out of a value may be anything, which a store answered in its function does not count. (#8113) An assignment
   // pattern or a for-of head stores the dynamic value it reads, also out of a literal source; (#8135) so does a store
   // through an object environment (`lowering/object-environment.ts`).
+  const alwaysCarries = ({ target }: IdentifierWrite): boolean =>
+    isAssignedByPatternOrForOfHead(target) || isInWithBody(target);
   const storeCarries = (write: IdentifierWrite, question: Question): boolean =>
-    isAssignedByPatternOrForOfHead(write.target) ||
-    isInWithBody(write.target) ||
+    alwaysCarries(write) ||
     (write.kind === "value" ? walk(write.expr, question) : question === "may-carry" && write.kind !== "numeric");
   // Every store, the declaration's own included. Fail-closed: without a write list (`with`, direct `eval`) anything
   // may be stored. (#7372 2a-3) An Annex B block function of the name stores a function object.
@@ -149,6 +151,7 @@ export function sourceDynamicProvenance(
     once(homes, declaration, "dynamic", () => classify(declaration));
   const locals = sourceDynamicLocals(
     checker,
+    typeOracle,
     dynamicCarrier,
     (initializer) => walk(initializer, "in-function"),
     (write) => storeCarries(write, "in-function"),
@@ -270,10 +273,13 @@ export function sourceDynamicProvenance(
     dynamicCarrier
       ? {
           sourceFiles,
-          oracle: oracle ?? checkerOracleOf(checker),
+          oracle: typeOracle,
           // A vector's answer is memoised, so it must not rest on what is assumed of one `var`'s own stores.
           carries: (expression) => answeringOwnStores(undefined, () => carries(expression)),
-          otherWrites: (name) => preparedOtherWrites(checker, name),
+          otherWrites: (name) => {
+            const writes = preparedOtherWrites(checker, name);
+            return writes?.some(alwaysCarries) ? undefined : writes;
+          },
           isHoisted: (declaration) => isHoistedVar(declaration, checker),
         }
       : undefined,

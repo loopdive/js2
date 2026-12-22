@@ -6,6 +6,7 @@ import { forEachInstrDeep, type IrFunction } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import {
   VECTOR_CALLABLE_DECLARATIONS,
+  VECTOR_CALLABLE_ELEMENTS,
   VECTOR_CALLABLE_RUNTIME_PROVIDERS,
   collectVectorCallableDemands,
   vectorProviderMismatch,
@@ -19,12 +20,8 @@ import type { PreparedIrAbiEntry } from "./prepared-contracts.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
 
-export type NativeVectorElement = VectorCallableElement;
-/** The canonical order of the element carriers a plan names. */
-export const NATIVE_VECTOR_ELEMENTS: readonly NativeVectorElement[] = Object.freeze(["f64", "externref"] as const);
-
 export interface NativeVectorHelperPlan {
-  readonly element: NativeVectorElement;
+  readonly element: VectorCallableElement;
   readonly bindingId: IrBindingId;
   readonly referenceKey: string;
   readonly name: string;
@@ -32,7 +29,7 @@ export interface NativeVectorHelperPlan {
 
 export interface NativeVectorResourcePlan {
   readonly anchor: string;
-  readonly layouts: readonly NativeVectorElement[];
+  readonly layouts: readonly VectorCallableElement[];
   /** Complete semantic owner population, including owners with no vector calls. */
   readonly demands: readonly IrVectorCallableDemand[];
   /** The grow/store helper of each element carrier a body stores through. */
@@ -55,7 +52,7 @@ export interface NativeVectorResourceInput {
 }
 
 /** The ABI entry of `element`'s grow/store helper, once its policy, provider and declaration are the canonical ones. */
-function vectorHelperPlan(element: NativeVectorElement, input: NativeVectorResourceInput): NativeVectorHelperPlan {
+function vectorHelperPlan(element: VectorCallableElement, input: NativeVectorResourceInput): NativeVectorHelperPlan {
   const declaration = VECTOR_CALLABLE_DECLARATIONS[element];
   const policyError = vectorCallablePolicyMismatch(declaration.feature, input.policy);
   if (policyError) fail(policyError);
@@ -97,7 +94,7 @@ function vectorHelperPlan(element: NativeVectorElement, input: NativeVectorResou
 export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput): NativeVectorResourcePlan {
   if (!input.anchor) fail("missing entry-source anchor");
   const demands = collectVectorCallableDemands(input.functions);
-  const layouts = new Set<NativeVectorElement>();
+  const layouts = new Set<VectorCallableElement>();
   const supported = input.backend === "wasmgc" && input.target === "standalone";
   const note = (type: IrType): void => {
     if (!supported || type.kind !== "vec" || type.layout || type.elementType.kind !== "val" || type.elementType.typeRef)
@@ -127,14 +124,14 @@ export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput)
   }
   const used = new Set(demands.flatMap((owner) => owner.uses.map((use) => use.feature)));
   const helpers = supported
-    ? NATIVE_VECTOR_ELEMENTS.filter((element) => used.has(VECTOR_CALLABLE_DECLARATIONS[element].feature)).map(
+    ? VECTOR_CALLABLE_ELEMENTS.filter((element) => used.has(VECTOR_CALLABLE_DECLARATIONS[element].feature)).map(
         (element) => vectorHelperPlan(element, input),
       )
     : [];
   helpers.forEach((helper) => layouts.add(helper.element));
   return freezePreparedIrValue({
     anchor: input.anchor,
-    layouts: NATIVE_VECTOR_ELEMENTS.filter((element) => layouts.has(element)),
+    layouts: VECTOR_CALLABLE_ELEMENTS.filter((element) => layouts.has(element)),
     demands,
     helpers,
     exceptionRequired: helpers.length > 0,

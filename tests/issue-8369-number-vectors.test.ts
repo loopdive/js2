@@ -49,6 +49,13 @@ const VECTORS: Record<string, string> = {
   "elements a loop pushes at every second count": `const a = []; for (let i = 0; i < 5; i += 2) a.push(i); const x = a[2]; return x;`,
   "a store that appends": `const a = []; a.push(4); a[1] = 5; const x = a[0]; return x + a.length;`,
   "-0 and NaN survive": `const a = []; a.push(-0); a.push(NaN); return (1 / a[0] < 0 ? 1 : 0) + (a[1] === 1 ? 2 : 0);`,
+  "a number of the vector whose local later holds a string": `const a = []; a.push(1); let n = a.length; if (n < 10) n = "0" + n; return n === "01" ? 1 : 2;`,
+  "a sum with an element whose local later holds null": `const a = []; a.push(1); let n = a[0] + 1; n = null; return n === null ? 1 : 2;`,
+  "a local that later holds a string, set by a closure": `const a = []; a.push(3); let m = a.length; const f = () => { m = "k"; }; f(); return m === "k" ? 1 : 2;`,
+  "a missing element stored back into a vector": `const a = []; const b = []; a.push(1); b.push(2); b[0] = a[9]; const x = b[0] + 0; return x === x ? 1 : 2;`,
+  "an empty array the next loop fills": `const N = 9; const a = []; for (let i = 0; i < N; i++) a[i] = i * 2; a.push(5); return a[8] * 100 + a.length;`,
+  "a filled array that grows past its fill": `var a = []; for (var i = 0; i < 9; i++) a[i] = i * 2; a.push(5); a[12] = 3; return a[8] + a.length + a[9];`,
+  "fills of a length each iteration decides": `let r = 0; for (let k = 0; k < 5; k++) { const n = k - 2; const a = []; for (let i = 0; i < n; i++) a[i] = 7; a.push(1); r = r * 10 + a.length; } return r;`,
 };
 
 const REALM_ARRAYS: Record<string, string> = {
@@ -92,11 +99,34 @@ const REALM_ARRAYS: Record<string, string> = {
   "a copied element at a counter a pattern changes": `const a = []; a.push(1); for (let i = 0; i < a.length; i++) { [i] = [7]; const x = a[i]; return x === undefined ? 1 : 2; } return 3;`,
   "a copy that later holds a string": `const a = []; a.push(4); let x = a[0]; x = "s"; return x === "s" ? 1 : 2;`,
   "a written length": `const a = []; a.push(1); a.push(2); a.length = 1; return a.length;`,
+  "a missing element that is also the value of its store": `const b = []; b.push(1); let y = 3; y = b[0] = b[9]; return y === undefined ? 1 : 2;`,
+  "a missing element returned by its store": `const f = () => { const b = []; b.push(1); return b[0] = b[9]; }; return f() === undefined ? 1 : 2;`,
+  "a missing element passed on through two stores": `const a = []; const b = []; const c = []; a.push(1); b.push(1); c.push(1); c[0] = b[0] = a[9]; const x = c[0]; return x === undefined ? 1 : 2;`,
+  "a missing element compared with the value of a store": `const a = []; const b = []; a.push(1); a[3] = 2; b.push(1); return a[1] === (b[0] = b[9]) ? 1 : 2;`,
+  "a counter another declarator of the header changes": `const a = []; a.push(1); for (let i = 0, j = (i = -1); i < a.length; i++) a[i] = 5; return a.length * 10 + a[0];`,
+  "a counter another declarator of a counted header changes": `const a = []; for (let i = 0, j = i++; i < 2; i++) a.push(5); const x = a[1]; return x === undefined ? 1 : 2;`,
+  "a counter that another loop declares again": `var a = []; a.push(0); for (var i = 0; i < 3; i++) a[i] = 1; for (var i = 0; i < 3; i++) {} return a.length;`,
+  "a counter that later holds another type": `const a = []; a.push(1); for (var i = 0; i < 3; i++) a[i] = 5; i = "x"; return a.length;`,
+  "a value a pattern assigns": `const a = []; let x = 0, y = 1; for (let i = 0; i < 10; i++) { a.push(x); [x, y] = [y, x + y]; } let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s;`,
+  "a string key that names the length": `const a = []; a.push(1); let s = 0; for (let i = 0; i < a["length"]; i++) s += a[i]; return s;`,
+  "a string key that names an element": `const a = []; a.push(4); return a["0"] + 0;`,
+  "a store that leaves a gap of millions": `const a = []; a.push(1); a[16000000] = 1; return a.length;`,
 };
 
 const program = (body: string) => `export function run() { ${body} }\n`;
 
+/** A function in the body of a `var` loop runs after it, when the counter holds a value the loop never gave it. */
+const DEFERRED_READS: Record<string, string> = {
+  "a remainder by the exit value": `let g; for (var i = 1; i < 3; i++) { g = () => 5 % i; } i = 0; return g();`,
+  "a remainder of a later store": `let g; for (var i = 0; i < 3; i++) { g = () => i % 2; } i = 2.5; return g();`,
+  "a length the counter no longer bounds": `let g; for (var i = 0; i < 3; i++) { g = () => { const a = []; a.push(1); a.push(2); let r = 2; for (let j = 0; j < i; j++) { const x = a[j]; if (x === undefined) r = 1; } return r; }; } return g();`,
+};
+
 describe("#8369 number vectors", () => {
+  it.each(Object.entries(DEFERRED_READS))("reads a var counter late: %s", async (_, body) => {
+    expect((await build(program(body))).value).toBe(await expected(program(body)));
+  });
+
   it.each(Object.entries(VECTORS))("lays out %s as a vector", async (_, body) => {
     const { value, vector } = await build(program(body));
     expect(value).toBe(await expected(program(body)));

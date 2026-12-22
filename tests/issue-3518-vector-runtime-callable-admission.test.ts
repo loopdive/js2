@@ -339,15 +339,6 @@ describe("exact vector provider and explicit independent manifest demand", () =>
     expect(VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS).toEqual([PROVIDER, "native.js.vector.elem-set.f64"]);
     expect(VECTOR_CALLABLE_RUNTIME_PROVIDERS).toEqual([
       {
-        id: PROVIDER,
-        feature: FEATURE,
-        dependencies: [],
-        hostCapabilities: [],
-        supportedTargets: ["standalone"],
-        supportedBackends: ["wasmgc"],
-        implementation: { kind: "runtime-callable", symbol: SYMBOL },
-      },
-      {
         id: "native.js.vector.elem-set.f64",
         feature: "js.vector.elem-set.f64",
         dependencies: [],
@@ -356,12 +347,21 @@ describe("exact vector provider and explicit independent manifest demand", () =>
         supportedBackends: ["wasmgc"],
         implementation: { kind: "runtime-callable", symbol: "__ir_vec_elem_set_f64" },
       },
+      {
+        id: PROVIDER,
+        feature: FEATURE,
+        dependencies: [],
+        hostCapabilities: [],
+        supportedTargets: ["standalone"],
+        supportedBackends: ["wasmgc"],
+        implementation: { kind: "runtime-callable", symbol: SYMBOL },
+      },
     ]);
     const builder = new RuntimeManifestBuilder(POLICY);
     builder.requestFeature(FEATURE);
     builder.freeze();
     expect(builder.manifest.features).toEqual([FEATURE]);
-    expect(builder.resolveProvider(FEATURE)).toMatchObject(VECTOR_CALLABLE_RUNTIME_PROVIDERS[0]!);
+    expect(builder.resolveProvider(FEATURE)).toMatchObject(VECTOR_CALLABLE_RUNTIME_PROVIDERS[1]!);
     expect(vectorCallablePolicyMismatch(FEATURE, POLICY)).toBeUndefined();
   });
   it.each([
@@ -384,7 +384,7 @@ describe("exact vector provider and explicit independent manifest demand", () =>
     "backend",
     "signature",
   ])("rejects %s provider evidence", (mutation) => {
-    const row = VECTOR_CALLABLE_RUNTIME_PROVIDERS[0]!;
+    const row = VECTOR_CALLABLE_RUNTIME_PROVIDERS[1]!;
     let replacement: RuntimeProviderDefinition = row;
     if (mutation === "feature") replacement = { ...row, feature: "async.native.all" };
     if (mutation === "implementation")

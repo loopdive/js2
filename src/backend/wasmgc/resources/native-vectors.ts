@@ -1,13 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { IrType } from "../../../ir/core/types.js";
+import type { NativeVectorHelperPlan, NativeVectorResourcePlan } from "../../../ir/program/native-vector-resources.js";
 import {
-  NATIVE_VECTOR_ELEMENTS,
-  type NativeVectorElement,
-  type NativeVectorHelperPlan,
-  type NativeVectorResourcePlan,
-} from "../../../ir/program/native-vector-resources.js";
-import { VECTOR_CALLABLE_DECLARATIONS } from "../../../ir/runtime/vector-callables.js";
+  VECTOR_CALLABLE_DECLARATIONS,
+  VECTOR_CALLABLE_ELEMENTS,
+  type VectorCallableElement,
+} from "../../../ir/runtime/vector-callables.js";
 import { irCallableBindingKey } from "../../../ir/core/callable-bindings.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { HOLE_F64_BITS } from "../../../shared/contracts/f64-value-markers.js";
@@ -34,7 +33,7 @@ export interface NativeVectorLayout {
   // Deliberately no valueType: each logical use owns its nullability.
 }
 export interface NativeVectorReservedLayout {
-  readonly element: NativeVectorElement;
+  readonly element: VectorCallableElement;
   readonly array: TypeReservation;
   readonly carrier: TypeReservation;
   readonly layout: NativeVectorLayout;
@@ -115,7 +114,7 @@ export function reserveNativeVectorTypes(
   if (!plan.anchor) fail("missing entry-source anchor");
   equal(
     plan.layouts,
-    NATIVE_VECTOR_ELEMENTS.filter((element) => plan.layouts.includes(element)),
+    VECTOR_CALLABLE_ELEMENTS.filter((element) => plan.layouts.includes(element)),
     "noncanonical vector layout order/population",
   );
   const key = (role: string): string => `physical:vector:${JSON.stringify(plan.anchor)}:${role}`;

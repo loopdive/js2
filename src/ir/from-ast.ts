@@ -61,7 +61,7 @@ import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
 import { expressionIsDefinitelyBoolean } from "./numeric/definitely-boolean-expression.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
-import { int32ExactRange, staticRangeContextOf } from "./analysis/static-numeric-range.js";
+import { int32ExactRange, staticIntegerRange, staticRangeContextOf } from "./analysis/static-numeric-range.js";
 import { constBindingNumber, isStaticArrayIndex, staticElementKey } from "../shared/array-index-key.js";
 import {
   staticStringMethodArgument,
@@ -354,6 +354,7 @@ import {
 import {
   annotatedArrayElementValType,
   canonicalCountedPushPlanForLiteral,
+  emitDenseFillVec,
   emitForwardingAwareLinearVecLen,
   emitSafeNarrowedI32VecGet,
   emitSafeVecGet,
@@ -5480,6 +5481,9 @@ function lowerArrayLiteral(expr: ts.ArrayLiteralExpression, cx: LowerCtx, hint: 
     const denseFill = denseFillPlanForLiteral(expr);
     if (denseFill && vecValueType.kind !== "i32") {
       const bound = lowerExpr(denseFill.bound, cx, irVal({ kind: "f64" }));
+      const range = staticIntegerRange(staticRangeContextOf(cx), denseFill.bound);
+      if (range && range.max < 2 ** 31)
+        return emitDenseFillVec(cx.builder, { elementType: hintElemIr, vecType: vecResultType }, bound, range);
       return cx.builder.emitCall(irIntrinsicFuncRef(vecNewSizedProviderSymbol(hint, vec)), [bound], vecResultType);
     }
     return cx.builder.emitVecNewFixed([], hintElemIr, vecResultType);
@@ -6712,15 +6716,13 @@ function bindingHoldsDynamic(node: ts.Identifier | ts.ThisExpression, cx: LowerC
 }
 
 /**
- * (#7106) Lower an element access's key ONCE to its vec index (`emitVecIndex`:
- * negative for a key that names no element), together with the proof that lets
- * the caller read or write unchecked. (#8382) A key i32 arithmetic computes
- * exactly is lowered in i32. Any other key needs no runtime exactness test when that proof holds, it is int32-valued (`isI32PureExprIR`),
- * or it is a static array index: a literal, or a `const` bound to one through
- * the oracle (`constBindingNumber`; `staticElementKey` says why not the
- * literal type). An index past the i32 range saturates either way, so its
- * write traps in the grow-store, as on main. The selector already refused a
- * key that names a property (`isLegacyOnlyVecKey`).
+ * (#7106) Lower an element access's key ONCE to its vec index (`emitVecIndex`: negative for a key that names no
+ * element), together with the proof that lets the caller read or write unchecked. (#8382) A key i32 arithmetic computes
+ * exactly is lowered in i32. Any other key needs no runtime exactness test when that proof holds, when it is
+ * int32-valued (`isI32PureExprIR`), or when it is a static array index: a literal, or a `const` bound to one through the
+ * oracle (`constBindingNumber`; `staticElementKey` says why not the literal type). An index past the i32 range saturates
+ * either way, so its write traps in the grow-store, as on main. The selector already refused a key that names a
+ * property (`isLegacyOnlyVecKey`).
  */
 function lowerElementIndex(
   access: ts.ElementAccessExpression,
@@ -6748,16 +6750,12 @@ function lowerElementIndex(
 }
 
 /**
- * (#7106) The write tail of an element store or compound: an unchecked
- * `vec.set` under the counted-loop proof, else the grow-store helper — the
- * branded sparse carrier's (`IR_HOLEY_ARRAY_ELEM_SET`) or the vec's. The
- * helper name embeds the vec STRUCT typeIdx; the lower-time resolver
- * intercepts the prefix and materializes it on demand (name-based resolution —
- * funcIdx-shift safe by construction). A negative index skips the store: it
- * names no element (a non-index key, or a negative int32 key such as
- * `a[i - 1]` at `i = 0`), and the helper would trap on it. A static index
- * (`lowerElementIndex`) is a value known exactly, never negative, so it needs
- * no test.
+ * (#7106) The write tail of an element store or compound: an unchecked `vec.set` when the element surely exists, else the
+ * grow-store helper — the branded sparse carrier's (`IR_HOLEY_ARRAY_ELEM_SET`) or the vec's. The helper name embeds the
+ * vec STRUCT typeIdx; the lower-time resolver intercepts the prefix and materializes it on demand (name-based resolution
+ * — funcIdx-shift safe by construction). A negative index skips the store: it names no element (a non-index key, or a
+ * negative int32 key such as `a[i - 1]` at `i = 0`), and the helper would trap on it. A static index
+ * (`lowerElementIndex`) is a value known exactly, never negative, so it needs no test.
  */
 function emitElementWrite(
   lhs: ts.ElementAccessExpression,

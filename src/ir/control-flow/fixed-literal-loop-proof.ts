@@ -7,17 +7,13 @@ import { ts } from "../../ts-api.js";
 export function forInitsIndexNonNegative(stmt: ts.ForStatement, indexVar: string): boolean {
   const init = stmt.initializer;
   if (!init || !ts.isVariableDeclarationList(init)) return false;
-  for (const decl of init.declarations) {
-    if (ts.isIdentifier(decl.name) && decl.name.text === indexVar) {
-      const initial = decl.initializer;
-      if (initial && ts.isNumericLiteral(initial)) {
-        const value = Number(initial.text.replace(/_/g, ""));
-        return Number.isSafeInteger(value) && value >= 0;
-      }
-      return false;
-    }
-  }
-  return false;
+  const counter = init.declarations.find(({ name }) => ts.isIdentifier(name) && name.text === indexVar);
+  if (!counter?.initializer || !ts.isNumericLiteral(counter.initializer)) return false;
+  // `let i = 0, j = (i = -1)`: another declarator of the header may store into it before the first iteration.
+  if (init.declarations.some((other) => other !== counter && loopBodyMutatesIndexOrArray(other, indexVar, "")))
+    return false;
+  const value = Number(counter.initializer.text.replace(/_/g, ""));
+  return Number.isSafeInteger(value) && value >= 0;
 }
 
 /**

@@ -10,19 +10,18 @@ import { emittedPhysicalSetupPlan, emittedVectorTypeIndices } from "../ir/prepar
 import { canonicalProvider } from "../ir/program/data.js";
 import type { RuntimeProviderDefinition } from "../ir/runtime/contracts/manifest.js";
 import { VECTOR_CALLABLE_DECLARATIONS, VECTOR_CALLABLE_RUNTIME_PROVIDERS } from "../ir/runtime/vector-callables.js";
-import type { GeneratorFrameCensus } from "./prepared-generator-frame-census.js";
-import { completedFunctionSlot } from "./prepared-physical-signature.js";
+import { completedFunctionSlot, type SupportCensus } from "./prepared-physical-signature.js";
 
 /** The vectors' census, or undefined when a vector provider has no completed helper or a helper no provider. */
 export function vectorCensus(
   emission: EmittedPreparedIrProgram,
   providers: readonly RuntimeProviderDefinition[],
-): GeneratorFrameCensus | undefined {
+): SupportCensus | undefined {
   const { helpers } = emittedPhysicalSetupPlan(emission).vectors;
   const selected = providers.filter((row) => canonicalProvider(VECTOR_CALLABLE_RUNTIME_PROVIDERS, row));
   const served = new Set<string>(helpers.map(({ element }) => VECTOR_CALLABLE_DECLARATIONS[element].feature));
   if (selected.length !== served.size || !selected.every((row) => served.has(row.feature))) return undefined;
-  const rows: GeneratorFrameCensus["rows"][number][] = [];
+  const rows: SupportCensus["rows"][number][] = [];
   for (const { bindingId } of helpers) {
     const slot = completedFunctionSlot(emission, bindingId);
     if (!slot) return undefined;
