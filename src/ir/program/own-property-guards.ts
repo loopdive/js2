@@ -8,13 +8,14 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   FUNCTION_PROTOTYPE_ID,
-  FUNCTION_PROTOTYPE_UNHELD_KEYS,
   OBJECT_PROTOTYPE_ID,
-  OBJECT_PROTOTYPE_UNHELD_KEYS,
+  UNHELD_ACCESS,
+  functionPrototypeMayLack,
   isArrayIndexKey,
+  rootMayLack,
 } from "./builtin-prototype-keys.js";
 import { realmCall, stringObjectHasIndices } from "./dynamic-realm-calls.js";
-import { stringOwnsKey } from "./string-own-properties.js";
+import { stringObjectOwnsIndex, stringOwnsKey } from "./string-own-properties.js";
 import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { unheldSymbolKeyOwners, wellKnownSymbol } from "./dynamic-symbol.js";
 import { booleanConst, boxedBoolean, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
@@ -62,11 +63,18 @@ export const ownPropertyOfKind =
     }
   };
 
+/** The built-ins every realm holds, but without some of their own keys: (#7574) the root, (#7557) Function.prototype. */
+const PARTIAL_PROTOTYPES = [
+  { id: OBJECT_PROTOTYPE_ID, family: "object", mayLack: rootMayLack, reason: ROOT_OWN },
+  { id: FUNCTION_PROTOTYPE_ID, family: "function", mayLack: functionPrototypeMayLack, reason: FUNCTION_PROTOTYPE_OWN },
+] as const;
+
 /**
- * An own-property query of `object` with `key` (when it is a constant) that the realm could answer "absent" for a
- * property it lacks is the run-time abort; `then` otherwise: (#7574) where `object` is the root and `key` may be one
- * the root lacks (`OBJECT_PROTOTYPE_UNHELD_KEYS`), (#7557) where it is Function.prototype and `key` may be one that
- * lacks (`FUNCTION_PROTOTYPE_UNHELD_KEYS`).
+ * An own-property query of `object` that the realm could answer "absent" for a property it lacks is the run-time
+ * abort; `then` otherwise: where `object` is one of {@link PARTIAL_PROTOTYPES} and lacks the property key `keyValue`
+ * (`js.object.unheld`, the realm's own answer), or where the query lists every key. `key` is the key's constant, if
+ * any: one the realm holds needs no test. A program that holds neither family obtains neither object: what reads a
+ * prototype off a value holds the Object family (#8523).
  */
 export function unlessUnheldOwnKey(
   b: ChainBuilders,
@@ -77,19 +85,25 @@ export function unlessUnheldOwnKey(
   then: Arm,
   keyValue?: IrValueId,
 ): Arm {
-  const partial = (
-    [
-      ["object", OBJECT_PROTOTYPE_ID, OBJECT_PROTOTYPE_UNHELD_KEYS, ROOT_OWN],
-      ["function", FUNCTION_PROTOTYPE_ID, FUNCTION_PROTOTYPE_UNHELD_KEYS, FUNCTION_PROTOTYPE_OWN],
-    ] as const
-  ).flatMap(([family, id, unheld, reason]) =>
-    holdsFamily(program, family) && (key === undefined || unheld.has(key))
-      ? [() => identityTest(b, instr, id, object, (r) => b.abort(instr, reason, r))]
-      : [],
-  );
+  const obtainsPrototypes = holdsFamily(program, "object");
+  const partial = PARTIAL_PROTOTYPES.filter(({ family, mayLack }) => {
+    const held = holdsFamily(program, family);
+    return (held || obtainsPrototypes) && (key === undefined || mayLack(key, held));
+  }).map(({ id, reason }) => () => {
+    const owner = identityTest(b, instr, id, object, (r) => b.abort(instr, reason, r));
+    return keyValue === undefined ? owner : whereUnheld(b, owner, object, keyValue);
+  });
   const symbols =
     key === undefined && keyValue !== undefined ? unheldSymbolKeyTests(b, instr, program, object, keyValue) : [];
   return builtinMethodChain(b, [...partial, ...symbols], then, CARRIER);
+}
+
+/** `owner`'s test of `object`, where the realm left out its property `key` too (asked only there). */
+function whereUnheld(b: ChainBuilders, owner: BuiltinMethodTest, object: IrValueId, key: IrValueId): BuiltinMethodTest {
+  const cond = b.fresh();
+  const unheld: Arm = (r) => b.selectorCall("js.object.unheld", [object, key], UNHELD_ACCESS.delete, r);
+  const asked = b.branch(owner.cond, unheld, (r) => [booleanConst(false, r)], cond, BOOLEAN);
+  return { ...owner, instrs: [...owner.instrs, asked], cond };
 }
 
 /**
@@ -127,8 +141,9 @@ function unheldSymbolKeyTests(
 
 /**
  * (#7561) The run-time abort of an operation that reads stored own properties alone (a properties map, Object.keys,
- * (#7560) a read of its elements) where `object` is a String object with virtual indices and `key` may be one;
- * `then` otherwise, and wherever no String object can exist.
+ * (#7560) a read of its elements) where `object` is a String object with virtual indices and the key may be one: the
+ * constant `key`, else the property key `keyValue`, read at run time, else any. `then` otherwise, and wherever no
+ * String object can exist.
  */
 export function unlessStringObject(
   b: ChainBuilders,
@@ -137,13 +152,16 @@ export function unlessStringObject(
   object: IrValueId,
   key: string | undefined,
   then: Arm,
+  keyValue?: IrValueId,
 ): Arm {
   if (!program.objects.mayHoldStringObjects || (key !== undefined && !isArrayIndexKey(key))) return then;
   // Only a non-empty string has index properties (String.prototype's is "").
   return (r) => {
     const indexed = b.fresh();
     return [
-      ...stringObjectHasIndices(b, instr, object, indexed),
+      ...(key === undefined && keyValue !== undefined
+        ? stringObjectOwnsIndex(b, instr, object, keyValue, indexed)
+        : stringObjectHasIndices(b, instr, object, indexed)),
       b.branch(indexed, (s) => b.abort(instr, STRING_OBJECT_OWN, s), then, r, CARRIER),
     ];
   };

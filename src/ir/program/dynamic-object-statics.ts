@@ -85,15 +85,6 @@ type Call = Extract<IrInstr, { kind: "call" }>;
 const served = (kind: CarrierKind): boolean =>
   MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
 
-/** The second argument gives a named own-property operation a key to pin at the call site. */
-export function hasConstantObjectStaticKey(
-  definitions: ReadonlyMap<IrValueId, IrInstr>,
-  args: readonly IrValueId[],
-): boolean {
-  const key = args[1];
-  return key !== undefined && constantArgumentOf(definitions, key) !== undefined;
-}
-
 /**
  * ToPropertyKey (§7.1.19) of `value`, or of the constant `known`, as a carrier into `key`: (#7934) a Symbol is its own
  * key, any other value its ToString. Literal strings stay visible to the realm's own-property requirement analysis.
@@ -410,7 +401,7 @@ const orThrow =
 /**
  * (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`), or for a
  * String object's virtual index (`unlessStringObject`): a define or a properties map reads stored entries alone.
- * `known` names the key `key` (an operand or a property key), where it is a constant.
+ * `known` names the property key `key`, where it is a constant.
  */
 function unlessUnheldKey(
   b: ObjectStaticBuilders,
@@ -420,7 +411,7 @@ function unlessUnheldKey(
   then: Arm,
   key?: IrValueId,
 ): Arm {
-  const supported = unlessStringObject(b, instr, b.program, object, known, then);
+  const supported = unlessStringObject(b, instr, b.program, object, known, then, key);
   return unlessUnheldOwnKey(b, instr, b.program, object, known, supported, key);
 }
 
@@ -451,7 +442,7 @@ export const definePropertyOrThrow = (
         CARRIER,
       )
     : define;
-  return unlessUnheldKey(b, instr, object, constantArgumentOf(b.definitions, operand), described, operand);
+  return unlessUnheldKey(b, instr, object, constantArgumentOf(b.definitions, operand), described, key);
 };
 
 /**
@@ -545,8 +536,7 @@ function ordinaryObjectStatic(
     return [...toPropertyKey(b, instr, value, key), ...then(key)];
   };
   const nullish = (kind: CarrierKind) => MEMBER_ACCESS_ARM[kind] === "type-error";
-  const unlessUnheld = (object: IrValueId, key: IrValueId | undefined, then: Arm) =>
-    unlessUnheldKey(b, instr, object, key && constantArgumentOf(b.definitions, key), then, key);
+  const unlessUnheld = (object: IrValueId, then: Arm) => unlessUnheldKey(b, instr, object, undefined, then);
   const ownPropertiesOfString = `Object.${name} of a string: needs the String object's own properties`;
   /**
    * ObjectDefineProperties(object, properties) after ToObject(properties), answering `object`. A number or a Boolean
@@ -557,7 +547,7 @@ function ordinaryObjectStatic(
   const defineAll = (object: IrValueId, properties: IrValueId, r: IrValueId, undefinedMap: "TypeError" | "none") =>
     byKind(
       properties,
-      unlessUnheld(properties, undefined, (s) => [
+      unlessUnheld(properties, (s) => [
         realmCall("js.object.descriptors-define", [object, properties]),
         carried(object, s),
       ]),
@@ -581,7 +571,7 @@ function ordinaryObjectStatic(
         ),
       );
     case "defineProperties":
-      return onObject(unlessUnheld(first, undefined, (r) => defineAll(first, second, r, "TypeError")));
+      return onObject(unlessUnheld(first, (r) => defineAll(first, second, r, "TypeError")));
     case "getOwnPropertyDescriptor":
       return byKind(
         first,
@@ -594,7 +584,7 @@ function ordinaryObjectStatic(
               first,
               constantArgumentOf(b.definitions, second),
               (s) => [realmCall("js.object.own-descriptor", [first, key], s)],
-              second,
+              key,
             )(r),
           ),
         (kind, r) =>
