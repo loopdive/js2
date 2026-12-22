@@ -59,3 +59,6 @@ The timers get no declaration: a realm without a host has none (`HOST_ONLY_GLOBA
 | 813 control files over all editions, 106 of them negative tests | 707 compile | the same 707 binaries |
 
 12 more compile and stop at another gap: seven `symbol-tag-*-builtin.js`, which call `toString()` of a value of a further kind, and five others.
+
+Points 3 and 4 of the plan, against the branch before them (`e859e7aee7`): the same 707 binaries. The ordinary pipeline, 101 programs: the same results,
+messages and bytes; with `platform: "node"` code 2584 becomes a warning, bytes and success stay.
