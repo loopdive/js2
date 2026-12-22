@@ -10,6 +10,7 @@
  * that could answer `false` is the run-time abort except for array length. The functions that are not native (`REFLECT_METHODS`) have no
  * algorithm here: a call of one is the realm's named abort.
  */
+import { withTypedArrayTarget } from "./dynamic-typed-array.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REFLECT_METHODS, type NativeReflectMethod } from "../../shared/contracts/reflect-methods.js";
 import { PROXY_TRAPS, type ProxyTrap } from "../../shared/contracts/proxy.js";
@@ -151,7 +152,9 @@ const construct: Algorithm = (b, call, result) => {
         CARRIER,
       );
   b.kinds.learn(result, b.functionOperations.objects);
-  return [...padded.instrs, ...withOptional(b, call, 2, constructWith, result)];
+  const dispatch = (newTarget: IrValueId | undefined) =>
+    withTypedArrayTarget(b, instr, target, newTarget, withList, constructWith(newTarget));
+  return [...padded.instrs, ...withOptional(b, call, 2, dispatch, result)];
 };
 
 /**
