@@ -18,6 +18,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   describedBy,
   hasProperty,
+  isLengthKey,
   objectStatic,
   ordinaryDefine,
   paddedArguments,
@@ -27,7 +28,7 @@ import {
 } from "./dynamic-object-statics.js";
 import { reflectConstruct } from "./dynamic-function-operations.js";
 import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
-import { argumentCount, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -167,11 +168,9 @@ const defineProperty: Steps = (b, { instr }, target, operands, result) => {
   const defined: Arm = (s) => boxedBoolean(b, instr, (t) => [booleanConst(true, t)], s);
   const ordinary = (object: IrValueId): Arm => {
     const arrayResult: Arm = (r) => {
-      const length = namedKey(b, "length"),
-        same = b.fresh();
+      const same = b.fresh();
       return [
-        ...length.instrs,
-        realmCall("js.object.same-value", [property, length.key], same),
+        ...isLengthKey(b, property, same),
         b.branch(
           same,
           (s) =>
@@ -259,16 +258,7 @@ const set: Steps = (b, call, target, operands, result) => {
           ),
         r,
       );
-  const withReceiver =
-    (receiver: IrValueId): Arm =>
-    (r) => {
-      const same = b.fresh();
-      return [
-        b.intrinsic(instr, "js.value.strict_eq", [receiver, target], same),
-        b.branch(same, write(), write(receiver), r, CARRIER),
-      ];
-    };
-  return withOptional(b, call, 3, (receiver) => (receiver === undefined ? write() : withReceiver(receiver)), result);
+  return withOptional(b, call, 3, write, result);
 };
 
 /** §28.1.8 Reflect.has: the `in` operator's HasProperty. */

@@ -1,10 +1,11 @@
 ---
 id: 8596
 title: "IR path: an object created with a proxy as its prototype"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
@@ -54,3 +55,15 @@ Not in this issue: `Object.setPrototypeOf`, `Reflect.setPrototypeOf` and `__prot
   no test262 file that passes on the base is lost.
 - Quality: no change to a realm body that walks a chain; no second implementation of OrdinarySet or of the walk; a
   program without proxies is byte-identical.
+
+## Result (2026-12-22)
+
+test262, Prepared path, standalone, the 322 files of `Proxy`, `Reflect`, `Object/create` and `Object/setPrototypeOf`
+that name a proxy: 176 pass on #8541 and #8559 (heads `c4a9f293`, `fdb0f41a`), 185 with this (`1373eb27`), none lost. One
+gain, `Proxy/revocable/length`, was a timeout on the base; the other 8 are of `Proxy/{get,has,set}`.
+
+Of the 20 files with a proxy as a prototype, 8 pass. The rest: 4 set the prototype of an existing array to a proxy (#8211), 3 of `Proxy/has` need #8574 or a member of RegExp.prototype the realm leaves out, 3 stop for a reason that
+is not the prototype, and 2 run into the 10 s compile limit.
+
+What such an object does not do yet stops, as for any proxy: `instanceof`, `Object.prototype` methods on it, conversion
+to a string, `for`-`in`, `Object.freeze`, `Object.keys`.

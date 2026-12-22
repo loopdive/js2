@@ -42,10 +42,13 @@ ES2016 `reverse/length-exceeding-integer-limit-with-proxy` needs it (and #8574).
   the checks for members the realm left out run as for any write.
 - **`src/ir/program/dynamic-descriptor-objects.ts` (new)** takes the readers of descriptor objects out of
   `dynamic-proxy.ts`, which `ordinarySet` and `ordinaryDefine` need too.
+- **A descriptor's field is the descriptor object's own property** (`descriptorField`): a `writable` or `set` on
+  Object.prototype is none.
 - **`ordinaryDefine`** answers for an array: a key other than `length` while `length` is writable. A write through
   `new Proxy([], {})` ends there.
 
-Not in this issue: a TypedArray with another Receiver (§10.4.5.5; a named abort), an ordinary object whose prototype is
+Not in this issue: a TypedArray with another Receiver, or as another
+object's Receiver (§10.4.5; named aborts), an ordinary object whose prototype is
 a proxy, and a define that may answer `false`.
 
 ### Acceptance criteria
@@ -63,3 +66,8 @@ branch (head `9c22d200`) this one (`fdb0f41a`) gains 13: 7 of `Reflect/set`, 4 o
 `return-boolean-and-define-target`); run alone, both pass on either branch in the same time (16 to 26 s).
 
 ES2016 `reverse/length-exceeding-integer-limit-with-proxy` passes once #8574 is in as well.
+
+Review (2026-12-22, head `bf99aeba`): the goal was not met. A field on Object.prototype counted as a descriptor's, which
+let a write replace a getter; a TypedArray's element took no conversion where the call names the array as the Receiver.
+Both are fixed and in the test. A copy of `dataObject`, a second test of the Receiver in `Reflect.set` and a second test
+for the key `length` are gone.

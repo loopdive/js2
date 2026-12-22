@@ -2,8 +2,8 @@
 /** Own properties as descriptor objects (FromPropertyDescriptor, §6.2.6.4) and what an algorithm asks of their fields. */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { getNamed, realmCall } from "./dynamic-realm-calls.js";
-import { BOOLEAN, booleanConst, type Arm } from "./dynamic-value-chains.js";
+import { namedKey, realmCall } from "./dynamic-realm-calls.js";
+import { BOOLEAN, CARRIER, booleanConst, type Arm } from "./dynamic-value-chains.js";
 import { unlessUnheldOwnKey } from "./own-property-guards.js";
 
 /** `then` with the own property `key` of `target`, which is no proxy: its descriptor object, or `undefined`. */
@@ -15,7 +15,33 @@ export const ownDescriptor =
     return unlessUnheldOwnKey(b, instr, b.program, target, undefined, read, key)(result);
   };
 
-/** The Boolean ToBoolean(Get(descriptor, `field`)) into `result`. */
+/**
+ * The field `name` of a descriptor into `result`: the descriptor object's own property, or `undefined`. What a program
+ * puts on Object.prototype is no field.
+ */
+export function descriptorField(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  descriptor: IrValueId,
+  name: string,
+  result: IrValueId,
+): IrInstr[] {
+  const { key, instrs } = namedKey(b, name);
+  const own = b.fresh();
+  return [
+    ...instrs,
+    ...b.selectorCall("js.object.has-own", [descriptor, key], 0, own),
+    b.branch(
+      own,
+      (r) => [realmCall("js.object.get", [descriptor, key, descriptor], r)],
+      (r) => [b.intrinsic(instr, "js.value.undefined", [], r)],
+      result,
+      CARRIER,
+    ),
+  ];
+}
+
+/** The Boolean ToBoolean of the descriptor's `field` into `result`. */
 export function descriptorFlag(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -24,8 +50,10 @@ export function descriptorFlag(
   result: IrValueId,
 ) {
   const value = b.fresh();
-  const read = getNamed(b, descriptor, field, value);
-  return [...read.instrs, read.get, b.intrinsic(instr, "js.value.to_boolean", [value], result)];
+  return [
+    ...descriptorField(b, instr, descriptor, field, value),
+    b.intrinsic(instr, "js.value.to_boolean", [value], result),
+  ];
 }
 
 /** `when` where the descriptor's `field` is false, else `false`, into the Boolean `result`. */
@@ -54,10 +82,8 @@ export function whereSetFalse(
   result: IrValueId,
 ): IrInstr[] {
   const [value, unset] = [b.fresh(), b.fresh()];
-  const read = getNamed(b, descriptor, field, value);
   return [
-    ...read.instrs,
-    read.get,
+    ...descriptorField(b, instr, descriptor, field, value),
     ...b.kindTest(instr, "undefined", value, unset),
     b.branch(
       unset,

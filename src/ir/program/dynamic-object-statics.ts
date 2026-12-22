@@ -453,6 +453,28 @@ export const definePropertyOrThrow = (
   return unlessUnheldKey(b, instr, object, constantArgumentOf(b.definitions, operand), described, operand);
 };
 
+/** Whether `key` is the string "length", into `result`. */
+export function isLengthKey(b: ObjectStaticBuilders, key: IrValueId, result: IrValueId): IrInstr[] {
+  const length = namedKey(b, "length");
+  return [...length.instrs, realmCall("js.object.same-value", [key, length.key], result)];
+}
+
+/** An array defines a key that is not `length` while its `length` is writable (§10.4.2.1). */
+const arrayTakesKey =
+  (b: ObjectStaticBuilders, instr: IrInstr, array: IrValueId, key: IrValueId): Arm =>
+  (result) => {
+    const [length, isLength, own] = [namedKey(b, "length"), b.fresh(), b.fresh()];
+    const writable: Arm = (r) => [
+      ...length.instrs,
+      realmCall("js.object.own-descriptor", [array, length.key], own),
+      ...descriptorFlag(b, instr, own, "writable", r),
+    ];
+    return [
+      ...isLengthKey(b, key, isLength),
+      b.branch(isLength, (r) => [booleanConst(false, r)], writable, result, BOOLEAN),
+    ];
+  };
+
 /**
  * [[DefineOwnProperty]](key, ToPropertyDescriptor(attributes)) of an object that is no proxy, then `then` where it
  * answers `true`. The realm's define throws where the operation fails, so where it could answer `false` (an object that
@@ -472,30 +494,13 @@ export const ordinaryDefine = (
 ): Arm => {
   const define: Arm = (r) => {
     const [extensible, array, accepts, descriptor, absent, open, both, certain] = Array.from({ length: 8 }, b.fresh);
-    /** An array takes a key that is not `length` while its `length` is writable (§10.4.2.1). */
-    const arrayAccepts: Arm = (s) => {
-      const [own, isLength] = [b.fresh(), b.fresh()];
-      const length = namedKey(b, "length");
-      return [
-        ...length.instrs,
-        realmCall("js.object.same-value", [key, length.key], isLength),
-        realmCall("js.object.own-descriptor", [object, length.key], own),
-        b.branch(
-          isLength,
-          (t) => [booleanConst(false, t)],
-          (t) => descriptorFlag(b, instr, own, "writable", t),
-          s,
-          BOOLEAN,
-        ),
-      ];
-    };
     const isArray = (kind: CarrierKind, s: IrValueId) => arrayBrandOfKind(b, object, kind)(s);
     const unsupported: Arm = (s) =>
       b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s);
     return [
       realmCall("js.object.is-extensible", [object], extensible),
       ...b.kindChain(instr, object, array, isArray, b.kinds.kindsOf(object), BOOLEAN),
-      b.branch(array, arrayAccepts, (s) => [booleanConst(true, s)], accepts, BOOLEAN),
+      b.branch(array, arrayTakesKey(b, instr, object, key), (s) => [booleanConst(true, s)], accepts, BOOLEAN),
       realmCall("js.object.own-descriptor", [object, key], descriptor),
       ...b.kindTest(instr, "undefined", descriptor, absent),
       b.branch(
