@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { checkerOracleOf, type TypeOracle } from "../../checker/oracle.js";
+import type { TypeOracle } from "../../checker/oracle.js";
+import { checkerOracleOf } from "../modules/module-bindings.js";
 
 export interface StaticIntegerRangeContext {
   readonly oracle: Pick<TypeOracle, "variableDeclarationOf">;
