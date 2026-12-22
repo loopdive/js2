@@ -101,6 +101,7 @@ import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-i
 import { arrayJoin, arrayToLocaleString } from "./dynamic-array-join.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
 import { regexpSymbolSplit } from "./dynamic-regexp-split.js";
+import { regexpSymbolReplace } from "./regexp-symbol-replace.js";
 import { REGEXP_SYMBOL_METHODS, type RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { regexpExec, regexpSymbolMatchOrSearch, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
@@ -153,6 +154,7 @@ const REGEXP_SYMBOL_ALGORITHMS: Readonly<Record<RegExpSymbolMethod["name"], Algo
   split: regexpSymbolSplit,
   match: regexpSymbolMatchOrSearch("match"),
   search: regexpSymbolMatchOrSearch("search"),
+  replace: regexpSymbolReplace,
 };
 const identityRung = (
   id: string | readonly string[],

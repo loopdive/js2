@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { WELL_KNOWN_SYMBOL_IDS } from "./well-known-symbols.js";
 
-const method = <Name extends "split" | "match" | "search">(
+const method = <Name extends "split" | "match" | "search" | "replace">(
   name: Name,
   length: number,
   operations: readonly string[],
@@ -24,5 +24,6 @@ export const REGEXP_SYMBOL_METHODS = [
   method("split", 2, ["SpeciesConstructor", "RegExpExec"]),
   method("match", 1, ["RegExpExec", "AdvanceStringIndex"]),
   method("search", 1, ["RegExpExec", "SameValue"]),
+  method("replace", 2, ["RegExpExec", "AdvanceStringIndex", "GetSubstitution"]),
 ] as const;
 export type RegExpSymbolMethod = (typeof REGEXP_SYMBOL_METHODS)[number];

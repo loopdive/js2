@@ -4,13 +4,12 @@ import { REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { callbackCall, operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
-import { wellKnownSymbol } from "./dynamic-symbol.js";
+import { realmCall } from "./dynamic-realm-calls.js";
 import { methodAbort, ownProtocol, unlessRegExpHeir } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import { bySymbolMethod } from "./string-symbol-protocol.js";
 
 const UNLIMITED = 0xffffffff;
 
@@ -22,53 +21,15 @@ export function split(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValu
   } = call;
   if (separator === undefined || !b.program.objects.namesSymbol) return ordinarySplit(b, call, result, true);
   // GetMethod before either ToString(receiver) or ToUint32(limit).
-  // The current algorithm skips the lookup for primitive separators.
-  const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
-  const lookup: Arm = (r) => {
-    const path = unmodelledKeyPath(b, instr, separator, key, false);
-    return [
-      ...wellKnownSymbol(b, "split", key),
-      ...path.instrs,
-      b.branch(
-        path.unmodelled,
-        (s) => b.abort(instr, "String.prototype.split: unknown @@split lookup", s),
-        (s) => wellKnownSymbolGet(b.memberAccess, instr, separator, "split", key, s),
-        r,
-        CARRIER,
-      ),
-    ];
-  };
-  const invoke: Arm = (r) => {
-    const arg = operand(b, instr, limit);
-    return [
-      ...arg.instrs,
-      ...callbackCall(b, instr, "String.prototype.split", method, separator, [receiver, arg.value], r),
-    ];
-  };
-  const present: Arm = (r) =>
-    b.splitKinds(
-      instr,
-      method,
-      (k) => k === "function",
-      invoke,
-      () => (s) => typeErrorAnswer(b, instr, "Symbol.split is not callable", s),
-      r,
-      CARRIER,
-      b.admitted,
-    );
-  return [
-    ...b.splitKinds(
-      instr,
-      separator,
-      (k) => k === "object" || k === "function",
-      lookup,
-      () => (s) => [b.intrinsic(instr, "js.value.undefined", [], s)],
-      method,
-      CARRIER,
-    ),
-    ...b.anyKind(instr, ["undefined", "null"], method, absent),
-    b.branch(absent, (r) => ordinarySplit(b, call, r, false), present, result, CARRIER),
-  ];
+  return bySymbolMethod(
+    b,
+    instr,
+    "split",
+    separator,
+    [receiver, limit],
+    (r) => ordinarySplit(b, call, r, false),
+    result,
+  );
 }
 
 function ordinarySplit(
