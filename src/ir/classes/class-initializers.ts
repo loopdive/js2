@@ -27,7 +27,7 @@ import { elementKeyFunctionName } from "../objects/element-key.js";
 import { recordSlot } from "../objects/realm-record.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import type { ClassInitializer } from "./class-initializer-units.js";
-import { CLASS_RECORD } from "./class-record.js";
+import { classRecordName } from "./class-record.js";
 import { defineElement, fieldKeySlot, literalNameKey } from "./class-values.js";
 import type { FrameScope } from "./derived-constructors.js";
 import { addPrivateMethods } from "./private-elements.js";
@@ -43,13 +43,14 @@ export function emitClassInitializer(
   /** The initializer's value; an anonymous function whose key was evaluated takes `functionName`. */
   initializerValue: (initializer: ts.Expression, functionName: IrValueId | undefined) => IrValueId,
 ): void {
-  if (privateMethods(node, placement).length > 0) addPrivateMethods(b, scope, placement);
   const home = b.emitCoerceToExternref(scope.get("this")!.value!);
+  const record = scope.get(classRecordName(node))?.value;
+  if (placement === "instance" && privateMethods(node, placement).length > 0) addPrivateMethods(b, home, record!);
   // A derived class's `this` is any object its base constructor returns; a base class's is the one [[Construct]] made.
   const homeKind = placement === "instance" && classHeritage(node) ? "any" : "ordinary";
   for (const field of classFields(node, placement)) {
     const { name, initializer } = field;
-    const key = evaluatedKey(name) && recordSlot(b, scope.get(CLASS_RECORD)!.value!, fieldKeySlot(node, field));
+    const key = evaluatedKey(name) && recordSlot(b, record!, fieldKeySlot(node, field));
     const names = key !== undefined && initializer && isAnonymousFunctionDefinition(initializer);
     const value = initializer
       ? initializerValue(initializer, names ? elementKeyFunctionName(b, key) : undefined)

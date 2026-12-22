@@ -237,6 +237,7 @@ describe("authenticated StringCreate reservation and completion", () => {
         objectTypeIdx: 1,
         stringObjectTypeIdx: 2,
         propMapTypeIdx: 3,
+        firstSlot: 6,
         anyStringTypeIdx: 4,
         insertIdx: 1,
         boxNumberIdx: boxNumberIdx as number,

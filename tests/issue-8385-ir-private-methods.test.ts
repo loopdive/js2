@@ -1,11 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8385 — private methods and accessors on the standalone Prepared path. The class's record keeps their function
-// objects, and a realm collection per placement, the brand, holds the objects that have them: nothing the program can
-// reach. The initializer unit of the placement adds the brand before the fields. Each compile takes seconds, so the
+// objects, and an object lists the records of the classes that initialized it (`private-element-bodies.ts`): nothing the
+// program can reach. The initializer unit adds the record before the fields. Each compile takes seconds, so the
 // sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -68,7 +70,7 @@ var out = r.join() + log;`,
   ],
   [
     // §13.10.1: if rVal is not an Object, throw a TypeError; else PrivateElementFind.
-    "`#x in o` asks for the brand and is a TypeError for a value that is no object",
+    "`#x in o` asks for the private name and is a TypeError for a value that is no object",
     `var r = [];
 function t(f) { try { return String(f()); } catch (e) { return e.constructor.name; } }
 class C {
@@ -211,7 +213,69 @@ var out = [c.a, C.s, c.z(), d.d, d.z(), e.e, e.f, new F().g, log, Object.keys(e)
     `class C { get #K() { return function K2(a) { this.q = a; }; } go() { return new this.#K(4).q; } del() { return delete this.#K.x; } mem() { return this.#K.name + this.#K.length; } idx() { return [3][this.#one()]; } #one() { return 0; } chain() { return this.#self().#self().#one(); } #self() { return this; } }
 var c = new C(); var out = String([c.go(), c.mem(), c.idx(), c.chain()].join());`,
   ],
+  [
+    // §13.3.7.1 steps 9 to 11: `super()` initializes what the base constructor returned; §10.2.2 step 10 returns `other`.
+    "an initializer that throws leaves the methods installed before it; `return other` gives `other` none",
+    `function t(f) { try { return String(f()); } catch (e) { return e.constructor.name; } }
+var keep, made, other = {};
+class A { #a() {} constructor() { keep = this; } static has(o) { return #a in o; } }
+class B extends A { #b() {} x = (() => { throw new RangeError("x"); })(); #c() {} static has(o) { return (#b in o) + "" + (#c in o); } }
+class D extends A { #d() {} y = this.z.w; static has(o) { return #d in o; } }
+class R extends A { #r() {} constructor() { super(); made = this; return other; } static has(o) { return #r in o; } }
+var r = [t(() => new B()), A.has(keep), B.has(keep), t(() => new D()), D.has(keep), B.has(keep)];
+r.push(new R() === other, R.has(other), R.has(made), A.has(made), A.has(other));
+var out = r.join();`,
+  ],
+  [
+    "a chain of ten derived classes: each object has the methods of its own classes",
+    `class C0 { #m() { return 0; } f0() { return this.#m(); } static has(o) { return #m in o; } }
+${Array.from({ length: 9 }, (_, i) => `class C${i + 1} extends C${i} { #m() { return ${i + 1}; } f${i + 1}() { return this.#m(); } static has(o) { return #m in o; } }`).join("\n")}
+function t(f) { try { return String(f()); } catch (e) { return e.constructor.name; } }
+var o = new C9(), m = new C4();
+var out = [${Array.from({ length: 10 }, (_, i) => `o.f${i}()`).join()}, C4.has(m), C5.has(m), t(() => o.f9.call(m))].join();`,
+  ],
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
+
+// §7.3.29 step 2: the element goes into O.[[PrivateElements]], whatever kind of object O is. In a fresh realm: the
+// program changes built-in objects.
+it.each([
+  [
+    "ordinary object, array, function, constructor and proxy",
+    `{}, Object.create(null), Object.freeze({}), Object.preventExtensions({}), Object.prototype, [1], d, function () {},
+    () => 1, class {}, g, Array, Math.max, d.bind(null), Function.prototype, globalThis, new Proxy({}, {}), new Proxy(d, {})`,
+  ],
+  [
+    "wrapper, collection, buffer, promise, namespace and iterator",
+    `new Boolean(true), new Number(1), new String("ab"), new Date(0), /a/, new Error("x"), new Map(), new Set(),
+    new WeakMap(), new WeakSet(), new Uint8Array(1), new ArrayBuffer(1), new DataView(new ArrayBuffer(1)),
+    Promise.resolve(1), Math, JSON, g(), (function () { return arguments; })(1), [1][Symbol.iterator](), new Map().entries()`,
+  ],
+])(
+  "every %s can be given private methods, once",
+  (_label, kinds) =>
+    agreesWithNode(
+      `function P(o) { return o; }
+class C extends P { #m() { return 7; } static call(o) { return o.#m(); } static has(o) { return #m in o; } }
+function t(f) { try { return String(f()); } catch (e) { return e.constructor.name; } }
+function d() {}
+function* g() {}
+var kinds = [${kinds}];
+var before = "", first = "", given = "", twice = "";
+for (var i = 0; i < kinds.length; i++) {
+  before += C.has(kinds[i]) ? 1 : 0;
+  first += new C(kinds[i]) === kinds[i] ? 1 : 0;
+}
+for (var j = 0; j < kinds.length; j++) {
+  given += C.has(kinds[j]) ? C.call(kinds[j]) : "-";
+  twice += t(() => new C(kinds[j])) === "TypeError" ? 1 : 0;
+}
+var out = [kinds.length, before, first, given, twice, C.has({}), C.has([1])].join();`,
+      false,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  SLOW,
+);
 
 it.each([
   ["a private field beside a private method", "class C { #f = 1; #m() {} }\nnew C();", "has a private name"],
@@ -221,8 +285,31 @@ it.each([
     "class C { #m() {} static [#m in {}] = 1; }",
     "has a private name in a computed key",
   ],
+  [
+    "a logical assignment",
+    "class C { get #a() { return 1; } f() { this.#a ||= 5; } }",
+    "logical assignment to a private name",
+  ],
+  ["an optional chain", "class C { #m() {} static f(o) { return o?.#m(); } }", "optional chain cannot contain private"],
+  // §13.10: a private name is an operand of `in` only.
+  ["a private name as a value", "class C { #m() {} f() { return #m; } }", "'#m' is only valid after a '.'"],
+  ["a private name after `+`", "class C { #m() {} f(o) { return 1 + #m in o; } }", "'#m' is only valid after a '.'"],
 ])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),
+  SLOW,
+);
+
+// Overload signatures are TypeScript, which Node does not run.
+it(
+  "an overload signature declares no second private name",
+  async () => {
+    const source = `class C { #m(a: number): void; #m(a: any) { out = String(a); } run() { this.#m(3); } }
+var out = ""; new C().run(); if (out !== "3") throw 1;`;
+    const result = await compileAfterRpc(source, { ...runnerOptions(), fileName: "test.ts" });
+    expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
+    const { instance } = instantiatePreparedArtifact(result);
+    expect(() => (instance.exports.__module_init as () => void)()).not.toThrow();
+  },
   SLOW,
 );

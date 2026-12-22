@@ -183,6 +183,7 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./native-realm-collections.js";
 import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
 import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./native-realm-iterators.js";
+import { PRIVATE_ELEMENT_ROWS } from "./native-realm-private-elements.js";
 import { PROXY_ROWS, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
@@ -683,19 +684,13 @@ const ROWS = {
   },
   "js.object.create-date": {
     signature: { params: [F64], results: [EXTERNREF] },
-    body: ({ kernel, layouts, date }, tx) => {
+    body: ({ kernel, date }, tx) => {
       const d = nativeBuiltinFunctionOperands(tx, kernel);
       const prototype = d.objects.find(({ id }) => id === DATE_PROTOTYPE_ID);
       if (!date || !prototype) fail("missing Date storage or prototype");
       return {
         locals: [],
-        body: createRealmDate(
-          tx.physicalIndex(date),
-          layouts.object.typeIndex,
-          layouts.propMap.typeIndex,
-          prototype.global,
-          d.initializer,
-        ),
+        body: createRealmDate(tx.physicalIndex(date), d, prototype.global, d.initializer),
       };
     },
   },
@@ -717,6 +712,7 @@ const ROWS = {
   ...GENERATOR_STORAGE_ROWS,
   ...ITERATOR_STORAGE_ROWS,
   ...PROXY_ROWS,
+  ...PRIVATE_ELEMENT_ROWS,
   ...PROMISE_ROWS,
   "js.object.try-ascii-token-region": {
     signature: {

@@ -15,7 +15,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
-import { CLASS_RECORD, holdsClassRecord } from "./class-record.js";
+import { classRecordName, holdsClassRecord } from "./class-record.js";
 
 /** Which initializer unit a body is lowered for. */
 export interface ClassInitializer {
@@ -34,7 +34,7 @@ export function classInitializerOf(
 
 /** The scope names of an initializer unit's parameters: the receiver, and the class's record where it has one. */
 const parameterNames = ({ node }: ClassInitializer): readonly string[] =>
-  holdsClassRecord(node) ? ["this", CLASS_RECORD] : ["this"];
+  holdsClassRecord(node) ? ["this", classRecordName(node)] : ["this"];
 
 /** An initializer unit's contract: its parameters, and no result. */
 export function classInitializerContract(initializer: ClassInitializer): IrDirectCallSignature {

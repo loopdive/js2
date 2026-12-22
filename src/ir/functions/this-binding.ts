@@ -101,7 +101,7 @@ export function leadingEnvironment(
     ...(newTargetParameter(fn, lane) ? [[NEW_TARGET, newTarget()] as const] : []),
     ...(derivedFrame ? derivedFrameParameters(builder) : []),
     ...(classInitializer ? classInitializerParameters(classInitializer, builder) : []),
-    ...(takesClassRecord(fn, lane) ? [classRecordParameter(builder)] : []),
+    ...(takesClassRecord(fn, lane) ? [classRecordParameter(fn.parent as ts.ClassLikeDeclaration, builder)] : []),
   ];
 }
 

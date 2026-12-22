@@ -157,7 +157,7 @@ export function allocate(
 ): Instr[] {
   return [
     { op: "call", funcIdx: d.initializer },
-    ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, prototype, brand),
+    ...nativeObjectHeader(d, prototype, brand),
     ...slots,
     ...element,
     { op: "struct.new", typeIdx: d.bufferTypeIdx },

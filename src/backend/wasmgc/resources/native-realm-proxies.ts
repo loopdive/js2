@@ -10,6 +10,8 @@ import {
   createProxyCarrierType,
 } from "../../../runtime/wasmgc/values/proxy-realm-bodies.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
+import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 
 const EXT = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -18,13 +20,18 @@ const I32 = { kind: "i32" } as const;
 export const usesProxies = (features: readonly string[]): boolean =>
   features.some((feature) => feature === "js.object.is-proxy" || feature.startsWith("js.object.proxy-"));
 
-export const reserveNativeRealmProxies = (tx: PhysicalModuleReservations, key: string): TypeReservation =>
-  tx.reserveType(key, createProxyCarrierType());
+export const reserveNativeRealmProxies = (
+  tx: PhysicalModuleReservations,
+  key: string,
+  { privateElements }: NativeObjectLayoutReservations,
+): TypeReservation => tx.reserveType(key, createProxyCarrierType(privateElements !== undefined));
 
 /** What the proxy rows read of the source objects' dependencies. */
 export interface ProxyDependencies {
   /** Where the realm holds proxies: their carrier. */
   readonly proxies?: TypeReservation;
+  readonly layouts: NativeObjectLayoutReservations;
+  readonly storage: NativeObjectStorageReservations;
 }
 
 function carrier({ proxies }: ProxyDependencies, tx: PhysicalModuleReservations): number {
@@ -40,7 +47,11 @@ export const PROXY_ROWS = {
   },
   "js.object.proxy-create": {
     signature: { params: [EXT, EXT], results: [EXT] },
-    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxyCreateDefinition(carrier(d, tx)),
+    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) =>
+      buildProxyCreateDefinition(
+        carrier(d, tx),
+        d.layouts.privateElements ? [{ op: "call", funcIdx: d.storage.createNull.handle }] : [],
+      ),
   },
   "js.object.proxy-target": {
     signature: { params: [EXT], results: [EXT] },

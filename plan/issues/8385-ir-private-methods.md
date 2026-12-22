@@ -1,6 +1,6 @@
 ---
 id: 8385
-title: "Prepared IR path: private methods and accessors, kept in the class's record behind a brand"
+title: "Prepared IR path: private methods and accessors, kept in the class's record and listed on the object"
 status: done
 assignee: ttraenkler/claude-es2022-class-elements
 created: 2026-12-22
@@ -16,8 +16,12 @@ language_feature: private-methods
 goal: ir-full-coverage
 sprint: current
 parent: 7838
-depends_on: [8336, 8356]
+depends_on: [8336, 8356, 8480]
 related: [7961, 8124, 8421]
+loc-budget-allow:
+  - src/ir/from-ast.ts
+  # 2026-12-22 (#8385): +19 lines, the host of the private references and the two places an expression and an assignment
+  # ask for one. The forms are in lowering/reference-forms.ts, the private elements in classes/private-elements.ts.
 ---
 
 # #8385 — private methods and accessors on the Prepared path
@@ -46,61 +50,83 @@ uses, on head 37ee961319, 2026-12-22:
    evaluation of a class keeps what its members' code needs, with one question who holds it (`holdsClassRecord`) and
    one who takes it (`takesClassRecord`). A member unit that refers to a private name takes it as a leading parameter
    (`leadingClassRecord`), from its own function object, which holds it. In a unit it is a scope binding, so a closure
-   captures it like any other. A derived constructor takes it the same way; the slot #8356 gave it in the record of the
+   captures it like any other, under a name of its own per class (`classRecordName`). A derived constructor takes it the same way; the slot #8356 gave it in the record of the
    `this` binding goes.
 2. **Private elements** (`classes/private-elements.ts`, new): the record holds each private method's function object,
-   made by the call that makes a public one's (`emitSourceCallableObject`), and per placement a **brand**, a realm
-   collection of the objects that have them. The initializer unit of the placement adds the receiver before the fields
-   (§7.3.34 steps 2 and 3), a TypeError on a second add (§7.3.29). Nothing the program can reach holds either, so no
-   property access, `Reflect.ownKeys` or Proxy trap sees a private name, and a frozen object can have one.
-3. **References** (`lowering/reference-forms.ts`, new): the forms of a reference (read, call, `=`, compound, `++`,
+   made by the call that makes a public one's (`emitSourceCallableObject`). For the static ones it also holds the
+   class, the only object that has them. The instance ones are the record itself, listed on each object that has them:
+   the initializer unit adds it before the fields (§7.3.34 steps 2 and 3), a TypeError on a second add (§7.3.29).
+   Nothing the program can reach holds either, so no property access, `Reflect.ownKeys` or Proxy trap sees a private
+   name, and a frozen object can have one.
+3. **Where an object lists them** (`runtime/wasmgc/values/private-element-bodies.ts`, new): one more field on the
+   ordinary object, only in a program with private elements (#8480 made its slot carriers independent of that), the
+   head of a list with one node per class evaluation. A function lists them on the ordinary object that holds its
+   properties, a Proxy on an object of its own. The module alone knows the node's layout and where the list is; its
+   two contracts are `js.object.private-elements-find` and `-add`. #8458 adds the fields' values to the same nodes.
+4. **References** (`lowering/reference-forms.ts`, new): the forms of a reference (read, call, `=`, compound, `++`,
    destructuring target) that `with` lowers for its object environment serve a private reference too. Both give a
    base, a read and a write; the forms exist once.
-4. **Syntax** (`shared/private-names.ts`, new; `shared/class-syntax.ts`): which member a name refers to, whether code
+5. **Syntax** (`shared/private-names.ts`, new; `shared/class-syntax.ts`): which member a name refers to, whether code
    refers to one, and `runsInitializer`, the one question whether a class has an initializer unit.
-5. **Select** (`prepared-class-refusals.ts`): a private method or accessor is an element like a public one. Refused by
-   name: a private field, an async method, a private name in a computed key.
+6. **Select** (`prepared-class-refusals.ts`): a private method or accessor is an element like a public one. Refused by
+   name: a private field, an async method, a private name in a computed key, a logical assignment to a private name.
 
 How a method is installed (public, private, static) stays apart from what kind of body it has, so the async methods of
 #8423 and #8433 need no code here.
 
-Known costs: a brand lookup is a linear scan, and a brand keeps its objects alive as long as the class, as the realm's
-collections do. #8421 lowers the members of a class outside the top level as closures; they capture the record as any
-closure does.
+Rejected: a brand per class, a realm collection of the objects (the first version of this change). Its lookup scanned
+all objects (40,000 instances took 19.6 s against 21 ms for a public method), and it kept them alive as long as the
+class. Also rejected: a hidden entry in the property table, which every operation on own keys would have to skip.
+
+#8421 makes a class in a block or function whose members are closures. They find the record only if that evaluation
+binds it in their scope under `classRecordName`. Whoever lands second does that.
 
 Acceptance: the files of the first group pass where nothing else blocks, no guard file is lost, a program without a
 private name keeps its bytes except a derived class with an explicit constructor and evaluated field keys (its record
 is a parameter now), and `tests/issue-8385-*.test.ts` agrees with Node. Code quality: one record per class, one
 lowering of reference forms, no private-only copy of a method's function value, contract or trampoline.
 
-## Result (2026-12-22, head ea857f1c8e)
+## Result (2026-12-22)
 
 `scripts/ir-census/prepared-census.mts --harness real`:
 
-| Run | Main cf1d8e8887 | This branch |
+| Run | Main | This branch |
 | --- | --- | --- |
 | Private methods or accessors only (1,463 files) | 0 pass, by the list's definition | 1,255 pass |
 | Guard: every seventh of 3,876 files (554, of them 194 negative tests, skipped) | 360 pass | 360 pass, none lost |
 
-- The 208 that do not pass: 200 are refused, 8 stop at a named run-time abort. The largest refusals are an object rest
-  element in a parameter pattern (48), a class inside a function or class (47, and 8 class declarations in a block or
-  function) and an `arguments` use (40).
-- `scripts/prepared-byte-identity.mts`: 805 rows, identical.
-- Bytes for one more element (unoptimized binaries with 11 and 51 elements; 1 and 21 references). The brand check is a
-  call of a shared function, so a reference pays only for the call and the test of its answer.
+- `scripts/prepared-byte-identity.mts`: 805 rows, identical to main.
+- **Receivers.** An object of each kind is given private methods, called, asked with `in` and given them again. The
+  answers are Node's for 45 kinds: ordinary objects (null prototype, frozen, sealed, non-extensible, `Object.prototype`,
+  `globalThis`, `Math`, `JSON`, `Reflect`), arrays, `arguments`, functions (arrows, classes, generators, built-ins,
+  bound ones, `Function.prototype`, a promise's resolver), Proxies of an object and of a function, wrappers, Date,
+  RegExp, Error, Map, Set, WeakMap, WeakSet, typed arrays, ArrayBuffer, DataView, promises, generator objects and
+  iterators. Symbol and BigInt objects and `WeakRef` cannot be made on this path yet.
+- **Time**, CPU ms without the compile, best of three:
+
+  | n | Construct (public) | Construct and keep (public) | Call (public) | `#m in o` |
+  | --- | --- | --- | --- | --- |
+  | 1,000 | 0.2 (0.1) | 0.5 (0.6) | 0.2 (0.1) | 0.1 |
+  | 16,000 | 0.5 (0.3) | 4.9 (4.8) | 0.5 (0.5) | 0.4 |
+  | 100,000 | 2.7 (2.0) | 79.6 (44.2) | 2.5 (2.7) | 7.8 |
+
+- **Bytes** for one more element (unoptimized binaries with 11 and 51 elements; 1 and 21 references):
 
   | | Base class | Derived class |
   | --- | --- | --- |
-  | Private method (a public one) | 151 (214) | 148 (214) |
-  | Private getter; getter and setter | 171; 330 | 167; 331 |
-  | Call of a private method, brand check included (of a public one) | 52 (134) | 52 (134) |
-  | Read through a getter; write through a setter; `#x in o` | 52; 56; 59 | 52; 56; 59 |
-  | The first private method of a class, once | 2,413 | 2,172 |
+  | Private method (a public one) | 145 (209) | 143 (208) |
+  | Private getter | 165 | 163 |
+  | Call of a private method, check included; `#x in o` | 33; 50 | not measured |
+  | The first private method of a class, once | 758 | 598 |
 
+- `compact-records.ts` leaves an ordinary object with the extra field alone. That costs nothing today: a program with
+  any class gets no compact record, private methods or not (checked with the fixture of `issue-7983`).
 - `classHeritage` and `isDerivedConstructor` are syntax and live in `shared/class-syntax.ts`; without that move
   `class-record.ts` and `derived-constructors.ts` would import each other.
 
 Not measured: the rest of the class cluster, the rest of the guard list, the official runner.
 
-Still refused by name: a private field (#8458), an async method (#8423, #8433), a private name in a computed key, an
-optional chain and a logical assignment on a private name.
+Still refused: a private field (#8458), an async method (#8423, #8433), a private name in a computed key, and what the
+path lacks for public names too: a logical assignment (15 test262 files with a private method or accessor) and an optional
+chain. `o?.#x` stops at TypeScript's own diagnostic 18030, now an error with its text instead of a warning beside a
+failed compile (2 test262 files, both with a private field).

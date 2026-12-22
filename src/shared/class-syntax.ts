@@ -63,7 +63,7 @@ export const isPrivateMethod = (member: ts.ClassElement): member is PrivateMetho
   ts.isPrivateIdentifier(member.name) &&
   member.body !== undefined;
 
-/** The private methods and accessors of a class, in order: at `placement`, what the brand of that placement stands for. */
+/** The private methods and accessors of a class, in order: at `placement`, the ones an object of that placement has. */
 export const privateMethods = (
   node: ts.ClassLikeDeclaration,
   placement?: ClassPlacement,
@@ -73,11 +73,11 @@ export const privateMethods = (
     .filter((member) => placement === undefined || isStaticElement(member) === (placement === "static"));
 
 /**
- * (#8336) Whether a class has an initializer unit of `placement`: one that defines its fields and (#8385) adds its
- * private methods and accessors.
+ * (#8336) Whether a class has an initializer unit of `placement`: one that defines its fields, and (#8385) on an
+ * instance adds the private methods and accessors.
  */
 export const runsInitializer = (node: ts.ClassLikeDeclaration, placement?: ClassPlacement): boolean =>
-  classFields(node, placement).length > 0 || privateMethods(node, placement).length > 0;
+  classFields(node, placement).length > 0 || (placement !== "static" && privateMethods(node, "instance").length > 0);
 
 /**
  * The expression a computed key evaluates; none for a key that evaluates nothing: a name, or a computed string or

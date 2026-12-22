@@ -5,6 +5,7 @@
 // dispatch over node kinds that delegates to the per-concern rule modules.
 // Extracted verbatim — the only changes are threading an EarlyErrorContext and
 // importing the shared predicate / rule helpers, so behaviour is identical.
+import { isPrivateNamePosition } from "../../shared/private-names.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import type { EarlyErrorContext } from "./context.js";
 import { registerRequiredSyntaxChecks } from "./required-syntax.js";
@@ -482,22 +483,10 @@ on([ts.SyntaxKind.LabeledStatement], (ctx, node) => {
 // Check private name (#x) used outside its declaring class
 on([ts.SyntaxKind.PrivateIdentifier], (ctx, node) => {
   if (ts.isPrivateIdentifier(node)) {
-    // A PrivateIdentifier is only valid as a MemberExpression private reference
-    // (`this.#x`, `#x in obj`) or a class-member name. It cannot appear as a
-    // property key in a destructuring pattern — `const { #x: v } = o` /
-    // `({ #x: v } = o)` — because `ObjectBindingPattern` / `ObjectAssignmentPattern`
-    // property names are `PropertyName`, which does not include PrivateIdentifier.
-    // This is an early SyntaxError regardless of whether `#x` is declared in an
-    // enclosing class (so it must be checked before the enclosing-class rule).
-    if (ts.isBindingElement(node.parent) && node.parent.propertyName === node) {
-      ctx.addError(node, `Private field '${node.text}' is not allowed in a destructuring pattern`);
-    } else if (
-      (ts.isPropertyAssignment(node.parent) || ts.isShorthandPropertyAssignment(node.parent)) &&
-      node.parent.name === node &&
-      ts.isObjectLiteralExpression(node.parent.parent) &&
-      isAssignmentPatternContext(node.parent.parent)
-    ) {
-      ctx.addError(node, `Private field '${node.text}' is not allowed in a destructuring pattern`);
+    // It cannot be a property key, as in the pattern `const { #x: v } = o`, nor an operand of anything but `in`, declared
+    // or not (so this comes before the enclosing-class rule).
+    if (!isPrivateNamePosition(node)) {
+      ctx.addError(node, `Private name '${node.text}' is only valid after a '.', before 'in' and as a class member`);
     } else if (!isInsideClassWithPrivateName(node, node.escapedText as string)) {
       ctx.addError(node, `Private field '${node.text}' must be declared in an enclosing class`);
     }

@@ -43,6 +43,7 @@ import {
   preflightNativeResourceRecipe,
   requireNativeDeclaredReservation,
 } from "./native-resource-declarations.js";
+import { firstSlot } from "./native-slot-carriers.js";
 import { requireCompletedNativeRealmObjectLayouts } from "./native-realm-object-layouts.js";
 
 export interface NativeStringCreateDependencies {
@@ -245,6 +246,7 @@ function definition(tx: PhysicalModuleReservations, owner: Owner) {
     objectTypeIdx: p.object.typeIndex,
     stringObjectTypeIdx: p.string.typeIndex,
     propMapTypeIdx: p.propMap.typeIndex,
+    firstSlot: firstSlot(p.object),
     anyStringTypeIdx: p.anyString.typeIndex,
     insertIdx: d.storage.insert.handle,
     boxNumberIdx: d.values.functions.boxNumber.handle,

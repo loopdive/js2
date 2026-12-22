@@ -142,6 +142,7 @@ export function buildPrimitiveWrapperAllocationDefinition(
       ...ordinaryObjectStorageFields(
         d.propMapTypeIdx,
         d.initialCapacity,
+        d.firstSlot,
         d.realmState ? ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nullPrototype : 0,
       ),
       { op: "local.get", index: 1 },
