@@ -1187,6 +1187,7 @@ export function lowerIrFunctionBody<S, Slot>(
       case "unbox":
       case "tag.test":
       case "coerce.to_externref":
+      case "coerce.from_externref":
         emitBoxingInstr(instr, bodyContext, out);
         return;
       case "dyn.undefined":
