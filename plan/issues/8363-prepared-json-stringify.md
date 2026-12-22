@@ -258,10 +258,11 @@ pass were re-run on main's sources and none passes there,
   rung, `JSON.stringify`, and no other method or condition was found that
   refuses a program whole for this reason.
 
-The target and neighbour sets on the fix (merge of main `c95e8af6e9`,
-2026-12-22, settings as above): 70 of 164 and 84 of 140 pass, each file with the
-verdict of the runs above (`r8363targetsym-results-r8363targetsym.jsonl`,
-`r8363neighsym-results-r8363neighsym.jsonl`).
+The target and neighbour sets (2026-12-22, settings as above), run on the fix
+over main `c95e8af6e9` (`r8363targetsym-…`, `r8363neighsym-…`) and again on the
+merge of main `8ec4acb6cb` (`r8363targetmrg-results-r8363targetmrg.jsonl`,
+`r8363neighmrg-results-r8363neighmrg.jsonl`): 70 of 164 and 84 of 140 pass both
+times, each file with the verdict of the runs above.
 
 ## Not done
 
