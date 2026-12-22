@@ -76,7 +76,11 @@ So a number out of a vector (an element, `length`, the result of `push`) is type
 - a parameter that is not dynamic, or an argument of the realm's own `Math`.
 
 For every other user it is boxed where the expression is lowered, and the program lowers as it does with a realm array.
-The list may miss a user: that costs a box, not a program (`vector-number-uses.ts`).
+The list may miss a user: that costs a box (`vector-number-uses.ts`). A proof about such a value must not call it a typed
+number, though: the mixed conditional (`n > 9 ? "many" : n`) asks this rule for its arms.
+
+Every answer about an expression or a variable is given once per program and remembered. Asked anew for each operand, a
+sum of 200 elements took 30 s to compile.
 
 ### A literal the next loop fills
 
@@ -96,7 +100,7 @@ before the loop fills it, or be the bound itself.
 | `src/ir/arrays/array-length-proof.ts` (new) | the least length of a local array before a node |
 | `src/ir/realm/pristine-prototypes.ts` (new) | the program-wide fact of point 5 |
 | `src/ir/analysis/static-numeric-range.ts` | one reading of a counted `for` header, for the counter's range and the least iterations |
-| `src/ir/dynamic/source-dynamic-provenance.ts` | asks the proof: an element of a vector is not the dynamic value |
+| `src/ir/dynamic/source-dynamic-provenance.ts` | asks the proof and the rule above: a vector's number is the dynamic value only for a user that may take any |
 | `src/ir/dynamic/source-dynamic-locals.ts` | locals a vector's proof asks about while others are being solved are solved on their own |
 | `src/ir/dynamic/source-dynamic-contracts.ts` | hands from-ast the question of `vector-number-uses.ts` |
 | `src/ir/analysis/carrier-expression.ts` | one list of the operators that yield an operand or a sum |
