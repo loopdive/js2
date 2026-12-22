@@ -105,8 +105,8 @@ var out = "<" + S() + S(undefined) + N() + N("7") + ">" + map.call(["1", "2"], N
         "./lib.js": `var held = { m: Math.max };
 function pick(o) { return o.m; }
 var f = pick(held);
-export var v = f(3, 9);
-if (v !== ${expected}) throw new Error("other answer");`,
+export var v = f(3, 9) === ${expected} ? 1 : 0;
+if (v !== 1) throw new Error("other answer");`,
       });
       const run = async (expected: number) => {
         const result = await compileMultiAfterRpc(files(expected), "./entry.js", preparedOptions());
