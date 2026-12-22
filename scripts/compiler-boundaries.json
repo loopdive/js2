@@ -16332,6 +16332,11 @@
       "layer": "wasm-emit"
     },
     {
+      "path": "src/wasm/hot-calls.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
       "path": "src/wasm/cold-arm-flow.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
