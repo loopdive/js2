@@ -509,11 +509,13 @@ function liftTrampoline(
     if (ts.isClassLike(declaration)) throwUnlessConstructed(builder, newTarget!, declaration);
     const heritage = derived ? builder.emitClosureCap(self!, 0, DYNAMIC) : undefined;
     if (!value.unit)
-      return [heritage !== undefined ? defaultDerivedConstruction(builder, heritage) : builder.emitDynUndefined()];
+      return [
+        heritage !== undefined ? defaultDerivedConstruction(builder, heritage, newTarget!) : builder.emitDynUndefined(),
+      ];
     const target = irUnitFuncRef({ unitId: value.unit.id, name: value.unit.name });
     const call = (leading: readonly IrValueId[]) =>
       intoCarrier(builder, builder.emitCall(target, [...leading, ...args], contract.returnType), contract.returnType);
-    if (heritage !== undefined) return [derivedConstruction(builder, heritage, call)];
+    if (heritage !== undefined) return [derivedConstruction(builder, heritage, newTarget!, call)];
     const leading = contract.leadingNewTarget
       ? [newTarget!]
       : contract.leadingFunctionObject

@@ -73,21 +73,21 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
 }
 
 /**
- * `__ir_super_construct(parent, receiver, arguments)`: Construct(parent, arguments, new.target) of a derived
- * constructor's `super(…)`. `receiver` is the object its own [[Construct]] made from new.target's `prototype`
- * (OrdinaryCreateFromConstructor reads only that, and a class's `prototype` is fixed), and no program code sees it:
- * (#8471) each `super(…)` makes a new object with its [[Prototype]]. (#8470) A bound parent's construction is its
- * target's. A source parent's is `new`'s (`ordinaryConstruct`); a built-in the program names as a heritage makes its
- * object (`dynamic-builtin-super.ts`), and any other built-in parent is the run-time abort. A parent that is no
- * function (a class that `extends null`) is a TypeError.
+ * `__ir_super_construct(parent, receiver, newTarget, arguments)`: Construct(parent, arguments, newTarget) of a derived
+ * constructor's `super(…)`. `receiver` is the object its own [[Construct]] made from newTarget's `prototype`, and no
+ * program code sees it: (#8471) each `super(…)` makes a new object with its [[Prototype]]. (#8470) A bound parent's
+ * construction is its target's, which also takes the place of a newTarget that is the bound parent (§10.4.1.2). A
+ * source parent's is `new`'s (`ordinaryConstruct`); a built-in the program names as a heritage makes its object
+ * (`dynamic-builtin-super.ts`), and any other built-in parent is the run-time abort. A parent that is no function (a
+ * class that `extends null`) is a TypeError.
  */
 export function superConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const f = b.functionOperations;
-  const [parent, receiver, list] = instr.args as readonly [IrValueId, IrValueId, IrValueId];
+  const [parent, receiver, newTarget, list] = instr.args as readonly [IrValueId, IrValueId, IrValueId, IrValueId];
   f.kinds.learn(instr.result!, f.objects);
-  const prototype = f.fresh();
-  f.kinds.learn(prototype, ["object"]);
-  const construct = (fn: IrValueId, args: IrValueId): Arm => {
+  const own = f.fresh();
+  f.kinds.learn(own, ["object"]);
+  const construct = (fn: IrValueId, args: IrValueId, target: IrValueId, prototype: IrValueId): Arm => {
     const invoke = (callee: IrValueId, object: IrValueId, answer: IrValueId) =>
       callWithList(callee, object)(args)(answer);
     const builtin = builtinMethodChain(
@@ -96,17 +96,30 @@ export function superConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] 
       (s) => f.abort(instr, "super() of a realm built-in constructor no class names as its heritage", s),
       CARRIER,
     );
-    const source = ordinaryConstruct(f, instr, fn, invoke, undefined, (r) => [carried(prototype, r)]);
+    const source = ordinaryConstruct(f, instr, fn, invoke, target, (r) => [carried(prototype, r)]);
     return whereSourceClosure(f, fn, source, builtin);
   };
   const constructed: Arm = (r) => {
-    if (!bindsFunctions(b.program)) return construct(parent, list)(r);
-    const walk = unwrapConstructor(f, instr, parent, { list });
-    return [...walk.instrs, ...construct(walk.target, walk.args!.list)(r)];
+    if (!bindsFunctions(b.program)) return construct(parent, list, newTarget, own)(r);
+    const walk = unwrapConstructor(f, instr, parent, { list, newTarget });
+    const args = walk.args!;
+    const [same, prototype] = [f.fresh(), f.fresh()];
+    return [
+      ...walk.instrs,
+      f.intrinsic(instr, "js.value.strict_eq", [args.newTarget, newTarget], same),
+      f.branch(
+        same,
+        (s) => [carried(own, s)],
+        (s) => getPrototype(f, args.newTarget, s),
+        prototype,
+        CARRIER,
+      ),
+      ...construct(walk.target, args.list, args.newTarget, prototype)(r),
+    ];
   };
   const notConstructor = throwing(f, "Super constructor is not a constructor", undefinedInto(f, instr));
   return [
-    realmCall("js.object.get-prototype-of", [receiver], prototype),
+    realmCall("js.object.get-prototype-of", [receiver], own),
     ...whereFunction(f, instr, parent, constructed, notConstructor)(instr.result!),
   ];
 }

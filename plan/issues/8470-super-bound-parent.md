@@ -48,8 +48,15 @@ part.
    new.target's `prototype`: the [[Prototype]] of the object the derived class's own [[Construct]] made. That object is
    only read for this. Each `super(…)` so makes its own object (#8471).
 2. **A bound parent** is walked to its target by `unwrapConstructor` (`dynamic-bound-construction.ts`), as for `new` and
-   `Reflect.construct`, with the bound arguments first (§10.4.1.2). Its `newTarget` becomes optional: new.target is the
-   derived class there, never the bound function. Only a program that holds `bind` gets the walk.
+   `Reflect.construct`, with the bound arguments first (§10.4.1.2). Only a program that holds `bind` gets the walk.
+   new.target can be the bound parent itself (`Reflect.construct(B, [], P)` with `class B extends P`), and P's target
+   then takes its place. So the derived constructor's frame (`derived-constructors.ts`) carries new.target, which its
+   trampoline has taken already, and `super(…)` passes it on; the new object's prototype is read again only where the
+   walk replaced it.
+   Who passes new.target: `ordinaryConstruct` records it for its callee (`js.closure.publish-construct`), the derived
+   class's trampoline takes it into the frame, and `super(…)` hands it to `superConstruct`, which gives it to the
+   parent's `ordinaryConstruct`. A built-in parent gets the prototype read from it (`SuperOperands.prototype`), not
+   new.target itself.
 3. **A built-in parent** (`dynamic-builtin-super.ts`, #8441) takes that prototype in place of the shared object, from
    which each arm read it; `Object` makes an ordinary object from it.
 
@@ -63,7 +70,7 @@ part.
 Measured 2026-12-22, standalone, `TEST262_COMPILER_PATH=ir`, base 283b04e81b (#8441 at 12d272963c with main
 f1df84e337), head this change on #8441 at bea870be55: the 263 test262 files under `class/subclass`, `class/subclass-builtins`,
 `class/definition`, `expressions/super` and `Reflect/construct` that hold a derived class or `super(…)` keep their
-answers (151 pass, 104 compile errors, 8 fail on both). No test262 file waits for the two fixes; the three programs of
+answers (151 pass, 104 compile errors, 8 fail on both). No test262 file waits for the two fixes; the four programs of
 the new test do.
 
 The change does not slow the test "Map and Set read the adder a subclass defines" of #8441, which had passed its limit
@@ -75,6 +82,9 @@ of 240 s; those runs were long because of the machine's load. Measured 2026-12-2
 | The test's program, compiled and run (two runs)        | 18.8 s, 18.1 s | 18.1 s, 17.0 s |
 | The test, the whole vitest process (one run each)      | 133.6 s        | 124.9 s        |
 | The same runs of the test, wall time by vitest's count | 110.0 s        | 111.4 s        |
+
+Found in the review of PR 8575 and fixed in it: with new.target the bound parent itself, the object got the bound
+function's `prototype` instead of its target's. The case is a row of the test.
 
 Not changed, each named at select or at run time: a proxy as parent, and a program that reads `new.target` beside a
 derived class.

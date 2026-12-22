@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8470, #8471 — `super(…)` on the standalone Prepared path is Construct(parent, arguments, new.target): a bound parent
-// is constructed as its target, and each `super(…)` makes an object of its own.
+// is constructed as its target, which also replaces a new.target that is that parent, and each `super(…)` makes an
+// object of its own.
 import { it } from "vitest";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -22,6 +23,37 @@ var Y = K.bind(null, 1).bind(null, 2);
 Y.prototype = K.prototype;
 class C extends Y {}
 r.push(new C(3).all, new C(3) instanceof K);
+var out = r.join();`,
+  ],
+  [
+    "a newTarget that is the bound parent becomes its target",
+    `var r = [];
+function on(o, p) { r.push(Object.getPrototypeOf(o) === p); return o; }
+function Q(a) { this.a = a; }
+var P = Q.bind(null, 7), PP = P.bind(null);
+P.prototype = { x: 1 };
+PP.prototype = { y: 1 };
+class B extends P {}
+class E extends B { constructor() { super(); this.e = 1; } }
+class C extends PP { constructor() { super(); } }
+r.push(on(Reflect.construct(B, [], P), Q.prototype).a, on(Reflect.construct(E, [], P), Q.prototype).e);
+on(Reflect.construct(C, [], PP), Q.prototype);
+on(Reflect.construct(C, [], P), Q.prototype);
+on(Reflect.construct(B, [], PP), PP.prototype);
+on(Reflect.construct(B, [], Q), Q.prototype);
+on(Reflect.construct(B, [], E), E.prototype);
+on(new B(), B.prototype);
+function S() {}
+S.prototype = 5;
+var T = S.bind(null);
+T.prototype = { x: 1 };
+class G extends T {}
+on(Reflect.construct(G, [], T), Object.prototype);
+class L extends Array {}
+var M = Array.bind(null, 1, 2);
+M.prototype = { z: 1 };
+class N extends M {}
+r.push(on(Reflect.construct(N, [3], M), Array.prototype).length, new N(3).z);
 var out = r.join();`,
   ],
   [
