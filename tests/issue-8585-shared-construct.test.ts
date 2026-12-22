@@ -4,8 +4,9 @@
 // value may ask for, which with TypedArrays is about 1,900 instructions a site. The answers are checked against node in
 // a fresh realm (tests/helpers/prepared-node-agreement.ts); the sharing is read from the emitted module.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/test262/test262-prepared-entry.js";
-import { agreesWithNode, freshRealmOut, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
+import { compileAfterRpc, compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { agreesWithNode, freshRealmOut, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
@@ -13,8 +14,7 @@ const SHARED = "__construct:";
 const NAMES_A_TYPED_ARRAY = `var bytes = [Uint8Array];`;
 
 async function emitted(source: string) {
-  await yieldToRpc();
-  const result = await compile(source, { ...runnerOptions(), emitWat: true });
+  const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const wat = result.wat!;
   const shared = (names: readonly string[]) => names.filter((name) => name.startsWith(SHARED)).sort();
@@ -134,6 +134,30 @@ var out = String(one(bytes[0])) + two(bytes[0]);`);
     "is not asked for by %s",
     async (_name, source) => {
       expect((await emitted(source)).functions).toEqual([]);
+    },
+    SLOW,
+  );
+
+  it.each([
+    ["with a TypedArray", `new C([1, 2])[1]`, "Uint8Array", 2],
+    ["with source functions alone", `new C(4).x`, "Point", 4],
+  ])(
+    "works in a module whose importing entry has no top-level code, %s",
+    async (_name, expression, callee, answer) => {
+      const run = async (expected: number) => {
+        const files = {
+          "./entry.js": 'export { v } from "./lib.js";',
+          "./lib.js": `function Point(x) { this.x = x; }
+function read(C) { return ${expression}; }
+export var v = read([${callee}][0]) === ${expected} ? 1 : 0;
+if (v !== 1) throw new Error("other answer");`,
+        };
+        const result = await compileMultiAfterRpc(files, "./entry.js", preparedOptions());
+        expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+        return () => instantiatePreparedArtifact(result);
+      };
+      expect(await run(answer)).not.toThrow();
+      expect(await run(answer + 1)).toThrow();
     },
     SLOW,
   );
