@@ -181,11 +181,7 @@ import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import { reserveStringCase, fillStringCase } from "./native-string-case.js";
 import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
-import {
-  REALM_REGEXP_MATCHER_FIELD,
-  type reserveNativeRealmRegExpMatch,
-  type reserveNativeRealmRegExpResources,
-} from "./native-realm-regexp.js";
+import { type reserveNativeRealmRegExpMatch, type reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
 import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
 import { withTypedArrayAccessOf, type NativeRealmBuffers } from "./native-realm-buffers.js";
 import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/regexp-line-terminator-range.js";
@@ -587,7 +583,7 @@ const ROWS = {
         flatten: flatten.flatten.handle,
         object: regexp.carrier.typeIndex,
         matcher: regexp.matcher.typeIndex,
-        matcherField: REALM_REGEXP_MATCHER_FIELD,
+        matcherField: regexp.matcherField,
         lastIndex: key("lastIndex"),
         source: key(REGEXP_LINE_TERMINATOR_SOURCE),
         test: singleton(REGEXP_TEST_ID),

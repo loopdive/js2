@@ -24,6 +24,7 @@ import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
+import { firstSlot } from "./native-slot-carriers.js";
 import type {
   NativeSourceObjectDependencies,
   NativeSourceObjectOwnHelper,
@@ -85,11 +86,11 @@ export const DATE_ROWS: Readonly<Record<DateContract, NativeSourceObjectRow>> = 
   },
   "js.object.date-time": {
     signature: { params: [EXT], results: [F64] },
-    body: (dependencies, tx) => readRealmDateTime(carrier(dependencies, tx)),
+    body: (dependencies, tx) => readRealmDateTime(carrier(dependencies, tx), firstSlot(dependencies.layouts.object)),
   },
   "js.object.set-date-time": {
     signature: { params: [EXT, F64], results: [F64] },
-    body: (dependencies, tx) => writeRealmDateTime(carrier(dependencies, tx)),
+    body: (dependencies, tx) => writeRealmDateTime(carrier(dependencies, tx), firstSlot(dependencies.layouts.object)),
   },
   "js.object.date-utc": {
     signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },
