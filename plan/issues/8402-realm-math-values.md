@@ -159,3 +159,32 @@ to compare.
 
 Branch merged with main `ea0e189dff` before the PR (one comment-only
 conflict in the pinned list, which main had meanwhile extended itself).
+
+### Re-measured at the PR head (2026-12-22, 22765f3f16)
+
+The branch merged main `c5609537b1` (the merge of PR #8365, this branch's
+base) with an identical tree; the same 219 files were run again on both
+sides, Prepared path, `--target standalone`, one pool worker because the
+box was shared (`TEST262_COMPILE_TIMEOUT_MS=240000`; a 30 s compile
+timeout lost the cold first file of every worker under load 20–30):
+
+| run (label, UTC) | head | pass | compile_error | fail |
+|---|---|---|---|---|
+| `mathbase2`, 04:21–05:05 | main `c5609537b1` | 204 | 10 | 5 |
+| `mathafter2`, 03:39–04:20 | `22765f3f16` | 205 | 9 | 5 |
+
+Transitions main → PR head: `Math/random/S15.8.2.14_A1` compile_error →
+pass; `Math/atan2/S15.8.2.5_A1` already passes on main `c5609537b1`
+(PR #8365, this branch's base); no pass → not-pass. Every verdict of `mathafter2` equals `mathafter`'s.
+Typecheck, lint, prettier, the LOC/function budgets against
+`c5609537b1`, coercion sites, oracle ratchet and dead exports pass at
+this head; the eight scoped vitest files pass (2,483 tests). The
+ordinary-pipeline standalone binaries of eight Math programs are
+byte-identical between main `c5609537b1` and this head.
+
+Main moved on to `3b72c19bb3` (PRs #8367–#8370) while the run was
+measured; `git merge-tree` of this head with it is clean (one shared
+file, `native-realm-catalog.ts`, no conflict). PR #8432 (`Math.sumPrecise`,
+on hold) edits the same Math contract, rung table and catalog rows:
+whichever lands second adds `sumPrecise` as one more entry of the
+derived Math algorithm map.
