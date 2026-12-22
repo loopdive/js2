@@ -2,7 +2,6 @@
 import { REGEXP_ORIGINAL_SOURCE_FIELD } from "../../../runtime/wasmgc/values/regexp-carrier-layouts.js";
 import { REALM_BRAND, REGEXP_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { asOrdinaryObject } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { createOpenObjectSubtypeDeclaration } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
   NATIVE_OBJECT_INITIAL_CAPACITY,
   ordinaryObjectStorageFields,
@@ -45,7 +44,7 @@ import type {
   NativeResourceRecipe,
   NativeStringValueDeclaration,
 } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
-import { firstSlot } from "./native-slot-carriers.js";
+import { firstSlot, reserveSlotCarrier } from "./native-slot-carriers.js";
 
 const LAST_INDEX_DESCRIPTOR =
   DESCRIPTOR_WORD.writable |
@@ -54,23 +53,8 @@ const LAST_INDEX_DESCRIPTOR =
   DESCRIPTOR_WORD.configurableSpecified |
   DESCRIPTOR_WORD.hasValue;
 
-export function declareNativeRealmRegExpResources(
-  key: string,
-  keys: { readonly object: string; readonly propMap: string; readonly matcher: string },
-  constructs: boolean,
-): NativeResourceRecipe {
-  const objectKey = key + ":object";
+export function declareNativeRealmRegExpResources(key: string, constructs: boolean): NativeResourceRecipe {
   const declarations: NativeStringValueDeclaration[] = [
-    {
-      key: objectKey,
-      role: ["realm-regexp", "object"],
-      space: "type",
-      shape: createOpenObjectSubtypeDeclaration("$RegExpObject", keys, {
-        name: "[[RegExpMatcher]]",
-        type: { kind: "ref", typeKey: keys.matcher },
-        mutable: false,
-      }),
-    },
     {
       key: key + ":create",
       role: ["realm-regexp", "create"],
@@ -119,13 +103,11 @@ export function reserveNativeRealmRegExpResources(
   },
 ) {
   const { object, propMap, matcher, compiler } = inputs;
-  const recipe = declareNativeRealmRegExpResources(
-    key,
-    { object: object.key, propMap: propMap.key, matcher: matcher.key },
-    compiler !== undefined,
-  );
-  const records = executeNativeResourceRecipe(tx, recipe, new Map([object, propMap, matcher].map((t) => [t.key, t])));
-  const carrier = requireNativeDeclaredReservation(records, key + ":object", "type");
+  const carrier = reserveSlotCarrier(tx, key + ":object", "$RegExpObject", object, [
+    { name: "[[RegExpMatcher]]", type: { kind: "ref", typeIdx: matcher.typeIndex }, mutable: false },
+  ]);
+  const recipe = declareNativeRealmRegExpResources(key, compiler !== undefined);
+  const records = executeNativeResourceRecipe(tx, recipe);
   /** (#8480) The field of the carrier that holds its matcher. */
   const matcherField = firstSlot(object);
   const create = requireNativeDeclaredReservation(records, key + ":create", "function");

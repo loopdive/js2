@@ -43,6 +43,8 @@ the programs that use them. With fixed positions that field cannot exist.
 - **Removed.** Six copies of the subtype reservation and of the field-count check (buffers, collections, iterators,
   generators, promises, one-slot subtypes) become calls of `reserveSlotCarrier`; `createPromiseCarrierType`; the unused
   `REALM_ORDINARY_STATE_FIELD` and `REALM_WRAPPER_STATE_FIELD`.
+- **The storage fields.** `ordinaryObjectStorageFields` alone writes the ordinary object's own fields. The allocation of
+  a primitive wrapper and `StringCreate` had them written out by hand and call it now.
 - **The heritage link.** `buildLinkConstructorHeritageDefinition` copies the bag's ordinary fields; it copies as many as
   the layout has.
 - **Not in this change.** The ordinary object gets no new field, and no option for one: the first user (#8385) adds it.
@@ -57,10 +59,17 @@ Measured on 2026-12-22 against main f1df84e337:
 - **Bytes.** All 805 rows of the byte-identity fixture are identical. So are 25 small programs that use each carrier:
   Date, RegExp, Map, Set, WeakMap, WeakSet, ArrayBuffer, DataView, typed arrays, array, Map and String iterators,
   promises, generators, String, Number and Boolean objects, derived constructors and the ASCII method bag.
-- **A wider object.** In a scratch copy the ordinary object got a seventh field, `null` in every new object. The same
-  programs answer as they do without it, and of 554 guard files of test262 the same 360 pass (real harness), none lost.
-  The first run of this trial found the heritage link above, which copied exactly six fields. That trial is no part of
-  the change; `tests/issue-8480-object-layout-positions.test.ts` builds 27 bodies with six and with eight ordinary fields
-  and compares every slot access.
+- **A wider object.** In a scratch copy the ordinary object got a seventh field, `null` in every new object, by one line
+  in `createOpenObjectDeclaration` and one in `ordinaryObjectStorageFields`, and nothing else. The same 25 programs and
+  50 mixed ones of the reviewer behave as they do without it (12 of the 50 are refused in both), and of 554 guard files of test262 the same 360 pass (real
+  harness), none lost. The trial is no part of the change.
+- **What earlier trials had to patch.** The first one found the heritage link, which copied exactly six fields. It also
+  had the allocation of the primitive wrappers patched by hand; that patch hid a finding, which the review made: the
+  allocation wrote the six fields itself.
+- **Tests.** `tests/issue-8480-object-layout-positions.test.ts` builds 28 bodies with six and with eight ordinary fields
+  and compares every slot access, and checks the fields that the heritage link copies.
+- **Left for #8385.** The primitive wrappers are declared by `createOpenObjectSubtypeDeclaration`, from the constant
+  declaration of the ordinary object: their plan is written before the ordinary object is reserved and authenticated
+  against it. A field that only some programs have must reach that plan too.
 - **What a wider object loses.** `compact-records.ts` keeps its fast record layout for an object of exactly six fields
   and leaves any other alone. #8385 decides that.

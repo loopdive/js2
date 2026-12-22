@@ -254,7 +254,7 @@ export function fillNativeRealmBuffers(
     objectTypeIdx: d.objectTypeIdx,
     mapTypeIdx: d.mapTypeIdx,
     bufferTypeIdx: buffers.carrier.typeIndex,
-    firstSlot: buffers.firstSlot,
+    firstSlot: d.firstSlot,
     bytesTypeIdx: buffers.bytes.typeIndex,
     initializer: d.initializer,
     prototypes: { arrayBuffer: prototype("ArrayBuffer"), dataView: prototype("DataView") },

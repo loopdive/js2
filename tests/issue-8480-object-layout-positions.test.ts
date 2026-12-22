@@ -14,6 +14,8 @@ import * as iterators from "../src/runtime/wasmgc/values/realm-iterator-bodies.j
 import * as promises from "../src/runtime/wasmgc/values/realm-promise-bodies.js";
 import { derivedConstructorPrototype } from "../src/runtime/wasmgc/values/builtin-function-bodies.js";
 import { buildPrimitiveWrapperDataDefinition } from "../src/runtime/wasmgc/values/primitive-wrapper-bodies.js";
+import { buildLinkConstructorHeritageDefinition } from "../src/runtime/wasmgc/values/source-function-object-bodies.js";
+import { buildStringOwnKeysDefinition } from "../src/runtime/wasmgc/values/string-own-keys-body.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import type { FieldDef } from "../src/wasm/model/module-records.js";
@@ -70,6 +72,20 @@ const BODIES: Readonly<Record<string, Body>> = {
       wrapperTypeIdx: CARRIER,
       firstSlot: slot,
       initialCapacity: 8,
+    }).body,
+  "string own keys": (slot) =>
+    buildStringOwnKeysDefinition({
+      propEntryType: 0,
+      symbolType: 1,
+      arrayIndex: 2,
+      objectType: 3,
+      stringType: CARRIER,
+      firstSlot: slot,
+      propMapType: 4,
+      anyStringType: 5,
+      listType: 6,
+      indexKey: 7,
+      entryBefore: 8,
     }).body,
   ...ofCarrier<iterators.IteratorOperands>("iteratorTypeIdx", {
     "iterator object": (d) => iterators.buildIteratorField(d, "object"),
@@ -136,5 +152,17 @@ describe("slot accesses follow the ordinary object's field count (#8480)", () =>
     const [six, eight] = [6, 8].map((slot) => relative(BODIES[name]!(slot), slot));
     expect(six!.slots).toBeGreaterThan(0);
     expect(eight).toStrictEqual(six);
+  });
+
+  it.each([6, 8])("the link of a derived constructor copies all %i ordinary fields of its bag", (count) => {
+    const kernel = operands<Parameters<typeof buildLinkConstructorHeritageDefinition>[0]>({
+      objectTypeIdx: CARRIER,
+      firstSlot: count,
+    });
+    const copied: number[] = [];
+    walkInstructions(buildLinkConstructorHeritageDefinition(kernel, 901).body, (instr) => {
+      if (instr.op === "struct.get" && instr.typeIdx === CARRIER) copied.push(instr.fieldIdx);
+    });
+    expect(copied).toStrictEqual(Array.from({ length: count }, (_, field) => field));
   });
 });

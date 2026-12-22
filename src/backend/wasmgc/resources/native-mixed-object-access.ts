@@ -294,11 +294,18 @@ function operands(
     d.realm.objectPrototype.singleton,
     ...d.realm.entries.map((entry) => entry.singleton),
   ]);
+  // The state of an ordinary object is its first private slot; a wrapper's follows its payload.
+  const ordinaryState = firstSlot(own.layoutDependencies.objects.object);
+  const wrapperState = ordinaryState + 1;
   const carriers: MixedObjectCarrier[] = [
-    { kind: "string", typeIdx: own.layouts.types.String.typeIndex, stateField: 7 },
-    { kind: "ordinary", typeIdx: layout.types.ordinary.typeIndex, stateField: 6 },
+    { kind: "string", typeIdx: own.layouts.types.String.typeIndex, stateField: wrapperState },
+    { kind: "ordinary", typeIdx: layout.types.ordinary.typeIndex, stateField: ordinaryState },
     ...(["Boolean", "Number", "Symbol", "BigInt"] as const).map(
-      (kind): MixedObjectCarrier => ({ kind: "wrapper", typeIdx: own.layouts.types[kind].typeIndex, stateField: 7 }),
+      (kind): MixedObjectCarrier => ({
+        kind: "wrapper",
+        typeIdx: own.layouts.types[kind].typeIndex,
+        stateField: wrapperState,
+      }),
     ),
     { kind: "object-prototype", typeIdx: layout.types.objectPrototype.typeIndex },
     ...d.realm.entries.map(

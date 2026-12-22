@@ -3,6 +3,7 @@
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { WRAPPER_DATA, type NativeWrapperConstructor } from "../../contracts/native-realm-catalog.js";
 import { PRIMITIVE_WRAPPER_KINDS, type PrimitiveWrapperKind } from "./primitive-wrapper-layouts.js";
+import { ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
 
 interface PrimitiveWrapperStorageTypes {
@@ -138,12 +139,11 @@ export function buildPrimitiveWrapperAllocationDefinition(
             { op: "any.convert_extern" },
             { op: "ref.cast", typeIdx: d.objectTypeIdx },
           ] as Instr[])),
-      { op: "i32.const", value: d.initialCapacity },
-      { op: "array.new_default", typeIdx: d.propMapTypeIdx },
-      { op: "i32.const", value: 0 }, // count
-      { op: "i32.const", value: 0 }, // tombstones
-      { op: "i32.const", value: d.realmState ? ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nullPrototype : 0 },
-      { op: "i32.const", value: 0 }, // nextSeq
+      ...ordinaryObjectStorageFields(
+        d.propMapTypeIdx,
+        d.initialCapacity,
+        d.realmState ? ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nullPrototype : 0,
+      ),
       { op: "local.get", index: 1 },
       ...(d.realmState
         ? ([
