@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8368 — an async function's [[Prototype]] is %AsyncFunction.prototype% (§27.7.3), whose `constructor` is
+// #8368 — an async function's [[Prototype]] is %AsyncFunction.prototype% (§27.10.3), whose `constructor` is
 // %AsyncFunction%. Each program prints as node does.
 import { afterEach, it, vi } from "vitest";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";

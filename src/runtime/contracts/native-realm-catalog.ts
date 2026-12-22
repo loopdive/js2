@@ -570,7 +570,7 @@ export const ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID = "%AsyncIteratorPrototype[@@a
 export const ASYNC_GENERATOR_PROTOTYPE_ID = "%AsyncGeneratorPrototype%";
 export const ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID = "%AsyncGeneratorFunction.prototype%";
 export const ASYNC_GENERATOR_FUNCTION_ID = "%AsyncGeneratorFunction%";
-/** (#8368) §27.7.1, §27.7.3: %AsyncFunction% and the [[Prototype]] of every async function. */
+/** (#8368) §27.10.1, §27.10.3: %AsyncFunction% and the [[Prototype]] of every async function. */
 export const ASYNC_FUNCTION_PROTOTYPE_ID = "%AsyncFunction.prototype%";
 export const ASYNC_FUNCTION_ID = "%AsyncFunction%";
 export type GeneratorMethod = (typeof GENERATOR_METHODS)[number];
@@ -1627,7 +1627,7 @@ const ordinaryObject = (
   initialStringKeys,
 });
 /**
- * (#8130, #8138, #8386, #8368) §27.3, §27.4, §27.7: the constructor `name` of one kind of function and its `prototype`,
+ * (#8130, #8138, #8386, #8368) §27.6, §27.7, §27.10: the constructor `name` of one kind of function and its `prototype`,
  * the [[Prototype]] of those functions, whose own `prototype` is `instances` where they have one.
  */
 function functionKindRows(name: string, instances?: string): NativeRealmIntrinsic[] {

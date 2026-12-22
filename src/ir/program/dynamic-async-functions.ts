@@ -131,7 +131,7 @@ export function linkFunctionPrototype(b: ObjectStaticBuilders, fn: IrValueId, id
   return [...b.realmIntrinsic(id, prototype), realmCall("js.object.link-constructor-heritage", [fn, prototype])];
 }
 
-/** `IR_DYN_ASYNC_FUNCTION(function)`: the [[Prototype]] of InstantiateAsyncFunctionObject (§15.8.2). */
+/** `IR_DYN_ASYNC_FUNCTION(function)`: the [[Prototype]] a new async function has (§15.8.2, §15.8.3, §15.9.4). */
 export const asyncFunction = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
   linkFunctionPrototype(b, instr.args[0]!, ASYNC_FUNCTION_PROTOTYPE_ID);
 

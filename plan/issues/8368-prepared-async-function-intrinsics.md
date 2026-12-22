@@ -1,6 +1,6 @@
 ---
 id: 8368
-title: "Prepared IR path: %AsyncFunction.prototype% on an async function's chain (§27.7.3)"
+title: "Prepared IR path: %AsyncFunction.prototype% on an async function's chain (§27.10.3)"
 status: done
 assignee: ttraenkler/claude-async
 created: 2026-12-21
@@ -27,7 +27,7 @@ loc-budget-allow:
 ## Problem
 
 Since #8333 an async function runs on the Prepared path, but its function object is an ordinary function's: its
-[[Prototype]] is %Function.prototype% where §27.7.3 says %AsyncFunction.prototype%. A program that asks sees a wrong
+[[Prototype]] is %Function.prototype% where §27.10.3 says %AsyncFunction.prototype%. A program that asks sees a wrong
 answer, with no refusal:
 
 | program (`var f = async function () {}`) | node | Prepared (branch of #8333, 2026-12-21) |
