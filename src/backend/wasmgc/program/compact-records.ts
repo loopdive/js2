@@ -14,7 +14,7 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 import { specializeConstructors } from "./record-construction.js";
 import { specializeRecordAllocations } from "./compact-record-sites.js";
 import { groupRecordReads } from "./compact-record-reads.js";
-import { canonicalTypes } from "../../../wasm/physical/canonical-types.js";
+import { canonicalTypes } from "./canonical-gc-types.js";
 import { installRecordShapes } from "./compact-record-shapes.js";
 import { absentOnParents, recordAccess } from "./compact-record-access.js";
 import {

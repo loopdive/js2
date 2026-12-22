@@ -1449,7 +1449,7 @@ function materializePhysicalProgram(
   publishPhysicalExports(plan, abi, reconciliation);
 
   if (nativePack) publishNativeStringValueOutput(reservations, nativePack);
-  if (linear && stringTypes) module.recordRoles = stringRecordRoles(stringTypes.layout);
+  if (linear) module.neutral = { recordRoles: stringTypes ? stringRecordRoles(stringTypes.layout) : new Map() };
   reservations.seal();
   if (sourceClosures) requireCompletedNativeSourceClosures(reservations, sourceClosures);
   const realmSlots = requireCompletedNativeRuntimeSlots(reservations, realm, invocationPack);

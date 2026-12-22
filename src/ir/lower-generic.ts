@@ -1239,8 +1239,8 @@ export function lowerIrFunctionBody<S, Slot>(
             `ir/lower: fnctor.get backend ${emitter.backend} has no representation contract (${func.name})`,
           );
         }
-        // pushraw-ok(#3521): validated fnctor struct field read
         const field = lowering.field(instr.fieldName);
+        // pushraw-ok(#3521): validated fnctor struct field read
         emitter.pushRaw(out, { op: "record.get", type: lowering.structTypeIdx, field: field.fieldIdx });
         if (field.refinement === "nullable-native-string") {
           if (field.logicalType.kind !== "string" || field.physicalType.kind !== "ref_null") {

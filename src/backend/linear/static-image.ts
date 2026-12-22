@@ -146,6 +146,8 @@ export class StaticImage {
         return this.#view.setBigInt64(at, value as bigint, true);
       case "string-length":
         return this.#view.setInt32(at, (value as number) | JS_STRING_WIDE, true);
+      case "string-start":
+        return this.#view.setInt32(at, (value as number) << 1, true);
     }
   }
 }

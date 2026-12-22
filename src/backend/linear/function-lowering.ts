@@ -42,7 +42,7 @@ export interface NeutralBody {
 
 /** The declared types a branch to a label carries. */
 type Label = readonly ValType[];
-const isObjectOperation = (instr: NeutralInstr): instr is StoredObjectOperation =>
+export const isObjectOperation = (instr: NeutralInstr): instr is StoredObjectOperation =>
   /^(?:record|sequence|object|value|integer)\.|^function\.(?:null|value)$/.test(instr.op);
 const isNested = (instr: NeutralInstr): instr is NestedInstr => /^(?:block|loop|if|try_table)$/.test(instr.op);
 
@@ -241,7 +241,8 @@ class FunctionLowering implements ScratchLocals {
         break;
       case "br_table":
         this.#objects.popAs(stack, I32);
-        this.#popAll(stack, this.#label(instr.defaultDepth));
+        // One value cannot get the carrier of each label it may go to.
+        if (this.#label(instr.defaultDepth).length) throw new Error("linear backend: a branch table carries a value");
         break;
       case "return":
         this.#popAll(stack, this.#fn.signature.results);

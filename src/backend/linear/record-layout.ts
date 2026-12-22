@@ -18,8 +18,11 @@ import {
 import type { DeclaredTypes } from "./declared-types.js";
 import { i32, op } from "./emit.js";
 
-/** `string-length` is the length of a `JSString`, whose top bit says that the characters are 16 bits wide. */
-type Storage = "i8" | "i16" | "i32" | "i64" | "f32" | "f64" | "string-length";
+/**
+ * `string-length` is the length of a `JSString`, whose top bit says that the characters are 16 bits wide.
+ * `string-start` is the start of a slice: a number of characters in the program, of bytes in memory.
+ */
+type Storage = "i8" | "i16" | "i32" | "i64" | "f32" | "f64" | "string-length" | "string-start";
 export interface FieldLayout {
   readonly offset: number;
   readonly storage: Storage;
@@ -41,7 +44,16 @@ export interface SequenceLayout {
   readonly length: FieldLayout;
 }
 
-const SIZES: Readonly<Record<Storage, number>> = { i8: 1, i16: 2, i32: 4, i64: 8, f32: 4, f64: 8, "string-length": 4 };
+const SIZES: Readonly<Record<Storage, number>> = {
+  i8: 1,
+  i16: 2,
+  i32: 4,
+  i64: 8,
+  f32: 4,
+  f64: 8,
+  "string-length": 4,
+  "string-start": 4,
+};
 export const align = (offset: number, size: number): number => (offset + size - 1) & -size;
 
 /** The words of the block header, seen from the payload a reference addresses. */
@@ -52,18 +64,24 @@ const STRING_LENGTH: FieldLayout = { offset: JS_STRING.length, storage: "string-
 
 /** The fixed places of a role's own fields, by field name, the constant words, and where further fields start. */
 interface Placement {
-  readonly at: Readonly<Record<string, number>>;
+  readonly at: Readonly<Record<string, FieldLayout>>;
   readonly words: readonly ConstantWord[];
   readonly end: number;
 }
 const PLACEMENTS: Readonly<Partial<Record<RecordRole, Placement>>> = {
   "flat-string": {
-    at: { off: JS_STRING_SLICE.start, data: JS_STRING_SLICE.parent },
+    at: {
+      off: { offset: JS_STRING_SLICE.start, storage: "string-start" },
+      data: { offset: JS_STRING_SLICE.parent, storage: "i32" },
+    },
     words: [{ offset: JS_STRING.kind, value: JS_STRING_KIND_SLICE }],
     end: JS_STRING_SLICE.size,
   },
   "string-rope": {
-    at: { left: JS_STRING_ROPE.left, right: JS_STRING_ROPE.right },
+    at: {
+      left: { offset: JS_STRING_ROPE.left, storage: "i64" },
+      right: { offset: JS_STRING_ROPE.right, storage: "i64" },
+    },
     words: [{ offset: JS_STRING_ROPE.isWide, value: 1 }],
     end: JS_STRING_ROPE.size,
   },
@@ -105,12 +123,16 @@ export class Layouts {
     const parent = parentType === undefined ? undefined : this.record(parentType);
     const placement = role && PLACEMENTS[role];
     const fields: FieldLayout[] = [...(parent?.fields ?? [])];
+    const own = this.#types.record(type).fields.slice(fields.length);
+    const missing = Object.keys(placement?.at ?? {}).filter((name) => own.every((field) => field.name !== name));
+    if (missing.length) throw new Error(`linear backend: a ${role} has no field ${missing.join(" and no field ")}`);
     let size = placement?.end ?? parent?.size ?? 0;
-    for (const field of this.#types.record(type).fields.slice(fields.length)) {
+    for (const field of own) {
       const storage = this.#storage(field.type);
-      const offset = placement?.at[field.name] ?? align(size, SIZES[storage]);
-      size = Math.max(size, offset + SIZES[storage]);
-      fields.push({ offset, storage });
+      const offset = align(size, SIZES[storage]);
+      const placed = placement?.at[field.name];
+      if (!placed) size = offset + SIZES[storage];
+      fields.push(placed ?? { offset, storage });
     }
     return { size, fields, words: placement?.words ?? parent?.words ?? [] };
   }
@@ -134,6 +156,8 @@ export function load({ storage, offset }: FieldLayout): Instr[] {
       return [{ op: "f64.load", align: 3, offset }];
     case "string-length":
       return [{ op: "i32.load", align: 2, offset }, i32(JS_STRING_LENGTH_MASK), op("i32.and")];
+    case "string-start":
+      return [{ op: "i32.load", align: 2, offset }, i32(1), op("i32.shr_u")];
   }
 }
 
@@ -154,5 +178,7 @@ export function store({ storage, offset }: FieldLayout): Instr[] {
       return [{ op: "f64.store", align: 3, offset }];
     case "string-length":
       return [i32(JS_STRING_WIDE), op("i32.or"), { op: "i32.store", align: 2, offset }];
+    case "string-start":
+      return [i32(1), op("i32.shl"), { op: "i32.store", align: 2, offset }];
   }
 }

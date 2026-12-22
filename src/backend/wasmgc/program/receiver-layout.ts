@@ -9,7 +9,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { specializeModuleFields } from "./module-field-reads.js";
-import { canonicalTypes } from "../../../wasm/physical/canonical-types.js";
+import { canonicalTypes } from "./canonical-gc-types.js";
 import { inheritedPair, preservesPair, readInheritedPair } from "./inherited-layout-pair.js";
 import { type HelperLookup, helperLayout } from "./receiver-helper-lookup.js";
 import { type HelperSites, receiverHelperSites, savedReceiver } from "./receiver-helper-sites.js";

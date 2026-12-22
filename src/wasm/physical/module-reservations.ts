@@ -897,11 +897,6 @@ export class PhysicalModuleReservations {
     return this.#keepsNeutral ? (written as Instr[]) : neutralToGc(written);
   }
 
-  /** Neutral instructions as this ledger stores them, for a body that is put together before it is filled. */
-  stored(written: LoweredInstr[]): Instr[] {
-    return this.#check(() => this.#stored(written));
-  }
-
   fillFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
     const { locals, body } = this.#check(() => ({ locals: definition.locals, body: this.#stored(definition.body) }));

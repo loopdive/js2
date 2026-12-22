@@ -6,14 +6,16 @@
 
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../wasm/model/module-records.js";
+import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import type { RecordRoles } from "../../wasm/model/record-roles.js";
+import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { neutralBody } from "../../wasm/physical/neutral-program.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
 import { DeclaredTypes } from "./declared-types.js";
 import { i32, i64 } from "./emit.js";
-import { type FunctionModule, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
+import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
 import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
 import type { ModuleSink } from "./module-sink.js";
@@ -22,14 +24,25 @@ import { type Constant, StaticImage } from "./static-image.js";
 import { TypeTests } from "./type-tests.js";
 
 const PAGE_SIZE = 1 << 16;
-type NeutralProgram = PhysicalModuleStorage & { readonly recordRoles?: RecordRoles };
+type NeutralProgram = PhysicalModuleStorage & { readonly neutral?: { readonly recordRoles: RecordRoles } };
 
-/** A program that declares no record or sequence has nothing to lower and is returned as it is. */
+/** A program without objects has nothing to lower and is returned as it is. */
 export function lowerToLinearMemory<M extends NeutralProgram>(program: M): M {
-  if (indexPhysicalTypes(program.types).entries.every(({ definition }) => definition.kind === "func")) return program;
+  if (!usesObjects(program)) return program;
   if (program.imports.length || program.tables.length || program.memories.length)
     throw new Error("linear backend: a program with objects cannot have an import, a table or a memory");
   return { ...program, ...new ModuleLowering(program).lower() };
+}
+
+function usesObjects({ types, functions }: NeutralProgram): boolean {
+  if (indexPhysicalTypes(types).entries.some(({ definition }) => definition.kind !== "func")) return true;
+  let found = false;
+  for (const { body } of functions)
+    walkInstructionDag(body, (stored) => {
+      const instr = stored as NeutralInstr;
+      found ||= isObjectOperation(instr) || instr.op === "function.call";
+    });
+  return found;
 }
 
 class ModuleLowering implements FunctionModule, ModuleSink {
@@ -51,7 +64,7 @@ class ModuleLowering implements FunctionModule, ModuleSink {
 
   constructor(program: NeutralProgram) {
     this.#program = program;
-    this.types = new DeclaredTypes(program.types, program.recordRoles ?? new Map());
+    this.types = new DeclaredTypes(program.types, program.neutral?.recordRoles ?? new Map());
     this.layouts = new Layouts(this.types);
     this.functions = new FunctionTable(program, this.types);
     this.tests = new TypeTests(this.types, this.functions);
@@ -67,7 +80,6 @@ class ModuleLowering implements FunctionModule, ModuleSink {
       return { ...this.#function(fn.name, signature, locals, body), exported: fn.exported };
     });
     const pages = Math.ceil(this.#image.end / PAGE_SIZE);
-    const dataSegments = this.#image.segments();
     return {
       ...this.#output,
       ...this.functions.resources(),
@@ -77,8 +89,8 @@ class ModuleLowering implements FunctionModule, ModuleSink {
         name,
         desc: desc.kind === "global" ? { ...desc, index: this.global(desc.index).index } : desc,
       })),
-      memories: this.heap.used || dataSegments.length ? [{ min: pages }] : [],
-      dataSegments,
+      memories: [{ min: pages }],
+      dataSegments: this.#image.segments(),
       funcOrdinalToPosition: [],
     };
   }

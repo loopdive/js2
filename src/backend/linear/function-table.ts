@@ -48,12 +48,14 @@ export class FunctionTable {
     return { first: members.length ? this.#slots.get(members[0]!)! : 0, count: members.length };
   }
 
-  /** The table and its content; nothing for a program without function values. */
-  resources(): Pick<PhysicalModuleStorage, "tables" | "elements"> {
-    if (!this.#functions.length) return { tables: [], elements: [] };
+  /** The table and its content. Without a function value there is still slot 0: a call through null needs it. */
+  resources(): Pick<PhysicalModuleStorage, "tables" | "elements" | "declaredFuncRefs"> {
+    const funcIndices = [...this.#functions];
     return {
-      tables: [{ elementType: "funcref", min: this.#functions.length + 1 }],
-      elements: [{ tableIdx: 0, offset: [i32(1)], funcIndices: [...this.#functions] }],
+      tables: [{ elementType: "funcref", min: funcIndices.length + 1 }],
+      elements: funcIndices.length ? [{ tableIdx: 0, offset: [i32(1)], funcIndices }] : [],
+      // Only `ref.func` needs a declaration.
+      declaredFuncRefs: [],
     };
   }
 }

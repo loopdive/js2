@@ -80,7 +80,7 @@ export type ObjectOperation =
   /** The object a JavaScript value refers to, and back. */
   | { op: "value.to_object" }
   | { op: "value.from_object" }
-  /** A 31-bit integer as an object, and back. */
+  /** An integer as an object, and back. The program boxes only one that fits 31 bits. */
   | { op: "integer.box" }
   | { op: "integer.unbox" }
   /** A function as a value. `type` is its declared signature. */

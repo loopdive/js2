@@ -103,7 +103,7 @@ export class ObjectLowering {
         this.#toAddress(stack.pop());
         this.popAs(stack, I32);
         this.#toAddress(stack.pop());
-        return stack.emit([call(heap.copy(instr.to))]);
+        return stack.emit([call(heap.copy(instr.to, instr.from))]);
       case "sequence.fill":
         for (const type of [I32, this.#element(instr.type), I32]) this.popAs(stack, type);
         this.#toAddress(stack.pop());
@@ -119,7 +119,7 @@ export class ObjectLowering {
       case "object.same":
         return this.#compare(stack);
       case "object.is":
-        return this.#produce(stack, this.#test(stack.pop().type, instr.type), I32);
+        return this.#produce(stack, this.#test(this.#popTested(instr.type, stack), instr.type), I32);
       case "object.as":
         return this.#cast(instr.type, instr.nullable ?? false, stack);
       case "value.null":
@@ -190,6 +190,12 @@ export class ObjectLowering {
     this.#produce(stack, [op(asValues ? "i64.eq" : "i32.eq")], I32);
   }
 
+  /** Pop the operand of a test or a cast. One for a string looks at the tag, so its operand gets one. */
+  #popTested(type: number, stack: OperandStack): ValType {
+    const operand = stack.pop();
+    if (this.#types.isValue(reference(type))) this.convert(operand, ANY_OBJECT);
+    return operand.type;
+  }
   /** `[reference of type `from`] -> [i32]`, false for null. */
   #test(from: ValType, type: number): Instr[] {
     if (this.#types.isValue(from)) return this.#module.tests.value(type, this.#locals.scratch("i64"));
@@ -197,7 +203,7 @@ export class ObjectLowering {
   }
 
   #cast(type: number, nullable: boolean, stack: OperandStack): void {
-    const { type: from } = stack.pop();
+    const from = this.#popTested(type, stack);
     const target: ValType = { kind: nullable ? "ref_null" : "ref", typeIdx: type };
     const held = this.#locals.scratch(this.#kind(from), 1);
     const unboxed = this.#types.isValue(from) && !this.#types.isValue(target);

@@ -28,7 +28,7 @@ export interface ExternClassMeta {
 export interface WasmModule {
   invocationContext?: InvocationContextSlots;
   /** (#8381) Set on a program whose object operations its backend lowers itself. */
-  recordRoles?: RecordRoles;
+  neutral?: { readonly recordRoles: RecordRoles };
   types: TypeDef[];
   /**
    * A retained, explicitly encoded recursive type group used by separately

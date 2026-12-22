@@ -5,7 +5,7 @@ import type { Instr } from "../../../wasm/model/instructions.js";
 import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { canonicalTypes } from "../../../wasm/physical/canonical-types.js";
+import { canonicalTypes } from "./canonical-gc-types.js";
 import { guardedEntrySites } from "./guarded-prototype-methods.js";
 import { consumesArguments, incomingContext, invocationExpression, usesAfterCall } from "./invocation-scope.js";
 

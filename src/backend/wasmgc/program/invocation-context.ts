@@ -4,7 +4,7 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, InvocationContextSlots, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
-import { canonicalTypes } from "../../../wasm/physical/canonical-types.js";
+import { canonicalTypes } from "./canonical-gc-types.js";
 import { guardSourceEntries } from "./guarded-prototype-methods.js";
 import { planInvocationContext } from "./invocation-context-plan.js";
 

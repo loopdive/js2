@@ -8,7 +8,7 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import { predicateFlow } from "./predicate-flow.js";
 import { movePredicate, predicateShape, type PredicateShape } from "./predicate-entries.js";
-import { canonicalTypes } from "../../../wasm/physical/canonical-types.js";
+import { canonicalTypes } from "./canonical-gc-types.js";
 
 type Resources = NonNullable<InvocationContextSlots["sourceMethods"]>;
 type Allocation = Extract<Instr, { op: "struct.new" }>;
