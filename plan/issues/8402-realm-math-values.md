@@ -157,6 +157,5 @@ reports no new regression (383 passing, 5 failing, all in the baseline). The
 JS-host targets do not compile on main since #8057, so there is no gc binary
 to compare.
 
-The pinned list in `tests/issue-3518-native-realm-requirements.test.ts` was
-stale on main (fails at `23f541439f` by four rows from #8142, #8205 and
-#8316); this change adds them.
+Branch merged with main `ea0e189dff` before the PR (one comment-only
+conflict in the pinned list, which main had meanwhile extended itself).
