@@ -93,7 +93,8 @@ class ModuleLowering implements FunctionModule, ModuleSink {
       });
       return { ...this.#function(fn.name, signature, locals, body), exported: fn.exported };
     });
-    const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry.desc) }));
+    const roots = this.#globals.filter(({ mutable }) => mutable);
+    const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry.desc, roots) }));
     const pages = Math.ceil(this.#image.end / PAGE_SIZE);
     return {
       ...this.#output,
@@ -108,11 +109,10 @@ class ModuleLowering implements FunctionModule, ModuleSink {
   }
 
   /** What the host gets: a function that allocates gives its memory back. */
-  #exported(desc: WasmExport["desc"]): WasmExport["desc"] {
+  #exported(desc: WasmExport["desc"], roots: readonly LoweredGlobal[]): WasmExport["desc"] {
     if (desc.kind === "global") return { ...desc, index: this.global(desc.index).index };
     const { allocator } = this.heap;
     if (desc.kind !== "func" || !allocator) return desc;
-    const roots = this.#globals.filter(({ read }) => read.op === "global.get");
     return { ...desc, index: this.calls.entry(this.callee(desc.index), roots, allocator) };
   }
 
@@ -155,7 +155,7 @@ class ModuleLowering implements FunctionModule, ModuleSink {
     return this.#program.globals.map(({ name, type, mutable, init }) => {
       const value = constant(this.#image.global(init, type));
       const index = this.addGlobal({ name, type: this.types.carrier(type), mutable, init: [value] });
-      return { type, index, read: mutable ? { op: "global.get", index } : value };
+      return { type, index, mutable, read: mutable ? { op: "global.get", index } : value };
     });
   }
 }

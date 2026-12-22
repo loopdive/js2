@@ -120,8 +120,9 @@ byte-identical. Regions inside a call would need one, see below.
 - **A write of a reference** into an object, an element or a variable of a closure compares: target older than the start,
   value newer. If so, `__call_keeps` is set. For a copy the source sequence counts as the value: what an older source refers
   to is older, too, or was noticed when it was written there.
-- **End:** nothing allocated, nothing to do. Otherwise the globals that hold references and the result are looked at the same
-  way. If nothing keeps the memory, it is cleared, because the allocator hands out zeros, and the top goes back.
+- **End:** nothing allocated, nothing to do. Otherwise the result is looked at the same way, and so are the globals that hold
+  references, but only if the call wrote one (`__call_wrote_global`) and nothing else keeps the memory already. If nothing
+  keeps it, it is cleared, because the allocator hands out zeros, and the top goes back.
 - **An exception or a trap** that leaves the call skips the end, so the memory stays: the value thrown may be new.
 - **The decision is per call.** A value stored once, at first use, costs the memory of one call.
 
@@ -155,6 +156,7 @@ turns; median of the later runs, thread CPU time. Every run gave the same answer
 | `array/map-filter` | 60 | 6.40 | 288 | 5.73 | 16 |
 | `array/push-pop` | 60 | 42.7 | 1,210 | 38.6 | 49 |
 | `array/reduce` | 60 | 44.9 | 1,440 | 40.8 | 48 |
+| `array/reverse` | 14 | 1,646 | full twice | 1,548 | 1,232 |
 | `array/slice` | 60 | 7.07 | 464 | 6.32 | 16 |
 | `array/sort-i32` | 60 | 46.1 | 2,064 | 38.5 | 80 |
 | `mixed/csv-parse` | 300 | 4.07 | 1,376 | 3.33 | 16 |
@@ -166,13 +168,26 @@ turns; median of the later runs, thread CPU time. Every run gave the same answer
 | the other string benchmarks | 300 | | 16 to 96 | 0.92 to 0.98 of the time | at most 16 |
 | `mixed/fibonacci`, `mixed/text-search` | 300 | 0.634, 1.454 | 0, 16 | 0.648, 1.433 | 0 |
 
+- `array/reverse` gains 6 %, not the 77 % of the upper bound: one run needs 1.2 GB, so most of its pages are new either way.
 - After `wasm-opt -O3` the same: 0.75 to 0.92 of the time in the nine programs measured.
-- **A call that does almost nothing** costs a host 1 to 2 ns more (14.5 → 15.7 ns, a program with 15 globals that hold
-  references). One that allocates also looks at the globals: 46.6 → 48.9 ns and 74.9 → 72.8 ns. Acorn has 288 of them; that
-  case is not measured on its own.
-- **Size:** Acorn 4,196,355 → 4,206,957 bytes, `string/trim` 86,957 → 88,047. WasmGC: Acorn and all 24 benchmarks
-  byte-identical.
-- **Correct:** Acorn 23/23 files and 2/2 API cases on both backends. `tests/issue-8513-call-memory.test.ts`: 11 of 11, among
-  them 4,000 random calls against JavaScript. With any one of the checks taken out, at least one of them fails.
+- **An instance that runs a program once or twice gains nothing:** 0.98 to 1.01 of the time for the first run, 0.93 to 1.01
+  for the next two (`array/find`, `reduce`, `map-filter`, `string/split`, `mixed/csv-parse`; 25 instances each).
+- **Small calls**, ns per call from the host, median of 21 rounds in turns. The review found that the first version looked at
+  every global after each call that allocated; now it does so only if the call wrote one:
+
+| Call | before | first version | now |
+|---|---|---|---|
+| nothing | 16 | 18 | 18 |
+| two small objects that die, 300 globals | 139 | 543 | 121 |
+| one object stored in an older array, 300 globals | 71 | 510 | 75 |
+| every one of 300 globals written | 22,568 | 23,218 | 23,055 |
+| Acorn's driver, `item` (288 globals) | 463 | 967 | 496 |
+| Acorn's driver, `field` and `item` | 1,103 | 2,057 | 1,174 |
+
+- **Size:** Acorn 4,196,355 → 4,209,083 bytes, `string/trim` 86,957 → 88,149. WasmGC: all 24 benchmarks byte-identical, and
+  Acorn with the first version; what changed since is in `src/backend/linear/` only.
+- **Correct:** Acorn 23/23 files and 2/2 API cases on both backends. `tests/issue-8513-call-memory.test.ts`: 38 of 38. Each way
+  out is tested at the start of the memory, across 2 GiB and above it, and 4,000 random calls agree with JavaScript. Each of
+  15 changes to the checks (one left out, or an address compared as a signed number) makes at least one test fail.
 - `scripts/prepared-backend-parity.mts`: 805 programs, 764 behave the same, 41 refused by both, 0 different.
 - The memory of WasmGC and V8 for the same runs is not measured.
