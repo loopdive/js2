@@ -47,7 +47,7 @@ it("uses a replaced RegExp.prototype.toString, and the root's once it is deleted
   `);
 }, 180000);
 
-it("shares the conversion in a module that runs no top-level code", async () => {
+it("refuses a module that runs no top-level code by name, as without the conversion", async () => {
   const source = `export function test(): number { return /b/.test("abc") ? 1 : 0; }`;
   // Written in place, the conversion of `source` contained itself, and the compiler threw a RangeError.
   const options = {
@@ -59,5 +59,7 @@ it("shares the conversion in a module that runs no top-level code", async () => 
     emitWat: false,
     skipSemanticDiagnostics: true,
   } as const;
-  await expect(compile(source, options, undefined, "refuse")).resolves.toBeDefined();
+  const { success, errors } = await compile(source, options, undefined, "refuse");
+  expect(success).toBe(false);
+  expect(errors.map(({ message }) => message).join()).toContain("js.closure.call:0 needs runtime function");
 }, 180000);
