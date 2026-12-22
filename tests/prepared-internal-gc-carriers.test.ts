@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 import { expect, it } from "vitest";
 import { finalizeInternalGcProgram, internalGcCarriers } from "../src/backend/wasmgc/program/internal-gc-carriers.js";
 import { projectClosedEqref } from "../src/backend/wasmgc/program/closed-eqref.js";
@@ -484,7 +485,7 @@ it.each(["ref", "ref_null"] as const)(
       utf8StrTypeIdx: -1,
     };
     const string = { kind: "ref_null", typeIdx: layout.anyStrTypeIdx } as const;
-    const init = buildNativeWtf16LiteralInitializer(layout, "ab");
+    const init = neutralToGc(buildNativeWtf16LiteralInitializer(layout, "ab"));
     const native = createNativeStringType(layout);
     const hashed = createHashedStringType(layout);
     if (native.kind !== "struct" || hashed.kind !== "struct") throw new Error("expected native string structs");

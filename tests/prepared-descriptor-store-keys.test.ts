@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 import { expect, it } from "vitest";
 import { specializeBoundFourCopies } from "../src/backend/wasmgc/program/bound-four-copies.js";
 import { descriptorStoreKey } from "../src/backend/wasmgc/program/literal-property-key.js";
@@ -48,17 +49,19 @@ function fixture() {
       name: "ignored",
       type: any,
       mutable: false,
-      init: buildNativeWtf16LiteralInitializer(
-        {
-          nativeStrDataTypeIdx: 6,
-          hashedStrTypeIdx: slots.hashedString,
-          anyStrTypeIdx: 7,
-          nativeStrTypeIdx: 8,
-          consStrTypeIdx: 9,
-          utf8StrDataTypeIdx: 10,
-          utf8StrTypeIdx: 11,
-        },
-        name,
+      init: neutralToGc(
+        buildNativeWtf16LiteralInitializer(
+          {
+            nativeStrDataTypeIdx: 6,
+            hashedStrTypeIdx: slots.hashedString,
+            anyStrTypeIdx: 7,
+            nativeStrTypeIdx: 8,
+            consStrTypeIdx: 9,
+            utf8StrDataTypeIdx: 10,
+            utf8StrTypeIdx: 11,
+          },
+          name,
+        ),
       ),
     });
   const sentinel =

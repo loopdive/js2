@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
 import { createEmptyModule, type Instr } from "../src/ir/types.js";
@@ -65,7 +66,7 @@ it("reuses bounded unsigned index strings and lazily caches their canonical hash
       mutable: false,
       init: [
         ...Array.from({ length: SMALL_INDEX_KEY_COUNT }, (_, i) =>
-          buildNativeWtf16LiteralInitializer(layout, String(i)),
+          neutralToGc(buildNativeWtf16LiteralInitializer(layout, String(i))),
         ).flat(),
         { op: "array.new_fixed", typeIdx: 4, length: SMALL_INDEX_KEY_COUNT },
       ],
@@ -142,7 +143,8 @@ it("reuses bounded unsigned index strings and lazily caches their canonical hash
     expect(hashField(again)).toBe(cached ? canonical : 1);
     expect(hash(again)).toBe(canonical & 0x7fffffff);
   }
-  expect(key(16)).not.toBe(key(17));
+  // Compare identity without asking the assertion formatter to inspect opaque WasmGC references.
+  expect(Object.is(key(16), key(17))).toBe(false);
 });
 
 it("reuses private earlier WTF-16 literals in the small index-key cache", async () => {
