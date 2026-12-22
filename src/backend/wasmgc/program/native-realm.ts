@@ -8,6 +8,7 @@ import type { NativeNumberSlots } from "./number-projection.js";
 import {
   ARRAY_BUFFER_PROTOTYPE_ID,
   TYPED_ARRAY_PROTOTYPE_ID,
+  UINT8_ARRAY_FUNCTION_IDS,
   DATE_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
@@ -588,12 +589,10 @@ function reserveKernelResources(
     : undefined;
   const date = holdsDate ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "date") : undefined;
   const buffers = holdsBuffers
-    ? reserveNativeRealmBuffers(
-        tx,
-        key,
-        layouts.object,
-        heldRows.some(({ id }) => id === TYPED_ARRAY_PROTOTYPE_ID),
-      )
+    ? reserveNativeRealmBuffers(tx, key, layouts.object, {
+        typedArrays: heldRows.some(({ id }) => id === TYPED_ARRAY_PROTOTYPE_ID),
+        uint8ArrayText: heldRows.some(({ id }) => UINT8_ARRAY_FUNCTION_IDS.includes(id)),
+      })
     : undefined;
   const regexpUses = {
     test: features.includes("js.object.regexp-match"),

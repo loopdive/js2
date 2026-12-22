@@ -1,6 +1,4 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
-import { TYPED_ARRAY_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { COLLECTION_SLOT } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { firstSlot } from "./native-slot-carriers.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
@@ -780,15 +778,12 @@ function operands(
         )
           keys.add(member.initialName);
       }
-      const misses: (readonly Instr[])[] = Array.from(keys, (key) => literal(key));
-      // %TypedArray% inherits @@hasInstance from Function.prototype. Its own storage
-      // has already been checked, including any getter installed by the program.
-      if (row.id === TYPED_ARRAY_ID)
-        misses.push([
-          { op: "i32.const", value: WELL_KNOWN_SYMBOL_IDS.hasInstance },
-          { op: "call", funcIdx: lookup.symbols.functions.box.handle },
-        ]);
-      return [{ singleton: tx.physicalIndex(pack.entries[index]!.singleton), keys: misses }];
+      return [
+        {
+          singleton: tx.physicalIndex(pack.entries[index]!.singleton),
+          keys: Array.from(keys, (key) => literal(key)),
+        },
+      ];
     }),
     firstSlot: firstSlot(lookup.layouts.object),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,
