@@ -3,9 +3,14 @@ import { sourceDirectEvalCallees } from "../../shared/intrinsic-prototype-writes
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { blockVarProperties } from "../functions/annexb-block-function-values.js";
 import { scriptGlobalDeclarationKeys } from "../../shared/eval-declaration-names.js";
-import { isNonReferenceName, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
+import {
+  identifierValueSymbol,
+  isNonReferenceName,
+  outermostParenthesized,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../../shared/always-undefined-binding.js";
-import { isModuleInitVarList, withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
+import { isModuleInitVarList } from "../../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { ts } from "../../ts-api.js";
 import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-binding.js";
@@ -107,7 +112,7 @@ export function scriptVarProperties(
           ts.isIdentifier(name) &&
           !excludedGlobalKey(name.text) &&
           name.getSourceFile() === script &&
-          (checker.getSymbolAtLocation(name) ?? withBodyReferenceSymbol(name, checker)) === undefined
+          identifierValueSymbol(checker, name) === undefined
         )
           implicit.add(name.text);
       } else if (
@@ -189,7 +194,11 @@ export function scriptVarProperties(
       script,
       (name) => !dynamicScope && (globalEscapes || observed.has(name)) && !excludedGlobalKey(name),
     );
-    for (const name of blockVars.names) names.add(name);
+    // A write of an Annex B function's name stores its var, which the checker does not bind: it creates no property.
+    for (const name of blockVars.names) {
+      names.add(name);
+      implicit.delete(name);
+    }
     for (const declaration of declarations)
       if (!names.has((declaration.name as ts.Identifier).text)) declarations.delete(declaration);
     // ToPropertyDescriptor consults the live object, including fields absent until a write creates them.
@@ -244,7 +253,7 @@ export function scriptVarProperties(
   const resolvesImplicit = (node: ts.Identifier) => {
     if (implicit.has(node.text)) {
       if (isNonReferenceName(node) || evalMayDeclareAround(node, NO_SITES)) return false;
-      const symbol = checker.getSymbolAtLocation(node);
+      const symbol = identifierValueSymbol(checker, node);
       return symbol === undefined || receiverSymbols.has(symbol);
     }
     const expected = withReceiverSymbols.get(node.text);
@@ -256,7 +265,7 @@ export function scriptVarProperties(
       if (ts.isWithStatement(parent) && parent.statement === child) return false;
     }
     return (
-      (checker.getSymbolAtLocation(node) ?? checker.resolveName(node.text, node, ts.SymbolFlags.Value, false)) ===
+      (identifierValueSymbol(checker, node) ?? checker.resolveName(node.text, node, ts.SymbolFlags.Value, false)) ===
       expected
     );
   };
@@ -269,8 +278,7 @@ export function scriptVarProperties(
       if (resolvesImplicit(node)) return true;
       if (!names.has(node.text) || isNonReferenceName(node)) return false;
       if (blockVars?.resolves(node)) return true;
-      const symbol = checker.getSymbolAtLocation(node);
-      const resolved = symbol?.declarations;
+      const resolved = identifierValueSymbol(checker, node)?.declarations;
       if (!resolved?.length) return false;
       // The checker can prefer a declaration-file global over a real Script var.
       // An intervening source binding still keeps its own scope.
