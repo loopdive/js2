@@ -1,0 +1,99 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #8378 — what a numeric operator answers and what its result is stored in are one decision, in a program that holds a
+// BigInt. Every kind of storage takes the results over every kind of operand, once as Numbers and once as BigInts, and
+// answers like node.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+type Literal = (value: number) => string;
+const number: Literal = (value) => `${value}`;
+const bigInt: Literal = (value) => `${value}n`;
+
+const head = (n: Literal): string =>
+  `var out = String(1n) + " "; function put(v) { out += typeof v + String(v) + " "; }\n` +
+  `function id(x) { return x; } function area(a, b) { return a * b; }\n` +
+  `class Box { constructor(w) { this.w = w; } get dbl() { return this.w + this.w; } }\n` +
+  `var G = ${n(5)}, box = new Box(${n(3)}), obj = { v: ${n(4)} }, arr = [${n(6)}, ${n(7)}], str = "abcd";\n`;
+
+/** Operands the module-binding analysis cannot type: a top-level `let` that starts as a BigInt refuses their results. */
+const UNTYPED = ["p", "area(p, q)", "box.w", "box.dbl"];
+const OPERANDS = [...UNTYPED, "obj.v", "G", "k++", "arr[1]"];
+
+/** Stores and reports `e`, an expression over the operands `p`, `q` and `k`; `i` makes the names of one use unique. */
+type Storage = (e: string, i: number, n: Literal) => string;
+type Body = (e: string, zero: string) => string;
+const inFunction =
+  (body: Body): Storage =>
+  (e, i, n) =>
+    `function f${i}(p, q) { let k = ${n(2)}; ${body(e, n(0))} } put(f${i}(${n(9)}, ${n(2)}));`;
+const inMethod =
+  (body: Body): Storage =>
+  (e, i, n) =>
+    `class A${i} { constructor() { this.s = ${n(0)}; } set(p, q) { let k = ${n(2)}; ${body(e, n(0))} } }\n` +
+    `put(new A${i}().set(${n(9)}, ${n(2)}));`;
+
+const STORAGES: Record<string, Storage> = {
+  "a local": inFunction((e, zero) => `let s = ${zero}; s = ${e}; return s;`),
+  "a local without initializer": inFunction((e) => `var s; s = ${e}; return s;`),
+  "a compound assignment": inFunction((e, zero) => `let s = ${zero}; for (let i = 0; i < 3; i++) s += ${e}; return s;`),
+  "a class field": inMethod((e) => `this.s = ${e}; return this.s;`),
+  "an operator over a class field": inMethod((e, zero) => `this.s = ${e}; let r = ${zero}; r = this.s - q; return r;`),
+  "a property": inFunction((e, zero) => `let o = { s: ${zero} }; o.s = ${e}; let r = ${zero}; r = o.s - q; return r;`),
+  "a top-level let": (e, i, n) => `let s${i} = ${n(0)}; s${i} = ${e}; put(s${i});`,
+  "a top-level let of a function's result": (e, i, n) =>
+    `function f${i}(p, q) { let k = ${n(2)}; return ${e}; } let s${i} = ${n(0)}; s${i} = f${i}(${n(9)}, ${n(2)}); put(s${i});`,
+  "a top-level let without initializer": (e, i) => `let s${i}; s${i} = ${e}; put(s${i});`,
+  "a top-level const": (e, i) => `const s${i} = ${e}; put(s${i});`,
+  "a top-level var": (e, i, n) => `var s${i} = ${n(0)}; s${i} = ${e}; put(s${i});`,
+  "a chained assignment": (e, i) => `let u${i}, v${i}; u${i} = v${i} = ${e}; put(u${i}); put(v${i});`,
+};
+const REFUSING_BIGINTS = ["a top-level let", "a top-level let of a function's result"];
+
+/** Every operand once: a subtraction and a negation in turn, which ask the operand by a binary and a unary operator. */
+const uses = (name: string, n: Literal, operands: readonly string[], from = 0): string[] =>
+  operands.map((operand, i) => STORAGES[name]!(i % 2 === 0 ? `${operand} - q` : `-(${operand})`, from + i, n));
+
+/** The uses of several storages in one program, since a program costs more to compile than what a storage adds. */
+const program = (n: Literal, parts: readonly (readonly [name: string, operands: readonly string[]])[]): string =>
+  `${head(n)}let p = id(${n(9)}), q = id(${n(2)}), k = ${n(2)};\n` +
+  parts.flatMap(([name, operands], part) => uses(name, n, operands, part * 10)).join("\n");
+
+const names = Object.keys(STORAGES);
+const GROUPS = [names.slice(0, 4), names.slice(4, 8), names.slice(8)].map((group) => ({ group, of: group.join(", ") }));
+
+describe("#8378 — a numeric operator's result is stored as what it answers", () => {
+  it.each(GROUPS)("Numbers beside a BigInt: $of", async ({ group }) => {
+    const operands = [...OPERANDS, "str.length"];
+    const parts = group.map((name) => [name, operands] as const);
+    await agreesWithNode(program(number, parts), false, runnerOptions());
+  });
+  it.each(GROUPS)("BigInts: $of", async ({ group }) => {
+    const typed = OPERANDS.filter((operand) => !UNTYPED.includes(operand));
+    const parts = group.map((name) => [name, REFUSING_BIGINTS.includes(name) ? typed : OPERANDS] as const);
+    await agreesWithNode(program(bigInt, parts), false, runnerOptions());
+  });
+  it.each(REFUSING_BIGINTS)("%s that starts as a BigInt refuses an untyped operand by name", async (name) => {
+    expect(await refusal(program(bigInt, [[name, ["p"]]]), runnerOptions())).toContain(
+      "module binding s0 has no exact typed storage",
+    );
+  });
+});
+
+/** Shapes a review found aborting, as Numbers beside a BigInt; each has names of its own. */
+const REVIEWED = [
+  "class C { constructor() { this.n = 0; } take(v) { this.n = this.n - v; return this.n; } }",
+  "var c = new C(); c.take(id(2)); put(c.take(id(3)));",
+  "class D { constructor(w) { this.w = w; } get area() { return this.w * this.w; } }",
+  "function getter(d) { let s = 0; s = d.area - 1; return s; } put(getter(new D(4)));",
+  "function mutated(a, b) { let o = { t: 0 }; for (let i = 0; i < 3; i++) o.t = o.t + a * b; return o.t - a; }",
+  "put(mutated(2, 3)); let u; u = id(3) * id(4); put(u); u = u - 1; put(u);",
+  "let a = 0, b = 0; a = b = id(3) * id(4); put(a); put(b);",
+  "function chained(x) { let c = 0, d = 0; c = d = x * x; return c - d; } put(chained(5));",
+].join("\n");
+
+it("#8378 — review: a field, a getter, a mutated object, a late initializer and a chained assignment", async () => {
+  await agreesWithNode(head(number) + REVIEWED, false, runnerOptions());
+});

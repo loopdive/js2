@@ -62,6 +62,7 @@
  * int32-range, hence a genuine bounded leaf in exactly the sense the header
  * above requires. Every OTHER call expression still returns false.
  */
+import { isLexicalBindingWrite } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { collectI32CoercedLocals } from "../analysis/i32-coerced-locals.js";
 import { detectI32LoopVar } from "../analysis/loop-shape.js";
@@ -88,6 +89,9 @@ const FUNCTION_SCOPE_KINDS = (node: ts.Node): boolean =>
  * (#8049) Minus every name of a local held in the dynamic carrier (`carrier`):
  * a read of it is the carrier, not an f64 a leaf narrows, whatever the proofs
  * say of its writes (a counter the body also stores a dynamic value into).
+ * (#8433) Minus what the proofs do not see whole: a plain `let u;`, which starts
+ * as `undefined`, and a module binding a function stores into, since they read
+ * only the module init's own writes, not `function f() { u = 5e9; }`.
  */
 export function computeI32PureNames(
   fn: ts.FunctionLikeDeclaration,
@@ -102,13 +106,35 @@ export function computeI32PureNames(
         const info = detectI32LoopVar(node);
         if (info) names.add(info.name);
       }
-      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && carrier(node)) carriers.push(node.name.text);
+      if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        (carrier(node) || (!node.initializer && !node.type))
+      )
+        carriers.push(node.name.text);
       forEachChild(node, visit);
     };
     forEachChild(fn.body, visit);
   }
   for (const name of carriers) names.delete(name);
+  const moduleSource = moduleInitSource(fn);
+  if (moduleSource && names.size > 0) deleteNamesFunctionsWrite(moduleSource, names);
   return names;
+}
+
+/** The source whose top-level statements `fn`, a module init's synthetic function, holds. */
+function moduleInitSource(fn: ts.FunctionLikeDeclaration): ts.SourceFile | undefined {
+  const owner = fn.body && ts.isBlock(fn.body) ? fn.body.statements[0]?.parent : undefined;
+  return owner && ts.isSourceFile(owner) ? owner : undefined;
+}
+
+function deleteNamesFunctionsWrite(source: ts.SourceFile, names: Set<string>): void {
+  const visit = (node: ts.Node, inFunction: boolean): void => {
+    if (inFunction && ts.isIdentifier(node) && isLexicalBindingWrite(node)) names.delete(node.text);
+    const nested = inFunction || FUNCTION_SCOPE_KINDS(node);
+    forEachChild(node, (child) => visit(child, nested));
+  };
+  visit(source, false);
 }
 
 function peel(e: ts.Expression): ts.Expression {

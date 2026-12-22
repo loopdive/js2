@@ -14,7 +14,7 @@ area: ir
 goal: ir-full-coverage
 sprint: current
 depends_on: [8377]
-related: [7526, 8349, 8363, 8377, 8444]
+related: [7526, 8349, 8363, 8377, 8444, 8471, 8474, 8487]
 loc-budget-allow:
   - src/ir/from-ast.ts
   # 2026-12-22 (#8378): +19 lines on top of #8335's, #8349's and #8377's: `lowerBitwiseOperands`, the one reader of a
@@ -37,10 +37,13 @@ arriving there stops in the named run-time abort (`ToNumber of a BigInt, or a nu
 not reach (#7526)`). `+` and the comparisons do not have this gap.
 
 ```js
-function mul(a, b) { return a * b; }
-mul(2n, 3n);                      // aborts; node: 6n
-var x = 0n; var x = { y: 0n };
-x.y++;                            // aborts; node: 1n
+function mul(a, b) {
+  return a * b;
+}
+mul(2n, 3n); // aborts; node: 6n
+var x = 0n;
+var x = { y: 0n };
+x.y++; // aborts; node: 1n
 ```
 
 **Files it stops** (2026-12-22, branch `claude/8377-prepared-bigint-operators-rest`, census
@@ -108,17 +111,16 @@ Target structure: no new module, each change beside the code it extends.
 2026-12-22, base 94521f010d (#8377), this branch's final source. Census: `scripts/ir-census/prepared-census.mts
 --harness real --jobs 2`, one run over both lists.
 
-| Set | Base | This branch |
-| --- | --- | --- |
-| 336 BigInt files | 144 pass | **153 pass** |
+| Set               | Base                  | This branch           |
+| ----------------- | --------------------- | --------------------- |
+| 336 BigInt files  | 144 pass              | **153 pass**          |
 | 640 control files | 402 pass, 238 skipped | 402 pass, 238 skipped |
 
 No file lost. The nine gained: the four `{postfix,prefix}-{increment,decrement}/bigint.js`,
 `unary-plus/bigint-throws.js`, `BigInt/prototype/toString/a-z.js`, `Number/bigint-conversion.js`,
 `toFixed-tonumber-throws-typeerror-bigint.js`, `touint16-tonumber-throws-bigint.js`.
 
-Bytes over 159 test262 files with `assert.js` and `sta.js` prepended: **99 of 99** without a BigInt are identical; the 60
-with one grow by 179 to 322 bytes (12,319 together, 0.15 %).
+Bytes: see "Measured after the fixes"; the first version's numbers are superseded.
 
 Differential probe against node (about 190 programs over operators, nesting, calls, locals, members, conversions and
 hints): no program with a wrong answer that this branch introduces. Two wrong answers also occur at the base:
@@ -155,16 +157,16 @@ hints): no program with a wrong answer that this branch introduces. Two wrong an
 
 2026-12-22, base 8321e6b40a (#8377 with the hint fix) for the bytes, 94521f010d for the reviewer's programs.
 
-| | Base | b534cb286e | Now |
-| --- | --- | --- | --- |
-| The reviewer's 27 Number programs beside a `1n` that match node | 24 | 6 | 26 (the 27th is refused at the base too) |
-| 28 further Number programs beside a `1n` (recursion, classes, closures, loops) | 22 | not run | 23, none lost |
-| Module of one `a * b` beside a `1n` | 65,208 | 71,373 | 71,455 bytes |
-| 200 statement pairs in one function | 155,449 bytes, 2.4 s | 655,216 bytes, 10.9 s | 295,750 bytes, 2.8 s |
-| 200 chained functions | 201,458 bytes, 3.4 s | 492,559 bytes, 9.0 s | 222,269 bytes, 3.8 s |
-| Mandelbrot on Numbers | 5.8 ms | 24.9 ms | 11.6 ms |
-| Dot product | 12.3 ms | 18.2 ms | 13.2 ms |
-| Bitwise loop | 6.4 ms | 12.6 ms | 12.9 ms |
+|                                                                                | Base                 | b534cb286e            | Now                                      |
+| ------------------------------------------------------------------------------ | -------------------- | --------------------- | ---------------------------------------- |
+| The reviewer's 27 Number programs beside a `1n` that match node                | 24                   | 6                     | 26 (the 27th is refused at the base too) |
+| 28 further Number programs beside a `1n` (recursion, classes, closures, loops) | 22                   | not run               | 23, none lost                            |
+| Module of one `a * b` beside a `1n`                                            | 65,208               | 71,373                | 71,455 bytes                             |
+| 200 statement pairs in one function                                            | 155,449 bytes, 2.4 s | 655,216 bytes, 10.9 s | 295,750 bytes, 2.8 s                     |
+| 200 chained functions                                                          | 201,458 bytes, 3.4 s | 492,559 bytes, 9.0 s  | 222,269 bytes, 3.8 s                     |
+| Mandelbrot on Numbers                                                          | 5.8 ms               | 24.9 ms               | 11.6 ms                                  |
+| Dot product                                                                    | 12.3 ms              | 18.2 ms               | 13.2 ms                                  |
+| Bitwise loop                                                                   | 6.4 ms               | 12.6 ms               | 12.9 ms                                  |
 
 The first two columns of sizes and times are the reviewer's, the last is this branch's on a loaded machine. **What remains:**
 in a program that holds a BigInt a Number out of an operator over two untyped operands is boxed, about a factor of two in
@@ -176,3 +178,34 @@ Bytes over 159 test262 files: 99 of 99 without a BigInt are identical to 8321e6b
 
 Census as above, both lists, this branch: 336 BigInt files **153 pass**, 148 fail, 35 compile_error; 640-file list 402
 pass and 238 skipped; no verdict changed from or to a pass against b534cb286e.
+
+## Re-check of PR 8469 (2026-12-22, at da22864425): what an operator answers and where it is stored
+
+The re-check found programs in which an operator answered the carrier while its storage had stayed an f64, or the other
+way round. Two solvers decided the two questions, each reading the other's unfinished answer.
+
+### Plan of the fixes
+
+1. **One least fixpoint for both questions** (#8471's `leastFixpoint`, `src/ir/analysis/least-fixpoint.ts`): "may this
+   declaration carry the dynamic value" is asked for a result ("may-carry") and for a local ("in-function") by one
+   instance with one interned key per question and declaration (`leastFixpointOfQuestions`). An unsettled key reads
+   "no", every question is monotone, and nothing derived from an unsettled key is kept.
+2. The locals' analysis (`source-dynamic-locals.ts`) takes that solver as a parameter in place of its own.
+3. The int32 path, `Number(v)`, the comparisons and the host's static calls ask the same `mayBeBigInt` instead of
+   `holdsBigInts`, so a site takes the BigInt route exactly where its operands may be BigInts.
+
+### Results (2026-12-22, on #8377 at e6f9c89dba with #8471 at 95d32af961)
+
+- Matrix of storages, operands and operators against node: Numbers beside a BigInt 234 of 234; BigInts 192 of 208.
+  Two solver instances instead of one fail 6 of 37 programs.
+- Mutually recursive functions and fields, asked from each member first: 36 of 36 (two instances: 32 of 36).
+- **The 16 are refused by name**, at the base too, and none answers silently: a top-level `let` that starts as a BigInt
+  and takes the result of an untyped operand (`let s = 0n; s = p - q`, `s = f(9n, 2n)`): "module binding s has no
+  exact typed storage: unsupported".
+- Census, both lists: 153 pass, 148 fail, 35 compile_error; 402 pass and 238 skipped. Gained 0, lost 0.
+- Cost beside a BigInt, on Numbers, 8321e6b40a against now: Mandelbrot 5.4 to 10.9 ms, a bitwise loop 5.2 to 11.4 ms; 200
+  functions with loops 203 to 341 KB and 5.05 to 7.5 s of compile time; 200 statement pairs 155 to 296 KB and 2.3 to 2.4 s; 200
+  chained functions 201 to 222 KB. The dot product varies too much on this machine to state (11.7 against 11.4 to 15.9 ms).
+  What remains is the packing of each intermediate Number: #8487.
+- `+` keeps its own site here; #8474 gives it the same shape on main, whose `numbersOrShared` replaces the one of
+  `dynamic-numeric-operators.ts` on merging.

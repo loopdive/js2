@@ -12,6 +12,7 @@
  * (#7350 B3a) Beside it, a constant a realm constructor holds (`Number.MAX_VALUE`) and the conversion calls of the
  * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`), (#7697) and those of `parseInt` / `parseFloat`.
  */
+import type { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
@@ -221,7 +222,7 @@ export function realmToNumber(
   if (scalar?.kind === "i32" && scalar.boolean === true)
     return b.emitUnary("f64.convert_i32_s", value, irVal({ kind: "f64" }));
   const carrier = dynamicStoreOperand(value, operand, host, "conversion operand");
-  return numeric && host.holdsBigInts()
+  return numeric && host.mayBeBigInt(operand)
     ? b.emitCall(irRuntimeFuncRef(NUMBER_OF_NUMERIC_HELPER), [carrier], irVal({ kind: "f64" }))!
     : b.emitDynToNumber(carrier);
 }
@@ -283,6 +284,15 @@ function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (identifier:
   )
     return undefined;
   return IR_MATH_METHOD_TABLE[callee.method];
+}
+
+/** Whether a call is lowered to a number, Boolean or string: a `Math` intrinsic or one of the program's `conversions`. */
+export function answersPrimitive(
+  conversions: Pick<ReturnType<typeof prepareConversionResolvers>, "preparedConversionCall">,
+  globals: RealmGlobals,
+): (call: ts.CallExpression) => boolean {
+  return (call) =>
+    realmMathPlan(call, globals.foldsBuiltinMember) !== undefined || conversions.preparedConversionCall(call);
 }
 
 /** Only primitive, known inputs. Never run user conversion or an approximation at compile time. */

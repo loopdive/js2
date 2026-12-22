@@ -42,12 +42,12 @@ describe("#8049 a typed local, result or consumer that receives the dynamic valu
 
   it("keeps a ToNumeric compound typed, and a typed receiver's member", async () => {
     const source = `function f(arr) { var d = 0; d -= arr[0]; var p = 1; p *= arr[1]; return d + p; }
-      function g(s) { var n = 0; n = "abc".length; return n + s; }
+      function g(s) { var width = 0; width = "abc".length; return width + s; }
       function h() { var o = { x: 1 }; var picked = 0; picked = o.x; return picked; }
       var r = f([1, 2]) + g(1) + h();`;
     // `d` is never reassigned after its compound, so it stays an SSA value: no slot, and never the carrier. A
     // data-only object literal's member is read typed (`preparedOrdinaryPropertyRead`), so `picked` stays f64.
-    expect(await slots(source, ["d", "p", "n", "picked"], script())).toEqual(["p:f64", "n:f64", "picked:f64"]);
+    expect(await slots(source, ["d", "p", "width", "picked"], script())).toEqual(["p:f64", "width:f64", "picked:f64"]);
   }, 120_000);
 
   it("answers a parameter of an object method that refers to super without throwing past its owner", async () => {

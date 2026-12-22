@@ -48,11 +48,12 @@ import {
 } from "../program/dynamic-value-legalization.js";
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
+import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { programObjects } from "../objects/source-plain-objects.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
 import { realmObjectOf } from "../program/builtin-prototype-keys.js";
-import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
+import { answersPrimitive, realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
 import { isTypedByAssignmentPattern } from "../bindings/destructuring-pattern-shape.js";
 import {
   unboundProgramGlobal,
@@ -164,15 +165,16 @@ function annotatedAny(checker: ts.TypeChecker, annotation: ts.TypeNode | undefin
 }
 
 /**
- * A value an unannotated body returns that the checker cannot vouch for: the checker says `any`, the body can
+ * A value an unannotated body returns that the checker cannot vouch for: the checker says `any`, or `never` of a
+ * function that only returns its own calls (`function f(n) { if (n > 2) throw n; return f(n + 1); }`), the body can
  * also run off its end, which returns `undefined`, or (#7354 H) a returned value may be the dynamic value
  * whatever the checker infers for it. (#7667) A JSDoc `@returns` is not parsed on this lane, so the result is typed
  * from the body.
  */
-function uncheckedResult(body: ts.Block, checkerSaysAny: boolean, carries: Carries): boolean {
+function uncheckedResult(body: ts.Block, checkerKnowsNoValue: boolean, carries: Carries): boolean {
   return (
     irFunctionBodyReturnsValue(body) &&
-    (checkerSaysAny || !functionBodyAlwaysTerminates(body) || someReturnedValue(body, carries))
+    (checkerKnowsNoValue || !functionBodyAlwaysTerminates(body) || someReturnedValue(body, carries))
   );
 }
 
@@ -235,12 +237,13 @@ function sourceDynamicResult(
   if (!nativeContractLane(policy, declaration)) return undefined;
   const signature = checker.getSignatureFromDeclaration(declaration);
   if (!signature) return undefined;
-  const resultIsAny = checker.getReturnTypeOfSignature(signature) === checker.getAnyType();
+  const result = checker.getReturnTypeOfSignature(signature);
+  const resultIsAny = result === checker.getAnyType();
   // The producer refuses a declaration without a body before it asks for a contract.
   const annotation = syntacticAnnotation(declaration);
   const dynamic = annotation
     ? annotatedAny(checker, annotation) && resultIsAny
-    : uncheckedResult(declaration.body!, resultIsAny, carries);
+    : uncheckedResult(declaration.body!, resultIsAny || result === checker.getNeverType(), carries);
   return dynamic ? { kind: "dynamic" } : undefined;
 }
 
@@ -361,8 +364,22 @@ export function exportCarrierProjection(
   return nativeDynamicLane(policy) && !wit ? "standalone-native" : undefined;
 }
 
+/** The program's direct calls of the built-in conversions. */
+const programConversions = (
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  isPristineGlobal: (id: ts.Identifier) => boolean,
+) =>
+  prepareConversionResolvers(
+    checker,
+    sourceFiles,
+    sourceFiles.flatMap((file) => [...file.statements]),
+    isPristineGlobal,
+  );
+
 /** (#7354 H) The dynamic-value contracts of one program's sources, over its provenance. */
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
+  readonly conversions: ReturnType<typeof programConversions>;
   readonly toPrimitiveOwner?: IrUnitId;
   readonly evalGlobalNames: ReadonlySet<string>;
   readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
@@ -419,6 +436,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly heldRealmObject?: (name: string) => string | undefined;
     readonly holdsBigInts?: () => boolean;
     readonly mayBeBigInt?: (operand: ts.Expression) => boolean;
+    readonly mayAnswerBigInt?: (left: ts.Expression, right: ts.Expression) => boolean;
     /** (#7350) `foldsBuiltinMember`: the member rule, a fold of `X.k` (the identifier is `X`) reads the built-in. */
     readonly foldsBuiltinMember?: (identifier: ts.Identifier) => boolean;
     /**
@@ -511,6 +529,23 @@ export interface DynamicSourceInput {
   };
 }
 
+/** The result the program's propagation gives `declaration`; one it gives none returns nothing, or has no contract. */
+function propagatedResult(
+  checker: ts.TypeChecker,
+  declaration: ts.FunctionDeclaration,
+  propagated: IrType | null | undefined,
+): IrType | null {
+  if (propagated || !irFunctionBodyReturnsValue(declaration.body!)) return propagated ?? null;
+  const result = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(declaration)!);
+  // `return undefined;` is the void result a call reads as `undefined`.
+  if (result.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) return null;
+  throw new IrUnsupportedError(
+    "type-resolution-unsupported",
+    "build",
+    `function ${functionName(declaration)} returns ${checker.typeToString(result)}, which has no Prepared result contract`,
+  );
+}
+
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
  * the producer's: its checker, policy and the compiler's answer to the strictness of a piece of code. (#7363 A3)
@@ -581,6 +616,7 @@ export function programDynamicContracts(
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
   };
+  const conversions = programConversions(checker, sourceFiles, globals.isPristineGlobal);
   const sourceGoal = planSourceGoal(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
   let isolated: boolean | undefined;
   const isolatedSymbolBinding = (node: ts.Identifier): boolean =>
@@ -678,6 +714,7 @@ export function programDynamicContracts(
     input.inventoryOptions?.resolvedDependencies,
     input.entrySource,
     (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
+    answersPrimitive(conversions, globals),
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     // (#8049) A closure's parameter holds the dynamic value under its all-dynamic signature.
     (declaration, parameter) =>
@@ -705,6 +742,7 @@ export function programDynamicContracts(
     });
   return {
     ...provenance,
+    conversions,
     toPrimitiveOwner,
     evalGlobalNames,
     scriptVarProperties: propertyVars,
@@ -765,6 +803,7 @@ export function programDynamicContracts(
           },
           holdsBigInts: () => objects.realmFamilies.has("bigint"),
           mayBeBigInt: provenance.mayBeBigInt,
+          mayAnswerBigInt: provenance.mayAnswerBigInt,
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
           realmBuiltinCaller: () => builtinCaller,
@@ -778,17 +817,7 @@ export function programDynamicContracts(
     result: (declaration) =>
       sourceDynamicResult(checker, policy, declaration, provenance.carries) ??
       sourceBooleanResult(checker, policy, declaration),
-    propagatedResult: (declaration, propagated) => {
-      if (propagated || !irFunctionBodyReturnsValue(declaration.body!)) return propagated ?? null;
-      const result = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(declaration)!);
-      // `return undefined;` is the void result a call reads as `undefined`.
-      if (result.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) return null;
-      throw new IrUnsupportedError(
-        "type-resolution-unsupported",
-        "build",
-        `function ${functionName(declaration)} returns ${checker.typeToString(result)}, which has no Prepared result contract`,
-      );
-    },
+    propagatedResult: (declaration, propagated) => propagatedResult(checker, declaration, propagated),
     ...(readBase && propertyReadBase
       ? {
           propertyReadBase: (functions: readonly IrFunction[]) =>
