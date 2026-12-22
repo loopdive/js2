@@ -454,8 +454,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
  * `js.object.create-default` or (#8463) `create-null` answered (whatever its tag: a function-local object's member
  * access boxes the externref it holds without one), (L0a) the carrier the realm's `js.object.get` answered, (#7354 Fa)
  * a function value (a packed callable, or (F1b) the dynamic value under the Function tag a declaration's home holds),
- * (#8434) the kind of a conditional's arms, or, through a coercion or the function-value projection, its operand's
- * kind. Any other value has none.
+ * or, through a coercion or the function-value projection, its operand's kind. Any other value has none.
  */
 export function carrierKindOf(
   value: IrValueId,
@@ -490,12 +489,6 @@ export function carrierKindOf(
     feature === "js.object.try-array-tail-read"
   )
     return "dynamic";
-  if (definition?.kind === "if") {
-    const whenTrue = carrierKindOf(definition.thenValue, types, definitions);
-    const whenFalse = carrierKindOf(definition.elseValue, types, definitions);
-    if (whenTrue === undefined || whenFalse === undefined) return undefined;
-    return whenTrue === whenFalse ? whenTrue : "dynamic";
-  }
   const projected = functionValueOperand(definition);
   if (projected !== undefined) return carrierKindOf(projected, types, definitions);
   return definition?.kind === "coerce.to_externref" ? carrierKindOf(definition.value, types, definitions) : undefined;

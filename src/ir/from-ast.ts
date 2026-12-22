@@ -13877,10 +13877,7 @@ function lowerConditionalBranches(
     whenFalse = lowerArm(expr.whenFalse, elseCx, ttype);
   });
   const ftype = cx.builder.typeOf(whenFalse);
-  const joined =
-    functionObjects.onPreparedDynamicLane(cx.resolver) && joinsOnCarrier(ttype, ftype)
-      ? irDynamic()
-      : resultType(ttype, ftype);
+  const joined = joinsOnCarrier(cx.resolver, ttype, ftype) ? irDynamic() : resultType(ttype, ftype);
   if (joined.kind === "dynamic")
     [whenTrue, whenFalse] = [
       [thenBody, whenTrue, expr.whenTrue, functionObjectLoweringHost(thenCx)] as const,
@@ -15424,8 +15421,9 @@ function lowerShortCircuit(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: Low
   const rhsBody = cx.builder.collectBodyInstrs(() => {
     rhs = lowerExpr(expr.right, rhsCx, irDynamic());
     const rhsType = cx.builder.typeOf(rhs);
+    const unlike = !irTypeEquals(lhsType, rhsType) || irTypeIsBoolean(lhsType) !== irTypeIsBoolean(rhsType);
     if (booleanPosition) rhs = truth(rhs, expr.right, rhsCx);
-    else if (!irTypeEquals(lhsType, rhsType) || irTypeIsBoolean(lhsType) !== irTypeIsBoolean(rhsType)) {
+    else if (unlike || joinsOnCarrier(cx.resolver, lhsType, rhsType)) {
       mixed = true;
       rhs = carrier(rhs, expr.right, "right", rhsCx);
     }

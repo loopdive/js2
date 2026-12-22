@@ -20,35 +20,37 @@ related: [8371]
 
 ## Problem
 
-`function f(c) { return c ? { v: 1 } : { w: 2 }; }` is refused with "dynamic operation box of a non-primitive value".
-from-ast lowers the conditional to an `if` whose arms are objects the realm made; `carrierKindOf`, the one answer to the
-kind a value is boxed as, knows each arm but not the `if`. `Object.create(null)` has the same gap by itself.
+`function f(c) { return c ? { v: 1 } : { w: 2 }; }` is refused with "dynamic operation box of a non-primitive value": both arms are objects the realm
+just made, raw references of one type, and nothing says what their join holds. `c ? { v: 1 } : 7` and `c ? function () {} : 1` abort at the call with
+"ternary branches have different types". `{ a: 1 } && { v: 1 }` has the first gap too.
 
-14 files stop here (2026-12-22, census over the ES2025 list on main `a51e8bc45d` and over `built-ins/Iterator` with
-#8371): the `this-plain-iterator.js` file of each iterator helper.
+14 files stop here (2026-12-22, census over the ES2025 list on main `a51e8bc45d` and over `built-ins/Iterator` with #8371): the
+`this-plain-iterator.js` file of each iterator helper.
 
 ## Implementation Plan
 
-1. `carrierKindOf` (`src/ir/program/dynamic-value-kinds.ts`) answers an `if` by its arms: the kind they share, the dynamic
-   value where they differ, none where one of them has none (still refused by name).
-2. `Object.create(null)` is #8463 (PR 8488), on which this branch is based.
+1. `joinsOnCarrier` (`src/ir/dynamic/conditional-carrier-join.ts`, #7686) already decides when the arms of a conditional join on the dynamic value.
+   It says so for every pair that no typed representation holds together, and for a raw object reference.
+   It asks for the Prepared lane itself.
+2. `lowerShortCircuit` asks the same rule for `&&`, `||` and `??`.
 
-**Code quality.** One rule in the function that owns the question; no arm at the box or in from-ast.
+**Code quality.** One rule for both kinds of join; no arm at the box, none in `carrierKindOf`.
 
 ## Acceptance criteria
 
-- Conditionals over objects and `null`, nested and at the top level, agree with node.
+- Conditionals over objects, functions, `null` and primitives, in any pair, agree with node wherever the result is used.
+- Arms that one typed representation holds (f64, i32, boolean, string) keep it: programs with only such arms keep their bytes.
 - No pass lost on at least 300 related files.
 
 ## Result
 
-2026-12-22, census (`--harness real`):
+2026-12-22, census (`--harness real`). "After" is this change on main `059edb3e54`, for the 14 files on #8397 `03e9a4c00d`, which has the helpers they call.
 
-| Files | Before | After |
-|---|---|---|
-| The 14 files, on main `a51e8bc45d` | 14 compile errors | 14 fail: the helper they call is not on main yet |
-| The 14 files, over #8397 `01d23274e3` | 14 compile errors | 11 pass, 3 fail (`chunks`, `windows`, `includes`: proposals the realm does not have) |
-| 514 passing files over all editions | 425 pass, 89 negative tests skipped | the same, 0 lost |
+| Files                                                          | Before                                      | After                                                                                |
+| -------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------ |
+| The 14 files                                                   | 14 compile errors (over #8397 `01d23274e3`) | 11 pass, 3 fail (`chunks`, `windows`, `includes`: proposals the realm does not have) |
+| 514 passing files over all editions                            | 425 pass, 89 negative tests skipped         | the same, 0 lost                                                                     |
+| 15 JavaScript and 11 typed TypeScript programs with typed arms |                                             | the same binaries; 4 of the typed ones are refused before and after                  |
+| 707 control files                                              |                                             | the same binaries, before: main `059edb3e54` |
 
-**Limit.** Arms from-ast types differently (`c ? { v: 1 } : 7`) are refused there as before ("ternary branches have
-different types"); the program compiles and the function aborts when it is called.
+`new (c ? function () {} : function () {})()` throws out of `compile()`, before and after: #8601.
