@@ -7,7 +7,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { methodAbort, ownProtocol, unlessRegExpHeir } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { holdsFamily } from "./dynamic-value-kinds.js";
+import { holdsFamily, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 import { bySymbolMethod } from "./string-symbol-protocol.js";
 
@@ -19,7 +19,8 @@ export function split(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValu
     receiver,
     args: [separator, limit],
   } = call;
-  if (separator === undefined || !b.program.objects.namesSymbol) return ordinarySplit(b, call, result, true);
+  if (separator === undefined || !mayReplaceSymbolMethod(b.program.objects, "split"))
+    return ordinarySplit(b, call, result, true);
   // GetMethod before either ToString(receiver) or ToUint32(limit).
   return bySymbolMethod(
     b,

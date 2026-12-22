@@ -21,7 +21,7 @@ import {
   type Unsupported,
 } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, holdsRegExpExec } from "./dynamic-value-kinds.js";
+import { holdsFamily, holdsRegExpExec, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 import { functionReplacement } from "./regexp-function-replace.js";
 import { replaceMatches } from "./regexp-symbol-replace.js";
@@ -35,9 +35,9 @@ const METHOD = "String.prototype.replace";
 type StringReplacement = (position: IrValueId, insert: (text: IrValueId) => Arm) => Arm;
 
 /**
- * String.prototype.replace past RequireObjectCoercible. A program that does not name Symbol has the realm's @@replace
+ * String.prototype.replace past RequireObjectCoercible. A program that cannot reach Symbol.replace has the realm's @@replace
  * alone: a realm RegExp's ({@link regexpReplace}); %RegExp.prototype% as the search and an heir of it are the abort;
- * any other search value is a string search. (#8395) One that names Symbol reads the method off the search value
+ * any other search value is a string search. (#8395) One that can reads the method off the search value
  * ({@link bySymbolMethod}), but for a RegExp whose protocol is the realm's, which needs no lookup.
  */
 export function replace(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
@@ -50,8 +50,8 @@ export function replace(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVa
   const byString: Arm = (r) => stringReplace(b, call, unsupported, r);
   if (search === undefined) return byString(result);
   const symbolic: Arm = (r) => bySymbolMethod(b, instr, "replace", search, [receiver, replacement], byString, r);
-  const { namesSymbol } = b.program.objects;
-  if (!holdsFamily(b.program, "regexp")) return (namesSymbol ? symbolic : byString)(result);
+  const replaceable = mayReplaceSymbolMethod(b.program.objects, "replace");
+  if (!holdsFamily(b.program, "regexp")) return (replaceable ? symbolic : byString)(result);
   const inherited: Arm = (r) => {
     const object = b.holds(instr, search, ["object"]);
     const prototype = identityTest(
@@ -74,7 +74,7 @@ export function replace(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVa
     return [...object.instrs, b.branch(object.cond, heir, byString, r, CARRIER)];
   };
   const regexp = regexpReplace(b, call, search, unsupported);
-  if (!namesSymbol) return requireRegExp(b, instr, search, regexp, inherited, result);
+  if (!replaceable) return requireRegExp(b, instr, search, regexp, inherited, result);
   const guarded: Arm = (r) => byProtocol(b, search, symbolic, (_, s) => regexp(s), r);
   return requireRegExp(b, instr, search, guarded, symbolic, result);
 }
@@ -84,7 +84,8 @@ export function replace(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVa
  * first. A string replacement is ToString, the flags read ({@link ownProtocol}) and the realm's search loop: from 0
  * for a global RegExp, whose `lastIndex` the spec neither reads nor converts, else from ToNumber(lastIndex). (#8347) A
  * function replacement runs the specification's steps ({@link replaceMatches}); it needs the realm's `exec`, which a
- * program whose RegExp literals may need indices withholds.
+ * program whose RegExp literals may need indices withholds, and the reader of an argument list, which only a program
+ * whose `replace` calls may pass a function installs (`argumentLists`): elsewhere it is the abort.
  */
 const regexpReplace =
   (b: ObjectStaticBuilders, call: BuiltinCall, regexp: IrValueId, unsupported: Unsupported): Arm =>
@@ -105,14 +106,14 @@ const regexpReplace =
       ...argumentString(b, instr, replacement, template),
       ...ownProtocol(b, regexp, unsupported, byGlobal(b, fromZero, fromLastIndex), r),
     ];
-    const functional = (replaceValue: IrValueId): Arm =>
-      holdsRegExpExec(b.program.objects)
-        ? replaceMatches(b, instr, regexp, subject, functionReplacement(b, instr, METHOD, replaceValue))
-        : unsupported(`with a function replacement, ${NO_EXEC_RESULT}`);
+    const functional = (replaceValue: IrValueId): Arm => {
+      if (!b.program.objects.argumentLists) return unsupported("with a function replacement");
+      if (!holdsRegExpExec(b.program.objects)) return unsupported(`with a function replacement, ${NO_EXEC_RESULT}`);
+      return replaceMatches(b, instr, regexp, subject, functionReplacement(b, instr, METHOD, replaceValue));
+    };
     const conversion = argumentString(b, instr, receiver, subject);
-    // Only a program whose `replace` calls may pass a function tests for one (`argumentLists`, the fact that installs
-    // the list's reader): the kinds of a carried string literal cannot rule it out.
-    if (replacement === undefined || !b.program.objects.argumentLists) return [...conversion, ...templated(result)];
+    if (replacement === undefined) return [...conversion, ...templated(result)];
+    // The kinds of a carried string literal cannot rule a function out: the arm it takes is the program's.
     const callable = b.holds(instr, replacement, ["function"]);
     return [
       ...conversion,

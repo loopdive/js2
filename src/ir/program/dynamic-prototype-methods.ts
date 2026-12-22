@@ -85,6 +85,7 @@ import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
   holdsFamily,
+  mayReplaceSymbolMethod,
   holdsIteratorPrototype,
   holdsRegExpExec,
   type LegalizationProgram,
@@ -372,7 +373,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(holdsFamily(program, "regexp")
       ? [
-          ...REGEXP_SYMBOL_METHODS.filter(({ name }) => objects.regexpSymbolMethods?.has(name)).map(({ name, id }) =>
+          ...REGEXP_SYMBOL_METHODS.filter(({ name }) => mayReplaceSymbolMethod(objects, name)).map(({ name, id }) =>
             identityRung(id, REGEXP_SYMBOL_ALGORITHMS[name], {}),
           ),
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),

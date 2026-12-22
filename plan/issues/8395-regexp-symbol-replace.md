@@ -53,7 +53,7 @@ in `regexp-symbol-replace.ts`. If it is dropped, this PR carries its commits.
    ToString of the argument that @@match and @@search had become `regexpSymbolMethod`, shared by all three.
 4. **RegExpExec** (`dynamic-regexp-test.ts`): the arm inside `matchOrSearch` becomes `regexpExecution`.
 5. **String.prototype.replace** moves out of `dynamic-regexp-test.ts` to `dynamic-string-replace.ts`, beside the string
-   search it chooses. In a program that names Symbol it reads @@replace off the search value. That lookup and call is
+   search it chooses. In a program that can reach Symbol.replace (`mayReplaceSymbolMethod`) it reads @@replace off the search value. That lookup and call is
    #8234's code from `dynamic-string-split.ts`, now shared (`string-symbol-protocol.ts`). A function replacement runs
    `replaceMatches`, so an own `exec` or a changed prototype is no abort there.
 
@@ -64,7 +64,7 @@ GetSubstitution exists twice after this: in Wasm over the matcher's capture posi
 fast path of `s.replace(/x/g, "…")`) and in the IR over values. The two read different data, and the fast path builds its
 answer in one buffer.
 
-Not in scope: a string replacement of a RegExp with an own property in a program that does not name Symbol (still the
+Not in scope: a string replacement of a RegExp with an own property in a program that cannot reach Symbol.replace (still the
 named abort: the general steps would be emitted at every `replace` call), `groups` that is a primitive whose wrapper the
 program does not hold (named abort), a program with a `d` literal (its `exec` result lacks `indices`), and a string
 search with a `$` template.
@@ -72,7 +72,9 @@ search with a `$` template.
 ### Acceptance criteria
 
 - The Symbol.replace files pass where the missing method was the only obstacle; no file that passed stops passing.
-- Programs without @@replace and without a function replacement keep their bytes.
+- Programs that neither replace with a function nor hold %Symbol% keep the bytes #8347 and #8389 give them, but for
+  AdvanceStringIndex, whose surrogate read is now the String iterator's. (First written as "without @@replace and
+  without a function replacement", which does not hold: see the sizes below.)
 - Code quality: the algorithm exists once, for the realm's `exec` and a program's; adding the method took one table row
   and one algorithm entry; no new unit exceeds the size budgets.
 
@@ -89,10 +91,42 @@ Census on the Prepared path, real harness, 2026-12-22, 222 files (Symbol.replace
 
 - The two open Symbol.replace files stop elsewhere: `coerce-global.js` at printing an Array, `poisoned-stdlib.js` at a
   closure's capture of a loop variable.
-- Bytes, six programs against the same base: `split`, `exec`, `test`, `match`, `search` and template `replace` without
-  Symbol, and one that names only Symbol.iterator, are identical. A function replacement and programs that hand on
-  Symbol differ.
-- A Proxy as the RegExp aborts by name; the handling of one as `exec` or its result is #8389's.
-- Named aborts that stay: a string replacement for a RegExp with a property of its own in a program without Symbol, and
-  a string search with a `$` template.
+- Size of ordinary programs, in bytes. The first base is #8389 at c004da2c34, the second #8347 at 3e11fd831c; neither
+  holds the other.
 
+  | Program | #8389 | #8347 | This change |
+  | --- | --- | --- | --- |
+  | `"axbx".replace(/x/g, "y")` | 81,046 | 81,066 | 81,066 |
+  | `"axbx".replace("x", fn)` | 59,757 | 59,777 | 59,777 |
+  | `"axbx".replace(/x/g, fn)` | aborted | 94,802 | 96,189 |
+  | `Symbol("a")` and `"axbx".replace(/x/g, "y")` | 96,038 | 93,537 | 101,555 |
+  | `Symbol("a")` and `"axbx".replace("x", "y")` | aborted | aborted | 72,614 |
+  | `Symbol("a")` and `/a/.test("a")` | 87,540 | 84,995 | 88,392 |
+  | `[1][Symbol.iterator]()` and `/a/.test("a")` | 114,997 | 112,529 | 115,900 |
+  | `Symbol("a")` and `split` with a RegExp and a string | 106,959 | aborted | 105,428 |
+
+  A program that holds %Symbol% and a RegExp pays about 850 bytes for each row of the symbol methods: the realm seeds
+  the method because a computed read of %Symbol% may reach its key (`heldSymbolKeyedValues`). A function replacement
+  pays about 1.4 KB for the conversions and clamps a program's own `exec` needs. With the string search now answered,
+  `Symbol("a")` and a RegExp replace grow by 5.5 KB.
+- A Proxy as the RegExp aborts by name; the handling of one as `exec` or its result is #8389's.
+- Named aborts that stay: a string replacement for a RegExp with a property of its own in a program that
+  cannot reach Symbol.replace, a string search with a `$` template, a Proxy (callable or not) as the replacement, and a
+  Proxy as `groups`.
+
+### Review of 2026-12-22 (at 0e49d5df7e: not met, narrowly)
+
+1. #8347's review fixes are merged (3e11fd831c): a function replacement without the argument-list reader is the named
+   abort, and the reader is installed only in a program that holds the RegExp family.
+2. The gate is the symbol a program can reach, not the word: `s.replace(…)` in a program that calls `Symbol("a")` no
+   longer brings @@replace's algorithm, and `split` follows the same rule (`mayReplaceSymbolMethod`). A program that
+   lists an object's symbol keys counts as reaching all of them. The remaining growth is in the table above.
+3. A callable Proxy as the @@replace or @@split method is called; one that is not callable is the TypeError. A Proxy as
+   the replacement would need an IsCallable that three callers share, and stays a named abort, as does `groups`.
+4. The abort in `regexpSymbolReplace` is `abortAs`.
+5. AdvanceStringIndex and the String iterator share `codePointWidth` (`string-operands.ts`).
+
+Found on the way, unchanged by this PR and the same on #8389: converting the Array that `split` returns to a string
+(`"x" + "a-b".split("-")`) is a named abort.
+
+Re-run after the fixes, 2026-12-22, the same 222 files: 155 pass, as before them, and none that passed fails.

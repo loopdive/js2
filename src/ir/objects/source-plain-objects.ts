@@ -247,6 +247,7 @@ export function programObjects(
   const realmObjects = new Set<RealmObject>();
   let parsesJson = false;
   let argumentLists = false;
+  let replacesWithFunction = false;
   let readsDescriptors = false;
   let mathOwnProperties = false;
   let foldsObjectStatic = false;
@@ -405,8 +406,7 @@ export function programObjects(
             : undefined;
     if (memberRead !== undefined && member !== undefined) {
       memberNames.add(member);
-      // (#8347) A RegExp replace's function replacement takes the captures as an argument list.
-      argumentLists ||= member === "replace" && mayReplaceWithFunction(memberRead);
+      replacesWithFunction ||= member === "replace" && mayReplaceWithFunction(memberRead);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||=
         ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(memberRead.expression);
@@ -465,10 +465,7 @@ export function programObjects(
   for (const [name, families] of gatedMethodValues)
     if (families.some((family) => realmFamilies.has(family))) methodValues.add(name);
   if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
-  // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
-  // Indirect Object(value) takes an arbitrary primitive too.
-  if ((methodValues.has("valueOf") || methodValues.has("Object")) && realmFamilies.has("object"))
-    Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
+  reserveToObjectWrappers(realmFamilies, wrappers, methodValues);
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
   if (escapes || [...staticValues].some((name) => ownKeyListOf("Object", name))) realmFamilies.add("array");
@@ -476,6 +473,9 @@ export function programObjects(
   if (namesRegExpStringMethod && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
   // RegExpBuiltinExec creates an Array for a successful exec, match or search.
   if (needsMatchArray && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");
+  // (#8347) A RegExp replace's function replacement takes the captures as an argument list; without the RegExp family
+  // no search value is a RegExp.
+  if (replacesWithFunction && realmFamilies.has("regexp")) argumentLists = true;
   reserveArrayWrappers(realmFamilies, wrappers, memberNames, methodValues);
   // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
   // read its @@iterator), needs String.prototype held, but makes no String object.
@@ -517,19 +517,49 @@ export function programObjects(
   };
 }
 
+/** The statics that answer an object's symbol keys, so that no program need spell one. */
+const SYMBOL_KEY_STATICS: ReadonlySet<string> = new Set([
+  "getOwnPropertySymbols",
+  "getOwnPropertyDescriptors",
+  "ownKeys",
+]);
+
+/** `node` is the name in a method call `x.name(…)`, which reads no symbol: a well-known symbol is not callable. */
+const isCalledName = (node: ts.Node): boolean =>
+  ts.isPropertyAccessExpression(node.parent) &&
+  node.parent.name === node &&
+  ts.isCallExpression(node.parent.parent) &&
+  node.parent.parent.expression === node.parent;
+
 /** (#8389) `ProgramObjects.regexpSymbolMethods` of a program that names `Symbol`. */
 function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet<string> {
   const names = new Set<string>(REGEXP_SYMBOL_METHODS.map(({ name }) => name));
   const spelled = new Set<string>();
   let handedOn = false;
   const visit = (node: ts.Node): void => {
-    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && names.has(node.text)) spelled.add(node.text);
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
+      if (names.has(node.text) && !isCalledName(node)) spelled.add(node.text);
+      handedOn ||= SYMBOL_KEY_STATICS.has(node.text);
+    }
     handedOn ||=
       ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node) && !isInertIntrinsicUse(node);
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
   return handedOn ? names : spelled;
+}
+
+/**
+ * (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
+ * Indirect Object(value) takes an arbitrary primitive too.
+ */
+function reserveToObjectWrappers(
+  realmFamilies: ReadonlySet<RealmFamily>,
+  wrappers: Set<NativeWrapperConstructor>,
+  methodValues: ReadonlySet<string>,
+): void {
+  if ((methodValues.has("valueOf") || methodValues.has("Object")) && realmFamilies.has("object"))
+    Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
 }
 
 function reserveArrayWrappers(
