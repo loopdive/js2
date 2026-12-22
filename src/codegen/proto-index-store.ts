@@ -125,8 +125,8 @@ import { nativeStringLiteralInstrs } from "./native-strings.js"; // (#4176) wrap
 import { nativeProtoParentBrands, nativeProtoSeedersByBrandOffset } from "./native-proto.js"; // (#2175 V2-S3b-1) companion seeding
 import { addFuncType } from "./registry/types.js";
 import { createToPrimitivePresenceOwner } from "./to-primitive-presence.js";
-import { spliceNativeProtoReparentArms } from "./object-model/native-proto-reparent.js";
-import { neutralToGc } from "../wasm/physical/neutral-to-gc.js"; // (#6651 V11)
+import { spliceNativeProtoReparentArms } from "./object-model/native-proto-reparent.js"; // (#6651 V11)
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 export {
   protoIndexRecvGetMissInstrs,
   captureProtoIndexReadBinding,

@@ -1,10 +1,11 @@
 ---
 id: 8417
 title: "The native runtime is written in neutral object operations"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 complexity: L
@@ -17,11 +18,12 @@ es_edition: multi
 goal: ir-full-coverage
 parent: 8379
 depends_on: [8405]
-related: [6708, 7354, 8380, 8381]
+related: [6708, 7354, 8380, 8381, 8432]
 origin: "Steps 4 to 7 of #8379, the rewrite part"
 # 2026-12-22: the frozen direct compiler converts the runtime's bodies where it takes them. The growth is one import line
 # per file and the line breaks of the added calls; no function got a new branch.
 loc-budget-allow:
+  - src/backend/wasmgc/resources/native-source-objects.ts
   - src/codegen/object-runtime.ts
   - src/codegen/async-scheduler.ts
   - src/codegen/async-frame.ts
@@ -92,14 +94,33 @@ it on the file. It is removed with the rename of `src/runtime/wasmgc/`.
 
 ## Result (2026-12-22)
 
-- 206 modules converted. No module under `src/runtime` imports `neutralToGc` or `gcFragment`. One names `Instr`:
-  `emit-idioms.ts` has a second signature of `ifEmpty` for callers whose arms are GC code.
-- `gcFragment` is used in `src/codegen` only (67 places), `neutralToGc` there in 214 places.
+- 206 modules converted. No module under `src/runtime` imports `Instr`, `neutralToGc` or `gcFragment`.
+- Only `src/codegen` uses `gcFragment`. It converts with `neutralToGc` in 214 places. The direct path's IR lowering, the
+  WasmGC program passes and the ledger use `neutralToGc` as well.
+- `docs/architecture/neutral-object-operations.md` describes the layer and the script.
 - An audit that compares a stored body with a fresh definition asks the ledger for the stored form
   (`PhysicalModuleReservations.storedBody`).
 - A list or an instruction that a body uses twice stays one object in its GC form. The property-read fusion depends on it:
   with copies, one function of Acorn got two locals more.
+- The promise bodies no longer take the initial `$bag` as a parameter. They ask `closureBagInitInstr`, the one place that
+  knows it.
 - WasmGC output is byte-identical to main `b96f08b9a0`: 805 Prepared programs, 45 direct emits, 40 string rows, and
   Acorn's standalone module (2,979,535 bytes, 23/23 files and 2/2 API cases).
-- 20 test files compared runtime bodies with GC instructions. They compare the GC form now (`neutralToGc`), so they still
-  pin the instructions.
+- 19 test files and 2 helpers changed. Those that compared runtime bodies with GC instructions compare the GC form now,
+  so they still pin the instructions.
+
+### Review
+
+A fresh-context review of `423c5159ad` asked for changes.
+
+| Finding | Answer |
+|---|---|
+| `JSON.parse` of a text known at run time did not compile on the direct path; casts hid it from the type checker | Fixed. The casts are gone, the locals have their real type, a test compiles both forms, and the emit corpus has them |
+| The job queue's global still started with a GC instruction | Fixed |
+| The test read only `src/runtime/wasmgc` and no imports | It reads the resource, lowering and async layers too, and the imports |
+| The conversion script stopped halfway on a file without an `Instr` import and did not name all it left | It converts everything before it writes, adds the import, and names every GC instruction left. It runs through all 206 old versions |
+| `ifEmpty` needed `Instr` in the runtime | It is generic now |
+| `catchAll` of `buildTargetTaggedTry` is dropped, and its overloads repeat it | It was so before. Removing it reaches seven files of the old host lane: #8432 |
+| Unused imports, comments on the wrong import line, stale comments | Fixed |
+| `fillOwnedFunction` accepted a definition whose body is a getter | Fixed: the body is converted after the check |
+| Needless conversions in the direct compiler | Fixed in `async-frame.ts`. The others stay: they are one call each in frozen code |

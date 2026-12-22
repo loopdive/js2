@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Pure Wasm JSON grammar. The caller supplies the active realm's constructors,
  * own-data-property writer, array append operation, and SyntaxError throw. */
-import type { ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { jsonStringBody } from "./json-parse-string.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
@@ -44,7 +44,7 @@ export interface JsonParseBindings {
   readonly throwSyntaxError: (message: string) => NeutralInstr[];
 }
 interface Definition {
-  locals: { count: number; type: ValType }[];
+  locals: LocalDef[];
   body: NeutralInstr[];
 }
 const i32: ValType = { kind: "i32" },
@@ -205,7 +205,7 @@ function valueCursor(b: JsonParseBindings) {
   // (#2721) JSON number-grammar guards (§25.5.1 / JSON.org `number`). Host
   // `JSON.parse` rejects a leading zero followed by another digit ("01") and a
   // decimal point with no following digit ("1."); the hand-written parser below
-  // was too permissive and silently accepted both. These reusable Instr[]
+  // was too permissive and silently accepted both. These reusable NeutralInstr[]
   // blocks throw a standalone `SyntaxError` (via `throwSyntaxError`) to match.
   //
   // integerStartGuard: cursor is at the first integer digit (after the optional
@@ -1097,6 +1097,9 @@ function parseText(b: JsonParseBindings): NeutralInstr[] {
   ];
   return textBody;
 }
+const locals = (body: string, types: ValType[]): LocalDef[] =>
+  types.map((type, index) => ({ name: `${body}${index}`, type }));
+
 export function buildJsonParseBodies(b: JsonParseBindings): {
   value: Definition;
   string: Definition;
@@ -1104,61 +1107,56 @@ export function buildJsonParseBodies(b: JsonParseBindings): {
 } {
   const strRefNative: ValType = { kind: "ref", typeIdx: b.strTypeIdx };
   const strDataRef: ValType = { kind: "ref", typeIdx: b.strDataTypeIdx };
-  const { jsonPTypeIdx } = b;
+  const cursor: ValType = { kind: "ref", typeIdx: b.jsonPTypeIdx };
   return {
     value: {
       body: parseValue(b, valueCursor(b)),
-      locals: [
-        { count: 1, type: { kind: "ref", typeIdx: jsonPTypeIdx } }, // V_PS
-        { count: 1, type: strDataRef }, // V_DATA
-        { count: 1, type: i32 }, // V_POS
-        { count: 1, type: i32 }, // V_END
-        { count: 1, type: i32 }, // V_C
-        { count: 1, type: externref }, // V_OBJ
-        { count: 1, type: strRefNative }, // V_KEY
-        { count: 1, type: anyref }, // V_VAL
-        { count: 1, type: f64 }, // V_NUM
-        { count: 1, type: f64 }, // V_MANT
-        { count: 1, type: f64 }, // V_SIGN
-        { count: 1, type: i32 }, // V_EXP
-        { count: 1, type: i32 }, // V_EXPSIGN
-        { count: 1, type: i32 }, // V_EXPMAG
-        ...(b.indexedAppend || b.numberFromSpan !== undefined
-          ? [
-              { count: 1, type: i32 },
-              { count: 1, type: i32 },
-            ]
-          : []),
-      ],
+      locals: locals("value", [
+        cursor, // V_PS
+        strDataRef, // V_DATA
+        i32, // V_POS
+        i32, // V_END
+        i32, // V_C
+        externref, // V_OBJ
+        strRefNative, // V_KEY
+        anyref, // V_VAL
+        f64, // V_NUM
+        f64, // V_MANT
+        f64, // V_SIGN
+        i32, // V_EXP
+        i32, // V_EXPSIGN
+        i32, // V_EXPMAG
+        ...(b.indexedAppend || b.numberFromSpan !== undefined ? [i32, i32] : []),
+      ]),
     },
     string: {
       body: jsonStringBody(b),
-      locals: [
-        { count: 1, type: { kind: "ref", typeIdx: jsonPTypeIdx } }, // S_PS
-        { count: 1, type: strDataRef }, // S_DATA
-        { count: 1, type: i32 }, // S_POS
-        { count: 1, type: i32 }, // S_END
-        { count: 1, type: i32 }, // S_START
-        { count: 1, type: i32 }, // S_RAWEND
-        { count: 1, type: strDataRef }, // S_OUT
-        { count: 1, type: i32 }, // S_N
-        { count: 1, type: i32 }, // S_C
-        { count: 1, type: i32 }, // S_HEX
-        { count: 1, type: i32 }, // S_K
-        { count: 1, type: i32 }, // S_SCAN
-      ],
+      locals: locals("string", [
+        cursor, // S_PS
+        strDataRef, // S_DATA
+        i32, // S_POS
+        i32, // S_END
+        i32, // S_START
+        i32, // S_RAWEND
+        strDataRef, // S_OUT
+        i32, // S_N
+        i32, // S_C
+        i32, // S_HEX
+        i32, // S_K
+        i32, // S_SCAN
+      ]),
     },
     text: {
       body: parseText(b),
-      locals: [
-        { count: 1, type: strRefNative }, // T_FLAT
-        { count: 1, type: { kind: "ref", typeIdx: jsonPTypeIdx } }, // T_P
-        { count: 1, type: anyref }, // T_RESULT
-        { count: 1, type: i32 }, // T_POS
-        { count: 1, type: i32 }, // T_END
-        { count: 1, type: strDataRef }, // T_DATA
-        { count: 1, type: i32 }, // T_C
-      ],
+      locals: locals("text", [
+        strRefNative, // T_FLAT
+        cursor, // T_P
+        anyref, // T_RESULT
+        i32, // T_POS
+        i32, // T_END
+        strDataRef, // T_DATA
+        i32, // T_C
+      ]),
     },
   };
 }

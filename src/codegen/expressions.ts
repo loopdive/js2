@@ -119,8 +119,8 @@ import { notePromiseDynamicMemberRead } from "./promise-dynamic-member-read.js";
 import { compileTaggedTemplateExpression, compileTemplateExpression } from "./string-ops.js";
 import { compileDeleteExpression, compileRegExpLiteral, compileTypeofExpression } from "./typeof-delete.js";
 import { describeInternalError } from "./internal-error.js";
-import { isNodeBuiltinNamedImportCallee } from "./expressions/node-builtin-named-import.js";
-import { neutralToGc } from "../wasm/physical/neutral-to-gc.js"; // (#6450)
+import { isNodeBuiltinNamedImportCallee } from "./expressions/node-builtin-named-import.js"; // (#6450)
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 // ── Public re-exports (preserves the external API) ────────────────────
 

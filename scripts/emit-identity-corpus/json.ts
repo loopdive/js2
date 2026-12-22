@@ -24,5 +24,10 @@ export function run(): number {
   total += JSON.parse("12345") as number;
   total += JSON.parse("-67") as number;
 
+  // JSON.parse of a text known only at run time, without and with a reviver.
+  const text = "[1," + total + "]";
+  total += JSON.parse(text).length;
+  total += JSON.parse(text, (_key: string, value: any) => value).length;
+
   return total;
 }

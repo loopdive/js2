@@ -38,8 +38,8 @@ import {
   protoLinkSameValueArm,
   registerProtoLinkNatives,
 } from "./object-runtime-proxy-chain.js"; // (#6766)
-import { structProtoLinkOk } from "./object-model/struct-proto-link.js";
-import { neutralToGc } from "../wasm/physical/neutral-to-gc.js"; // (#7009)
+import { structProtoLinkOk } from "./object-model/struct-proto-link.js"; // (#7009)
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /**
  * (#5270 step 2) Name of the reserve-then-fill helper that answers the

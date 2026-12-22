@@ -569,8 +569,8 @@ import { directEvalRunsAtScriptGlobal } from "../direct-eval-environment.js";
 import { BUILTIN_CLASS_NAMES } from "./builtin-class-names.js";
 import { objectOwnPredicateCallKeepsFold } from "../object-proto-has-own-property.js";
 import { maybeEmitLayoutHint } from "../fnctor-layout-emit.js"; // (#3927) per-type layouts
-import { matchClosureInfoBySignature, tsSignatureHasRest } from "./closure-sig-match.js";
-import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js"; // (#4394) exact-first closure pick
+import { matchClosureInfoBySignature, tsSignatureHasRest } from "./closure-sig-match.js"; // (#4394) exact-first closure pick
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 export { BUILTIN_CLASS_NAMES };
 
 /**

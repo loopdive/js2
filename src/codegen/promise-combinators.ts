@@ -116,8 +116,8 @@ import {
   PROMISE_STATE_REJECTED,
   type PromiseExecutorClosures,
 } from "./async-scheduler.js";
-import { aggregateSettleFuncIdx } from "./promise-species-then.js";
-import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js"; // (#5197 r3)
+import { aggregateSettleFuncIdx } from "./promise-species-then.js"; // (#5197 r3)
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 const EXTERNREF: ValType = { kind: "externref" };
 

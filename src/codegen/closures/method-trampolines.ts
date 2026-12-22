@@ -64,8 +64,7 @@ import {
 import { ensureFnMetaSubtype, fnMetaSlot } from "../function-instance-meta.js";
 // (#4440) the METHOD half of the same carrier — class/object-literal members
 import { fnMetaSlotForMemberDecl, fnMetaSlotForMemberName } from "../function-instance-meta-methods.js";
-import { noteFunctionValueInhabitant } from "./closure-type-sources.js";
-import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js"; // (#6913)
+import { noteFunctionValueInhabitant } from "./closure-type-sources.js"; // (#6913)
 
 /**
  * (#2015) Build the `this`-slot prologue for an object-method trampoline.

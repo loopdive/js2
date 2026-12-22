@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { closureBagInitInstr } from "../values/closure-layouts.js";
 import type { FuncHandle, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { PROMISE_STATE_PENDING, PROMISE_STATE_FULFILLED, PROMISE_STATE_REJECTED } from "./settlement-bodies.js";
@@ -103,7 +104,7 @@ export function buildSubscribeBody(ids: CombinatorSubscriptionResources): Neutra
           { op: "i32.const", value: PROMISE_STATE_PENDING },
           { op: "value.null" },
           { op: "value.null" },
-          { op: "value.null" },
+          closureBagInitInstr(),
           { op: "i32.const", value: 0 },
           { op: "record.new", type: ids.promiseTypeIdx },
           { op: "local.set", index: P },
@@ -331,7 +332,7 @@ export function buildNativePromiseCombinatorVectorBody(
   body.push({ op: "i32.const", value: PROMISE_STATE_PENDING });
   body.push({ op: "value.null" });
   body.push({ op: "value.null" });
-  body.push({ op: "value.null" });
+  body.push(closureBagInitInstr());
   body.push({ op: "i32.const", value: 0 });
   body.push({ op: "record.new", type: ids.promiseTypeIdx });
   body.push({ op: "local.set", index: resultLocal });

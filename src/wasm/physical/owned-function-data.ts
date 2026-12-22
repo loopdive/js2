@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { WasmFunction } from "../model/module-records.js";
 import type { Instr, LocalDef } from "../model/instructions.js";
+import type { LoweredInstr } from "../model/neutral-instructions.js";
 
 // Capture language operations before any input callback.
 const apply = Reflect.apply,
@@ -114,7 +115,11 @@ function dataField(value: object, key: PropertyKey): unknown {
   if (!d || !hasOwn(d, "value")) fail("own data field required: " + String(key));
   return d.value;
 }
-export function copyOwnedFunctionDefinition(definition: { locals: LocalDef[]; body: Instr[] }) {
+/** `stored` gives the body its form in the module, once it is known to be own data. A GC body has it already. */
+export function copyOwnedFunctionDefinition(
+  definition: { locals: LocalDef[]; body: LoweredInstr[] },
+  stored = (body: LoweredInstr[]) => body as Instr[],
+) {
   let immutable = true;
   const active = new NativeSet<object>(),
     copies = new NativeMap<object, object>();
@@ -179,7 +184,7 @@ export function copyOwnedFunctionDefinition(definition: { locals: LocalDef[]; bo
   const locals = dataField(definition, "locals"),
     body = dataField(definition, "body");
   if (!isArray(locals) || !isArray(body)) fail("locals/body arrays required");
-  return { locals: copy(locals) as LocalDef[], body: copy(body) as Instr[], immutable };
+  return { locals: copy(locals) as LocalDef[], body: copy(stored(body)) as Instr[], immutable };
 }
 
 export function publishOwnedFunctionDefinition(target: object, locals: LocalDef[], body: Instr[]): void {

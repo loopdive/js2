@@ -5,7 +5,10 @@
 // It goes away with the rename of `src/runtime/wasmgc/`.
 //
 // Usage: node scripts/neutralize-runtime.mjs <file>...   (then run prettier on the files)
+// It writes no file before all are converted, and names every GC instruction it left for a person to convert.
 import { readFileSync, writeFileSync } from "node:fs";
+import { relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const TYPE = { typeIdx: "type" };
@@ -41,9 +44,10 @@ const OPERATIONS = {
   "ref.func": ["function.value", { funcIdx: "function" }],
   call_ref: ["function.call", TYPE],
 };
-const GC_NAME = /^(struct|array|ref|i31|any|extern|call_ref|return_call_ref)\b/;
+const GC_NAME = /"((?:struct|array|ref|i31|any|extern)\.[a-z_0-9.]+|(?:return_)?call_ref)"/g;
 const NESTED = /^(block|loop|if|try|try_table)$/;
 const MODEL = "wasm/model/neutral-instructions.js";
+const MODEL_FILE = fileURLToPath(new URL(`../src/${MODEL}`, import.meta.url));
 
 function neutralize(file) {
   const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
@@ -52,7 +56,7 @@ function neutralize(file) {
   const replace = (node, value) => edits.push({ start: node.getStart(source), end: node.getEnd(), value });
   /** Names the file has to import from the model of neutral instructions. */
   const used = new Set();
-  const unconverted = new Set();
+  const byHand = new Set();
 
   const opOf = (literal) => {
     const property = literal.properties.find((p) => ts.isPropertyAssignment(p) && text(p.name) === "op");
@@ -64,10 +68,7 @@ function neutralize(file) {
   const instruction = (literal) => {
     const op = opOf(literal);
     const rule = op && OPERATIONS[op.text];
-    if (!rule) {
-      if (op && GC_NAME.test(op.text)) unconverted.add(op.text);
-      return;
-    }
+    if (!rule) return;
     const [operation, renamed, added] = rule;
     replace(op, `"${operation}"`);
     for (const property of literal.properties) {
@@ -98,6 +99,7 @@ function neutralize(file) {
     const from = declaration.moduleSpecifier.text;
     if (from.endsWith(MODEL)) model = { declaration, from, names: names.map(text) };
     const at = names.findIndex((name) => text(name).replace("type ", "") === "Instr");
+    if (names.some((name) => name.propertyName?.text === "Instr")) byHand.add("an alias of Instr");
     if (at < 0) return;
     const rest = names.filter((_, index) => index !== at).map(text);
     const word = declaration.importClause.isTypeOnly ? "import type" : "import";
@@ -123,7 +125,12 @@ function neutralize(file) {
   visit(source);
 
   if (used.size) {
-    if (!model) throw new Error(`${file}: no import of Instr to replace`);
+    // A file without `Instr` gets the import below its last one.
+    model ??= {
+      after: source.statements.filter(ts.isImportDeclaration).at(-1),
+      from: relative(resolve(file, ".."), MODEL_FILE),
+      names: [],
+    };
     const typeOnly = model.declaration?.importClause.isTypeOnly;
     const names = new Set([...model.names.map((name) => (typeOnly ? `type ${name}` : name)), ...used]);
     const allTypes = [...names].every((name) => name.startsWith("type "));
@@ -135,9 +142,11 @@ function neutralize(file) {
   let out = source.text;
   for (const { start, end, value } of edits.sort((a, b) => b.start - a.start || b.end - a.end))
     out = out.slice(0, start) + value + out.slice(end);
-  writeFileSync(file, out);
-  const left = unconverted.size ? `, by hand: ${[...unconverted].join(" ")}` : "";
-  console.log(`${file}: ${edits.length} edits${left}`);
+  for (const [, name] of out.matchAll(GC_NAME)) byHand.add(name);
+  return { file, out, note: `${edits.length} edits${byHand.size ? `, by hand: ${[...byHand].join(" ")}` : ""}` };
 }
 
-for (const file of process.argv.slice(2)) neutralize(file);
+for (const { file, out, note } of process.argv.slice(2).map(neutralize)) {
+  writeFileSync(file, out);
+  console.log(`${file}: ${note}`);
+}

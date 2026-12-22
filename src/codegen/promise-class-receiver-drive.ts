@@ -96,8 +96,7 @@ import { recordStandaloneRuntimeKeyClassMemberRead } from "./standalone-class-dy
 import { resolvePromiseSubclassName } from "./expressions/promise-subclass.js"; // (#6651 D4)
 import { promiseSubclassResolveFallbackInstrs } from "./promise-subclass-proto-link.js";
 import { shadowsGlobalValueName } from "./promise-class-receiver-settle.js";
-import { demandPromiseDynamicMember } from "./promise-dynamic-member-read.js";
-import { neutralToGc } from "../wasm/physical/neutral-to-gc.js"; // (#6651 D5)
+import { demandPromiseDynamicMember } from "./promise-dynamic-member-read.js"; // (#6651 D5)
 
 const EXTERNREF: ValType = { kind: "externref" };
 const I32: ValType = { kind: "i32" };

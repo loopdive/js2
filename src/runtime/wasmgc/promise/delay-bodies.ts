@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { closureBagInitInstr } from "../values/closure-layouts.js";
 import type { FuncHandle, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildStandardTryTable } from "../../../wasm/physical/exception-control.js";
@@ -60,7 +61,7 @@ export function buildNativePromiseDelayProviderBody(resources: NativePromiseDela
   const timerRegistration: NeutralInstr[] = [
     { op: "function.value", function: resources.timerCallbackFuncIdx },
     { op: "i32.const", value: resources.callbackArity },
-    { op: "value.null" },
+    closureBagInitInstr(),
     { op: "local.get", index: promiseLocal },
     { op: "local.get", index: 1 },
     { op: "record.new", type: resources.capture.captureTypeIdx },
@@ -74,7 +75,7 @@ export function buildNativePromiseDelayProviderBody(resources: NativePromiseDela
     { op: "i32.const", value: PROMISE_STATE_PENDING },
     { op: "value.null" },
     { op: "value.null" },
-    { op: "value.null" },
+    closureBagInitInstr(),
     { op: "i32.const", value: 0 },
     { op: "record.new", type: resources.promiseTypeIdx },
     { op: "local.set", index: promiseLocal },
