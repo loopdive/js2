@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { withArgumentList } from "./dynamic-function-methods.js";
-import { indexKey } from "./dynamic-array-like.js";
+import { argumentArray } from "./dynamic-array-like.js";
 import { arrayOfValues } from "./dynamic-array-constructors.js";
 import {
   whereConstructor,
@@ -13,17 +13,10 @@ import {
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
-import { forEachArgument, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
-import {
-  argumentCount,
-  namedKey,
-  callbackCall,
-  callWithList,
-  realmCall,
-  typeErrorAnswer,
-} from "./dynamic-realm-calls.js";
+import { namedKey, callbackCall, callWithList, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { internalMethod, proxyGet } from "./dynamic-proxy.js";
 
 /** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
@@ -46,22 +39,6 @@ export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValu
     resultType: null,
   };
   return { base, instrs: [writeSlot(slot, proxy), walk, readSlot(slot, base, CARRIER)] };
-}
-
-function argumentArray(b: ObjectStaticBuilders, vector: IrValueId, result: IrValueId): IrInstr[] {
-  const count = b.fresh(),
-    zero = b.fresh(),
-    descriptor = b.fresh();
-  return [
-    argumentCount(vector, count),
-    numberConst(0, zero),
-    numberConst(FULL_DATA_DESCRIPTOR, descriptor),
-    realmCall("js.object.create-array", [count], result),
-    ...forEachArgument(b, "proxy arguments", vector, zero, count, (value, index) => {
-      const key = b.fresh();
-      return [...indexKey(b, index, key), realmCall("js.object.define-data", [result, key, value, descriptor])];
-    }),
-  ];
 }
 
 /** §10.5.12–13. Check the target capabilities before collecting a Reflect list
@@ -112,7 +89,7 @@ export function proxyInvoke(
     return internalMethod(b, instr, proxy, {
       trap: construct ? "construct" : "apply",
       resultType: CARRIER,
-      prepare: vector === undefined ? arrayOfValues(b, args, list) : argumentArray(b, vector, list),
+      prepare: vector === undefined ? arrayOfValues(b, args, list) : argumentArray(b, vector, undefined, list),
       operands: construct ? [list, newTarget] : [self, list],
       called: (_target, answer, r) =>
         construct

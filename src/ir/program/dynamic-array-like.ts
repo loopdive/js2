@@ -14,8 +14,16 @@ import { OBJECT_TAG, article, canMakeWrapper, type CarrierKind, holdsFamily } fr
 import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { TO_OBJECT, getNamed, isStringObject, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
+import {
+  TO_OBJECT,
+  argumentCount,
+  getNamed,
+  isStringObject,
+  realmCall,
+  typeError,
+  typeErrorAnswer,
+} from "./dynamic-realm-calls.js";
+import { forEachArgument, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
@@ -296,6 +304,48 @@ export function createDataElement(
 ): IrInstr[] {
   const word = b.fresh();
   return [numberConst(FULL_DATA_DESCRIPTOR, word), ...defineIndex(b, array, index, value, word)];
+}
+
+/**
+ * CreateArrayFromList of the arguments of the caller vector `vector` from the index `from` on (all of them by
+ * default), into `result`: the list a proxy's trap receives, and (#8383) a rest parameter's value.
+ */
+export function argumentArray(
+  b: ObjectStaticBuilders,
+  vector: IrValueId,
+  from: IrValueId | undefined,
+  result: IrValueId,
+): IrInstr[] {
+  const [count, zero, descriptor, after, length] = Array.from({ length: 5 }, b.fresh);
+  const start = from ?? zero;
+  const tail: IrInstr[] = from
+    ? [
+        { kind: "binary", op: "f64.sub", lhs: count, rhs: from, result: after, resultType: F64 },
+        ...nonNegative(b, after, length),
+      ]
+    : [];
+  return [
+    argumentCount(vector, count),
+    numberConst(0, zero),
+    numberConst(FULL_DATA_DESCRIPTOR, descriptor),
+    ...tail,
+    realmCall("js.object.create-array", [from ? length : count], result),
+    ...forEachArgument(b, "argument array", vector, start, count, (value, index) => {
+      if (!from) return defineIndex(b, result, index, value, descriptor);
+      const at = b.fresh();
+      return [
+        { kind: "binary", op: "f64.sub", lhs: index, rhs: from, result: at, resultType: F64 },
+        ...defineIndex(b, result, at, value, descriptor),
+      ];
+    }),
+  ];
+}
+
+/** `__ir_argument_array(vector, from)`: {@link argumentArray}, an Array, into the call's result. */
+export function argumentArrayCall(b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
+  const [vector, from] = instr.args as readonly [IrValueId, IrValueId];
+  b.kinds.learn(instr.result!, ["object"]);
+  return argumentArray(b, vector, from, instr.result!);
 }
 
 /**

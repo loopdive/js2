@@ -191,3 +191,26 @@ blobless fetch pair took 30 s against 126 s with blobs, and selected the same
 Only a live `merge_group` run proves: the wall time, the runner start latency
 next to the 102 test262 runners, and that `git fetch --filter=blob:none` on
 the depth-2 checkout behaves on the runner as it does here.
+
+## 2026-12-22 queue follow-up
+
+In GitHub run 50983169284 the 102 current-edition jobs used 306.1 runner
+minutes, including 74.4 outside the Run shard step. Median time from job
+creation to start was 564 seconds. Trial 40 balanced chunks for the same
+edition. Keep the 102-way daily corpus and all completeness checks. Compare
+queue time, total runner minutes and time to the last required check after
+landing. Restore the edition chunk count if completion latency regresses.
+
+Fail fast within the queue quality matrix. Start the long issue suite only
+after those lanes succeed and the edition matrix only after the cheap gate.
+Recheck dead or replaced queue refs on new CI requests as well as main pushes.
+
+For agent sessions, run the focused regression and a known passing control
+first. For compiler work, check the dialect, compiler inventory against the
+change base, import cycles and affected Test262 paths. Run changed root tests,
+typecheck and lint before pushing. Full queue checks remain authoritative.
+
+HEADGREEN permits the combined tip to merge. Never report an untested prefix
+green. A future tip-only scheduler must preserve pending prefix checks, verify
+the whole stack against main and resume prefix tests when the tip disappears
+or fails. See #6762 for prior regressions from classifying only the top diff.

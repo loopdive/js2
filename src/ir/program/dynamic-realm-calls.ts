@@ -1,12 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7354 O4, O2b) The realm calls the dynamic-value legalization writes: a `js.object.*` contract call
- * ({@link realmCall}), a caller-route callable ({@link closureCall}), a named Get ({@link getNamed}), the test of a
+ * ({@link realmCall}), a caller-route callable ({@link closureCall}), a named Get ({@link getNamed}), a fresh object
+ * of data properties ({@link dataObject}), the test of a
  * String object ({@link isStringObject}), and the TypeError the legalization raises itself (a nullish member read, an
  * object without a usable conversion method), also as an arm answering `undefined` ({@link typeErrorAnswer}, and the
  * RangeError's and SyntaxError's siblings), and a realm constructor's call without `new` ({@link requiresNew}), and
  * (#8071) the catch of what a call throws ({@link attempt}).
  */
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import {
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
@@ -226,6 +228,26 @@ export function namedKey(b: Pick<ChainBuilders, "fresh" | "text">, name: string)
   return { key, instrs: [b.text(name, text), carried(text, key)] };
 }
 
+/**
+ * OrdinaryObjectCreate(%Object.prototype%) into `result`, then CreateDataProperty of each of `properties` in order:
+ * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`.
+ */
+export function dataObject(
+  b: Pick<ChainBuilders, "fresh" | "text">,
+  properties: readonly (readonly [name: string, value: IrValueId])[],
+  result: IrValueId,
+): IrInstr[] {
+  const word = b.fresh();
+  return [
+    realmCall("js.object.create-default", [], result),
+    numberConst(FULL_DATA_DESCRIPTOR, word),
+    ...properties.flatMap(([name, value]) => {
+      const { key, instrs } = namedKey(b, name);
+      return [...instrs, realmCall("js.object.define-data", [result, key, value, word])];
+    }),
+  ];
+}
+
 /** Get(`object`, `name`) into `result`, and the key it reads. */
 export function getNamed(
   b: Pick<ChainBuilders, "fresh" | "text">,
@@ -297,6 +319,11 @@ export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
 export const CLASS_HERITAGE_HELPER = "__ir_class_heritage";
 export const SUPER_CONSTRUCT_HELPER = "__ir_super_construct";
 export const DERIVED_RESULT_HELPER = "__ir_derived_result";
+/**
+ * (#8383) The front end's helper symbol of a rest parameter's value (`arguments-object.ts`): a new Array of an
+ * argument vector's arguments from an index on (`dynamic-array-like.ts`).
+ */
+export const ARGUMENT_ARRAY_HELPER = "__ir_argument_array";
 
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;

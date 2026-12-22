@@ -10,7 +10,11 @@ import { prototypeMethodCandidate } from "../analysis/prototype-method-targets.j
 import { planRegExpLineTerminatorRange } from "../analysis/regexp-line-terminator-range.js";
 import { lowerRegExpLineTerminatorRange } from "../regexp/regexp-range-test-lowering.js";
 import { asciiPrefixMethodIdentity } from "../analysis/ascii-prefix-loop.js";
-import { NATIVE_STRING_METHOD_NAMES } from "../program/builtin-prototype-keys.js";
+import {
+  NATIVE_STRING_METHOD_NAMES,
+  REGEXP_EXEC_METHOD,
+  REGEXP_TEST_METHOD,
+} from "../program/builtin-prototype-keys.js";
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
 import { ts } from "../../ts-api.js";
 import { isSyncGeneratorFunction } from "../async/generator-selection.js";
@@ -34,7 +38,7 @@ import {
 import { isFunctionConstructor } from "../../shared/new-target-reads.js";
 import type { IrUnitId } from "../identity.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
+import { asVal, irDynamic, irVal, type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 import { describeIrType } from "../describe-ir-type.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
@@ -264,7 +268,15 @@ export function createsFunctionObjects(resolver: LaneResolver): boolean {
   return resolver?.createsFunctionObjects?.() === true;
 }
 
-/** The resolver (or host) answer both predicates read. */
+/**
+ * (#8344) A closure value where closures are function objects: a member read or write on it, and a throw of it, box
+ * it as its function value (`functionObjectDynamicValue`).
+ */
+export function isFunctionObjectValue(type: IrType, resolver: LaneResolver): boolean {
+  return type.kind === "closure" && createsFunctionObjects(resolver);
+}
+
+/** The resolver (or host) answer the lane predicates read. */
 export type LaneResolver = { createsFunctionObjects?(): boolean } | undefined;
 
 /**
@@ -274,6 +286,22 @@ export type LaneResolver = { createsFunctionObjects?(): boolean } | undefined;
  */
 export function onPreparedDynamicLane(resolver: LaneResolver): boolean {
   return createsFunctionObjects(resolver);
+}
+
+/**
+ * (#7354 C2, #8383) Whether a call of a local closure binding is the dispatcher's, not the closure's direct call: where
+ * a closure may read a receiver, which only the dispatcher installs, and on the Prepared lane with more arguments than
+ * the signature has parameters, which only the dispatcher hands on as extras (a rest parameter's, `arguments`').
+ */
+export function callsThroughDispatcher(
+  call: ts.CallExpression,
+  signature: IrClosureSignature,
+  resolver: (NonNullable<LaneResolver> & { closuresBindReceivers?(): boolean }) | undefined,
+): boolean {
+  return (
+    resolver?.closuresBindReceivers?.() === true ||
+    (call.arguments.length > signature.params.length && onPreparedDynamicLane(resolver))
+  );
 }
 
 /** Reads a held primitive method through its mutable realm prototype. */
@@ -289,7 +317,10 @@ export function primitiveRealmMethodCall(
       checker !== undefined && (checker.getTypeAtLocation(access.expression).flags & ts.TypeFlags.NumberLike) !== 0
     );
   }
-  if (!NATIVE_STRING_METHOD_NAMES.has(method) || !checker) return false;
+  // A RegExp method can be installed on a primitive's prototype. Read the
+  // live property and preserve the original receiver for the ordinary call.
+  const regexpMethod = method === REGEXP_EXEC_METHOD || method === REGEXP_TEST_METHOD;
+  if (!checker || (!regexpMethod && !NATIVE_STRING_METHOD_NAMES.has(method))) return false;
   // The new primitive-receiver route can run only the realm's default Unicode mapping.
   // Stored methods and dynamic receivers already use identity dispatch, whose runtime guard
   // distinguishes the omitted locale from an explicit locale that needs Intl.
