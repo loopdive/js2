@@ -42,3 +42,16 @@ loc-budget-allow:
 - Correctness: programs agree with node for data and accessor properties, Symbol keys, strings, arrays, functions,
   classes and arguments objects, called directly and through a value.
 - Code quality: one loop over own keys in the module; no copy of the descriptor or key-list steps.
+
+## Result (2026-12-22)
+
+26 test262 files name the function outside `intl402` and `staging`, one Temporal file included; both runs with the same
+runner, `TEST262_COMPILER_PATH=ir`, standalone:
+
+- main `aac49bcc`: 4 pass. With this change and #8644, on the same main: 13 pass, none lost. All 13 are in
+  `built-ins/Object/getOwnPropertyDescriptors` (18 files).
+- The five others there: three use a Proxy with an `ownKeys` trap, two overwrite `Object` or `Object.keys`.
+- The six Temporal files stop earlier now, at a BigInt literal.
+
+Open: the `ownKeys` trap, which all five key lists need; objects whose key list the realm does not hold (typed arrays,
+`Array.prototype`) stop by name, as in `Reflect.ownKeys`.
