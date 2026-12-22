@@ -69,12 +69,17 @@ function convertField(name: string, value: unknown): number | string {
   return toIntegerWithTruncation(value);
 }
 
-/** PrepareCalendarFields. `names` is in alphabetical order. */
-export function prepareCalendarFields(bag: PropertyBag, names: readonly string[]): CalendarFields {
+/** PrepareCalendarFields. `names` is in alphabetical order, and `required` is the one of them that must not be absent. */
+export function prepareCalendarFields(
+  bag: PropertyBag,
+  names: readonly string[],
+  required: string | undefined = undefined,
+): CalendarFields {
   const fields: Record<string, number | string> = {};
   for (const name of names) {
     const value = bag[name];
     if (value !== undefined) fields[name] = convertField(name, value);
+    else if (name === required) throw new TypeError(`${name} is required`);
   }
   return fields;
 }

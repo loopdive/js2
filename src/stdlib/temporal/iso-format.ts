@@ -89,7 +89,7 @@ export function isoDateTimeToString(date: ISODate, time: TimeRecord, precision: 
 export type ShowCalendar = "auto" | "always" | "never" | "critical";
 
 /** FormatCalendarAnnotation. */
-function formatCalendarAnnotation(calendar: string, showCalendar: ShowCalendar): string {
+export function formatCalendarAnnotation(calendar: string, showCalendar: ShowCalendar): string {
   if (showCalendar === "never" || (showCalendar === "auto" && calendar === "iso8601")) return "";
   return `[${showCalendar === "critical" ? "!" : ""}u-ca=${calendar}]`;
 }

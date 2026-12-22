@@ -55,6 +55,12 @@ export function toTemporalTimeZoneIdentifier(timeZoneLike: unknown): string {
   return toAvailableTimeZoneIdentifier(isIdentifier ? timeZoneLike : parseTimeZoneOfDateTimeString(timeZoneLike));
 }
 
+/** TimeZoneEquals. Every name stands for the one primary identifier "UTC", which no offset equals. */
+export function timeZoneEquals(one: string, two: string): boolean {
+  const { offsetNanoseconds } = parseTimeZoneIdentifier(one) as ParsedTimeZone;
+  return offsetNanoseconds === (parseTimeZoneIdentifier(two) as ParsedTimeZone).offsetNanoseconds;
+}
+
 /** GetOffsetNanosecondsFor: a named zone is UTC. */
 export function getOffsetNanosecondsFor(timeZone: string): number {
   const parsed = parseTimeZoneIdentifier(timeZone) as ParsedTimeZone;

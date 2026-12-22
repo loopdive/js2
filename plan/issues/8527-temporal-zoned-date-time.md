@@ -43,11 +43,14 @@ Node at #8520, 60 wait for this type alone.
 | `create.ts` (new) | the creation of an object of every type, and the record of the constructors |
 | `to-temporal-time.ts` (split from `plain-time.ts`) | ToTemporalTime |
 | `iso-date-time.ts` (new) | a date with a time: the limits, the balance after rounding, the comparison |
-| `options.ts` (grows) | the options `disambiguation`, `offset` and `timeZoneName`, the unit group for a date with a time |
+| `calendar-fields.ts` (grows) | the fields of a time, the offset and a required field; InterpretTemporalDateTimeFields |
+| `options.ts` (grows) | the options `disambiguation`, `offset`, `timeZoneName` and `direction`, the unit group for a date with a time |
 | `time-zone.ts` (grows) | TimeZoneEquals and InterpretISODateTimeOffset |
 | `duration-relative.ts` (grows) | the start of a relative duration can have a time zone |
 | `relative-to.ts` (grows) | the zoned form of `relativeTo` |
 | `zoned-arithmetic.ts` (new) | AddZonedDateTime and the differences of two zoned date-times |
+| `to-temporal-zoned-date-time.ts` (new) | ToTemporalZonedDateTime |
+| `zoned-format.ts` (new) | TemporalZonedDateTimeToString |
 | `zoned-date-time.ts` | the type |
 
 **One place that creates objects.** The types convert into each other in circles: a PlainDate makes a ZonedDateTime, which
@@ -62,6 +65,12 @@ when they run. #8341 planned this record. It also removes the imports between th
 - With a fixed offset every wall-clock time occurs exactly once. So `disambiguation` is read and checked and has no other
   effect, a day has 24 hours, and there is no transition to find.
 - `getTimeZoneTransition` returns null after the check of its argument, for the same reason.
+- A difference with a date part passes its largest unit to TemporalDurationFromInternal, where the specification passes
+  ~hour~ so that hours never become days. With a fixed offset the time part is always below a day, so both give the same.
+- NudgeToZonedTime rounds the time once. The specification rounds it again after the day is full, which changes nothing
+  when a day is a multiple of the increment.
+
+A named zone with a history needs time zone data and changes all four points. That is a later issue, after a decision.
 
 ### Verification
 
@@ -73,3 +82,62 @@ when they run. #8341 planned this record. It also removes the imports between th
 - Every ZonedDateTime file that fails in Node needs PlainDateTime, a month type or a named time zone, and is listed.
 - The compiled programs give Node's answers, with no abort body in the library.
 - No size grant. No operation exists twice.
+
+## Results
+
+### Node, not compiled
+
+2026-12-22, on the branch of this issue. The library's source runs in Node with the test262 harness; the test262 runner was
+not used, and the library was added by hand.
+
+| Type | Files | Pass | What the others need |
+| --- | --- | --- | --- |
+| ZonedDateTime | 901 | 882 | 13 methods of PlainDateTime, 6 PlainMonthDay |
+| Duration | 540 | 537 | PlainMonthDay |
+| PlainDate | 652 | 628 | PlainDateTime, PlainYearMonth, PlainMonthDay |
+| PlainTime | 493 | 492 | PlainDateTime and three more types |
+| Instant | 465 | 465 | |
+
+The `…-node.test.ts` file of each type checks the number of failures and their cause. The 19 of ZonedDateTime:
+
+- 12 call `toZonedDateTime` of a PlainDateTime: `prototype/{dayOfYear,daysInMonth,daysInYear,inLeapYear,weekOfYear,with}/basic.js`,
+  `prototype/{since,until}/argument-at-limits.js`, `prototype/subtract/overflow-subtracting-months-from-min-year.js`,
+  `prototype/with/{incorrectly-spelled-properties-ignored,overflow-options,overflow-reject-throws}.js`.
+- `compare/compares-exact-time-not-clock-time.js` calls `Temporal.PlainDateTime.compare`.
+- For 6 the harness creates a PlainMonthDay: `calendar-temporal-object.js` in `compare`, `from`,
+  `prototype/{equals,since,until,withCalendar}`.
+
+**The 7 files that name a zone with an area and a city pass without zone data.** In six of them
+(`argument-string-date-with-utc-offset.js`) the string has an offset and no time, which the grammar does not allow, so the
+RangeError comes before a zone is looked up. `withPlainTime/argument-string-time-zone-annotation.js` takes a time from the
+string; there only the form of the annotation is checked. Counter-check: with a failed lookup that throws another error type,
+every count in the table is the same, so no file passes only because a zone is missing.
+
+**Against the polyfill** (js-temporal 0.5.1): 1,020,000 random calls. There are three kinds of difference:
+
+- `offset: "ignore"` with a string that ends in Z: 85 calls. The specification and this library use the exact time that Z
+  names. The polyfill drops the Z and reads the wall clock.
+- The end of the day must be an exact time, also where a rounded difference does not reach it: 26 calls near the last
+  instant. This library throws the RangeError in every zone, the polyfill not where the zone is a name of UTC.
+- The shifted window of #8520: 2 calls.
+
+**Planted faults**: 17 faults in the new code, one at a time. The test262 files or the unit tests find each of them.
+
+### Which shared modules each type pulls in
+
+Asked for by the lead, so that a compiled image can later hold one type alone. Counted over the value imports of the 38
+modules, on the branch of this issue.
+
+| Type | Modules | Lines |
+| --- | --- | --- |
+| PlainDateTime (as a value only) | 16 | 1,480 |
+| Instant | 21 | 2,271 |
+| PlainTime | 22 | 2,304 |
+| PlainDate | 25 | 2,966 |
+| Duration | 30 | 3,328 |
+| ZonedDateTime | 30 | 3,385 |
+
+14 modules are in every row: `abstract-ops`, `create`, `iso-annotations`, `iso-calendar`, `iso-format`, `iso-parse`,
+`iso-time-parse`, `mathematical`, `rounding`, `slots`, `text-cursor`, `time-duration`, `time-record`, `units`. The numbers do
+not say that a type runs alone: a method that creates another type, such as `PlainTime.since` with its Duration, finds the
+class in `constructors` when it runs, so the module of that type must be there.

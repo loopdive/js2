@@ -7,7 +7,7 @@ import { parseTemporalDurationString } from "./duration-parse.js";
 import { abs, sign } from "./mathematical.js";
 import { durationSlots } from "./slots.js";
 import { timeDurationWith24HourDays } from "./time-duration.js";
-import { type TemporalUnit, UNITS_BY_MAGNITUDE } from "./units.js";
+import { type TemporalUnit, UNITS_BY_MAGNITUDE, temporalUnitCategory } from "./units.js";
 
 export interface DurationRecord {
   readonly years: number;
@@ -129,6 +129,11 @@ export function defaultTemporalLargestUnit(duration: DurationRecord): TemporalUn
 export function hasSameComponents(one: DurationRecord, two: DurationRecord): boolean {
   const others = durationComponents(two);
   return durationComponents(one).every((value, index) => value === others[index]);
+}
+
+/** Whether DateDurationSign is not 0. */
+export function hasDatePart(duration: DurationRecord): boolean {
+  return temporalUnitCategory(defaultTemporalLargestUnit(duration)) === "date";
 }
 
 /** ToTemporalDuration, up to the creation of the object. The result is a valid duration. */

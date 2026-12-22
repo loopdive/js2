@@ -19,6 +19,7 @@ import {
   maximumTemporalDurationRoundingIncrement,
   temporalUnitCategory,
 } from "./units.js";
+import type { ShowOffset, ShowTimeZone } from "./zoned-format.js";
 
 export type Overflow = "constrain" | "reject";
 export type OffsetOption = "prefer" | "use" | "ignore" | "reject";
@@ -68,6 +69,16 @@ export function getTemporalOverflowOption(options: PropertyBag): Overflow {
   return getOption(options, "overflow", ["constrain", "reject"], "constrain") as Overflow;
 }
 
+/** GetTemporalDisambiguationOption, only as a check: with a fixed offset no wall-clock time is ambiguous. */
+export function checkTemporalDisambiguationOption(options: PropertyBag): void {
+  getOption(options, "disambiguation", ["compatible", "earlier", "later", "reject"], "compatible");
+}
+
+/** GetTemporalOffsetOption. */
+export function getTemporalOffsetOption(options: PropertyBag, fallback: OffsetOption): OffsetOption {
+  return getOption(options, "offset", ["prefer", "use", "ignore", "reject"], fallback) as OffsetOption;
+}
+
 /** GetRoundingModeOption. */
 export function getRoundingModeOption(options: PropertyBag, fallback: RoundingMode): RoundingMode {
   return getOption(options, "roundingMode", ROUNDING_MODES, fallback) as RoundingMode;
@@ -76,6 +87,21 @@ export function getRoundingModeOption(options: PropertyBag, fallback: RoundingMo
 /** GetTemporalShowCalendarNameOption. */
 export function getTemporalShowCalendarNameOption(options: PropertyBag): ShowCalendar {
   return getOption(options, "calendarName", ["auto", "always", "never", "critical"], "auto") as ShowCalendar;
+}
+
+/** GetTemporalShowTimeZoneNameOption. */
+export function getTemporalShowTimeZoneNameOption(options: PropertyBag): ShowTimeZone {
+  return getOption(options, "timeZoneName", ["auto", "never", "critical"], "auto") as ShowTimeZone;
+}
+
+/** GetTemporalShowOffsetOption. */
+export function getTemporalShowOffsetOption(options: PropertyBag): ShowOffset {
+  return getOption(options, "offset", ["auto", "never"], "auto") as ShowOffset;
+}
+
+/** GetDirectionOption, only as a check: a zone with a fixed offset has no transition. */
+export function checkDirectionOption(options: PropertyBag): void {
+  if (getOption(options, "direction", ["next", "previous"], "") === "") throw new RangeError("direction is required");
 }
 
 /** GetRoundingIncrementOption. */

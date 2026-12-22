@@ -8,7 +8,7 @@ import { type TextCursor, atEnd, takeCharacter, takeDigits, takeSign, takeTwoDig
 import type { TimeRecord } from "./time-record.js";
 
 /** The designator of UTC in `ParsedDateTime.offset`. */
-const UTC_DESIGNATOR = "Z";
+export const UTC_DESIGNATOR = "Z";
 
 /** An ISO Date-Time Parse Record. `offset` is the UTC offset as written, "Z", or "" where there is none. */
 export interface ParsedDateTime {

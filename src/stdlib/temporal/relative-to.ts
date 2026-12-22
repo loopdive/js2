@@ -1,41 +1,58 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8520 — GetTemporalRelativeToOption. A time zone is recognised and refused: that form comes with ZonedDateTime.
+// #8520 — GetTemporalRelativeToOption.
 import { type PropertyBag, isObject } from "./abstract-ops.js";
 import { ZONED_DATE_TIME_FIELDS, interpretTemporalDateTimeFields, prepareCalendarFields } from "./calendar-fields.js";
 import { getTemporalCalendarIdentifierWithISODefault, toAnnotatedCalendar } from "./calendar-id.js";
-import { requireISODateWithinLimits } from "./iso-calendar.js";
+import { type ISODate, requireISODateWithinLimits } from "./iso-calendar.js";
 import { parseTemporalDateTimeString } from "./iso-parse.js";
-import { type PlainDateSlots, plainDateSlots, plainDateTimeSlots, zonedDateTimeSlots } from "./slots.js";
-import { toTemporalTimeZoneIdentifier } from "./time-zone.js";
+import {
+  type PlainDateSlots,
+  type ZonedDateTimeSlots,
+  plainDateSlots,
+  plainDateTimeSlots,
+  zonedDateTimeSlots,
+} from "./slots.js";
+import { interpretISODateTimeOffset, toTemporalTimeZoneIdentifier } from "./time-zone.js";
+import { interpretParsedOffset } from "./to-temporal-zoned-date-time.js";
 
-/** The Error is of no type that a caller expects. */
-function rejectTimeZone(): never {
-  throw new Error("relativeTo with a time zone is not implemented");
+/** The start of a duration: a date, or a zoned date-time. */
+export type RelativeTo =
+  | { readonly plain: PlainDateSlots; readonly zoned: undefined }
+  | { readonly plain: undefined; readonly zoned: ZonedDateTimeSlots };
+
+function plainRelativeTo(isoDate: ISODate, calendar: string): RelativeTo {
+  return { plain: { isoDate, calendar }, zoned: undefined };
 }
 
-/** The date in a property bag or in an object of a Temporal type. */
-function toRelativeDate(value: PropertyBag): PlainDateSlots {
-  if (zonedDateTimeSlots.has(value)) rejectTimeZone();
+/** The start in a property bag or in an object of a Temporal type. */
+function toRelativeTo(value: PropertyBag): RelativeTo {
+  const zoned = zonedDateTimeSlots.get(value);
+  if (zoned !== undefined) return { plain: undefined, zoned };
   const slots = plainDateSlots.get(value) || plainDateTimeSlots.get(value);
-  if (slots !== undefined) return { isoDate: slots.isoDate, calendar: slots.calendar };
+  if (slots !== undefined) return plainRelativeTo(slots.isoDate, slots.calendar);
   const calendar = getTemporalCalendarIdentifierWithISODefault(value);
   const fields = prepareCalendarFields(value, ZONED_DATE_TIME_FIELDS);
-  const { isoDate } = interpretTemporalDateTimeFields(calendar, fields, "constrain");
-  if (fields.timeZone !== undefined) rejectTimeZone();
-  return { isoDate, calendar };
+  const { isoDate, time } = interpretTemporalDateTimeFields(calendar, fields, "constrain");
+  const { offset, timeZone } = fields;
+  if (timeZone === undefined) return plainRelativeTo(isoDate, calendar);
+  const epochNanoseconds = interpretISODateTimeOffset(isoDate, time, offset, timeZone, "reject");
+  return { plain: undefined, zoned: { epochNanoseconds, timeZone, calendar } };
 }
 
-/** GetTemporalRelativeToOption: the date, or undefined where the option is absent. */
-export function getTemporalRelativeToOption(options: PropertyBag): PlainDateSlots | undefined {
+/** GetTemporalRelativeToOption, or undefined where the option is absent. */
+export function getTemporalRelativeToOption(options: PropertyBag): RelativeTo | undefined {
   const value = options.relativeTo;
   if (value === undefined) return undefined;
-  if (isObject(value)) return toRelativeDate(value);
+  if (isObject(value)) return toRelativeTo(value);
   if (typeof value !== "string") throw new TypeError("relativeTo must be an object or a string");
-  const { date, annotations } = parseTemporalDateTimeString(value, true);
-  if (annotations.timeZone !== "") {
-    toTemporalTimeZoneIdentifier(annotations.timeZone);
-    rejectTimeZone();
+  const parsed = parseTemporalDateTimeString(value, true);
+  const { date, annotations } = parsed;
+  if (annotations.timeZone === "") {
+    return plainRelativeTo(requireISODateWithinLimits(date), toAnnotatedCalendar(annotations.calendar));
   }
-  return { isoDate: requireISODateWithinLimits(date), calendar: toAnnotatedCalendar(annotations.calendar) };
+  const timeZone = toTemporalTimeZoneIdentifier(annotations.timeZone);
+  const calendar = toAnnotatedCalendar(annotations.calendar);
+  const epochNanoseconds = interpretParsedOffset(parsed, timeZone, "reject");
+  return { plain: undefined, zoned: { epochNanoseconds, timeZone, calendar } };
 }
