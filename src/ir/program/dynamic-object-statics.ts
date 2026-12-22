@@ -103,6 +103,28 @@ export function hasConstantObjectStaticKey(
   return key !== undefined && constantArgumentOf(definitions, key) !== undefined;
 }
 
+/** `value` as a carrier into `key`: itself where its kind is `kept`, elsewhere its ToString. */
+function keyKeeping(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  key: IrValueId,
+  kept: (kind: CarrierKind) => boolean,
+): IrInstr[] {
+  return b.splitKinds(
+    instr,
+    value,
+    kept,
+    (r) => [carried(value, r)],
+    (others) => (r) => {
+      const text = b.fresh();
+      return [...b.keyTextOf(instr, value, text, others), carried(text, r)];
+    },
+    key,
+    CARRIER,
+  );
+}
+
 /**
  * ToPropertyKey (§7.1.19) of `value`, or of the constant `known`, as a carrier into `key`: (#7934) a Symbol is its own
  * key, any other value its ToString. Literal strings stay visible to the realm's own-property requirement analysis.
@@ -118,18 +140,7 @@ export function toPropertyKey(
     const text = b.fresh();
     return [b.text(known, text), carried(text, key)];
   }
-  return b.splitKinds(
-    instr,
-    value,
-    isSymbolKind,
-    (r) => [carried(value, r)],
-    (strings) => (r) => {
-      const text = b.fresh();
-      return [...b.keyTextOf(instr, value, text, strings), carried(text, r)];
-    },
-    key,
-    CARRIER,
-  );
+  return keyKeeping(b, instr, value, key, isSymbolKind);
 }
 
 /**
@@ -158,18 +169,7 @@ export function dynamicEvaluatedKey(b: ObjectStaticBuilders, instr: Call): IrIns
   b.kinds.learn(result, [
     ...new Set<CarrierKind>([...primitives, ...(primitives.length < held.length ? ["string" as const] : [])]),
   ]);
-  return b.splitKinds(
-    instr,
-    value,
-    (kind) => !IS_OBJECT[kind],
-    (r) => [carried(value, r)],
-    (objects) => (r) => {
-      const text = b.fresh();
-      return [...b.keyTextOf(instr, value, text, objects), carried(text, r)];
-    },
-    result,
-    CARRIER,
-  );
+  return keyKeeping(b, instr, value, result, (kind) => !IS_OBJECT[kind]);
 }
 
 /**

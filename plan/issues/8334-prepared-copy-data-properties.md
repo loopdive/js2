@@ -140,7 +140,7 @@ whose type proves a primitive is not passed through a helper at all and stays a 
 
 B. In a generator the key's `toString` ran more than once. With the fix for A the pattern forms convert once,
 including the form with a `yield` before the rest (tested). The non-pattern forms the reviewer named (`{x:1}[k]`,
-`{[k]:1}` in a generator) are main's and not this change's; main a45100cc3f restricts `rematerializes`
+`{[k]:1}` in a generator) are main's and not this change's; main 2617b76536 restricts `rematerializes`
 (`src/ir/async/async-linear-prepare.ts`) to constants for this reason.
 
 Measured after the re-check fix (2026-12-22, head with origin/main merged, `scripts/run-test262-vitest.sh`, runs
@@ -148,3 +148,14 @@ Measured after the re-check fix (2026-12-22, head with origin/main merged, `scri
 261 cluster files, 851 of 852 files of the regression sample (the last one timed out twice and passes in the
 lock-free census), 136 of the 205 computed-key files with the same 69 non-passing as before. No file that passed in
 run `20261221-231453` stopped passing.
+
+### Second re-check, 2026-12-22: one blocker
+
+A and B are resolved; the non-pattern forms of B convert once on main and here.
+
+A spread or rest of a TypedArray copied nothing (`Object.keys({...new Uint8Array([5, 6])})` was empty):
+`TYPED_ARRAY_ACCESS` (`native-realm-buffers.ts`) had no row for `js.object.own-keys`, so `Reflect.ownKeys(t)` answered
+an empty list on main too. Fixed: the row makes it the same run-time abort as `Object.keys(t)`; an empty TypedArray
+aborts as well. Listing the indices is #8174, which names these shapes now. Tested.
+
+`toPropertyKey` and `dynamicEvaluatedKey` differed only in the kinds they keep: both call `keyKeeping`.
