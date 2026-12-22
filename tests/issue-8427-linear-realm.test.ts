@@ -197,3 +197,92 @@ describe("#8427 a reference declared without null", () => {
     expect(program).toThrow("may be null");
   });
 });
+
+/** The forms of the types a module declares, up to the first that is no function type. */
+function typeForms(binary: Uint8Array): string[] {
+  let at = 8;
+  const integer = (): number => {
+    const byte = binary[at++]!;
+    return byte < 0x80 ? byte : byte - 0x80 + 0x80 * integer();
+  };
+  expect(integer(), "the type section comes first").toBe(1);
+  integer();
+  const forms: string[] = [];
+  for (let left = integer(); left > 0; left--) {
+    const form = integer();
+    if (form !== 0x60) return [...forms, `0x${form.toString(16)}`];
+    forms.push("func");
+    // Every parameter and result of a linear module is one byte: a number type.
+    for (const _ of ["parameters", "results"]) {
+      const count = integer();
+      at += count;
+    }
+  }
+  return forms;
+}
+
+describe("#8427 source programs on both backends", () => {
+  const strict = { wholeProgram: { kind: "prepared-program-required", version: 1 } as const };
+  const build = async (source: string, backend: Backend, options: CompileOptions = {}): Promise<Uint8Array> => {
+    const lane = { ...options, ...laneOptions(backend), optimize: false, ...strict };
+    const result = await compile(source, lane, undefined, "refuse");
+    expect(result.errors, `${backend}: ${source}`).toEqual([]);
+    return result.binary;
+  };
+
+  it.each([
+    ["an object", "export function f(n: number): number { const o = { a: n, b: 2 }; return o.a + o.b; }", "f(1): 3"],
+    [
+      "an exception with a message",
+      `export function f(n: number): number {
+        try { if (n > 1) throw new Error("x" + n); return n; } catch (e: any) { return e.message.length; }
+      }`,
+      "f(2.5): 4",
+    ],
+  ])("%s", async (_name, source, expected) => {
+    const observed = await Promise.all(BACKENDS.map(async (backend) => observe(await build(source, backend))));
+    expect(observed[1]).toEqual(observed[0]);
+    expect(observed[0]).toContain(expected);
+  });
+
+  it("keeps a NaN of the host a number", async () => {
+    const source =
+      "export function f(n: number): number { const o: any = { a: n }; return typeof o.a === 'number' ? 1 : 0; }";
+    const observed = await Promise.all(BACKENDS.map(async (backend) => observe(await build(source, backend))));
+    expect(observed[1]).toEqual(observed[0]);
+    expect(observed[0]).toContain("f(NaN): 1");
+  });
+
+  // What the front door does to a JavaScript Script does not depend on the backend.
+  const SCRIPT: CompileOptions = {
+    allowJs: true,
+    fileName: "input.js",
+    scriptGoal: true,
+    inferModuleStrictArguments: false,
+  };
+  it.each([
+    ["a direct eval of fixed text", 'var r = eval("1+1"); if (r !== 2) throw 1;'],
+    ["an eval that declares", 'eval("var q = 5;"); if (q !== 5) throw 1;'],
+    ["an indirect eval", 'var r = (0, eval)("2*3"); if (r !== 6) throw 1;'],
+    ["an HTML-like comment", "var a = 1; <!-- comment\nif (a !== 1) throw 1;"],
+    ["a dead binding it could not compile", 'var dead = function () { return new.target ? import("x") : 0; };'],
+    ["a dead async binding", "var dead = async function () { for await (var x of y) {} };"],
+  ])("runs a Script with %s", async (_name, source) => {
+    const options = { ...SCRIPT, skipSemanticDiagnostics: true };
+    for (const backend of BACKENDS) expect(observe(await build(source, backend, options))[0]).toBe("start: nothing");
+  });
+
+  it("holds no GC type in the linear module", async () => {
+    const binary = await build("export function f(n: number): number { return { a: n }.a; }", "linear");
+    expect(new Set(typeForms(binary))).toEqual(new Set(["func"]));
+  });
+
+  // scripts/prepared-backend-parity.mts compares all of them.
+  const sample = provingPrograms.filter((_, row) => row % 40 === 7);
+  it.each(sample.map((program) => [program.files[program.entryFile]!.slice(0, 60), program] as const))(
+    "behaves the same: %s",
+    async (_name, program) => {
+      expect(await observeProgram(program, "linear")).toEqual(await observeProgram(program, "wasmgc"));
+    },
+  );
+});

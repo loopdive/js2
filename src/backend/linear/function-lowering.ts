@@ -8,6 +8,7 @@ import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
+import { isNeverNull } from "./declared-types.js";
 import { call, get, I32, i64, op, set } from "./emit.js";
 import { LocalFacts, outcomeOf, type State } from "./local-facts.js";
 import {
@@ -70,6 +71,8 @@ class FunctionLowering implements FunctionLocals {
   readonly #labels: Label[];
 
   constructor(module: FunctionModule, fn: NeutralBody) {
+    if (fn.locals.some(({ type }) => isNeverNull(type)))
+      throw new Error("linear backend: a variable starts as null, which its type excludes");
     this.#module = module;
     this.#fn = fn;
     this.#locals = [...fn.signature.params, ...fn.locals.map((local) => local.type)];

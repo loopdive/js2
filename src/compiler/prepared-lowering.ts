@@ -19,6 +19,7 @@ export function lowerPreparedProgram(
 ): WasmModule {
   const program = neutralProgram(mod);
   const lower = backend === "linear" ? lowerToLinearMemory<typeof program> : gcProgram<typeof program>;
+  // The passes are for a closed module; a WASI program calls its host.
   if (target === "wasi") return lower(program);
   const fingerprint = (baseline: typeof program) => bundleArtifactHash(emitBinary(lower(baseline)));
   return lower(finalizeInternalGcProgram(program, request && { request, fingerprint }));

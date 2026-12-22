@@ -205,11 +205,11 @@ export function profileOwnDataReads<M extends PhysicalModuleStorage<NeutralInstr
       : fn;
   });
   if (request.mode === "use") {
-    if (request.profile.sites.length !== count) throw new Error("WasmGC property-read site count mismatch");
+    if (request.profile.sites.length !== count) throw new Error("Property-read site count mismatch");
     return { ...fused, functions };
   }
   if (fused.exports.some((e) => e.name === counterExport || e.name.startsWith(siteCountPrefix)))
-    throw new Error("WasmGC property-read training export collision");
+    throw new Error("Property-read training export collision");
   const reader = functions.length;
   functions.push({
     name: counterExport,

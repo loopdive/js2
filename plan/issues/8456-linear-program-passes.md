@@ -48,13 +48,15 @@ for WasmGC only.
 
 ## Result (2026-12-22)
 
-`lowerPreparedProgram` sends every Prepared program through the passes and hands the result to its backend. Nothing in
-the passes knows the backend.
+`lowerPreparedProgram` sends every Prepared program without WASI through the passes and hands the result to its backend.
+Nothing in the passes knows the backend. A WASI program calls its host, and the passes are for a closed module; it skips
+them as before. With the passes linear memory also gets the profile of property reads (#7793), whose test runs on both
+backends now.
 
 **The types.** With the types as declared, linear memory took 78 ms: the pass for compact records stores null in a field
 that is declared without null, so it declines. With the types output gives WasmGC it runs. So the flag that kept the
-declared types for linear memory (`strictNull`) is gone, and with it the case of a variable without null that is read
-before it is set. Facts about null come from the code (#8445).
+declared types for linear memory (`strictNull`) is gone. Facts about null come from the code (#8445). A variable declared
+without null is refused, because it starts as null; output declares none.
 
 **Acorn** parsing its own source, thread CPU in ms, 20 warm-ups, 15 blocks, Node 25.9.0, load average about 31, two runs
 with the variants in opposite order. The prototype is the one of #8379.
@@ -111,9 +113,14 @@ an average over many runs.
   WasmGC spends about 80 % in defining, finding, reading and writing such properties, 2 % in turning an index into a string
   key, 7 % in the garbage collector. Dense storage for elements is the largest gain for general JavaScript, and it helps
   both backends.
+- Compact records do not reach these benchmarks: none of the 24 modules has the type. The pass needs a program that also
+  has a wrapper object (`new String(…)`) and reads keys in a loop, as Acorn does. `csv-parse` spends its memory on the
+  ordinary form of small objects.
 - `indexOf` fills the 4 GB of a linear memory after 13 runs. An allocator that frees memory is a precondition for real
   programs.
 
 **Checks.** Acorn's corpus 23/23 and 2/2 on both backends; the WasmGC module is byte for byte the one of #8446, as are
 the 805 proving programs, 40 string rows and 45 modules of the direct backends. The proving programs on both backends:
-764 the same, 41 refused by both, 0 different. 36,000 random programs with 5 inputs each: 0 different.
+764 the same, 41 refused by both, 0 different. The review ran 267 random JavaScript programs through the passes: 243 ran
+on both backends and agree with V8, the others end the same way on both. The tester of #8445 checks the lowering without
+the passes: 4,500 random programs with 5 inputs each, 0 different.

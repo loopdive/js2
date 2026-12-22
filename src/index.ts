@@ -493,7 +493,7 @@ export {
  * module.
  */
 export interface CompileOptions {
-  /** Train or consume a profile of guarded own data reads on the Prepared standalone WasmGC path. */
+  /** Train or consume a profile of guarded own data reads of a Prepared program without WASI. */
   propertyReadProfiling?: import("./backend/wasmgc/program/property-read-profile.js").PropertyReadProfiling;
   /** Emit WAT debug output (default: true) */
   emitWat?: boolean;

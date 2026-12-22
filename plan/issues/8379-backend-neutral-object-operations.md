@@ -154,6 +154,59 @@ For every measurement:
 - Rank by the benefit for JavaScript in general, not for Acorn alone. Facts (escape, lifetime, field types, aliasing)
   belong to the neutral layer. WasmGC must not get slower.
 
+#### Measured on 2026-12-22, with #8456
+
+Thread CPU, medians, Node 25.9.0, load average 30 to 40 from other work. Times of Acorn and `benchmarks/suites`: #8456.
+
+**What one run allocates on linear memory** (a walk over the heap by block type):
+
+| Program | MB | blocks | mostly |
+|---|---|---|---|
+| Acorn, one parse | 8.0 | 156,000 | compact records 49 % (96 bytes each), property descriptors 17 %, string headers 14 % |
+| `mixed/csv-parse` | 4.8 | 117,000 | property descriptors 52 %, string headers 27 %, property tables 14 % |
+| `mixed/sieve` | 34.9 | 887,000 | strings 80 %, property descriptors 14 % |
+| `mixed/matrix-multiply` | 17.0 | 524,000 | strings 97 % |
+| `array/reverse` | 640 | 20,000,000 | strings 100 % |
+
+The strings of the array programs are the keys of elements: each access by number makes a string of two blocks of 32
+bytes, on average 3.9 characters long in `array/reverse`. Dense elements (PR 8461, PR 8434) remove them on both backends.
+
+**Fractional numbers.** Linear memory takes no more memory for fractions than for integers, WasmGC boxes each. For three
+programs (reading and adding fields, a mean, a mix) fractions instead of integers cost WasmGC 26, 23 and 8 % more time,
+linear memory 13, 17 and -1 %. WasmGC runs 344 to 946 collections per 1,000 runs with fractions and none with integers.
+Linear memory still is 4 to 21 % slower than WasmGC there, because property access takes most of the time.
+
+**Tests for null, type and bounds.** An upper bound: Acorn compiled without them, 23/23 and 2/2 each, two runs in opposite
+order, ms.
+
+| all tests | no null | no type | no bounds | none of them | WasmGC |
+|---|---|---|---|---|---|
+| 42.7 / 41.4 | 39.9 / 42.0 | 39.9 / 40.4 | 42.2 / 40.7 | 36.2 / 36.9 | 41.4 / 42.9 |
+
+All together cost 13 %; one kind alone is within the noise or a little above it.
+
+**Giving memory back.** An upper bound for item 4: after each run, everything it allocated is cleared and the bump pointer
+goes back. Time against never giving back: Acorn 0.95, `csv-parse` 0.84, `split` 0.82, `concat-short` 0.57, `find` 0.81,
+the other array benchmarks 0.87 to 0.90, `sieve` 0.93, the string searches 0.90 to 1.00. `array/reverse` 0.23, where new
+pages for 640 MB cost more than the work.
+
+**Start of Acorn**, each step in a new process, ms:
+
+| | compile | instantiate | initialize | initialize, code warm | first parse |
+|---|---|---|---|---|---|
+| linear | 2.6 | 0.6 | 27.7 | 3.1 | 180 |
+| WasmGC | 14.3 | 10.8 | 32.6 | 4.0 | 219 |
+
+Initializing builds 3.0 MB in 10,000 blocks; 85 % are the word tables of the 33 regular expressions, which are constants.
+As finished data they save up to 2.6 MB per instance and a part of the 3.1 ms. Most of a start is the engine compiling
+functions at their first call, which finished data does not change.
+
+What follows:
+
+- Item 3 is not supported as it stands: small arrays and their storage are 3 % of what Acorn allocates. The small objects
+  that cost memory are property descriptors. Compact records avoid them, but none of the 24 benchmarks gets any.
+- Item 4 is worth it for memory first and for time second.
+
 ### Reused and removed
 
 | Prototype part | Fate |

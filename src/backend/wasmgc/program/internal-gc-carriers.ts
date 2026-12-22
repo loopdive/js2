@@ -13,7 +13,7 @@ import { specializeNumberRegions } from "./number-regions.js";
 import { fusePropertyReads } from "./fused-property-read.js";
 import { outlineFailureArms } from "./cold-branches.js";
 
-/** Complete the backend-only projection before the compiler encodes its standalone module. */
+/** The passes over a whole program, before its backend decides how objects are stored. */
 export function finalizeInternalGcProgram<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
 >(mod: M, profiling?: PropertyReadTrainingRequest<M>): M {

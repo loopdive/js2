@@ -1195,7 +1195,6 @@ function materializePhysicalProgram(
 
   // 1. Reserve every physical resource before any body is lowered.
   const module = createEmptyModule();
-  const linear = accepted.options.backend === "linear";
   const reservations = new PhysicalModuleReservations(module, "neutral");
   const functionsByKey = new Map<string, CallableReservation>();
   const globalsByKey = new Map<string, GlobalReservation | GlobalImportReservation>();

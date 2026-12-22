@@ -12,9 +12,13 @@ import {
   requiredPreparedAbortBodies,
   requiredPreparedEmission,
 } from "../src/test262/test262-prepared-entry.js";
+import { laneOptions } from "./helpers/backend-parity.js";
+import { BACKENDS } from "./helpers/neutral-programs.js";
 
-it("trains a constant-key read and preserves current descriptors, prototype receivers, collisions, primitives and numeric consumers", async () => {
-  const script = `
+it.each(BACKENDS)(
+  "%s trains a constant-key read and preserves current descriptors, prototype receivers, collisions, primitives and numeric consumers",
+  async (backend) => {
+    const script = `
     function readLeft(value) { return value.left; }
     function readRight(value) { return value.right; }
     function readLength(value) { return value.length; }
@@ -57,46 +61,47 @@ it("trains a constant-key read and preserves current descriptors, prototype rece
     Object.defineProperty(child,"left",{get:function () {getters++;return this.marker+4;}});
     out += ":" + readLeft(child) + ":" + getters;
   `;
-  const source = script + "\nif(out!==" + JSON.stringify(runInNewContext(script + "\nout")) + ") throw 1;";
-  const build = async (propertyReadProfiling?: PropertyReadProfiling) => {
-    // Let the test worker service its RPC channel between synchronous compilation phases.
-    await new Promise<void>((ready) => setImmediate(ready));
-    return compile(source, {
-      backend: "wasmgc",
-      target: "standalone",
-      wholeProgram: { kind: "prepared-program-required", version: 1 },
-      allowJs: true,
-      fileName: "test.js",
-      scriptGoal: true,
-      sourceMap: false,
-      optimize: false,
-      skipSemanticDiagnostics: true,
-      deferTopLevelInit: true,
-      ...(propertyReadProfiling && { propertyReadProfiling }),
-    });
-  };
-  const execute = (result: Awaited<ReturnType<typeof build>>) => {
-    expect(result.errors.map((e) => e.message)).toEqual([]);
-    expect(requiredPreparedEmission(result)).toBeDefined();
-    expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = new WebAssembly.Module(result.binary);
-    expect(WebAssembly.Module.imports(mod)).toEqual([]);
-    const instance = new WebAssembly.Instance(mod, {});
-    (instance.exports.__module_init as () => void)();
-    return instance;
-  };
-  const plain = await build();
-  const baseline = execute(plain);
-  expect(() => collectPropertyReadProfile(baseline)).toThrow(/training exports/);
-  const training = execute(await build({ mode: "instrument" }));
-  const profile = collectPropertyReadProfile(training);
-  expect(profile.moduleSha256).toBe(createHash("sha256").update(plain.binary).digest("hex"));
-  expect(profile.sites.some(([calls, hits]) => calls >= 256 && hits >= calls * 0.98)).toBe(true);
-  const trained = await build({ mode: "use", profile });
-  const result = execute(trained);
-  expect(Object.keys(result.exports)).toEqual(Object.keys(baseline.exports));
-  expect(createHash("sha256").update(trained.binary).digest("hex")).not.toBe(profile.moduleSha256);
-  const unrelated = await build({ mode: "use", profile: { ...profile, moduleSha256: "0".repeat(64) } });
-  expect(unrelated.success).toBe(false);
-  expect(unrelated.errors.map((e) => e.message).join(" ")).toMatch(/different compiler output/);
-}, 180_000);
+    const source = script + "\nif(out!==" + JSON.stringify(runInNewContext(script + "\nout")) + ") throw 1;";
+    const build = async (propertyReadProfiling?: PropertyReadProfiling) => {
+      // Let the test worker service its RPC channel between synchronous compilation phases.
+      await new Promise<void>((ready) => setImmediate(ready));
+      return compile(source, {
+        ...laneOptions(backend),
+        wholeProgram: { kind: "prepared-program-required", version: 1 },
+        allowJs: true,
+        fileName: "test.js",
+        scriptGoal: true,
+        sourceMap: false,
+        optimize: false,
+        skipSemanticDiagnostics: true,
+        deferTopLevelInit: true,
+        ...(propertyReadProfiling && { propertyReadProfiling }),
+      });
+    };
+    const execute = (result: Awaited<ReturnType<typeof build>>) => {
+      expect(result.errors.map((e) => e.message)).toEqual([]);
+      expect(requiredPreparedEmission(result)).toBeDefined();
+      expect(requiredPreparedAbortBodies(result)).toEqual([]);
+      const mod = new WebAssembly.Module(result.binary);
+      expect(WebAssembly.Module.imports(mod)).toEqual([]);
+      const instance = new WebAssembly.Instance(mod, {});
+      (instance.exports.__module_init as () => void)();
+      return instance;
+    };
+    const plain = await build();
+    const baseline = execute(plain);
+    expect(() => collectPropertyReadProfile(baseline)).toThrow(/training exports/);
+    const training = execute(await build({ mode: "instrument" }));
+    const profile = collectPropertyReadProfile(training);
+    expect(profile.moduleSha256).toBe(createHash("sha256").update(plain.binary).digest("hex"));
+    expect(profile.sites.some(([calls, hits]) => calls >= 256 && hits >= calls * 0.98)).toBe(true);
+    const trained = await build({ mode: "use", profile });
+    const result = execute(trained);
+    expect(Object.keys(result.exports)).toEqual(Object.keys(baseline.exports));
+    expect(createHash("sha256").update(trained.binary).digest("hex")).not.toBe(profile.moduleSha256);
+    const unrelated = await build({ mode: "use", profile: { ...profile, moduleSha256: "0".repeat(64) } });
+    expect(unrelated.success).toBe(false);
+    expect(unrelated.errors.map((e) => e.message).join(" ")).toMatch(/different compiler output/);
+  },
+  180_000,
+);

@@ -14,13 +14,10 @@ interface Program {
   readonly right: number;
   /** A subtype of `left`. */
   readonly child: number;
-  /** Sequences of left records, with and without null. */
+  /** A sequence of left records. */
   readonly links: number;
-  readonly lefts: number;
   /** `[i32] -> []`, throws unless the operand is zero. */
   readonly throwIf: number;
-  /** `[left] -> [left]`, answers its operand; neither is null. */
-  readonly same: number;
 }
 const [X, Y, HELD, LINK, LINKS, NUMBER, COUNT, SUM] = [1, 2, 3, 4, 5, 6, 7, 8];
 const get = (index: number): NeutralInstr => ({ op: "local.get", index });
@@ -35,9 +32,8 @@ const when = (then: NeutralInstr[], otherwise?: NeutralInstr[]): NeutralInstr =>
 });
 
 /**
- * One exported function `f: [i32] -> [i32]`. `X` and `Y` hold any object, `LINK` a left record or null and `LINKS` a
- * sequence of those. The types of `HELD`, a left record, and `NUMBER`, a number, are declared without null: output widens
- * them, as those of every Prepared program.
+ * One exported function `f: [i32] -> [i32]`. `X` and `Y` hold any object, `HELD` and `LINK` a left record, `LINKS` a
+ * sequence of those and `NUMBER` a number. Each may be null, as output declares every reference.
  */
 function build(body: (program: Program) => NeutralInstr[]): (tx: PhysicalModuleReservations) => void {
   return (tx) => {
@@ -57,27 +53,23 @@ function build(body: (program: Program) => NeutralInstr[]): (tx: PhysicalModuleR
       role: "number",
     }).typeIndex;
     const links = sequence("links", nullable(left));
-    const held: ValType = { kind: "ref", typeIdx: left };
-    const lefts = sequence("lefts", held);
     tx.reserveTag("thrown", { params: [], results: [] }, { kind: "internal", name: "thrown" });
     const throwIf = tx.reserveFunction("throwIf", "throwIf", { params: [I32], results: [] });
-    const same = tx.reserveFunction("same", "same", { params: [held], results: [held] });
     const f = tx.reserveFunction("f", "f", { params: [I32], results: [I32] });
     tx.freezeReservations();
     tx.defineExport("export:f", "f", f);
     tx.fillFunction(throwIf, { locals: [], body: [INPUT, when([{ op: "throw", tagIdx: 0 }])] });
-    tx.fillFunction(same, { locals: [], body: [get(0)] });
     const any: ValType = { kind: "anyref" };
     tx.fillFunction(f, {
       locals: [
         ...["x", "y"].map((name) => ({ name, type: any })),
-        { name: "held", type: held },
+        { name: "held", type: nullable(left) },
         { name: "link", type: nullable(left) },
         { name: "links", type: nullable(links) },
-        { name: "number", type: { kind: "ref", typeIdx: number } },
+        { name: "number", type: nullable(number) },
         ...["count", "sum"].map((name) => ({ name, type: I32 })),
       ],
-      body: body({ left, right, child, links, lefts, throwIf: throwIf.handle, same: same.handle }),
+      body: body({ left, right, child, links, throwIf: throwIf.handle }),
     });
   };
 }
@@ -252,13 +244,8 @@ const DECLARED: Record<string, (program: Program) => NeutralInstr[]> = {
   ],
   "the null of a type is null among all objects": () => [get(LINK), set(X), ...isNull(X)],
   "a record is not of a subtype": (p) => [...newLeft(p), { op: "object.is", type: p.child }],
-  "a parameter without null has none": (p) => [
-    ...newLeft(p),
-    { op: "call", funcIdx: p.same },
-    { op: "record.get", type: p.left, field: 0 },
-  ],
-  "a variable without null is null until it is set": () => isNull(HELD),
-  "and so is one that holds a whole value": () => isNull(NUMBER),
+  "a variable is null until it is set": () => isNull(HELD),
+  "and so is one of whole values": () => isNull(NUMBER),
   "reading through it traps": readHeld,
   "it is set where the same condition holds": (p) => [
     INPUT,
@@ -319,7 +306,7 @@ describe("#8445 a declared type is not taken for more than it says", () => {
   it.each(Object.entries(DECLARED))("%s", (_name, body) => expectAgreement(body));
 });
 
-/** The program in linear memory with its types as declared. */
+/** The program in linear memory. */
 function lowered(program: (tx: PhysicalModuleReservations) => void) {
   const module = createEmptyModule();
   const tx = new PhysicalModuleReservations(module, "neutral");
@@ -376,14 +363,14 @@ describe("#8445 a proven fact is not tested again", () => {
       { tests: 1, traps: 1 },
     ],
     [
-      "a variable without null that a loop assigns",
+      "null in a variable, but in the loop that assigns it",
       (p) => [
         ...newLeft(p),
         set(HELD),
         loop(...readHeld(p), { op: "drop" }, ...newLeft(p), set(HELD), ...countDown, { op: "br_if", depth: 0 }),
         ...readHeld(p),
       ],
-      { tests: 0, traps: 0 },
+      { tests: 0, traps: 1 },
     ],
     [
       "two casts behind a condition with and",
@@ -548,30 +535,45 @@ describe("#8445 a proven fact is not tested again", () => {
 // Behind output, only a program pass declares a type without null, and linear memory relies on it. So a program that may
 // bring null there is refused, as WasmGC refuses it.
 describe("#8445 null does not get where the declared type has none", () => {
-  it("in a variable", () => {
-    expect(() => emitted(() => [get(LINK), set(HELD), constant(0)])).toThrow("may be null is used as");
-  });
-  it("in a new sequence", () => {
-    const body = ({ lefts }: Program): NeutralInstr[] => [INPUT, { op: "sequence.new_default", type: lefts }];
-    expect(() => emitted((p) => [...body(p), { op: "sequence.length" }])).toThrow("are never null");
-  });
-  it.each<[string, (left: number, lefts: number) => NeutralInstr[], string]>([
-    ["in a global", (left) => [{ op: "object.null", type: left }], "may be null is used as"],
+  interface Types {
+    /** A record without null, and a sequence of them. */
+    readonly held: { readonly kind: "ref"; readonly typeIdx: number };
+    readonly sequence: { readonly kind: "ref"; readonly typeIdx: number };
+  }
+  type Place = (types: Types) => { global?: [ValType, NeutralInstr[]]; local?: ValType; body?: NeutralInstr[] };
+  it.each<[string, Place, string]>([
+    ["in a variable", ({ held }) => ({ local: held }), "a variable starts as null"],
     [
-      "in a sequence a global starts with",
-      (_, lefts) => [constant(1), { op: "sequence.new_default", type: lefts }],
+      "in a new sequence",
+      ({ sequence: { typeIdx } }) => ({
+        body: [constant(1), { op: "sequence.new_default", type: typeIdx }, { op: "drop" }],
+      }),
       "are never null",
     ],
-  ])("%s", (name, initializer, message) => {
+    [
+      "in a global",
+      ({ held }) => ({ global: [held, [{ op: "object.null", type: held.typeIdx }]] }),
+      "may be null is used as",
+    ],
+    [
+      "in a sequence a global starts with",
+      ({ sequence }) => ({
+        global: [sequence, [constant(1), { op: "sequence.new_default", type: sequence.typeIdx }]],
+      }),
+      "are never null",
+    ],
+  ])("%s", (_name, place, message) => {
     const program = (tx: PhysicalModuleReservations): void => {
       const fields = [{ name: "value", type: I32, mutable: true }];
-      const left = tx.reserveType("left", { kind: "struct", name: "left", superTypeIdx: -1, fields }).typeIndex;
-      const element: ValType = { kind: "ref", typeIdx: left };
-      const lefts = tx.reserveType("lefts", { kind: "array", name: "lefts", element, mutable: true }).typeIndex;
-      const type: ValType = { kind: "ref", typeIdx: name === "in a global" ? left : lefts };
-      const global = tx.reserveGlobal("held", "held", type, true);
+      const record = tx.reserveType("record", { kind: "struct", name: "record", superTypeIdx: -1, fields });
+      const held = { kind: "ref", typeIdx: record.typeIndex } as const;
+      const sequence = tx.reserveType("sequence", { kind: "array", name: "sequence", element: held, mutable: true });
+      const { global, local, body = [] } = place({ held, sequence: { kind: "ref", typeIdx: sequence.typeIndex } });
+      const target = global && tx.reserveGlobal("held", "held", global[0], true);
+      const f = tx.reserveFunction("f", "f", { params: [], results: [] });
       tx.freezeReservations();
-      tx.fillGlobal(global, initializer(left, lefts));
+      if (target) tx.fillGlobal(target, global[1]);
+      tx.fillFunction(f, { locals: local ? [{ name: "held", type: local }] : [], body });
     };
     expect(() => lowered(program)).toThrow(message);
   });

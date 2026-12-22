@@ -4,39 +4,43 @@ import { compile } from "../src/test262/test262-prepared-entry.js";
 import type { ValType } from "../src/wasm/model/instructions.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
+import { laneOptions } from "./helpers/backend-parity.js";
 import { BACKENDS, constant, I32, INPUT, instantiate, nullable, outcome, run } from "./helpers/neutral-programs.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 
-const ANY: ValType = { kind: "anyref" };
-
 describe("#8456 linear memory runs the program passes", () => {
-  it("and gets the guarded method calls WasmGC gets", async () => {
+  it("and gets the compact records and guarded method calls WasmGC gets", async () => {
     const source = `
       "use strict";
-      function Link(value) { this.value = value; this.next = null; }
+      function Link(value) { this.value = value; this.next = null; this.last = false; }
+      function link(value) { return new Link(value); }
       Link.prototype.sum = function () { return this.next ? this.value + this.next.sum() : this.value; };
-      var list = null;
-      for (var i = 1; i <= 4; i++) { var link = new Link(i); link.next = list; list = link; }
-      if (list.sum() !== 10) throw 1;
-      list.next = null;
-      if (list.sum() !== 4) throw 2;
-      Link.prototype.sum = function () { return -1; };
-      if (list.sum() !== -1) throw 3;`;
-    const calls = [];
-    for (const [backend, target] of [["wasmgc", "standalone"] as const, ["linear", "linear"] as const]) {
-      const result = await compile(source, { ...runnerOptions(), backend, target }, undefined, "refuse");
+      var list = link(1);
+      list.next = link(2);
+      if (list.sum() !== 3 || list.next.value !== 2) throw 1;
+      Object.defineProperty(Link.prototype, "sum", { value: function () { return -1; } });
+      if (list.sum() !== -1) throw 2;
+      // The pass for compact records declines most small programs. With what follows it takes this one.
+      var length = 0;
+      function keys(value) {
+        var names = Object.keys(value);
+        for (var i = 0; i < names.length; i++) length += names[i].length;
+      }
+      keys(list);
+      if (length !== 13) throw 3;
+      new String("wrapper");`;
+    const added = [];
+    for (const backend of BACKENDS) {
+      const result = await compile(source, { ...runnerOptions(), ...laneOptions(backend) }, undefined, "refuse");
       expect(result.errors.filter(({ severity }) => severity !== "warning")).toEqual([]);
       instantiate(result.binary).__module_init!();
-      calls.push(
-        new Set(
-          Buffer.from(result.binary)
-            .toString("latin1")
-            .match(/__guarded_method_\d+/g),
-        ),
-      );
+      const names = Buffer.from(result.binary).toString("latin1");
+      added.push(new Set(names.match(/__create_compact_record|__guarded_method_\d+/g)));
     }
-    expect(calls[0]!.size).toBeGreaterThan(0);
-    expect(calls[1]).toEqual(calls[0]);
+    expect([...added[0]!]).toEqual(
+      expect.arrayContaining(["__create_compact_record", expect.stringMatching(/^__guarded/)]),
+    );
+    expect(added[1]).toEqual(added[0]);
   });
 });
 
