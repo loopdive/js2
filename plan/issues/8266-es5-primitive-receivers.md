@@ -130,6 +130,16 @@ after is the same base with this change.
   it red. This change must edit that file for its `(1).constructor` row, and the pre-push hook runs every changed root
   test file, so the row is fixed here.
 
+### Merges with main (2026-12-22)
+
+- With #8294 (main 3b72c19bb3): its `exec`/`test` arm in `primitiveRealmMethodCall` is dropped, because the filter it
+  extended is gone here. Every method name of a primitive takes the carrier route, so `tests/issue-8294-primitive-regexp-methods.test.ts`
+  passes without it.
+- With #8269 (main cf1d8e8887): `dynamicLeaves` keeps main's plan-based answer for a direct call and this change's
+  primitive method call, both behind the one `prepared` lane test.
+- Rerun on the merged state (label `d22-targets`): 18 of the 22 target files pass; the 4 others are the C-fnproto
+  refusals above.
+
 ### Follow-ups (not filed: the id allocator's open-PR scan was unavailable on 2026-12-21)
 
 - Planning: let the carrier leaves (`producesCarrier`) see a receiver the lowering boxes onto the carrier (a raw

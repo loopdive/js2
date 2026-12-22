@@ -116,6 +116,7 @@ export interface SourceUnitLowering {
     | "privateEvalSites"
     | "syntaxErrorEvalSites"
     | "syntaxErrorFunctionSites"
+    | "guardedCalls"
     | "functionSites"
     | "completionSources"
     | "lexicalBlockEvalSources"
@@ -287,6 +288,7 @@ function lowerUnitOnce(
       if (ts.isCallExpression(site) && syntaxErrorEvalSites.has(site)) return "Invalid eval source";
       return syntaxErrorFunctionSites.has(site) ? "Invalid function source" : undefined;
     },
+    guardFunctionCall: (site) => lowering.literalCode.guardedCalls?.has(site) === true,
     literalFunctionUnit: (site) => {
       const source = lowering.literalCode.functionSites.get(site);
       return source && sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source));
