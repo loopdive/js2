@@ -193,7 +193,7 @@ const ITERATOR_INTERFACES: ReadonlySet<string> = new Set(["Iterator", "IteratorO
 /**
  * (#8371) Whether `member` may read a property of an iterator or of %Iterator%: not where `checker` finds it declared
  * by another type (an Array's `map`, `Array.from`, a property of the program's). Where the value is an iterator all the
- * same, its call is the built-in caller's named abort.
+ * same, its call aborts: by name where the program holds the built-in caller, else by a bare `unreachable`.
  */
 const mayReadIteratorMember =
   (checker: ts.TypeChecker) =>
@@ -902,6 +902,7 @@ function receiverBindings(
   readonly observesNewTarget: boolean;
   readonly coercesReceiver: boolean;
 } {
+  const receiverFreeEval = new Set([...(code.syntaxErrorEvalSites ?? []), ...(code.privateEvalSites?.keys() ?? [])]);
   const checksEval =
     (code.completionSources?.size ?? 0) > 0 ||
     (literalEvalSites(code).length > 0 &&
@@ -926,7 +927,7 @@ function receiverBindings(
         !code.isolatedEvalOwners?.has(node) &&
         functionCodeStrict !== true &&
         readsAmbientThisGlobal(node) &&
-        ownThisEscapes(node, GLOBAL_ALIASES, code.syntaxErrorEvalSites, code.evalCalls);
+        ownThisEscapes(node, GLOBAL_ALIASES, receiverFreeEval, code.evalCalls);
     }
     ts.forEachChild(node, visit);
   };

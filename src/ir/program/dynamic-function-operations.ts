@@ -141,7 +141,7 @@ export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
  * replaces the new object.
  *
  * (#7844) Where the program observes new.target (`observesNewTarget`), the call is the last step after the callee is
- * recorded (`js.closure.publish-construct`): the callee's entry takes the record as its new.target, and a class's
+ * recorded (`js.closure.publish-construct`): the callee's entry takes the saved newTarget, and a class's
  * [[Call]] without one throws (`function-declaration-values.ts`).
  *
  * IsConstructor is the function-kind test, then (#7354 O2) the function object's own answer
@@ -293,7 +293,7 @@ export function ordinaryConstruct(
     return [
       ...readPrototype(prototype),
       ...createLinked(b, instr, prototype, (s) => [realmCall("js.object.create-default", [], s)])(object),
-      ...(b.program.observesNewTarget ? [closureCall(IR_CLOSURE_PUBLISH_CONSTRUCT, [callee], null)] : []),
+      ...(b.program.observesNewTarget ? [closureCall(IR_CLOSURE_PUBLISH_CONSTRUCT, [callee, newTarget], null)] : []),
       ...invoke(callee, object, answer),
       ...isObject.instrs,
       b.branch(
@@ -368,7 +368,7 @@ type BuiltinConstruct = (target: IrValueId, newTarget: IrValueId) => Arm;
  * (#7979) §28.1.2 Reflect.construct(target, argumentsList, newTarget) after its operands: IsConstructor(target), then
  * IsConstructor(newTarget) where one is passed, then `withList`'s CreateListFromArrayLike and [[Construct]] of the
  * target over that list. A bound constructor substitutes its target only for a matching newTarget.
- * `builtin` is the [[Construct]] of a built-in target; a distinct observable newTarget is refused.
+ * `builtin` is the [[Construct]] of a built-in target.
  */
 export function reflectConstruct(
   b: Builders,
@@ -408,23 +408,7 @@ function constructList(
       (callee, object, answer) => callWithList(callee, object)(args)(answer),
       nt,
     );
-    const checked: Arm =
-      !b.program.observesNewTarget || nt === fn
-        ? construct
-        : (s) => {
-            const same = b.fresh();
-            return [
-              b.intrinsic(instr, "js.value.strict_eq", [nt, fn], same),
-              b.branch(
-                same,
-                construct,
-                (t) => b.abort(instr, "Reflect.construct with a newTarget other than the target", t),
-                s,
-                CARRIER,
-              ),
-            ];
-          };
-    const invoke = whereSourceClosure(b, fn, checked, builtin(fn, nt));
+    const invoke = whereSourceClosure(b, fn, construct, builtin(fn, nt));
     const valid = nonConstructor ? constructorBit(b, fn, invoke, nonConstructor) : invoke;
     return [...(walk?.instrs ?? []), ...valid(r)];
   };

@@ -6,6 +6,14 @@
 - Start with [MEMORY.md](.claude/memory/MEMORY.md), then read any task-relevant files in the same directory.
 - Treat those memory files as repo-specific operating context, especially around test262 workflow, agent coordination, cleanup rules, and user preferences.
 
+## Test262 scope in every PR
+
+Include `Test262-Editions: default` in every PR body, even when skipping the
+template. The default is the earliest edition below 100% standalone IR pass
+rate. For later editions replace `default` with an inclusive bound such as
+`<=ES2015` or an exact list such as `ES5, ES2017`. Report actual runs separately.
+See [CLAUDE.md](CLAUDE.md#test262-scope-in-every-pr).
+
 ## IR-only development policy
 
 - Development of the old direct-AST compilation path is frozen. Follow

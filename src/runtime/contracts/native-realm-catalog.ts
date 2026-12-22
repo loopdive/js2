@@ -704,7 +704,7 @@ const MATH: PlainObject = {
   methods: Object.entries(MATH_METHOD_LENGTHS).map(
     ([name, length]): Method => [name, length, mathRequires[name] ?? ["ToNumber"]],
   ),
-  nativeMethods: REALM_MATH_ALGORITHMS,
+  nativeMethods: [...REALM_MATH_ALGORITHMS, "atan2"],
   tagged: true,
   constants: MATH_CONSTANTS.map((name) => data(name, { kind: "number", value: Math[name] }, false, false)),
   initialStringKeys: mathInitialKeys,
@@ -829,6 +829,7 @@ const globalValueProperties = [
   data("NaN", { kind: "number", value: NaN }, false, false),
   data("Infinity", { kind: "number", value: Infinity }, false, false),
   data("undefined", { kind: "undefined" }, false, false),
+  reference("Function", "%Function%"),
   reference(JSON_OBJECT.name, intrinsicId(JSON_OBJECT.name)),
 ];
 const globalObjectRow: NativeRealmIntrinsic = {
@@ -1550,6 +1551,7 @@ function collectionRows({ name, weak, members: list, aliases = [] }: KeyedCollec
       ...methodProperties(parent, methods),
       ...aliases.map(([alias, target]) => reference(alias, realmMethodId(parent, target))),
       ...size.map((getter) => accessor("size", getter)),
+      toStringTag(name),
     ]),
     ...members(parent, methods),
     ...size.map((getter) => nativeGetter(getter, "size", `${parent}.size`)),
@@ -1690,16 +1692,16 @@ function generatorRows(): NativeRealmIntrinsic[] {
     ),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
-/**
- * (#8114) §23.1.5.2: %ArrayIteratorPrototype%, whose own properties are `next` and its @@toStringTag, and the row of
- * `next`, each held on its own; (#8126) §24.1.5.2, §24.2.5.2: %MapIteratorPrototype% and %SetIteratorPrototype% alike;
- * (#8129) §22.1.5.1: %StringIteratorPrototype% alike; (#8371) the iterators made over another, with `return`.
- */
 interface IteratorObjectMethods {
   readonly names?: readonly string[];
   /** What a method requires of the objects it iterates over. */
   readonly iterates?: readonly string[];
 }
+/**
+ * (#8114) §23.1.5.2: %ArrayIteratorPrototype%, whose own properties are `next` and its @@toStringTag, and the row of
+ * `next`, each held on its own; (#8126) §24.1.5.2, §24.2.5.2: %MapIteratorPrototype% and %SetIteratorPrototype% alike;
+ * (#8129) §22.1.5.1: %StringIteratorPrototype% alike; (#8371) the iterators made over another, with `return`.
+ */
 function iteratorObjectRows(
   { prototype, tag }: { readonly prototype: string; readonly tag?: string },
   { names = ITERATOR_OBJECT_METHODS, iterates = [] }: IteratorObjectMethods = {},
@@ -1723,10 +1725,7 @@ interface BufferConstructorRow {
   readonly statics?: readonly Method[];
   readonly aliases?: readonly string[];
 }
-/**
- * §25.1.4-6 and §25.3.2-4. Derive prototype keys from the actual descriptors, including shared functions.
- * Unmodelled keys appear only in initialStringKeys so reads abort instead of silently missing.
- */
+/** §25.1, §25.3. Unmodelled keys belong only in initialStringKeys so reads abort instead of silently missing. */
 function bufferRows(
   owner: BufferAccessorOwner,
   { length, requires, statics = [], aliases }: BufferConstructorRow,
@@ -1740,6 +1739,7 @@ function bufferRows(
       return name === "Symbol.toStringTag" ? symbolKeyed(property, name) : property;
     }),
     ...methodProperties(`${owner}.prototype`, methods),
+    ...(owner === "TypedArray" ? [] : [toStringTag(owner)]),
     ...(owner === "TypedArray" ? [reference("toString", realmMethodId("Array.prototype", "toString"))] : []),
   ];
   const keys = prototype.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
