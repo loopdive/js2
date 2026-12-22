@@ -219,3 +219,32 @@ would be decided twice, by different evidence. The cost is that `name = 5` and `
 
 This corrects two statements above and in the PR text: that no program main runs correctly was lost, and that no
 compiler throw was left. The 266 probe programs had no such name written from a function.
+
+Measured with that fix (2026-12-22, local box), at 8547f49a64 (merged with main 6609241946) unless a line says otherwise:
+
+- Cluster and neighbours, run `ures-m7` (`ures-m7-results-c{0..2}.jsonl`): cluster **9 of 9**, neighbours **238 of 304**.
+  Against run `ures-m5` no pass is lost; `statements/function/S13.2.2_A8_T2.js` fail → pass (it still failed at
+  429b43ae5d, run `ures-m6`, so the gain came with the last merge of main) and `call/tco-call-args.js`
+  `compile_error` → fail.
+- Declaration sweep: 12 names lib.dom declares (`name`, `length`, `closed`, `origin`, `event`, `parent`, `status`, `top`,
+  `self`, `Event`, `Node`, `Text`) × 33 declarations (none, `var`, `let`, `const`, function, class, enum-like, catch
+  parameter, parameter, destructuring; top-level and nested) × 13 read and write forms × 3 positions, 15,444 programs
+  compared with node; main is asked where the branch differs. At 27c67a5433 against main b8631823f1: 6,483 agree, 684 throw
+  in node and are left out, the rest are refused or abort; **no wrong answer, no compiler throw, no program main runs
+  correctly lost**. The fix source is unchanged since, but main's #8352 touched the same file, so at 8547f49a64 every
+  seventh program and all 2,376 of the two shorthand forms (`({ name } = …)`, `{ name }`) ran again: same result.
+  The same sweep of `name` and `closed` with the rule still in finds wrong answers and compiler throws within its first
+  600 programs.
+- In 506 of the 15,444 main refuses the program at an outer `typeof name`, which this branch answers, and the function
+  body then aborts. Without that `typeof`, all 506 abort on main too.
+- Write in one place, read from another function: 2,592 more programs over the same names at 8547f49a64. Every row that
+  does not agree with node ends alike on main 6609241946: 370 agree, 182 are wrong and 15 make the compiler throw on
+  both. **A defect of main this change leaves as found:** `var name = "x"; function f() { return name; } name = "y";`
+  makes `f()` answer a wrong value, as does a `let`, or a write in a function that never runs. It needs its own issue.
+- The 216 programs of the second review: 116 agree with node, 80 on main; none lost, no compiler throw. The ten wrong
+  answers are main's too, of the kind just named.
+- JS-host lane, `byte-diff-corpus.mts` (`STRIDE=200`, 320 compiles per tree) at 429b43ae5d against main 280badb5e3:
+  0 rows differ. Not repeated after the last merge.
+- Unit tests: `issue-8403` 27/27 (16 rows fail with the previous `script-var-properties.ts`),
+  `issue-7471-prepared-delete` 39/39, `issue-7354-o5-for-in` 28/28, `issue-7932` 6/6, `issue-8352` 4/4. The 26
+  neighbouring files of the first round at 429b43ae5d: the same seven fail, on the same rows.
