@@ -75,7 +75,10 @@ a5bd8aaf1f: PR 8529 (ca51a273bb) merged with main 1fe6d49b91, without this chang
 - Control set: 90 files that passed on e5731fa4c2, from DataView, TypedArray, Uint8Array, Object, Array, Promise and
   `language`. 88 pass, 2 are negative tests the census skips.
 - `scripts/prepared-byte-identity.mts`: the output for all 805 proving programs is the same on base and head (748
-  compile). Six small programs with buffers, views, or own properties called `transfer` or `detached` are the same too.
+  compile). So are five small programs with buffers, views, or own properties called `transfer` or `detached`. A
+  program with a SharedArrayBuffer keeps its size; three bytes differ, the numbers of three selectors that now come
+  after the five new ones. Repeated at 9e3abb7842, after the selectors moved beside their family. The census ran before
+  that move.
 
 **Left for the next steps**
 
