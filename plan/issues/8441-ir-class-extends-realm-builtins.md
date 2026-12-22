@@ -1,10 +1,11 @@
 ---
 id: 8441
 title: "Prepared IR path: a class that extends a realm built-in — super(…) makes its object, and its species"
-status: in-progress
+status: done
 assignee: ttraenkler/claude-ir-class-extends-builtins
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
@@ -81,3 +82,19 @@ the refusals pinned in `tests/issue-8441-ir-class-extends-builtins.test.ts`.
   prototype fallback for an `other.prototype` that is no object must then be the built-in's own prototype, not
   Object.prototype.
 - `new RegExp(value)` in a program that names `Symbol` stays refused, so a RegExp subclass there is too.
+
+## Result
+
+Measured 2026-12-22, `scripts/ir-census/prepared-census.mts --harness real`, base main 999d893268 for the ES2015 rows and
+cf1d8e8887 for the others, head this branch with main cf1d8e8887 merged:
+
+| Files                                             | Main       | This change | Lost |
+| ------------------------------------------------- | ---------- | ----------- | ---- |
+| the 145 files with `extends <realm constructor>`  | 7 pass     | 99 pass     | 0    |
+| 319 related ES2015 files                          | 224 pass   | 260 pass    | 0    |
+| ES5 guard, 1,199 of 1,200 random ES5 edition files | 1,068 pass | 1,068 pass  | 0    |
+
+`scripts/prepared-byte-identity.mts`: all 805 programs identical to main cf1d8e8887.
+
+Left in the 145 files: 17 compile errors and 13 failures, among them `extends Function` / `GeneratorFunction`, run-time
+script evaluation, `delete super.x` and `super.x` before `super()`, and Promise combinators over a custom constructor.
