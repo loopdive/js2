@@ -174,3 +174,17 @@ it("a string source copies its indices from a String object, and an empty string
     ),
   ).resolves.toBeDefined();
 }, 360000);
+
+it("a typed array's own keys abort, instead of answering an empty list: spread, rest and Reflect.ownKeys", async () => {
+  for (const read of ["var o = { ...t };", "var { ...r } = t;", "var keys = Reflect.ownKeys(t);"])
+    await abortsAtRunTime(`var t = new Uint8Array([5, 6]); ${read}`, runnerOptions());
+  await agreesWithNode(
+    `
+    var t = new Uint8Array([5, 6]);
+    var { a, ...rest } = { a: 1, b: t[0], c: t.length };
+    var out = Object.keys({ ...rest }).join() + rest.b + rest.c;
+  `,
+    true,
+    runnerOptions(),
+  );
+}, 360000);
