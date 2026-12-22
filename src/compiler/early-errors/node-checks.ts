@@ -1417,9 +1417,9 @@ on([ts.SyntaxKind.GetAccessor], (ctx, node) => {
 });
 
 // ── Setter with wrong param count ──────────────────────────────
-// ES spec: A setter must have exactly one parameter.
+// ES spec: A setter must have exactly one parameter, which is a FormalParameter: no rest parameter (#8383).
 on([ts.SyntaxKind.SetAccessor], (ctx, node) => {
-  if (ts.isSetAccessorDeclaration(node) && node.parameters.length !== 1) {
+  if (ts.isSetAccessorDeclaration(node) && (node.parameters.length !== 1 || node.parameters[0]!.dotDotDotToken)) {
     ctx.addError(node, "Setter must have exactly one formal parameter");
   }
 });

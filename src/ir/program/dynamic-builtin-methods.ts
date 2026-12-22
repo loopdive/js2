@@ -143,9 +143,13 @@ export function requireReceiverBrand(
   whole: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const message = `Method ${prototype}.prototype.${method} called on incompatible receiver`;
+  const message = incompatibleReceiver(prototype, method);
   return requireBrand(b, instr, receiver, receiverKinds(b, receiver, detached), brand, message, whole, result);
 }
+
+/** The TypeError message of `<prototype>.prototype.<method>` called on a receiver without its internal slots. */
+export const incompatibleReceiver = (prototype: string, method: string): string =>
+  `Method ${prototype}.prototype.${method} called on incompatible receiver`;
 
 /**
  * The wrappers' method `name` called on `receiver` through `method`, read under that name (read under another name it
