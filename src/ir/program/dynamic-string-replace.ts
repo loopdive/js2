@@ -17,6 +17,7 @@ import {
   methodAbort,
   ownProtocol,
   requireRegExp,
+  unlessRecompiling,
   unlessRegExpHeir,
   type Unsupported,
 } from "./dynamic-regexp-test.js";
@@ -101,7 +102,9 @@ const regexpReplace =
       const start = b.fresh();
       return [numberConst(0, start), realmCall(contract, [regexp, subject, start, template], r)];
     };
-    const fromLastIndex: Arm = (r) => builtinExec(b, instr, regexp, subject, contract, [template], r);
+    // The realm's loop reads `global` off the matcher, the specification before it converts `lastIndex`.
+    const admit = (index: IrValueId, then: Arm) => unlessRecompiling(b, instr, index, unsupported, then);
+    const fromLastIndex: Arm = (r) => builtinExec(b, instr, regexp, subject, contract, [template], r, admit);
     const templated: Arm = (r) => [
       ...argumentString(b, instr, replacement, template),
       ...ownProtocol(b, regexp, unsupported, byGlobal(b, fromZero, fromLastIndex), r),

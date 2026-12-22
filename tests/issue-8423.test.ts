@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
 
@@ -55,5 +55,39 @@ it("holds compile, exec and test as functions of RegExp.prototype", async () => 
     var exec = RegExp.prototype.exec, test = RegExp.prototype.test;
     var out = [c.name, c.length, d.writable, d.enumerable, d.configurable, exec.call(/b/, "abc").index,
       test.call(/z/, "abc")].join();
+  `);
+}, 180000);
+
+it("never uses a matcher that a conversion between its choice and its use replaced", async () => {
+  const aborts = (method: string, body: string) =>
+    abortsAtRunTime(
+      body,
+      runnerOptions(),
+      `${method} converting an object in a program that calls RegExp.prototype.compile`,
+      freshRealmOut,
+    );
+  await aborts(
+    "String.prototype.split",
+    `var r = /,/, out = "a,b;c;d".split(r, { valueOf: function () { r.compile(";"); return 9; } }).length;`,
+  );
+  await aborts(
+    "RegExp.prototype[Symbol.split]",
+    `var r = /,/, k = Symbol.split, out = r[k]("a,b;c;d", { valueOf: function () { r.compile(";"); return 9; } }).length;`,
+  );
+  await aborts(
+    "String.prototype.replace",
+    `var r = /a/;
+     r.lastIndex = { valueOf: function () { r.compile("a", "g"); return 0; } };
+     var out = "aaa".replace(r, "b");`,
+  );
+  await agrees(`
+    var r = /,/, subject = { toString: function () { r.compile(";"); return "a,b;c;d"; } };
+    var out = [String.prototype.split.call(subject, r, 2).length];
+    r = /a/;
+    out.push("aab".replace(r, { toString: function () { r.compile("b", "g"); return "x"; } }));
+    r = /a/;
+    r.lastIndex = { valueOf: function () { r.compile("(b)", "g"); return 0; } };
+    var m = "aab".match(r);
+    out = out.concat([m.length, m.index, r.lastIndex]).join();
   `);
 }, 180000);
