@@ -13,6 +13,7 @@ import {
   takeFraction,
   takeSign,
 } from "./text-cursor.js";
+import { splitSubSecond } from "./time-record.js";
 
 /** The designators in the order in which they may occur: first those of the date part, then those of the time part. */
 const DESIGNATORS = "YMWDHMS";
@@ -49,6 +50,7 @@ function takeComponents(cursor: TextCursor, amounts: number[], index: number, en
 
 /** The duration of `amounts` and of a fraction below one hour, spread over the units below the one it belongs to. */
 function toSignedDuration(sign: number, amounts: readonly number[], fraction: number): DurationRecord {
+  const { millisecond, microsecond, nanosecond } = splitSubSecond(fraction);
   return {
     years: sign * amounts[0]!,
     months: sign * amounts[1]!,
@@ -57,9 +59,9 @@ function toSignedDuration(sign: number, amounts: readonly number[], fraction: nu
     hours: sign * amounts[4]!,
     minutes: sign * (amounts[5]! + floor(fraction / 6e10)),
     seconds: sign * (amounts[6]! + (floor(fraction / 1e9) % 60)),
-    milliseconds: sign * (floor(fraction / 1e6) % 1000),
-    microseconds: sign * (floor(fraction / 1e3) % 1000),
-    nanoseconds: sign * (fraction % 1000),
+    milliseconds: sign * millisecond,
+    microseconds: sign * microsecond,
+    nanoseconds: sign * nanosecond,
   };
 }
 

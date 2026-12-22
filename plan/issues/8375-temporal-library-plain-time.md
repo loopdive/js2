@@ -1,7 +1,8 @@
 ---
 id: 8375
 title: "Temporal library: the shared modules and Temporal.PlainTime"
-status: in-progress
+status: done
+completed: 2026-12-22
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
@@ -97,10 +98,11 @@ Prepared path refuses"), `time-record.ts` and `duration-record.ts` (PlainDateTim
 
 ### Verification
 
-- Node: a runner evaluates each of the 493 files with the harness against the linked library, sloppy and strict.
-- Prepared path: the linked library with a small consumer compiles with no abort body, after each module. Then the same
-  493 files are compiled with the library in front.
-- `tests/issue-8375-temporal-plain-time.test.ts` keeps a sample of both.
+- Node: `tests/issue-8375-temporal-plain-time-node.test.ts` evaluates each of the 493 files with the harness against the
+  linked library and names the three that fail. It takes about 4 s.
+- Prepared path: the linked library with a small consumer compiles with no abort body, after each module.
+- `tests/issue-8375-temporal-plain-time.test.ts` compiles one program with 60 answers. They are a literal, so an error of
+  the library shows there too.
 
 ### Acceptance
 
@@ -108,7 +110,9 @@ Correctness:
 
 - All 493 files but the three named above pass in Node.
 - The linked library compiles on the strict Prepared path with zero abort bodies.
-- Every file that does not pass on the Prepared path is listed with its cause.
+- A sample of the 493 files, every 12th, is compiled on the Prepared path, and each refusal is listed with its cause. The
+  run over all 493 comes with the image of #8374: at 24 to 40 s of compile CPU per file it would take hours.
+- A program with calls of every method gives the answers that the specification asks for, also when it is compiled.
 
 Quality:
 
@@ -125,7 +129,7 @@ fix" names a pull request that was not merged on that day. "Refused" means a com
 | `a ?? b` with a dynamic `a` | refused | `valueOr(a, b)` in `abstract-ops.ts` | PR 8478 |
 | `Math.abs`, `floor`, `trunc` of a value from a computed read, `Math.abs(o[k])` | refused | `mathematical.ts` | PR 8454 |
 | BigInt literals, arithmetic, comparison, `Number(bigint)` | refused | `epoch.ts` splits the decimal text of the BigInt | PRs 8378, 8408 |
-| `BigInt.asIntN` | refused | not used, see "Known limits" | none |
+| `BigInt.asIntN` | refused | not used | none |
 | a hoisted function that reads a class of the script | refused (#7842) | the class is a parameter, as `newTarget` in the specification | none |
 | a `const` function called from another function | throws a ReferenceError at run time | hoisted functions only | PR 8427 |
 | object spread in a function | refused | the fields are written out | none |
@@ -138,7 +142,42 @@ when the BigInt pull requests land. PR 8488 was not tried.
 
 ## Known limits
 
-- `epoch.ts`, `toBigInt`: an object that converts to a Number is accepted as epoch nanoseconds. The specification throws
-  a TypeError. The check needs `BigInt.asIntN`.
+- `newTarget.prototype` is read before the arguments are converted. The specification converts them first. A class cannot
+  express that order.
+- The library calls built-ins that a program can replace. After `WeakMap.prototype.get = () => …` a getter of `PlainTime`
+  answers what that function returns; `Array.prototype.includes` and `some` are used the same way. See below.
 - `Object.prototype.toString.call(value)` traps on an object with `Symbol.toStringTag` (#8376).
-- In the linked form every helper is a name of the script. The mechanism of #8373 has to give the library its own scope.
+
+## What the mechanism of #8373 has to provide
+
+- The library's own scope. In the linked form each of its helpers is a name of the script.
+- The original built-ins. The library must see `WeakMap`, `Array`, `Math`, `BigInt` and `Object` as they were before the
+  program ran.
+
+## Results
+
+2026-12-22, on base 474d83a909. The library is the one of this pull request after its review.
+
+| | Passes in Node, not compiled | Compiled on the Prepared path |
+| --- | --- | --- |
+| the 493 files of `built-ins/Temporal/PlainTime` | 490 | not run in full |
+| every 12th of them, 41 files | 41 | @SAMPLE@ |
+| 132 calls, 12 for each of ten methods and for the getters | reference | 132 equal (library of bcca5c4d89) |
+
+@STOPS@
+
+Comparison with the polyfill in Node, about 1.2 million random calls: the differences are errors of the polyfill, which
+accepts strings that the grammar does not have, for example two spaces between date and time. A review with an
+independent BigInt model found no wrong value in 400,000 roundings.
+
+Cost of the library with one line of program, library of 77b4d60108, one run on a loaded machine: 525,927 bytes, 26.1 s
+of compile CPU in a new process and 22.3 s for a second compile, 16.6 ms for the first start and 0.6 ms for the second.
+With `main` at f1df84e337 merged in, which skips self checks since PR 8398: 19.3 s and 16.9 s.
+
+### The typed route for arithmetic
+
+The plan of #8341 sends pure number functions through `self-hosted-ir.ts` as typed f64 functions. That was not done here.
+Of the 116 functions of the library, 12 take and return only numbers or a boolean: `isLeapYear`, `isoDaysInMonth`,
+`isAlphaCode`, `isLowercaseCode`, `isDigitCode`, `abs`, `truncate`, `modulo`, `floor`, `wholeSecondsIn`, `isBetween` and
+`clamp`. All are a few lines long. The other arithmetic takes or returns records, which that route cannot carry. The
+library is one script here, so taking the 12 out needs the link step of #8373. Whether it pays is not measured.

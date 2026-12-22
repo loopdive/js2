@@ -42,13 +42,6 @@ export function getOptionsObject(options: unknown): PropertyBag {
   throw new TypeError("options must be an object or undefined");
 }
 
-/** The first steps of every `round` method: a string stands for an options object with that smallestUnit. */
-export function getRoundToOptions(roundTo: unknown): PropertyBag {
-  if (roundTo === undefined) throw new TypeError("options or a smallest unit are required");
-  if (typeof roundTo !== "string") return getOptionsObject(roundTo);
-  return Object.create(null, { smallestUnit: { value: roundTo } });
-}
-
 /** The option as a string, or undefined. A template literal is ToString, which throws for a Symbol. */
 function getStringOption(options: PropertyBag, property: string): string | undefined {
   const value = options[property];
@@ -74,7 +67,7 @@ export function getRoundingModeOption(options: PropertyBag, fallback: RoundingMo
 }
 
 /** GetRoundingIncrementOption. */
-export function getRoundingIncrementOption(options: PropertyBag): number {
+function getRoundingIncrementOption(options: PropertyBag): number {
   const value = options.roundingIncrement;
   if (value === undefined) return 1;
   const increment = toIntegerWithTruncation(value);
@@ -102,16 +95,18 @@ export function getTemporalFractionalSecondDigitsOption(options: PropertyBag): S
   return digits;
 }
 
-/**
- * GetTemporalUnitValuedOption with the default ~unset~, which is undefined here. A plural name yields its unit. The
- * caller validates the category.
- */
-export function getTemporalUnitValuedOption(options: PropertyBag, key: string): TemporalUnit | "auto" | undefined {
-  const value = getStringOption(options, key);
-  if (value === undefined || value === "auto") return value;
+/** The unit that an option's value names, which may be plural. The caller validates the category. */
+function toTemporalUnitValue(value: string, key: string): TemporalUnit | "auto" {
+  if (value === "auto") return value;
   const unit = value.endsWith("s") ? value.slice(0, -1) : value;
   if (temporalUnitCategory(unit) === undefined) throw new RangeError(`${value} is not a valid value for ${key}`);
   return unit as TemporalUnit;
+}
+
+/** GetTemporalUnitValuedOption with the default ~unset~, which is undefined here. */
+export function getTemporalUnitValuedOption(options: PropertyBag, key: string): TemporalUnit | "auto" | undefined {
+  const value = getStringOption(options, key);
+  return value === undefined ? undefined : toTemporalUnitValue(value, key);
 }
 
 /** ValidateTemporalUnitValue with the unit group ~time~. */
@@ -143,4 +138,28 @@ export function getTimeDifferenceSettings(operation: "since" | "until", options:
     roundingMode: operation === "since" ? negateRoundingMode(roundingMode) : roundingMode,
     roundingIncrement,
   };
+}
+
+export interface RoundSettings {
+  readonly smallestUnit: TimeUnit;
+  readonly roundingMode: RoundingMode;
+  readonly roundingIncrement: number;
+}
+
+/**
+ * The steps that a `round` method for time units begins with. A string is the smallestUnit and leaves the other options
+ * absent. The caller validates the increment.
+ */
+export function getTimeRoundSettings(roundTo: unknown): RoundSettings {
+  if (roundTo === undefined) throw new TypeError("options or a smallest unit are required");
+  const options = getOptionsObject(typeof roundTo === "string" ? undefined : roundTo);
+  const roundingIncrement = getRoundingIncrementOption(options);
+  const roundingMode = getRoundingModeOption(options, "halfExpand");
+  const smallestOption =
+    typeof roundTo === "string"
+      ? toTemporalUnitValue(roundTo, "smallestUnit")
+      : getTemporalUnitValuedOption(options, "smallestUnit");
+  const smallestUnit = validateTimeUnitValue(smallestOption);
+  if (smallestUnit === undefined) throw new RangeError("smallestUnit is required");
+  return { smallestUnit, roundingMode, roundingIncrement };
 }

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — the ten components of a duration: reading them from a property bag and checking them.
-import { type PropertyBag, toIntegerIfIntegral, valueOr } from "./abstract-ops.js";
+import { type PropertyBag, readField, toIntegerIfIntegral, valueOr } from "./abstract-ops.js";
 import { abs, truncate } from "./mathematical.js";
 import { type TimeDuration, timeDurationFromComponents } from "./time-duration.js";
 import type { TimeUnit } from "./units.js";
@@ -34,24 +34,18 @@ export function isValidDuration(duration: DurationRecord): boolean {
   return abs(timeDurationFromComponents(duration).seconds + days * 86400) < 2 ** 53;
 }
 
-/** The component `name` of `bag`, or undefined where the property is absent. */
-function readComponent(bag: PropertyBag, name: keyof DurationRecord): number | undefined {
-  const value = bag[name];
-  return value === undefined ? undefined : toIntegerIfIntegral(value);
-}
-
 /** ToTemporalPartialDurationRecord with every absent component set to 0, as ToTemporalDuration uses it. */
 export function toDurationRecord(bag: PropertyBag): DurationRecord {
-  const days = readComponent(bag, "days");
-  const hours = readComponent(bag, "hours");
-  const microseconds = readComponent(bag, "microseconds");
-  const milliseconds = readComponent(bag, "milliseconds");
-  const minutes = readComponent(bag, "minutes");
-  const months = readComponent(bag, "months");
-  const nanoseconds = readComponent(bag, "nanoseconds");
-  const seconds = readComponent(bag, "seconds");
-  const weeks = readComponent(bag, "weeks");
-  const years = readComponent(bag, "years");
+  const days = readField(bag, "days", toIntegerIfIntegral);
+  const hours = readField(bag, "hours", toIntegerIfIntegral);
+  const microseconds = readField(bag, "microseconds", toIntegerIfIntegral);
+  const milliseconds = readField(bag, "milliseconds", toIntegerIfIntegral);
+  const minutes = readField(bag, "minutes", toIntegerIfIntegral);
+  const months = readField(bag, "months", toIntegerIfIntegral);
+  const nanoseconds = readField(bag, "nanoseconds", toIntegerIfIntegral);
+  const seconds = readField(bag, "seconds", toIntegerIfIntegral);
+  const weeks = readField(bag, "weeks", toIntegerIfIntegral);
+  const years = readField(bag, "years", toIntegerIfIntegral);
   const components = [years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds];
   if (components.every((component) => component === undefined)) {
     throw new TypeError("expected an object with at least one duration property");

@@ -18,7 +18,7 @@ export interface TimeRecord {
   readonly nanosecond: number;
 }
 
-export const NANOSECONDS_PER_DAY = 8.64e13;
+const NANOSECONDS_PER_DAY = 8.64e13;
 
 function isBetween(value: number, minimum: number, maximum: number): boolean {
   return value >= minimum && value <= maximum;
@@ -61,16 +61,32 @@ export function nanosecondsSinceMidnight(time: TimeRecord): number {
   return ((seconds * 1e3 + time.millisecond) * 1e3 + time.microsecond) * 1e3 + time.nanosecond;
 }
 
+export interface SubSecond {
+  readonly millisecond: number;
+  readonly microsecond: number;
+  readonly nanosecond: number;
+}
+
+/** The part of a positive count of nanoseconds below one second. */
+export function splitSubSecond(nanoseconds: number): SubSecond {
+  return {
+    millisecond: floor(nanoseconds / 1e6) % 1000,
+    microsecond: floor(nanoseconds / 1e3) % 1000,
+    nanosecond: nanoseconds % 1000,
+  };
+}
+
 /** BalanceTime, for a time given as nanoseconds since midnight: whole days are dropped. */
 export function balanceTime(nanoseconds: number): TimeRecord {
   const time = modulo(nanoseconds, NANOSECONDS_PER_DAY);
+  const { millisecond, microsecond, nanosecond } = splitSubSecond(time);
   return {
     hour: floor(time / 3.6e12),
     minute: floor(time / 6e10) % 60,
     second: floor(time / 1e9) % 60,
-    millisecond: floor(time / 1e6) % 1000,
-    microsecond: floor(time / 1e3) % 1000,
-    nanosecond: time % 1000,
+    millisecond,
+    microsecond,
+    nanosecond,
   };
 }
 

@@ -2,6 +2,7 @@
 //
 // #8375 — exact times: nanoseconds since the epoch, up to 8.64e21 in magnitude. They are held as a time duration (whole
 // seconds and nanoseconds within the second), and BigInt occurs only in this module.
+import { toPrimitive } from "./abstract-ops.js";
 import { abs } from "./mathematical.js";
 import type { TimeDuration } from "./time-duration.js";
 
@@ -19,13 +20,11 @@ function isValidEpochNanoseconds(epoch: EpochNanoseconds): boolean {
 /** The digits of a nanosecond count that are below one second. */
 const FRACTION_DIGITS = 9;
 
-/**
- * ToBigInt. The function BigInt differs from it only where a Number is reached: a Number itself throws here, but an
- * object that converts to a Number is accepted, because the Prepared path does not compile BigInt.asIntN yet.
- */
+/** ToBigInt. The function BigInt accepts a Number too. */
 function toBigInt(value: unknown): bigint {
-  if (typeof value === "number") throw new TypeError("cannot convert a number to a BigInt");
-  return BigInt(value as bigint);
+  const primitive = toPrimitive(value);
+  if (typeof primitive === "number") throw new TypeError("cannot convert a number to a BigInt");
+  return BigInt(primitive as bigint);
 }
 
 /** ToBigInt and IsValidEpochNanoseconds. The digits are split as text: the Prepared path has no BigInt arithmetic. */

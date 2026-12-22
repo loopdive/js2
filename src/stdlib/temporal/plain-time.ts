@@ -5,6 +5,7 @@ import {
   isObject,
   isPartialTemporalObject,
   type PropertyBag,
+  readField,
   toIntegerWithTruncation,
   valueOr,
 } from "./abstract-ops.js";
@@ -14,13 +15,12 @@ import { AUTO_PRECISION, timeRecordToString, toSecondsStringPrecisionRecord } fr
 import { parseTemporalTimeString } from "./iso-parse.js";
 import {
   getOptionsObject,
-  getRoundToOptions,
-  getRoundingIncrementOption,
   getRoundingModeOption,
   getTemporalFractionalSecondDigitsOption,
   getTemporalOverflowOption,
   getTemporalUnitValuedOption,
   getTimeDifferenceSettings,
+  getTimeRoundSettings,
   validateTemporalRoundingIncrement,
   validateTimeUnitValue,
 } from "./options.js";
@@ -56,20 +56,14 @@ function getTimeSlot(item: object): TimeRecord | undefined {
 
 const MIDNIGHT: TimeRecord = { hour: 0, minute: 0, second: 0, millisecond: 0, microsecond: 0, nanosecond: 0 };
 
-/** The property `name` of a time-like object as an integer, or undefined where it is absent. */
-function readTimeField(bag: PropertyBag, name: keyof TimeRecord): number | undefined {
-  const value = bag[name];
-  return value === undefined ? undefined : toIntegerWithTruncation(value);
-}
-
 /** ToTemporalTimeRecord. `absent` gives the fields that `bag` does not have: midnight for a complete record. */
 function toTemporalTimeRecord(bag: PropertyBag, absent: TimeRecord): TimeRecord {
-  const hour = readTimeField(bag, "hour");
-  const microsecond = readTimeField(bag, "microsecond");
-  const millisecond = readTimeField(bag, "millisecond");
-  const minute = readTimeField(bag, "minute");
-  const nanosecond = readTimeField(bag, "nanosecond");
-  const second = readTimeField(bag, "second");
+  const hour = readField(bag, "hour", toIntegerWithTruncation);
+  const microsecond = readField(bag, "microsecond", toIntegerWithTruncation);
+  const millisecond = readField(bag, "millisecond", toIntegerWithTruncation);
+  const minute = readField(bag, "minute", toIntegerWithTruncation);
+  const nanosecond = readField(bag, "nanosecond", toIntegerWithTruncation);
+  const second = readField(bag, "second", toIntegerWithTruncation);
   if ([hour, minute, second, millisecond, microsecond, nanosecond].every((field) => field === undefined)) {
     throw new TypeError("expected an object with at least one time property");
   }
@@ -209,11 +203,7 @@ export class PlainTime {
 
   round(roundTo: unknown): PlainTime {
     const time = requirePlainTime(this);
-    const options = getRoundToOptions(roundTo);
-    const roundingIncrement = getRoundingIncrementOption(options);
-    const roundingMode = getRoundingModeOption(options, "halfExpand");
-    const smallestUnit = validateTimeUnitValue(getTemporalUnitValuedOption(options, "smallestUnit"));
-    if (smallestUnit === undefined) throw new RangeError("smallestUnit is required");
+    const { smallestUnit, roundingMode, roundingIncrement } = getTimeRoundSettings(roundTo);
     validateTemporalRoundingIncrement(roundingIncrement, maximumTemporalDurationRoundingIncrement(smallestUnit));
     return createTemporalTime(PlainTime, roundTime(time, roundingIncrement, smallestUnit, roundingMode));
   }

@@ -3,7 +3,6 @@
 // #8375 — ISO 8601 / RFC 9557 strings that hold a time (the goal TemporalTimeString), and time zone identifiers. Each
 // `take` function parses one nonterminal at the cursor and answers undefined or false where the text does not match.
 import { isValidISODate } from "./iso-calendar.js";
-import { floor } from "./mathematical.js";
 import {
   type TextCursor,
   atDecimalSeparator,
@@ -16,7 +15,7 @@ import {
   takeSign,
   takeTwoDigits,
 } from "./text-cursor.js";
-import { type TimeRecord, nanosecondsSinceMidnight } from "./time-record.js";
+import { type TimeRecord, nanosecondsSinceMidnight, splitSubSecond } from "./time-record.js";
 
 /** `separator` where the representation is extended; in the basic form a digit follows at once. */
 function takeSeparator(cursor: TextCursor, separator: string, extended: boolean): boolean {
@@ -40,14 +39,8 @@ function takeTime(cursor: TextCursor, lastSecond: number): TimeRecord | undefine
   if (second === undefined) return undefined;
   const fraction = atDecimalSeparator(cursor) ? takeFraction(cursor) : 0;
   if (fraction === undefined) return undefined;
-  return {
-    hour,
-    minute,
-    second: Math.min(second, 59),
-    millisecond: floor(fraction / 1e6),
-    microsecond: floor(fraction / 1e3) % 1000,
-    nanosecond: fraction % 1000,
-  };
+  const { millisecond, microsecond, nanosecond } = splitSubSecond(fraction);
+  return { hour, minute, second: Math.min(second, 59), millisecond, microsecond, nanosecond };
 }
 
 /** UTCOffset in nanoseconds. */

@@ -43,8 +43,7 @@ function linkedModule(name: string): string {
     .replace(/^export /gm, "");
 }
 
-/** The library up to and including `last`; the whole library declares the binding `Temporal`. */
-export function linkedTemporalLibrary(last: (typeof TEMPORAL_MODULES)[number] = "index"): string {
-  const count = TEMPORAL_MODULES.indexOf(last) + 1;
-  return TEMPORAL_MODULES.slice(0, count).map(linkedModule).join("");
+/** The library, which declares the binding `Temporal`. */
+export function linkedTemporalLibrary(): string {
+  return TEMPORAL_MODULES.map(linkedModule).join("");
 }

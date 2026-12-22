@@ -16,6 +16,25 @@ export function valueOr<T>(value: T | undefined, fallback: T): T {
   return value === undefined ? fallback : value;
 }
 
+/** ToPrimitive with the preferred type ~number~. */
+export function toPrimitive(input: unknown): unknown {
+  if (!isObject(input)) return input;
+  const exotic = (input as { [Symbol.toPrimitive]?: unknown })[Symbol.toPrimitive];
+  if (exotic !== undefined && exotic !== null) {
+    if (typeof exotic !== "function") throw new TypeError("Symbol.toPrimitive is not a function");
+    const result = exotic.call(input, "number");
+    if (!isObject(result)) return result;
+    throw new TypeError("Symbol.toPrimitive returned an object");
+  }
+  for (const name of ["valueOf", "toString"]) {
+    const method = input[name];
+    if (typeof method !== "function") continue;
+    const result = method.call(input);
+    if (!isObject(result)) return result;
+  }
+  throw new TypeError("cannot convert an object to a primitive value");
+}
+
 /** ToNumber, which `+` is, so that a Symbol and a BigInt throw; then a RangeError unless the number is finite. */
 function toFiniteNumber(argument: unknown): number {
   const number = +(argument as number);
@@ -33,6 +52,12 @@ export function toIntegerIfIntegral(argument: unknown): number {
   const number = toFiniteNumber(argument);
   if (truncate(number) !== number) throw new RangeError("expected an integer");
   return number + 0;
+}
+
+/** The property `name` of `bag` through `convert`, or undefined where it is absent. */
+export function readField(bag: PropertyBag, name: string, convert: (value: unknown) => number): number | undefined {
+  const value = bag[name];
+  return value === undefined ? undefined : convert(value);
 }
 
 /** IsPartialTemporalObject. */
