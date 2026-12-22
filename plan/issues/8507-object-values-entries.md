@@ -49,7 +49,19 @@ main b8631823f1 every call ends in a run-time trap: `Object.values(o).join()`, `
 
 ## Result
 
-Census pending.
+Measured 2026-12-22 against the head of #8370's PR, b7aafbca57, which this branch builds on.
+
+- The six cases of `tests/issue-8507.test.ts` agree with node.
+- 194 test262 files (the directories of `Object.keys`, `assign`, `fromEntries`, `entries` and `values`, and every other
+  file that names `Object.values` or `Object.entries`), real harness: 92 pass before, 119 after. 27 gain the pass, none
+  loses it. `staging/sm/object/entries.js` changes from a timeout to a compile error ("closure capture closure needs
+  its actual native carrier"). Run before the arm for strings; the two `primitive-strings.js` files passed already, as
+  the harness brings String objects.
+- Of the 41 files in the two directories 34 pass. The other seven: `observable-operations.js` (2) call a Proxy;
+  `tamper-with-global-object.js` (2) assign to the global `Function`; `tamper-with-object-keys.js` (2) trap without a
+  name; `values/order-after-define-property.js` sets through a Proxy without a `set` trap.
+- Bytes: nine programs with a spread, an object rest, `Object.assign`, `Object.keys`, array literals and symbols
+  their bytes exactly.
 
 ### What still stops by name
 
