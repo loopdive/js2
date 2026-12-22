@@ -48,7 +48,8 @@ runner reports them as standard.
 - `src/ir/objects/source-plain-objects.ts`: the statics that iterate their first argument become one table with the
   combinators in it, so `Promise.all("ab")` finds the String iterator.
 - The keyed combinators' element functions are rows of their own, which only a program that names one of the two holds,
-  as Await's closures are. The five new ids are appended to the realm's selectors, so no earlier selector moves.
+  as Await's closures are. The selectors of the five new ids stand past the second
+  `%Object%`, beside `%AggregateError%`, not at the end of the list, so that landings do not conflict.
 
 ### Quality criterion
 
@@ -70,7 +71,8 @@ What the rest needs: `class … extends Promise` or `Error` (#8167), `Reflect.co
 `eval` as a value, a proxy as the argument of a keyed combinator, `==` on operands of any type (`promiseHelper.js`),
 and `$262.createRealm`.
 
-Bytes: nine programs without a Promise compile to the same bytes. A program with one grows by about 1.7 kB (1.6 to 1.8
+Bytes: nine programs without a Promise keep their size; four of them that name a later selector (iterators, `Symbol`)
+hold a different selector number, the other five are byte-identical. A program with one grows by about 1.7 kB (1.6 to 1.8
 percent), the two new members of the Promise constructor, which is held whole.
 
 ## Limits

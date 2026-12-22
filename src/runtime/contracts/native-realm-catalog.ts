@@ -1070,7 +1070,7 @@ const arrayMethods: readonly Method[] = (
 /** Own read-only key installed by the realm for sloppy plain functions. */
 export const SLOPPY_FUNCTION_OWN_CALLER_KEY = "caller";
 
-/** (#8586) Newer than the Promise family's selectors, so theirs are appended. */
+/** (#8586) Their selectors stand past the second Object selector (`NATIVE_INTRINSIC_SELECTORS`), unlike Promise's others. */
 const KEYED_COMBINATOR_IDS: readonly string[] = KEYED_COMBINATORS.map((name) => realmMethodId("Promise", name));
 const originalValueIntrinsics: readonly string[] = [
   ...NATIVE_OBJECT_PROTOTYPE_METHODS.map((name) => realmMethodId("Object.prototype", name)),
@@ -2025,6 +2025,9 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...proxyRows().map(({ id }) => id),
   // (#8096) Not with the ES5 Error constructors: appended, so no earlier selector moves.
   "%AggregateError%",
+  // (#8586) Beside Promise.any's AggregateError: Promise's own selectors stand before the second Object selector.
+  ...KEYED_COMBINATOR_IDS,
+  ...Object.values(KEYED_ELEMENT_FUNCTIONS).map(({ id }) => id),
   // (#8108) Appended, so no earlier selector moves.
   ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
   // (#8114) Appended, so no earlier selector moves.
@@ -2061,9 +2064,6 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("Error", ERROR_IS_ERROR),
   // (#8333) Appended, so no earlier selector moves.
   ...Object.values(AWAIT_FUNCTIONS).map(({ id }) => id),
-  // (#8586) Appended, so no earlier selector moves.
-  ...KEYED_COMBINATOR_IDS,
-  ...Object.values(KEYED_ELEMENT_FUNCTIONS).map(({ id }) => id),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
