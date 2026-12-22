@@ -51,6 +51,6 @@ The timers get no declaration: a realm without a host has none (`HOST_ONLY_GLOBA
 | Files | Before | After |
 |---|---|---|
 | 325 files that name one of the 867 | 59 pass | 70 pass, none lost |
-| 813 control files over all editions, 106 of them negative tests | 707 compile | @@B@@ |
+| 813 control files over all editions, 106 of them negative tests | 707 compile | the same 707 binaries |
 
 12 more compile and stop at another gap: seven `symbol-tag-*-builtin.js`, which call `toString()` of a value of a further kind, and five others.
