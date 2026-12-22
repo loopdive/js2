@@ -3,7 +3,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { methodAbort, ownProtocol } from "./dynamic-regexp-test.js";
+import { methodAbort, ownProtocol, unlessRecompiling } from "./dynamic-regexp-test.js";
 import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
 import { whereConstructor } from "./dynamic-function-operations.js";
@@ -26,6 +26,7 @@ export function regexpSymbolSplit(b: ObjectStaticBuilders, call: BuiltinCall, re
   const unsupported = methodAbort(b, instr, "RegExp.prototype[Symbol.split]");
   const [subject, ctor, defaultCtor, same, brand, count] = Array.from({ length: 6 }, b.fresh);
 
+  const native: Arm = (r) => [realmCall("js.object.regexp-split", [subject, rx, count], r)];
   const run: Arm = (r) =>
     ownProtocol(
       b,
@@ -33,7 +34,7 @@ export function regexpSymbolSplit(b: ObjectStaticBuilders, call: BuiltinCall, re
       unsupported,
       (_, s) => [
         ...splitLimit(b, instr, limit, count),
-        ...ownProtocol(b, rx, unsupported, (_, t) => [realmCall("js.object.regexp-split", [subject, rx, count], t)], s),
+        ...ownProtocol(b, rx, unsupported, (_, t) => unlessRecompiling(b, instr, limit, unsupported, native)(t), s),
       ],
       r,
     );

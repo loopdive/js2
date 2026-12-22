@@ -63,6 +63,7 @@ import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/int
 import {
   OBJECT_STATIC_NAMES,
   isNativeNumberDecimalFormatMethod,
+  REGEXP_COMPILE_METHOD,
   REGEXP_EXEC_METHOD,
   STRING_MATCH_METHOD,
   STRING_FROM_CHAR_CODE,
@@ -243,6 +244,7 @@ export function programObjects(
   let createsFromPrototype = false;
   const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
   let namesRegExpStringMethod = false;
+  let recompilesRegExp = false;
   let needsMatchArray = false;
   const realmObjects = new Set<RealmObject>();
   let parsesJson = false;
@@ -396,14 +398,7 @@ export function programObjects(
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
       (ts.isIdentifier(node) && readsScriptProperty(node));
     const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
-    const member =
-      memberRead === undefined
-        ? undefined
-        : ts.isPropertyAccessExpression(memberRead)
-          ? memberRead.name.text
-          : ts.isStringLiteralLike(memberRead.argumentExpression)
-            ? memberRead.argumentExpression.text
-            : undefined;
+    const member = memberRead && memberName(memberRead);
     if (memberRead !== undefined && member !== undefined) {
       memberNames.add(member);
       replacesWithFunction ||= (member === "replace" || member === "replaceAll") && mayReplaceWithFunction(memberRead);
@@ -416,6 +411,7 @@ export function programObjects(
         prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
       namesRegExpStringMethod ||= REGEXP_STRING_METHODS.has(node.text);
+      recompilesRegExp ||= node.text === REGEXP_COMPILE_METHOD;
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
       if (VALUE_BUILTIN_NAMES.has(node.text) && !valueOfPresenceKeys?.has(node) && !isCalledOrDefinedMember(node)) {
         const families = familiesOfMethodValue(node.text);
@@ -496,6 +492,7 @@ export function programObjects(
     ...(argumentLists ? { argumentLists: true as const } : {}),
     ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) ? { readsDescriptors: true as const } : {}),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
+    ...(recompilesRegExp ? { recompilesRegExp: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
@@ -528,32 +525,36 @@ const SYMBOL_KEY_STATICS: ReadonlySet<string> = new Set([
   "ownKeys",
 ]);
 
-/** `node` is the name in a method call `x.name(…)`, which reads no symbol: a well-known symbol is not callable. */
-const isCalledName = (node: ts.Node): boolean =>
-  ts.isPropertyAccessExpression(node.parent) &&
-  node.parent.name === node &&
-  ts.isCallExpression(node.parent.parent) &&
-  node.parent.parent.expression === node.parent;
-
-/** `Symbol.prototype`, whose `constructor` is %Symbol%. */
-const isSymbolPrototype = (node: ts.Node): boolean => {
-  if (!ts.isPropertyAccessExpression(node) || node.name.text !== "prototype") return false;
-  const owner = skipOuterExpressions(node.expression);
-  return ts.isIdentifier(owner) && owner.text === "Symbol";
+/** The name a member access spells: the `m` of `x.m` or `x["m"]`. */
+const memberName = (access: ts.PropertyAccessExpression | ts.ElementAccessExpression): string | undefined => {
+  if (ts.isPropertyAccessExpression(access)) return access.name.text;
+  return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression.text : undefined;
 };
 
-/** (#8389) `ProgramObjects.regexpSymbolMethods` of a program that names `Symbol`. */
+/** The member of the identifier `Symbol` that `node` reads by its name. */
+const symbolMember = (node: ts.Node): string | undefined => {
+  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return undefined;
+  const owner = skipOuterExpressions(node.expression);
+  return ts.isIdentifier(owner) && owner.text === "Symbol" ? memberName(node) : undefined;
+};
+
+/**
+ * (#8389) `ProgramObjects.regexpSymbolMethods` of a program that names `Symbol`. Any use of `Symbol` but a call or a
+ * member spelled by its name hands it on, and so does `Symbol.prototype`, whose `constructor` it is. The remaining
+ * ways to it (a symbol's own `constructor`, `globalThis.Symbol`) stop by name or at run time.
+ */
 function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet<string> {
   const names = new Set<string>(REGEXP_SYMBOL_METHODS.map(({ name }) => name));
   const spelled = new Set<string>();
   let handedOn = false;
   const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
-      if (names.has(node.text) && !isCalledName(node)) spelled.add(node.text);
-      handedOn ||= SYMBOL_KEY_STATICS.has(node.text);
-    }
+    const member = symbolMember(node);
+    if (member !== undefined && names.has(member)) spelled.add(member);
+    // @@split constructs by %RegExp%'s @@species, which this symbol can replace.
+    if (member === "species") spelled.add("split");
     handedOn ||=
-      isSymbolPrototype(node) ||
+      member === "prototype" ||
+      ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && SYMBOL_KEY_STATICS.has(node.text)) ||
       (ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node) && !isInertIntrinsicUse(node));
     ts.forEachChild(node, visit);
   };

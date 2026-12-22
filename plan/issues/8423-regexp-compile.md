@@ -73,3 +73,14 @@ RegExp.prototype's `exec`, `test` and `toString`. Base: fb4335be03 (#8411 with m
   those of main 3b72c19bb3 (the tenth, a string replace, is 12 bytes smaller through #8395). `compile` stays the last key
   of the row, or the string literals behind it would move.
 - Aborts by name: a pattern outside the run-time compiler, and the `d` flag where the program reads a match result.
+
+### Review of #8431 (2026-12-22): a finding that arose here
+
+`"a,b;c;d".split(r, limit)` split by the new pattern where the limit's `valueOf` calls `r.compile(";")`; the
+specification copies the RegExp first. A second case of the kind: `"aaa".replace(r, "b")`, whose `lastIndex` conversion
+makes `r` global, replaced every match. Both, and @@split called directly, now abort by name: a program that spells
+`compile` does not convert an object between the protocol check of a RegExp and the read of its matcher
+(`unlessRecompiling`). #8431's @@split runs these programs. Every other conversion comes before the check or before the
+matcher is read, as in the specification: the subject, a replacement, the `lastIndex` of `exec`, `test`, `match`,
+`search` and `matchAll` (compared with node). A program without the name `compile` keeps its bytes. One that has it and
+converts a harmless object there stops as well.

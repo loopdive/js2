@@ -235,8 +235,8 @@ export interface ProgramObjects {
   readonly namesSymbol: boolean;
   /**
    * (#8389) The methods of RegExp.prototype under a well-known symbol a value may be, by the symbol's name: the source
-   * names `Symbol` and spells the name other than to call it (`Symbol.match`, not `s.match(r)`), hands `Symbol` on, or
-   * asks for an object's symbol keys. Under any other symbol only the realm's own method can be ({@link mayReplaceSymbolMethod}).
+   * reads `Symbol.match` or, for `split`, `Symbol.species`, hands `Symbol` on, or asks for an object's symbol keys.
+   * Under any other symbol only the realm's own method can be ({@link mayReplaceSymbolMethod}).
    */
   readonly regexpSymbolMethods?: ReadonlySet<string>;
   /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
@@ -298,6 +298,8 @@ export interface ProgramObjects {
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
+  /** (#8423) The source spells `compile`: a conversion that runs program code may give a RegExp another matcher. */
+  readonly recompilesRegExp?: true;
   /** The source literals for which exec cannot yet materialize all requested match properties. */
   readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
 }
