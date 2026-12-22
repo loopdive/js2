@@ -90,3 +90,11 @@ that is issue 8632.
 **Review.** A reviewer without the author's conclusion compared about 80 programs with node and found no wrong answer. Fixed: a
 proxy as the space or in a list was an abort and is now ignored; a comment that denied the cost of a call through a value;
 this plan, which named other modules; three copies of small helpers; a parameter that one of the two functions did not use.
+
+**Second review (Session O, 2026-12-22, 84 programs against node).** One defect, fixed: a name of a replacer's list that only
+a member the realm does not hold would answer (`__proto__` of a plain object, an error's `stack`) was left out silently. The
+read of a listed name now ends at the abort of `o[k]` with that key. A name the realm knows to be absent is left out as
+before; `toString` or `constructor` in a list aborts too, though node leaves these functions out. The check brings the
+realm's table of such names: `JSON.stringify(o, null, 2)` grows from 57,703 to 60,522 bytes, `JSON.stringify(o)` keeps its
+55,818. `JSON.stringify(e, Object.getOwnPropertyNames(e))` of an error still has no `stack`: the realm's list of an error's
+own names has none, which is no part of this issue.

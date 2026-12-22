@@ -13,6 +13,7 @@ import { realmMethodId } from "./builtin-prototype-keys.js";
 import { createDataElement, emptyArray, getIndex, indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { INDEX, VALUE, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { UNPINNED_KEY, unlessUnpinned } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   callbackCall,
@@ -279,6 +280,9 @@ const property =
   (b: ObjectStaticBuilders, instr: IrInstr, text: Accumulator, object: IrValueId, state: State, keys: IrValueId) =>
   (index: IrValueId): IrInstr[] => {
     const [key, value, quoted] = Array.from({ length: 3 }, b.fresh);
+    const read: Arm = (r) => [realmCall("js.object.get", [object, key, object], r)];
+    // A replacer's list may name a member that is no own one, also one the realm does not hold.
+    const unheld: Arm = (r) => b.abort(instr, UNPINNED_KEY, r);
     const str = serialized(b, instr, value, key, state);
     const member = text.member([
       realmCall("js.object.json-quote", [key], quoted),
@@ -288,7 +292,9 @@ const property =
     ]);
     return [
       ...getIndex(b, keys, index, key),
-      realmCall("js.object.get", [object, key, object], value),
+      ...(state.format === undefined
+        ? read(value)
+        : unlessUnpinned(b.memberAccess, object, key, "read", read, unheld, value, CARRIER)),
       ...str.instrs,
       statementIf(str.missing, [], member),
     ];
