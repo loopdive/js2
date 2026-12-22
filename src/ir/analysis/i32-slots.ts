@@ -65,7 +65,7 @@ import { forEachChild, ts } from "../../ts-api.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import type { IrBinop } from "../nodes.js";
 import { collectI32CoercedLocals } from "./i32-coerced-locals.js";
-import { detectI32LoopVar } from "./loop-shape.js";
+import { detectI32LoopVar, type CheckedBounds } from "./loop-counter.js";
 import { numberCompoundBinaryOperator } from "./operand-admissibility.js";
 
 const I32_MIN = -2147483648;
@@ -285,7 +285,10 @@ function declarationScope(d: ts.VariableDeclaration): ts.Node {
 }
 
 /** Every `let`/`const`/`var` declaration and parameter name in `fn`'s own scope. */
-function collectDeclarationSites(fn: ts.FunctionLikeDeclaration): {
+function collectDeclarationSites(
+  fn: ts.FunctionLikeDeclaration,
+  region: ts.Node,
+): {
   readonly byName: ReadonlyMap<string, readonly ts.VariableDeclaration[]>;
   readonly paramNames: ReadonlySet<string>;
 } {
@@ -303,7 +306,7 @@ function collectDeclarationSites(fn: ts.FunctionLikeDeclaration): {
     }
     forEachChild(node, walk);
   };
-  if (fn.body) forEachChild(fn.body, walk);
+  walk(region);
   return { byName, paramNames };
 }
 
@@ -511,6 +514,8 @@ interface Candidate {
  * `mutatedLets` is from-ast's own "this name is reassigned somewhere" set —
  * only those names get a slot at all, so only those can be promoted.
  *
+ * With `checked` it plans the locals declared in that loop only.
+ *
  * Returns the set of DECLARATION NODES (not names): `from-ast.ts` matches on
  * node identity at `lowerVarDecl`, and every read/write already resolves
  * through `cx.scope`, so shadowing can never mis-target a promotion.
@@ -518,14 +523,16 @@ interface Candidate {
 export function planI32Slots(
   fn: ts.FunctionLikeDeclaration,
   mutatedLets: ReadonlySet<string>,
+  checked?: CheckedBounds,
 ): ReadonlySet<ts.VariableDeclaration> {
   if (!fn.body || !ts.isBlock(fn.body) || mutatedLets.size === 0) return EMPTY;
+  const region = checked?.loop ?? fn.body;
 
   // (1) Q-CANON — legacy's hardened value proof, reused verbatim. Name-keyed,
   // and it already drops any name declared twice among `VariableStatement`s.
-  const canonNames = collectI32CoercedLocals(fn);
+  const canonNames = collectI32CoercedLocals(fn, checked);
 
-  // (1b) for-loop counters, via legacy's `detectI32LoopVar` (also verbatim).
+  // (1b) for-loop counters, via `detectI32LoopVar`.
   // `collectI32CoercedLocals` deliberately does NOT return these (it only
   // records them as dependencies) because legacy promotes them through the
   // separate loop path.
@@ -533,7 +540,7 @@ export function planI32Slots(
   const collectCounters = (node: ts.Node): void => {
     if (node !== fn && isFunctionLikeNode(node)) return;
     if (ts.isForStatement(node)) {
-      const info = detectI32LoopVar(node);
+      const info = detectI32LoopVar(node, checked);
       const init = node.initializer;
       if (info && init && ts.isVariableDeclarationList(init) && init.declarations.length === 1) {
         counterDecls.add(init.declarations[0]!);
@@ -541,9 +548,9 @@ export function planI32Slots(
     }
     forEachChild(node, collectCounters);
   };
-  forEachChild(fn.body, collectCounters);
+  collectCounters(region);
 
-  const { byName, paramNames } = collectDeclarationSites(fn);
+  const { byName, paramNames } = collectDeclarationSites(fn, region);
 
   // (2) Build candidates, resolving each to its binding scope. A name whose
   // declarations do NOT have pairwise-disjoint scopes (genuine shadowing, e.g.

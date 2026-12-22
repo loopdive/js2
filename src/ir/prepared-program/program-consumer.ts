@@ -66,7 +66,7 @@ import {
   preparedNativeStringResolver,
   type NativeStringValueReservationInput,
 } from "../../backend/wasmgc/program/native-string-values.js";
-import { collectNativeStringValueDemands } from "../program/native-string-value-demands.js";
+import { collectNativeStringValueDemands, ownsNativeStrings } from "../program/native-string-value-demands.js";
 import { reserveNativeRefCells } from "../../backend/wasmgc/resources/native-ref-cells.js";
 import {
   prepareNativeSourceClosureInput,
@@ -364,7 +364,7 @@ export function acceptPreparedIrProgram(
     sourceClosures && planNativeInvocationRequirements(sourceClosures, { utf8Storage: options.utf8Storage === true });
   const standalone = options.backend === "wasmgc" && options.target === "standalone";
   const nativeRealm = standalone ? deriveNativeRealmRequirements(program, runtime, sourceClosures) : undefined;
-  const nativeStrings = standalone
+  const nativeStrings = ownsNativeStrings(options)
     ? prepareNativeProgramStringInput(program, runtime, options, nativeInvocation, nativeRealm)
     : undefined;
   if (nativeStrings && "kind" in nativeStrings) return nativeStrings;
@@ -1216,7 +1216,8 @@ function materializePhysicalProgram(
 
   // 1. Reserve every physical resource before any body is lowered.
   const module = createEmptyModule();
-  const reservations = new PhysicalModuleReservations(module);
+  const linear = accepted.options.backend === "linear";
+  const reservations = new PhysicalModuleReservations(module, linear ? "neutral" : "gc");
   const functionsByKey = new Map<string, CallableReservation>();
   const globalsByKey = new Map<string, GlobalReservation | GlobalImportReservation>();
   const resourcesByBinding = new Map<IrBindingId, ConsumerReservation>();
@@ -1454,6 +1455,7 @@ function materializePhysicalProgram(
   publishPhysicalExports(plan, abi, reconciliation);
 
   if (nativePack) publishNativeStringValueOutput(reservations, nativePack);
+  if (linear) module.neutral = { recordRoles: stringTypes?.recordRoles ?? new Map() };
   reservations.seal();
   if (sourceClosures) requireCompletedNativeSourceClosures(reservations, sourceClosures);
   const realmSlots = requireCompletedNativeRuntimeSlots(reservations, realm, invocationPack);
