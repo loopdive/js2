@@ -10,14 +10,12 @@ export type StringEqualityLayout = Pick<
 >;
 
 /** Exact donor core, before the canonical flat-access cast wrapper. */
-function buildStringEqualityBody(
-  layout: StringEqualityLayout,
-  lazy: boolean,
-  flattenPreamble: readonly NeutralInstr[],
-): NeutralInstr[] {
+function buildStringEqualityBody(layout: StringEqualityLayout, flattenHandle: number, lazy: boolean): NeutralInstr[] {
   const { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx, hashedStrTypeIdx } = layout;
   const lenTypeIdx = lazy ? layout.anyStrTypeIdx : strTypeIdx;
+  const flatten = flattenLocals(strTypeIdx, flattenHandle, [0, 1]);
   return [
+    ...(lazy ? [] : flatten),
     // (#3673) identity fast path: same ref → equal. Literal interning gives
     // every literal site one shared struct, so comparisons against the same
     // interned literal (property-name probes, keyword checks) exit here
@@ -104,7 +102,7 @@ function buildStringEqualityBody(
 
     // (#4157) Everything above answered without a flat buffer; the loop below
     // is the first consumer of `off`/`data`.
-    ...flattenPreamble,
+    ...(lazy ? flatten : []),
 
     // aOff = a.off
     { op: "local.get", index: 0 },
@@ -198,10 +196,8 @@ export function buildStringEqualityDefinition(
   flattenHandle: number,
   lazy: boolean,
 ): NeutralFunction {
-  const flatten = flattenLocals(layout.nativeStrTypeIdx, flattenHandle, [0, 1]);
-  const body = buildStringEqualityBody(layout, lazy, lazy ? flatten : []);
   return {
     locals: buildStringEqualityLocals(layout),
-    body: [...(lazy ? [] : flatten), ...castFlatReads(body, layout.nativeStrTypeIdx)],
+    body: castFlatReads(buildStringEqualityBody(layout, flattenHandle, lazy), layout.nativeStrTypeIdx),
   };
 }

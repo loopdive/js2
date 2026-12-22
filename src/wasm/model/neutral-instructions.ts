@@ -8,7 +8,7 @@
 // neutral. A `TypeHandle` names a declared record or sequence type, not a layout. A reference type in a `ValType` is
 // read the same way: `ref` is an object of a declared type, `externref` a JavaScript value, `anyref` any object.
 
-import type { BlockType, Instr, LocalDef, TryTableCatch, TypeHandle } from "./instructions.js";
+import type { BlockType, Instr, LocalDef, TypeHandle } from "./instructions.js";
 
 type GcOp =
   | `struct.${string}`
@@ -26,8 +26,7 @@ export type PlainInstr = Exclude<Instr, { op: GcOp | MemoryOp | NestedOp }>;
 
 type NestedInstr =
   | { op: "block" | "loop"; blockType: BlockType; body: NeutralInstr[] }
-  | { op: "if"; blockType: BlockType; then: NeutralInstr[]; else?: NeutralInstr[] }
-  | { op: "try_table"; blockType: BlockType; body: NeutralInstr[]; catches: TryTableCatch[] };
+  | { op: "if"; blockType: BlockType; then: NeutralInstr[]; else?: NeutralInstr[] };
 
 export type ObjectOperation =
   // A record has named fields; `field` is the position in its declaration.

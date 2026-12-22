@@ -132,11 +132,6 @@ export function flatStringField(local: number, flatType: number, field: number):
   ];
 }
 
-/** `flatStringField` for a body that still names WasmGC instructions. */
-export function nativeStrField(local: number, nativeStrTypeIdx: number, fieldIdx: number): Instr[] {
-  return neutralToGc(flatStringField(local, nativeStrTypeIdx, fieldIdx));
-}
-
 /** `data = flat.data; start = flat.off; end = flat.off + flat.len`: the code units of the flat string in `flat`. */
 export function nativeStringBoundsInstrs(
   nativeStrTypeIdx: number,
@@ -145,8 +140,8 @@ export function nativeStringBoundsInstrs(
   start: number,
   end: number,
 ): Instr[] {
-  const field = (fieldIdx: number): Instr[] => nativeStrField(flat, nativeStrTypeIdx, fieldIdx);
-  return [
+  const field = (index: number) => flatStringField(flat, nativeStrTypeIdx, index);
+  return neutralToGc([
     ...field(NATIVE_STR_FIELD_DATA),
     { op: "local.set", index: data },
     ...field(NATIVE_STR_FIELD_OFF),
@@ -155,7 +150,7 @@ export function nativeStringBoundsInstrs(
     { op: "local.get", index: start },
     { op: "i32.add" },
     { op: "local.set", index: end },
-  ];
+  ]);
 }
 
 export function createConsStringType(layout: NativeStringLayout): TypeDef {

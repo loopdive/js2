@@ -30,7 +30,7 @@ import { emitWat } from "../src/emit/wat.js";
 import { createCodegenContext } from "../src/codegen/context/create-context.js";
 import { makeNativeStrShared } from "../src/codegen/native-strings-shared.js";
 import { addFuncType, getOrRegisterArrayType } from "../src/codegen/registry/types.js";
-import { mintDefinedFunc, pushDefinedFunc } from "../src/codegen/func-space.js";
+import { mintDefinedFunc, pushDefinedFunc, pushNeutralFunc } from "../src/codegen/func-space.js";
 import { nativeStringLiteralInstrs } from "../src/codegen/native-strings.js";
 import { compile } from "../src/index.js";
 
@@ -356,6 +356,11 @@ function legacy(utf8Storage: boolean, options: { stale?: boolean; throwDecoder?:
   };
   const selections: unknown[] = [],
     worklists: number[] = [];
+  const recordPush = (fn: WasmFunction) => {
+    events.push("push:" + fn.name);
+    captured.push(fn);
+    pending.push({ name: fn.name!, body: fn.body.length, locals: fn.locals.length });
+  };
   const dependencies = {
     neutralToGc,
     addFuncType: (...args: Parameters<typeof addFuncType>) => {
@@ -371,11 +376,13 @@ function legacy(utf8Storage: boolean, options: { stale?: boolean; throwDecoder?:
       return mintDefinedFunc(...args);
     },
     pushDefinedFunc: (context: typeof ctx, handle: number, fn: WasmFunction) => {
-      events.push("push:" + fn.name);
-      captured.push(fn);
-      pending.push({ name: fn.name!, body: fn.body.length, locals: fn.locals.length });
+      recordPush(fn);
       pushDefinedFunc(context, handle, fn);
       expect(ctx.mod.functions.at(-1)).toBe(fn);
+    },
+    pushNeutralFunc: (...args: Parameters<typeof pushNeutralFunc>) => {
+      pushNeutralFunc(...args);
+      recordPush(ctx.mod.functions.at(-1)!);
     },
     nativeStringLiteralInstrs: (...args: Parameters<typeof nativeStringLiteralInstrs>) => {
       events.push("empty");

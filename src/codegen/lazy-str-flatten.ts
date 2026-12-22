@@ -48,7 +48,7 @@
  *
  * ## Why the caller-side flatten before a self-flattening helper is redundant
  *
- * `wrapBodyWithFlatten` gives `__str_equals`, `__str_charAt`, `__str_slice`,
+ * The shared builders and `wrapBodyWithFlatten` give `__str_equals`, `__str_charAt`, `__str_slice`,
  * `__str_substring`, `__str_substr`, `__str_compare`, `__str_indexOf`,
  * `__str_split`, `__str_replace` (and their siblings) a guarded flatten
  * preamble on their own string params. A `call $__str_flatten` at the call
@@ -78,7 +78,7 @@ export function lazyStrFlattenEnabled(): boolean {
  * The `call $__str_flatten` for a call site whose IMMEDIATE callee already
  * flattens that parameter — empty under the flag, unchanged without it.
  *
- * Self-flattening (built through `wrapBodyWithFlatten`, so safe to elide):
+ * Self-flattening (the helper flattens its own params, so safe to elide):
  * `__str_equals`, `__str_compare`, `__str_charAt`, `__str_charAt_cp`,
  * `__str_slice`, `__str_substring`, `__str_substr`, `__str_indexOf`,
  * `__str_lastIndexOf`, `__str_includes`, `__str_split`,

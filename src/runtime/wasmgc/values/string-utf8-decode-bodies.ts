@@ -17,7 +17,7 @@ export function buildStringUtf8ToFlatDefinition(layout: NativeStringLayout): Neu
     { op: "local.get", index: 0 },
     { op: "record.get", type: layout.utf8StrTypeIdx, field: 3 }, // data (ref $__str_data_u8)
     { op: "local.set", index: 3 },
-    // out = array.new_default $__str_data(len)
+    // out = sequence.new_default $__str_data(len)
     { op: "local.get", index: 1 },
     { op: "sequence.new_default", type: strDataTypeIdx },
     { op: "local.set", index: 4 },
@@ -43,7 +43,7 @@ export function buildStringUtf8ToFlatDefinition(layout: NativeStringLayout): Neu
             { op: "local.get", index: 2 },
             { op: "i32.ge_s" },
             { op: "br_if", depth: 1 },
-            // c0 = data[b] & 0xFF (array.get_u zero-extends an i8 lane)
+            // c0 = data[b] & 0xFF (sequence.get_unsigned zero-extends an i8 lane)
             { op: "local.get", index: 3 },
             { op: "local.get", index: 5 },
             { op: "sequence.get_unsigned", type: layout.utf8StrDataTypeIdx },
@@ -248,7 +248,7 @@ export function buildStringUtf8ToFlatDefinition(layout: NativeStringLayout): Neu
         },
       ],
     },
-    // return struct.new $NativeString(len, 0, out)
+    // return record.new $NativeString(len, 0, out)
     { op: "local.get", index: 1 },
     { op: "i32.const", value: 0 },
     { op: "local.get", index: 4 },

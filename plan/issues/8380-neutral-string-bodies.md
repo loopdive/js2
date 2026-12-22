@@ -50,7 +50,8 @@ lastIndexOf, substring, startsWith/endsWith, repeat) stop naming WasmGC instruct
 ### Acceptance
 
 - `scripts/prepared-byte-identity.mts` prints the same 805 lines before and after.
-- The direct backend's output for the equivalence programs is byte-identical.
+- The direct backend's output is byte-identical: the 45 rows of `scripts/prove-emit-identity.mjs`, and string programs over
+  `utf8Storage` and `JS2WASM_LAZY_STR_FLATTEN`, which that script does not cover.
 - Code quality: no cast to reach `NeutralInstr`; none of the bodies named above imports `Instr`; no second table of
   operation names.
 

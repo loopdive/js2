@@ -471,7 +471,7 @@ export function fillNativeStringLiteralResources(
   tx.physicalIndices(pack.types);
   for (const row of owner.globals) tx.fillGlobal(row.token, row.init);
   for (const row of owner.functions) {
-    tx.fillGlobal(row.flatGlobal, [{ op: "ref.null", typeIdx: pack.layout.nativeStrTypeIdx }]);
+    tx.fillGlobal(row.flatGlobal, [{ op: "object.null", type: pack.layout.nativeStrTypeIdx }]);
     tx.fillFunction(
       row.token,
       buildOversizedNativeStringFlat(

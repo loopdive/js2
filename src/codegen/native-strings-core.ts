@@ -28,7 +28,7 @@ import {
 import { buildStringUtf8ToFlatDefinition } from "../runtime/wasmgc/values/string-utf8-decode-bodies.js";
 import { flushLateImportShifts } from "./expressions/late-imports.js";
 import { addFuncType, getOrRegisterArrayType } from "./registry/types.js";
-import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
+import { mintDefinedFunc, pushDefinedFunc, pushNeutralFunc } from "./func-space.js";
 import { nativeStringLiteralInstrs } from "./native-strings.js";
 import type { NativeStrShared } from "./native-strings-shared.js";
 
@@ -112,13 +112,7 @@ export function emitStrFlattenHelpers(shared: NativeStrShared): void {
     // locals: len(1) code-unit count, byteLen(2), data(3) i8 array, out(4) i16 array,
     //         b(5) byte index, o(6) out index, c0(7) lead byte, cp(8) code point
     const definition = buildStringUtf8ToFlatDefinition(ctx);
-    pushDefinedFunc(ctx, funcIdx, {
-      name: "__str_utf8_to_flat",
-      typeIdx,
-      locals: definition.locals,
-      body: neutralToGc(definition.body),
-      exported: false,
-    });
+    pushNeutralFunc(ctx, funcIdx, "__str_utf8_to_flat", typeIdx, definition);
     utf8Decoder = { kind: "present", handle: funcIdx };
   }
 
@@ -158,13 +152,7 @@ export function emitStrFlattenHelpers(shared: NativeStrShared): void {
       utf8Decoder,
     });
 
-    pushDefinedFunc(ctx, funcIdx, {
-      name: "__str_flatten",
-      typeIdx,
-      locals: definition.locals,
-      body: neutralToGc(definition.body),
-      exported: false,
-    });
+    pushNeutralFunc(ctx, funcIdx, "__str_flatten", typeIdx, definition);
   }
 }
 

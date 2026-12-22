@@ -25,6 +25,24 @@ describe("#8380 neutral operations on WasmGC", () => {
       { op: "struct.set", typeIdx: 7, fieldIdx: 2 },
     ],
     [
+      { op: "sequence.new_default", type: 8 },
+      { op: "array.new_default", typeIdx: 8 },
+    ],
+    [
+      { op: "sequence.get", type: 8 },
+      { op: "array.get", typeIdx: 8 },
+    ],
+    [
+      { op: "sequence.get_unsigned", type: 8 },
+      { op: "array.get_u", typeIdx: 8 },
+    ],
+    [
+      { op: "sequence.set", type: 8 },
+      { op: "array.set", typeIdx: 8 },
+    ],
+    [{ op: "sequence.length" }, { op: "array.len" }],
+    [{ op: "object.same" }, { op: "ref.eq" }],
+    [
       { op: "sequence.new_fixed", type: 8, length: 3 },
       { op: "array.new_fixed", typeIdx: 8, length: 3 },
     ],
@@ -129,5 +147,23 @@ describe("#8380 the ledger", () => {
     tx.fillFunction(good!, { locals: [], body: read(0) });
     expect(good!.object.body.map(({ op }) => op)).toEqual(["i32.const", "struct.new", "struct.get"]);
     expect(() => tx.fillFunction(bad!, { locals: [], body: read(1) })).toThrow(/field/);
+  });
+
+  it("resolves a neutral global initializer", () => {
+    const tx = new PhysicalModuleReservations(createEmptyModule());
+    const point = tx.reserveType("point", { kind: "struct", name: "point", fields: [] });
+    const global = tx.reserveGlobal("none", "none", { kind: "ref_null", typeIdx: point.typeIndex }, true);
+    tx.freezeReservations();
+    tx.fillGlobal(global, [{ op: "object.null", type: point.typeIndex }]);
+    expect(global.object.init).toEqual([{ op: "ref.null", typeIdx: point.typeIndex }]);
+  });
+
+  it("fails on a malformed body and cannot be filled further", () => {
+    const tx = new PhysicalModuleReservations(createEmptyModule());
+    const [first, second] = ["first", "second"].map((key) => tx.reserveFunction(key, key, { params: [], results: [] }));
+    tx.freezeReservations();
+    const malformed = [undefined] as unknown as NeutralInstr[];
+    expect(() => tx.fillFunction(first!, { locals: [], body: malformed })).toThrow();
+    expect(() => tx.fillFunction(second!, { locals: [], body: [] })).toThrow(/failed/);
   });
 });

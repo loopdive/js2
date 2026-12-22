@@ -60,7 +60,7 @@ function flattenConsBody(
     { op: "local.get", index: 0 },
     { op: "record.get", type: anyStrTypeIdx, field: 0 },
     { op: "local.set", index: 1 },
-    // buf = array.new_default(len)
+    // buf = sequence.new_default(len)
     { op: "local.get", index: 1 },
     { op: "sequence.new_default", type: strDataTypeIdx },
     { op: "local.set", index: 2 },
@@ -70,11 +70,11 @@ function flattenConsBody(
     { op: "i32.const", value: 0 },
     { op: "call", funcIdx: copyTreeIdx },
     { op: "drop" },
-    // flat = struct.new $HashedString(len, 0, buf, 0) — (#3673 round 9) the
+    // flat = record.new $HashedString(len, 0, buf, 0) — (#3673 round 9) the
     // memoized flat copy carries an uncomputed (0) hash slot so `__obj_hash`
     // can cache into it on first probe; plain $NativeString when the hashed
     // subtype isn't registered. Subtype of $NativeString — every consumer
-    // (incl. the memoized-cons fast path's `ref.test`/`ref.cast`) unchanged.
+    // (incl. the memoized-cons fast path's `object.is`/`object.as`) unchanged.
     { op: "local.get", index: 1 },
     { op: "i32.const", value: 0 },
     { op: "local.get", index: 2 },
@@ -155,7 +155,7 @@ export function buildStringCopyTreeDefinition(
         { op: "record.get", type: strTypeIdx, field: 0 }, // len
         { op: "local.set", index: FLAT_LEN },
 
-        // array.copy(buf, pos, flat.data, flatOff, flatLen)
+        // sequence.copy(buf, pos, flat.data, flatOff, flatLen)
         { op: "local.get", index: 1 },
         { op: "local.get", index: 2 },
         { op: "local.get", index: FLAT },
@@ -190,7 +190,7 @@ export function buildStringCopyTreeDefinition(
     // Strategy: dynamic growth. Start with a small fixed initial capacity (16
     // slots — enough for any rope of depth ≤ 16, which covers virtually all
     // balanced ropes up to ~1MB). When the worklist would overflow on push,
-    // double its capacity via array.copy. Final capacity is at most the rope
+    // double its capacity via sequence.copy. Final capacity is at most the rope
     // depth; geometric reallocation gives O(depth) total allocation.
     //
     // Worst-case (left-leaning rope of depth N): log2(N/16) reallocations,
@@ -199,7 +199,7 @@ export function buildStringCopyTreeDefinition(
     // allocations. The common case (depth ≤ 16) does ONE 16-slot allocation
     // — orders of magnitude smaller than `node.len`.
     //
-    // worklist = array.new_default<ref_null $AnyString>(16)
+    // worklist = sequence.new_default<ref_null $AnyString>(16)
     { op: "i32.const", value: 16 },
     { op: "sequence.new_default", type: wlArrTypeIdx },
     { op: "local.set", index: WL },
@@ -257,7 +257,7 @@ export function buildStringCopyTreeDefinition(
                     { op: "br_if", depth: 1 },
 
                     // #1184: grow worklist if full (wlTop >= worklist.len).
-                    // Doubling-grow: array.new_default(len * 2), array.copy old → new.
+                    // Doubling-grow: sequence.new_default(len * 2), sequence.copy old → new.
                     { op: "local.get", index: WL_TOP },
                     { op: "local.get", index: WL },
                     { op: "object.non_null" },
@@ -267,7 +267,7 @@ export function buildStringCopyTreeDefinition(
                       op: "if",
                       blockType: { kind: "empty" },
                       then: [
-                        // newWl = array.new_default(worklist.len << 1)
+                        // newWl = sequence.new_default(worklist.len << 1)
                         { op: "local.get", index: WL },
                         { op: "object.non_null" },
                         { op: "sequence.length" },
@@ -279,7 +279,7 @@ export function buildStringCopyTreeDefinition(
                         },
                         { op: "local.set", index: NEW_WL },
 
-                        // array.copy(newWl, 0, worklist, 0, wlTop)
+                        // sequence.copy(newWl, 0, worklist, 0, wlTop)
                         { op: "local.get", index: NEW_WL },
                         { op: "object.non_null" },
                         { op: "i32.const", value: 0 },
@@ -353,7 +353,7 @@ export function buildStringCopyTreeDefinition(
             { op: "record.get", type: strTypeIdx, field: 0 }, // len
             { op: "local.set", index: FLAT_LEN },
 
-            // array.copy(buf, pos, flat.data, flatOff, flatLen)
+            // sequence.copy(buf, pos, flat.data, flatOff, flatLen)
             { op: "local.get", index: 1 },
             { op: "local.get", index: 2 },
             { op: "local.get", index: FLAT },
@@ -428,7 +428,6 @@ export interface StringFlattenResources {
   readonly emptyLiteralGlobalIndex: number;
   readonly utf8Decoder: { readonly kind: "absent" } | { readonly kind: "present"; readonly handle: FuncHandle };
 }
-type FlattenDefinition = NeutralFunction;
 
 /** Preserve flat identity, including hashed strings and slices with a nonzero offset. */
 function flattenEntryBody(layout: NativeStringLayout, nonFlat: NeutralInstr[]): NeutralInstr[] {
@@ -448,7 +447,7 @@ function flattenEntryBody(layout: NativeStringLayout, nonFlat: NeutralInstr[]): 
   ];
 }
 
-export function buildStringFlattenEntryDefinition(layout: NativeStringLayout, nonFlat: FuncHandle): FlattenDefinition {
+export function buildStringFlattenEntryDefinition(layout: NativeStringLayout, nonFlat: FuncHandle): NeutralFunction {
   return {
     locals: [],
     body: flattenEntryBody(layout, [
@@ -461,7 +460,7 @@ export function buildStringFlattenEntryDefinition(layout: NativeStringLayout, no
 export function buildStringFlattenNonFlatDefinition(
   layout: NativeStringLayout,
   resources: StringFlattenResources,
-): FlattenDefinition {
+): NeutralFunction {
   const { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx, anyStrTypeIdx } = layout;
   const cons = flattenConsBody(
     layout,
@@ -503,7 +502,7 @@ export function buildStringFlattenNonFlatDefinition(
 export function buildStringFlattenDefinition(
   layout: NativeStringLayout,
   resources: StringFlattenResources,
-): FlattenDefinition {
+): NeutralFunction {
   const nonFlat = buildStringFlattenNonFlatDefinition(layout, resources);
   return { locals: nonFlat.locals, body: flattenEntryBody(layout, nonFlat.body) };
 }

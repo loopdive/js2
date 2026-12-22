@@ -17,8 +17,7 @@ export function neutralToGc(body: readonly (Instr | NeutralInstr)[]): Instr[] {
 function instruction(instr: Instr | NeutralInstr): Instr {
   switch (instr.op) {
     case "block":
-    case "loop":
-    case "try_table": {
+    case "loop": {
       const body = neutralToGc(instr.body);
       return body === instr.body ? (instr as Instr) : { ...instr, body };
     }

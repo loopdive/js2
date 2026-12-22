@@ -881,9 +881,10 @@ export class PhysicalModuleReservations {
   }
 
   /** A neutral body is resolved here; every other one stays the caller's own array. */
-  fillFunction(token: FunctionReservation, { locals, body: written }: PhysicalFunctionDefinition): void {
+  fillFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
-    const body = neutralToGc(written);
+    const { locals } = definition;
+    const body = this.#check(() => neutralToGc(definition.body));
     this.#validateFunctionDefinition({ locals, body });
     token.object.locals = locals;
     token.object.body = body;
@@ -927,7 +928,7 @@ export class PhysicalModuleReservations {
     if (token.kind !== "global") this.#fail("global fill requires a defined-global token");
     if (this.#filledGlobals.has(token)) this.#fail(`duplicate global fill ${token.key}`);
     if (written.length === 0) this.#fail(`global initializer is empty ${token.key}`);
-    const initializer = neutralToGc(written);
+    const initializer = this.#check(() => neutralToGc(written));
     this.#check(() => assertPhysicalInstructions(this.#module, initializer));
     token.object.init = initializer;
     this.#filledGlobals.set(token, { init: initializer, text: this.#snapshot(initializer) });

@@ -87,7 +87,7 @@ export function castFlatReads(body: readonly NeutralInstr[], flatType: number): 
           ...(instruction.else ? { else: castFlatReads(instruction.else, flatType) } : {}),
         },
       ];
-    if (instruction.op === "block" || instruction.op === "loop" || instruction.op === "try_table")
+    if (instruction.op === "block" || instruction.op === "loop")
       return [{ ...instruction, body: castFlatReads(instruction.body, flatType) }];
     return [instruction];
   });
