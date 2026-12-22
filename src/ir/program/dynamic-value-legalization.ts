@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { proxiesOf } from "./dynamic-proxy.js";
-import { proxyInvoke, proxyBase } from "./dynamic-proxy-invocation.js";
+import { proxiesOf, proxyBase } from "./dynamic-proxy.js";
+import { proxyInvoke } from "./dynamic-proxy-invocation.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { dynamicKeyFunctionName, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 

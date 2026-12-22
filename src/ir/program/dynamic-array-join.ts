@@ -8,7 +8,7 @@ import {
   type Call,
 } from "./builtin-method-algorithms.js";
 import { objectPrototypeMethodId, realmMethodId } from "./builtin-prototype-keys.js";
-import { builtinMethodChain, identityTest, tagAnswer } from "./dynamic-builtin-methods.js";
+import { builtinMethodChain, identityTest, receiverTagAnswer } from "./dynamic-builtin-methods.js";
 import {
   STRING_ELEMENTS,
   typedArrayElements,
@@ -233,6 +233,6 @@ function joinOrTag(
     ...read.instrs,
     read.get,
     b.intrinsic(instr, "js.value.is_function", [join], callable),
-    b.branch(callable, called, tagAnswer(b, b.program, instr, object, objects), result, CARRIER),
+    b.branch(callable, called, receiverTagAnswer(b, b.program, instr, object, objects), result, CARRIER),
   ];
 }

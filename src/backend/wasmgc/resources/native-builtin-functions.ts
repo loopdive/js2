@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
-import { TYPED_ARRAY_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import {
+  DATE_PROTOTYPE_ID,
+  REGEXP_PROTOTYPE_ID,
+  TYPED_ARRAY_ID,
+} from "../../../runtime/contracts/native-realm-catalog.js";
 import { COLLECTION_FIELD } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { REALM_REGEXP_MATCHER_FIELD } from "./native-realm-regexp.js";
@@ -392,6 +395,16 @@ const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: Native
   ]),
 ];
 /**
+ * The well-known symbol a partially materialized prototype is known to lack: only after a storage miss may its
+ * conversion (§23.2.3: no own @@toPrimitive) or (#8376) its tag (§21.4.4, §22.2.6: no own @@toStringTag) continue on the
+ * live prototype chain.
+ */
+const ABSENT_SYMBOLS: Readonly<Record<string, number>> = {
+  [TYPED_ARRAY_PROTOTYPE_ID]: symbolIds.toPrimitive,
+  [DATE_PROTOTYPE_ID]: symbolIds.toStringTag,
+  [REGEXP_PROTOTYPE_ID]: symbolIds.toStringTag,
+};
+/**
  * The known initial shape of a held object the realm materializes partially (`partialObjectShapes`): the initial string
  * keys it does not store, and (#8138) whether it is `whole` (its row lists every own key and it stores each). (#8045) An
  * enumerated global object's prototype is known too; its storage misses only the keys it lists.
@@ -755,9 +768,7 @@ function operands(
         {
           singleton: tx.physicalIndex(pack.objects[index]!.global),
           hiddenKeys: shape.hidden.map((name) => literal(name)),
-          // §23.2.3 has no own @@toPrimitive. Only after a storage miss can
-          // conversion continue on the live prototype chain.
-          ...(row.id === TYPED_ARRAY_PROTOTYPE_ID ? { absentSymbolId: symbolIds.toPrimitive } : {}),
+          ...(row.id in ABSENT_SYMBOLS ? { absentSymbolId: ABSENT_SYMBOLS[row.id]! } : {}),
           ...(shape.whole ? { whole: true as const } : {}),
         },
       ];
@@ -780,14 +791,16 @@ function operands(
         )
           keys.add(member.initialName);
       }
-      const misses: (readonly Instr[])[] = Array.from(keys, (key) => literal(key));
-      // %TypedArray% inherits @@hasInstance from Function.prototype. Its own storage
-      // has already been checked, including any getter installed by the program.
-      if (row.id === TYPED_ARRAY_ID)
-        misses.push([
-          { op: "i32.const", value: WELL_KNOWN_SYMBOL_IDS.hasInstance },
+      // (#8376) No constructor has an own @@toStringTag, and %TypedArray% inherits @@hasInstance from
+      // Function.prototype. Its own storage has already been checked, including any property the program installed.
+      const symbols = [symbolIds.toStringTag, ...(row.id === TYPED_ARRAY_ID ? [symbolIds.hasInstance] : [])];
+      const misses: (readonly Instr[])[] = [
+        ...Array.from(keys, (key) => literal(key)),
+        ...symbols.map((id): Instr[] => [
+          { op: "i32.const", value: id },
           { op: "call", funcIdx: lookup.symbols.functions.box.handle },
-        ]);
+        ]),
+      ];
       return [{ singleton: tx.physicalIndex(pack.entries[index]!.singleton), keys: misses }];
     }),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,
