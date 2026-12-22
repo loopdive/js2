@@ -23,11 +23,19 @@ export interface PendingParameterBinding {
 }
 
 /**
- * A parameter whose binding evaluates code: a default, or a pattern over a dynamic argument (its reads are [[Get]]s,
- * its elements have defaults). These bind in the entry, in order; a pattern over a typed argument reads fields only.
+ * (#8383) §15.1.5 ExpectedArgumentCount, a function's `length`, counts the parameters before the first one with a
+ * default and before the rest parameter.
+ */
+export const endsExpectedArguments = (parameter: ts.ParameterDeclaration): boolean =>
+  parameter.initializer !== undefined || parameter.dotDotDotToken !== undefined;
+
+/**
+ * A parameter whose binding evaluates code: a default, (#8383) a rest parameter (its Array is made), or a pattern
+ * over a dynamic argument (its reads are [[Get]]s, its elements have defaults). These bind in the entry, in order; a
+ * pattern over a typed argument reads fields only.
  */
 export function bindsInEntry(parameter: ts.ParameterDeclaration, type: IrType): boolean {
-  return parameter.initializer !== undefined || (!ts.isIdentifier(parameter.name) && type.kind === "dynamic");
+  return endsExpectedArguments(parameter) || (!ts.isIdentifier(parameter.name) && type.kind === "dynamic");
 }
 
 /**
@@ -119,8 +127,7 @@ export function entryBindingRefusal(
   parameters: readonly ts.ParameterDeclaration[],
   body: ts.Block,
 ): string | undefined {
-  if (parameters.some((parameter) => parameter.dotDotDotToken || parameter.questionToken))
-    return "a rest or optional parameter";
+  if (parameters.some((parameter) => parameter.questionToken)) return "an optional parameter";
   if (parameters.some((parameter) => holdsObjectRest(parameter.name)))
     return "an object rest element in a parameter pattern";
   if (readsParameterInTdz(parameters, new Map())) return "a parameter that reads a binding in its TDZ";

@@ -22,6 +22,7 @@ import {
   REALM_OBJECT_ROWS,
   isFamilyPrimitive,
   type FamilyPrimitive,
+  type HeritageConstructor,
   type RealmFamily,
 } from "./builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
@@ -238,6 +239,8 @@ export interface ProgramObjects {
   readonly delegatesYield?: true;
   /** (#8167) A class has a heritage other than `null`: a constructor's [[Prototype]] may be a program function. */
   readonly derivedClasses?: true;
+  /** (#8441) The realm constructors a class names as its heritage, whose object a `super(…)` makes. */
+  readonly builtinHeritages?: ReadonlySet<HeritageConstructor>;
   readonly mathOwnProperties?: boolean;
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;
@@ -276,15 +279,16 @@ export interface ProgramObjects {
   /**
    * (#7557) The names of the built-ins a value may be (`VALUE_BUILTIN_NAMES`) that the source reads as a value: spelled
    * anywhere but as the `m` of a call `x.m(…)`, which answers at its own site (`dynamicPrototypeMethodCall`), or of a
-   * definition (`{ m: v }`, `x.m = v`). No other read reaches such a built-in, so only these can be called through a
-   * value. (#8142) It also names the wrapper constructors (`String`, `Number`, `Boolean`) the source reads as a value
+   * definition (`{ m: v }`, `x.m = v`). A function name alone counts only where an indirect read may recover that
+   * method (#8449). (#8142) It also names the wrapper constructors (`String`, `Number`, `Boolean`) the source reads as a value
    * (`var S = String`, `[].map(String)`), which are held for the same reason (`dynamic-held-constructors.ts`).
    */
   readonly methodValues: ReadonlySet<string>;
   /**
    * (#7671) How a program that does not hold the root can leave an object without the `toString` its realm chain is
    * taken to end in: it deletes a property (a held built-in prototype's `toString`, whose objects carry their own
-   * tag), or calls the folded `Object.create`, whose object's chain may not end at the root.
+   * tag), calls the folded `Object.create`, or (#8462) holds a literal's `__proto__: value`, whose object's chain may
+   * not end at the root.
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
@@ -450,10 +454,10 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
  * `js.boolean.box`), `null` (its tag or the null constant, the carrier's null reference), (#7579) an array literal's
  * call (an object, though typed the dynamic value), (#7609) the global object (an object), the dynamic value itself, a
  * native string (its own payload), a number (an f64 or `js.number.box`), (#7354 O2) the ordinary object
- * `js.object.create-default` answered (whatever its tag: a function-local object's member access boxes the externref
- * it holds without one), (L0a) the carrier the realm's `js.object.get` answered, (#7354 Fa) a function value (a packed
- * callable, or (F1b) the dynamic value under the Function tag a declaration's home holds), or, through a coercion or
- * the function-value projection, its operand's kind. Any other value has none.
+ * `js.object.create-default` or (#8463) `create-null` answered (whatever its tag: a function-local object's member
+ * access boxes the externref it holds without one), (L0a) the carrier the realm's `js.object.get` answered, (#7354 Fa)
+ * a function value (a packed callable, or (F1b) the dynamic value under the Function tag a declaration's home holds),
+ * or, through a coercion or the function-value projection, its operand's kind. Any other value has none.
  */
 export function carrierKindOf(
   value: IrValueId,
@@ -473,7 +477,12 @@ export function carrierKindOf(
   if ((type?.kind === "val" && type.val.kind === "f64") || produced("js.number.box")) return "number";
   const feature =
     definition?.kind === "call" ? irOrdinaryObjectCallableDeclaration(definition.target)?.feature : undefined;
-  if (feature === "js.object.create-default" || feature === "js.object.create-error") return "object";
+  if (
+    feature === "js.object.create-default" ||
+    feature === "js.object.create-null" ||
+    feature === "js.object.create-error"
+  )
+    return "object";
   // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
   if (
     feature === "js.object.get" ||
