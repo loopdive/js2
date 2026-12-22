@@ -5,10 +5,7 @@
 import { isObject, toIntegerIfIntegral } from "./abstract-ops.js";
 import { parseTemporalDurationString } from "./duration-parse.js";
 import { type DurationRecord, isValidDuration, toDurationRecord } from "./duration-record.js";
-import { truncate } from "./mathematical.js";
 import { durationSlots } from "./slots.js";
-import type { TimeDuration } from "./time-duration.js";
-import type { TimeUnit } from "./units.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalDuration]]). */
 function requireDuration(value: object): DurationRecord {
@@ -30,6 +27,22 @@ export function toTemporalDurationRecord(item: unknown): DurationRecord {
   }
   if (!isValidDuration(duration)) throw new RangeError("duration is out of range or has mixed signs");
   return duration;
+}
+
+/** CreateTemporalDuration. `newTarget` is a parameter because the Prepared path refuses a hoisted read of a class (#7842). */
+export function createTemporalDuration(newTarget: typeof Duration, duration: DurationRecord): Duration {
+  return new newTarget(
+    duration.years,
+    duration.months,
+    duration.weeks,
+    duration.days,
+    duration.hours,
+    duration.minutes,
+    duration.seconds,
+    duration.milliseconds,
+    duration.microseconds,
+    duration.nanoseconds,
+  );
 }
 
 export class Duration {
@@ -62,19 +75,7 @@ export class Duration {
   }
 
   static from(item: unknown): Duration {
-    const duration = toTemporalDurationRecord(item);
-    return new Duration(
-      duration.years,
-      duration.months,
-      duration.weeks,
-      duration.days,
-      duration.hours,
-      duration.minutes,
-      duration.seconds,
-      duration.milliseconds,
-      duration.microseconds,
-      duration.nanoseconds,
-    );
+    return createTemporalDuration(Duration, toTemporalDurationRecord(item));
   }
 
   get years(): number {
@@ -117,34 +118,3 @@ export class Duration {
     return requireDuration(this).nanoseconds;
   }
 }
-
-/**
- * TemporalDurationFromInternal without a date part, for a result whose every component is a safe integer: the difference
- * of two times of day always is. An arrow function: the Prepared path refuses a hoisted one (#7842).
- */
-export const temporalDurationFromTimeDuration = (duration: TimeDuration, largestUnit: TimeUnit): Duration => {
-  const { seconds, nanoseconds: fraction } = duration;
-  const milliseconds = truncate(fraction / 1e6);
-  const microseconds = truncate(fraction / 1e3);
-  const nanosecond = fraction % 1e3;
-  const microsecond = microseconds % 1e3;
-  if (largestUnit === "hour") {
-    const hours = truncate(seconds / 3600);
-    const minutes = truncate(seconds / 60) % 60;
-    return new Duration(0, 0, 0, 0, hours, minutes, seconds % 60, milliseconds, microsecond, nanosecond);
-  }
-  if (largestUnit === "minute") {
-    const minutes = truncate(seconds / 60);
-    return new Duration(0, 0, 0, 0, 0, minutes, seconds % 60, milliseconds, microsecond, nanosecond);
-  }
-  if (largestUnit === "second") {
-    return new Duration(0, 0, 0, 0, 0, 0, seconds, milliseconds, microsecond, nanosecond);
-  }
-  if (largestUnit === "millisecond") {
-    return new Duration(0, 0, 0, 0, 0, 0, 0, seconds * 1e3 + milliseconds, microsecond, nanosecond);
-  }
-  if (largestUnit === "microsecond") {
-    return new Duration(0, 0, 0, 0, 0, 0, 0, 0, seconds * 1e6 + microseconds, nanosecond);
-  }
-  return new Duration(0, 0, 0, 0, 0, 0, 0, 0, 0, seconds * 1e9 + fraction);
-};

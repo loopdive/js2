@@ -8,7 +8,8 @@ import {
   toIntegerWithTruncation,
   valueOr,
 } from "./abstract-ops.js";
-import { type Duration, temporalDurationFromTimeDuration, toTemporalDurationRecord } from "./duration.js";
+import { Duration, createTemporalDuration, toTemporalDurationRecord } from "./duration.js";
+import { type DurationRecord, balanceTimeDuration } from "./duration-record.js";
 import { AUTO_PRECISION, timeRecordToString, toSecondsStringPrecisionRecord } from "./iso-format.js";
 import { parseTemporalTimeString } from "./iso-parse.js";
 import {
@@ -99,20 +100,25 @@ function toTemporalTime(item: unknown, options: unknown): TimeRecord {
   return regulateTime(time, getTemporalOverflowOption(getOptionsObject(options)));
 }
 
-/** DifferenceTemporalPlainTime. */
+/** DifferenceTemporalPlainTime, up to the creation of the object. */
 function differenceTemporalPlainTime(
   operation: "since" | "until",
   time: TimeRecord,
   other: unknown,
   options: unknown,
-): Duration {
+): DurationRecord {
   const otherTime = toTemporalTime(other, undefined);
   const settings = getTimeDifferenceSettings(operation, getOptionsObject(options));
   const { roundingIncrement, smallestUnit, roundingMode } = settings;
   const difference = differenceTime(time, otherTime);
   const rounded = roundTimeDuration(difference, roundingIncrement, smallestUnit, roundingMode);
   const signed = operation === "since" ? negateTimeDuration(rounded) : rounded;
-  return temporalDurationFromTimeDuration(signed, settings.largestUnit);
+  return balanceTimeDuration(signed, settings.largestUnit);
+}
+
+/** CreateTemporalTime. `newTarget` is a parameter because the Prepared path refuses a hoisted read of a class (#7842). */
+function createTemporalTime(newTarget: typeof PlainTime, time: TimeRecord): PlainTime {
+  return new newTarget(time.hour, time.minute, time.second, time.millisecond, time.microsecond, time.nanosecond);
 }
 
 export class PlainTime {
@@ -137,7 +143,7 @@ export class PlainTime {
   }
 
   static from(item: unknown, options: unknown = undefined): PlainTime {
-    return createTemporalTime(toTemporalTime(item, options));
+    return createTemporalTime(PlainTime, toTemporalTime(item, options));
   }
 
   static compare(one: unknown, two: unknown): number {
@@ -172,13 +178,13 @@ export class PlainTime {
   add(temporalDurationLike: unknown): PlainTime {
     const time = requirePlainTime(this);
     const duration = timeDurationFromComponents(toTemporalDurationRecord(temporalDurationLike));
-    return createTemporalTime(addTime(time, duration));
+    return createTemporalTime(PlainTime, addTime(time, duration));
   }
 
   subtract(temporalDurationLike: unknown): PlainTime {
     const time = requirePlainTime(this);
     const duration = timeDurationFromComponents(toTemporalDurationRecord(temporalDurationLike));
-    return createTemporalTime(addTime(time, negateTimeDuration(duration)));
+    return createTemporalTime(PlainTime, addTime(time, negateTimeDuration(duration)));
   }
 
   with(temporalTimeLike: unknown, options: unknown = undefined): PlainTime {
@@ -188,15 +194,17 @@ export class PlainTime {
     }
     const merged = toTemporalTimeRecord(temporalTimeLike, time);
     const overflow = getTemporalOverflowOption(getOptionsObject(options));
-    return createTemporalTime(regulateTime(merged, overflow));
+    return createTemporalTime(PlainTime, regulateTime(merged, overflow));
   }
 
   until(other: unknown, options: unknown = undefined): Duration {
-    return differenceTemporalPlainTime("until", requirePlainTime(this), other, options);
+    const difference = differenceTemporalPlainTime("until", requirePlainTime(this), other, options);
+    return createTemporalDuration(Duration, difference);
   }
 
   since(other: unknown, options: unknown = undefined): Duration {
-    return differenceTemporalPlainTime("since", requirePlainTime(this), other, options);
+    const difference = differenceTemporalPlainTime("since", requirePlainTime(this), other, options);
+    return createTemporalDuration(Duration, difference);
   }
 
   round(roundTo: unknown): PlainTime {
@@ -207,7 +215,7 @@ export class PlainTime {
     const smallestUnit = validateTimeUnitValue(getTemporalUnitValuedOption(options, "smallestUnit"));
     if (smallestUnit === undefined) throw new RangeError("smallestUnit is required");
     validateTemporalRoundingIncrement(roundingIncrement, maximumTemporalDurationRoundingIncrement(smallestUnit));
-    return createTemporalTime(roundTime(time, roundingIncrement, smallestUnit, roundingMode));
+    return createTemporalTime(PlainTime, roundTime(time, roundingIncrement, smallestUnit, roundingMode));
   }
 
   equals(other: unknown): boolean {
@@ -238,7 +246,3 @@ export class PlainTime {
     throw new TypeError("use compare() or equals() to compare Temporal.PlainTime");
   }
 }
-
-/** CreateTemporalTime without a newTarget. An arrow function: the Prepared path refuses a hoisted one (#7842). */
-const createTemporalTime = (time: TimeRecord): PlainTime =>
-  new PlainTime(time.hour, time.minute, time.second, time.millisecond, time.microsecond, time.nanosecond);

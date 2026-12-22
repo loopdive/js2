@@ -69,7 +69,7 @@ order: a module uses only modules above it.
 | `iso-format.ts` | the ToString family |
 | `options.ts` | option reading, in specification order |
 | `time-duration.ts` | time durations as (seconds, nanoseconds within the second) |
-| `duration-record.ts` | the ten components of a duration: reading and checking them |
+| `duration-record.ts` | the ten components of a duration: reading, checking and balancing them |
 | `time-record.ts` | wall-clock times: validity, balancing, comparison, rounding |
 | `iso-calendar.ts` | ISO 8601 date arithmetic |
 | `text-cursor.ts` | the reading position of the two parsers |
@@ -114,3 +114,31 @@ Quality:
 
 - No module imports the compiler. No operation exists twice. No function without a use in PlainTime or its tests.
 - No size grant.
+
+## Forms the Prepared path refuses
+
+Found on 474d83a909, the head of #8337 this branch is based on, on 2026-12-22. The library avoids each of them. "Open
+fix" names a pull request that was not merged on that day. "Refused" means a compile error or a function body that aborts.
+
+| Form | What happens | What the library does | Open fix |
+| --- | --- | --- | --- |
+| `a ?? b` with a dynamic `a` | refused | `valueOr(a, b)` in `abstract-ops.ts` | PR 8478 |
+| `Math.abs`, `floor`, `trunc` of a value from a computed read, `Math.abs(o[k])` | refused | `mathematical.ts` | PR 8454 |
+| BigInt literals, arithmetic, comparison, `Number(bigint)` | refused | `epoch.ts` splits the decimal text of the BigInt | PRs 8378, 8408 |
+| `BigInt.asIntN` | refused | not used, see "Known limits" | none |
+| a hoisted function that reads a class of the script | refused (#7842) | the class is a parameter, as `newTarget` in the specification | none |
+| a `const` function called from another function | throws a ReferenceError at run time | hoisted functions only | PR 8427 |
+| object spread in a function | refused | the fields are written out | none |
+| `Object.create(null)` that is then written to or returned | refused | `Object.create(null, descriptors)` | PR 8488 |
+| a function that returns a string literal or a number literal, `"auto" \| 1` | refused | numeric constants for `auto` and `minute` | none |
+
+The repros in a throwaway tree with PRs 8478, 8378, 8408, 8454 and 8427 show that the first three and the `const`
+function work there. `mathematical.ts` keeps only `modulo` when PR 8454 lands, and `epoch.ts` can use BigInt arithmetic
+when the BigInt pull requests land. PR 8488 was not tried.
+
+## Known limits
+
+- `epoch.ts`, `toBigInt`: an object that converts to a Number is accepted as epoch nanoseconds. The specification throws
+  a TypeError. The check needs `BigInt.asIntN`.
+- `Object.prototype.toString.call(value)` traps on an object with `Symbol.toStringTag` (#8376).
+- In the linked form every helper is a name of the script. The mechanism of #8373 has to give the library its own scope.

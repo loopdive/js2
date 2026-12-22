@@ -2,8 +2,9 @@
 //
 // #8375 — the ten components of a duration: reading them from a property bag and checking them.
 import { type PropertyBag, toIntegerIfIntegral, valueOr } from "./abstract-ops.js";
-import { abs } from "./mathematical.js";
-import { timeDurationFromComponents } from "./time-duration.js";
+import { abs, truncate } from "./mathematical.js";
+import { type TimeDuration, timeDurationFromComponents } from "./time-duration.js";
+import type { TimeUnit } from "./units.js";
 
 export interface DurationRecord {
   readonly years: number;
@@ -67,4 +68,57 @@ export function toDurationRecord(bag: PropertyBag): DurationRecord {
     microseconds: valueOr(microseconds, 0),
     nanoseconds: valueOr(nanoseconds, 0),
   };
+}
+
+function createTimeOnlyDuration(
+  hours: number,
+  minutes: number,
+  seconds: number,
+  milliseconds: number,
+  microseconds: number,
+  nanoseconds: number,
+): DurationRecord {
+  return {
+    years: 0,
+    months: 0,
+    weeks: 0,
+    days: 0,
+    hours,
+    minutes,
+    seconds,
+    milliseconds,
+    microseconds,
+    nanoseconds,
+  };
+}
+
+/**
+ * TemporalDurationFromInternal without a date part, up to the creation of the object. The result is exact where every
+ * component is a safe integer, as for the difference of two times of day.
+ */
+export function balanceTimeDuration(duration: TimeDuration, largestUnit: TimeUnit): DurationRecord {
+  const { seconds, nanoseconds: fraction } = duration;
+  const milliseconds = truncate(fraction / 1e6);
+  const microseconds = truncate(fraction / 1e3);
+  const nanosecond = fraction % 1e3;
+  const microsecond = microseconds % 1e3;
+  if (largestUnit === "hour") {
+    const hours = truncate(seconds / 3600);
+    const minutes = truncate(seconds / 60) % 60;
+    return createTimeOnlyDuration(hours, minutes, seconds % 60, milliseconds, microsecond, nanosecond);
+  }
+  if (largestUnit === "minute") {
+    const minutes = truncate(seconds / 60);
+    return createTimeOnlyDuration(0, minutes, seconds % 60, milliseconds, microsecond, nanosecond);
+  }
+  if (largestUnit === "second") {
+    return createTimeOnlyDuration(0, 0, seconds, milliseconds, microsecond, nanosecond);
+  }
+  if (largestUnit === "millisecond") {
+    return createTimeOnlyDuration(0, 0, 0, seconds * 1e3 + milliseconds, microsecond, nanosecond);
+  }
+  if (largestUnit === "microsecond") {
+    return createTimeOnlyDuration(0, 0, 0, 0, seconds * 1e6 + microseconds, nanosecond);
+  }
+  return createTimeOnlyDuration(0, 0, 0, 0, 0, seconds * 1e9 + fraction);
 }

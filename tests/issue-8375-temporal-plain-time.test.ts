@@ -72,44 +72,34 @@ describe("time durations are exact beyond 2^53 nanoseconds", () => {
   });
 });
 
+/** One program: the library makes each compile expensive. */
 const PROGRAM = `${linkedTemporalLibrary()}
 var r = [];
 function attempt(f) { try { return String(f()); } catch (e) { return e.name; } }
 var Time = Temporal.PlainTime, noon = new Time(12, 34, 56, 987, 654, 321);
-`;
-
-const CHECKS: readonly (readonly [string, string])[] = [
-  [
-    "constructor, getters, from and compare",
-    `r.push(noon.hour, noon.minute, noon.second, noon.millisecond, noon.microsecond, noon.nanosecond, noon);
+// constructor, getters, from and compare
+r.push(noon.hour, noon.minute, noon.second, noon.millisecond, noon.microsecond, noon.nanosecond, noon);
 r.push(attempt(() => new Time(24)), attempt(() => new Time(Infinity)), attempt(() => Time.from({})));
 r.push(Time.from({ hour: 25, minute: "3" }), attempt(() => Time.from({ hour: 25 }, { overflow: "reject" })));
 r.push(Time.compare("12:00", noon), Time.compare(noon, noon), noon.equals("12:34:56.987654321"));
-r.push(attempt(() => noon < noon), noon instanceof Time);`,
-  ],
-  [
-    "strings: offsets, annotations, ambiguity, and what has no time",
-    `for (var text of ["1234", "T12:34:56.789", "2020-02-29T12:34:60+01:30[Europe/Paris][u-ca=iso8601]", "2021-12", "1214", "2021-02-29T00:00",
+r.push(attempt(() => noon < noon), noon instanceof Time);
+// strings: offsets, annotations, ambiguity, and what has no time
+for (var text of ["1234", "T12:34:56.789", "2020-02-29T12:34:60+01:30[Europe/Paris][u-ca=iso8601]", "2021-12", "1214", "2021-02-29T00:00",
   "2020-01-01", "12:34Z", "12:34[!foo=bar]", "12:34[foo=bar]", "2020-01-01 23:59:59,123456789", "12:34:56-00:00"])
-  r.push(attempt(() => Time.from(text)));`,
-  ],
-  [
-    "arithmetic, differences and rounding",
-    `r.push(noon.add("PT12H0.1S"), noon.subtract({ hours: 13, nanoseconds: 322 }), noon.with({ minute: 5 }));
+  r.push(attempt(() => Time.from(text)));
+// arithmetic, differences and rounding
+r.push(noon.add("PT12H0.1S"), noon.subtract({ hours: 13, nanoseconds: 322 }), noon.with({ minute: 5 }));
 var gap = noon.until("23:59:59", { largestUnit: "minute", smallestUnit: "second", roundingMode: "ceil" });
 r.push(gap.hours, gap.minutes, gap.seconds, noon.since("23:59:59").hours, gap instanceof Temporal.Duration);
 r.push(noon.round("hour"), noon.round({ smallestUnit: "minutes", roundingIncrement: 15, roundingMode: "floor" }));
 r.push(attempt(() => noon.round({ smallestUnit: "minute", roundingIncrement: 7 })), attempt(() => noon.round()));
-r.push(noon.toString({ fractionalSecondDigits: 4 }), noon.toString({ smallestUnit: "minute", roundingMode: "ceil" }));`,
-  ],
-  [
-    "conversion from the other types that have a time",
-    `r.push(Time.from(new Temporal.PlainDateTime(2000, 5, 2, 12, 30)));
+r.push(noon.toString({ fractionalSecondDigits: 4 }), noon.toString({ smallestUnit: "minute", roundingMode: "ceil" }));
+// conversion from the other types that have a time
+r.push(Time.from(new Temporal.PlainDateTime(2000, 5, 2, 12, 30)));
 r.push(Time.from(new Temporal.ZonedDateTime(BigInt("-13849764999999999"), "UTC")));
 r.push(Time.from(new Temporal.ZonedDateTime(BigInt("3661001001001"), "-00:02")));
-r.push(attempt(() => new Temporal.ZonedDateTime(1, "UTC")), attempt(() => new Temporal.PlainDateTime(2023, 2, 29)));`,
-  ],
-];
+r.push(attempt(() => new Temporal.ZonedDateTime(1, "UTC")), attempt(() => new Temporal.PlainDateTime(2023, 2, 29)));
+var out = r.join();`;
 
 describe("with the library in front, on the Prepared path", () => {
   it(
@@ -120,10 +110,10 @@ describe("with the library in front, on the Prepared path", () => {
     SLOW,
   );
 
-  it.each(CHECKS)(
-    "%s",
-    async (_title, checks) => {
-      await agreesWithNode(`${PROGRAM}${checks}\nvar out = r.join();`, false, runnerOptions());
+  it(
+    "agrees with node",
+    async () => {
+      await agreesWithNode(PROGRAM, false, runnerOptions());
     },
     SLOW,
   );
