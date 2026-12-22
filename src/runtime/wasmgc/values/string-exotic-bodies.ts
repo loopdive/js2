@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
-import { PRIMITIVE_WRAPPER_DATA_FIELD } from "./primitive-wrapper-layouts.js";
 import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
 
@@ -18,6 +17,8 @@ interface StringIndexValueBindings extends StringExoticIndexBindings {
 export interface StringVirtualDescriptorBindings extends StringIndexValueBindings {
   readonly objectTypeIdx: number;
   readonly stringObjectTypeIdx: number;
+  /** (#8480) The index of the String carrier's first private slot, [[StringData]]. */
+  readonly firstSlot: number;
   readonly propEntryTypeIdx: number;
 }
 export interface StringOwnDescriptorBindings {
@@ -205,7 +206,14 @@ export function buildStringVirtualOwnDescriptorDefinition(input: StringVirtualDe
   locals: LocalDef[];
   body: Instr[];
 } {
-  const d = capture(input, [...stringKeys, "objectTypeIdx", "stringObjectTypeIdx", "propEntryTypeIdx", "indexIdx"]);
+  const d = capture(input, [
+    ...stringKeys,
+    "objectTypeIdx",
+    "stringObjectTypeIdx",
+    "firstSlot",
+    "propEntryTypeIdx",
+    "indexIdx",
+  ]);
   const absent = (): Instr[] => [{ op: "ref.null", typeIdx: d.propEntryTypeIdx }, { op: "return" }];
   return {
     locals: stringIndexLocals(d),
@@ -216,7 +224,7 @@ export function buildStringVirtualOwnDescriptorDefinition(input: StringVirtualDe
       { op: "if", blockType: { kind: "empty" }, then: absent() },
       get(0),
       { op: "ref.cast", typeIdx: d.stringObjectTypeIdx },
-      { op: "struct.get", typeIdx: d.stringObjectTypeIdx, fieldIdx: PRIMITIVE_WRAPPER_DATA_FIELD },
+      { op: "struct.get", typeIdx: d.stringObjectTypeIdx, fieldIdx: d.firstSlot },
       set(2),
       ...prepareIndexView(d, absent),
       get(1),
