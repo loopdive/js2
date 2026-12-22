@@ -88,3 +88,43 @@ it(
   },
   SLOW,
 );
+
+it(
+  "a spread, an object rest and Object.assign read a string's code units too",
+  async () => {
+    await agrees(`
+    function copy(v) { return Object.entries({ ...v }).join("|") + Object.entries(Object.assign({ 0: "z" }, v)).join("|"); }
+    var out = copy("ab") + copy("") + copy({ a: 1 }) + copy(5) + copy(null) + copy([7]);
+    var { 1: one, ...rest } = "abc";
+    out += one + Object.entries(rest).join("|");
+    var seen = "", target = { set 0(v) { seen += v; } };
+    Object.assign(target, "xy");
+    out += seen + target[1];
+  `);
+  },
+  SLOW,
+);
+
+it.each(["Object.entries(b)", "Object.keys(b)", "Object.getOwnPropertyNames(b)", "Object.assign({}, b)", "({ ...b })"])(
+  "%s of a typed array aborts by name",
+  async (list) => {
+    await abortsAtRunTime(
+      `var b = new Uint8Array([1, 2]); ${list};`,
+      runnerOptions(),
+      "a list of the own keys of a TypedArray",
+    );
+  },
+  SLOW,
+);
+
+it(
+  "other objects keep their keys in a program with typed arrays",
+  async () => {
+    await agrees(`
+    function f() {}
+    f.x = 1;
+    var out = new Uint8Array([1, 2]).length + Object.entries(f).join() + Object.values([3]).join() + Object.keys({ a: 1 }).join();
+  `);
+  },
+  SLOW,
+);

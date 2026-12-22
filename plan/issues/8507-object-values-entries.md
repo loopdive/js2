@@ -39,8 +39,8 @@ main b8631823f1 every call ends in a run-time trap: `Object.values(o).join()`, `
 - The walk takes the list of keys as a parameter, since these two read string keys only.
 - `entries` makes each pair with `arrayOfValues`, the array of a literal.
 - A string needs no String object: its enumerable own keys are its indices, so the list walks its code units
-  (`forEachCodeUnit`). A spread and `Object.assign` could use the same arm in place of their abort; that is #8334's and
-  #8370's text and stays out of here.
+  (`forEachCodeUnit`). A spread, an object rest and `Object.assign` use the same arm in place of their String object and
+  of their abort in a program without String objects.
 - The source scan asks one question in both places that reserve the Array family (`listsOwnProperties`), in place of
   the comparison with `assign` in one of them.
 - Quality criterion: no second walk, no realm body, no new selector position (the two rows keep theirs).
@@ -51,18 +51,27 @@ main b8631823f1 every call ends in a run-time trap: `Object.values(o).join()`, `
 
 Measured 2026-12-22 against the head of #8370's PR, b7aafbca57, which this branch builds on.
 
-- The six cases of `tests/issue-8507.test.ts` agree with node.
+- The cases of `tests/issue-8507.test.ts` agree with node; five more check the abort for a typed array.
 - 194 test262 files (the directories of `Object.keys`, `assign`, `fromEntries`, `entries` and `values`, and every other
   file that names `Object.values` or `Object.entries`), real harness: 92 pass before, 119 after. 27 gain the pass, none
   loses it. `staging/sm/object/entries.js` changes from a timeout to a compile error ("closure capture closure needs
-  its actual native carrier"). Run before the arm for strings; the two `primitive-strings.js` files passed already, as
+  its actual native carrier"). Run before the review's changes (the arm for strings, the abort for typed arrays); the two `primitive-strings.js` files passed already, as
   the harness brings String objects.
 - Of the 41 files in the two directories 34 pass. The other seven: `observable-operations.js` (2) call a Proxy;
   `tamper-with-global-object.js` (2) assign to the global `Function`; `tamper-with-object-keys.js` (2) trap without a
   name; `values/order-after-define-property.js` sets through a Proxy without a `set` trap.
-- Bytes: nine programs with a spread, an object rest, `Object.assign`, `Object.keys`, array literals and symbols
-  their bytes exactly.
+- Bytes, unoptimised, twelve programs: `Object.keys`, `sort`, `Reflect.ownKeys`, a class and an object rest keep theirs
+  exactly. A spread and `Object.assign` of object literals lose 6 bytes. A walk whose source may be a string grows by
+  its arm: 332 bytes for the spread of a parameter, 359 for a spread with Symbol keys. `var f = Object.assign` grows by
+  2.7 KB (150,505 to 153,218) without naming the new statics: a method value takes any argument, so the arm and the
+  Array family it reads through come with it.
 
-### What still stops by name
+### Not covered
 
-- A Proxy whose `ownKeys` trap must run ("call of a Proxy"), and a typed array: the realm lists neither's keys (#8370).
+- Every Proxy aborts, with or without traps ("call of a Proxy"), as in `Object.assign` (#8370).
+- A typed array aborts by name ("a list of the own keys of a TypedArray"), here and in `Object.keys`, a spread and
+  `Object.assign`: the realm lists none of its keys (#8174).
+- `Array`, `Date`, `String`, `Number`, `Object.prototype` and `Function.prototype` as the argument abort, some without a
+  name, although `Object.keys` answers right for them. The walk reads the full key list, which those objects hold in
+  part; an enumerable list would need a contract of its own, and the prototypes stop once more in the guard of their own
+  descriptors.

@@ -6,22 +6,21 @@
  * (§20.1.2.1), which sets it, and (#8507) `Object.entries` and `Object.values` (EnumerableOwnProperties, §7.3.23),
  * which append it to a list. Every step is the realm's own operation in the specification's order: ToObject of the
  * source, [[OwnPropertyKeys]] once, then per key [[GetOwnProperty]], [[Get]] and the store. A source the realm cannot
- * list (a proxy's `ownKeys` trap, a string in a program without String objects) is that operation's run-time abort.
+ * list (a proxy, a TypedArray) is that operation's run-time abort.
  */
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { WRAPPER_OF_PRIMITIVE } from "./builtin-prototype-keys.js";
 import { arrayOfValues } from "./dynamic-array-constructors.js";
 import { appendAt, elementAt, emptyArray, indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { INDEX, forEachArgument, indexLoop, writeSlot } from "./dynamic-index-loop.js";
 import { computedMemberAccess } from "./dynamic-member-access.js";
-import { toObjectOf, toObjectOrThrow } from "./dynamic-object-constructors.js";
+import { toObjectOrThrow } from "./dynamic-object-constructors.js";
 import { objectStatic, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { TO_OBJECT, argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, canMakeWrapper, isSymbolKind, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, isSymbolKind, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { ownKeyList } from "./own-property-guards.js";
 import { positions, stringLength } from "./string-positions.js";
@@ -57,7 +56,7 @@ export function objectAssign(
   const to = b.fresh();
   b.kinds.learn(to, objectKinds(b.admitted));
   const assign = (source: IrValueId): IrInstr[] =>
-    copyOwnEnumerable(b, instr, source, { keys: "js.object.own-keys", excluded: [] }, (key, value) =>
+    copyOwnEnumerable(b, instr, source, { keys: "js.object.own-keys" }, (key, value) =>
       computedMemberAccess(
         b.memberAccess,
         { instr, recv: to, key, mode: { kind: "write", value, failure: "throw" } },
@@ -101,25 +100,12 @@ export function objectPropertyList(
       };
       return [...emptyArray(b, r), numberConst(0, zero), writeSlot(next, zero), ...walk(append)];
     };
-  const ofObject = list((store) =>
-    copyOwnEnumerable(b, instr, value, { keys: "js.object.own-names", excluded: [] }, store),
-  );
   return b.splitKinds(
     instr,
     value,
     (kind) => kind === "undefined" || kind === "null",
     (r) => typeErrorAnswer(b, instr, TO_OBJECT, r),
-    (others) => (r) =>
-      b.splitKinds(
-        instr,
-        value,
-        (kind) => kind === "string",
-        list((store) => forEachCodeUnit(b, instr, value, store)),
-        () => ofObject,
-        r,
-        CARRIER,
-        others,
-      ),
+    (held) => list((store) => copyOwnEnumerable(b, instr, value, { keys: "js.object.own-names", held }, store)),
     result,
     CARRIER,
   );
@@ -150,23 +136,64 @@ function forEachCodeUnit(b: ObjectStaticBuilders, instr: Call, value: IrValueId,
   ];
 }
 
-/** The walk: `source`'s own `keys` once, in order, and `store` for each enumerable one that is none of `excluded`. */
+/** What a walk reads: the list of keys, those it leaves out, and the kinds its source may be. */
+interface Walk {
+  readonly keys: OwnKeyListContract;
+  readonly excluded?: readonly IrValueId[];
+  readonly held?: readonly CarrierKind[];
+}
+
+/**
+ * The walk: `source`'s own `keys` once, in order, and `store` for each enumerable one that is none of `excluded`. A
+ * string needs no String object: its enumerable own properties are its code units.
+ */
 function copyOwnEnumerable(
   b: ObjectStaticBuilders,
   instr: Call,
   source: IrValueId,
-  { keys: contract, excluded }: { readonly keys: OwnKeyListContract; readonly excluded: readonly IrValueId[] },
+  { keys: contract, excluded = [], held = b.kinds.kindsOf(source) }: Walk,
   store: Store,
 ): IrInstr[] {
-  const [from, keys, length, zero] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
-  const names = excluded.map(() => b.fresh());
-  const propertyKeys = b.admitted.filter((kind) => kind === "string" || isSymbolKind(kind));
-  names.forEach((name) => b.kinds.learn(name, propertyKeys));
+  const [isString, from, keys, length, zero] = Array.from({ length: 5 }, b.fresh);
+  const filter = keyFilter(b, instr, excluded);
+  const others = held.filter((kind) => kind !== "string");
   b.kinds.learn(keys, ["object"]);
   const visit = (index: IrValueId): IrInstr[] => {
-    const [key, skipped] = [b.fresh(), b.fresh()];
-    b.kinds.learn(key, propertyKeys);
-    const isExcluded = names.reduce<Arm>(
+    const key = b.fresh();
+    b.kinds.learn(key, propertyKeyKinds(b));
+    return [
+      ...elementAt(b, keys, index, key),
+      ...filter.unlessExcluded(key, storeIfEnumerable(b, instr, from, key, store)),
+    ];
+  };
+  const ofObject = (): IrInstr[] => [
+    ...copySource(b, instr, source, others, from),
+    ...copySourceKeys(b, instr, from, contract, keys),
+    ...lengthOfArrayLike(b, instr, keys, length).instrs,
+    numberConst(0, zero),
+    ...indexLoop(b, "copied key", zero, length, visit),
+  ];
+  const ofString = (): IrInstr[] =>
+    forEachCodeUnit(b, instr, source, (key, unit) => filter.unlessExcluded(key, store(key, unit)));
+  if (others.length === held.length) return [...filter.instrs, ...ofObject()];
+  if (others.length === 0) return [...filter.instrs, ...ofString()];
+  return [
+    ...filter.instrs,
+    ...b.kindTest(instr, "string", source, isString),
+    statementIf(isString, ofString(), ofObject()),
+  ];
+}
+
+/** The kinds of a property key. */
+const propertyKeyKinds = (b: ObjectStaticBuilders): readonly CarrierKind[] =>
+  b.admitted.filter((kind) => kind === "string" || isSymbolKind(kind));
+
+/** The property keys of `excluded`, converted once, and a step that runs only for a key that is none of them. */
+function keyFilter(b: ObjectStaticBuilders, instr: Call, excluded: readonly IrValueId[]) {
+  const names = excluded.map(() => b.fresh());
+  names.forEach((name) => b.kinds.learn(name, propertyKeyKinds(b)));
+  const isExcluded = (key: IrValueId): Arm =>
+    names.reduce<Arm>(
       (rest, name) => (r) => {
         const same = b.fresh();
         return [
@@ -176,20 +203,13 @@ function copyOwnEnumerable(
       },
       (r) => [booleanConst(false, r)],
     );
-    return [
-      ...elementAt(b, keys, index, key),
-      ...isExcluded(skipped),
-      statementIf(skipped, [], storeIfEnumerable(b, instr, from, key, store)),
-    ];
+  return {
+    instrs: excluded.flatMap((value, position) => toPropertyKey(b, instr, value, names[position]!)),
+    unlessExcluded: (key: IrValueId, step: IrInstr[]): IrInstr[] => {
+      const skipped = b.fresh();
+      return names.length === 0 ? step : [...isExcluded(key)(skipped), statementIf(skipped, [], step)];
+    },
   };
-  return [
-    ...excluded.flatMap((value, position) => toPropertyKey(b, instr, value, names[position]!)),
-    ...copySource(b, instr, source, from),
-    ...copySourceKeys(b, instr, from, contract, keys),
-    ...lengthOfArrayLike(b, instr, keys, length).instrs,
-    numberConst(0, zero),
-    ...indexLoop(b, "copied key", zero, length, visit),
-  ];
 }
 
 /** Steps 4.c.i-ii of one key: its own descriptor, then its value and `store` where that descriptor is enumerable. */
@@ -224,28 +244,31 @@ function storeIfEnumerable(
 }
 
 /**
- * The object the walk reads, ToObject(`source`), or `undefined` where there is nothing to copy, into `from`: for
- * `undefined` and `null` (§7.3.26 step 3), and for a number, a Boolean, a Symbol or a BigInt, whose wrapper owns no
- * property. A string's wrapper owns its indices: the String object where the program can make one
- * (`canMakeWrapper`); elsewhere an empty string copies nothing and any other is the run-time abort.
+ * The object the walk reads into `from`: `source`, one of `held`, where it is an object, else `undefined`, as there is
+ * nothing to copy: `undefined` and `null` (§7.3.26 step 3), and a number, a Boolean, a Symbol or a BigInt, whose
+ * wrapper owns no property.
  */
-function copySource(b: ObjectStaticBuilders, instr: Call, source: IrValueId, from: IrValueId): IrInstr[] {
-  const nothing: Arm = (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (kind !== "string") return IS_OBJECT[kind] ? [carried(source, r)] : nothing(r);
-    if (canMakeWrapper(b.program.objects, WRAPPER_OF_PRIMITIVE.string)) return toObjectOf(b, source, kind, r)!.instrs;
-    const characters = b.fresh();
-    const indices: Arm = (s) => b.abort(instr, "CopyDataProperties of a string in a program without String objects", s);
-    return [
-      b.intrinsic(instr, "js.value.to_boolean", [source], characters),
-      b.branch(characters, indices, nothing, r, CARRIER),
-    ];
-  };
+function copySource(
+  b: ObjectStaticBuilders,
+  instr: Call,
+  source: IrValueId,
+  held: readonly CarrierKind[],
+  from: IrValueId,
+): IrInstr[] {
   b.kinds.learn(
     from,
     b.admitted.filter((kind) => IS_OBJECT[kind] || kind === "undefined"),
   );
-  return b.kindChain(instr, source, from, arm, b.kinds.kindsOf(source), CARRIER);
+  return b.splitKinds(
+    instr,
+    source,
+    (kind) => IS_OBJECT[kind],
+    (r) => [carried(source, r)],
+    () => (r) => [b.intrinsic(instr, "js.value.undefined", [], r)],
+    from,
+    CARRIER,
+    held,
+  );
 }
 
 /** The own-key list `contract` of what {@link copySource} answered, as a realm array into `keys`: none for `undefined`. */
