@@ -163,10 +163,11 @@ Thread CPU per call against the same function in V8 (Node 24.24.0, shared machin
 | `mixed/sieve` | 110× | 2.0 to 2.1× |
 
 - Acorn: 23 of 23 exact ASTs and 2 of 2 API cases. The module is byte-identical to main's: no array of it is proven.
-- Correctness: every program of the test file agrees with the JS engine. Generated programs that mix a vector's numbers
-  with strings, `null`, booleans and objects in locals, results and globals were compared with main and the JS engine: 570
-  on the final rule, no wrong result, and none that main compiles is refused. An earlier rule, which typed every place a
-  vector feeds, did refuse some; reviews found them.
+- Correctness: every program of the test file agrees with the JS engine. 4,088 small programs that mix a vector's numbers
+  with strings, `null`, booleans and objects in locals, results and globals were compared with the JS engine and with main
+  23f541439f. 3,014 are right, 110 more than on main, and none that main gets right is lost. 14 that main compiles and gets
+  wrong are refused now; 30 are wrong on both. An earlier rule, which typed every place a vector feeds, did refuse some;
+  reviews found them.
 - Compile time: 600 reads in one loop body take 2.2 s of CPU time, 22 s on main; a sum of 200 elements 2.5 s, 4.8 s on main.
   400 reads in one expression take 7.5 s, 3.4 s on main: the time goes into the general lowering of nested checks.
 - Test262: the 220 sampled files on the IR path have the same verdicts as on main.
