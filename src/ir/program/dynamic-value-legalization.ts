@@ -42,6 +42,7 @@ import { irRuntimeCallableDeclaration } from "../runtime/callable-declarations.j
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { typeofComparisons } from "./typeof-comparisons.js";
 import { IR_DYN_ADD_FN } from "../../shared/contracts/dynamic-operator-helpers.js";
+import { additionBuilder } from "./dynamic-addition.js";
 import { comparisonBuilders, relationalOfHelper } from "./dynamic-comparisons.js";
 import {
   IR_DYN_DELETE_SLOPPY_HELPER,
@@ -77,7 +78,11 @@ import {
 } from "./dynamic-object-statics.js";
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
 import { sharedArrayToLocaleString, sharedArrayToString } from "./dynamic-array-join.js";
-import { ARRAY_TO_LOCALE_STRING_HELPER, ARRAY_TO_STRING_HELPER } from "./to-primitive-variants.js";
+import {
+  ARRAY_TO_LOCALE_STRING_HELPER,
+  ARRAY_TO_STRING_HELPER,
+  sharedOperatorHelper,
+} from "./to-primitive-variants.js";
 import {
   IR_DYN_FOR_OF_ARRAY,
   IR_DYN_ITERATOR_CLOSE,
@@ -125,14 +130,7 @@ import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { drainJobs } from "./dynamic-promise-jobs.js";
 import { GLOBAL_OBJECT_ID, type RealmConstructor } from "./builtin-prototype-keys.js";
-import {
-  CARRIER,
-  additionBuilder,
-  chainBuilders,
-  conversionBuilders,
-  knownKinds,
-  type AbortSite,
-} from "./dynamic-value-chains.js";
+import { CARRIER, chainBuilders, conversionBuilders, knownKinds, type AbortSite } from "./dynamic-value-chains.js";
 import {
   NO_OBJECTS,
   KINDS_OF_TYPEOF,
@@ -309,7 +307,7 @@ export function legalizeDynamicValues(
   // The conversions' built-in methods are written with the whole function's builders (`objectStatics`, below).
   const conversions = conversionBuilders(builders, program, (): ObjectStaticBuilders => objectStatics);
   const { stringOf, keyTextOf, toNumber } = conversions;
-  const addition = additionBuilder(builders, conversions);
+  const addition = additionBuilder(builders, conversions, program);
   const boxedNumber = (value: IrValueId): IrValueId | undefined => {
     const box = definitions.get(value);
     if (box?.kind !== "box" || box.toType.kind !== "dynamic") return undefined;
@@ -517,9 +515,9 @@ export function legalizeDynamicValues(
       // `__ir_dyn_delete_{strict,sloppy}` a member delete, expanded here.
       // (#7354 Fa) The function-value projection's packed callable is its own carrier payload.
       case "call": {
-        if (instr.target.binding.kind === "runtime" && instr.target.binding.symbol === IR_DYN_ADD_FN)
-          return addition(instr, instr.args, instr.result!);
         const symbol = instr.target.binding.kind === "runtime" ? instr.target.binding.symbol : undefined;
+        if (symbol === IR_DYN_ADD_FN) return addition.site(instr);
+        if (symbol === sharedOperatorHelper(IR_DYN_ADD_FN)) return addition.whole(instr);
         const relational = symbol === undefined ? undefined : relationalOfHelper(symbol);
         if (relational !== undefined)
           return comparisons.relational(instr, relational, [instr.args[0]!, instr.args[1]!], instr.result!);

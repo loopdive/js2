@@ -8,6 +8,7 @@
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import { IR_DYN_ADD_FN } from "../../shared/contracts/dynamic-operator-helpers.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 
 /**
@@ -63,28 +64,37 @@ const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(v
 export const toPrimitiveVariantOfHelper = (symbol: string): ToPrimitiveVariant | undefined =>
   VARIANT_OF_HELPER.get(symbol);
 
-/**
- * The shared function a helper symbol names, if it names one: the function's name, and whether it answers a Number
- * (ToNumber's slow arms) rather than a carrier.
- */
-export function sharedConversionFunction(
-  symbol: string,
-): { readonly name: string; readonly number: boolean } | undefined {
-  if (symbol === NUMBER_FALLBACK_HELPER) return { name: "__to_number_slow", number: true };
-  if (symbol === ARRAY_TO_LOCALE_STRING_HELPER) return { name: "__array_to_locale_string", number: false };
-  if (symbol === ARRAY_TO_STRING_HELPER) return { name: "__array_to_string", number: false };
+interface SharedFunction {
+  readonly name: string;
+  readonly parameters: readonly string[];
+  /** It answers a Number (ToNumber's slow arms) rather than a carrier. */
+  readonly number: boolean;
+}
+const converting = (name: string, number = false): SharedFunction => ({ name, parameters: ["value"], number });
+
+/** (#8474) The helper symbol of a dynamic operator's shared algorithm, which a site calls past its Number arm. */
+export const sharedOperatorHelper = (helper: string): string => `${helper}_shared`;
+const SHARED_OPERATORS: ReadonlyMap<string, SharedFunction> = new Map([
+  [sharedOperatorHelper(IR_DYN_ADD_FN), { name: "__dynamic_add", parameters: ["left", "right"], number: false }],
+]);
+
+/** The shared function a helper symbol names, if it names one. */
+export function sharedConversionFunction(symbol: string): SharedFunction | undefined {
+  if (symbol === NUMBER_FALLBACK_HELPER) return converting("__to_number_slow", true);
+  if (symbol === ARRAY_TO_LOCALE_STRING_HELPER) return converting("__array_to_locale_string");
+  if (symbol === ARRAY_TO_STRING_HELPER) return converting("__array_to_string");
   const variant = VARIANT_OF_HELPER.get(symbol);
-  return variant && { name: toPrimitiveName(variant), number: false };
+  return variant ? converting(toPrimitiveName(variant)) : SHARED_OPERATORS.get(symbol);
 }
 
-/** A conversion site's call of the shared helper `symbol` on `value`, into `result` of `resultType`. */
+/** A conversion site's call of the shared helper `symbol` on `values`, into `result` of `resultType`. */
 export function sharedConversionCall(
   instr: IrInstr,
   symbol: string,
-  value: IrValueId,
+  values: readonly IrValueId[],
   result: IrValueId,
   resultType: IrType,
 ): IrInstr {
   const site = instr.site === undefined ? {} : { site: instr.site };
-  return { kind: "call", target: irRuntimeFuncRef(symbol), args: [value], result, resultType, ...site };
+  return { kind: "call", target: irRuntimeFuncRef(symbol), args: values, result, resultType, ...site };
 }
