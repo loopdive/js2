@@ -23,10 +23,10 @@ function instantiate(firstFree: number, maxPages?: number): Heap {
     firstFree,
   );
   module.memories = [{ min: 1, ...(maxPages === undefined ? {} : { max: maxPages }) }];
-  module.exports = [
+  module.exports.push(
     { name: "alloc", desc: { kind: "func", index: allocate } },
     { name: "memory", desc: { kind: "memory", index: 0 } },
-  ];
+  );
   const instance = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(module) as BufferSource));
   return instance.exports as unknown as Heap;
 }
