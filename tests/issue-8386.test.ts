@@ -26,13 +26,13 @@ agrees(
 thenable.then = function (r) { r("thenable"); };
 async function* g() {
   yield Promise.resolve("settled");
-  yield thenable;
   try { yield Promise.reject("rejected"); } catch (e) { print(tick + " caught " + e); yield "after"; }
   yield;
   yield Promise.reject("last");
 }
+async function* t() { yield thenable; }
 var i = g();
-on("a", i.next()); on("b", i.next()); on("c", i.next()); on("d", i.next()); on("e", i.next()); on("f", i.next());
+on("a", i.next()); on("b", i.next()); on("c", i.next()); on("d", i.next()); on("e", i.next()); on("t", t().next());
 ticks(30);`,
 );
 
@@ -112,7 +112,6 @@ try { S.next.call(g()); print("no throw"); } catch (e) { print(e.name); }
 var i = g();
 print(Object.getPrototypeOf(i) === g.prototype); print(i !== g());
 print(Object.prototype.toString.call(i) + Object.prototype.toString.call(g));
-print(i[Symbol.asyncIterator]() === i); print(typeof i[Symbol.iterator]);
 print(i.next() instanceof Promise);
 g.prototype = null; print(Object.getPrototypeOf(g()) === P);
 var own = { tag: "own" }; g.prototype = own; print(Object.getPrototypeOf(g()).tag);
@@ -127,8 +126,9 @@ print(P === Object.getPrototypeOf(g.prototype)); print(P.constructor === F); pri
 print(F[Symbol.toStringTag] + P[Symbol.toStringTag] + g.name + g.length);
 print(P.next.length + P.return.name + P.throw.length); print(Object.getPrototypeOf(I) === Object.prototype);
 print(I[Symbol.asyncIterator].name + I[Symbol.asyncIterator].length);
+var i = g(); print(i[Symbol.asyncIterator]() === i); print(typeof i[Symbol.iterator]);
 var d = Object.getOwnPropertyDescriptor(g, "prototype"); print(d.writable + " " + d.enumerable + " " + d.configurable);
-print(g.prototype.hasOwnProperty("constructor")); 
+print(g.prototype.hasOwnProperty("constructor"));
 try { new g(); print("constructed"); } catch (e) { print(e.name); }`,
 );
 
