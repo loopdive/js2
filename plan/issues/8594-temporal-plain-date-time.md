@@ -91,3 +91,52 @@ A review with fresh context found no wrong behaviour. It found this unexplained 
 what its record holds, and a conversion in two functions; all are fixed. `ToTemporalDate` and `ToTemporalDateTime` keep
 their own steps: unlike the two partial dates, they differ in what a string and an object with slots give, and a shared
 form would need a function for each of these steps.
+
+## Compiled sample of all types
+
+Measured on 2026-12-22. The first number for Temporal's test262 files on the Prepared path, standalone, with the library
+from source in front of each file. **90 of 103 files pass. The other 13 hit gaps of the compiler, none a fault of the
+library.** It is a sample, not a run of the 4,603 files.
+
+- **Files:** every `.js` file below `test262/test/built-ins/Temporal`, sorted by JavaScript's plain `sort()` of the paths,
+  then index 0, 45, 90, and so on. The variant is the sloppy one.
+- **Library:** 8c0ccaf2. The later merges into this branch do not change an answer that test262 asks for.
+- **Compiler:** main 4e2734d5 with the open PRs 8518, 8548, 8484 and 8397, merged locally. The compiler of this branch is
+  older and refuses `temporalHelpers.js`.
+- **Program:** one script of library, harness, helper files and test. `Temporal` is a `const` there, not a property of the
+  global object. The limit for one file is 600 s, not the runner's.
+
+| Files | Pass | Gap | CPU seconds of a pass | Peak memory |
+| --- | --- | --- | --- | --- |
+| 71 without `temporalHelpers.js` | 63 | 8 | about 40 | 2.0 GB |
+| 32 with it | 27 | 5 | 277 to 411 | 10.6 GB |
+
+From source the files with the helpers are too slow for the runner; #8374 links them against a compiled library.
+
+| Gap | Files | Smallest program | State |
+| --- | --- | --- | --- |
+| Arithmetic of BigInt | 5 | `if (-3n !== 0n - 3n) throw 1;` | PR 8469: 4 of the 5 files pass on it, the fifth was not run |
+| `splice` called on a dynamic array | 3 | `const a = []; function log(l) { l.push("a"); } log(a); a.splice(0);` | PR 8520: all 3 files pass with it |
+| A built-in function beside a computed read | 1 | `function r(b, n) { return b[n]; } r({ a: 1 }, "a"); Math.abs(-1.5); var f = function () {}; f();` | open; PRs 8520 and 8536 do not fix it |
+| `Object.getOwnPropertyDescriptors` | 1 | `Object.getOwnPropertyDescriptors({ a: 1 }).a.value;` | open |
+| `BigInt(v)` of a symbol | 1 | `function f(v) { return BigInt(v); } f([Symbol(), "1"][0]);` | open |
+| Top-level `let` with a string, then an object | 1 | `let arg = "a"; arg = { year: 1 };` | PR 8547: the file passes on it |
+| Closure over a reassigned `let` in a loop or function | 1 | `for (const s of ["a"]) { let arg = s; const f = () => arg; arg = "T" + arg; f(); }` | open; PR 8547 does not fix it |
+
+The files, in the order of the table: `Duration/invalid-type.js`, `Instant/prototype/subtract/argument-duration-max.js`,
+`ZonedDateTime/prototype/round/get-start-of-day-throws.js`, `ZonedDateTime/prototype/yearOfWeek/basic.js`,
+`Duration/prototype/add/nanoseconds-is-number-max-safe-integer.js` (not run on 8469);
+`Duration/prototype/round/order-of-operations.js`, `PlainDate/from/observable-get-overflow-argument-primitive.js`,
+`PlainYearMonth/from/observable-get-overflow-argument-primitive.js`;
+`Duration/prototype/total/relativeto-fixed-length-units-ignore-relative-date.js`;
+`Duration/prototype/round/relativeto-zoneddatetime-slots.js`; `Instant/argument.js`;
+`PlainMonthDay/prototype/equals/leap-second.js`;
+`ZonedDateTime/prototype/withPlainTime/argument-string-time-designator-required-for-disambiguation.js`.
+
+Checks against false passes:
+
+- A throw after the last line is reached in all 63 passing files without the helpers. The 27 with them were not checked.
+- 10 passing files with their last assertion turned around all fail, as in Node.
+- 3 files have a strict rerun: 2 pass, the third is the file of `Object.getOwnPropertyDescriptors`.
+- `Duration/prototype/round/order-of-operations.js` declares `plainRelativeTo`, as the library does. The library's one was
+  renamed for that file.
