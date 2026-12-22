@@ -73,9 +73,9 @@ describe("#5103 exact ambient Math.tan IR ownership", () => {
     expect(typeof tan).toBe("function");
     expect(Object.is(tan(0), 0)).toBe(true);
     expect(result.wat).toContain("$Math_tan");
-    expect(result.wat).toContain("$Math_sin");
-    expect(result.wat).toContain("$Math_cos");
-    expect(result.wat).toContain("$__math_reduce_trig");
+    expect(result.wat).toContain("$__math_kernel_tan");
+    expect(result.wat).toContain("$__math_rem_pio2");
+    expect(result.wat).not.toContain("$Math_sin");
 
     if (target === "standalone") {
       expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
@@ -85,7 +85,7 @@ describe("#5103 exact ambient Math.tan IR ownership", () => {
     }
   });
 
-  it("attaches the existing Math_tan provider and its canonical dependency closure", () => {
+  it("attaches the existing Math_tan provider, which has no dependencies", () => {
     const analysis = analyzeSource(`
       export function tan(value: number): number {
         return Math.tan(value);
@@ -115,19 +115,11 @@ describe("#5103 exact ambient Math.tan IR ownership", () => {
     if (!prepared) throw new Error("expected a non-empty runtime manifest");
 
     expect(prepared.manifest.intrinsicUses.map((use) => use.id)).toEqual(["math.tan"]);
-    expect(prepared.manifest.features).toEqual(["math.cos", "math.reduce-trig", "math.sin", "math.tan"]);
+    expect(prepared.manifest.features).toEqual(["math.tan"]);
     expect(prepared.manifest.hostCapabilities).toEqual([]);
-    const dependencies = Object.fromEntries(
-      prepared.manifest.providers.map((provider) => [provider.feature, provider.dependencies]),
-    );
-    expect(dependencies).toMatchObject({
-      "math.cos": ["math.reduce-trig"],
-      "math.sin": ["math.reduce-trig"],
-      "math.tan": ["math.cos", "math.sin"],
-    });
-    expect(new Set(prepared.manifest.providers.map((provider) => provider.id))).toEqual(
-      new Set(["selfhost.math.cos", "selfhost.math.reduce-trig", "selfhost.math.sin", "selfhost.math.tan"]),
-    );
+    expect(prepared.manifest.providers.map((provider) => [provider.id, provider.dependencies])).toEqual([
+      ["selfhost.math.tan", []],
+    ]);
     expect(intrinsicInstructions(prepared.functions[0]!)[0]).toMatchObject({
       id: "math.tan",
       provider: {

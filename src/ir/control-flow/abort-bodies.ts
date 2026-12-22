@@ -20,7 +20,7 @@
 // declaration in signature planning, an expression in its enclosing function), so none is an owner today.
 //
 // (#8402) The physical plan refuses after every body is lowered, optimized and inlined: an intrinsic without a provider
-// body (`math.cos`). Its owner is the function whose own lowered body holds the intrinsic, not one it was inlined into,
+// body (`math.cosh`). Its owner is the function whose own lowered body holds the intrinsic, not one it was inlined into,
 // and the driver prepares the program again with that owner's abort body (`adopt`). Deciding after the optimizer keeps
 // every program whose call of such an intrinsic is dead.
 

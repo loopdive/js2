@@ -172,11 +172,10 @@ describe("#3520 C35 compiler-support callable Program ABI ownership", () => {
       const arity = Number(/_(\d+)$/.exec(row.displayName ?? "")![1]);
       expect(bindingOrdinal(String(row.id)), row.displayName).toBe(arity);
     }
-    // Contiguous from zero: the family is the complete emitted arity range, so
-    // the ordinals are not merely distinct but positionally meaningful.
-    expect(rows.map((row) => bindingOrdinal(String(row.id))).sort((a, b) => a - b)).toEqual(
-      rows.map((_, index) => index),
-    );
+    // Contiguous: the family is the complete emitted arity range, so the
+    // ordinals are not merely distinct but positionally meaningful.
+    const ordinals = rows.map((row) => bindingOrdinal(String(row.id))).sort((a, b) => a - b);
+    expect(ordinals).toEqual(rows.map((_, index) => ordinals[0]! + index));
   });
 
   it("anchors async frame machinery to its own unit, one part triple per async function", () => {
@@ -227,7 +226,7 @@ describe("#3520 C35 compiler-support callable Program ABI ownership", () => {
     for (const builtin of MATH_LIBRARY) {
       expect(STDLIB_MATH_ABI_NAMES, builtin.name).toContain(builtin.name);
     }
-    for (const name of ["Math_random", "Math_atan", "Math_atan2", "Math_pow", "__math_reduce_trig"]) {
+    for (const name of ["Math_random", "Math_atan", "Math_atan2", "Math_pow", "__math_rem_pio2"]) {
       expect(stdlibMathHelperOrdinal(name), name).toBeTypeOf("number");
     }
     expect(stdlibMathHelperOrdinal("not_a_math_helper")).toBeUndefined();

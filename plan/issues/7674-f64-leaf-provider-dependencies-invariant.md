@@ -4,7 +4,7 @@ title: "Prepared IR path: planF64Leaves throws an invariant for a leaf provider 
 status: ready
 sprint: current
 created: 2026-11-29
-updated: 2026-12-06
+updated: 2026-12-22
 priority: medium
 horizon: s
 feasibility: medium
@@ -35,7 +35,7 @@ Dropping atan2's dependency fixed it on both paths, with no other change.
 
 So the resolution is to remove the duplicate, not to plan dependencies: a `math.*` provider whose body is in the
 registry carries no `dependencies`. Each remaining row (`log10`, `log1p`, `asinh`, `acosh`, `atanh` → `math.log`;
-`cosh`, `sinh`, `tanh`, `expm1` → `math.exp`; `sin`, `cos` → `math.reduce-trig`; `tan` → `math.sin`, `math.cos`)
-is dropped in the slice that ports its member (#7896 and the later #7566 slices). Dropping them all at once is
+`cosh`, `sinh`, `tanh`, `expm1` → `math.exp`) is dropped in the slice that ports its member (the later #7566
+slices). #7896 dropped `sin`, `cos` and `tan` and removed `math.reduce-trig` (2026-12-22). Dropping them all at once is
 also possible, but it changes the manifest of unported members, so it needs its own byte A/B. The pins in
 `tests/issue-3526-ir-runtime-manifest.test.ts` move with each row.

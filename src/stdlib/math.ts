@@ -178,69 +178,6 @@ export function Math_log2(x: number): number {
 `;
 
 /**
- * __math_reduce_trig — Cody-Waite reduction of `x` to `[-π, π]`.
- * `n = floor(x / 2π + 0.5)` then a two-step `x - n·(2π_hi) - n·(2π_lo)`
- * subtraction (`2π_hi = 6.283185307179586`, `2π_lo = 1.2246467991473532e-16`)
- * for extra precision. `INV_TWO_PI = 0.15915494309189535` (= 1/2π, exact
- * round-trip). Mirrors the deleted hand `Instr[]` op-for-op (`x * INV`,
- * `+ 0.5`, `Math.floor`, then the left-associated double subtract), so
- * bit-identical. Leaf helper (no callees). (#3204 follow-up)
- */
-const REDUCE_TRIG_SOURCE = `
-export function __math_reduce_trig(x: number): number {
-  let n: number = Math.floor(x * 0.15915494309189535 + 0.5);
-  return x - n * 6.283185307179586 - n * 1.2246467991473532e-16;
-}
-`;
-
-/**
- * Math.sin — range-reduce to `[-π, π]` via `__math_reduce_trig`, then the
- * odd Taylor polynomial in Horner form `r·(1 + r²(-1/6 + r²(1/120 + …)))`.
- * Special ladder mirrors the hand version exactly: NaN → NaN, `|x| == ∞` →
- * NaN (spelled `Math.abs(x) > MAX_VALUE`; NaN already returned), `x === 0`
- * → x (preserves -0). The `- 1/N` subtractions are the exact IEEE
- * equivalent of the hand `+ f64.const(-1/N)` adds. (#3204 follow-up)
- */
-const SIN_SOURCE = `
-export function Math_sin(x: number): number {
-  if (x !== x) return x;
-  if (Math.abs(x) > 1.7976931348623157e308) return 0 / 0;
-  if (x === 0) return x;
-  let r: number = __math_reduce_trig(x);
-  let r2: number = r * r;
-  return ((((((r2 * (1 / 6227020800) - 1 / 39916800) * r2 + 1 / 362880) * r2 - 1 / 5040) * r2 + 1 / 120) * r2 - 1 / 6) * r2 + 1) * r;
-}
-`;
-
-/**
- * Math.cos — same range reduction, even Taylor polynomial
- * `1 + r²(-1/2 + r²(1/24 + …))`. NaN → NaN, `|x| == ∞` → NaN. No `x === 0`
- * short-circuit needed (cos(0) falls out of the series as exactly 1, which
- * the hand version also computed rather than special-cased). (#3204 follow-up)
- */
-const COS_SOURCE = `
-export function Math_cos(x: number): number {
-  if (x !== x) return x;
-  if (Math.abs(x) > 1.7976931348623157e308) return 0 / 0;
-  let r: number = __math_reduce_trig(x);
-  let r2: number = r * r;
-  return ((((((r2 * (1 / 479001600) - 1 / 3628800) * r2 + 1 / 40320) * r2 - 1 / 720) * r2 + 1 / 24) * r2 - 1 / 2) * r2 + 1);
-}
-`;
-
-/**
- * Math.tan = sin/cos. NaN → NaN, `|x| == ∞` → NaN; otherwise
- * `Math_sin(x) / Math_cos(x)`. (#3204 follow-up)
- */
-const TAN_SOURCE = `
-export function Math_tan(x: number): number {
-  if (x !== x) return x;
-  if (Math.abs(x) > 1.7976931348623157e308) return 0 / 0;
-  return Math_sin(x) / Math_cos(x);
-}
-`;
-
-/**
  * Math.log10 = `log(x) · LOG10E` with a round-to-nearest-integer correction
  * for exact powers of 10. #3226: the hand body's `f64.nearest` is AVOIDABLE —
  * the correction is gated by `|result - round| < 1e-12`, and within that guard
@@ -266,21 +203,8 @@ export function Math_log10(x: number): number {
 }
 `;
 
-const REDUCE_TRIG: MathLibraryFunction = {
-  name: "__math_reduce_trig",
-  arity: 1,
-  callees: [],
-  source: REDUCE_TRIG_SOURCE,
-};
-const SIN: MathLibraryFunction = { name: "Math_sin", arity: 1, callees: [REDUCE_TRIG], source: SIN_SOURCE };
-const COS: MathLibraryFunction = { name: "Math_cos", arity: 1, callees: [REDUCE_TRIG], source: COS_SOURCE };
-
 /** In library order (see `MATH_LIBRARY`): these precede `round` and `sign`. */
 export const LEGACY_CORE_FUNCTIONS: readonly MathLibraryFunction[] = [
-  REDUCE_TRIG,
-  SIN,
-  COS,
-  { name: "Math_tan", arity: 1, callees: [SIN, COS], source: TAN_SOURCE },
   { name: "Math_log2", arity: 1, callees: [], source: LOG2_SOURCE },
   { name: "Math_log10", arity: 1, callees: [MATH_LOG], source: LOG10_SOURCE },
   { name: "Math_cbrt", arity: 1, callees: [], source: CBRT_SOURCE },

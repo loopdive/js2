@@ -1,9 +1,10 @@
 ---
 id: 7896
 title: "Math library slice 3: Math.sin, cos, tan from V8's own algorithms (rem_pio2 storage design)"
-status: blocked
+status: done
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 feasibility: hard
 reasoning_effort: high
@@ -14,14 +15,16 @@ sprint: current
 horizon: l
 es_edition: ES5
 assignee: ttraenkler/T-main-red
-related: [7566, 7895, 7897, 7666, 7674]
-blocked_by: "owner OK on the gc byte change (as #7895), lead recommends #7897 first"
+related: [7566, 7895, 7897, 7666, 7674, 8402]
 ---
 
 # #7896 — `Math.sin`, `cos`, `tan` in the math library
 
 #7566 open question 2 (how `__ieee754_rem_pio2` returns its two doubles and where `__kernel_rem_pio2` keeps its arrays)
-is decided: **B′ (lead, 2026-12-07)**. The issue stays `blocked` only on the owner's OK for the gc byte change.
+is decided: **B′ (lead, 2026-12-07)**.
+
+**Owner approval, 2026-12-22:** the project owner approved the output change of the JS-environment lane that this
+issue causes. The approval covers #7896 only, not #7897. The issue is therefore no longer blocked.
 
 ## Problem
 
@@ -139,9 +142,9 @@ and has the same resource.
 
 ## Decision: B′ (lead, 2026-12-07)
 
-Exact by construction, cheapest on the medium path, no new dialect capability. The issue stays `blocked`: its
-implementation changes gc output (about +6 to +7 KB on every Math-embedding program), so it waits for the owner together with
-#7895, and the lead recommends #7897 (embed only reachable Math members) first.
+Exact by construction, cheapest on the medium path, no new dialect capability. The implementation changes the output
+of every program that embeds the `Math` namespace; the lead recommended #7897 (embed only reachable Math members)
+first. The owner approved the change on 2026-12-22 without #7897, which stays open.
 
 ## Implementation Plan
 
@@ -163,3 +166,34 @@ implementation changes gc output (about +6 to +7 KB on every Math-embedding prog
   - gc A/B with every changed binary explained (owner OK, as for #7895);
   - prepared bytes, acorn, node 25;
   - fresh review.
+
+## Result (2026-12-22)
+
+Base: edf82fe4a3, the branch of PR 8454 (#8402), on which this branch is stacked. Node 22.23.5 unless stated.
+
+### Where the code moved since the plan
+
+- **The JS-environment lane is gone.** `--target gc` was removed from main by #8057 and refuses to compile, so there
+  is no JS-lane binary to compare. The comparison below covers standalone (now the default target), WASI, linear and
+  Prepared. If that lane had stayed, the owner's approval above would have covered its change.
+- **Exactness is a contract mark** (#8402): `sin`, `cos`, `tan` are `library: "exact"` in
+  `src/shared/contracts/math-methods.ts`. Every table that treated them as legacy follows from it: the f64 leaves, the
+  realm's callable members and its catalog.
+- **`exactUnaryBoundary`** (`src/ir/realm/realm-static-call.ts`) held special values of the three members for the
+  legacy bodies. The arms are deleted; the library body answers.
+
+### Where the implementation differs from the plan
+
+- `__math_kernel_rem_pio2` has its own module, `src/stdlib/math/kernel-rem-pio2.ts`, split into one function per step
+  of Payne and Hanek's algorithm; one file for both reductions would have been over 400 lines.
+- The reduction runs on |x| and mirrors the result for a negative x, instead of the reference's two copies.
+- One array type serves the scratch and the constants. Both array globals are immutable; the constant one is never
+  written because no accessor writes it.
+- `src/wasm/physical/trig-storage.ts` describes the globals and accessors once. The ordinary pipeline adds them in
+  `emitInlineMathFunctions`; a Prepared module reserves them when a planned leaf addresses them.
+- `math.reduce-trig` is gone from the features, providers and signatures, and the dependencies of the three members
+  with it (#7674).
+
+### Measurements
+
+Recorded in the commit that follows the merge of the predecessor.

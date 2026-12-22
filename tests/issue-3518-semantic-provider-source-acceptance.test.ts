@@ -239,7 +239,6 @@ describe("source/provider receipt instrument (not acceptance by equal refusal)",
     expect(native.files["./entry.ts"]).toContain("export async function main(): Promise<void>");
     expect(matrix.find((row: { id: string }) => row.id === "math-trig:gvn-off")!.requiredFeatures).toEqual([
       "math.sin",
-      "math.reduce-trig",
     ]);
     expect(
       matrix.find((row: { id: string }) => row.id === "boolean-standalone-refusal:gvn-off")!.policy.booleanBoundary,

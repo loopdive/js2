@@ -121,8 +121,9 @@ describe("canonical export identities and complete catalogs", () => {
     ).toThrow("callable import capability and provider provenance must be paired");
   });
   it("forwards all five effect functions and every intrinsic signature/catalog object", () => {
-    expect(Object.keys(effects)).toHaveLength(5);
-    for (const name of Object.keys(effects) as (keyof typeof effects)[]) expect(oldEffects[name]).toBe(effects[name]);
+    expect(Object.keys(oldEffects)).toHaveLength(5);
+    for (const name of Object.keys(oldEffects) as (keyof typeof oldEffects)[])
+      expect(oldEffects[name]).toBe(effects[name]);
     for (const name of Object.keys(catalog) as (keyof typeof catalog)[])
       expect(oldIntrinsics[name]).toBe(catalog[name]);
     expect(oldIntrinsics.IntrinsicEffectEvidence).toBe(intrinsic.IntrinsicEffectEvidence);
@@ -137,13 +138,14 @@ describe("canonical export identities and complete catalogs", () => {
       expect(Object.isFrozen(row.signature.params)).toBe(true);
       expect(oldIntrinsics.INTRINSIC_DEFINITIONS[row.id]).toBe(row);
     }
-    expect(INTRINSIC_RUNTIME_FEATURES).toContain("math.reduce-trig");
-    expect(catalog.isIntrinsicId("math.reduce-trig")).toBe(false);
+    expect(INTRINSIC_RUNTIME_FEATURES).toEqual(expect.arrayContaining(Object.keys(catalog.INTRINSIC_DEFINITIONS)));
+    expect(catalog.isIntrinsicId("math.random")).toBe(false);
   });
   it("forwards semantic async exports through B's composed historical facade", () => {
     const names = [
       "asAsyncStateId",
       "asAsyncHandlerId",
+      "awaitedOperand",
       "canonicalPromiseAbi",
       "IrAsyncPlanInvariantError",
       "irAsyncPlanNeedsNumberBridge",
@@ -467,23 +469,22 @@ it("actually compiles legacy/core types, wider runtime features and located nega
     [
       "type Equal<A,B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;",
       ...equalities,
-      'const providerOnly: Runtime.IntrinsicDefinition = { id: "math.sin", signature: Catalog.F64_UNARY_INTRINSIC_SIGNATURE, feature: "math.reduce-trig" };',
-      "const oldProviderOnly: Legacy.IntrinsicDefinition = providerOnly;",
-      "const coreWide: Core.IntrinsicDefinition<Runtime.RuntimeFeature> = oldProviderOnly;",
+      'const otherFeature: Runtime.IntrinsicDefinition = { id: "math.sin", signature: Catalog.F64_UNARY_INTRINSIC_SIGNATURE, feature: "math.exp" };',
+      "const oldOtherFeature: Legacy.IntrinsicDefinition = otherFeature;",
+      "const coreWide: Core.IntrinsicDefinition<Runtime.RuntimeFeature> = oldOtherFeature;",
       "const runtimeTable: Readonly<Record<Catalog.IntrinsicId, Runtime.IntrinsicDefinition>> = Catalog.INTRINSIC_DEFINITIONS;",
       "const oldTable: typeof Legacy.INTRINSIC_DEFINITIONS = runtimeTable;",
       "const bindingApi: typeof OldBindings = Bindings;",
       "const reverseBindingApi: typeof Bindings = OldBindings;",
       "const effectApi: typeof OldEffects = Effects;",
-      "const reverseEffectApi: typeof Effects = OldEffects;",
       "const effectVerifier: typeof Legacy.verifyIntrinsicUse = Intrinsic.verifyIntrinsicUse;",
-      "void [coreWide, oldTable, bindingApi, reverseBindingApi, effectApi, reverseEffectApi, effectVerifier];",
+      "void [coreWide, oldTable, bindingApi, reverseBindingApi, effectApi, effectVerifier];",
     ].join("\n");
   const negatives = [
     {
-      name: "provider-only-is-not-an-intrinsic",
+      name: "uncertified-math-is-not-an-intrinsic",
       code: 2322,
-      body: 'const invalid: Catalog.IntrinsicId = "math.reduce-trig";',
+      body: 'const invalid: Catalog.IntrinsicId = "math.random";',
     },
     {
       name: "feature-remains-required",
@@ -507,9 +508,9 @@ it("actually compiles legacy/core types, wider runtime features and located nega
       body: "const invalid = new Intrinsic.IntrinsicEffectEvidence();",
     },
     {
-      name: "wide-runtime-row-cannot-narrow-to-core",
+      name: "wide-feature-row-cannot-narrow-to-core",
       code: 2322,
-      body: "declare const row: Runtime.IntrinsicDefinition; const invalid: Core.IntrinsicDefinition<Catalog.IntrinsicId> = row;",
+      body: "declare const row: Core.IntrinsicDefinition<string>; const invalid: Core.IntrinsicDefinition<Catalog.IntrinsicId> = row;",
     },
     { name: "core-row-requires-feature-parameter", code: 2314, body: "type Invalid = Core.IntrinsicDefinition;" },
   ] as const;

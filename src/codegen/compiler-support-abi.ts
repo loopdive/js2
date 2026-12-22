@@ -12,7 +12,7 @@
 //     `_reject` on the native one);
 //   * `__vec_from_extern_<vecTypeIdx>` — the per-vec-shape externref
 //     materializers; and
-//   * the self-hosted `Math_*` / `__math_reduce_trig` helpers that no intrinsic
+//   * the self-hosted `Math_*` / `__math_*` helpers that no intrinsic
 //     provider claimed, because only a DEPENDENT intrinsic was requested.
 //
 // A fifth family, `__vec_set_elem` / `__vec_set_len`, was closed by #3520 W1-E

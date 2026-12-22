@@ -400,7 +400,6 @@ export const RUNTIME_FEATURE_SIGNATURES: Readonly<Partial<Record<RuntimeFeature,
   "math.max": F64_BINARY_INTRINSIC_SIGNATURE,
   "math.min": F64_BINARY_INTRINSIC_SIGNATURE,
   "math.pow": F64_BINARY_INTRINSIC_SIGNATURE,
-  "math.reduce-trig": F64_UNARY_INTRINSIC_SIGNATURE,
   "math.round": F64_UNARY_INTRINSIC_SIGNATURE,
   "math.sign": F64_UNARY_INTRINSIC_SIGNATURE,
   "math.sin": F64_UNARY_INTRINSIC_SIGNATURE,
@@ -1127,13 +1126,10 @@ const PROVIDERS_BY_FEATURE: Readonly<Record<PureMathRuntimeFeature, RuntimeProvi
     kind: "backend-composite",
     operation: "math.clz32",
   }),
-  "math.cos": provider(
-    "selfhost.math.cos",
-    "math.cos",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_cos" },
-    ["math.reduce-trig"],
-  ),
+  "math.cos": provider("selfhost.math.cos", "math.cos", F64_UNARY_INTRINSIC_SIGNATURE, {
+    kind: "self-hosted",
+    symbol: "Math_cos",
+  }),
   "math.cosh": provider(
     "selfhost.math.cosh",
     "math.cosh",
@@ -1198,10 +1194,6 @@ const PROVIDERS_BY_FEATURE: Readonly<Record<PureMathRuntimeFeature, RuntimeProvi
     kind: "self-hosted",
     symbol: "Math_pow",
   }),
-  "math.reduce-trig": provider("selfhost.math.reduce-trig", "math.reduce-trig", F64_UNARY_INTRINSIC_SIGNATURE, {
-    kind: "self-hosted",
-    symbol: "__math_reduce_trig",
-  }),
   "math.round": provider("selfhost.math.round", "math.round", F64_UNARY_INTRINSIC_SIGNATURE, {
     kind: "self-hosted",
     symbol: "Math_round",
@@ -1210,13 +1202,10 @@ const PROVIDERS_BY_FEATURE: Readonly<Record<PureMathRuntimeFeature, RuntimeProvi
     kind: "self-hosted",
     symbol: "Math_sign",
   }),
-  "math.sin": provider(
-    "selfhost.math.sin",
-    "math.sin",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_sin" },
-    ["math.reduce-trig"],
-  ),
+  "math.sin": provider("selfhost.math.sin", "math.sin", F64_UNARY_INTRINSIC_SIGNATURE, {
+    kind: "self-hosted",
+    symbol: "Math_sin",
+  }),
   "math.sinh": provider(
     "selfhost.math.sinh",
     "math.sinh",
@@ -1228,13 +1217,10 @@ const PROVIDERS_BY_FEATURE: Readonly<Record<PureMathRuntimeFeature, RuntimeProvi
     kind: "backend-op",
     opcode: "f64.sqrt",
   }),
-  "math.tan": provider(
-    "selfhost.math.tan",
-    "math.tan",
-    F64_UNARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_tan" },
-    ["math.cos", "math.sin"],
-  ),
+  "math.tan": provider("selfhost.math.tan", "math.tan", F64_UNARY_INTRINSIC_SIGNATURE, {
+    kind: "self-hosted",
+    symbol: "Math_tan",
+  }),
   "math.tanh": provider(
     "selfhost.math.tanh",
     "math.tanh",

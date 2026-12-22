@@ -133,7 +133,7 @@ export function fixtureMatrix(root) {
       standalone,
       ["sin", "cos", "tan"].map((name) => ({ name, args: [], expected: Math[name](0.75), tolerance: 1e-12 })),
       {
-        requiredFeatures: ["math.sin", "math.reduce-trig"],
+        requiredFeatures: ["math.sin"],
       },
     ),
     ...[
