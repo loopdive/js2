@@ -1,0 +1,1 @@
+node_modules/.bin/esbuild scripts/compiler-bundle-entry.ts --bundle --platform=node --format=esm --external:typescript --external:binaryen --external:typescript7 "--external:typescript7/*" --log-level=error --outfile=.tmp/bundles/$1.mjs

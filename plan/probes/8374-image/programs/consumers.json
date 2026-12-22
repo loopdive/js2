@@ -1,0 +1,7 @@
+{
+  "plain": "var t = new Temporal.PlainTime(1, 2, 3); var out = t.hour + t.minute; if (out !== 3) throw 1;",
+  "strings": "var t = new Temporal.PlainTime(\"4\", \"5\"); var out = \"\" + t.hour + t.minute + t.second; if (out !== \"450\") throw 1;",
+  "objects": "var v = { valueOf: function(){ return 9; } }; var t = new Temporal.PlainTime(v, [3], new Number(2), true); var out = \"\" + t.hour + t.minute + t.second + t.millisecond; if (out !== \"9321\") throw 1;",
+  "proxyBigint": "var p = new Proxy({}, { get: function(){ return function(){ return 7; }; } }); var b = BigInt(5); var e; try { new Temporal.PlainTime(1, b); } catch (x) { e = x; } var t = new Temporal.PlainTime(p); var out = \"\" + t.hour + (e instanceof TypeError); if (out !== \"7true\") throw 1;",
+  "collections": "var m = new Map(); m.set(new Temporal.PlainTime(1), Symbol(\"s\")); var out = m.size + [1,2].map(function(x){ return x; }).length; var d = new Date(0); var r = /a/.test(\"a\"); if (out !== 3) throw 1;"
+}

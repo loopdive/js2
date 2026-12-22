@@ -1,0 +1,3061 @@
+diff --git a/src/backend/wasmgc/program/native-realm.ts b/src/backend/wasmgc/program/native-realm.ts
+index 8db0aaec4a..13d719526e 100644
+--- a/src/backend/wasmgc/program/native-realm.ts
++++ b/src/backend/wasmgc/program/native-realm.ts
+@@ -1013,6 +1013,11 @@ export function fillNativeRealmResources(
+     k = owner.kernel;
+   if (tx.state !== "filling" || owner.phase !== "reserved" || !k) fail("invalid or duplicate canonical realm fill");
+   requireCompletedNativeStringValues(tx, pack.strings);
++  if ((globalThis as any).__IMAGE) {
++    fillNativeInvocationSubstrateResources(tx, pack.substrate);
++    owner.phase = "complete"; // PROTOTYPE #8374, throwaway
++    return fillNativeSourceObjectResources(tx, k.sourceObjects);
++  }
+   owner.phase = "filling";
+   try {
+     fillNativeInvocationSubstrateResources(tx, pack.substrate);
+@@ -1132,7 +1137,7 @@ export function requireCompletedNativeRuntimeSlots(
+ ): EmittedNativeRealmSlots | undefined {
+   if (!pack && !invocation) return undefined;
+   if (invocation) requireCompletedNativeInvocation(tx, invocation);
+-  if (pack) requireCompletedNativeRealmBootstrap(tx, pack);
++  if (pack && !(globalThis as any).__IMAGE) requireCompletedNativeRealmBootstrap(tx, pack);
+   const inventory = pack && owners.get(pack)!.inventory;
+   if (pack && !inventory) fail("realm inventory was never enumerated");
+   const sourceObjects = inventory?.sourceObjects ?? [];
+diff --git a/src/backend/wasmgc/program/receiver-writes.ts b/src/backend/wasmgc/program/receiver-writes.ts
+index 7f47dd4b51..a701b66ca2 100644
+--- a/src/backend/wasmgc/program/receiver-writes.ts
++++ b/src/backend/wasmgc/program/receiver-writes.ts
+@@ -15,7 +15,7 @@ import {
+ import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+ import type { WasmFunction } from "../../../wasm/model/module-records.js";
+ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+-import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
++import { indexPhysicalTypes, physicalTypeDefinition } from "../../../wasm/physical/type-layout.js";
+ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+ import { literalPropertyKey } from "./literal-property-key.js";
+ import { inspectReceiverSites, literalLocals, savedReceiver } from "./receiver-helper-sites.js";
+@@ -114,7 +114,7 @@ export function planReceiverWrites(
+ ) {
+   const setter = slots.records?.set;
+   if (setter === undefined || mod.imports.length) return;
+-  const sig = indexPhysicalTypes(mod.types).entries[mod.functions[setter]!.typeIdx]?.definition;
++  const sig = physicalTypeDefinition(mod.types, mod.functions[setter]!.typeIdx);
+   if (
+     sig?.kind !== "func" ||
+     sig.params.length !== 4 ||
+diff --git a/src/backend/wasmgc/resources/native-closures.ts b/src/backend/wasmgc/resources/native-closures.ts
+index 1764871ce6..1bd76835be 100644
+--- a/src/backend/wasmgc/resources/native-closures.ts
++++ b/src/backend/wasmgc/resources/native-closures.ts
+@@ -3,6 +3,7 @@
+ import type { ValType } from "../../../wasm/model/instructions.js";
+ import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
+ import { preparedIrDataMismatch } from "../../../ir/program/data.js";
++import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
+ import {
+   createSignatureWrapperShape,
+   createBuiltinFunctionMetadataShape,
+@@ -697,18 +698,23 @@ function* reserveClosureEngine(
+   return Object.freeze(pack!);
+ }
+ 
+-/** Authenticate the exact issued pack at reserve time or after the shared freeze. */
+-function requireClosureOwner(tx: PhysicalModuleReservations, pack: NativeClosureReservations): ClosureOwner {
+-  const owner = owners.get(pack);
+-  if (!owner || owner.tx !== tx) fail("foreign or copied closure pack");
+-  if (owner.failed) fail("failed closure reservation owner");
+-  if (!owner.complete && tx.state !== "reserving") fail("unfinished closure pack requires reserving phase");
++/** Self-check (#7380): no compiler module altered what this owner was issued with. */
++function assertUnalteredClosureOwner(owner: ClosureOwner): void {
+   assertPrefixEvidence(owner);
+   same(requestData(owner.requirements), owner.snapshot, "stale closure request sequence");
+   // The issuer's canonical recipe is derived once at admission. Check its live inputs and
+   // the caller's entire plan independently; a shallowly frozen caller may still mutate children.
+   same(symbolicRequirements(owner.requirements), owner.canonicalPlan.requirements, "stale closure declaration plan");
+   same(owner.plan, owner.canonicalPlan, "stale closure declaration plan");
++}
++
++/** Authenticate the exact issued pack at reserve time or after the shared freeze. */
++function requireClosureOwner(tx: PhysicalModuleReservations, pack: NativeClosureReservations): ClosureOwner {
++  const owner = owners.get(pack);
++  if (!owner || owner.tx !== tx) fail("foreign or copied closure pack");
++  if (owner.failed) fail("failed closure reservation owner");
++  if (!owner.complete && tx.state !== "reserving") fail("unfinished closure pack requires reserving phase");
++  if (preparedValidationEnabled()) assertUnalteredClosureOwner(owner);
+   if (
+     owner.requirements.referenceTypes.length !== owner.external.length ||
+     owner.external.some((token, index) => token !== owner.requirements.referenceTypes[index])
+diff --git a/src/backend/wasmgc/resources/native-source-objects.ts b/src/backend/wasmgc/resources/native-source-objects.ts
+index 21c41d85c3..47e54b69c0 100644
+--- a/src/backend/wasmgc/resources/native-source-objects.ts
++++ b/src/backend/wasmgc/resources/native-source-objects.ts
+@@ -1516,6 +1516,18 @@ export function fillNativeSourceObjectResources(
+ ): ReadonlyMap<number, readonly Instr[]> {
+   const owner = requireOwner(tx, pack);
+   if (owner.filled) fail("duplicate canonical fill");
++  if ((globalThis as any).__IMAGE) {
++    // PROTOTYPE #8374, throwaway: only what the consumer's own bodies read.
++    const values = new Map<number, readonly Instr[]>();
++    for (const { feature } of pack.served) {
++      if (feature !== "js.object.intrinsic") continue;
++      const own = (owner.own.get(feature) ?? []).map(({ token }) => token.handle);
++      for (const { selector, value } of adapterOf(feature)?.body(owner.dependencies, tx, undefined, own).intrinsicValues ?? [])
++        values.set(selector, value);
++    }
++    owner.filled = true;
++    return values;
++  }
+   const { toPropertyDescriptor } = owner;
+   const handles: Helpers = toPropertyDescriptor && { toPropertyDescriptor: toPropertyDescriptor.handle };
+   if (toPropertyDescriptor)
+diff --git a/src/compiler.ts b/src/compiler.ts
+index d93bfb4c26..8d7c67902e 100644
+--- a/src/compiler.ts
++++ b/src/compiler.ts
+@@ -1407,7 +1407,9 @@ function finalizePipelineModule(
+   try {
+     if (input.preparedStartup && targetProfile.target === "standalone" && targetProfile.backend === "wasmgc") {
+       const request = options.propertyReadProfiling;
+-      encodingModule = finalizeInternalGcProgram(
++      const link = (globalThis as any).__LINK; // PROTOTYPE #8374, throwaway
++      if (link) encodingModule = link(mod);
++      else encodingModule = finalizeInternalGcProgram(
+         mod,
+         request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(baseline)) },
+       );
+diff --git a/src/compiler/ir-program-driver.ts b/src/compiler/ir-program-driver.ts
+index ccfd19c7b1..cf741c52a4 100644
+--- a/src/compiler/ir-program-driver.ts
++++ b/src/compiler/ir-program-driver.ts
+@@ -28,18 +28,23 @@ export function runIrProgramDriver(
+   const runtimePolicies =
+     input.runtimePolicies &&
+     (freezePreparedIrValue(input.runtimePolicies) as IrWholeProgramPreparationInput["runtimePolicies"]);
++  const mark = (globalThis as any).__MARK ?? (() => {}); // PROTOTYPE #8374, throwaway
++  mark("front");
+   const prepared = prepareWholeIrProgram({ ...input, policy, runtimePolicies });
++  mark("prepare");
+   if (prepared.kind === "invariant") throw new IrProgramDriverInvariantError(prepared);
+   if (prepared.kind === "unsupported") {
+     return Object.freeze({ kind: "unsupported", phase: "preparation", failure: prepared });
+   }
+   const accepted = acceptPreparedIrProgram(prepared.program, backendOptions);
++  mark("accept");
+   if (accepted.kind === "invariant") throw new IrProgramDriverInvariantError(accepted);
+   if (accepted.kind === "unsupported") {
+     return Object.freeze({ kind: "unsupported", phase: "acceptance", failure: accepted });
+   }
+   // C authenticates and consumes this exact token once. Exceptions stay fatal.
+   const emission = emitAcceptedIrProgram(accepted);
++  mark("emit");
+   validatePreparedStage("physical module", () => {
+     assertPhysicalModule(emission.module);
+     verifyEmittedLayout(emission);
+diff --git a/src/compiler/ir-program-presentation.ts b/src/compiler/ir-program-presentation.ts
+index 010cafbc06..b613524dec 100644
+--- a/src/compiler/ir-program-presentation.ts
++++ b/src/compiler/ir-program-presentation.ts
+@@ -679,8 +679,8 @@ const asyncDemand = (fn: Pick<PreparedIrFunction, "asyncPlan" | "asyncRuntime">)
+ /**
+  * The numeric presentation contract. (#7354 R) An authenticated native setup (standalone) owns reference values:
+  * it asks for the detached finalization (`beginPreparedPresentationFinalization`), which widens a data copy and
+- * authenticates the post-state, so the emission the receipts check stays the completed one. Answers whether it is
+- * needed.
++ * authenticates the post-state while the Prepared self-checks are on, so the emission the receipts check stays the
++ * completed one. Answers whether it is needed.
+  */
+ function checkResourceDemand(
+   program: PreparedIrProgram,
+@@ -881,6 +881,12 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
+   // A Promise-returning source callable crosses only into a JS host, whose presentation lane is parked (#8057).
+   if (mixed) gap("runtime", "mixed-projection", "a Promise-returning presentation has no projection on this target");
+   const detached = checkResourceDemand(program, emission, capture.backend, gap);
++  if (detached && capture.context.options.standaloneAllocationOwnerExport !== undefined)
++    gap(
++      "options.standaloneAllocationOwnerExport",
++      "allocation-owner-demand",
++      "allocation owner stamping rewrites the types a detached finalization has already planned",
++    );
+   const startup = joinStartup(program, emission, capture.input, gap);
+   if (!mod.functions.length !== !program.inventory.terminalUnits.length)
+     gap("emission", "empty-population", "presentation requires an empty module exactly for an empty script");
+@@ -982,7 +988,8 @@ export interface PreparedPresentationFinalizationReceipt {
+   readonly kind: "prepared-presentation-finalization";
+   readonly phase: "after-reference-widening";
+   readonly widenedSlots: number;
+-  readonly originalEmissionUnchanged: true;
++  /** `"unchecked"` when the Prepared self-checks were off at presentation, so nothing was observed to compare. */
++  readonly originalEmissionUnchanged: true | "unchecked";
+ }
+ type DetachedPresentation = Extract<IrProgramPresentationResult, { kind: "prepared-presentation" }>;
+ const detachedPresentations = new WeakMap<
+@@ -1144,7 +1151,7 @@ export function completePreparedPresentationFinalization(
+     kind: "prepared-presentation-finalization",
+     phase: "after-reference-widening",
+     widenedSlots: [...observation.widening.values()].reduce((total, slots) => total + slots.size, 0),
+-    originalEmissionUnchanged: true,
++    originalEmissionUnchanged: observation.original.length > 0 ? true : "unchecked",
+   });
+ }
+ 
+diff --git a/src/compiler/prepared-finalization-observations.ts b/src/compiler/prepared-finalization-observations.ts
+index b99fbe0eea..36635d63a7 100644
+--- a/src/compiler/prepared-finalization-observations.ts
++++ b/src/compiler/prepared-finalization-observations.ts
+@@ -1,5 +1,6 @@
+ // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+ import type { ValType, WasmModule } from "../ir/types.js";
++import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
+ 
+ interface DescriptorShape {
+   readonly prototype: object | null;
+@@ -48,7 +49,9 @@ const MAX_INTERNED_SHAPE_KEYS = 8;
+ function descriptorFlags({ writable, enumerable, configurable }: PropertyDescriptor): number {
+   return Number(writable === true) | (Number(enumerable === true) << 1) | (Number(configurable === true) << 2);
+ }
++/** Evidence that no compiler module altered `module`: a self-check, so empty with the self-checks off (#7380). */
+ export function observeModuleData(module: WasmModule): readonly DataObservation[] {
++  if (!preparedValidationEnabled()) return [];
+   const observations: DataObservation[] = [],
+     visited = new Set<object>();
+   const shapes = new Map<object | null, ShapeNode>();
+diff --git a/src/frontend/builtins/prepare-object-create.ts b/src/frontend/builtins/prepare-object-create.ts
+index e2a02a8762..a892a732df 100644
+--- a/src/frontend/builtins/prepare-object-create.ts
++++ b/src/frontend/builtins/prepare-object-create.ts
+@@ -18,19 +18,93 @@ export function isDirectObjectCreateNullCall(call: ts.CallExpression): boolean {
+   );
+ }
+ 
++/**
++ * The checker's mark on a node whose flow type it cached (the internal `NodeFlags.TypeCached`). It is the one bit of
++ * `flags` that changes without an edit, while units are lowered.
++ */
++const TYPE_CACHED = 1 << 28;
++
++// Scalar grammar fields and child identity catch AST edits even when SourceFile.text
++// is unchanged. Of the checker's caches only `TYPE_CACHED` is read, as part of `flags`.
++function facts(node: ts.Node) {
++  const lexical = node as ts.Node & { text?: string; escapedText?: string; isTypeOnly?: boolean };
++  const source = ts.isSourceFile(node) ? node : undefined;
++  return [
++    node.kind,
++    node.pos,
++    node.end,
++    node.parent,
++    lexical.text,
++    lexical.escapedText,
++    lexical.isTypeOnly,
++    source?.fileName,
++    source?.isDeclarationFile,
++    source?.languageVersion,
++    source?.languageVariant,
++  ];
++}
++
++/** Every node of `sourceFiles` as parsed, to tell later whether the source is still the one that was proved. */
++function snapshotSource(sourceFiles: readonly ts.SourceFile[]) {
++  const files = [...sourceFiles];
++  const nodes = new WeakSet<ts.Node>();
++  const snapshots: { node: ts.Node; facts: ReturnType<typeof facts>; flags: ts.NodeFlags }[] = [];
++  const capture = (node: ts.Node) => {
++    nodes.add(node);
++    snapshots.push({ node, facts: facts(node), flags: node.flags });
++    ts.forEachChild(node, capture);
++  };
++  files.forEach(capture);
++  return {
++    files,
++    owns: (root: ts.Node) => files.includes(root.getSourceFile()) && nodes.has(root),
++    /**
++     * Each unit starts from the checker's marks as they are when its lowering begins: a call is admitted while none
++     * was added since, as when every unit scanned alone. Every other flag stays as parsed, so an edit stays one.
++     */
++    settleTypeCached(): void {
++      for (const snapshot of snapshots)
++        snapshot.flags = (snapshot.flags & ~TYPE_CACHED) | (snapshot.node.flags & TYPE_CACHED);
++    },
++    current(): boolean {
++      if (sourceFiles.length !== files.length || sourceFiles.some((file, i) => file !== files[i])) return false;
++      let index = 0;
++      let valid = true;
++      const compare = (node: ts.Node) => {
++        const snapshot = snapshots[index++];
++        if (
++          !snapshot ||
++          snapshot.node !== node ||
++          snapshot.flags !== node.flags ||
++          facts(node).some((value, i) => value !== snapshot.facts[i])
++        )
++          valid = false;
++        ts.forEachChild(node, compare);
++      };
++      files.forEach(compare);
++      return valid && index === snapshots.length;
++    },
++  };
++}
++
++/** One unit's view of the proof: its roots' original calls, re-proved against the current source at every answer. */
++export interface ObjectCreateResolver {
++  readonly preparedObjectCreateCall: (call: ts.CallExpression) => "null" | undefined;
++}
++
+ /**
+  * Admit only original, current source calls to the compiler library's Object.create.
+  * Every other use of the ambient constructor revokes the whole-source proof.
++ *
++ * (#8372) The proof is of the whole program, so it scans the program once and each unit asks it for its own roots:
++ * a scan per unit made the Prepared path quadratic in program size.
+  */
+-export function prepareObjectCreateResolver(
++export function prepareObjectCreateProof(
+   checker: ts.TypeChecker,
+   sourceFiles: readonly ts.SourceFile[],
+-  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+-): { readonly preparedObjectCreateCall: (call: ts.CallExpression) => "null" | undefined } {
+-  const files = [...sourceFiles];
+-  const roots = "kind" in declaration ? [declaration] : [...declaration];
++): { readonly resolver: (declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[]) => ObjectCreateResolver } {
++  const source = snapshotSource(sourceFiles);
+   const calls = new WeakSet<ts.CallExpression>();
+-  const sourceNodes = new WeakSet<ts.Node>();
+   const ambient = checker.resolveName("Object", undefined, ts.SymbolFlags.Value, false);
+   const ambientDeclarations = [...(ambient?.declarations ?? [])];
+   const ambientLocation = ambient?.valueDeclaration ?? ambientDeclarations[0];
+@@ -40,46 +114,6 @@ export function prepareObjectCreateResolver(
+       : undefined;
+   const memberDeclarations = [...(member?.declarations ?? [])];
+ 
+-  // Scalar grammar fields and child identity catch AST edits even when SourceFile.text
+-  // is unchanged. Checker caches are deliberately not part of the source proof.
+-  const facts = (node: ts.Node) => {
+-    const lexical = node as ts.Node & { text?: string; escapedText?: string; isTypeOnly?: boolean };
+-    const source = ts.isSourceFile(node) ? node : undefined;
+-    return [
+-      node.kind,
+-      node.pos,
+-      node.end,
+-      node.flags,
+-      node.parent,
+-      lexical.text,
+-      lexical.escapedText,
+-      lexical.isTypeOnly,
+-      source?.fileName,
+-      source?.isDeclarationFile,
+-      source?.languageVersion,
+-      source?.languageVariant,
+-    ];
+-  };
+-  const snapshots: { node: ts.Node; facts: ReturnType<typeof facts> }[] = [];
+-  const capture = (node: ts.Node) => {
+-    sourceNodes.add(node);
+-    snapshots.push({ node, facts: facts(node) });
+-    ts.forEachChild(node, capture);
+-  };
+-  files.forEach(capture);
+-  const currentSource = () => {
+-    if (sourceFiles.length !== files.length || sourceFiles.some((file, i) => file !== files[i])) return false;
+-    let index = 0;
+-    let valid = true;
+-    const compare = (node: ts.Node) => {
+-      const snapshot = snapshots[index++];
+-      const current = facts(node);
+-      if (!snapshot || snapshot.node !== node || current.some((value, i) => value !== snapshot.facts[i])) valid = false;
+-      ts.forEachChild(node, compare);
+-    };
+-    files.forEach(compare);
+-    return valid && index === snapshots.length;
+-  };
+   const currentDeclarations = (symbol: ts.Symbol | undefined, declarations: readonly ts.Declaration[]) =>
+     !!symbol &&
+     declarations.length > 0 &&
+@@ -109,7 +143,6 @@ export function prepareObjectCreateResolver(
+       isCurrentCompilerLibrarySourceFile(signature.declaration.getSourceFile())
+     );
+   };
+-  const ownedRoots = () => roots.every((root) => files.includes(root.getSourceFile()) && sourceNodes.has(root));
+   const noEscapes = () => {
+     let valid = true;
+     const inspect = (node: ts.Node) => {
+@@ -159,20 +192,29 @@ export function prepareObjectCreateResolver(
+       }
+       ts.forEachChild(node, inspect);
+     };
+-    files.forEach(inspect);
++    source.files.forEach(inspect);
+     return valid;
+   };
+   const collect = (node: ts.Node) => {
+     if (ts.isCallExpression(node) && exactCall(node)) calls.add(node);
+     ts.forEachChild(node, collect);
+   };
+-  if (ownedRoots() && canonical() && noEscapes()) roots.forEach(collect);
+-  // Record the settled parser facts after the initial checker queries.
+-  for (const snapshot of snapshots) snapshot.facts = facts(snapshot.node);
++  if (canonical() && noEscapes()) source.files.forEach(collect);
+   return Object.freeze({
+-    preparedObjectCreateCall(call: ts.CallExpression): "null" | undefined {
+-      if (!calls.has(call)) return undefined;
+-      return currentSource() && ownedRoots() && canonical() && exactCall(call) && noEscapes() ? "null" : undefined;
++    resolver(declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[]): ObjectCreateResolver {
++      source.settleTypeCached();
++      const roots = new Set<ts.Node>("kind" in declaration ? [declaration] : declaration);
++      const ownedRoots = () => [...roots].every(source.owns);
++      const rooted = (call: ts.CallExpression) => {
++        for (let node: ts.Node | undefined = call; node; node = node.parent) if (roots.has(node)) return true;
++        return false;
++      };
++      return Object.freeze({
++        preparedObjectCreateCall(call: ts.CallExpression): "null" | undefined {
++          if (!calls.has(call) || !rooted(call) || !ownedRoots()) return undefined;
++          return source.current() && canonical() && exactCall(call) && noEscapes() ? "null" : undefined;
++        },
++      });
+     },
+   });
+ }
+diff --git a/src/ir/analysis/alloc-registry.ts b/src/ir/analysis/alloc-registry.ts
+index 047c417b28..33b3a37a9b 100644
+--- a/src/ir/analysis/alloc-registry.ts
++++ b/src/ir/analysis/alloc-registry.ts
+@@ -269,12 +269,17 @@ export class AllocSiteRegistry {
+     readonly allocations: AllocSiteRegistry;
+   } {
+     const captured = copyIrPreparationData({ snapshot, data });
+-    assertAllocRegistrySnapshot(captured.snapshot);
++    return { data: captured.data, allocations: AllocSiteRegistry.fromOwnedSnapshot(captured.snapshot) };
++  }
++
++  /** `snapshot` must be the caller's own copy: its rows become the registry's rows. */
++  static fromOwnedSnapshot(snapshot: AllocRegistrySnapshot): AllocSiteRegistry {
++    assertAllocRegistrySnapshot(snapshot);
+     const allocations = new AllocSiteRegistry();
+-    for (const entry of captured.snapshot.entries) allocations.sites.push(entry);
+-    allocations.metadataOrder = captured.snapshot.metadata.map((row) => row.id);
+-    for (const row of captured.snapshot.metadata) allocations.meta[row.id] = new Map(row.entries);
+-    return { data: captured.data, allocations };
++    for (const entry of snapshot.entries) allocations.sites.push(entry);
++    allocations.metadataOrder = snapshot.metadata.map((row) => row.id);
++    for (const row of snapshot.metadata) allocations.meta[row.id] = new Map(row.entries);
++    return allocations;
+   }
+ 
+   static fromSnapshot(snapshot: AllocRegistrySnapshot): AllocSiteRegistry {
+diff --git a/src/ir/analysis/nested-stackification.ts b/src/ir/analysis/nested-stackification.ts
+index fb54c3d0d6..d81e91bdf9 100644
+--- a/src/ir/analysis/nested-stackification.ts
++++ b/src/ir/analysis/nested-stackification.ts
+@@ -21,6 +21,7 @@ export interface NestedStackificationInput {
+   readonly definitionPoints: ReadonlyMap<IrValueId, LexicalPoint>;
+   readonly usePoints: ReadonlyMap<IrValueId, readonly LexicalUsePoint[]>;
+   readonly instructionsByRegion: ReadonlyMap<number, readonly IrInstr[]>;
++  readonly effects: Map<IrInstr, IrEffects>;
+ }
+ 
+ export interface NestedPlacementInput {
+@@ -69,6 +70,7 @@ export function stackifyMovableNestedValues(input: NestedStackificationInput): v
+     definitionPoints,
+     usePoints,
+     instructionsByRegion,
++    effects,
+   } = input;
+   for (const value of [...crossBlock]) {
+     const defPoint = definitionPoints.get(value);
+@@ -80,7 +82,7 @@ export function stackifyMovableNestedValues(input: NestedStackificationInput): v
+       !defPoint ||
+       defPoint.region >= 0 ||
+       !def ||
+-      effectsArePure(effectsOf(def)) ||
++      effectsArePure(effectsOf(def, effects)) ||
+       !usePoint ||
+       usePoint.region !== defPoint.region ||
+       usePoint.index <= defPoint.index ||
+@@ -94,9 +96,13 @@ export function stackifyMovableNestedValues(input: NestedStackificationInput): v
+     let terminalIndex = usePoint.index;
+     const movableStringSlotRead = def.kind === "slot.read" && def.resultType?.kind === "string";
+     const blocksMotion = (between: IrInstr): boolean => {
+-      const betweenEffects = effectsOf(between);
++      const betweenEffects = effectsOf(between, effects);
+       if (effectsArePure(betweenEffects)) return false;
+-      return !movableStringSlotRead || between.kind !== "slot.read" || effectsConflict(effectsOf(def), betweenEffects);
++      return (
++        !movableStringSlotRead ||
++        between.kind !== "slot.read" ||
++        effectsConflict(effectsOf(def, effects), betweenEffects)
++      );
+     };
+     let terminalAtRegionEnd = false;
+     const isInPlace = (candidate: IrInstr): boolean =>
+@@ -105,7 +111,7 @@ export function stackifyMovableNestedValues(input: NestedStackificationInput): v
+       anchorEager.has(candidate.result) ||
+       ((totalUses.get(candidate.result) ?? 0) === 0 && isSideEffecting(candidate));
+     while (!isInPlace(terminalConsumer)) {
+-      if (terminalConsumer.result === null || !effectsArePure(effectsOf(terminalConsumer))) break;
++      if (terminalConsumer.result === null || !effectsArePure(effectsOf(terminalConsumer, effects))) break;
+       const nextUses = usePoints.get(terminalConsumer.result);
+       const next = nextUses?.length === 1 ? nextUses[0] : undefined;
+       if (
+diff --git a/src/ir/classes/class-accessor-safety.ts b/src/ir/classes/class-accessor-safety.ts
+index b2dd8dbad7..7899c16987 100644
+--- a/src/ir/classes/class-accessor-safety.ts
++++ b/src/ir/classes/class-accessor-safety.ts
+@@ -1,6 +1,5 @@
+ // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+ 
+-import { isNonReferenceName } from "../../shared/binding-writes.js";
+ import { ts } from "../../ts-api.js";
+ import { exactKey, keyValues } from "../objects/key-values.js";
+ import type { IrClassMethodDescriptor } from "../nodes.js";
+@@ -517,46 +516,23 @@ function jsConcreteReturnEvidence(
+   return returnType?.kind === "val" && returnType.val.kind === "f64" ? "f64" : undefined;
+ }
+ 
+-/** Each evaluation already creates fresh constructor and method objects. Their
+- * trampolines carry no surrounding activation, so only allow methods whose
+- * value references are confined to their own simple parameters and receiver. */
+-export function selfContainedClass(node: ts.ClassExpression): boolean {
+-  if (node.heritageClauses) return false;
+-  return node.members.every((member) => {
+-    if (!ts.isMethodDeclaration(member) || !member.body || ts.isComputedPropertyName(member.name)) return false;
+-    const parameters = new Set<string>();
+-    for (const param of member.parameters) {
+-      if (!ts.isIdentifier(param.name) || param.initializer || param.dotDotDotToken) return false;
+-      parameters.add(param.name.text);
+-    }
+-    const needsEnvironment = (child: ts.Node): boolean =>
+-      ts.isFunctionLike(child) ||
+-      ts.isClassLike(child) ||
+-      ts.isPrivateIdentifier(child) ||
+-      child.kind === ts.SyntaxKind.SuperKeyword ||
+-      (ts.isIdentifier(child) && !isNonReferenceName(child) && !parameters.has(child.text)) ||
+-      (ts.forEachChild(child, needsEnvironment) ?? false);
+-    return !needsEnvironment(member.body);
+-  });
+-}
+-
+-/** The value path lifts closed methods even when a closure separates their class from its terminal owner. */
++/**
++ * Whether a nested class's constructor and methods are units of their own. (#8329) Where functions are objects they
++ * are not: a member is a closure of the code that evaluates its class (`class-values.ts`), which captures that code's
++ * bindings as a unit cannot.
++ */
+ export function liftClassMethods(
+   node: ts.ClassLikeDeclaration,
+   direct: boolean,
+-  hasOwner: boolean,
+-  functionObjects: boolean | undefined,
++  memberClosures: boolean | undefined,
+   fieldCall: boolean,
+ ): boolean {
+-  if (direct) return !!functionObjects || fieldCall || isBoundedPreparedNestedOrdinaryClass(node);
+-  if (!functionObjects || !hasOwner || !ts.isClassExpression(node) || !selfContainedClass(node)) return false;
+-  const owner = ts.findAncestor(node.parent, (n) => ts.isFunctionLike(n) || ts.isClassLike(n));
+-  return !!owner && ts.isFunctionLike(owner);
++  return direct && (fieldCall || (!memberClosures && isBoundedPreparedNestedOrdinaryClass(node)));
+ }
+ 
+-export function promoteClassMember(member: ts.ClassElement, direct: boolean, liftMethods: boolean): boolean {
++export function promoteClassMember(member: ts.ClassElement, liftAccessors: boolean, liftMethods: boolean): boolean {
+   return (
+-    (direct && (ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member))) ||
++    (liftAccessors && (ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member))) ||
+     (liftMethods && (ts.isConstructorDeclaration(member) || ts.isMethodDeclaration(member)))
+   );
+ }
+diff --git a/src/ir/classes/class-values.ts b/src/ir/classes/class-values.ts
+index ceabda8eac..e6df91f5fd 100644
+--- a/src/ir/classes/class-values.ts
++++ b/src/ir/classes/class-values.ts
+@@ -6,11 +6,16 @@
+  *
+  * The class is a function object with an ordinary prototype, not the ordinary pipeline's class struct (`IrClassShape`,
+  * `_new` / `_init`): its constructor is the function object of the class (`emitSourceCallableObject`, the class kind
+- * of `emitFunctionObjectInit`: a non-writable `prototype`) over its constructor unit, and each method or (#7961)
+- * accessor is one over its own unit, defined on that prototype or, when static, on the constructor (§15.4.5
+- * MethodDefinitionEvaluation). Every member unit has the all-dynamic contract, since only the dispatcher calls it,
+- * which also installs its receiver (`this`): no call is planned to a member unit directly
+- * (`program-source-direct-calls.ts` plans calls of function declarations only).
++ * of `emitFunctionObjectInit`: a non-writable `prototype`) over its constructor's code, and each method or (#7961)
++ * accessor is one over its own, defined on that prototype or, when static, on the constructor (§15.4.5
++ * MethodDefinitionEvaluation). A member's code has the all-dynamic contract ({@link classMemberContract}), since only
++ * its function object's trampoline calls it, under the receiver (`this`) the dispatcher installed.
++ *
++ * (#8329) That code is a unit of the inventory for a top-level class declaration alone, whose bindings are all module
++ * globals. Any other class's is a closure of the code that evaluates the definition (`ClassValueHost.memberClosure`),
++ * so a member reads the bindings around its class as a function expression does, and each evaluation of the
++ * definition makes its own. The class's name (§15.7.14 steps 2–4) is then a binding its members capture, initialized
++ * last.
+  */
+ import { ts } from "../../ts-api.js";
+ import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+@@ -26,13 +31,19 @@ import {
+   type SourceCallableUnit,
+ } from "../functions/function-declaration-values.js";
+ import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-object-lowering.js";
+-import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
++import { irDynamic, irVal, type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
+ import type { DynamicPatternHost } from "../dynamic/dynamic-binding-pattern.js";
+ import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
+ import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
+ import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
+ import { emitComputedElementKey } from "../objects/element-key.js";
+-import { classHeritage, derivedConstructorContract, isDerivedConstructor } from "./derived-constructors.js";
++import {
++  classHeritage,
++  DERIVED_FRAME,
++  derivedConstructorContract,
++  isDerivedConstructor,
++} from "./derived-constructors.js";
++import { findConstructorImplementation } from "../../shared/class-syntax.js";
+ 
+ const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
+ const EXTERNAL = irVal({ kind: "externref" });
+@@ -54,6 +65,14 @@ export function isClassMemberDeclaration(node: ts.Node | undefined): node is Cla
+   );
+ }
+ 
++/**
++ * (#8329) A member whose code is a closure of the code that evaluates its class: any but a top-level class
++ * declaration's, which is a unit (the inventory's rule, `liftClassMethods`).
++ */
++export function isMemberClosure(node: ts.Node): node is ClassMemberDeclaration {
++  return isClassMemberDeclaration(node) && !(ts.isClassDeclaration(node.parent) && ts.isSourceFile(node.parent.parent));
++}
++
+ /**
+  * A member unit's contract: each parameter the dynamic value, and the result too where the body returns a value
+  * (a constructor's object result replaces the new object, `dynamicConstruct`), else none: the trampoline answers
+@@ -85,6 +104,12 @@ export interface ClassValueResolver {
+ 
+ /** The slice of the lowering context a class value is made in: (#8159) its computed keys lower in the class's scope. */
+ export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHost<unknown>, "lowerDynamic"> {
++  /** (#8329) A closure of `member`'s code over the bindings in scope, with `signature`. */
++  memberClosure(member: ClassMemberDeclaration, signature: IrClosureSignature): IrValueId;
++  /** (#8329) A host over a scope of its own, inside this one. */
++  classScope(): ClassValueHost;
++  /** (#8329) Binds `name` in scope to `cell`, a cell of a dynamic value. */
++  bindCell(name: string, cell: IrValueId): void;
+   readonly resolver?: NonNullable<FunctionValueHost["resolver"]> &
+     ClassValueResolver &
+     LaneResolver & {
+@@ -93,39 +118,99 @@ export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHo
+ }
+ 
+ /**
+- * The class's value: (#8167) its heritage first, then its constructor's function object (holding the heritage, which a
++ * A class's or an element's callable and what its trampoline holds: (#8329) where its code is no unit, the closure of
++ * that code, which has the contract a unit would have and always a result (a closure that returns none answers
++ * `undefined`).
++ */
++function sourceCallable(
++  cx: ClassValueHost,
++  declaration: ts.ClassLikeDeclaration | ClassElementDeclaration,
++  heritage?: IrValueId,
++) {
++  const callable = cx.resolver!.sourceCallableUnit!(declaration);
++  const member = ts.isClassLike(declaration) ? findConstructorImplementation(declaration) : declaration;
++  if (callable.unit || !isClassMemberDeclaration(member)) return { callable, captures: { heritage } };
++  const contract = { ...classMemberContract(member, true), returnType: DYNAMIC };
++  const signature = { params: closureParameters(contract), returnType: DYNAMIC };
++  // A trampoline's captures are carriers: the closure is held as the callable it is.
++  const code = cx.builder.emitCallablePack(cx.memberClosure(member, signature), signature);
++  return { callable: { ...callable, contract }, captures: { heritage, code } };
++}
++
++/** The parameters of a member closure: its contract's leading ones, in `leadingEnvironment`'s order, then its own. */
++function closureParameters(contract: IrDirectCallSignature): IrType[] {
++  return [
++    ...(contract.leadingNewTarget ? [DYNAMIC] : []),
++    ...(contract.leadingDerivedFrame ? DERIVED_FRAME : []),
++    ...(contract.leadingFunctionObject ? [DYNAMIC] : []),
++    ...contract.params,
++  ];
++}
++
++/**
++ * The class's value (ClassDefinitionEvaluation, §15.7.14). (#8329) A class expression's name is bound in a scope of
++ * the class's own (steps 2–4), initialized with the value.
++ */
++export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
++  if (!ts.isClassExpression(node) || !node.name) return defineClass(cx, node, name);
++  return defineNamedClass(cx.classScope(), node, name);
++}
++
++/**
++ * (#8329) The value of a class whose name is a binding of `cx`'s scope: a cell its member closures capture before
++ * the definition, which then initializes it.
++ */
++function defineNamedClass(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
++  const cell = cx.builder.emitRefCellNew(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined), DYNAMIC);
++  cx.bindCell(node.name!.text, cell);
++  const value = defineClass(cx, node, name);
++  cx.builder.emitRefCellSet(cell, value);
++  return value;
++}
++
++/**
++ * (#8167) The class's heritage first, then its constructor's function object (holding the heritage, which a
+  * derived constructor's `super` reads) and the checks and links of its heritage (`__ir_class_heritage`): its
+  * `prototype`'s and its constructor's [[Prototype]]; then each method and accessor in source order, on its
+  * `prototype` or, when static, on the constructor itself (§15.7.14 steps 8, 13 and 29, ClassElementEvaluation of each
+  * element).
+  */
+-export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
+-  const unitOf = cx.resolver!.sourceCallableUnit!;
++function defineClass(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
+   const b = cx.builder;
+   const heritageExpression = classHeritage(node);
+   const heritage = heritageExpression && cx.lowerDynamic(heritageExpression);
+-  const classValue = emitSourceCallableObject(cx, unitOf(node), name, heritage);
++  // A value's id may be 0: every test of the heritage is one of its presence.
++  const derived = heritage !== undefined;
++  const own = sourceCallable(cx, node, heritage);
++  const classValue = emitSourceCallableObject(cx, own.callable, name, own.captures);
+   const elements = node.members.filter(
+     (member): member is ClassElementDeclaration =>
+       isClassMemberDeclaration(member) && !ts.isConstructorDeclaration(member),
+   );
+   const isStatic = (member: ts.ClassElement) => (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
+   const homes = {
+-    constructor: elements.some(isStatic) || heritage ? b.emitCoerceToExternref(classValue) : undefined,
++    constructor: elements.some(isStatic) || derived ? b.emitCoerceToExternref(classValue) : undefined,
+     prototype:
+-      elements.every(isStatic) && !heritage
++      elements.every(isStatic) && !derived
+         ? undefined
+         : b.emitCoerceToExternref(
+             b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String))),
+           ),
+   };
+-  if (heritage)
++  if (derived)
+     b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!, homes.constructor!], DYNAMIC);
+   for (const member of elements) {
+     const home = homes[isStatic(member) ? "constructor" : "prototype"]!;
+     const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
+     const key = elementKey(cx, member);
+-    defineElement(b, home, key.value, field, emitSourceCallableObject(cx, unitOf(member), key.functionName));
++    const element = sourceCallable(cx, member);
++    defineElement(
++      b,
++      home,
++      key.value,
++      field,
++      emitSourceCallableObject(cx, element.callable, key.functionName, element.captures),
++    );
+   }
+   return classValue;
+ }
+@@ -194,13 +279,17 @@ function defineElement(
+ }
+ 
+ /**
+- * A top-level class statement on the Prepared lane (BindingClassDeclarationEvaluation, §15.7.15): the class's value,
+- * then the initialization of its binding's home, where a read of the binding has one (`declarationsReadAsValues`).
+- * Any other class statement keeps its lowering: off the lane the ordinary pipeline's class arms, on it the refusal of
+- * a nested class that takes part in the value path (`prepared-class-refusals.ts`).
++ * A class statement on the Prepared lane (BindingClassDeclarationEvaluation, §15.7.15): the class's value, then the
++ * initialization of its binding. A top-level statement's is its home, where a read of the binding has one
++ * (`declarationsReadAsValues`); (#8329) a nested statement's is the binding of its block. Off the lane the ordinary
++ * pipeline's class arms keep the statement.
+  */
+ export function lowerClassDeclaration(statement: ts.ClassDeclaration, cx: ClassValueHost): boolean {
+-  if (!onPreparedDynamicLane(cx.resolver) || !ts.isSourceFile(statement.parent)) return false;
++  if (!onPreparedDynamicLane(cx.resolver)) return false;
++  if (!ts.isSourceFile(statement.parent)) {
++    defineNamedClass(cx, statement);
++    return true;
++  }
+   const value = emitClassValue(cx, statement);
+   const home = statement.name && cx.resolver!.resolveModuleBinding?.(statement.name);
+   if (home) cx.builder.emitGlobalSet(home.globalRef, value);
+diff --git a/src/ir/classes/derived-constructors.ts b/src/ir/classes/derived-constructors.ts
+index 6045caaab7..31ce8d5376 100644
+--- a/src/ir/classes/derived-constructors.ts
++++ b/src/ir/classes/derived-constructors.ts
+@@ -66,6 +66,9 @@ export function derivedConstructorContract(fn: ts.Node): { readonly leadingDeriv
+ export const takesDerivedFrame = (fn: ts.Node, initShape: unknown): boolean =>
+   initShape === undefined && isDerivedConstructor(fn);
+ 
++/** The types of a derived constructor's leading frame parameters ({@link derivedFrameParameters}). */
++export const DERIVED_FRAME: readonly IrType[] = [DYNAMIC, DYNAMIC, DYNAMIC];
++
+ /** The scope entries of a derived constructor's leading frame parameters, which its scope starts with. */
+ export function derivedFrameParameters(builder: IrFunctionBuilder) {
+   const local = (name: string, type: IrType) => ({ kind: "local" as const, value: builder.addParam(name, type), type });
+diff --git a/src/ir/classes/prepared-class-refusals.ts b/src/ir/classes/prepared-class-refusals.ts
+index b91b97eee6..c5677a2980 100644
+--- a/src/ir/classes/prepared-class-refusals.ts
++++ b/src/ir/classes/prepared-class-refusals.ts
+@@ -5,11 +5,12 @@
+  *
+  * - (#7488) A definition that runs code the value path does not (an `extends` clause, a decorator, a field's computed
+  *   key; (#8159) a method's or an accessor's it evaluates) or (#7500) an exported class.
+- * - (#7840) A class takes part in the value path when it has member units, a read of its binding, or is an expression.
+- *   Such a class is refused when it is not a top-level declaration or a top-level or self-contained expression in a program's
+- *   only source (#7842), off the standalone native lane, or for a member the path does not make yet: a field, a
+- *   static block, a private name, an async method, or a static method named `constructor`. A read of its
+- *   binding must follow the class statement (its TDZ, #7842), and nothing may write it.
++ * - (#7840) A class takes part in the value path when it has members with code, a read of its binding, or is an
++ *   expression. Such a class is refused outside a program's only source (#7842), off the standalone native lane, or
++ *   for a member the path does not make yet: a field, a static block, a private name, an async method, or a static
++ *   method named `constructor`. (#8329) It may be anywhere: in a block, a function or another class. A read of its
++ *   binding must follow the class statement, and one of its name must not be one its definition evaluates (their
++ *   TDZ, #7842); nothing may write the binding.
+  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
+  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
+  *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that uses `super` (the
+@@ -29,7 +30,6 @@ import { isClassDefinition } from "../../shared/class-syntax.js";
+ import type { IrClassId } from "../identity.js";
+ import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
+ import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
+-import { selfContainedClass } from "./class-accessor-safety.js";
+ import { classHeritage, isDerivedConstructor } from "./derived-constructors.js";
+ import type { IrPlanningIdentityContext } from "../planning-identity.js";
+ 
+@@ -142,24 +142,20 @@ function classRefusal(
+   if (definition) return definition;
+   if (!program.functionObjects) return unsupported("is a value only where functions are objects (standalone)");
+   if (!alone) return unsupported("is in a program of more than one source, where another source may read it (#7842)");
+-  const placement = misplaced(node, program.identity);
+-  if (placement) return unsupported(`is ${placement}, where the Prepared path makes no class value yet (#7842)`);
+-  if (reads.reads.length > 0 && !program.identity.moduleInitUnitIdBySourceFile.has(file))
++  const topLevel = ts.isSourceFile(node.parent);
++  if (topLevel && reads.reads.length > 0 && !program.identity.moduleInitUnitIdBySourceFile.has(file))
+     return unsupported("is read in a script that runs no top-level code, which makes no class value");
+   const member = node.members.map(memberRefusal).find(Boolean);
+   if (member) return unsupported(`has ${member}, which the Prepared path does not define yet`);
+   const heritage = heritageRefusal(program.checker, file, node);
+   if (heritage) return unsupported(heritage);
+   if (reads.written) return unsupported("has a binding the program writes (#7842)");
+-  const early = ts.isClassDeclaration(node) ? reads.reads.find((read) => !readsAfterDefinition(read, node)) : undefined;
++  const named = ts.isClassDeclaration(node)
++    ? reads.reads
++    : node.name && symbolReads(program.checker, program.checker.getSymbolAtLocation(node.name), node, node.name);
++  const early = named?.find((read) => !readsAfterDefinition(read, node));
+   if (early)
+     return unsupported(`is read before its definition may have run (\`${early.parent.getText()}\`, its TDZ: #7842)`);
+-  const inner =
+-    node.name && ts.isClassExpression(node)
+-      ? symbolReads(program.checker, program.checker.getSymbolAtLocation(node.name), node, node.name)[0]
+-      : undefined;
+-  if (inner)
+-    return unsupported(`reads its inner name binding (\`${inner.parent.getText()}\`), which is not made yet (#7842)`);
+   // `export default C` exports the class value, the export #7842 plans (`export { C }` refuses at its specifier).
+   return reads.reads.some((read) => ts.isExportAssignment(read.parent)) ? exported(name) : undefined;
+ }
+@@ -167,7 +163,7 @@ function classRefusal(
+ /**
+  * The reads of a class's value: a declaration's binding's, or the binding a class expression initializes, or the
+  * expression itself in any other position. Undefined: the class takes no part in the value path (an unread
+- * declaration without member units, which evaluates nothing observable).
++ * top-level declaration without member units, which evaluates nothing observable; (#8329) a nested one is a value).
+  */
+ interface ClassBindingReads {
+   readonly reads: readonly ts.Node[];
+@@ -191,26 +187,9 @@ function bindingReads(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): C
+ }
+ 
+ const membersOnly = (node: ts.ClassLikeDeclaration): ClassBindingReads | undefined =>
+-  node.members.some(isClassMemberDeclaration) || classHeritage(node) ? { reads: [], written: false } : undefined;
+-
+-function misplaced(node: ts.ClassLikeDeclaration, identity: IrPlanningIdentityContext): string | undefined {
+-  if (ts.isClassDeclaration(node))
+-    return ts.isSourceFile(node.parent) ? undefined : "declared inside a block or function";
+-  const owner = ts.findAncestor(node.parent, (ancestor) => ts.isFunctionLike(ancestor) || ts.isClassLike(ancestor));
+-  if (!owner) return;
+-  // The enclosing function can itself be a closure. Only the methods need
+-  // independent signatures. Verify the inventory before asking for a trampoline.
+-  if (
+-    ts.isFunctionLike(owner) &&
+-    selfContainedClass(node) &&
+-    node.members.every((member) => {
+-      const unit = identity.unitIdByDeclaration.get(member);
+-      return unit !== undefined && identity.terminalByUnitId.has(unit);
+-    })
+-  )
+-    return;
+-  return "defined inside a function or class";
+-}
++  node.members.some(isClassMemberDeclaration) || classHeritage(node) || !ts.isSourceFile(node.parent)
++    ? { reads: [], written: false }
++    : undefined;
+ 
+ /** A member the value path does not define yet; a TypeScript signature or index signature defines nothing. */
+ function memberRefusal(member: ts.ClassElement): string | undefined {
+@@ -261,22 +240,25 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
+ }
+ 
+ /**
+- * A read that runs after the class statement. Inside the class's own body, every read does (its code runs only once
+- * the class exists) except (#8159) one in a computed key or (#8167) the heritage, which the definition itself
+- * evaluates. Outside the body, a read does when it is in a later top-level statement and not inside a function
++ * A read of a class's name that runs after its definition. Inside the class's own body, every read does (its code runs
++ * only once the class exists) except (#8159) one in a computed key or (#8167) the heritage, which the definition
++ * itself evaluates. Outside the body (a declaration's binding), a read does when it is in a later statement of the
++ * declaration's own statement list (#8329: a block's or a function's as a script's) and not inside a function
+  * declaration, which hoisting may call earlier.
+  */
+-function readsAfterDefinition(read: ts.Node, declaration: ts.ClassDeclaration): boolean {
+-  if (ts.findAncestor(read, (ancestor) => ancestor === declaration))
+-    return ![...declaration.members.map((member) => member.name), ...(declaration.heritageClauses ?? [])].some(
++function readsAfterDefinition(read: ts.Node, definition: ts.ClassLikeDeclaration): boolean {
++  if (ts.findAncestor(read, (ancestor) => ancestor === definition))
++    return ![...definition.members.map((member) => member.name), ...(definition.heritageClauses ?? [])].some(
+       (evaluated) =>
+         evaluated &&
+         (ts.isComputedPropertyName(evaluated) || ts.isHeritageClause(evaluated)) &&
+         ts.findAncestor(read, (ancestor) => ancestor === evaluated),
+     );
+-  if (ts.findAncestor(read, ts.isFunctionDeclaration)) return false;
+-  const statement = ts.findAncestor(read, (ancestor) => ts.isSourceFile(ancestor.parent))!;
+-  return statement.pos >= declaration.end;
++  const hoisted = ts.findAncestor(
++    read,
++    (ancestor) => ancestor === definition.parent || ts.isFunctionDeclaration(ancestor),
++  );
++  return hoisted === definition.parent && read.pos >= definition.end;
+ }
+ 
+ /**
+diff --git a/src/ir/dynamic/dynamic-binding-pattern.ts b/src/ir/dynamic/dynamic-binding-pattern.ts
+index f5ff4a0a91..8ba019e542 100644
+--- a/src/ir/dynamic/dynamic-binding-pattern.ts
++++ b/src/ir/dynamic/dynamic-binding-pattern.ts
+@@ -7,14 +7,13 @@
+ // it runs the iteration's steps (`dynamic-iteration.ts`), which close the iterator. (#8113) An assignment pattern
+ // (§13.15.5) runs the same walk over its own shape (`destructuring-pattern-shape.ts`). from-ast owns the leaves'
+ // references and stores and the lowering of an initializer or a computed key.
+-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
++import { iterationArray, type IterationSteps } from "./iteration-array.js";
+ import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../../shared/contracts/dynamic-for-of-helper.js";
+ import { ts } from "../../ts-api.js";
+ import type { BindingLeaf } from "../bindings/binding-pattern-plan.js";
+ import { irBool } from "../numeric/boolean-brand.js";
+ import type { IrFunctionBuilder } from "../builder.js";
+ import { irRuntimeFuncRef } from "../callable-bindings.js";
+-import { emitDefineDataProperty } from "../objects/define-data-property.js";
+ import {
+   type AssignmentPattern,
+   assignmentPatternShape,
+@@ -28,7 +27,7 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
+ import { irDynamic, irVal, type IrValueId } from "../nodes.js";
+ import { demoteToLegacy } from "../outcomes.js";
+ import { lowerDynamicDefault } from "../functions/parameter-entry-bindings.js";
+-import { ARRAY_LITERAL_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
++import { REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
+ import { emitThrowTypeErrorIfNullish } from "../realm/throw-type-error.js";
+ 
+ const F64 = irVal({ kind: "f64" });
+@@ -110,22 +109,10 @@ function lowerPattern<Pattern, Leaf>(pattern: Pattern, source: IrValueId, walk:
+   );
+ }
+ 
+-/**
+- * How an array pattern steps its source's iterator (§8.6.3 IteratorBindingInitialization), at the position of the
+- * value a step yields: a realm array's walk reads that index, an iteration by the protocol (`dynamic-iteration.ts`)
+- * does not ask it.
+- */
+-interface PatternSteps {
+-  /** IteratorStep: whether a value comes; once none came, none comes again. */
+-  readonly step: (at: () => IrValueId) => IrValueId;
+-  /** IteratorValue of the step that came at the same position. */
+-  readonly value: (at: () => IrValueId) => IrValueId;
+-}
+-
+ /** Store the elements of an array pattern from `steps`, in pattern order: an elision steps, a rest takes the rest. */
+ function lowerArrayElements<Pattern, Leaf>(
+   shape: Extract<PatternShape<Pattern, Leaf>, { kind: "array" }>,
+-  steps: PatternSteps,
++  steps: IterationSteps,
+   walk: PatternWalk<Pattern, Leaf>,
+ ): void {
+   const { builder } = walk.host;
+@@ -176,42 +163,10 @@ function arrayIteratorStep(array: IrValueId, done: number, index: IrValueId, bui
+  * A rest element (§8.6.2 BindingRestElement): a new realm array of the values the remaining steps yield, each one
+  * created as an own data property (CreateDataPropertyOrThrow), so a setter on %Array.prototype% is not called.
+  */
+-function arrayRest(steps: PatternSteps, from: number, builder: IrFunctionBuilder): IrValueId {
+-  const zero = builder.emitConst({ kind: "f64", value: 0 }, F64);
+-  const rest = builder.emitCall(irRuntimeFuncRef(ARRAY_LITERAL_HELPER), [zero], irDynamic())!;
+-  const count = builder.declareSlot("__pattern_rest_count", { kind: "f64" });
+-  builder.emitSlotWrite(count, zero);
+-  const position = () =>
+-    builder.emitBinary(
+-      "f64.add",
+-      builder.emitSlotRead(count),
+-      builder.emitConst({ kind: "f64", value: from }, F64),
+-      F64,
+-    );
+-  let condValue!: IrValueId;
+-  const cond = builder.collectBodyInstrs(() => {
+-    condValue = steps.step(position);
+-  });
+-  const body = builder.collectBodyInstrs(() => {
+-    const key = builder.emitDynToString(builder.emitBox(builder.emitSlotRead(count), irDynamic(JS_TAG_IDS.NumberF64)));
+-    // Keep the index string and its conversion in one generator helper. Only the
+-    // external reference needs to survive the iterator value read.
+-    const keyRef = builder.emitCoerceToExternref(key);
+-    const value = steps.value(position);
+-    emitDefineDataProperty(
+-      builder,
+-      builder.emitCoerceToExternref(rest),
+-      keyRef,
+-      builder.emitCoerceToExternref(value),
+-      FULL_DATA_DESCRIPTOR,
+-    );
+-  });
+-  const update = builder.collectBodyInstrs(() => {
+-    const one = builder.emitConst({ kind: "f64", value: 1 }, F64);
+-    builder.emitSlotWrite(count, builder.emitBinary("f64.add", builder.emitSlotRead(count), one, F64));
+-  });
+-  builder.emitForLoop({ cond, condValue, body, update, loopLabel: builder.freshLoopLabel() });
+-  return rest;
++function arrayRest(steps: IterationSteps, from: number, builder: IrFunctionBuilder): IrValueId {
++  const rest = iterationArray(builder);
++  rest.consume(steps, from);
++  return rest.array;
+ }
+ 
+ /**
+diff --git a/src/ir/dynamic/iteration-array.ts b/src/ir/dynamic/iteration-array.ts
+new file mode 100644
+index 0000000000..dc5ba56348
+--- /dev/null
++++ b/src/ir/dynamic/iteration-array.ts
+@@ -0,0 +1,74 @@
++// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
++import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
++import type { IrFunctionBuilder } from "../builder.js";
++import { irRuntimeFuncRef } from "../callable-bindings.js";
++import { JS_TAG_IDS } from "../js-tag-domain.js";
++import { irDynamic, irVal, type IrValueId } from "../nodes.js";
++import { emitDefineDataProperty } from "../objects/define-data-property.js";
++import { ARRAY_LITERAL_HELPER } from "../program/dynamic-realm-calls.js";
++
++const F64 = irVal({ kind: "f64" });
++
++/**
++ * How an array pattern steps its source's iterator (§8.6.3 IteratorBindingInitialization), at the position of the
++ * value a step yields: a realm array's walk reads that index, an iteration by the protocol (`dynamic-iteration.ts`)
++ * does not ask it.
++ */
++export interface IterationSteps {
++  /** IteratorStep: whether a value comes; once none came, none comes again. */
++  readonly step: (at: () => IrValueId) => IrValueId;
++  /** IteratorValue of the step that came at the same position. */
++  readonly value: (at: () => IrValueId) => IrValueId;
++}
++
++/** Collect values as own data properties, bypassing inherited index setters for both rest and spread. */
++export function iterationArray(builder: IrFunctionBuilder) {
++  const zero = builder.emitConst({ kind: "f64", value: 0 }, F64);
++  const rest = builder.emitCall(irRuntimeFuncRef(ARRAY_LITERAL_HELPER), [zero], irDynamic())!;
++  const count = builder.declareSlot("__iteration_count", { kind: "f64" });
++  builder.emitSlotWrite(count, zero);
++
++  // The index key as an external reference: the string and its conversion stay in one generator helper, so only
++  // the reference has to survive an iterator value read that suspends.
++  const key = () =>
++    builder.emitCoerceToExternref(
++      builder.emitDynToString(builder.emitBox(builder.emitSlotRead(count), irDynamic(JS_TAG_IDS.NumberF64))),
++    );
++  const define = (keyRef: IrValueId, value: IrValueId) =>
++    emitDefineDataProperty(
++      builder,
++      builder.emitCoerceToExternref(rest),
++      keyRef,
++      builder.emitCoerceToExternref(value),
++      FULL_DATA_DESCRIPTOR,
++    );
++  const advance = () => {
++    const one = builder.emitConst({ kind: "f64", value: 1 }, F64);
++    builder.emitSlotWrite(count, builder.emitBinary("f64.add", builder.emitSlotRead(count), one, F64));
++  };
++  const append = (value: IrValueId) => {
++    define(key(), value);
++    advance();
++  };
++  const consume = (steps: IterationSteps, from = 0) => {
++    const position = () =>
++      builder.emitBinary(
++        "f64.add",
++        builder.emitSlotRead(count),
++        builder.emitConst({ kind: "f64", value: from }, F64),
++        F64,
++      );
++    let condValue!: IrValueId;
++    const cond = builder.collectBodyInstrs(() => {
++      condValue = steps.step(position);
++    });
++    // The key reference is made before the value read, and the count moves in the loop's update (main's #8344).
++    const body = builder.collectBodyInstrs(() => {
++      const keyRef = key();
++      define(keyRef, steps.value(position));
++    });
++    const update = builder.collectBodyInstrs(advance);
++    builder.emitForLoop({ cond, condValue, body, update, loopLabel: builder.freshLoopLabel() });
++  };
++  return { array: rest, append, consume, length: () => builder.emitSlotRead(count) };
++}
+diff --git a/src/ir/dynamic/source-dynamic-contracts.ts b/src/ir/dynamic/source-dynamic-contracts.ts
+index 120e55d8cd..8025877614 100644
+--- a/src/ir/dynamic/source-dynamic-contracts.ts
++++ b/src/ir/dynamic/source-dynamic-contracts.ts
+@@ -73,11 +73,7 @@ import { numberFormatRadixSupportDeclarations } from "../program/formatter-suppo
+ import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
+ import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
+ import type { ValType } from "../../wasm/model/instructions.js";
+-import {
+-  functionBodyAlwaysTerminates,
+-  irFunctionBodyReturnsValue,
+-  referencesSuper,
+-} from "../functions/function-body-shape.js";
++import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
+ import { someReturnedValue } from "../functions/function-returns.js";
+ import {
+   sourceDynamicProvenance,
+@@ -91,7 +87,7 @@ import { isNonReferenceName, stripParens } from "../../shared/binding-writes.js"
+ import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
+ import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
+ import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
+-import { isClassMemberDeclaration } from "../classes/class-values.js";
++import { isClassMemberDeclaration, isMemberClosure } from "../classes/class-values.js";
+ import {
+   declarationsReadAsValues,
+   exportLeavesProgram,
+@@ -103,6 +99,7 @@ import { primitiveSignature } from "../../frontend/function-export-signature.js"
+ import type { AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
+ import { scriptBlockFunctions } from "../functions/annexb-block-function-values.js";
+ import { materializesStableArguments, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
++import { endsExpectedArguments } from "../functions/parameter-entry-bindings.js";
+ import type { CodeStrictness } from "../from-ast.js";
+ import {
+   literalDynamicCodeCallees,
+@@ -111,6 +108,7 @@ import {
+   type LiteralDynamicCodeSites,
+ } from "../eval/literal-dynamic-code.js";
+ import {
++  forEachOwnScopeUse,
+   isReceiverBindingFunction,
+   ownThisEscapes,
+   receiverValueEscapes,
+@@ -277,10 +275,7 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
+     expression.type === undefined &&
+     (expression.asteriskToken === undefined || ts.isFunctionExpression(expression) || objectMember) &&
+     !hasModifier(expression, ts.SyntaxKind.AsyncKeyword) &&
+-    expression.parameters.every(
+-      (parameter) =>
+-        parameter.type === undefined && parameter.dotDotDotToken === undefined && parameter.questionToken === undefined,
+-    )
++    expression.parameters.every((parameter) => parameter.type === undefined && parameter.questionToken === undefined)
+   );
+ }
+ 
+@@ -289,9 +284,9 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
+  * with P's all-dynamic signature on the native lane: every parameter and the result are the dynamic value. Its
+  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
+  * unannotated declaration's parameters, no call site types it. (#7926) A parameter's default is evaluated in the body's
+- * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). A rest
+- * parameter, an async literal and a generator other than a function expression or an object method have no such
+- * contract; (#8123) a sync generator expression and (#8124) generator method have it (`generator-closures.ts`).
++ * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). (#8383) A rest
++ * parameter has a slot of its own and ends `length` too (`entryRestArray`). An async literal and a generator other
++ * than a function expression or an object method have no such contract; (#8123) a sync generator expression and (#8124) generator method have it (`generator-closures.ts`).
+  * (#7354 O2) Object methods and accessors use the realm's receiver-aware dispatcher. They and function expressions in
+  * descriptor literals follow the lane of their enclosing declaration. In an exported function they keep the checker's
+  * signature ({@link ownedByDescriptorLiteral}).
+@@ -301,9 +296,9 @@ function sourceDynamicClosureSignature(
+   expression: ts.FunctionLikeDeclaration,
+ ): IrClosureSignature | undefined {
+   if (!allDynamicClosure(policy, expression)) return undefined;
+-  if (isObjectLiteralMethod(expression) && referencesSuper(expression))
++  if (isObjectLiteralMethod(expression) && referencesOwnSuper(expression))
+     throw new IrUnsupportedError("body-shape-rejected", "build", "object literal super needs a home-object plan");
+-  const defaultParamStart = expression.parameters.findIndex((parameter) => parameter.initializer !== undefined);
++  const defaultParamStart = expression.parameters.findIndex(endsExpectedArguments);
+   return {
+     params: expression.parameters.map(() => DYNAMIC),
+     returnType: DYNAMIC,
+@@ -339,6 +334,12 @@ function staticFunctionValue(
+   return !preparedBindingRewritten(checker, name);
+ }
+ 
++/** Whether `method`'s own code holds a `super`: (#8329) not one of a class inside it, which has its own home. */
++function referencesOwnSuper(method: ts.MethodDeclaration): boolean {
++  const isSuper = (node: ts.Node) => node.kind === ts.SyntaxKind.SuperKeyword;
++  return forEachOwnScopeUse([...method.parameters, method.body!], isSuper, () => true) === true;
++}
++
+ /** The lane has the native dynamic carrier (wasmgc standalone). */
+ export function nativeDynamicLane(policy: SourcePolicy): boolean {
+   return policy.backend === "wasmgc" && policy.target === "standalone";
+@@ -656,7 +657,17 @@ export function programDynamicContracts(
+       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
+       : { functionCodeStrict };
+   };
+-  const receivers = receiverBindings(checker, sourceFiles, codeStrictness, literalCode);
++  let receivers = receiverBindings(checker, sourceFiles, codeStrictness, literalCode);
++  // PROTOTYPE #8374, throwaway: the other whole-program facts at their widest too.
++  const widest = !!(globalThis as any).__FULL_OBJECTS;
++  const without: string | undefined = (globalThis as any).__WITHOUT;
++  if (widest) {
++    const own: any = receivers;
++    receivers = Object.fromEntries(
++      ["closuresBindReceivers", "closuresReadArgumentsEntry", "ambientThisMayBeGlobal", "observesNewTarget", "coercesReceiver"]
++        .map((name) => [name, name === without ? own[name] : true]),
++    ) as any;
++  }
+   // A sloppy receiver binding can produce the realm global object or a primitive wrapper (OrdinaryCallBindThis).
+   const objects = receivers.coercesReceiver
+     ? {
+@@ -693,7 +704,7 @@ export function programDynamicContracts(
+   const legalizationProgram = (): LegalizationProgram =>
+     (program ??= {
+       objects,
+-      catches: sourceFiles.some(readsCatchPayload),
++      catches: (widest && without !== "catches") || sourceFiles.some(readsCatchPayload),
+       sharedBuiltinCaller: builtinCaller,
+       sharedToPrimitive: toPrimitiveOwner !== undefined,
+       observesNewTarget: receivers.observesNewTarget,
+@@ -897,6 +908,8 @@ function receiverBindings(
+     observesNewTarget ||= isClassDefinition(node) || isNewTargetObserver(node);
+     if (checksEval && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
+       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
++    // (#8383) A rest parameter's Array is made of the entry's count and extras, an arrow's too.
++    closuresReadArgumentsEntry ||= ts.isParameter(node) && node.dotDotDotToken !== undefined;
+     if (isReceiverBindingFunction(node)) {
+       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
+       closuresReadArgumentsEntry ||=
+@@ -1095,10 +1108,22 @@ function landsInCarrier(
+   const { parent } = value;
+   if (ts.isBinaryExpression(parent))
+     return parent.right === value && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && carries(parent.left);
++  // (#8316) A contextual call signature (e.g. Iterator.next) does not give
++  // an ordinary literal a typed field. Its own data property stores the
++  // source function object, and the call site still dispatches that value.
++  if (
++    ts.isPropertyAssignment(parent) &&
++    parent.initializer === value &&
++    (ts.isFunctionExpression(value) || ts.isArrowFunction(value)) &&
++    ts.isObjectLiteralExpression(parent.parent) &&
++    checker.getContextualType(value)?.getCallSignatures().length
++  )
++    return true;
+   if (destructuredValue(value)) return true;
+   if (ts.isReturnStatement(parent)) {
+     const owner = ts.findAncestor(parent, ts.isFunctionLike);
+-    return owner !== undefined && landingReturns.has(owner);
++    // (#8329) A member closure is no unit `landingReturns` could name: its contract's result is the carrier.
++    return owner !== undefined && (landingReturns.has(owner) || isMemberClosure(owner));
+   }
+   // An arrow's concise body is its returned value.
+   if (ts.isArrowFunction(parent)) return landingReturns.has(parent);
+diff --git a/src/ir/from-ast.ts b/src/ir/from-ast.ts
+index 5a63b7c011..395556e990 100644
+--- a/src/ir/from-ast.ts
++++ b/src/ir/from-ast.ts
+@@ -580,7 +580,13 @@ import {
+ import { derivedSuperCall, takesDerivedFrame } from "./classes/derived-constructors.js";
+ import type { TopLevelThisPlan } from "./functions/this-binding.js";
+ import { ordinaryElementKey } from "./objects/element-key.js";
+-import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./classes/class-values.js";
++import {
++  emitClassValue,
++  isMemberClosure,
++  lowerClassDeclaration,
++  type ClassValueHost,
++  type ClassValueResolver,
++} from "./classes/class-values.js";
+ import {
+   generatorHome,
+   isSyncGeneratorFunction,
+@@ -2032,8 +2038,8 @@ export function lowerFunctionAstToIr(
+       override,
+       `param ${p.name.text} of ${name}`,
+     );
+-    // (#7926) A dynamic parameter's default is taken in the body's entry (`lowerEntryParameterBindings`).
+-    if (p.questionToken || p.dotDotDotToken || (p.initializer && type.kind !== "dynamic")) {
++    // (#7926, #8383) A dynamic parameter's default and rest Array are the body's entry's (`takeEntry`).
++    if (p.questionToken || ((p.dotDotDotToken || p.initializer) && type.kind !== "dynamic")) {
+       demoteToLegacy(
+         "param-shape-rejected",
+         `ir/from-ast: rest/default/optional param not in Phase 1 IR scope (${name})`,
+@@ -2269,12 +2275,12 @@ export function lowerFunctionAstToIr(
+   }
+ 
+   // (#7106 S1e) The count is read at entry, before a nested call can replace it (legacy's prologue).
+-  if (cx.argumentsFrame) cx.argumentsFrame.count ??= builder.emitDynArgumentsLength(fn.parameters.length);
++  const entryBindings = argumentObject.takeEntry(pendingBindings, parameterValues, cx.argumentsFrame, builder);
+   // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry; (#7840) a class member's too.
+   // (#8167) A derived constructor's `this` is its frame's record, not the receiver.
+   if (options.ambientThisStrict !== undefined && !derivedFrame)
+     bindEntryThis(scope, builder, options.ambientThisStrict);
+-  lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
++  lowerEntryParameterBindings(entryBindings, cx, sourceScope, ({ parameter, ...bound }) => {
+     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
+   });
+   // (#8124) A class method receives its function object; a declaration reads its module home.
+@@ -2532,10 +2538,12 @@ function lowerStatementListPrefix(stmts: readonly ts.Statement[], i: number, cx:
+     lowerVarDecl(s, cx);
+     return false;
+   }
+-  // (#7354 L0c) On the Prepared lane a block, and a block function's evaluation, are body statements.
++  // (#7354 L0c) On the Prepared lane a block, a block function's evaluation and (#8329) a class are body statements.
+   if (
+     functionObjects.onPreparedDynamicLane(cx.resolver) &&
+-    (ts.isBlock(s) || (ts.isFunctionDeclaration(s) && s.parent !== enclosingFunctionBody(s)))
++    (ts.isBlock(s) ||
++      ts.isClassDeclaration(s) ||
++      (ts.isFunctionDeclaration(s) && s.parent !== enclosingFunctionBody(s)))
+   ) {
+     lowerStmt(s, cx);
+     return false;
+@@ -4140,10 +4148,21 @@ function dynamicPatternHost<Leaf>(
+   };
+ }
+ 
+-/** (#8159) The class value's host in `cx`: its computed keys lower as the pattern walk's defaults do. */
+-const classValueHost = (cx: LowerCtx) => ({
++/**
++ * (#8159) The class value's host in `cx`: its computed keys lower as the pattern walk's defaults do. (#8329) A
++ * member's closure is a function value's, without a function object of its own (its trampoline's is the member's).
++ */
++const classValueHost = (cx: LowerCtx): ClassValueHost => ({
+   ...cx,
+-  lowerDynamic: (e: ts.Expression) => lowerDynamicStoreOperand(e, cx),
++  lowerDynamic: (e) => lowerDynamicStoreOperand(e, cx),
++  memberClosure: (member, signature) =>
++    lowerClosureExpressionWithSignature(member, signature, undefined, cx, {
++      writtenParameterSlots: true,
++      ...cx.resolver?.closureCodeStrictness?.(member),
++    }),
++  classScope: () => classValueHost({ ...cx, scope: new Map(cx.scope) }),
++  bindCell: (name, value) =>
++    void cx.scope.set(name, { kind: "local", value, type: { kind: "boxed", inner: irDynamic() } }),
+ });
+ 
+ /** The plan of a pattern selection admitted through `isPhase1BindingPattern`. */
+@@ -7520,7 +7539,7 @@ function readsDynamicModuleCallee(
+   const inHome = (callee: ts.Identifier) => cx.resolver?.resolveModuleBinding?.(callee)?.type.kind === "dynamic";
+   return (
+     (binding === undefined || (lane && binding.kind === "moduleGlobal")) &&
+-    !cx.directCalls?.has(call) &&
++    (!cx.directCalls?.has(call) || (lane && call.arguments.some(ts.isSpreadElement))) &&
+     (lane ? inHome(name) : isStatementDynamicModuleCall(call, inHome))
+   );
+ }
+@@ -7666,23 +7685,23 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
+   // resolution puts inner-scope names first.
+   const binding = cx.scope.get(calleeName);
+   if (binding?.kind === "local" && (binding.type.kind === "closure" || binding.type.kind === "callable")) {
+-    // (#7354 C2) A direct closure call installs no receiver; where a closure may read one, the dispatcher's call does.
+-    if (cx.resolver?.closuresBindReceivers?.() === true)
++    // (#7354 C2, #8383) A direct closure call installs no receiver and hands on no extras: the dispatcher's call does.
++    if (functionObjects.callsThroughDispatcher(expr, binding.type.signature, cx.resolver))
+       return functionObjects.lowerBindingCall(expr, undefined, functionObjectLoweringHost(cx));
+     return lowerClosureCall(binding.value, binding.type.signature, expr.arguments, cx, statementPosition);
+   }
+-  // (#7354 F2) A call of another arity is the dispatcher's (through the home below), which pads and drops arguments.
++  const lane = functionObjects.onPreparedDynamicLane(cx.resolver);
+   const staticValue =
+     binding?.kind === "moduleGlobal" && binding.functionValue?.in === cx.builder && binding.functionValue;
+-  if (staticValue && expr.arguments.length === staticValue.signature.params.length)
++  if (
++    staticValue &&
++    expr.arguments.length === staticValue.signature.params.length &&
++    !(lane && expr.arguments.some(ts.isSpreadElement))
++  )
+     return lowerClosureCall(staticValue.value, staticValue.signature, expr.arguments, cx, statementPosition);
+   if (binding?.kind === "nestedFunc") return lowerNestedFuncCall(binding, expr.arguments, cx);
+   // (#7106 S1g, propertyHelper; #7272) propertyHelper's certified aliases:
+-  // every operand as a carrier, then the lane's native provider — never the
+-  // generic bound or dynamic call. The uncurried predicates take
+-  // `dyn.own_property`; the stored statics make the object-runtime call an
+-  // `Object` static's row makes (`emitObjectRuntimeCall`, #7338).
+-  const lane = functionObjects.onPreparedDynamicLane(cx.resolver);
++  // use the native provider with carrier operands for uncurried predicates and stored Object statics (#7338).
+   const alias = lane ? undefined : certifiedAliasCall(expr, (name) => cx.scope.has(name));
+   if (alias !== undefined && cx.resolver?.stringIsExternref?.() !== true) {
+     const carriers = expr.arguments.map((argument) => lowerCarrierOperand(argument, alias.method, cx));
+@@ -15901,7 +15920,7 @@ function dynamicIncrement(
+ // ---------------------------------------------------------------------------
+ 
+ function allocateLoweredLiftedFunctionArtifact(
+-  declaration: ts.FunctionDeclaration | IrClosureLiteral,
++  declaration: IrClosureCode,
+   cx: LowerCtx,
+   displayNameForOrdinal: (ordinal: number) => string,
+   preserveDerivedIdentity = false,
+@@ -16066,6 +16085,9 @@ type IrClosureLiteral =
+   | ts.SetAccessorDeclaration
+   | ts.FunctionDeclaration; // (#7372 2a) an Annex B block function, lowered as the function object it is
+ 
++/** Code a closure is lifted from: a literal's, or (#8329) a class constructor's, as its class's other members'. */
++type IrClosureCode = IrClosureLiteral | ts.ConstructorDeclaration;
++
+ function assertUndefinedOnlyVoidClosure(expr: IrClosureLiteral, cx: LowerCtx): void {
+   if (!expr.body || !ts.isBlock(expr.body) || someReturnedValue(expr.body, () => true))
+     demoteToLegacy(
+@@ -16274,7 +16296,7 @@ function lowerDynamicClosure(expr: IrClosureLiteral, cx: LowerCtx, runtimeName?:
+ }
+ 
+ function lowerClosureExpressionWithSignature(
+-  expr: IrClosureLiteral,
++  expr: IrClosureCode,
+   signature: IrClosureSignature,
+   expectedReadonlyCaptures: ReadonlySet<string> | undefined,
+   cx: LowerCtx,
+@@ -16312,7 +16334,9 @@ function lowerClosureExpressionWithSignature(
+     (ordinal) => exactClosureLiftedName(cx.funcName, ordinal, exact?.expectedLiftedName),
+     exact?.expectedLiftedTarget !== undefined ||
+       exact?.hostOneShot === true ||
+-      exact?.domCallbackAuthority !== undefined,
++      exact?.domCallbackAuthority !== undefined ||
++      // (#8329) A class member's inventory record is owned by its class, no unit: its closure is the owner's artifact.
++      isMemberClosure(expr),
+   );
+   recordLiftedUnitProvenance(liftedIdentity, cx);
+   const liftedTarget = irUnitFuncRef(liftedIdentity);
+@@ -16551,7 +16575,7 @@ function innerName(fn: ts.FunctionDeclaration): string {
+  */
+ function liftClosureBody(
+   liftedIdentity: IrFunctionIdentity,
+-  expr: IrClosureLiteral,
++  expr: IrClosureCode,
+   signature: IrClosureSignature,
+   captures: readonly NestedCapture[],
+   captureFieldTypes: readonly IrType[],
+@@ -16586,6 +16610,11 @@ function liftClosureBody(
+ 
+   const selfType: IrType = { kind: "closure", signature };
+   const selfV = builder.addParam("__self", selfType);
++  // (#8329) A class member's closure has its unit's contract: the same leading parameters, bound the same way.
++  const derivedFrame = takesDerivedFrame(expr, undefined);
++  for (const [name, binding] of leadingEnvironment(expr, cx.resolver, builder, derivedFrame)) scope.set(name, binding);
++  const leadingFunctionObject = generatorClosures.leadingFunctionObject(expr, builder);
++  const ownParams = signature.params.slice(signature.params.length - expr.parameters.length);
+   // A named function expression owns a lexical self binding that is visible
+   // only inside its body. Reuse the canonical closure carrier so recursive
+   // calls keep the exact typed call_ref path instead of escaping through a
+@@ -16604,7 +16633,7 @@ function liftClosureBody(
+   const parameterValues: IrValueId[] = [];
+   for (let i = 0; i < expr.parameters.length; i++) {
+     const p = expr.parameters[i]!;
+-    const t = signature.params[i]!;
++    const t = ownParams[i]!;
+     const name = ts.isIdentifier(p.name) ? p.name.text : `__pattern_param_${i}`;
+     const v = builder.addParam(name, t);
+     parameterValues.push(v);
+@@ -16648,7 +16677,10 @@ function liftClosureBody(
+       scaffold(parameter, bindParameter);
+     }
+   }
+-  enterClosure(expr, selfV, thisStrict, cx.resolver, scope, builder, (emit) => scaffold(expr, emit));
++  // (#8167) A derived constructor's `this` is its frame's record, not the receiver.
++  enterClosure(expr, selfV, derivedFrame ? undefined : thisStrict, cx.resolver, scope, builder, (emit) =>
++    scaffold(expr, emit),
++  );
+   // (#7106 Stage 4, #7354 Fa) A reassigned parameter (`message += ' '`, `if (a === undefined) a = 3`) reads through the
+   // slot a top-level function's reassigned parameter gets, seeded from its entry value, or (#7909) the body entry's
+   // cell when a function inside shares it (`functionMutations`). Any other closure keeps its parameters immutable.
+@@ -16688,7 +16720,7 @@ function liftClosureBody(
+     (readsArgumentsEntry
+       ? argumentObject.functionArgumentsFrame(expr, parameterValues, { ...cx, functionCodeStrict }, builder)
+       : undefined);
+-  if (argumentsFrame) argumentsFrame.count ??= builder.emitDynArgumentsLength(expr.parameters.length);
++  const entryBindings = argumentObject.takeEntry(pendingBindings, parameterValues, argumentsFrame, builder);
+   // (#8135) A closure created in a `with` body runs in its records.
+   const objectEnvironment = objectEnvironments.closureRecords(expr, new Map(scope), (name) => {
+     const binding = scope.get(name);
+@@ -16745,9 +16777,7 @@ function liftClosureBody(
+     allocRegistry: cx.allocRegistry,
+   };
+ 
+-  lowerEntryParameterBindings(pendingBindings, innerCx, sourceScope, ({ parameter }) =>
+-    storeMutableParameter(parameter),
+-  );
++  lowerEntryParameterBindings(entryBindings, innerCx, sourceScope, ({ parameter }) => storeMutableParameter(parameter));
+ 
+   for (const pending of pendingDestructures) {
+     lowerBindingPattern(pending.pattern, pending.value, false, innerCx);
+@@ -16783,7 +16813,7 @@ function liftClosureBody(
+       );
+     }
+     if (isSyncGeneratorFunction(expr)) {
+-      const functionObject = dynamicFunctionObject(builder, selfV, signature);
++      const functionObject = leadingFunctionObject ?? dynamicFunctionObject(builder, selfV, signature);
+       lowerGeneratorClosureStart(body.statements, selfV, functionObject, innerCx);
+     } else lowerStatementList(body.statements, innerCx);
+   }
+diff --git a/src/ir/functions/arguments-object.ts b/src/ir/functions/arguments-object.ts
+index 79b13e1dd1..ed1d36b3b1 100644
+--- a/src/ir/functions/arguments-object.ts
++++ b/src/ir/functions/arguments-object.ts
+@@ -3,7 +3,7 @@
+ // (#7106 S1e, #7562) What the lowering does with a function's own arguments object, by the one scope-correct answer
+ // of `ownArgumentsObjectUse` / `argumentsObjectOwner` (`analysis/ast-scope.ts`): the entry frame an invocation takes
+ // before a nested call can replace it, and `arguments.length` reads from its count. Element reads over the frame are
+-// `arguments-element-read.ts`.
++// `arguments-element-read.ts`. (#8383) A rest parameter's Array is the tail of the same entry.
+ 
+ import { ts } from "../../ts-api.js";
+ import {
+@@ -25,10 +25,12 @@ import {
+   IR_CLOSURE_EXTRAS_VECTOR,
+   irClosureVectorReference,
+ } from "../core/closure-invocation-callables.js";
+-import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
++import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../core/callable-bindings.js";
++import { ARGUMENT_ARRAY_HELPER } from "../program/dynamic-realm-calls.js";
+ import { demoteToLegacy } from "../outcomes.js";
+ import { isSimpleParameterList } from "../../shared/is-strict-function.js";
+ import { declareDynamicSlot, type SlotContext } from "./closure-captures.js";
++import type { PendingParameterBinding } from "./parameter-entry-bindings.js";
+ 
+ /**
+  * (#7926) §10.2.11 steps 18-22: only sloppy code with a simple parameter list maps its arguments object onto its
+@@ -50,6 +52,8 @@ interface ComputedReads {
+ export interface ArgumentsFrame {
+   /** The entry count: an object frame takes it itself (after the extras), the caller takes every other frame's. */
+   count?: IrValueId;
++  /** An object frame's arguments, as the vector its object was made of. */
++  readonly vector?: IrValueId;
+   readonly object?: { owner: ts.FunctionExpression | ts.FunctionDeclaration; value: IrValueId };
+   readonly indexed?: {
+     owner: ts.SignatureDeclaration;
+@@ -81,11 +85,8 @@ export function entryArgumentsObject(
+ ): ArgumentsFrame | undefined {
+   if (strict === undefined || !materializesStableArguments(owner, true)) return;
+   const { builder } = cx;
+-  requireDynamicIncoming(incoming, builder);
+   const calleeValue = builder.emitCoerceToExternref(callee());
+-  const extras = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], irVal({ kind: "externref" }))!;
+-  const count = builder.emitDynArgumentsLength(incoming.length);
+-  const argv = incoming.length ? entryVector(incoming, count, extras, builder) : extras;
++  const { count, vector: argv } = entryArguments(incoming, builder);
+   const strictValue = builder.emitConst({ kind: "bool", value: argumentsUnmapped(owner, strict) }, irBool());
+   const value = builder.emitCall(
+     irIntrinsicFuncRef("js.object.create-arguments"),
+@@ -98,7 +99,7 @@ export function entryArgumentsObject(
+     scope.set("arguments", binding);
+   } else scope.set("arguments", { kind: "local", value, type: irDynamic() });
+   const mapped = mappedArgumentNames(owner);
+-  if (strict || !mapped || !mapped.size) return { count, object: { owner, value } };
++  if (strict || !mapped || !mapped.size) return { count, vector: argv, object: { owner, value } };
+   const parameters = new Set<string>();
+   // Duplicate parameter names are resolved before consulting the actual arity (§10.4.4.7).
+   // An absent rightmost duplicate has an independent undefined binding even when an earlier index was supplied.
+@@ -114,7 +115,41 @@ export function entryArgumentsObject(
+     parameters.add(name);
+     scope.set(name, { kind: "mappedParameter", cell, type: irDynamic(), bodyVar: owner.body });
+   }
+-  return { count, object: { owner, value } };
++  return { count, vector: argv, object: { owner, value } };
++}
++
++/** The entry's count and its arguments as a vector: the extras are taken before the count consumes them. */
++function entryArguments(
++  incoming: readonly IrValueId[],
++  builder: IrFunctionBuilder,
++): { count: IrValueId; vector: IrValueId } {
++  requireDynamicIncoming(incoming, builder);
++  const extras = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], irVal({ kind: "externref" }))!;
++  const count = builder.emitDynArgumentsLength(incoming.length);
++  return { count, vector: incoming.length ? entryVector(incoming, count, extras, builder) : extras };
++}
++
++/**
++ * What an entry takes of its invocation before a default's initializer or a nested call can replace it: the frame's
++ * count, and (#8383) a rest parameter's Array (§10.2.11 step 26, §8.6.3 BindingRestElement), the raw value its binding
++ * takes in place of its slot's one argument. The rest parameter, the last one, has a slot of its own in the signature:
++ * the argument at its index arrives there and only the ones after it are extras, so its Array is the tail of the
++ * arguments vector, which an object frame has taken already.
++ */
++export function takeEntry(
++  pending: readonly PendingParameterBinding[],
++  incoming: readonly IrValueId[],
++  frame: ArgumentsFrame | undefined,
++  builder: IrFunctionBuilder,
++): readonly PendingParameterBinding[] {
++  const rest = pending.find((binding) => binding.parameter.dotDotDotToken !== undefined);
++  const entry = rest && frame?.vector === undefined ? entryArguments(incoming, builder) : undefined;
++  if (frame) frame.count ??= entry?.count ?? builder.emitDynArgumentsLength(incoming.length);
++  if (!rest) return pending;
++  const start = builder.emitConst({ kind: "f64", value: incoming.length - 1 }, irVal({ kind: "f64" }));
++  const vector = frame?.vector ?? entry!.vector;
++  const rawValue = builder.emitCall(irRuntimeFuncRef(ARGUMENT_ARRAY_HELPER), [vector, start], irDynamic())!;
++  return pending.map((binding) => (binding === rest ? { ...binding, rawValue } : binding));
+ }
+ 
+ /** The private cell is carried by closures; only these operations expose its JavaScript value to the body. */
+diff --git a/src/ir/functions/closure-captures.ts b/src/ir/functions/closure-captures.ts
+index e0ad52a545..1714aba51f 100644
+--- a/src/ir/functions/closure-captures.ts
++++ b/src/ir/functions/closure-captures.ts
+@@ -105,7 +105,8 @@ type CapturingFunction =
+   | ts.FunctionExpression
+   | ts.MethodDeclaration
+   | ts.GetAccessorDeclaration
+-  | ts.SetAccessorDeclaration;
++  | ts.SetAccessorDeclaration
++  | ts.ConstructorDeclaration;
+ 
+ /** Conservatively collect writes in the function-like enclosing a lifted closure. */
+ function collectOuterWrites(fn: CapturingFunction): Set<string> {
+diff --git a/src/ir/functions/direct-call-arity.ts b/src/ir/functions/direct-call-arity.ts
+index d3d962ce42..e2ce2df5e2 100644
+--- a/src/ir/functions/direct-call-arity.ts
++++ b/src/ir/functions/direct-call-arity.ts
+@@ -16,8 +16,8 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
+ 
+ /**
+  * How a direct call supplies its argument count, or `null` when this lowering cannot build it. The exact callee
+- * declaration must be known (no rest; (#7926) a default is taken from the padded `undefined` in the callee's entry), so
+- * the argc decision is the callee's, not a guess.
++ * declaration must be known ((#7926) a default is taken from the padded `undefined` in the callee's entry), so the argc
++ * decision is the callee's, not a guess.
+  *
+  * - Under arity (no spread argument): legacy pads each missing formal with the canonical `undefined` and publishes
+  *   `__argc = actual` when the callee reads its own `arguments`. Admitted only when every missing formal is the dynamic
+@@ -27,6 +27,7 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
+  * - (#7354 L0b) Over arity (no spread argument), on the Prepared lane: the actual count is published. A callee
+  *   that observes extra positions (by a literal or, #7717, a run-time key) or (#8151) builds its arguments object also
+  *   receives the extra values.
++ * - (#8383) A callee with a rest parameter makes its Array of the count and the extras, so it receives both.
+  */
+ interface DirectCallArityPlan {
+   readonly publishArgc: boolean;
+@@ -53,18 +54,18 @@ export function directCallArityPlan(
+   if (
+     declaration === undefined ||
+     !ts.isFunctionDeclaration(declaration) ||
+-    declaration.parameters.length !== params.length ||
+-    declaration.parameters.some((parameter) => parameter.dotDotDotToken)
++    declaration.parameters.length !== params.length
+   ) {
+     return null;
+   }
+   const { use, extras, computedReads } = argumentsUsePlan(declaration);
+   // (#8151) An entry that builds its arguments object takes every extra into it.
+   const objectArguments = materializesStableArguments(declaration, true);
++  const rest = declaration.parameters.some((parameter) => parameter.dotDotDotToken);
+   if (over && use === "other" && !objectArguments) return null;
+-  const publishExtras = over && (objectArguments || (use === "indexed" && (extras.size > 0 || computedReads)));
++  const publishExtras = over && (objectArguments || rest || (use === "indexed" && (extras.size > 0 || computedReads)));
+   if (publishExtras && !cx.unselected) return null;
+-  return { publishArgc: use !== "none", publishExtras };
++  return { publishArgc: rest || use !== "none", publishExtras };
+ }
+ 
+ /** Expand dense literal spread arguments before applying the caller's arity check. */
+diff --git a/src/ir/functions/function-declaration-values.ts b/src/ir/functions/function-declaration-values.ts
+index 8378a26cd3..a8a3673a2c 100644
+--- a/src/ir/functions/function-declaration-values.ts
++++ b/src/ir/functions/function-declaration-values.ts
+@@ -317,8 +317,9 @@ export function isFunctionDeclarationValue(
+ type UnitContracts = ReadonlyMap<IrUnitId, UnitContract>;
+ 
+ /**
+- * The callable's unit: a declaration's or a method's own, a class's its constructor's. A function declaration's
+- * contract the trampoline cannot carry (a typed parameter) refuses by name; a class member's is all-dynamic.
++ * The callable's unit: a declaration's or a method's own, a class's its constructor's; (#8329) none for a member of a
++ * nested class, which is no unit of its own (`class-values.ts` makes its closure). A function declaration's contract
++ * the trampoline cannot carry (a typed parameter) refuses by name; a class member's is all-dynamic.
+  */
+ export function sourceCallableUnit(
+   identity: Pick<IrPlanningIdentityContext, "unitIdByDeclaration" | "terminalByUnitId">,
+@@ -326,14 +327,17 @@ export function sourceCallableUnit(
+   declaration: SourceCallableUnit["declaration"],
+ ): SourceCallableUnit {
+   const code = ts.isClassLike(declaration) ? findConstructorImplementation(declaration) : declaration;
++  // A member closure's code has no unit (`isMemberClosure`).
+   const unitId = code && identity.unitIdByDeclaration.get(code);
+-  const unit = unitId && { id: unitId, name: identity.terminalByUnitId.get(unitId)!.displayName };
++  const terminal = unitId === undefined ? undefined : identity.terminalByUnitId.get(unitId);
++  const unit = terminal && { id: terminal.id, name: terminal.displayName };
+   const contract = unit ? signatures.get(unit.id)! : NO_UNIT;
+   if (ts.isFunctionDeclaration(declaration) && contract.params.some((type) => type.kind !== "dynamic"))
+     refuse(declaration, "has a typed parameter");
++  const own = declaration.name?.getText() ?? "class";
+   const label = ts.isFunctionDeclaration(declaration)
+     ? valueBindingName(declaration)
+-    : (unit?.name ?? `${declaration.name?.getText() ?? "class"}_new`);
++    : (unit?.name ?? (ts.isClassLike(declaration) ? `${own}_new` : own));
+   return { declaration, unit, contract, label };
+ }
+ 
+@@ -453,27 +457,32 @@ export function emitFunctionDeclarationValues(
+   for (const value of values) cx.builder.emitGlobalSet(value.home.globalRef, emitSourceCallableObject(cx, value));
+ }
+ 
++/**
++ * What a function object's trampoline holds, in this order: (#8167) a derived class's heritage, and (#8329) the
++ * closure of the callable's code where that is no unit, which has the contract a unit would have.
++ */
++export interface SourceCallableCaptures {
++  readonly heritage?: IrValueId;
++  readonly code?: IrValueId;
++}
++
+ /**
+  * A fresh function object of the callable, as a dynamic value: a closure of its trampoline, made a function object
+  * (`emitFunctionObjectInit`, named `name` when given). (#7487) A literal `Function` site makes one per evaluation;
+- * (#7840) a class definition one for its constructor and one per method. (#8167) A derived class's holds its
+- * `heritage` as its one capture.
++ * (#7840) a class definition one for its constructor and one per method.
+  */
+ export function emitSourceCallableObject(
+   cx: FunctionValueHost,
+   unit: SourceCallableUnit,
+   name?: FunctionObjectName,
+-  heritage?: IrValueId,
++  { heritage, code }: SourceCallableCaptures = {},
+ ): IrValueId {
+   const signature: IrClosureSignature = { params: unit.contract.params, returnType: DYNAMIC };
+-  const captures = heritage === undefined ? [] : [heritage];
+-  const trampoline = liftTrampoline(cx, unit, signature, heritage !== undefined);
+-  const closure = cx.builder.emitClosureNew(
+-    trampoline,
+-    signature,
+-    captures.map(() => DYNAMIC),
+-    captures,
+-  );
++  const captures = [heritage, code].filter((capture) => capture !== undefined);
++  const captureTypes = captures.map((capture) => cx.builder.typeOf(capture));
++  const codeType = code === undefined ? undefined : captureTypes.at(-1);
++  const trampoline = liftTrampoline(cx, unit, signature, heritage !== undefined, codeType);
++  const closure = cx.builder.emitClosureNew(trampoline, signature, captureTypes, captures);
+   emitFunctionObjectInit(cx.builder, closure, unit.declaration, cx.resolver, name);
+   return dynamicFunctionObject(cx.builder, closure, signature);
+ }
+@@ -489,30 +498,42 @@ export function dynamicFunctionObject(
+ }
+ 
+ /**
+- * `(__self, ...args) => carrier(unit(...args))`: a derived function of the lowering unit. (#7844) A class's trampoline,
+- * and an observer declaration's, first takes [[Construct]]'s record (`takeNewTarget`): a class throws without one
+- * (`throwUnlessConstructed`), and a unit that leads with `new.target` receives it. (#8124) A unit that leads with its
+- * function object (a generator method) receives `__self`. (#8167) A derived class's runs its [[Construct]] over the
+- * heritage it holds (`derived-constructors.ts`).
++ * `(__self, ...args) => carrier(code(...args))`: a derived function of the lowering unit, whose `code` is the
++ * callable's unit or (#8329) the closure it holds last. (#7844) A class's trampoline, and an observer declaration's,
++ * first takes [[Construct]]'s record (`takeNewTarget`): a class throws without one (`throwUnlessConstructed`), and
++ * code that leads with `new.target` receives it. (#8124) Code that leads with its function object (a generator method)
++ * receives `__self`. (#8167) A derived class's runs its [[Construct]] over the heritage it holds first
++ * (`derived-constructors.ts`).
+  */
+ function liftTrampoline(
+   cx: FunctionValueHost,
+   value: SourceCallableUnit,
+   signature: IrClosureSignature,
+   derived: boolean,
++  closureType: IrType | undefined,
+ ) {
+   const { declaration, contract } = value;
+   const parameters = contract.params.map((type, index) => [`a${index}`, type] as const);
++  const captureTypes = [...(derived ? [DYNAMIC] : []), ...(closureType ? [closureType] : [])];
+   const fill = (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) => {
+     const newTarget =
+       ts.isClassLike(declaration) || contract.leadingNewTarget ? takeNewTarget(builder, self!) : undefined;
+     if (ts.isClassLike(declaration)) throwUnlessConstructed(builder, newTarget!, declaration);
+     const heritage = derived ? builder.emitClosureCap(self!, 0, DYNAMIC) : undefined;
+-    if (!value.unit) return [heritage ? defaultDerivedConstruction(builder, heritage) : builder.emitDynUndefined()];
+-    const target = irUnitFuncRef({ unitId: value.unit.id, name: value.unit.name });
++    if (!value.unit && !closureType)
++      return [derived ? defaultDerivedConstruction(builder, heritage!) : builder.emitDynUndefined()];
++    const { unit } = value;
++    const run = (operands: readonly IrValueId[]) =>
++      unit
++        ? builder.emitCall(irUnitFuncRef({ unitId: unit.id, name: unit.name }), operands, contract.returnType)
++        : builder.emitClosureCall(
++            builder.emitClosureCap(self!, captureTypes.length - 1, closureType!),
++            operands,
++            contract.returnType,
++          );
+     const call = (leading: readonly IrValueId[]) =>
+-      intoCarrier(builder, builder.emitCall(target, [...leading, ...args], contract.returnType), contract.returnType);
+-    if (heritage) return [derivedConstruction(builder, heritage, call)];
++      intoCarrier(builder, run([...leading, ...args]), contract.returnType);
++    if (derived) return [derivedConstruction(builder, heritage!, call)];
+     const leading = contract.leadingNewTarget
+       ? [newTarget!]
+       : contract.leadingFunctionObject
+@@ -520,7 +541,7 @@ function liftTrampoline(
+         : [];
+     return [call(leading)];
+   };
+-  return liftFunction(cx, `${value.label}__value`, parameters, [DYNAMIC], fill, signature, derived ? [DYNAMIC] : []);
++  return liftFunction(cx, `${value.label}__value`, parameters, [DYNAMIC], fill, signature, captureTypes);
+ }
+ 
+ /**
+diff --git a/src/ir/functions/function-hoisting.ts b/src/ir/functions/function-hoisting.ts
+index b29d737b77..a34de7684d 100644
+--- a/src/ir/functions/function-hoisting.ts
++++ b/src/ir/functions/function-hoisting.ts
+@@ -478,7 +478,9 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
+       ts.isFunctionDeclaration(node) ||
+       ts.isFunctionExpression(node) ||
+       ts.isArrowFunction(node) ||
+-      ts.isMethodDeclaration(node)
++      ts.isMethodDeclaration(node) ||
++      // (#8329) A class's constructor and accessors are closures as its methods are.
++      (prepared && ts.isClassElement(node) && ts.isFunctionLike(node))
+     ) {
+       return;
+     }
+diff --git a/src/ir/functions/function-object-lowering.ts b/src/ir/functions/function-object-lowering.ts
+index 5ed7020c1a..789203668b 100644
+--- a/src/ir/functions/function-object-lowering.ts
++++ b/src/ir/functions/function-object-lowering.ts
+@@ -22,7 +22,13 @@ import type { IrFunctionBuilder } from "../builder.js";
+ import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ast-lowering-plans.js";
+ import type { IrFunctionMemberClosures } from "./function-member-closure-plan.js";
+ import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
+-import { irClosureMethodReference } from "../core/closure-invocation-callables.js";
++import { iterateDynamic } from "../dynamic/dynamic-iteration.js";
++import { iterationArray } from "../dynamic/iteration-array.js";
++import {
++  IR_CLOSURE_ARGUMENT_LIST,
++  IR_CLOSURE_APPLY_ARGUMENTS,
++  irClosureMethodReference,
++} from "../core/closure-invocation-callables.js";
+ import { functionInstanceName, propertyKeyFunctionName } from "../../shared/named-evaluation.js";
+ import { expectedArgumentCountOfParams } from "../../shared/function-expected-argument-count.js";
+ import {
+@@ -38,7 +44,7 @@ import {
+ import { isFunctionConstructor } from "../../shared/new-target-reads.js";
+ import type { IrUnitId } from "../identity.js";
+ import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
+-import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
++import { asVal, irDynamic, irVal, type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
+ import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
+ import { describeIrType } from "../describe-ir-type.js";
+ import { skipOuterExpressions } from "../../shared/binding-writes.js";
+@@ -280,6 +286,22 @@ export function onPreparedDynamicLane(resolver: LaneResolver): boolean {
+   return createsFunctionObjects(resolver);
+ }
+ 
++/**
++ * (#7354 C2, #8383) Whether a call of a local closure binding is the dispatcher's, not the closure's direct call: where
++ * a closure may read a receiver, which only the dispatcher installs, and on the Prepared lane with more arguments than
++ * the signature has parameters, which only the dispatcher hands on as extras (a rest parameter's, `arguments`').
++ */
++export function callsThroughDispatcher(
++  call: ts.CallExpression,
++  signature: IrClosureSignature,
++  resolver: (NonNullable<LaneResolver> & { closuresBindReceivers?(): boolean }) | undefined,
++): boolean {
++  return (
++    resolver?.closuresBindReceivers?.() === true ||
++    (call.arguments.length > signature.params.length && onPreparedDynamicLane(resolver))
++  );
++}
++
+ /** Reads a held primitive method through its mutable realm prototype. */
+ export function primitiveRealmMethodCall(
+   access: ts.PropertyAccessExpression,
+@@ -337,16 +359,18 @@ export const realmStatics =
+ /**
+  * (#7354 O2) Whether the closure literal `fn` is created as a function object: where closures are, every one except an
+  * accessor that keeps the checker's typed signature (`sourceDynamicClosureSignature`: in an exported, typed #3518
+- * function), as before O2.
++ * function), as before O2, and (#8329) a class member's, whose function object is its trampoline's (`class-values.ts`).
+  */
+-export function isFunctionObject(
++export function isFunctionObject<Fn extends ts.FunctionLikeDeclaration>(
+   resolver:
+     | { createsFunctionObjects?(): boolean; dynamicClosureSignature?(fn: ts.FunctionLikeDeclaration): unknown }
+     | undefined,
+-  fn: ts.FunctionLikeDeclaration,
+-): boolean {
++  fn: Fn,
++): fn is Fn & FunctionObjectSource {
+   return (
+-    createsFunctionObjects(resolver) && (!ts.isAccessor(fn) || resolver?.dynamicClosureSignature?.(fn) !== undefined)
++    createsFunctionObjects(resolver) &&
++    !ts.isClassLike(fn.parent) &&
++    (!ts.isAccessor(fn) || resolver?.dynamicClosureSignature?.(fn) !== undefined)
+   );
+ }
+ 
+@@ -627,7 +651,7 @@ const callsHostDetachEntry = (callee: ts.Identifier, resolver: Parameters<typeof
+  * (`dynamic-buffer.ts`); it answers `undefined`.
+  */
+ function lowerHostDetachCall(expr: ts.CallExpression, cx: FunctionObjectLoweringHost): IrValueId {
+-  refuseCallShape(expr, false, "call-resolution-unsupported", "spread argument of the host's detach entry", cx);
++  refuseCallShape(expr, false, "call-resolution-unsupported", "spread argument of the host's detach entry", cx, false);
+   const [buffer = cx.builder.emitDynUndefined()] = expr.arguments.map((argument) =>
+     dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "host entry argument"),
+   );
+@@ -684,16 +708,17 @@ export function lowerReceiverCall(
+   return nativeClosureCall(callee, receiver, expr.arguments, cx);
+ }
+ 
+-/** An optional call, or (#7354 F2: by its own name on the Prepared lane) a spread argument, has no call through a value. */
++/** Only ordinary calls through Prepared values can collect a dynamic argument list. */
+ function refuseCallShape(
+   expr: ts.CallExpression,
+   optionalAccess: boolean,
+   reason: "method-call-unsupported" | "call-resolution-unsupported",
+   text: string,
+   cx: FunctionObjectLoweringHost,
++  allowSpread = createsFunctionObjects(cx),
+ ): void {
+   const spread = expr.arguments.some(ts.isSpreadElement);
+-  if (!optionalAccess && !expr.questionDotToken && !spread) return;
++  if (!optionalAccess && !expr.questionDotToken && (!spread || allowSpread)) return;
+   demoteToLegacy(
+     reason,
+     createsFunctionObjects(cx) && spread
+@@ -816,6 +841,27 @@ function nativeClosureCall(
+   prototypeMethod?: string,
+ ): IrValueId {
+   const { builder } = cx;
++  // (§13.3.8) GetValue of the callee precedes every argument. Exhaust a spread
++  // before evaluating the next expression, even when the callee is not callable.
++  if (argumentSources.some(ts.isSpreadElement)) {
++    const values = iterationArray(builder);
++    for (const arg of argumentSources) {
++      const expr = ts.isSpreadElement(arg) ? arg.expression : arg;
++      const value = functionObjectDynamicValue(cx.lowerExpression(expr), expr, cx);
++      if (ts.isSpreadElement(arg)) iterateDynamic(builder, value, values.consume);
++      else values.append(value);
++    }
++    const list = builder.emitCall(
++      irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT_LIST),
++      [builder.emitCoerceToExternref(values.array), values.length()],
++      irVal({ kind: "externref" }),
++    )!;
++    return builder.emitCall(
++      irIntrinsicFuncRef(IR_CLOSURE_APPLY_ARGUMENTS),
++      [builder.emitCoerceToExternref(callee), builder.emitCoerceToExternref(receiver), list],
++      irDynamic(),
++    )!;
++  }
+   const args = argumentSources.map((argument) =>
+     builder.emitCoerceToExternref(functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx)),
+   );
+diff --git a/src/ir/functions/function-returns.ts b/src/ir/functions/function-returns.ts
+index e4a854d995..422ca442ff 100644
+--- a/src/ir/functions/function-returns.ts
++++ b/src/ir/functions/function-returns.ts
+@@ -43,10 +43,12 @@ function declaresBinding(node: ts.Node, alreadyBound?: (declaration: ts.Variable
+ /**
+  * Prepared tails that already use the ordinary statement emitter before their implicit return. A `var` tail only in a
+  * regular function; a `let`/`const` tail in any; a resource (`using`) tail in none: its disposal is not lowered.
++ * (#8329) A class tail is a statement as a block function's is.
+  */
+ export function isPreparedFallthroughTail(stmt: ts.Statement, unselected: boolean, regular: boolean): boolean {
+   return (
+     ts.isFunctionDeclaration(stmt) ||
++    ts.isClassDeclaration(stmt) ||
+     (unselected &&
+       (ts.isForInStatement(stmt) ||
+         ts.isForOfStatement(stmt) ||
+diff --git a/src/ir/functions/parameter-entry-bindings.ts b/src/ir/functions/parameter-entry-bindings.ts
+index 2ecdb0969a..00ce84a7a7 100644
+--- a/src/ir/functions/parameter-entry-bindings.ts
++++ b/src/ir/functions/parameter-entry-bindings.ts
+@@ -23,11 +23,18 @@ export interface PendingParameterBinding {
+ }
+ 
+ /**
+- * A parameter whose binding evaluates code: a default, or a pattern over a dynamic argument (its reads are [[Get]]s,
+- * its elements have defaults). These bind in the entry, in order; a pattern over a typed argument reads fields only.
++ * (#8383) §15.1.5 ExpectedArgumentCount, a function's `length`, counts the parameters before the first one with a
++ * default and before the rest parameter.
++ */
++export const endsExpectedArguments = (parameter: ts.ParameterDeclaration): boolean =>
++  parameter.initializer !== undefined || parameter.dotDotDotToken !== undefined;
++
++/**
++ * A parameter whose binding evaluates code: a default, (#8383) a rest parameter (its Array is made), or a pattern
++ * over a dynamic argument (its reads are [[Get]]s, its elements have defaults). These bind in the entry, in order; a pattern over a typed argument reads fields only.
+  */
+ export function bindsInEntry(parameter: ts.ParameterDeclaration, type: IrType): boolean {
+-  return parameter.initializer !== undefined || (!ts.isIdentifier(parameter.name) && type.kind === "dynamic");
++  return endsExpectedArguments(parameter) || (!ts.isIdentifier(parameter.name) && type.kind === "dynamic");
+ }
+ 
+ /**
+@@ -119,8 +126,7 @@ export function entryBindingRefusal(
+   parameters: readonly ts.ParameterDeclaration[],
+   body: ts.Block,
+ ): string | undefined {
+-  if (parameters.some((parameter) => parameter.dotDotDotToken || parameter.questionToken))
+-    return "a rest or optional parameter";
++  if (parameters.some((parameter) => parameter.questionToken)) return "an optional parameter";
+   if (parameters.some((parameter) => holdsObjectRest(parameter.name)))
+     return "an object rest element in a parameter pattern";
+   if (readsParameterInTdz(parameters, new Map())) return "a parameter that reads a binding in its TDZ";
+diff --git a/src/ir/functions/source-closure-invocation.ts b/src/ir/functions/source-closure-invocation.ts
+index 464cc35436..e542908746 100644
+--- a/src/ir/functions/source-closure-invocation.ts
++++ b/src/ir/functions/source-closure-invocation.ts
+@@ -16,6 +16,8 @@ import {
+   type IrPlanningDiagnosticOwner,
+   type IrPlanningIdentityContext,
+ } from "../planning-identity.js";
++import { isMemberClosure } from "../classes/class-values.js";
++import { endsExpectedArguments } from "./parameter-entry-bindings.js";
+ import { assertSourceClosureInvocationEffects } from "./source-closure-invocation-effects.js";
+ import {
+   sourceClosureLiteralBinding,
+@@ -44,18 +46,22 @@ export function fixedClosureParameters(
+     | ts.ArrowFunction
+     | ts.MethodDeclaration
+     | ts.GetAccessorDeclaration
+-    | ts.SetAccessorDeclaration,
++    | ts.SetAccessorDeclaration
++    | ts.ConstructorDeclaration,
+   signature: IrClosureSignature,
+ ): Pick<NonNullable<IrFunction["closureSubtype"]>, "parameters"> {
++  // (#8329) Only its trampoline calls a class member's closure, with every parameter of its contract.
++  if (isMemberClosure(node))
++    return { parameters: { kind: "fixed", count: signature.params.length, publicLength: signature.params.length } };
+   if (
+     node.parameters.length !== signature.params.length ||
+     node.parameters.some(
+       // (#7928) A binding pattern is one fixed parameter, destructured in the entry.
+-      (p) => p.dotDotDotToken || p.questionToken || (ts.isIdentifier(p.name) && p.name.text === "this"),
++      (p) => p.questionToken || (ts.isIdentifier(p.name) && p.name.text === "this"),
+     )
+   )
+     return {};
+-  const firstDefault = node.parameters.findIndex((p) => p.initializer !== undefined);
++  const firstDefault = node.parameters.findIndex(endsExpectedArguments);
+   const publicLength = firstDefault < 0 ? node.parameters.length : firstDefault;
+   if (publicLength !== (signature.defaultParamStart ?? signature.params.length)) return {};
+   return { parameters: { kind: "fixed", count: node.parameters.length, publicLength } };
+diff --git a/src/ir/functions/this-binding.ts b/src/ir/functions/this-binding.ts
+index b9f5c0f29f..0e27cf23b8 100644
+--- a/src/ir/functions/this-binding.ts
++++ b/src/ir/functions/this-binding.ts
+@@ -100,7 +100,8 @@ export function leadingEnvironment(
+ 
+ /**
+  * A closure's entry: OrdinaryCallBindThis where it reads its own `this` (`thisStrict`), and (#7844) on the Prepared
+- * lane, for an observer, the take of [[Construct]]'s record of its own function object (a closure has its `__self`).
++ * lane, for an observer, the take of [[Construct]]'s record of its own function object (a closure has its `__self`);
++ * (#8329) a class constructor's closure is not its class's function object, and receives the take as its unit would.
+  * `at` places the entry's code (its source-map site); a closure that binds neither emits none.
+  */
+ export function enterClosure(
+@@ -112,7 +113,8 @@ export function enterClosure(
+   builder: IrFunctionBuilder,
+   at: (emit: () => void) => void,
+ ): void {
+-  const takes = onPreparedDynamicLane(resolver) && isNewTargetObserver(fn);
++  const lane = onPreparedDynamicLane(resolver);
++  const takes = lane && isNewTargetObserver(fn) && !newTargetParameter(fn, lane);
+   if (thisStrict === undefined && !takes) return;
+   at(() => {
+     if (thisStrict !== undefined) bindEntryThis(scope, builder, thisStrict);
+diff --git a/src/ir/identity.ts b/src/ir/identity.ts
+index 7c832b7fa9..843a32ad89 100644
+--- a/src/ir/identity.ts
++++ b/src/ir/identity.ts
+@@ -161,10 +161,10 @@ export interface BuildIrUnitInventoryOptions {
+   /** Optional checker used to resolve module edges before the syntactic fallback. */
+   readonly checker?: ts.TypeChecker;
+   /**
+-   * Every constructor and method of a class directly inside a unit is a terminal unit, whatever the class's shape:
+-   * the function-object lane's class value lowers each member from its own declaration (`class-values.ts`).
++   * (#8329) No member of a nested class is a terminal unit: the function-object lane's class value lowers each as a
++   * closure of the code that evaluates the class (`class-values.ts`).
+    */
+-  readonly nestedClassMemberUnits?: boolean;
++  readonly nestedClassMemberClosures?: boolean;
+   /** Pre-transform ordinal anchors for same-span retained source units. */
+   readonly canonicalUnitOrdinalAt?: (
+     sourceFile: ts.SourceFile,
+@@ -482,6 +482,17 @@ function hasStaticModifier(node: ts.Node): boolean {
+   return (ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Static) !== 0;
+ }
+ 
++/** The unit kind of a class member with code: `static constructor() {}` is a static method named so (§15.7). */
++function classMemberUnitKind(
++  member: ts.ConstructorDeclaration | ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.SetAccessorDeclaration,
++): IrUnitKind {
++  const placement = hasStaticModifier(member) ? "static" : "instance";
++  if (ts.isConstructorDeclaration(member)) return placement === "static" ? "class-static-method" : "class-constructor";
++  if (ts.isGetAccessorDeclaration(member)) return `class-${placement}-getter`;
++  if (ts.isSetAccessorDeclaration(member)) return `class-${placement}-setter`;
++  return `class-${placement}-method`;
++}
++
+ /**
+  * (#3522 W1-A) The single spelling for a `PrivateIdentifier`-named class member,
+  * on every naming path: `#secret` → `__priv_secret`.
+@@ -1024,15 +1035,6 @@ class SourceInventoryBuilder {
+     return record;
+   }
+ 
+-  private classMemberKind(
+-    member: ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.SetAccessorDeclaration,
+-  ): IrUnitKind {
+-    const placement = hasStaticModifier(member) ? "static" : "instance";
+-    if (ts.isGetAccessorDeclaration(member)) return `class-${placement}-getter`;
+-    if (ts.isSetAccessorDeclaration(member)) return `class-${placement}-setter`;
+-    return `class-${placement}-method`;
+-  }
+-
+   private processClass(
+     node: ts.ClassDeclaration | ts.ClassExpression,
+     lexicalOwnerId: IrLexicalOwnerId | null,
+@@ -1059,8 +1061,7 @@ class SourceInventoryBuilder {
+     const liftMethods = liftClassMethods(
+       node,
+       directNestedClass,
+-      inheritedTerminalOwnerId !== null,
+-      this.options.nestedClassMemberUnits,
++      this.options.nestedClassMemberClosures,
+       fieldCallInventoryCandidate,
+     );
+     const fieldCallTerminalMembers: IrNestedClassFieldCallTerminalCandidate[] = [];
+@@ -1149,16 +1150,16 @@ class SourceInventoryBuilder {
+       // ("no consistent exact class-implicit-constructor inventory owner").
+       const staticCtorMethod = isStatic && ts.isConstructorDeclaration(functionalMember);
+       if (ts.isConstructorDeclaration(functionalMember) && !staticCtorMethod) hasExecutableConstructor = true;
+-      const promoteNestedMember = promoteClassMember(functionalMember, directNestedClass, liftMethods);
++      const promoteNestedMember = promoteClassMember(
++        functionalMember,
++        directNestedClass && !this.options.nestedClassMemberClosures,
++        liftMethods,
++      );
+ 
+       const unit =
+         topLevelDeclaration || promoteNestedMember
+           ? this.addTerminalUnit(
+-              ts.isConstructorDeclaration(functionalMember)
+-                ? staticCtorMethod
+-                  ? "class-static-method"
+-                  : "class-constructor"
+-                : this.classMemberKind(functionalMember),
++              classMemberUnitKind(functionalMember),
+               classRecord.id,
+               member,
+               promoteNestedMember
+@@ -1172,11 +1173,7 @@ class SourceInventoryBuilder {
+               promoteNestedMember ? (inheritedTerminalOwnerId ?? undefined) : undefined,
+             )
+           : this.addSupportUnit(
+-              ts.isConstructorDeclaration(functionalMember)
+-                ? staticCtorMethod
+-                  ? "class-static-method"
+-                  : "class-constructor"
+-                : this.classMemberKind(functionalMember),
++              classMemberUnitKind(functionalMember),
+               classRecord.id,
+               inheritedTerminalOwnerId,
+               member,
+diff --git a/src/ir/lower-generic.ts b/src/ir/lower-generic.ts
+index 3142cf048d..bbe2c3044b 100644
+--- a/src/ir/lower-generic.ts
++++ b/src/ir/lower-generic.ts
+@@ -689,8 +689,7 @@ export function lowerIrFunctionBody<S, Slot>(
+     }
+   }
+ 
+-  // Effect-aware nested stackification is isolated so this backend driver
+-  // only supplies the lexical schedule it already computed above.
++  // Reuses the lexical schedule and effects computed above.
+   stackifyMovableNestedValues({
+     crossBlock,
+     needsLocal,
+@@ -700,6 +699,7 @@ export function lowerIrFunctionBody<S, Slot>(
+     definitionPoints: lexicalDefPoints,
+     usePoints: lexicalUsePoints,
+     instructionsByRegion: lexicalInstrsByRegion,
++    effects: instrEffects,
+   });
+   // --- local allocation ---------------------------------------------------
+   // Stable order: scan blocks then instrs. Every `needsLocal` value gets one
+diff --git a/src/ir/objects/source-plain-objects.ts b/src/ir/objects/source-plain-objects.ts
+index e80e7761e4..8839fb5b42 100644
+--- a/src/ir/objects/source-plain-objects.ts
++++ b/src/ir/objects/source-plain-objects.ts
+@@ -314,6 +314,11 @@ export function programObjects(
+       read?.object?.family === "json" &&
+       (read.member === undefined || read.member === "parse") &&
+       !ts.isTypeOfExpression(outermostParenthesized(node).parent);
++    // (#8316) Spread uses the iterator protocol and the caller's list reader on a private array.
++    const spreadCall = ts.isCallExpression(node) && node.arguments.some(ts.isSpreadElement);
++    if (spreadCall) realmFamilies.add("array");
++    iteratorKey ||= spreadCall;
++    reflectLists ||= spreadCall;
+     // (#7979) Reflect.apply and Reflect.construct read their argument list through the built-in caller; a Reflect read
+     // as a value may reach either.
+     reflectLists ||=
+@@ -329,8 +334,8 @@ export function programObjects(
+       if (read.object.family === "math")
+         mathOwnProperties ||= read.member !== "pow" || occurrenceIsWriteTarget(node.parent);
+     }
+-    // (#7579) An array literal makes an array, as `Array(…)` does.
+-    if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
++    // (#7579) An array literal makes an array, as `Array(…)` does, and (#8383) a rest parameter.
++    if (ts.isArrayLiteralExpression(node) || (ts.isParameter(node) && node.dotDotDotToken)) realmFamilies.add("array");
+     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
+     delegatesYield ||= generatorObjects && isSyncDelegation(node);
+     derivedClasses ||=
+@@ -467,7 +472,7 @@ export function programObjects(
+   // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
+   // read its @@iterator), needs String.prototype held, but makes no String object.
+   if (iteratesString) realmFamilies.add("stringIterator");
+-  const mayHoldStringObjects = wrappers.has("String");
++  const mayHoldStringObjects = wrappers.has("String") || !!(globalThis as any).__FULL_OBJECTS;
+   if (callsStringMethods || iteratesString) {
+     wrappers.add("String");
+     realmFamilies.add("wrapper");
+@@ -477,6 +482,33 @@ export function programObjects(
+     wrappers.add("Number");
+     realmFamilies.add("wrapper");
+   }
++  // PROTOTYPE #8374, throwaway: named facts at their widest.
++  const full = (globalThis as any).__FULL_OBJECTS as undefined | Record<string, any>;
++  if (full) {
++    const f = (n: string) => full.flags.includes(n);
++    present ||= f("present"); functions ||= f("functions"); namesSymbol ||= f("namesSymbol"); iteratorKey ||= f("iteratorKey");
++    delegatesYield ||= f("delegatesYield"); derivedClasses ||= f("derivedClasses"); argumentsObjects ||= f("argumentsObjects");
++    reflectLists ||= f("reflectLists"); readsDescriptors ||= f("readsDescriptors"); globalObject ||= f("globalObject");
++    deletes ||= f("deletes"); createsFromPrototype ||= f("createsFromPrototype"); mathOwnProperties ||= f("mathOwnProperties");
++    if (f("mutableObjectStatics")) { readsObjectValue = true; foldsObjectStatic = false; }
++    full.families.forEach((x: any) => realmFamilies.add(x));
++    full.wrappers.forEach((w: any) => wrappers.add(w));
++    full.primitives.forEach((x: any) => familyPrototypes.add(x));
++    if (f("protoNames")) PROTOTYPE_METHOD_NAMES.forEach((n) => prototypeMethodNames.add(n));
++    if (f("methodValues")) VALUE_BUILTIN_NAMES.forEach((n) => methodValues.add(n));
++    if (full.methods) full.methods([...VALUE_BUILTIN_NAMES]).forEach((n: string) => methodValues.add(n));
++    if (f("statics")) [...HELD_OBJECT_STATICS, ...OBJECT_STATIC_NAMES].forEach((n) => (heldStatics as Set<string>).add(n));
++    regexpUnbuiltMatchParts.clear();
++  }
++  const sink = (globalThis as any).__FACTS_SINK;
++  if (sink) {
++    sink({
++      flags: Object.entries({ present, functions, namesSymbol, iteratorKey, delegatesYield, derivedClasses, argumentsObjects, reflectLists, readsDescriptors, globalObject, deletes, createsFromPrototype, mathOwnProperties, withEnvironment }).filter(([, v]) => v).map(([k]) => k),
++      families: [...realmFamilies], wrappers: [...wrappers], primitives: [...familyPrototypes], protoNames: [...prototypeMethodNames],
++      methodValues: [...methodValues], statics: [...heldStatics], regexpUnbuilt: [...regexpUnbuiltMatchParts], members: [...memberNames],
++    });
++    throw Error("FACTS_SINK");
++  }
+   return {
+     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
+     ...(reflectLists ? { reflectLists: true as const } : {}),
+diff --git a/src/ir/objects/to-primitive-helpers.ts b/src/ir/objects/to-primitive-helpers.ts
+index cd38e3c727..e11cdc51f5 100644
+--- a/src/ir/objects/to-primitive-helpers.ts
++++ b/src/ir/objects/to-primitive-helpers.ts
+@@ -6,6 +6,7 @@
+  * hold: a variant no site calls has no function, so it asks nothing of the program (its algorithm calls through the
+  * dispatcher, which a program with a closure that is not dispatchable cannot hold).
+  */
++import { liftOperationHelper } from "../program/operation-lift-proto.js";
+ import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
+ import type { IrFuncRef, IrFunction } from "../nodes.js";
+ import { F64 } from "../program/dynamic-value-types.js";
+@@ -25,6 +26,12 @@ export function liftToPrimitiveHelpers(
+   const helpers = new Map<string, IrFuncRef>();
+   const helperOf = ({ binding }: IrFuncRef): IrFuncRef | undefined => {
+     if (binding.kind !== "runtime") return undefined;
++    if (binding.symbol.startsWith("__ir_op_")) {
++      // PROTOTYPE #8374, throwaway
++      let op = helpers.get(binding.symbol);
++      if (op === undefined) helpers.set(binding.symbol, (op = liftOperationHelper(host, binding.symbol)!));
++      return op;
++    }
+     const shared = sharedConversionFunction(binding.symbol);
+     if (shared === undefined) return undefined;
+     const { name, number } = shared;
+diff --git a/src/ir/prepared-program/program-consumer.ts b/src/ir/prepared-program/program-consumer.ts
+index aed59a3d30..6486b77e56 100644
+--- a/src/ir/prepared-program/program-consumer.ts
++++ b/src/ir/prepared-program/program-consumer.ts
+@@ -111,7 +111,7 @@ import { numberFormatRadixSupportDeclarations } from "../program/formatter-suppo
+ import { prepareIrRuntimeManifest } from "../intrinsic-support.js";
+ import type { PreparedIrRuntimeManifest, PreparedIrFunction } from "../runtime/contracts/prepared.js";
+ import { compareNativeResourceDeclarationShape } from "../../backend/wasmgc/resources/native-resource-declarations.js";
+-import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
++import { indexPhysicalTypes, physicalTypeDefinition } from "../../wasm/physical/type-layout.js";
+ import {
+   reserveNativeVectorHelper,
+   fillNativeVectorHelper,
+@@ -871,7 +871,7 @@ function fillFormatterSupport(
+     wasmValueTypeConverter("wasmgc", supportResolver, body.name),
+   );
+   const reserved = pack.functions["radix-body"];
+-  const signature = indexPhysicalTypes(module.types).entries[reserved.object.typeIdx]?.definition;
++  const signature = physicalTypeDefinition(module.types, reserved.object.typeIdx);
+   if (
+     !signature ||
+     signature.kind !== "func" ||
+diff --git a/src/ir/prepared-program/program-source-units.ts b/src/ir/prepared-program/program-source-units.ts
+index 61f7d08017..4d071106d8 100644
+--- a/src/ir/prepared-program/program-source-units.ts
++++ b/src/ir/prepared-program/program-source-units.ts
+@@ -58,7 +58,7 @@ import type { SourceClosureInvocationPlan } from "../functions/source-closure-in
+ import { prepareOrdinaryObjectAccessResolver } from "../../frontend/builtins/prepare-ordinary-object-access.js";
+ import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
+ import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
+-import { prepareObjectCreateResolver } from "../../frontend/builtins/prepare-object-create.js";
++import type { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
+ import { prepareNativeStringOutputResolver } from "../../frontend/builtins/prepare-string-output.js";
+ import type { NativeAsyncSourceFamilies } from "./program-native-async-source.js";
+ import type { IrPromiseDelayLoweringPlan, IrPromiseDelayLoweringPlans } from "../async/promise-delay-lowering.js";
+@@ -78,6 +78,8 @@ export interface SourceUnitLowering {
+   readonly identity: ReturnType<typeof buildIrPlanningIdentityContext>;
+   readonly allocations: AllocSiteRegistry;
+   readonly dynamicContracts: ProgramDynamicContracts;
++  /** (#8372) The program's one `Object.create(null)` source proof, on the native dynamic lane. */
++  readonly objectCreate: ReturnType<typeof prepareObjectCreateProof> | undefined;
+   readonly signatures: ReadonlyMap<
+     IrUnitId,
+     { readonly params: readonly IrType[]; readonly returnType: IrType | null }
+@@ -317,7 +319,7 @@ function lowerUnitOnce(
+     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
+   const sourceRoots = population ?? declaration;
+   const home = ts.isFunctionDeclaration(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
+-  Object.assign(resolver, prepareSourceBuiltinResolvers(input, sourceRoots, dynamicContracts));
++  Object.assign(resolver, prepareSourceBuiltinResolvers(lowering, sourceRoots));
+   const signature = lowering.signatures.get(unit.id);
+   const lowered = lowerFunctionAstToIr(declaration, {
+     booleanReturnBoundary: sourceBooleanAnyResult(input.checker, declaration) ? declaration : undefined,
+@@ -453,9 +455,8 @@ const PREPARED_LANE_CAPABILITIES: ReadonlySet<IrBackendTargetCapability> = new S
+ 
+ /** Combine source-owned call/read plans; no physical provider is selected here. */
+ function prepareSourceBuiltinResolvers(
+-  input: SourceUnitLowering["input"],
++  { input, dynamicContracts: provenance, objectCreate }: SourceUnitLowering,
+   roots: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+-  provenance: Pick<ProgramDynamicContracts, "carries" | "localNeedsDynamicCarrier">,
+ ) {
+   return {
+     ...prepareConversionResolvers(
+@@ -469,9 +470,9 @@ function prepareSourceBuiltinResolvers(
+       needsDynamicCarrier: provenance.localNeedsDynamicCarrier,
+       realmOwnsLiterals: nativeDynamicLane(input.policy),
+     }),
+-    ...(input.policy.target === "standalone" && input.policy.backend === "wasmgc"
++    ...(objectCreate
+       ? {
+-          ...prepareObjectCreateResolver(input.checker, input.sourceFiles, roots),
++          ...objectCreate.resolver(roots),
+           // The lane capabilities this path binds, through the backend legality rule; every other one stays
+           // unanswered. (#7354 T) The native number formatter (Str2-c): a `+` of a string and a number converts the
+           // number like a template does. (#7375) ToNumber of a boxed boolean / string compound right-hand side.
+diff --git a/src/ir/prepared-program/program-source.ts b/src/ir/prepared-program/program-source.ts
+index d11940d81c..79f9a8b3f1 100644
+--- a/src/ir/prepared-program/program-source.ts
++++ b/src/ir/prepared-program/program-source.ts
+@@ -2,8 +2,10 @@
+ 
+ import { ts } from "../../ts-api.js";
+ import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
++import { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
+ import {
+   createsFunctionObjects,
++  nativeDynamicLane,
+   programDynamicContracts,
+   type DynamicSourceInput,
+ } from "../dynamic/source-dynamic-contracts.js";
+@@ -1313,7 +1315,7 @@ function sourceInventoryOptions(
+     ...input.inventoryOptions,
+     entrySource: input.entrySource,
+     checker: input.checker,
+-    nestedClassMemberUnits: createsFunctionObjects(input.policy),
++    nestedClassMemberClosures: createsFunctionObjects(input.policy),
+     resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...siteDependencies]),
+   };
+ }
+@@ -1521,6 +1523,9 @@ export function prepareIrProgramSources(
+       identity,
+       allocations,
+       dynamicContracts,
++      objectCreate: nativeDynamicLane(input.policy)
++        ? prepareObjectCreateProof(input.checker, input.sourceFiles)
++        : undefined,
+       signatures,
+       bodyResults,
+       globals,
+diff --git a/src/ir/program/class-layouts.ts b/src/ir/program/class-layouts.ts
+index aa78513c98..af61d6765c 100644
+--- a/src/ir/program/class-layouts.ts
++++ b/src/ir/program/class-layouts.ts
+@@ -21,10 +21,12 @@ export function assertPreparedIrClassLayouts(program: Pick<PreparedIrProgram, "a
+   const visit = (value: unknown): void => {
+     if (value === null || typeof value !== "object" || seen.has(value)) return;
+     seen.add(value);
+-    const descriptors = Object.getOwnPropertyDescriptors(value);
+-    for (const descriptor of Object.values(descriptors))
+-      if (!("value" in descriptor)) invalid("prepared class graph contains executable accessors");
+-    const field = (key: string): unknown => descriptors[key]?.value;
++    const keys = Object.getOwnPropertyNames(value);
++    for (const key of keys)
++      if (!("value" in Object.getOwnPropertyDescriptor(value, key)!))
++        invalid("prepared class graph contains executable accessors");
++    const field = (key: string): unknown =>
++      Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined;
+     if (field("kind") === "class") {
+       const shape = field("shape");
+       // Class ABI intents/references carry an identity rather than a shape.
+@@ -44,7 +46,7 @@ export function assertPreparedIrClassLayouts(program: Pick<PreparedIrProgram, "a
+       if (declared !== preparedIrClassLayoutKey(shape))
+         invalid(`class ${shape.classId} contradicts its declared complete layout`);
+     }
+-    for (const [key, descriptor] of Object.entries(descriptors)) if (key !== "asyncRuntime") visit(descriptor.value);
++    for (const key of keys) if (key !== "asyncRuntime") visit((value as Record<string, unknown>)[key]);
+   };
+   visit(program.ir);
+   visit(program.abi.entries);
+diff --git a/src/ir/program/data.ts b/src/ir/program/data.ts
+index 06d44f3c95..bf2860a01f 100644
+--- a/src/ir/program/data.ts
++++ b/src/ir/program/data.ts
+@@ -150,8 +150,8 @@ export function preparedIrFrozenCollectionMembers(value: object): readonly unkno
+ 
+ /** Exact data comparison for replay/projection evidence, including recursive layouts and collection entries. */
+ export function preparedIrDataMismatch(left: unknown, right: unknown): string | undefined {
+-  const firstPair = new WeakMap<object, object>();
+-  let extraPairs: WeakMap<object, WeakSet<object>> | undefined;
++  const firstPair = new Map<object, object>();
++  let extraPairs: Map<object, Set<object>> | undefined;
+   const compare = (expected: unknown, actual: unknown): string | undefined => {
+     if (typeof expected === "function" || typeof actual === "function") return " (executable function)";
+     if (expected === null || actual === null || typeof expected !== "object" || typeof actual !== "object") {
+@@ -163,11 +163,11 @@ export function preparedIrDataMismatch(left: unknown, right: unknown): string |
+     if (first === actual) return undefined;
+     if (first === undefined) firstPair.set(expected, actual);
+     else {
+-      const pairs = (extraPairs ??= new WeakMap());
++      const pairs = (extraPairs ??= new Map());
+       const extra = pairs.get(expected);
+       if (extra?.has(actual)) return undefined;
+       if (extra) extra.add(actual);
+-      else pairs.set(expected, new WeakSet([actual]));
++      else pairs.set(expected, new Set([actual]));
+     }
+     const expectedMap = FrozenMap.branded(expected) || expected instanceof Map;
+     const actualMap = FrozenMap.branded(actual) || actual instanceof Map;
+diff --git a/src/ir/program/dynamic-array-like.ts b/src/ir/program/dynamic-array-like.ts
+index 1693a43341..c908a0d4ce 100644
+--- a/src/ir/program/dynamic-array-like.ts
++++ b/src/ir/program/dynamic-array-like.ts
+@@ -14,8 +14,16 @@ import { OBJECT_TAG, article, canMakeWrapper, type CarrierKind, holdsFamily } fr
+ import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
+ import { toObjectOf } from "./dynamic-object-constructors.js";
+ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+-import { TO_OBJECT, getNamed, isStringObject, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
+-import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
++import {
++  TO_OBJECT,
++  argumentCount,
++  getNamed,
++  isStringObject,
++  realmCall,
++  typeError,
++  typeErrorAnswer,
++} from "./dynamic-realm-calls.js";
++import { forEachArgument, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
+ import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
+ import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+ import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
+@@ -291,6 +299,48 @@ export function createDataElement(
+   return [numberConst(FULL_DATA_DESCRIPTOR, word), ...defineIndex(b, array, index, value, word)];
+ }
+ 
++/**
++ * CreateArrayFromList of the arguments of the caller vector `vector` from the index `from` on (all of them by
++ * default), into `result`: the list a proxy's trap receives, and (#8383) a rest parameter's value.
++ */
++export function argumentArray(
++  b: ObjectStaticBuilders,
++  vector: IrValueId,
++  from: IrValueId | undefined,
++  result: IrValueId,
++): IrInstr[] {
++  const [count, zero, descriptor, after, length] = Array.from({ length: 5 }, b.fresh);
++  const start = from ?? zero;
++  const tail: IrInstr[] = from
++    ? [
++        { kind: "binary", op: "f64.sub", lhs: count, rhs: from, result: after, resultType: F64 },
++        ...nonNegative(b, after, length),
++      ]
++    : [];
++  return [
++    argumentCount(vector, count),
++    numberConst(0, zero),
++    numberConst(FULL_DATA_DESCRIPTOR, descriptor),
++    ...tail,
++    realmCall("js.object.create-array", [from ? length : count], result),
++    ...forEachArgument(b, "argument array", vector, start, count, (value, index) => {
++      if (!from) return defineIndex(b, result, index, value, descriptor);
++      const at = b.fresh();
++      return [
++        { kind: "binary", op: "f64.sub", lhs: index, rhs: from, result: at, resultType: F64 },
++        ...defineIndex(b, result, at, value, descriptor),
++      ];
++    }),
++  ];
++}
++
++/** `__ir_argument_array(vector, from)`: {@link argumentArray}, an Array, into the call's result. */
++export function argumentArrayCall(b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
++  const [vector, from] = instr.args as readonly [IrValueId, IrValueId];
++  b.kinds.learn(instr.result!, ["object"]);
++  return argumentArray(b, vector, from, instr.result!);
++}
++
+ /**
+  * {@link createDataElement} of `value` at the index `slot` holds, then that slot's successor: the append of a loop
+  * that collects into `list` (filter's selection, sort's list of elements).
+diff --git a/src/ir/program/dynamic-builtin-call.ts b/src/ir/program/dynamic-builtin-call.ts
+index cb8194a9f1..58ac6c322d 100644
+--- a/src/ir/program/dynamic-builtin-call.ts
++++ b/src/ir/program/dynamic-builtin-call.ts
+@@ -55,6 +55,8 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
+     detached: true,
+     argumentVector: vector,
+   };
++  // PROTOTYPE #8374, throwaway: a consumer of an image does not write the image's caller.
++  if ((globalThis as any).__IMAGE) return b.abort(instr, "image", instr.result!);
+   const tests = [...functionMethodRungs(b.program), ...valueRungs(b.program)].map((rung) => () => rung.test(b, call));
+   const fixed = (r: IrValueId): IrInstr[] => [
+     ...(tests.length === 0 ? [] : reads.flatMap((read) => read.instrs)),
+diff --git a/src/ir/program/dynamic-class-heritage.ts b/src/ir/program/dynamic-class-heritage.ts
+index 4c5eb2e72e..f698811efa 100644
+--- a/src/ir/program/dynamic-class-heritage.ts
++++ b/src/ir/program/dynamic-class-heritage.ts
+@@ -42,7 +42,7 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
+   const [heritage, prototype, classConstructor] = instr.args as readonly [IrValueId, IrValueId, IrValueId];
+   const linked = (parent: IrValueId, constructorParent?: IrValueId) => (r: IrValueId) => [
+     realmCall("js.object.set-prototype-link", [prototype, parent]),
+-    ...(constructorParent
++    ...(constructorParent !== undefined
+       ? [realmCall("js.object.link-constructor-heritage", [classConstructor, constructorParent])]
+       : []),
+     undefinedInto(f, instr)(r),
+diff --git a/src/ir/program/dynamic-for-of.ts b/src/ir/program/dynamic-for-of.ts
+index c54be37aa1..1b98e73b7a 100644
+--- a/src/ir/program/dynamic-for-of.ts
++++ b/src/ir/program/dynamic-for-of.ts
+@@ -51,6 +51,7 @@ import {
+   type ValueStep,
+ } from "./dynamic-iterator-protocol.js";
+ import { keyPathReaches, unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
++import { primitiveBase } from "./dynamic-member-reads.js";
+ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+ import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+ import {
+@@ -86,15 +87,20 @@ export function getIterator(
+   result: IrValueId,
+ ): IrInstr[] {
+   const notIterable: Arm = (r) => typeErrorAnswer(b, instr, "object is not iterable", r);
+-  return byIterableKind(b, instr, value, what, (kind) =>
+-    iteratorMethodOf(b, instr, value, kind, what, iterated, notIterable),
++  return byIterableKind(
++    b,
++    instr,
++    value,
++    what,
++    (kind) => iteratorMethodOf(b, instr, value, kind, what, iterated, notIterable),
++    true,
+   )(result);
+ }
+ 
+ /**
+  * GetMethod(`value`, @@iterator)'s dispatch on the kind of `value` (§7.3.10), for `what`: `undefined` and `null` are
+  * its TypeError, an object (a function too) and (#8129) a String where the program holds String iterators are
+- * `iterate`'s, any other primitive (a Number's, a Boolean's wrapper) is the run-time abort.
++ * `iterate`'s, other primitives read through the wrapper prototype or root the program can reach.
+  */
+ export function byIterableKind(
+   b: ObjectStaticBuilders,
+@@ -102,11 +108,16 @@ export function byIterableKind(
+   value: IrValueId,
+   what: string,
+   iterate: (kind: CarrierKind) => Arm,
++  requireIterator = false,
+ ): Arm {
+   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
+     if (kind === "undefined" || kind === "null") return typeErrorAnswer(b, instr, `${kind} is not iterable`, r);
++    // Array.from also needs ToObject for its array-like fallback. Only a
++    // required iterator can take the primitive lookup without that fallback.
+     const iterates =
+-      isOrdinaryObject(kind) || kind === "function" || (kind === "string" && holdsFamily(b.program, "stringIterator"));
++      kind === "string"
++        ? holdsFamily(b.program, "stringIterator")
++        : requireIterator || isOrdinaryObject(kind) || kind === "function";
+     return iterates ? iterate(kind)(r) : b.abort(instr, `${what} over ${article(kind)}`, r);
+   };
+   return (r) => b.kindChain(instr, value, r, arm, b.kinds.kindsOf(value), CARRIER);
+@@ -250,6 +261,7 @@ function iterationByMethod(
+   const brands = isOrdinaryObject(kind);
+   const byRecord = (iterator: Arm): Arm => byProtocol(b, instr, what, iterated, () => recordOf(b, iterator));
+   const fromMethod: Arm = (r) => iteratorFromMethod(b, instr, what, object, method, r);
++  if (!brands && kind !== "function" && kind !== "string") return byRecord(fromMethod);
+   const created =
+     (family: IteratorObjectKind, iteration: IterationKind): Arm =>
+     (r) =>
+@@ -355,6 +367,10 @@ export function iteratorMethodOf(
+       return [...b.realmIntrinsic(id, prototype), realmCall("js.object.get", [prototype, key, object], value)];
+     });
+   if (kind === "string") return (r) => [...wellKnownSymbol(b, "iterator", key), ...inherited(STRING_PROTOTYPE)(r)];
++  if (!brands && kind !== "function") {
++    const base = primitiveBase(b.memberAccess, kind);
++    return base === undefined ? arrayLike : (r) => [...wellKnownSymbol(b, "iterator", key), ...inherited(base)(r)];
++  }
+   const reaches: Arm = (r) => {
+     const walk = keyPathReaches(b, object, GENERATOR_PROTOTYPE_ID, key);
+     return [...walk.instrs, b.branch(walk.precedes, inherited(ITERATOR_PROTOTYPE_ID), modelled, r, CARRIER)];
+diff --git a/src/ir/program/dynamic-proxy-invocation.ts b/src/ir/program/dynamic-proxy-invocation.ts
+index 078b9a7dc7..38faa9f800 100644
+--- a/src/ir/program/dynamic-proxy-invocation.ts
++++ b/src/ir/program/dynamic-proxy-invocation.ts
+@@ -1,7 +1,7 @@
+ // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+ import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+ import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
+-import { indexKey } from "./dynamic-array-like.js";
++import { argumentArray } from "./dynamic-array-like.js";
+ import { arrayOfValues } from "./dynamic-array-constructors.js";
+ import {
+   whereConstructor,
+@@ -13,10 +13,10 @@ import {
+ import type { IrInstr, IrValueId } from "../core/nodes.js";
+ import type { Arm } from "./dynamic-value-chains.js";
+ import { numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
+-import { forEachArgument, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
++import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+ import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+ import { IS_OBJECT } from "./dynamic-value-kinds.js";
+-import { argumentCount, namedKey, callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
++import { namedKey, callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+ import { internalMethod, proxyGet } from "./dynamic-proxy.js";
+ 
+ /** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
+@@ -41,22 +41,6 @@ export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValu
+   return { base, instrs: [writeSlot(slot, proxy), walk, readSlot(slot, base, CARRIER)] };
+ }
+ 
+-function argumentArray(b: ObjectStaticBuilders, vector: IrValueId, result: IrValueId): IrInstr[] {
+-  const count = b.fresh(),
+-    zero = b.fresh(),
+-    descriptor = b.fresh();
+-  return [
+-    argumentCount(vector, count),
+-    numberConst(0, zero),
+-    numberConst(FULL_DATA_DESCRIPTOR, descriptor),
+-    realmCall("js.object.create-array", [count], result),
+-    ...forEachArgument(b, "proxy arguments", vector, zero, count, (value, index) => {
+-      const key = b.fresh();
+-      return [...indexKey(b, index, key), realmCall("js.object.define-data", [result, key, value, descriptor])];
+-    }),
+-  ];
+-}
+-
+ /** §10.5.12–13. Check the target capabilities before collecting a Reflect list
+  * or consulting a handler. Only an actual trap receives a fresh arguments array.
+  * An absent trap forwards with the original receiver or newTarget. */
+@@ -105,7 +89,7 @@ export function proxyInvoke(
+     return internalMethod(b, instr, proxy, {
+       trap: construct ? "construct" : "apply",
+       resultType: CARRIER,
+-      prepare: vector === undefined ? arrayOfValues(b, args, list) : argumentArray(b, vector, list),
++      prepare: vector === undefined ? arrayOfValues(b, args, list) : argumentArray(b, vector, undefined, list),
+       operands: construct ? [list, newTarget] : [self, list],
+       called: (_target, answer, r) =>
+         construct
+diff --git a/src/ir/program/dynamic-realm-calls.ts b/src/ir/program/dynamic-realm-calls.ts
+index 199f05349c..39ed3fbfaa 100644
+--- a/src/ir/program/dynamic-realm-calls.ts
++++ b/src/ir/program/dynamic-realm-calls.ts
+@@ -259,6 +259,11 @@ export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
+ export const CLASS_HERITAGE_HELPER = "__ir_class_heritage";
+ export const SUPER_CONSTRUCT_HELPER = "__ir_super_construct";
+ export const DERIVED_RESULT_HELPER = "__ir_derived_result";
++/**
++ * (#8383) The front end's helper symbol of a rest parameter's value (`arguments-object.ts`): a new Array of an
++ * argument vector's arguments from an index on (`dynamic-array-like.ts`).
++ */
++export const ARGUMENT_ARRAY_HELPER = "__ir_argument_array";
+ 
+ /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
+ export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
+diff --git a/src/ir/program/dynamic-value-legalization.ts b/src/ir/program/dynamic-value-legalization.ts
+index 974a106845..08e5eca793 100644
+--- a/src/ir/program/dynamic-value-legalization.ts
++++ b/src/ir/program/dynamic-value-legalization.ts
+@@ -1,4 +1,5 @@
+ // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
++import { liftingLower } from "./operation-lift-proto.js";
+ import { proxiesOf } from "./dynamic-proxy.js";
+ import { proxyInvoke, proxyBase } from "./dynamic-proxy-invocation.js";
+ import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
+@@ -107,7 +108,9 @@ import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buff
+ import { constructHeldThroughValue } from "./dynamic-held-constructors.js";
+ import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
+ import { classHeritageAlgorithm, derivedResult, superConstruct } from "./dynamic-class-heritage.js";
++import { argumentArrayCall } from "./dynamic-array-like.js";
+ import {
++  ARGUMENT_ARRAY_HELPER,
+   CLASS_HERITAGE_HELPER,
+   DERIVED_RESULT_HELPER,
+   KEY_FUNCTION_NAME_HELPER,
+@@ -231,6 +234,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr:
+   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
+   [SUPER_CONSTRUCT_HELPER, superConstruct],
+   [DERIVED_RESULT_HELPER, derivedResult],
++  [ARGUMENT_ARRAY_HELPER, argumentArrayCall],
+   [ARRAY_TO_STRING_HELPER, sharedArrayToString],
+   [ARRAY_TO_LOCALE_STRING_HELPER, sharedArrayToLocaleString],
+   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
+@@ -566,8 +570,11 @@ export function legalizeDynamicValues(
+         return instr.kind.startsWith("dyn.") ? gap(instr.kind) : [instr];
+     }
+   };
+-  const lower = (instr: IrInstr): IrInstr[] =>
+-    expandInvocation(objectStatics, mapNestedBuffers(instr, mapBuffer), expand).map(inCarrierForm);
++  // PROTOTYPE #8374, throwaway
++  const lifted = liftingLower(fn, { types: types as any, definitions, kinds, admitted, consumed: typeofs.consumed, stub: (i: any) => i.result === null ? [] : builders.abortAs(i, "image", i.result, i.resultType.kind === "dynamic" ? CARRIER : i.resultType) }, (instr) => [
++    ...expandInvocation(objectStatics, instr, expand),
++  ]);
++  const lower = (instr: IrInstr): IrInstr[] => lifted(mapNestedBuffers(instr, mapBuffer)).map(inCarrierForm);
+   // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
+   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
+   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
+diff --git a/src/ir/program/input.ts b/src/ir/program/input.ts
+index 7518528738..458f07ceda 100644
+--- a/src/ir/program/input.ts
++++ b/src/ir/program/input.ts
+@@ -114,9 +114,8 @@ export function ownTypedIrProgramInput(input: TypedIrProgramInput): {
+     assertIrRuntimeSupport(captured, captured.runtimeSupport);
+   }
+   assertPreparedSourceMap(captured);
+-  // Joint restoration retains sharing between IR, sites, and metadata values.
+-  const restored = AllocSiteRegistry.restorePreparationData(captured.allocations, captured);
+-  return { input: restored.data, allocations: restored.allocations };
++  // `captured` is already this function's own joint copy, so IR, sites and metadata values stay shared.
++  return { input: captured, allocations: AllocSiteRegistry.fromOwnedSnapshot(captured.allocations) };
+ }
+ 
+ export function ownTypedIrProgramOptions(options: TypedIrProgramOptions): TypedIrProgramOptions {
+diff --git a/src/ir/program/native-realm-requirements.ts b/src/ir/program/native-realm-requirements.ts
+index 456e9e65fd..2ae331cdd1 100644
+--- a/src/ir/program/native-realm-requirements.ts
++++ b/src/ir/program/native-realm-requirements.ts
+@@ -863,6 +863,8 @@ function calculate(
+     ...heldPrototypeMethods(access.uses),
+     ...heldSymbolKeyedValues(access.uses, families),
+   ]);
++  // PROTOTYPE #8374, throwaway: hold every value the catalog can hold.
++  if ((globalThis as any).__FULL_REALM) for (const id of NATIVE_VALUE_INTRINSICS) if (!(globalThis as any).__FULL_SKIP?.(id)) held.add(id);
+   const scriptProperties = program.startup.flatMap(({ bindings }) =>
+     bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
+   );
+diff --git a/src/ir/program/native-string-output-requirements.ts b/src/ir/program/native-string-output-requirements.ts
+index 8043aeb926..8ae81fffad 100644
+--- a/src/ir/program/native-string-output-requirements.ts
++++ b/src/ir/program/native-string-output-requirements.ts
+@@ -258,7 +258,7 @@ function reconcileViews(
+   selections: ReadonlyMap<number, NativeStringOutputUse>,
+ ): void {
+   const byCoordinate = new Map(
+-    demands.occurrences.map((_, index) => [
++    [...selections.keys()].map((index) => [
+       coordinate(demands, index, demands.buffers[demands.occurrences[index]!.bufferIndex]!.view),
+       index,
+     ]),
+diff --git a/src/ir/program/operation-lift-proto.ts b/src/ir/program/operation-lift-proto.ts
+new file mode 100644
+index 0000000000..3b53b8a89f
+--- /dev/null
++++ b/src/ir/program/operation-lift-proto.ts
+@@ -0,0 +1,188 @@
++// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
++// PROTOTYPE #8374, throwaway: a dynamic operation of a source unit as a call of one shared function.
++import { directUses, forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
++import { irRuntimeFuncRef } from "../core/callable-bindings.js";
++import type { IrType } from "../core/types.js";
++import { liftSourceBody, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
++import { irUnitFuncRef } from "../callable-bindings.js";
++import { realmIntrinsicOfHelper } from "./dynamic-realm-calls.js";
++import type { CarrierKind } from "./dynamic-value-kinds.js";
++import { CARRIER } from "./dynamic-value-types.js";
++import { closureMethodArity } from "../core/closure-invocation-callables.js";
++
++type Defs = Map<IrValueId, IrInstr>;
++type Any = any;
++const G = globalThis as Any;
++interface Template {
++  readonly symbol: string;
++  readonly name: string;
++  readonly instr: IrInstr;
++  readonly params: readonly { type: IrType; kinds?: readonly CarrierKind[] }[];
++  /** For each operand in order: a parameter's index or the instructions that rebuild a constant. */
++  readonly operands: readonly (number | readonly IrInstr[])[];
++  readonly key?: readonly IrInstr[];
++  inline?: boolean;
++  tried?: boolean;
++  learned?: readonly CarrierKind[];
++}
++/** Names a constant read answers specially (`dynamic-member-access.ts` `constantRead`). */
++const NAMED = new Set<string>(["prototype", "length", "description", "constructor", "stack", "stackTraceLimit", "__proto__", "caller", "arguments", "name", "message"]);
++const templates: Map<string, Template> = (G.__OPT ??= new Map());
++const count = (instrs: readonly IrInstr[]): number => {
++  let n = 0;
++  for (const i of instrs) forEachInstrDeep(i, () => n++);
++  return n;
++};
++const uncoerced = (v: IrValueId, d: Defs): IrValueId => {
++  let i = d.get(v);
++  while (i?.kind === "coerce.to_externref") i = d.get((v = i.value));
++  return v;
++};
++function rebuild(v: IrValueId, d: Defs): readonly IrInstr[] | undefined {
++  const i = d.get(v) as Any;
++  if (!i) return undefined;
++  if (i.kind === "string.const" || i.kind === "const" || i.kind === "dyn.undefined") return [i];
++  if (i.kind === "box" || i.kind === "coerce.to_externref") {
++    const inner = rebuild(i.value, d);
++    return inner && [...inner, i];
++  }
++  if (i.kind === "call" && i.args.length === 0 && i.target.binding.kind === "runtime" && realmIntrinsicOfHelper(i.target.binding.symbol) !== undefined)
++    return [i];
++  return undefined;
++}
++function methodName(instr: Any, d: Defs): { name: string; key: readonly IrInstr[] } | undefined {
++  if (instr.kind !== "call" || closureMethodArity(instr.target.name) === undefined) return undefined;
++  const callee = d.get(uncoerced(instr.args[1], d)) as Any;
++  if (callee?.kind !== "dyn.member_get" || callee.recv !== uncoerced(instr.args[0], d)) return undefined;
++  const key = rebuild(callee.key, d);
++  const text = key?.[0] as Any;
++  return key && text.kind === "string.const" ? { name: text.value, key } : undefined;
++}
++/** The class an operation is ranked and switched by. */
++export function operationClass(instr: IrInstr, d: Defs): string {
++  const i = instr as Any;
++  if (i.kind === "dyn.construct") return rebuild(i.callee, d) ? "construct:realm" : "construct:value";
++  if (i.kind === "dyn.eq") return i.loose ? "eq:loose" : "eq:strict";
++  if (i.kind === "dyn.member_get" || i.kind === "dyn.member_set") return i.kind + (rebuild(i.key, d) ? ":const" : ":computed");
++  if (i.kind !== "call") return i.kind;
++  if (closureMethodArity(i.target.name) !== undefined) {
++    const m = methodName(i, d);
++    return m ? "method" : rebuild(i.args[1], d) ? "call:realm" : "call:value";
++  }
++  return i.target.binding.kind === "runtime" ? "helper:" + i.target.binding.symbol.replace(/%.*/, "%") : "call:direct";
++}
++const LIFTABLE = /^(dyn\.member_get|dyn\.member_set|construct|eq:loose|method|call:realm|call:value|helper:|dyn\.instanceof|dyn\.to_string|dyn\.to_number|dyn\.typeof|dyn\.object_tag)/;
++const strip = (i: Any): Any => ({ ...i, site: undefined, alloc: undefined, result: undefined, value: i.kind === "const" || i.kind === "string.const" ? i.value : undefined });
++const staticKey = (i: Any): string =>
++  JSON.stringify(strip(i), (k, v) => (typeof v === "bigint" ? `${v}n` : ["args", "recv", "key", "callee", "lhs", "rhs", "target"].includes(k) && i.kind !== "call" ? undefined : k === "args" ? undefined : v instanceof Set ? [...v] : v));
++const hash = (s: string): string => {
++  let a = 5381, b = 52711;
++  for (let i = 0; i < s.length; i++) { a = (a * 33) ^ s.charCodeAt(i); b = (b * 31) ^ s.charCodeAt(i); }
++  return (a >>> 0).toString(36) + (b >>> 0).toString(36);
++};
++const leaf = (i: IrInstr): boolean => { let n = 0; forEachInstrDeep(i, () => n++); return n === 1; };
++
++/** `lower`, with every liftable operation of a source unit as a call. */
++export function liftingLower(
++  fn: IrFunction,
++  c: { types: Map<IrValueId, IrType>; definitions: Defs; kinds: Any; admitted: readonly CarrierKind[]; consumed: ReadonlySet<IrValueId>; stub: (instr: IrInstr) => IrInstr[] },
++  lower: (instr: IrInstr) => IrInstr[],
++): (instr: IrInstr) => IrInstr[] {
++  const template = [...templates.values()].find((t) => fn.name === t.name);
++  if (template) {
++    // The helper's own operation: what the site knew of its operands.
++    template.params.forEach((p, n) => p.kinds && c.kinds.learn(fn.params[n]!.value, p.kinds));
++    const call = [...c.definitions.values()].find((i: Any) => i.__op) as Any ?? fn.blocks[0]!.instrs.find((i: Any) => i.__op);
++    if (template.key && call) {
++      const callee = uncoerced(call.args[1], c.definitions);
++      const key = (fn.blocks[0]!.instrs.filter((i: Any) => i.__key).at(-1) as Any).result;
++      c.definitions.set(callee, { kind: "dyn.member_get", recv: uncoerced(call.args[0], c.definitions), key, result: callee, resultType: { kind: "dynamic" } } as Any);
++    }
++  }
++  const lift: Set<string> | "all" | undefined = G.__LIFT;
++  if (template && G.__IMAGE) return (instr) => ((instr as Any).__op ? c.stub(instr) : []);
++  return (instr) => {
++    const simple = leaf(instr);
++    const cls = simple ? operationClass(instr, c.definitions) : "nested";
++    if (!lift || template || !simple || !LIFTABLE.test(cls) || (lift !== "all" && !lift.has(cls))) {
++      const out = lower(instr);
++      if (G.__RANK && simple) G.__RANK(cls, count(out), fn.name);
++      return out;
++    }
++    const uses = directUses(instr);
++    if ((instr as Any).result != null && c.consumed.has((instr as Any).result)) return lower(instr);
++    const params: { type: IrType; kinds?: readonly CarrierKind[]; value: IrValueId }[] = [];
++    // Canonical: the set of helpers is finite, so an image can hold it. A constant stays one only where the operation
++    // selects its algorithm by it (a realm constructor); a site's knowledge of kinds is dropped.
++    const canon = !!G.__CANON;
++    const i = instr as Any;
++    const selects = (v: IrValueId): boolean =>
++      !canon || (v === i.callee) || (i.kind === "call" && i.args[1] === v && closureMethodArity(i.target.name) !== undefined) || (i.kind === "dyn.member_get" && v === i.key && NAMED.has((rebuild(v, c.definitions)?.[0] as Any)?.value));
++    const operands = uses.map((v) => {
++      const constant = selects(v) ? rebuild(v, c.definitions) : undefined;
++      if (constant) return constant;
++      const known = c.kinds.kindsOf(v) as readonly CarrierKind[];
++      const type = c.types.get(v)!;
++      params.push({ value: v, type, ...(type?.kind === "dynamic" && !canon && known.length < c.admitted.length ? { kinds: known } : {}) });
++      return params.length - 1;
++    });
++    if (params.some(({ type }) => !(type?.kind === "dynamic" || type?.kind === "string" || (type?.kind === "val" && ["f64", "i32", "externref"].includes(type.val.kind))))) return lower(instr);
++    const method = methodName(instr, c.definitions);
++    const resultType = (instr as Any).resultType as IrType | null;
++    const text = [staticKey(instr), JSON.stringify((instr as Any).kind === "call" ? (instr as Any).target.name : ""), ...operands.map((o) => (typeof o === "number" ? `#${o}` : o.map(staticKey).join())), ...params.map((p) => JSON.stringify([p.type, p.kinds], (k, v) => (typeof v === "bigint" ? `${v}n` : v))), method?.name ?? "", JSON.stringify(resultType)].join("|");
++    const id = hash(text);
++    const symbol = `__ir_op_${id}`;
++    if (G.__OPKEYS) G.__OPKEYS(symbol, cls, text);
++    let t = templates.get(symbol);
++    if (!t) {
++      t = { symbol, name: `__op_${cls.replace(/\W+/g, "_")}_${method?.name ?? ""}_${id}`, instr, params: params.map(({ type, kinds }) => ({ type, ...(kinds ? { kinds } : {}) })), operands, ...(method ? { key: method.key } : {}) };
++      templates.set(symbol, t);
++    }
++    if (!t.tried && !G.__IMAGE) {
++      // A refusal stays the site's; a small expansion stays in place.
++      const out = lower(instr);
++      t.tried = true;
++      const learned = (instr as Any).result == null ? undefined : (c.kinds.kindsOf((instr as Any).result) as readonly CarrierKind[]);
++      if (learned && learned.length < c.admitted.length) t.learned = learned;
++      if (count(out) <= (G.__LIFT_MIN ?? 24)) { t.inline = true; return out; }
++    } else if (t.inline) return lower(instr);
++    if (t.learned) c.kinds.learn((instr as Any).result, t.learned);
++    const type = resultType?.kind === "dynamic" ? CARRIER : resultType;
++    const site = instr.site === undefined ? {} : { site: instr.site };
++    if (G.__RANK) G.__RANK(cls + " (call)", 1, fn.name);
++    return [{ kind: "call", target: irRuntimeFuncRef(symbol), args: params.map((p) => p.value), result: (instr as Any).result ?? null, resultType: type, ...site } as Any];
++  };
++}
++
++/** The shared function of an operation symbol, lifted into `host`. */
++export function liftOperationHelper(host: LiftedFunctionHost, symbol: string) {
++  const t = templates.get(symbol);
++  if (!t) return undefined;
++  const parameters = t.params.map((p, i) => [`p${i}`, p.type] as const);
++  const resultType = (t.instr as Any).resultType as IrType | null;
++  return irUnitFuncRef(
++    liftSourceBody(host, t.name, parameters, resultType ? [resultType] : [], (builder, args) => {
++      const b = builder as Any;
++      const fresh = (type: IrType | null) => { const v = b.allocator.fresh(); if (type) b.valueTypes.set(v, type); return v as IrValueId; };
++      const put = (instrs: readonly IrInstr[], mark?: string) => {
++        let last: IrValueId = undefined as Any;
++        for (const i of instrs as readonly Any[]) {
++          const result = fresh(i.resultType);
++          b.pushInstr({ ...i, site: undefined, ...(i.alloc === undefined ? {} : { alloc: b.allocId("string", i.resultType) }), ...(i.kind === "box" || i.kind === "coerce.to_externref" ? { value: last } : {}), result, ...(mark ? { [mark]: true } : {}) });
++          last = result;
++        }
++        return last;
++      };
++      const values = t.operands.map((o) => (typeof o === "number" ? args[o]! : put(o)));
++      if (t.key) put(t.key, "__key");
++      const old = directUses(t.instr);
++      const map = new Map(old.map((v, i) => [v, values[i]!]));
++      const result = resultType ? fresh(resultType) : null;
++      const i = { ...(t.instr as Any), site: undefined, ...((t.instr as Any).alloc === undefined ? {} : { alloc: b.allocId("string", resultType) }), result, __op: true };
++      for (const f of ["value", "recv", "key", "callee", "lhs", "rhs", ...(i.kind === "dyn.instanceof" ? ["target"] : [])]) if (typeof i[f] === "number") i[f] = map.get(i[f]);
++      if (i.args) i.args = values.slice(values.length - i.args.length);
++      b.pushInstr(i);
++      builder.terminate({ kind: "return", values: result === null ? [] : [result] });
++    }),
++  );
++}
+diff --git a/src/wasm/physical/module-reservations.ts b/src/wasm/physical/module-reservations.ts
+index be8ef7f720..ba0e55aa4d 100644
+--- a/src/wasm/physical/module-reservations.ts
++++ b/src/wasm/physical/module-reservations.ts
+@@ -1018,6 +1018,18 @@ export class PhysicalModuleReservations {
+ 
+   /** Only completed, unchanged actual resources contribute to this census. */
+   seal(): PhysicalModuleCensus {
++    // PROTOTYPE #8374, throwaway: a body the image holds is a stub in its consumer.
++    if ((globalThis as any).__IMAGE)
++      for (const token of this.#tokens) {
++        if (token.kind === "function" && !this.#filledFunctions.has(token)) {
++          (token.object as any).__stub = true;
++          this.fillFunction(token, { locals: [], body: [{ op: "unreachable" }] });
++        }
++        if (token.kind === "global" && !this.#filledGlobals.has(token)) {
++          (token.object as any).__stub = true;
++          this.#filledGlobals.set(token, { init: token.object.init, text: this.#snapshot(token.object.init) });
++        }
++      }
+     this.#closePhase("filling");
+     for (const token of this.#tokens) {
+       if (token.kind === "function" && !this.#filledFunctions.has(token))
+diff --git a/src/wasm/physical/type-layout.ts b/src/wasm/physical/type-layout.ts
+index c16f32c7b8..a3c7361df7 100644
+--- a/src/wasm/physical/type-layout.ts
++++ b/src/wasm/physical/type-layout.ts
+@@ -69,6 +69,28 @@ export function indexPhysicalTypes(types: readonly TypeDef[]): PhysicalTypeTable
+   return { entries, recordRanges, explicitGroups };
+ }
+ 
++/**
++ * The definition at one flattened type index, or undefined outside the index space, without building the whole index.
++ * Reads the live records and does not check them: malformed records are {@link indexPhysicalTypes}'s to refuse.
++ */
++export function physicalTypeDefinition(
++  types: readonly TypeDef[],
++  typeIndex: number,
++): PhysicalTypeEntry["definition"] | undefined {
++  let start = 0;
++  for (const record of types) {
++    if (record.kind !== "rec") {
++      if (start === typeIndex) return record;
++      start++;
++      continue;
++    }
++    const member = record.types[typeIndex - start];
++    if (member) return member as PhysicalTypeEntry["definition"];
++    start += record.types.length;
++  }
++  return undefined;
++}
++
+ /** Plan vector entries without changing any flattened reference or explicit identity. */
+ export function planPhysicalTypeSection(
+   table: PhysicalTypeTable,
+diff --git a/src/wasm/physical/validate-module.ts b/src/wasm/physical/validate-module.ts
+index 50e01f36e7..2b51b2b7cf 100644
+--- a/src/wasm/physical/validate-module.ts
++++ b/src/wasm/physical/validate-module.ts
+@@ -10,7 +10,7 @@ import type { FuncHandle, Instr, ValType } from "../model/instructions.js";
+ import type { TypeDef, FuncTypeDef, ImportDesc, WasmExport } from "../model/module-records.js";
+ import type { PhysicalModuleStorage } from "./module-reservations.js";
+ import { STABLE_FUNC_BASE } from "./function-handles.js";
+-import { indexPhysicalTypes, planPhysicalTypeSection } from "./type-layout.js";
++import { indexPhysicalTypes, physicalTypeDefinition, planPhysicalTypeSection } from "./type-layout.js";
+ import { PreparedIrProgramInvariantError } from "../../shared/contracts/prepared-ir-program-errors.js";
+ 
+ type FlatType = Exclude<TypeDef, { kind: "rec" }>;
+@@ -31,15 +31,9 @@ function importCount(module: PhysicalModuleStorage, kind: ImportDesc["kind"]): n
+   return module.imports.filter((record) => record.desc.kind === kind).length;
+ }
+ 
+-/** Wasm rec wrappers occupy no index; each subtype/member occupies one. */
+-function flatTypes(types: readonly TypeDef[]): FlatType[] {
+-  return indexPhysicalTypes(types).entries.map((entry) => entry.definition);
+-}
+-
+ export function physicalType(module: PhysicalModuleStorage, index: number): Exclude<FlatType, { kind: "sub" }> {
+-  const flat = flatTypes(module.types);
+-  checkIndex(index, flat.length, "type");
+-  const type = flat[index]!;
++  const type = physicalTypeDefinition(module.types, index);
++  if (!type) fail(`unresolved type index ${index}`);
+   return type.kind === "sub" ? type.type : type;
+ }
+ 
+@@ -107,7 +101,7 @@ function assertType(module: PhysicalModuleStorage, type: TypeDef): void {
+ function assertCanonicalGroup(module: PhysicalModuleStorage): void {
+   const group = module.canonicalRuntimeRecGroup;
+   if (group === undefined) return;
+-  const count = flatTypes(module.types).length;
++  const count = indexPhysicalTypes(module.types).entries.length;
+   checkIndex(group.start, count, "canonical rec-group start");
+   checkIndex(group.end, count, "canonical rec-group end");
+   if (group.end < group.start || !Number.isInteger(group.abiVersion) || group.abiVersion < 1)
