@@ -41,6 +41,18 @@ export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValu
   return { base, instrs: [writeSlot(slot, proxy), walk, readSlot(slot, base, CARRIER)] };
 }
 
+/** IsCallable of the once-evaluated `proxy` (§7.2.3, §10.5.12): `then` where its ultimate target is, else `otherwise`. */
+export function whereCallableProxy(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  proxy: IrValueId,
+  then: Arm,
+  otherwise: Arm,
+): Arm {
+  const { base, instrs } = proxyBase(b, instr, proxy);
+  return (r) => [...instrs, ...whereFunction(b.functionOperations, instr, base, then, otherwise)(r)];
+}
+
 function argumentArray(b: ObjectStaticBuilders, vector: IrValueId, result: IrValueId): IrInstr[] {
   const count = b.fresh(),
     zero = b.fresh(),

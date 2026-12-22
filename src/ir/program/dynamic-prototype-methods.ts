@@ -147,13 +147,13 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   ]),
 ]);
 
-/** The rung of the one function object `id`, answering `algorithm` where the callee is it. */
 /** RegExp.prototype's methods under a well-known symbol, by the symbol. */
 const REGEXP_SYMBOL_ALGORITHMS: Readonly<Record<RegExpSymbolMethod["name"], Algorithm>> = {
   split: regexpSymbolSplit,
   match: regexpSymbolMatchOrSearch("match"),
   search: regexpSymbolMatchOrSearch("search"),
 };
+/** The rung of the one function object `id`, answering `algorithm` where the callee is it. */
 const identityRung = (
   id: string | readonly string[],
   algorithm: Algorithm,
@@ -370,9 +370,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(holdsFamily(program, "regexp")
       ? [
-          ...(objects.namesSymbol
-            ? REGEXP_SYMBOL_METHODS.map(({ name, id }) => identityRung(id, REGEXP_SYMBOL_ALGORITHMS[name], {}))
-            : []),
+          ...REGEXP_SYMBOL_METHODS.filter(({ name }) => objects.regexpSymbolMethods?.has(name)).map(({ name, id }) =>
+            identityRung(id, REGEXP_SYMBOL_ALGORITHMS[name], {}),
+          ),
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
           ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
         ]

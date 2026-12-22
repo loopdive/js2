@@ -232,6 +232,12 @@ export interface ProgramObjects {
   readonly present: boolean;
   readonly functions: boolean;
   readonly namesSymbol: boolean;
+  /**
+   * (#8389) The methods of RegExp.prototype under a well-known symbol a value may be, by the symbol's name: the source
+   * names `Symbol` and spells the name (`Symbol.match`; a String method of that name reads the same symbol), or hands
+   * `Symbol` on.
+   */
+  readonly regexpSymbolMethods?: ReadonlySet<string>;
   /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
   readonly iteratorKey?: true;
   /** (#8139) A sync generator delegates (`yield*`): a generator's `next` may answer its inner iterator's result. */
