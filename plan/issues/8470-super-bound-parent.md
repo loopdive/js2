@@ -88,3 +88,6 @@ function's `prototype` instead of its target's. The case is a row of the test.
 
 Not changed, each named at select or at run time: a proxy as parent, and a program that reads `new.target` beside a
 derived class.
+
+Where the target replaces the new.target, a `prototype` getter on the bound function runs once more than in node: the
+class's own [[Construct]] has read it already.

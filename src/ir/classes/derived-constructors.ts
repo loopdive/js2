@@ -46,6 +46,14 @@ const NEW_OBJECT = "super.object";
 const FRAME_TARGET = "super.new.target";
 const THIS_RECORD = "super.this";
 
+/** The frame in order: each entry's scope name and its parameter's. */
+const FRAME = [
+  [HERITAGE, "__heritage"],
+  [NEW_OBJECT, "__new_object"],
+  [FRAME_TARGET, "__new_target"],
+  [THIS_RECORD, "__this"],
+] as const;
+
 /** The expression of a class's `extends` clause without its parentheses, `null` included; none for a base class. */
 export function classHeritage(node: ts.ClassLikeDeclaration): ts.Expression | undefined {
   const heritage = node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
@@ -69,16 +77,15 @@ export function derivedConstructorContract(fn: ts.Node): { readonly leadingDeriv
 export const takesDerivedFrame = (fn: ts.Node, initShape: unknown): boolean =>
   initShape === undefined && isDerivedConstructor(fn);
 
+/** The types of a derived constructor's leading frame parameters ({@link derivedFrameParameters}). */
+export const DERIVED_FRAME: readonly IrType[] = FRAME.map(() => DYNAMIC);
+
 /** The scope entries of a derived constructor's leading frame parameters, which its scope starts with. */
-export function derivedFrameParameters(builder: IrFunctionBuilder) {
-  const local = (name: string, type: IrType) => ({ kind: "local" as const, value: builder.addParam(name, type), type });
-  return [
-    [HERITAGE, local("__heritage", DYNAMIC)],
-    [NEW_OBJECT, local("__new_object", DYNAMIC)],
-    [FRAME_TARGET, local("__new_target", DYNAMIC)],
-    [THIS_RECORD, local("__this", DYNAMIC)],
-  ] as const;
-}
+export const derivedFrameParameters = (builder: IrFunctionBuilder) =>
+  FRAME.map(
+    ([name, parameter]) =>
+      [name, { kind: "local" as const, value: builder.addParam(parameter, DYNAMIC), type: DYNAMIC }] as const,
+  );
 
 /** The record of a derived constructor's `this` binding, where `scope` is a derived constructor's. */
 export const derivedThisRecord = (scope: FrameScope): IrValueId | undefined => scope.get(THIS_RECORD)?.value;
@@ -116,7 +123,7 @@ export function derivedSuperCall(
   builder: IrFunctionBuilder,
   lowerArgument: (argument: ts.Expression) => IrValueId,
 ): IrValueId | undefined {
-  const frame = [HERITAGE, NEW_OBJECT, FRAME_TARGET, THIS_RECORD].map((name) => scope.get(name)?.value);
+  const frame = FRAME.map(([name]) => scope.get(name)?.value);
   if (frame.includes(undefined)) return undefined;
   const [heritage, object, newTarget, record] = frame as [IrValueId, IrValueId, IrValueId, IrValueId];
   const args = expr.arguments.map((argument) => builder.emitCoerceToExternref(lowerArgument(argument)));

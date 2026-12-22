@@ -478,7 +478,9 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
       ts.isFunctionDeclaration(node) ||
       ts.isFunctionExpression(node) ||
       ts.isArrowFunction(node) ||
-      ts.isMethodDeclaration(node)
+      ts.isMethodDeclaration(node) ||
+      // (#8329) A class's constructor and accessors are closures as its methods are.
+      (prepared && ts.isClassElement(node) && ts.isFunctionLike(node))
     ) {
       return;
     }

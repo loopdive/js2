@@ -57,6 +57,23 @@ r.push(on(Reflect.construct(N, [3], M), Array.prototype).length, new N(3).z);
 var out = r.join();`,
   ],
   [
+    "a derived class in a block, whose constructor is a closure, passes the newTarget on (#8329)",
+    `var r = [];
+function Q(a) { this.a = a; }
+var P = Q.bind(null, 7);
+P.prototype = { x: 1 };
+{
+  const k = 5;
+  class B extends P { constructor(a) { super(a); this.k = k; } }
+  class E extends B {}
+  for (const [C, target] of [[B, P], [E, P], [E, E]]) {
+    const o = Reflect.construct(C, [1], target);
+    r.push(Object.getPrototypeOf(o) === (target === P ? Q : target).prototype, o.a, o.k, o.x);
+  }
+}
+var out = r.join();`,
+  ],
+  [
     "each super(…) makes its own object",
     `var r = [], seen = [];
 class A { constructor(a) { seen.push(this); this["k" + a] = a; if (a === 1) throw 0; } }

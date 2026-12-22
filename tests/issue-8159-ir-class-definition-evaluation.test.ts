@@ -88,11 +88,6 @@ it.each([
     "class C { m([{ ...a }]) { return a; } }\nnew C().m([{}]);",
     "has an object rest element in a parameter pattern",
   ],
-  [
-    "a computed key of a class in an uncalled function",
-    "var k = 'm';\nfunction f() { class C { [k]() {} } return C; }",
-    "is declared inside a block or function",
-  ],
 ])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),
