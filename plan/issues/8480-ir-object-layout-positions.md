@@ -54,7 +54,7 @@ the programs that use them. With fixed positions that field cannot exist.
 
 Measured on 2026-12-22 against main f1df84e337:
 
-- **Bytes.** All 805 rows of the byte-identity fixture are identical. So are 21 small programs that use each carrier:
+- **Bytes.** All 805 rows of the byte-identity fixture are identical. So are 25 small programs that use each carrier:
   Date, RegExp, Map, Set, WeakMap, WeakSet, ArrayBuffer, DataView, typed arrays, array, Map and String iterators,
   promises, generators, String, Number and Boolean objects, derived constructors and the ASCII method bag.
 - **A wider object.** In a scratch copy the ordinary object got a seventh field, `null` in every new object. The same
