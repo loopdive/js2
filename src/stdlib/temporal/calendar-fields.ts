@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8520 — PrepareCalendarFields and what it feeds: the fields of a property bag, and the date that they name.
-// The fields are read in alphabetical order, which a program can observe.
+// The fields are read in alphabetical order, which a program can observe. It could observe `for … of` over a list of names
+// too, through Array.prototype[Symbol.iterator], so the loops count.
 import {
   type PropertyBag,
   toIntegerWithTruncation,
@@ -72,7 +73,8 @@ function convertField(name: string, value: unknown): number | string {
 /** PrepareCalendarFields. `names` is in alphabetical order. */
 export function prepareCalendarFields(bag: PropertyBag, names: readonly string[]): CalendarFields {
   const fields: Record<string, number | string> = {};
-  for (const name of names) {
+  for (let index = 0; index < names.length; index++) {
+    const name = names[index]!;
     const value = bag[name];
     if (value !== undefined) fields[name] = convertField(name, value);
   }
@@ -88,7 +90,8 @@ export function mergeCalendarFields(
   const merged = prepareCalendarFields(bag, names) as Record<string, unknown>;
   if (Object.keys(merged).length === 0) throw new TypeError("expected an object with at least one of its properties");
   const hasMonth = merged.month !== undefined || merged.monthCode !== undefined;
-  for (const name of names) {
+  for (let index = 0; index < names.length; index++) {
+    const name = names[index]!;
     if (merged[name] === undefined && !(name === "month" && hasMonth)) {
       merged[name] = (fields as Record<string, unknown>)[name];
     }

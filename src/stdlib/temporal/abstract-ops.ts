@@ -26,8 +26,9 @@ export function toPrimitive(input: unknown, preferredType: "number" | "string"):
     if (!isObject(result)) return result;
     throw new TypeError("Symbol.toPrimitive returned an object");
   }
-  for (const name of preferredType === "string" ? ["toString", "valueOf"] : ["valueOf", "toString"]) {
-    const method = input[name];
+  const names = preferredType === "string" ? ["toString", "valueOf"] : ["valueOf", "toString"];
+  for (let index = 0; index < names.length; index++) {
+    const method = input[names[index]!];
     if (typeof method !== "function") continue;
     const result = method.call(input);
     if (!isObject(result)) return result;
