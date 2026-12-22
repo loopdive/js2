@@ -59,9 +59,11 @@ Set, bounds). No new runtime contract, no new body.
 | `source-plain-objects.ts` | the family brings `typedArray`, whose contracts the functions call |
 | `dynamic-atomics.ts` (new, beside `dynamic-reflect.ts`) | the algorithms, keyed by name |
 | `dynamic-prototype-methods.ts` | `REALM_OBJECT_ALGORITHMS` takes both tables, Reflect's and this one |
+| `dynamic-number-steps.ts` | ToIntegerOrInfinity, on the truncation it has |
+| `builtin-method-algorithms.ts` | the type of a built-in's algorithm, which six modules spelled |
 | `dynamic-builtin-call.ts` | a call through a value reads four arguments where the program holds Atomics |
 
-ValidateIntegerTypedArray and ValidateAtomicAccess are one function each, which every algorithm runs through; the six
+ValidateIntegerTypedArray and ValidateAtomicAccess are one function each, for every function but `isLockFree`; the six
 read-modify-write functions are one algorithm with an operation each.
 
 `waitAsync` (ES2024) and `pause` (a proposal) are listed as keys the realm does not model.
@@ -90,5 +92,13 @@ files of `built-ins/Atomics/` that do not use `$262.agent`:
 | `prop-desc.js` | `Object.getOwnPropertyDescriptor(this, "Atomics")` of the global object is not modelled; `Reflect` aborts alike |
 | `wait/cannot-suspend-throws.js` | for a host whose agent cannot block (`CanBlockIsFalse`); this one answers "timed-out", which the other `wait` files need |
 | 42 more, not run | `$262.agent`: a WasmGC program has no second agent, and its arrays cannot be shared with one |
+
+The agent files stay open for these reasons (reasoning, not a measurement); the decision is the project lead's:
+
+- Wasm has no instruction that starts a thread: a host must.
+- The buffers are WasmGC arrays, which today's engines cannot share between threads. Only linear memory can be, so a
+  shared buffer would need a second representation there. #8510 plans threads the program does not see, not this.
+- `$262.agent.start` takes source text, so each agent also needs `eval` in a realm of its own.
+- The test runner's `$262.agent` throws "agent unsupported".
 
 A call through a value read three arguments of a built-in at most; `Atomics[name](a, i, v, t)` needs four.

@@ -39,6 +39,8 @@ export interface BuiltinCall {
   readonly argumentVector?: IrValueId;
   readonly detached: boolean;
 }
+/** A built-in's steps over a call of it, into the call's result. */
+export type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 
 /** (#8119) A built-in's call that a protocol step makes in place (`dynamic-iterator-protocol.ts`): no callee. */
 export type InPlaceCall = Pick<BuiltinCall, "receiver" | "args" | "detached"> & { readonly instr: IrInstr };

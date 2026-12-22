@@ -66,6 +66,7 @@ import {
   mathExtrema,
   ownProperty,
   prototypeOf,
+  type Algorithm,
   type BuiltinCall,
   type Call,
 } from "./builtin-method-algorithms.js";
@@ -131,11 +132,10 @@ export interface BuiltinRung {
   readonly ids: readonly string[];
   readonly test: (b: ObjectStaticBuilders, call: BuiltinCall) => BuiltinMethodTest;
 }
-type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /**
  * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow`, `Math.min`, `Math.max`,
- * (#7771) `JSON.parse`, (#7709) the console's output methods (#7979) the native Reflect functions and (#8540) the Atomics functions. A method
- * without one has no rung: a call of it is the run-time abort.
+ * (#7771) `JSON.parse`, (#7709) the console's output methods, (#7979) the native Reflect functions and (#8540) the
+ * Atomics functions. A method without one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   ...(["pow", "log", "atan2"] as const).map((name): [string, Algorithm] => [
