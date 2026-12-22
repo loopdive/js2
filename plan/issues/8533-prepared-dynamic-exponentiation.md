@@ -1,10 +1,11 @@
 ---
 id: 8533
 title: "IR path: `**` and `**=` on operands of any type"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: easy
@@ -59,3 +60,23 @@ Correctness criteria:
 
 Quality criteria: no code path of `src/ir/from-ast.ts` tests for `**` except the row of `emitNumberBinary`; the file
 gets shorter; no new helper beside an existing one.
+
+## Result
+
+Measured 2026-12-22, base main `eb67fb97` against this branch, `TEST262_COMPILER_PATH=ir`, target standalone, original
+harness, on one machine:
+
+| Files | Base | Branch |
+| --- | --- | --- |
+| ES2016, all 124 | 83 pass | 108 pass, none lost |
+| The other files outside `import-defer`, Temporal and `intl402` whose text uses `**` (104 listed, 90 run) | 27 pass | 27 pass, none lost |
+
+In the second row seven `exponentiation/bigint-*` files moved from the `**` refusal to `BigIntLiteral` (#8335).
+
+`src/ir/from-ast.ts` is 106 lines shorter. `tests/prepared-dynamic-exponentiation.test.ts` compares 35 results with
+node: operands of every primitive type, conversion order, a Symbol on either side, and every target of `**=`. Two tests
+that pinned the refusal are gone (`issue-7354-d1-dynamic-carrier`, `es5-dynamic-compound`).
+
+What still fails in ES2016 (16 files): 12 `Array.prototype` calls on lengths near 2^53 or on a Proxy (PRs 8517 and
+8520 cover `unshift` and `splice`), and one file each for the source text of built-in functions,
+`Iterator.prototype.chunks`, `Proxy/has/trap-is-null-target-is-proxy` and a direct `eval` in a function.
