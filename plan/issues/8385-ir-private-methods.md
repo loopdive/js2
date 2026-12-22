@@ -79,15 +79,24 @@ lowering of reference forms, no private-only copy of a method's function value, 
 
 | Run | Main cf1d8e8887 | This branch |
 | --- | --- | --- |
-| Private methods or accessors only (1,463 files) | 0 pass, by the list's definition | 1,222 pass |
+| Private methods or accessors only (1,463 files) | 0 pass, by the list's definition | 1,255 pass |
 | Guard: every seventh of 3,876 files (554, of them 194 negative tests, skipped) | 360 pass | 360 pass, none lost |
 
-- The 241 that do not pass: 233 are refused, 8 stop at a named run-time abort. The largest refusals are an object rest
-  element in a parameter pattern (47), a class inside a function or class (45, and 8 class declarations in a block or
-  function) and an `arguments` use (39).
+- The 208 that do not pass: 200 are refused, 8 stop at a named run-time abort. The largest refusals are an object rest
+  element in a parameter pattern (48), a class inside a function or class (47, and 8 class declarations in a block or
+  function) and an `arguments` use (40).
 - `scripts/prepared-byte-identity.mts`: 805 rows, identical.
-- One more private method costs about 150 bytes, a public one about 215 (11 and 51 methods); one more call of a private
-  method about 52, of a public one about 130 (1 and 11 calls).
+- Bytes for one more element (unoptimized binaries with 11 and 51 elements; 1 and 21 references). The brand check is a
+  call of a shared function, so a reference pays only for the call and the test of its answer.
+
+  | | Base class | Derived class |
+  | --- | --- | --- |
+  | Private method (a public one) | 151 (214) | 148 (214) |
+  | Private getter; getter and setter | 171; 330 | 167; 331 |
+  | Call of a private method, brand check included (of a public one) | 52 (134) | 52 (134) |
+  | Read through a getter; write through a setter; `#x in o` | 52; 56; 59 | 52; 56; 59 |
+  | The first private method of a class, once | 2,413 | 2,172 |
+
 - `classHeritage` and `isDerivedConstructor` are syntax and live in `shared/class-syntax.ts`; without that move
   `class-record.ts` and `derived-constructors.ts` would import each other.
 
