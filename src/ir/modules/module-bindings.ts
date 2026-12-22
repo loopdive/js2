@@ -2440,7 +2440,7 @@ export function makeIrLegacyModuleBindingResolver(
       (home === "dynamic" || (options.numberStorage === "f64" && updateRetypesModuleBinding(checker, declaration))
         ? ({ kind: "dynamic" } as const)
         : (scalarKind(declaredType, options) ?? scriptVarReferenceKind(home, declaration, declaredType, checker)));
-    // A Prepared lexical home can override a scalar inferred from the library signature.
+    // A dynamic lexical home overrides the scalar the checker infers from the library's signature.
     if (valueKind && lexical && ownsDynamicHome(lexical, options)) valueKind = { kind: "dynamic" };
     if (!valueKind && lexical && options.allowHostExterns === true) {
       const className = externClassNameForType(declaredType, checker, options);

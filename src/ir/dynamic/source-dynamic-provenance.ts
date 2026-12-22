@@ -32,7 +32,7 @@ import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.j
 import { heterogeneousAssignmentRetypesModuleBinding } from "../modules/heterogeneous-module-bindings.js";
 import { yieldsRight } from "../analysis/carrier-expression.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
-import { isModuleInitGlobalDeclaration } from "../modules/module-init-vars.js";
+import { isModuleInitGlobalDeclaration, moduleBindingLexicalFlags } from "../modules/module-init-vars.js";
 import type {
   IrModuleBindingDeclaration,
   IrModuleBindingResolverOptions,
@@ -121,9 +121,13 @@ export function sourceDynamicProvenance(
         annexBWritesScriptBinding(declaration.getSourceFile(), declaration.name.text))
     )
       return true;
+    // The initializer of a `let` or `const` is none of the binding's writes.
+    const initial = moduleBindingLexicalFlags(declaration) !== 0 ? declaration.initializer : undefined;
     return answeringOwnStores(
       declaration,
-      () => scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true,
+      () =>
+        (initial !== undefined && walk(initial, "may-carry")) ||
+        (scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true),
     );
   };
   const classify = irOwnedScriptVarHome(
@@ -156,14 +160,6 @@ export function sourceDynamicProvenance(
           walk(declaration.initializer, "may-carry")),
     );
 
-  // The checker infers `any` for a module-init `let`/`const`, whose storage is then an `any` binding's, as one of three
-  // type objects: `any`, the error type where it cannot type the value (a member its lib does not know), and an evolving
-  // one where a `let` has no initializer or `null`. An annotation that names no type has the error type too; it is a
-  // contract, so a dynamic value does not flow into it.
-  const inferredAny = (declaration: ts.VariableDeclaration): boolean =>
-    syntacticAnnotation(declaration) === undefined &&
-    (checker.getTypeAtLocation(declaration.name).flags & ts.TypeFlags.Any) !== 0;
-
   const bindingCarries = (node: ts.Identifier, question: Question): boolean => {
     if (readsScriptVarProperty?.(node)) return true;
     // A pristine TypedArray constructor is a realm function value. Preserve its carrier through local aliases
@@ -184,7 +180,7 @@ export function sourceDynamicProvenance(
     // `var` nested in top-level code. Any other variable is a local.
     if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads"))
       return question === "in-function" ? locals.carries(declaration) : localCarries(declaration);
-    return question === "may-carry" && (bindingHome(declaration) === "dynamic" || inferredAny(declaration));
+    return question === "may-carry" && bindingHome(declaration) === "dynamic";
   };
   const callCarries = (call: ts.CallExpression): boolean => {
     const callee = sourceFunctionCallee(checker, call);

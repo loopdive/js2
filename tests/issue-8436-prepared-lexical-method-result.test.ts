@@ -1,0 +1,50 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8436) A top-level `let` or `const` without an annotation whose initializer is a dynamic value holds that value, whatever
+// type the checker gives it: the boolean, number or string a realm method returns is a dynamic value.
+import { expect, it } from "vitest";
+import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+it("the result of a realm method keeps its kind when read, returned, updated and passed on, as in node", async () => {
+  await agreesWithNode(
+    `
+var log = [];
+const has = new Set([1, 2]).has(2);
+const missing = new Map().has("k");
+const index = "abcabc".indexOf("c");
+const part = "abcabc".substring(1, 3);
+const utc = Date.UTC(1970, 0, 2);
+let count = "abc".indexOf("b");
+let text = "abc".substring(1);
+function read() { return [typeof has, has, missing, index, part, utc].join("/"); }
+function negate() { return !has; }
+function next() { count += 1; count++; text += "!"; return count; }
+function pass(value) { return typeof value + value; }
+log.push(read(), negate(), next(), text, typeof count, pass(has), pass(index), pass(part));
+log.push(has === true, missing === false, index + 1, has ? "yes" : "no", missing ? "yes" : "no");
+var out = log.join();`,
+    true,
+    runnerOptions(),
+  );
+}, 180_000);
+
+it("a read before the declaration is a ReferenceError, as in node", async () => {
+  await agreesWithNode(
+    `
+var log = [];
+function early() { return has; }
+try { early(); } catch (error) { log.push(error.name); }
+const has = new Set([1]).has(1);
+log.push(early());
+var out = log.join();`,
+    true,
+    runnerOptions(),
+  );
+}, 180_000);
+
+it("an annotated binding is a contract and stays refused", async () => {
+  const source = `const has: boolean = (new Set([1]) as any).has(1); function read() { return has; } read();`;
+  expect(await refusal(source, { ...runnerOptions(), fileName: "test.ts" })).toContain(
+    "local 'has' annotated as i32 but initializer is dynamic",
+  );
+}, 60_000);
