@@ -94,13 +94,12 @@ function withoutAnnotations(text: string): string {
 /** AnnotatedTime. Without its designator, a time that could be a month and day or a year and month is an error. */
 function parseAnnotatedTime(text: string): ParsedDateTime | undefined {
   const cursor = { text, position: 0 };
-  const hasDesignator = takeCharacter(cursor, "T");
+  takeCharacter(cursor, "T");
   const parsed = parseTimeAndRest(cursor, undefined);
   if (parsed === undefined || parsed.offset === UTC_DESIGNATOR) return undefined;
   const timeText = withoutAnnotations(text);
-  const partialDate = parseYearMonth(timeText) || parseMonthDay(timeText);
-  if (!hasDesignator && partialDate !== undefined) return undefined;
-  return parsed;
+  const isAmbiguous = parseYearMonth(timeText) !== undefined || parseMonthDay(timeText) !== undefined;
+  return isAmbiguous ? undefined : parsed;
 }
 
 /** AnnotatedDateTime, with or without a time. */
