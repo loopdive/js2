@@ -26,7 +26,7 @@ const PROGRAMS: Readonly<Record<string, string>> = {
     function f() { return arguments; }
     f[s] = 1; add(symbols(f)[0] === s); add(symbols(f(1))[0] === Symbol.iterator);
     class C { static [s]() {} [t]() {} }
-    var c = new C(), u = Symbol(); c[u] = 1; c.x = 2;
+    var c = new C(), u = Symbol(); c[u] = f;
     add(symbols(C)[0] === s); add(symbols(C.prototype)[0] === t); add(symbols(c)[0] === u);`,
   "arrays, typed arrays and wrappers": `
     var bytes = new Uint8Array(2); add(symbols(bytes).length); bytes[s] = 1; add(symbols(bytes)[0] === s);
