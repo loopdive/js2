@@ -119,14 +119,18 @@ describe("#8584 resource keys from content", () => {
     const letters = "var a = /a+/g; if (a.lastIndex !== 0) throw a;";
     const one = await ledger("one.js", letters);
     const same = await ledger("same.js", `var n = 1; ${letters}`);
-    const other = await ledger("other.js", letters.replace("/a+/g", "/a+/i"));
+    const flags = await ledger("flags.js", letters.replace("/a+/g", "/a+/i"));
+    const pattern = await ledger("pattern.js", letters.replace("/a+/g", "/b+/g"));
+    const two = await ledger("two.js", `${letters} var b = /b+/g; if (b.lastIndex !== 0) throw b;`);
+    const reversed = await ledger("reversed.js", `var b = /b+/g; if (b.lastIndex !== 0) throw b; ${letters}`);
     const numbered = (keys: Iterable<string>) => [...keys].filter((key) => key.includes(":regexp:matcher:")).sort();
     const wrap = (keys: Iterable<string>) => [...keys].filter((key) => key.endsWith(":regexp:wrap"));
     expect(numbered(one.keys())).toHaveLength(2);
     expect(numbered(same.keys())).toEqual(numbered(one.keys()));
-    for (const key of numbered(other.keys())) expect(one.has(key)).toBe(false);
+    const tables = [one, flags, pattern, two, reversed];
+    expect(new Set(tables.flatMap((table) => numbered(table.keys()))).size).toBe(2 * tables.length);
     expect(wrap(one.keys())).toHaveLength(1);
-    expect(wrap(other.keys())).toEqual(wrap(one.keys()));
+    for (const table of tables) expect(wrap(table.keys())).toEqual(wrap(one.keys()));
   });
 
   it("keeps the brand of a value in the key", async () => {

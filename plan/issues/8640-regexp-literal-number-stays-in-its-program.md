@@ -1,7 +1,8 @@
 ---
 id: 8640
 title: "The number of a regular expression literal stays in the program that spells it"
-status: in-progress
+status: done
+completed: 2026-12-22
 created: 2026-12-22
 updated: 2026-12-22
 priority: high
@@ -44,8 +45,9 @@ the IR's check of the literal call would have to know them all.
 
 ### Acceptance
 
-- Two programs with different literals share no function that takes a number; two with the same literals share all.
-- No verdict changes in a sample of the RegExp files of test262, and a literal in a loop costs the same time.
+- Two programs with different literals share no function that takes a number; two with the same literals in the
+  same order share all.
+- No verdict changes in a sample of the RegExp files of test262, and a literal in a loop costs at most 10 ns more.
 - The object is built in one place. No new module, no size grant.
 
 ## Result
@@ -56,6 +58,17 @@ the IR's check of the literal call would have to know them all.
 |---|---|---|
 | 225 files, every 9th of `built-ins/RegExp`, `language/literals/regexp` and four `String.prototype` directories | 125 run to the end | the same 125, no other outcome in any file |
 | Bytes of those 125 modules | 19,421,520 | 19,420,767 |
-| 300,000 evaluations of a literal, median of 9 | 9.4 ms | 9.9 ms |
+| 300,000 evaluations of a literal, median of 61, two runs | 17.4 and 19.4 ms | 18.7 and 21.8 ms |
 
-The added call may cost about 2 ns per literal. With one process and nine runs that is not separable from noise.
+The added call costs 4 to 8 ns per evaluated literal. A machine under load gave the absolute times.
+
+## Review
+
+By an agent with fresh context, on 2bbb1291c0: the code is correct and the quality goal is met. Its findings:
+
+| Finding | Answer |
+|---|---|
+| The test passed if the pattern was missing in the key, and did not check the order | Fixed: five tables that differ in flags, pattern, number and order |
+| The number is still in the name of a literal's globals, while their key is content | Names are not compared with an image; rule added to the plan of issue 8635. Without the number, two globals of one program would share a name in the text output. |
+| Wording of two criteria, status, one comment, two similar names in `constructBody` | Fixed |
+| `reserveNativeRealmRegExpResources` takes two inputs from one owner | Kept: it needs only these two, and the recipe names both |

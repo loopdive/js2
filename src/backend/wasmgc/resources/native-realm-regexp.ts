@@ -55,7 +55,7 @@ const LAST_INDEX_DESCRIPTOR =
   DESCRIPTOR_WORD.configurableSpecified |
   DESCRIPTOR_WORD.hasValue;
 
-/** (#8640) `create` takes the number of a literal in the table of `createMatcher`, so it is another one per table. */
+/** (#8640) `create` takes the number of a literal in the table of `createMatcher`, so each table has its own `create`. */
 const createKey = (key: string, createMatcher: string) => `${key}:create:${createMatcher}`;
 
 export function declareNativeRealmRegExpResources(
@@ -215,7 +215,7 @@ export interface NativeRealmRegExpConstruction {
 function constructBody(
   compiler: NativeRegExpPatternCompiler,
   d: NativeRealmRegExpConstruction,
-  wrapper: TypeReservation,
+  carrier: TypeReservation,
   wrap: FunctionReservation,
 ): { locals: LocalDef[]; body: Instr[] } {
   const [bits, pattern, matcher] = [2, 3, 4];
@@ -239,15 +239,15 @@ function constructBody(
   const sourcePattern: Instr[] = [
     { op: "local.get", index: 0 },
     { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: wrapper.typeIndex },
+    { op: "ref.test", typeIdx: carrier.typeIndex },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: 0 },
         { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: wrapper.typeIndex },
-        { op: "struct.get", typeIdx: wrapper.typeIndex, fieldIdx: REALM_REGEXP_MATCHER_FIELD },
+        { op: "ref.cast", typeIdx: carrier.typeIndex },
+        { op: "struct.get", typeIdx: carrier.typeIndex, fieldIdx: REALM_REGEXP_MATCHER_FIELD },
         { op: "local.set", index: matcher },
         ...answerIf(
           [
