@@ -6,11 +6,9 @@ import { expect, it } from "vitest";
 import { failingTemporalFiles } from "./helpers/temporal-test262.js";
 
 it.skipIf(!existsSync(new URL("../test262/harness/assert.js", import.meta.url)))(
-  "passes every PlainYearMonth file but the one that calls Temporal.ZonedDateTime.from",
+  "passes every PlainYearMonth file",
   () => {
-    const { count, failures } = failingTemporalFiles("PlainYearMonth");
-    expect(count).toBe(509);
-    expect(Object.keys(failures)).toEqual(["prototype/with/yearmonthlike-invalid.js"]);
+    expect(failingTemporalFiles("PlainYearMonth")).toEqual({ count: 509, failures: {} });
   },
   120_000,
 );

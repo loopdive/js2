@@ -18,11 +18,13 @@ import {
   compareTimeDuration,
   nearestQuotient,
   negateTimeDuration,
+  roundTimeDuration,
   roundTimeDurationToUnit,
   timeDurationSign,
   totalTimeDuration,
 } from "./time-duration.js";
 import { MIDNIGHT, differenceTime } from "./time-record.js";
+import { getEpochNanosecondsFor } from "./time-zone.js";
 import {
   type DateUnit,
   SECONDS_PER_DAY,
@@ -48,9 +50,21 @@ export interface Rounding {
 
 const NO_TIME: TimeDuration = { seconds: 0, nanoseconds: 0 };
 
+/** The start of a relative duration. With a time zone, every date from it on must be an exact time. */
+export interface RelativeOrigin extends PlainDateTimeSlots {
+  readonly timeZone?: string;
+}
+
 /** The exact time `duration` after `origin`. */
-function epochAfter(origin: PlainDateTimeSlots, duration: DurationRecord): EpochNanoseconds {
-  return getUTCEpochNanoseconds(calendarDateAdd(origin.calendar, origin.isoDate, duration, "constrain"), origin.time);
+function epochAfter(origin: RelativeOrigin, duration: DurationRecord): EpochNanoseconds {
+  const { isoDate, time, calendar, timeZone } = origin;
+  const later = calendarDateAdd(calendar, isoDate, duration, "constrain");
+  return timeZone === undefined ? getUTCEpochNanoseconds(later, time) : getEpochNanosecondsFor(timeZone, later, time);
+}
+
+/** Whether the length of `unit` depends on the date: that of a day does as soon as there is a time zone. */
+function hasIrregularLength(unit: TemporalUnit, origin: RelativeOrigin): boolean {
+  return isCalendarUnit(unit) || (unit === "day" && origin.timeZone !== undefined);
 }
 
 /** `date` with `amount` of `unit` and nothing below that unit. */
@@ -63,7 +77,7 @@ function withUnit(date: DurationRecord, unit: TemporalUnit, amount: number): Dur
 }
 
 /** The whole units in a date duration. The days count as weeks too, as many as they make after the years and months. */
-function wholeUnits(date: DurationRecord, unit: TemporalUnit, origin: PlainDateTimeSlots): number {
+function wholeUnits(date: DurationRecord, unit: TemporalUnit, origin: RelativeOrigin): number {
   if (unit === "year") return date.years;
   if (unit === "month") return date.months;
   if (unit === "day") return date.days;
@@ -88,7 +102,7 @@ interface NudgeWindow {
 /** ComputeNudgeWindow for the multiple `lower`. */
 function computeNudgeWindow(
   date: DurationRecord,
-  origin: PlainDateTimeSlots,
+  origin: RelativeOrigin,
   unit: TemporalUnit,
   lower: number,
   step: number,
@@ -104,7 +118,7 @@ function findNudgeWindow(
   direction: number,
   date: DurationRecord,
   destination: EpochNanoseconds,
-  origin: PlainDateTimeSlots,
+  origin: RelativeOrigin,
   increment: number,
   unit: TemporalUnit,
 ): NudgeWindow {
@@ -136,7 +150,7 @@ function nudgeToCalendarUnit(
   direction: number,
   date: DurationRecord,
   destination: EpochNanoseconds,
-  origin: PlainDateTimeSlots,
+  origin: RelativeOrigin,
   rounding: Rounding,
 ): NudgeResult {
   const { roundingIncrement: increment, smallestUnit, roundingMode } = rounding;
@@ -150,6 +164,27 @@ function nudgeToCalendarUnit(
     (timeDurationSign(part) !== 0 && roundsToUpper(compareTimeDuration(part, rest), isOdd, mode));
   if (isUp) return { duration: { date: window.end, time: NO_TIME }, epoch: window.endEpoch, didExpand: true };
   return { duration: { date: window.start, time: NO_TIME }, epoch: window.startEpoch, didExpand: window.isShifted };
+}
+
+/** NudgeToZonedTime. The end of the day after the date part must be an exact time, also where it is not reached. */
+function nudgeToZonedTime(
+  direction: number,
+  duration: InternalDuration,
+  origin: RelativeOrigin,
+  rounding: Rounding,
+): NudgeResult {
+  const { roundingIncrement: increment, smallestUnit, roundingMode } = rounding;
+  const { date } = duration;
+  const nextDate = withUnit(date, "day", date.days + direction);
+  const start = epochAfter(origin, date);
+  const end = epochAfter(origin, nextDate);
+  const time = roundTimeDuration(duration.time, increment, smallestUnit as TimeUnit, roundingMode);
+  // The specification rounds this once more. A day of 24 hours is a multiple of the increment, so nothing would change.
+  const beyondDay = addTimeDuration(time, addTimeDuration(start, negateTimeDuration(end)));
+  if (timeDurationSign(beyondDay) === -direction) {
+    return { duration: { date, time }, epoch: addTimeDuration(start, time), didExpand: false };
+  }
+  return { duration: { date: nextDate, time: beyondDay }, epoch: addTimeDuration(end, beyondDay), didExpand: true };
 }
 
 /** NudgeToDayOrTime. */
@@ -175,7 +210,7 @@ function nudgeToDayOrTime(
 function bubbleRelativeDuration(
   direction: number,
   nudged: NudgeResult,
-  origin: PlainDateTimeSlots,
+  origin: RelativeOrigin,
   largestUnit: TemporalUnit,
   smallestUnit: TemporalUnit,
 ): InternalDuration {
@@ -202,15 +237,20 @@ function internalDurationSign(duration: InternalDuration): number {
 export function roundRelativeDuration(
   duration: InternalDuration,
   destination: EpochNanoseconds,
-  origin: PlainDateTimeSlots,
+  origin: RelativeOrigin,
   largestUnit: TemporalUnit,
   rounding: Rounding,
 ): InternalDuration {
   const { smallestUnit } = rounding;
   const direction = internalDurationSign(duration) < 0 ? -1 : 1;
-  const nudged = isCalendarUnit(smallestUnit)
-    ? nudgeToCalendarUnit(direction, duration.date, destination, origin, rounding)
-    : nudgeToDayOrTime(duration, destination, largestUnit, rounding);
+  let nudged: NudgeResult;
+  if (hasIrregularLength(smallestUnit, origin)) {
+    nudged = nudgeToCalendarUnit(direction, duration.date, destination, origin, rounding);
+  } else if (origin.timeZone !== undefined) {
+    nudged = nudgeToZonedTime(direction, duration, origin, rounding);
+  } else {
+    nudged = nudgeToDayOrTime(duration, destination, largestUnit, rounding);
+  }
   if (!nudged.didExpand || smallestUnit === "week") return nudged.duration;
   const startUnit = largerOfTwoTemporalUnits(smallestUnit, "day");
   return bubbleRelativeDuration(direction, nudged, origin, largestUnit, startUnit);
@@ -233,7 +273,7 @@ export function differenceISODateWithRounding(
 }
 
 /** DifferenceISODateTime. */
-function differenceISODateTime(
+export function differenceISODateTime(
   one: PlainDateTimeSlots,
   two: PlainDateTimeSlots,
   largestUnit: TemporalUnit,
@@ -266,13 +306,16 @@ export function differencePlainDateTimeWithRounding(
   return roundRelativeDuration(difference, destination, one, largestUnit, rounding);
 }
 
-/** The total that NudgeToCalendarUnit gives for an increment of 1. */
-function totalCalendarUnits(
+/** TotalRelativeDuration for the duration from `origin` to the exact time `destination`. */
+export function totalRelativeDuration(
   duration: InternalDuration,
   destination: EpochNanoseconds,
-  origin: PlainDateTimeSlots,
+  origin: RelativeOrigin,
   unit: TemporalUnit,
 ): number {
+  if (!hasIrregularLength(unit, origin)) {
+    return totalTimeDuration(add24HourDays(duration.time, duration.date.days), unit as TimeUnit | "day");
+  }
   const direction = internalDurationSign(duration) < 0 ? -1 : 1;
   const window = findNudgeWindow(direction, duration.date, destination, origin, 1, unit);
   const { part, length } = progressInWindow(direction, window, destination);
@@ -280,7 +323,7 @@ function totalCalendarUnits(
   return direction * nearestQuotient(abs(window.lower), part, length);
 }
 
-/** DifferencePlainDateTimeWithTotal, with TotalRelativeDuration in it. */
+/** DifferencePlainDateTimeWithTotal. */
 export function differencePlainDateTimeWithTotal(
   one: PlainDateTimeSlots,
   two: PlainDateTimeSlots,
@@ -289,9 +332,6 @@ export function differencePlainDateTimeWithTotal(
   if (compareISODateTime(one, two) === 0) return 0;
   requireISODateTimeWithinLimits(one);
   requireISODateTimeWithinLimits(two);
-  const difference = differenceISODateTime(one, two, unit);
-  if (isCalendarUnit(unit)) {
-    return totalCalendarUnits(difference, getUTCEpochNanoseconds(two.isoDate, two.time), one, unit);
-  }
-  return totalTimeDuration(add24HourDays(difference.time, difference.date.days), unit as TimeUnit | "day");
+  const destination = getUTCEpochNanoseconds(two.isoDate, two.time);
+  return totalRelativeDuration(differenceISODateTime(one, two, unit), destination, one, unit);
 }

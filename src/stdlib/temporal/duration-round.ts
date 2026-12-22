@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8516 — sums, comparisons, rounding and totals of durations. A day has 24 hours here. The units above
-// it have a length only relative to a date.
+// #8516 — sums, comparisons, rounding and totals of durations. Without a start a day has 24 hours, and the units above it
+// have no length.
 import { type PropertyBag, valueOr } from "./abstract-ops.js";
 import { calendarDateAdd } from "./calendar-date.js";
 import { temporalDurationFromInternal } from "./duration-balance.js";
@@ -10,9 +10,15 @@ import {
   ZERO_DURATION,
   createDateDuration,
   defaultTemporalLargestUnit,
+  hasDatePart,
   hasSameComponents,
 } from "./duration-record.js";
-import { differencePlainDateTimeWithRounding, differencePlainDateTimeWithTotal } from "./duration-relative.js";
+import {
+  type InternalDuration,
+  type Rounding,
+  differencePlainDateTimeWithRounding,
+  differencePlainDateTimeWithTotal,
+} from "./duration-relative.js";
 import { isoDateToEpochDays } from "./iso-calendar.js";
 import { addDurationToISODateTime } from "./iso-date-time.js";
 import { abs } from "./mathematical.js";
@@ -25,7 +31,7 @@ import {
   validateTemporalRoundingIncrement,
   validateTemporalUnitValue,
 } from "./options.js";
-import { getTemporalRelativeToOption } from "./relative-to.js";
+import { type RelativeTo, getTemporalRelativeToOption } from "./relative-to.js";
 import type { PlainDateSlots, PlainDateTimeSlots } from "./slots.js";
 import {
   type TimeDuration,
@@ -46,6 +52,11 @@ import {
   maximumTemporalDurationRoundingIncrement,
   temporalUnitCategory,
 } from "./units.js";
+import {
+  addZonedDateTime,
+  differenceZonedDateTimeWithRounding,
+  differenceZonedDateTimeWithTotal,
+} from "./zoned-arithmetic.js";
 
 function rejectCalendarUnit(unit: TemporalUnit): void {
   if (isCalendarUnit(unit)) throw new RangeError(`the length of a ${unit} depends on relativeTo`);
@@ -86,7 +97,12 @@ export function compareDurations(one: DurationRecord, two: DurationRecord, optio
   const relativeTo = getTemporalRelativeToOption(options);
   if (hasSameComponents(one, two)) return 0;
   if (relativeTo === undefined) largestFixedUnit(one, two);
-  return compareTimeDuration(toComparableTime(one, relativeTo), toComparableTime(two, relativeTo));
+  else if (relativeTo.zoned !== undefined && (hasDatePart(one) || hasDatePart(two))) {
+    const oneEnd = addZonedDateTime(relativeTo.zoned, one, "constrain");
+    return compareTimeDuration(oneEnd, addZonedDateTime(relativeTo.zoned, two, "constrain"));
+  }
+  const plain = relativeTo === undefined ? undefined : relativeTo.plain;
+  return compareTimeDuration(toComparableTime(one, plain), toComparableTime(two, plain));
 }
 
 function midnightOf(relativeTo: PlainDateSlots): PlainDateTimeSlots {
@@ -96,6 +112,31 @@ function midnightOf(relativeTo: PlainDateSlots): PlainDateTimeSlots {
 /** The date and time `duration` after midnight of `relativeTo`. */
 function addToMidnight(relativeTo: PlainDateSlots, duration: DurationRecord): PlainDateTimeSlots {
   return addDurationToISODateTime(midnightOf(relativeTo), duration, "constrain");
+}
+
+/** The steps of round for a duration with a start. */
+function roundRelativeTo(
+  duration: DurationRecord,
+  relativeTo: RelativeTo,
+  largestUnit: TemporalUnit,
+  rounding: Rounding,
+): InternalDuration {
+  const { plain, zoned } = relativeTo;
+  if (zoned === undefined) {
+    const target = addToMidnight(plain, duration);
+    return differencePlainDateTimeWithRounding(midnightOf(plain), target, largestUnit, rounding);
+  }
+  const target = addZonedDateTime(zoned, duration, "constrain");
+  return differenceZonedDateTimeWithRounding(zoned, target, largestUnit, rounding);
+}
+
+/** The steps of total for a duration with a start. */
+function totalRelativeTo(duration: DurationRecord, relativeTo: RelativeTo, unit: TemporalUnit): number {
+  const { plain, zoned } = relativeTo;
+  if (zoned === undefined) {
+    return differencePlainDateTimeWithTotal(midnightOf(plain), addToMidnight(plain, duration), unit);
+  }
+  return differenceZonedDateTimeWithTotal(zoned, addZonedDateTime(zoned, duration, "constrain"), unit);
 }
 
 /** Temporal.Duration.prototype.round, up to the creation of the object, which checks the range. */
@@ -125,9 +166,8 @@ export function roundDuration(duration: DurationRecord, roundTo: unknown): Durat
     throw new RangeError("an increment of a date unit needs the same unit as largestUnit");
   }
   if (relativeTo !== undefined) {
-    const target = addToMidnight(relativeTo, duration);
     const rounding = { roundingIncrement: increment, smallestUnit, roundingMode };
-    const { date, time } = differencePlainDateTimeWithRounding(midnightOf(relativeTo), target, largestUnit, rounding);
+    const { date, time } = roundRelativeTo(duration, relativeTo, largestUnit, rounding);
     return temporalDurationFromInternal(date, time, largestUnit);
   }
   rejectCalendarUnit(existingLargestUnit);
@@ -143,9 +183,7 @@ export function totalDuration(duration: DurationRecord, totalOf: unknown): numbe
   const relativeTo = getTemporalRelativeToOption(options);
   const unit = validateTemporalUnitValue(getUnitOrOption(totalOf, options, "unit"), "datetime");
   if (unit === undefined) throw new RangeError("unit is required");
-  if (relativeTo !== undefined) {
-    return differencePlainDateTimeWithTotal(midnightOf(relativeTo), addToMidnight(relativeTo, duration), unit);
-  }
+  if (relativeTo !== undefined) return totalRelativeTo(duration, relativeTo, unit);
   rejectCalendarUnit(defaultTemporalLargestUnit(duration));
   rejectCalendarUnit(unit);
   return totalTimeDuration(timeDurationWith24HourDays(duration), unit as TimeUnit | "day");

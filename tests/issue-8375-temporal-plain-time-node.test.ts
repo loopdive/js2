@@ -7,15 +7,9 @@ import { expect, it } from "vitest";
 import { failingTemporalFiles } from "./helpers/temporal-test262.js";
 
 it.skipIf(!existsSync(new URL("../test262/harness/assert.js", import.meta.url)))(
-  "passes every PlainTime file but one that needs missing types",
+  "passes every PlainTime file",
   () => {
-    expect(failingTemporalFiles("PlainTime")).toEqual({
-      count: 493,
-      failures: {
-        // It calls `from` of ZonedDateTime, which does not have it yet.
-        "prototype/with/plaintimelike-invalid.js": "Temporal.ZonedDateTime.from is not a function",
-      },
-    });
+    expect(failingTemporalFiles("PlainTime")).toEqual({ count: 493, failures: {} });
   },
   120_000,
 );

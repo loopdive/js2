@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { failingTemporalFiles } from "./helpers/temporal-test262.js";
 
 it.skipIf(!existsSync(new URL("../test262/harness/assert.js", import.meta.url)))(
-  "passes every PlainDateTime file but the one that calls Temporal.ZonedDateTime.from",
+  "passes every PlainDateTime file but the one that calls Temporal.Now",
   () => {
     const { count, failures } = failingTemporalFiles("PlainDateTime");
     expect(count).toBe(773);
