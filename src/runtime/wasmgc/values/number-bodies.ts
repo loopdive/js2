@@ -160,6 +160,30 @@ export function buildUnboxNumberBody(
   ];
 }
 
+/**
+ * (#8515) `__unbox_number` of the Prepared path: a Number's two carriers here, any other value through `rest`
+ * (`buildUnboxNumberBody`). An engine inlines a callee only while the caller's size allows it, so the unboxer a hot
+ * loop calls holds nothing but what a Number needs.
+ */
+export function buildUnboxNumberOrBody(boxNumStructIdx: number, rest: FuncHandle): Instr[] {
+  const any: Instr[] = [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }];
+  const ifHeld = (typeIdx: number, read: Instr[]): Instr[] => [
+    ...any,
+    { op: "ref.test", typeIdx },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [...any, { op: "ref.cast", typeIdx }, ...read, { op: "return" }],
+    },
+  ];
+  return [
+    ...ifHeld(-20, [{ op: "i31.get_s" }, { op: "f64.convert_i32_s" }]),
+    ...ifHeld(boxNumStructIdx, [{ op: "struct.get", typeIdx: boxNumStructIdx, fieldIdx: 0 }]),
+    { op: "local.get", index: 0 },
+    { op: "call", funcIdx: rest },
+  ];
+}
+
 // 8. __typeof_number(externref) -> i32 — `ref.test $box_number_struct`.
 export function buildTypeofNumberBody(boxNumStructIdx: number): Instr[] {
   return [

@@ -27,6 +27,7 @@ import {
   buildBoxNumberBody,
   buildBoxNumberLocals,
   buildUnboxNumberBody,
+  buildUnboxNumberOrBody,
   buildUnboxNumberLocals,
   buildTypeofNumberBody,
   type NativeNumberStringConversion,
@@ -91,6 +92,13 @@ export function declareNativeValueResources(anchor: NativeValueResourcePlan["anc
       name: "__typeof_number",
       signature: isNumber,
     },
+    {
+      key: key("unbox-number-rest"),
+      role: ["values", "unbox-number-rest"],
+      space: "function",
+      name: "__unbox_number_rest",
+      signature: unbox,
+    },
   ];
   const reserve = (row: NativeStringValueDeclaration): NativeStringValueReservationStep => ({
     phase: "resources",
@@ -128,6 +136,8 @@ export interface NativeValueReservations {
   readonly functions: {
     readonly boxNumber: FunctionReservation;
     readonly unboxNumber: FunctionReservation;
+    /** ToNumber of a primitive that is no Number, which `unboxNumber` leaves to it. */
+    readonly unboxNumberRest: FunctionReservation;
     readonly isNumber: FunctionReservation;
   };
 }
@@ -179,11 +189,12 @@ export function reserveNativeValueResources(
   const boxedBoolean = requireNativeDeclaredReservation(records, key("boolean"), "type");
   const boxNumber = requireNativeDeclaredReservation(records, key("box-number"), "function");
   const unboxNumber = requireNativeDeclaredReservation(records, key("unbox-number"), "function");
+  const unboxNumberRest = requireNativeDeclaredReservation(records, key("unbox-number-rest"), "function");
   const isNumber = requireNativeDeclaredReservation(records, key("typeof-number"), "function");
   const result = Object.freeze({
     types: Object.freeze({ anyValue, boxedNumber, boxedBoolean }),
     globals: Object.freeze({ undefined: undefinedValue }),
-    functions: Object.freeze({ boxNumber, unboxNumber, isNumber }),
+    functions: Object.freeze({ boxNumber, unboxNumber, unboxNumberRest, isNumber }),
   });
   owners.set(result, {
     tx,
@@ -279,6 +290,10 @@ export function fillNativeValueResources(
     body: buildBoxNumberBody(boxedNumber.typeIndex),
   });
   tx.fillFunction(reservations.functions.unboxNumber, {
+    locals: [],
+    body: buildUnboxNumberOrBody(boxedNumber.typeIndex, reservations.functions.unboxNumberRest.handle),
+  });
+  tx.fillFunction(reservations.functions.unboxNumberRest, {
     locals: buildUnboxNumberLocals(),
     body: buildUnboxNumberBody(boxedNumber.typeIndex, boxedBoolean.typeIndex, conversion),
   });
