@@ -17,9 +17,10 @@ depends_on: [8349]
 related: [7525, 7526, 7732, 8335, 8378]
 loc-budget-allow:
   - src/ir/from-ast.ts
-  # 2026-12-22 (#8377): +19 lines on top of #8335's and #8349's: the calls of the BigInt lowerings at the sites that
+  # 2026-12-22 (#8377): +35 lines on top of #8335's and #8349's: the calls of the BigInt lowerings at the sites that
   # own the operand values (prefix operator, `++`/`--`, the compound step, `**` and `**=` on a dynamic slot), less
-  # three refusal lines. The lowerings themselves are src/ir/dynamic/bigint-operators.ts.
+  # three refusal lines, and the BigInt question of the int32 fast paths (`isI32Pure`, `bigIntOperandsOf`). The
+  # lowerings themselves are src/ir/dynamic/bigint-operators.ts.
 ---
 
 # #8377 — the remaining BigInt operators on the Prepared path
@@ -132,3 +133,45 @@ as they did at the base. They hold no operator of this issue.
 
 After the fix (census as above, `--jobs 2`, both lists): 336 BigInt files 144 pass, 640-file list 402 pass and 238
 skipped; no file changed its verdict against the run before the fix.
+
+## Re-check (2026-12-22, at dd1f30375b): NOT MET for compile time and one test, fixed
+
+1. **Compile time.** The BigInt question of the fix above walked a whole subtree and asked the checker at every node,
+   again at every nesting level. Now:
+   - a program that holds no BigInt asks nothing: the int32 fast paths get their predicate through
+     `bigIntOperandsOf`, which is `undefined` unless `holdsBigInts()` (#8349's resolver answer);
+   - with a BigInt, `computesWithBigInt` keeps its answer per node, and asks the checker only at operands that are
+     not operators themselves. Typing a nested operator makes the checker type everything below it again, which was
+     the quadratic part; an operator's answer is its operands'.
+
+   Compile time in seconds of `function f() { var a = 1; return (a<<0)|(a<<1)|…; }` with n terms, without and with
+   `var big = 1n;` in the program (own script over the Prepared entry, `node --stack-size=6000`, best of 2, on a
+   machine under a load above 50, so the absolute figures are high):
+
+   | n | before this PR (6b31dc6c31) | re-checked head (dd1f30375b) | now |
+   |---|---|---|---|
+   | 100 | 0.07 / 0.05 | 0.18 / 0.14 | 0.09 / 0.05 |
+   | 200 | 0.09 / 0.08 | 0.60 / 0.58 | 0.10 / 0.09 |
+   | 400 | 0.18 / 0.18 | 3.14 / 2.99 | 0.21 / 0.21 |
+   | 800 | 0.49 / 0.49 | 25.21 / 21.72 | 0.57 / 0.56 |
+
+   Two things this table does not cover, both measured and neither from this fix:
+   - the same chain at module level (`var a = 1; var r = (a<<0)|…;`) is far from linear before this PR already:
+     115 s for 800 terms at 6b31dc6c31, 113 s now (190 s at the re-checked head);
+   - a chain of BigInt operators (`(a<<0n)|(a<<1n)|…` over `var a = 1n`) takes 0.33 / 0.57 / 1.8 / 8.8 s for
+     100 / 200 / 400 / 800 terms. The predicate here is not the cause (the figures are the same with and without
+     the per-operand rule); the route's own question `isBigIntOperand` is asked of both operands at every level
+     (#8349). Not fixed here.
+2. **`tests/issue-7570-prepared-bitwise-not.test.ts`.** Its row "refuses an unsupported BigInt operand" pinned the
+   refusal of `~n`; it is now an acceptance case against node (`~1n`, and a wide operand). The merge queue does not
+   run that file for a PR that leaves it untouched: `quality` runs the root test files a PR changes, the guard suite
+   (`tests/guard-suite.json`) and a pinned few, and 7570 is in neither list. So the correction is here and #8397
+   needs none.
+3. The `from-ast.ts` grant above names the current figure.
+
+A program with a BigInt-typed value but no BigInt literal and no use of `BigInt` would not hold the family; the only
+source of one would be a BigInt typed array, whose constructors this path does not know yet (`unknown class
+"BigInt64Array"`). When they arrive, `holdsBigInts` has to answer yes for them.
+
+After this fix (2026-12-22, census as above, both lists): 336 BigInt files 144 pass, 640-file list 402 pass and 238
+skipped, none lost. Bytes against dd1f30375b: all 99 files without a BigInt and all 60 with one are identical.

@@ -412,6 +412,7 @@ import {
 import {
   computeI32PureNames,
   computesWithBigInt,
+  type MayBeBigInt,
   type I32PureNames,
   isI32PureExprIR,
   isIrBitwiseOperatorToken,
@@ -3647,9 +3648,14 @@ function i32PureNamesOf(
   );
 }
 
+/** The checker's BigInt operands, for the int32 fast paths; none where the program holds no BigInt, so nothing is asked. */
+function bigIntOperandsOf(cx: LowerCtx): MayBeBigInt | undefined {
+  return cx.resolver?.holdsBigInts?.() === true ? cx.resolver.isBigIntOperand : undefined;
+}
+
 /** `isI32PureExprIR` of this function: its proven names and character reads, and the checker's BigInt operands. */
 function isI32Pure(e: ts.Expression, cx: LowerCtx): boolean {
-  return isI32PureExprIR(e, cx.i32PureNames, cx.provenCharReads, cx.resolver?.isBigIntOperand);
+  return isI32PureExprIR(e, cx.i32PureNames, cx.provenCharReads, bigIntOperandsOf(cx));
 }
 
 /** `cx`-bound "is this name an i32-promoted slot right now?" predicate. */
@@ -3919,7 +3925,7 @@ function tryLowerFusedI32Binary(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => tryLowerFusedI32Binary(expr, op, cx));
   // (#8377) No arm below computes a BigInt: its operators answer on the carrier (`dynamic/bigint-operators.ts`).
-  if (computesWithBigInt(expr, cx.resolver?.isBigIntOperand)) return null;
+  if (computesWithBigInt(expr, bigIntOperandsOf(cx))) return null;
   const promoted = promotedI32Probe(cx);
 
   // (0) `x | 0` / `x ^ 0` is the identity on the ToInt32 bit pattern, so the

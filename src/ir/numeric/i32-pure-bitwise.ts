@@ -154,14 +154,26 @@ function isSignedBoundedBitwiseOpKind(k: ts.SyntaxKind): boolean {
 /** Whether an expression may evaluate to a BigInt; none can where the lane has no BigInt value. */
 export type MayBeBigInt = (e: ts.Expression) => boolean;
 
-/** Whether `e`, or an expression it is computed from (this function's own, not a nested one's), may be a BigInt. */
-export function computesWithBigInt(e: ts.Node, mayBeBigInt: MayBeBigInt | undefined): boolean {
-  if (mayBeBigInt === undefined || FUNCTION_SCOPE_KINDS(e)) return false;
-  if (ts.isExpression(e) && mayBeBigInt(e)) return true;
-  let found = false;
-  forEachChild(e, (child) => {
-    found ||= computesWithBigInt(child, mayBeBigInt);
-  });
+/** {@link computesWithBigInt}'s answers. A node has one checker, so one answer; each is asked for at every nesting level. */
+const computedWithBigInt = new WeakMap<ts.Expression, boolean>();
+
+/**
+ * Whether an operand `e` is computed from may be a BigInt. `undefined`: the program has no BigInt, and nothing is
+ * asked. An operator's own type is not asked for, only its operands': the checker types a nested operator by typing
+ * everything below it again, which is quadratic in a long chain.
+ */
+export function computesWithBigInt(e: ts.Expression, mayBeBigInt: MayBeBigInt | undefined): boolean {
+  if (mayBeBigInt === undefined) return false;
+  const inner = peel(e);
+  let found = computedWithBigInt.get(inner);
+  if (found === undefined) {
+    found = ts.isBinaryExpression(inner)
+      ? computesWithBigInt(inner.left, mayBeBigInt) || computesWithBigInt(inner.right, mayBeBigInt)
+      : ts.isPrefixUnaryExpression(inner) || ts.isPostfixUnaryExpression(inner)
+        ? computesWithBigInt(inner.operand, mayBeBigInt)
+        : mayBeBigInt(inner);
+    computedWithBigInt.set(inner, found);
+  }
   return found;
 }
 
