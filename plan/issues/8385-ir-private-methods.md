@@ -90,12 +90,12 @@ lowering of reference forms, no private-only copy of a method's function value, 
 
 `scripts/ir-census/prepared-census.mts --harness real`:
 
-| Run | Main | This branch |
+| Run | Main (head) | This branch (head) |
 | --- | --- | --- |
-| Private methods or accessors only (1,463 files) | 0 pass, by the list's definition | 1,255 pass |
-| Guard: every seventh of 3,876 files (554, of them 194 negative tests, skipped) | 360 pass | 360 pass, none lost |
+| Private methods or accessors only (1,463 files) | 0 pass, by the list's definition | 1,255 pass (before the merge of main b8631823f1) |
+| Guard: every seventh of 3,876 files (554, of them 194 negative tests, skipped) | 360 pass (cf1d8e8887) | 360 pass, none lost (the source with main b7834ae670 and the last fix) |
 
-- `scripts/prepared-byte-identity.mts`: 805 rows, identical to main.
+- `scripts/prepared-byte-identity.mts`: 805 rows, identical to main b8631823f1 (4a2438a32e).
 - **Receivers.** An object of each kind is given private methods, called, asked with `in` and given them again. The
   answers are Node's for 49 kinds: ordinary objects (null prototype, frozen, sealed, non-extensible, `Object.prototype`,
   `globalThis`, `Math`, `JSON`, `Reflect`), arrays, `arguments`, functions (arrows, classes, generators, built-ins,
@@ -113,6 +113,8 @@ lowering of reference forms, no private-only copy of a method's function value, 
   Constructing 100,000 instances and keeping them costs nearly twice the public time: each has one list node more, which
   the collector keeps too. That is accepted as the price of the node.
 
+- **For whoever adds Symbol and BigInt objects or another carrier of objects:** `js.object.private-elements-add` traps on
+  a value that is no `$Object`, function or Proxy, so `holderOfObject` in `private-element-bodies.ts` must know it.
 - **Bytes** for one more element (unoptimized binaries with 11 and 51 elements; 1 and 21 references):
 
   | | Base class | Derived class |

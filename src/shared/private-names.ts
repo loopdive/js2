@@ -18,7 +18,8 @@ export function isPrivateNamePosition(node: ts.PrivateIdentifier): boolean {
   if (ts.isBinaryExpression(parent))
     return parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.InKeyword;
   if (ts.isClassElement(parent)) return ts.isClassLike(parent.parent);
-  return ts.isPropertyAccessExpression(parent) || ts.isQualifiedName(parent);
+  if (ts.isPropertyAccessExpression(parent)) return parent.name === node;
+  return ts.isQualifiedName(parent);
 }
 
 /** Whether `test` accepts a reference to a private name in `root`. */

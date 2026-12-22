@@ -56,6 +56,14 @@ try { new Q(); } catch (e) { r.push(e.constructor.name); }
 var out = r.join();`,
   ],
   [
+    // An initializer unit's roots are expressions, for the program's one proof of Object.create (#8372) too.
+    "Object.create(null) in an instance and a static field's initializer",
+    `class C { a = Object.create(null); static s = Object.create(null); m() { return Object.create(null); } }
+var c = new C(), p = Object.getPrototypeOf;
+c.a.x = 1;
+var out = [p(c.a) === null, c.a.x, new C().a.x, p(C.s) === null, p(c.m()) === null].join();`,
+  ],
+  [
     "static fields: defined after the methods, in order, with the class as `this` and its binding initialized",
     `var k = "kk", log = "";
 class C {
