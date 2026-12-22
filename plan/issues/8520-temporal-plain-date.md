@@ -1,10 +1,11 @@
 ---
 id: 8520
 title: "Temporal library: Temporal.PlainDate and durations relative to a date"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 feasibility: medium
@@ -83,6 +84,26 @@ Changed for a second user, not copied:
   ZonedDateTime. Every Duration file that fails needs a time zone or PlainMonthDay.
 - The compiled programs give Node's answers, with no abort body in the library.
 - No size grant. No operation exists twice.
+
+## Results
+
+2026-12-22, on the branch of this issue. In the first column the library's source runs in Node with the test262 harness. The
+test262 runner was not used, and the library was added by hand.
+
+| | Passes in Node, not compiled | Compiled on the Prepared path |
+| --- | --- | --- |
+| the 652 files of `built-ins/Temporal/PlainDate` | 625 | not run |
+| the 540 files of `built-ins/Temporal/Duration` | 478 | not run |
+| the 465 files of `built-ins/Temporal/Instant` | 465 | not run |
+| the programs of the issue tests of PlainDate (73 answers), Duration (42) and Instant (37) | equal to a literal | equal to Node, no abort body |
+
+The compiled programs ran in the pre-push hook at b14d7f1365. Of the 27 PlainDate files that fail in Node, 22 need
+PlainYearMonth or PlainMonthDay and 5 need methods of PlainDateTime or ZonedDateTime. The 62 Duration files need a time zone or
+PlainMonthDay. The planned value check was not run compiled.
+
+Cost, one run on a loaded machine with the compiler of 7dea763bf9: the library up to this type, without a program, takes
+31.1 s of compile CPU and 703,916 bytes. Up to PlainTime it takes 13.9 s and 532,004 bytes. That run was before the fix of the two
+function bodies that aborted.
 
 ## Where the polyfill differs: rounding to a month that lacks the start day
 
