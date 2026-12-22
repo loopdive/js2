@@ -45,18 +45,66 @@ var out = [wrapped(load)(), inner()(), failing((id) => { throw new TypeError(id)
   SLOW,
 );
 
+/** The answer of `run`, exported by main.js beside a b.js; undefined where the program is refused. */
+async function runBeside(main: string, b: string): Promise<number | undefined> {
+  const result = await compileMulti({ "main.js": main, "b.js": b }, "main.js", preparedOptions());
+  if (!result.success) return undefined;
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary), {});
+  (exports.__module_init as (() => void) | undefined)?.();
+  return (exports.run as () => number)();
+}
+
+// The checker infers a number, a string or a boolean for each `q`; the program computes it dynamically.
+const MODULE_BINDINGS: Record<string, readonly [result: string, declaration: string, answer: string]> = {
+  "a member that is a number": ["{ x: 3 }", 'const q = require("a").x;', "q"],
+  "an element": ["{ x: 3 }", 'const q = require("a")["x"];', "q"],
+  "a member that is a string": ['{ x: "abc" }', 'const q = require("a").x;', "q.length"],
+  "a member that is a boolean": ["{ x: true }", 'const q = require("a").x;', "q ? 4 : 5"],
+  "a deep member": ["{ a: { b: 7 } }", 'const q = require("a").a.b;', "q"],
+  "a whole string": ['"abc"', 'const q = require("a");', "q.length"],
+  "a getter's answer": ["{ get x() { return 1; } }", 'const { x } = require("a"); const q = require("a").x;', "q + x"],
+  "a later binding's value": ["{ x: 3 }", 'const a = 1, { x } = require("a"), q = x + a;', "q"],
+  "a let that gets another type": ["{ x: 3 }", 'let q = require("a").x; q = "abcd";', "q.length"],
+};
+
+it.each(Object.entries(MODULE_BINDINGS))(
+  "a module binding holds %s",
+  async (_name, [result, declaration, answer]) => {
+    const program = `function require(id) { return ${result}; } ${declaration}`;
+    await agrees(`${program} var out = "" + (${answer});`);
+    // A module's globals take other storages than a script's.
+    const run = `function run() { return Number(${answer}); }`;
+    expect(await runBeside(`${program} export ${run}`, "")).toBe(new Function(`${program} ${run} return run();`)());
+  },
+  SLOW,
+);
+
 it(
-  "a require nobody declares is refused, and an import keeps its binding",
+  "a local of a function keeps its own rule: it takes a string appended to it",
+  async () =>
+    agrees(`
+function require(id) { return id; }
+function appended() { let q = require("abc"); q += "d"; return q; }
+var out = appended();`),
+  SLOW,
+);
+
+it(
+  "a declared require answers for a file that exists, and an import keeps its binding",
   async () => {
-    const compile = (main: string) =>
-      compileMulti({ "main.js": main, "b.js": "export const x = 7;" }, "main.js", preparedOptions());
-    const required = await compile(`const { x } = require("./b.js"); export function run() { return x; }`);
-    expect(required.success).toBe(false);
-    const imported = await compile(`import { x } from "./b.js"; export function run() { return x; }`);
-    expect(imported.errors.filter((error) => error.severity !== "warning")).toEqual([]);
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(imported.binary), {});
-    (exports.__module_init as (() => void) | undefined)?.();
-    expect((exports.run as () => number)()).toBe(7);
+    const declared = 'function require(id) { return { x: id.length }; } const { x } = require("./b.js");';
+    expect(await runBeside(`${declared} export function run() { return Number(x); }`, "export const x = 70;")).toBe(6);
+    const imported = 'import { x } from "./b.js"; export function run() { return x; }';
+    expect(await runBeside(imported, "export const x = 70;")).toBe(70);
+  },
+  SLOW,
+);
+
+it(
+  "a require nobody declares is refused",
+  async () => {
+    const required = 'const { x } = require("./b.js"); export function run() { return x; }';
+    expect(await runBeside(required, "export const x = 70;")).toBeUndefined();
   },
   SLOW,
 );

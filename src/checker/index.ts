@@ -1171,8 +1171,7 @@ export function analyzeMultiSource(
     getSourceFile(name, languageVersion) {
       const userContent = normalizedFiles.get(name);
       if (userContent !== undefined) {
-        const source = ts.createSourceFile(name, userContent, languageVersion, true, multiFileScriptKind(name));
-        return analyzeOptions?.requireIsOrdinary ? bindRequireResultsAsVariables(source) : source;
+        return ts.createSourceFile(name, userContent, languageVersion, true, multiFileScriptKind(name));
       }
       const libSf = getLibSourceFile(name, languageVersion);
       if (libSf) return libSf;
@@ -1221,6 +1220,8 @@ export function analyzeMultiSource(
   const program = ts.createProgram(rootNames, compilerOptions, compilerHost);
 
   const syntacticDiagnostics = program.getSyntacticDiagnostics();
+  if (analyzeOptions?.requireIsOrdinary)
+    for (const name of rootNames) bindRequireResultsAsVariables(program.getSourceFile(name)!);
   const semanticDiagnostics = analyzeOptions?.skipSemanticDiagnostics
     ? ([] as ts.Diagnostic[])
     : getUserSemanticDiagnostics(program);
