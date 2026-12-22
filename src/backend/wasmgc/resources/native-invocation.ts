@@ -118,6 +118,7 @@ export interface NativeInvocationReservations {
   /** (#7844) The new.target protocol: `__construct_callee`, and the record's publication and take. */
   readonly newTarget?: {
     readonly constructCallee: GlobalReservation;
+    readonly constructTarget: GlobalReservation;
     readonly publish?: FunctionReservation;
     readonly take?: FunctionReservation;
   };
@@ -261,7 +262,9 @@ export function reserveNativeInvocationResources(
     ...(requirements.extrasVector ? [key("extras-vector")] : []),
     ...requirements.publishExtrasArities.map((arity) => key(`publish-extras:${arity}`)),
     ...requirements.vectorArities.map((arity) => key(`vector:${arity}`)),
-    ...(requirements.publishConstruct || requirements.takeNewTarget ? [key("construct-callee")] : []),
+    ...(requirements.publishConstruct || requirements.takeNewTarget
+      ? [key("construct-callee"), key("construct-target")]
+      : []),
     ...(requirements.publishConstruct ? [key("publish-construct")] : []),
     ...(requirements.takeNewTarget ? [key("take-new-target")] : []),
     ...requirements.methodArities.map((arity) => key(`method:${arity}`)),
@@ -445,11 +448,12 @@ function reserveNewTarget(
   if (!requirements.publishConstruct && !requirements.takeNewTarget) return undefined;
   const externref = { kind: "externref" } as const;
   return Object.freeze({
+    constructTarget: tx.reserveGlobal(key("construct-target"), "__construct_target", { kind: "eqref" }, true),
     constructCallee: tx.reserveGlobal(key("construct-callee"), "__construct_callee", { kind: "eqref" }, true),
     ...(requirements.publishConstruct
       ? {
           publish: tx.reserveFunction(key("publish-construct"), "__closure_publish_construct", {
-            params: [externref],
+            params: [externref, externref],
             results: [],
           }),
         }
@@ -646,7 +650,14 @@ export function fillNativeInvocationResources(
     undefinedGlobal: tx.physicalIndex(values.globals.undefined),
     anyValueTypeIdx: values.types.anyValue.typeIndex,
     receiverPolicy: "exact",
-    ...(pack.newTarget ? { constructCallee: tx.physicalIndex(pack.newTarget.constructCallee) } : {}),
+    ...(pack.newTarget
+      ? {
+          construct: {
+            callee: tx.physicalIndex(pack.newTarget.constructCallee),
+            target: tx.physicalIndex(pack.newTarget.constructTarget),
+          },
+        }
+      : {}),
   };
   const literal = requireNativeStringLiteral(tx, strings, "Value is not callable");
   const failure: ClosureInvocationFailure = {
@@ -749,8 +760,13 @@ function fillNewTarget(
   newTarget: NonNullable<NativeInvocationReservations["newTarget"]>,
   invocation: ClosureInvocationState,
 ): void {
-  // `state` sets `constructCallee` exactly where the pack reserves `newTarget`.
-  const state = { constructCallee: invocation.constructCallee!, undefinedGlobal: invocation.undefinedGlobal };
+  // `state` sets `construct` exactly where the pack reserves `newTarget`.
+  tx.fillGlobal(newTarget.constructTarget, [{ op: "ref.null.eq" }]);
+  const state = {
+    constructTarget: invocation.construct!.target,
+    constructCallee: invocation.construct!.callee,
+    undefinedGlobal: invocation.undefinedGlobal,
+  };
   tx.fillGlobal(newTarget.constructCallee, [{ op: "ref.null.eq" }]);
   if (newTarget.publish) tx.fillFunction(newTarget.publish, { locals: [], body: buildPublishConstructBody(state) });
   if (newTarget.take) tx.fillFunction(newTarget.take, { locals: [], body: buildTakeNewTargetBody(state) });
