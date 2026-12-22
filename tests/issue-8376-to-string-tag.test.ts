@@ -2,7 +2,7 @@
 //
 // #8376 — Object.prototype.toString on the Prepared path in a program that names `Symbol`: the tag is what the
 // object's ordinary [[Get]] reads under @@toStringTag, where that is a String (§20.1.3.6 steps 15-17).
-import { afterEach, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -100,6 +100,17 @@ r.push(S.call(new Proxy([], { get: function () { return 1; } })), S.call(new Pro
 it(
   "ends at the run-time abort for a proxy in a program without `Symbol`",
   async () => abortsAtRunTime("Object.prototype.toString.call(new Proxy([], {}));", runnerOptions()),
+  SLOW,
+);
+
+it(
+  "ends at the run-time abort for the global object, whose tag is the host's",
+  async () => {
+    for (const receiver of ["globalThis", "(function () { return this; })()"]) {
+      const source = `Symbol("s"); Object.prototype.toString.call(${receiver});`;
+      expect(await abortsAtRunTime(source, runnerOptions())).toContain("%GlobalObject%");
+    }
+  },
   SLOW,
 );
 
