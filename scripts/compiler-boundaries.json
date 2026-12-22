@@ -19794,6 +19794,14 @@
       "nextBoundary": "The `&&`/`||` result selection over the IR builder (#7354); moves with the builder when pure IR contracts are separated from frontend and backend dependencies."
     },
     {
+      "path": "src/ir/control-flow/optional-chain.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "The lowering of an optional chain over the IR builder (#8587); reads the TS AST like the sibling dynamic member and call arms and moves with them behind the frontend-ts boundary."
+    },
+    {
       "path": "src/ir/functions/function-member-closure-plan.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

@@ -217,6 +217,8 @@ export function sourceDynamicProvenance(
     // the yield in its key back into the same object literal.
     if (question === "may-carry" && (ts.isObjectLiteralExpression(node) || ts.isYieldExpression(node))) return true;
     if (!isFunctionOrClassExpression(node) && checker.getTypeAtLocation(node) === any) return true;
+    // (#8587) Whatever the checker types it: a chain is lowered over dynamic values.
+    if (ts.isOptionalChain(node)) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
     if (ts.isBinaryExpression(node)) return binaryCarries(node, question);

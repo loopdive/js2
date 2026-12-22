@@ -232,8 +232,9 @@ function readsValue(identifier: ts.Identifier): boolean {
   );
 }
 
+/** (#8587) The callee of `f?.()` is read as a value first, to be tested. */
 const isCallee = (callee: ts.Expression): boolean =>
-  ts.isCallExpression(callee.parent) && callee.parent.expression === callee;
+  ts.isCallExpression(callee.parent) && callee.parent.expression === callee && !callee.parent.questionDotToken;
 
 /**
  * The startup bindings of the homes, numbered after the script's declarations (`firstOrdinal`). A function
