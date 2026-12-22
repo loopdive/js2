@@ -12,7 +12,7 @@ import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayCallback, callbackMethod } from "./dynamic-array-callback.js";
 import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
-import { arrayJoin } from "./dynamic-array-join.js";
+import { arrayJoin, elementsToLocaleString } from "./dynamic-array-join.js";
 import {
   arrayLength,
   requireInBounds,
@@ -94,6 +94,7 @@ const ALGORITHMS: ReadonlyMap<TypedArrayMethod, Algorithm> = new Map([
   ["some", arrayCallback("some", typedArrayElements)],
   ["sort", typedArraySort(typedArrayElements)],
   ["subarray", required("subarray", typedArraySubarray)],
+  ["toLocaleString", elementsToLocaleString(typedArrayElements)],
   ...ITERATION_KINDS.map((kind): [TypedArrayMethod, Algorithm] => [
     kind,
     arrayIteratorMethod(kind, typedArrayElements),

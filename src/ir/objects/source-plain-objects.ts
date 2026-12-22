@@ -542,6 +542,11 @@ function reserveArrayWrappers(
     realmFamilies.add("wrapper");
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   }
+  // (#8590) %TypedArray%.prototype.toLocaleString performs GetV on each Number element.
+  if (realmFamilies.has("typedArray") && memberNames.has(BUILTIN_RUNG_NAMES.localeString)) {
+    realmFamilies.add("wrapper");
+    wrappers.add(WRAPPER_OF_PRIMITIVE.number);
+  }
   // A borrowed array method boxes Boolean and Number receivers, which can escape through an inherited length accessor.
   // (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value, though no
   // call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan lacks. The

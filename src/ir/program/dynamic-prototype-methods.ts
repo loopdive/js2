@@ -352,13 +352,14 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         ]
       : []),
     ...(objects.wrappers.has("Number")
-      ? BUILTIN_RUNG_NAMES.number
-          .filter((name) => objects.prototypeMethodNames.has(name))
-          .map((name) =>
-            identityRung(wrapperMethodId("Number", name), (b, call, r) => numberDecimalFormat(b, call, name, r), {
-              name,
-            }),
-          )
+      ? [
+          ...BUILTIN_RUNG_NAMES.number.filter((name) => objects.prototypeMethodNames.has(name)),
+          BUILTIN_RUNG_NAMES.localeString,
+        ].map((name) =>
+          identityRung(wrapperMethodId("Number", name), (b, call, r) => numberDecimalFormat(b, call, name, r), {
+            name,
+          }),
+        )
       : []),
     ...(holdsFamily(program, "object")
       ? [
