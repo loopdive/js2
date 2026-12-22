@@ -266,6 +266,7 @@ import { isPreparedFallthroughTail, someReturnedValue } from "./functions/functi
 import { describeIrType } from "./describe-ir-type.js";
 import { dynamicFunctionObject, enclosingFunctionBody } from "./functions/function-declaration-values.js";
 import * as hoisting from "./functions/function-hoisting.js";
+import { bindIteration, writtenByIteration, type IterationBindings } from "./functions/loop-iteration-bindings.js";
 import * as annexB from "./functions/annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
 import { HOST_CALLBACK_WRAP_CAPABILITY_RECORD } from "./runtime-host-capabilities.js";
@@ -3675,6 +3676,14 @@ function readPromotedI32Slot(slotIndex: number, cx: LowerCtx): IrValueId {
   return cx.builder.emitUnary("f64.convert_i32_s", cx.builder.emitSlotRead(slotIndex), IR_F64);
 }
 
+/** The value a slot binding holds, of its logical type: a promoted slot widens on every read (invariant R). */
+function readSlotBinding(binding: Extract<ScopeBinding, { kind: "slot" }>, cx: LowerCtx): IrValueId {
+  if (binding.i32Storage) return readPromotedI32Slot(binding.slotIndex, cx);
+  return binding.asType
+    ? cx.builder.emitSlotReadAs(binding.slotIndex, binding.asType)
+    : cx.builder.emitSlotRead(binding.slotIndex);
+}
+
 /**
  * Lower one operand of a bitwise op. When the operand is Q-WRAP lowerable we
  * emit it natively in i32 (the enclosing bitwise op's own ToInt32 is then a
@@ -4463,6 +4472,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     !isConst &&
     cx.mutatedLets.has(name) &&
     sharedStorageOf(d, cx) === undefined &&
+    !writtenByIteration(d, cx) &&
     cx.i32Slots?.has(d) === true &&
     d.initializer !== undefined &&
     isCanonI32Lowerable(d.initializer, promotedI32Probe(cx));
@@ -4647,7 +4657,7 @@ function bindLocalName(
   //
   // Logical string, dynamic, and vector values use resolver-selected
   // backend storage while identifier reads retain their logical IR type.
-  if (!isConst && cx.mutatedLets.has(name)) {
+  if (!isConst && (cx.mutatedLets.has(name) || writtenByIteration(declaration, cx))) {
     const representation = resolveMutableLocalRepresentation(inferred, widenDynamic, cx);
     if (representation) {
       const slotIndex = cx.builder.declareSlot(
@@ -5196,19 +5206,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     // loop variables compose with slice-1 string ops even though the
     // underlying slot ValType is `(ref $AnyString)` rather than
     // `IrType.string`.
-    if (p.kind === "slot") {
-      // (#3741) invariant R — an i32-promoted slot widens on EVERY read, so
-      // the SSA value handed to the consumer is f64-typed and numerically
-      // identical to the pre-promotion one. Deliberately not an `asType`
-      // widening: `asType` would re-tag the value the body sees.
-      if (p.i32Storage) {
-        return readPromotedI32Slot(p.slotIndex, cx);
-      }
-      if (p.asType) {
-        return cx.builder.emitSlotReadAs(p.slotIndex, p.asType);
-      }
-      return cx.builder.emitSlotRead(p.slotIndex);
-    }
+    if (p.kind === "slot") return readSlotBinding(p, cx);
     // (#3142 Slice 2) Module-scope binding inside the `<module-init>` unit:
     // reads come from the legacy-allocated global (symbolic ref).
     // (#7354 F1) A home that holds its own closure reads as that closure's function value, of a known kind.
@@ -11828,27 +11826,27 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   const provenCharReads: ProvenCharReads | undefined = charReadProof
     ? new Map([...(loopCx.provenCharReads ?? new Map()), [charReadProof.recvName, charReadProof]])
     : loopCx.provenCharReads;
-  const bodyCx: LowerCtx = safePairs
-    ? {
-        ...loopCx,
-        scope: bodyScope,
-        safeIndexedArrays: safePairs,
-        provenCharReads,
-        loopLabel,
-        breakTargetLabel: loopLabel,
-      }
-    : { ...loopCx, scope: bodyScope, provenCharReads, loopLabel, breakTargetLabel: loopLabel };
+  const bodyCx: LowerCtx = {
+    ...loopCx,
+    scope: bodyScope,
+    ...(safePairs ? { safeIndexedArrays: safePairs } : {}),
+    provenCharReads,
+    loopLabel,
+    breakTargetLabel: loopLabel,
+  };
+  let iteration!: IterationBindings;
   const bodyInstrs = loopCx.builder.collectBodyInstrs(() => {
+    iteration = bindIteration(stmt, bodyCx, (slot) => readSlotBinding(slot, bodyCx));
     if (bodyOverride) bodyOverride(bodyCx);
     else lowerStmt(stmt.statement, bodyCx);
   });
 
-  // 4. Update — collect into a buffer (or empty if absent).
-  const updateInstrs: IrInstr[] = stmt.incrementor
-    ? loopCx.builder.collectBodyInstrs(() => {
-        lowerForUpdateExpr(stmt.incrementor!, { ...loopCx, scope: new Map(bodyCx.scope) });
-      })
-    : [];
+  // 4. Update — collect into a buffer (or empty if absent). It runs on the head's own bindings.
+  const updateInstrs = loopCx.builder.collectBodyInstrs(() => {
+    iteration.writeBack();
+    if (stmt.incrementor)
+      lowerForUpdateExpr(stmt.incrementor, { ...loopCx, scope: new Map([...bodyCx.scope, ...iteration.homes]) });
+  });
 
   // (#3786) Reduction unroll: an i32-wrapping accumulator loop is latency-bound
   // on its accumulator chain, so splitting it across k independent partial sums

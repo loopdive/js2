@@ -15,10 +15,10 @@ import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { asVal, irVal, irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, type IrUnsupportedCode } from "../outcomes.js";
-import { sharedStorage, type LocalDeclaration, type SharedStorage } from "./shared-bindings.js";
+import { forStatementOf, sharedStorage, type LocalDeclaration, type SharedStorage } from "./shared-bindings.js";
 import { arrowInheritedBindings } from "./this-binding.js";
 
-interface CaptureCellContext {
+export interface CaptureCellContext {
   readonly builder: IrFunctionBuilder;
   readonly scope: Map<string, ScopeBinding>;
   /** (#8135) The records of the `with` bodies the closure is created in, which hold the names they answer. */
@@ -71,7 +71,7 @@ function bindCapturedLocal(name: string, cx: CaptureCellContext): void {
 }
 
 /** What tells whether the binding rule of {@link sharedStorage} holds: it is the Prepared lane's. */
-interface LaneContext {
+export interface LaneContext {
   readonly checker?: ts.TypeChecker;
   readonly resolver?: IrFromAstResolver;
 }
@@ -89,14 +89,24 @@ export function bindSharedLocal(
 ): boolean {
   const storage = sharedStorageOf(declaration, cx);
   if (storage === undefined) return false;
-  const value = firstValue();
+  bindLocalAs(storage, name, firstValue(), cx, stringEncoding);
+  return true;
+}
+
+/** Bind `name` to its first `value`, in a new cell or as the value each closure copies. */
+export function bindLocalAs(
+  storage: SharedStorage,
+  name: string,
+  value: IrValueId,
+  cx: CaptureCellContext,
+  stringEncoding?: Encoding,
+): void {
   const type = cx.builder.typeOf(value);
   cx.scope.set(name, { kind: "local", value, type, ...(stringEncoding ? { stringEncoding } : {}) });
-  if (storage === "copy") return true;
+  if (storage === "copy") return;
   if (!refCellInnerType(type, cx))
     demoteToLegacy("body-shape-rejected", `ir/from-ast: a shared "${name}" has no cell for its type (${cx.funcName})`);
   bindCapturedLocal(name, cx);
-  return true;
 }
 
 /** {@link sharedStorage} of `declaration` on the Prepared lane; another lane decides it where a closure is made. */
@@ -122,7 +132,7 @@ export function mutableCaptureCell(
   name: string,
   code: IrUnsupportedCode,
   cx: CaptureCellContext,
-): { value: IrValueId; type: IrType } {
+): { value: IrValueId; type: Extract<IrType, { kind: "boxed" }> } {
   const live = cx.scope.get(name);
   if (live?.kind === "local" && live.type.kind !== "boxed" && !onPreparedDynamicLane(cx.resolver)) {
     if (!refCellInnerType(live.type, cx))
@@ -132,7 +142,7 @@ export function mutableCaptureCell(
   const cell = bindingOf(name, cx);
   if (cell?.kind !== "local" || cell.type.kind !== "boxed")
     demoteToLegacy(code, `ir/from-ast: closure mutable capture "${name}" has no cell in scope (${cx.funcName})`);
-  return cell;
+  return { value: cell.value, type: cell.type };
 }
 
 /** The binding of `name` a closure created here captures: in scope, or (#8135) past the active records. */
@@ -154,7 +164,8 @@ type CapturingFunction =
 
 /**
  * Conservatively collect writes in the function-like enclosing a lifted closure. (#8489) With the `captured` symbols of
- * the closure's own references, a write of another binding of the same name is none.
+ * the closure's own references, a write of another binding of the same name is none, nor (#8490) is one in the head of
+ * the `for` that declares it: it writes the next iteration's binding.
  */
 function collectOuterWrites(
   fn: CapturingFunction,
@@ -186,7 +197,10 @@ function collectOuterWrites(
   }
   const ofAnother = (id: ts.Identifier): boolean => {
     const symbol = captured && identifierValueSymbol(captured.checker, id);
-    return symbol !== undefined && !captured!.symbols.has(symbol);
+    if (symbol === undefined) return false;
+    const loop = symbol.valueDeclaration && forStatementOf(symbol.valueDeclaration);
+    const inHead = loop !== undefined && !ts.findAncestor(id, (node) => node === loop.statement);
+    return inHead || !captured!.symbols.has(symbol);
   };
   const visit = (node: ts.Node): void => {
     if (node === fn) return;

@@ -23,7 +23,7 @@ const analysed = new WeakMap<ts.Node, SharedSymbols>();
 
 /**
  * The storage of `declaration`'s binding, or `undefined` where no function inside uses it. Also `undefined` for a written
- * head of a `for` statement, whose copy per iteration (§14.7.4.4) is not modelled: a closure that captures it refuses.
+ * head of a `for` statement, which each iteration copies (`loop-iteration-bindings.ts`).
  */
 export function sharedStorage(declaration: LocalDeclaration, checker: ts.TypeChecker): SharedStorage | undefined {
   const symbol = ts.isIdentifier(declaration.name) ? checker.getSymbolAtLocation(declaration.name) : undefined;
@@ -39,7 +39,7 @@ export function sharedStorage(declaration: LocalDeclaration, checker: ts.TypeChe
     hasDynamicScope(owner) ||
     (ts.isParameter(declaration) && writesThroughArguments(declaration.parent));
   if (!mayBeWritten) return "copy";
-  return isForStatementHead(declaration) ? undefined : "cell";
+  return forStatementOf(declaration) ? undefined : "cell";
 }
 
 const ownsBindings = (node: ts.Node): boolean => ts.isFunctionLike(node) || ts.isSourceFile(node);
@@ -64,7 +64,7 @@ function sharedSymbols(owner: ts.Node, checker: ts.TypeChecker): SharedSymbols {
 }
 
 /** A function, or the parts of a class body that run as one (§15.7.10 ClassFieldDefinitionEvaluation, a static block). */
-const runsLater = (node: ts.Node): boolean =>
+export const runsLater = (node: ts.Node): boolean =>
   ts.isFunctionLike(node) || ts.isPropertyDeclaration(node) || ts.isClassStaticBlockDeclaration(node);
 
 /** Whether the arguments object of `fn` may write its parameters: any use of it but its length. */
@@ -73,7 +73,8 @@ function writesThroughArguments(fn: ts.SignatureDeclaration): boolean {
   return use !== "none" && use !== "length";
 }
 
-function isForStatementHead(declaration: LocalDeclaration): boolean {
+/** The `for` statement whose head declares `declaration`. */
+export function forStatementOf(declaration: ts.Node): ts.ForStatement | undefined {
   const list = ts.findAncestor(declaration.parent, ts.isVariableDeclarationList);
-  return list !== undefined && ts.isForStatement(list.parent) && list.parent.initializer === list;
+  return list !== undefined && ts.isForStatement(list.parent) ? list.parent : undefined;
 }
