@@ -723,19 +723,7 @@ export function programDynamicContracts(
               excludedGlobalKey(id.text)
             )
               return false;
-            const symbol = checker.resolveName(id.text, outer, ts.SymbolFlags.Value, false);
-            return (
-              !symbol ||
-              (!!symbol.declarations?.length &&
-                symbol.declarations.every(
-                  (d) =>
-                    ts.isBinaryExpression(d) &&
-                    d.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-                    ts.isPropertyAccessExpression(d.left) &&
-                    d.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
-                    d.left.name.text === id.text,
-                ))
-            );
+            return declaredOnlyByThisWrites(checker, id.text, outer);
           },
           unboundGlobalName: unboundProgramGlobal(
             checker,
@@ -773,17 +761,7 @@ export function programDynamicContracts(
     result: (declaration) =>
       sourceDynamicResult(checker, policy, declaration, provenance.carries) ??
       sourceBooleanResult(checker, policy, declaration),
-    propagatedResult: (declaration, propagated) => {
-      if (propagated || !irFunctionBodyReturnsValue(declaration.body!)) return propagated ?? null;
-      const result = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(declaration)!);
-      // `return undefined;` is the void result a call reads as `undefined`.
-      if (result.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) return null;
-      throw new IrUnsupportedError(
-        "type-resolution-unsupported",
-        "build",
-        `function ${functionName(declaration)} returns ${checker.typeToString(result)}, which has no Prepared result contract`,
-      );
-    },
+    propagatedResult: (declaration, propagated) => propagatedResult(checker, declaration, propagated),
     ...(readBase && propertyReadBase
       ? {
           propertyReadBase: (functions: readonly IrFunction[]) =>
@@ -819,6 +797,40 @@ export function programDynamicContracts(
       return legalized;
     },
   };
+}
+
+/** Whether no declaration but writes of `this.name = …` binds `name` in the scope of `outer`. */
+function declaredOnlyByThisWrites(checker: ts.TypeChecker, name: string, outer: ts.Node): boolean {
+  const symbol = checker.resolveName(name, outer, ts.SymbolFlags.Value, false);
+  return (
+    !symbol ||
+    (!!symbol.declarations?.length &&
+      symbol.declarations.every(
+        (d) =>
+          ts.isBinaryExpression(d) &&
+          d.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isPropertyAccessExpression(d.left) &&
+          d.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          d.left.name.text === name,
+      ))
+  );
+}
+
+/** {@link ProgramDynamicContracts.propagatedResult} */
+function propagatedResult(
+  checker: ts.TypeChecker,
+  declaration: ts.FunctionDeclaration,
+  propagated: IrType | null | undefined,
+): IrType | null {
+  if (propagated || !irFunctionBodyReturnsValue(declaration.body!)) return propagated ?? null;
+  const result = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(declaration)!);
+  // `return undefined;` is the void result a call reads as `undefined`.
+  if (result.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) return null;
+  throw new IrUnsupportedError(
+    "type-resolution-unsupported",
+    "build",
+    `function ${functionName(declaration)} returns ${checker.typeToString(result)}, which has no Prepared result contract`,
+  );
 }
 
 /**
