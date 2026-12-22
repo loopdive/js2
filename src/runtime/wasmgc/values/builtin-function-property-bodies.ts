@@ -306,6 +306,28 @@ export function enumeratedGlobal(d: Pick<BuiltinFunctionPropertyOperands, "objec
   return { global: object.global, declared, hidden: hidden.filter((name) => !stored.has(name)) };
 }
 /**
+ * (#8414) `declared` or `hidden` where the object in local 0 is the enumerated global object and the key in local 1 is
+ * one it has whatever its storage says: a declaration's (enumerable) or a realm global's (not enumerable). No program
+ * changes either answer: a declaration's property is not configurable, and a delete or define of a key the storage
+ * lacks aborts.
+ */
+export function unstoredGlobalKey(
+  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "sameValue" | "text">,
+  declared: Instr[],
+  hidden: Instr[],
+): Instr[] {
+  const enumerated = enumeratedGlobal(d);
+  if (!enumerated) return [];
+  const where = (keys: readonly string[], then: Instr[]) =>
+    testEachKey(d.sameValue, 1, keys.map(d.text), [{ op: "if", blockType: empty, then }]);
+  return ifSameValue(
+    d.sameValue,
+    0,
+    [{ op: "global.get", index: enumerated.global }],
+    [...where(enumerated.declared, declared), ...where(enumerated.hidden, hidden)],
+  );
+}
+/**
  * (#7372 slice 3) Branch out of the `depth`-th enclosing block where the object in local `storage` is the global
  * object and the key in local `key` is one only a write of an undeclared name creates: no realm property of that name
  * exists on the object or its chain.

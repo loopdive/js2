@@ -2927,6 +2927,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/prepared-value-types.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/native-value-definitions.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19070,6 +19075,11 @@
     },
     {
       "path": "src/ir/program/dynamic-function-operations.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-builtin-super.ts",
       "state": "clean",
       "layer": "ir-program"
     },
