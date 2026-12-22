@@ -328,8 +328,8 @@ export function programObjects(
       if (read.object.family === "math")
         mathOwnProperties ||= read.member !== "pow" || occurrenceIsWriteTarget(node.parent);
     }
-    // (#7579) An array literal makes an array, as `Array(…)` does.
-    if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
+    // (#7579) An array literal makes an array, as `Array(…)` does, and (#8383) a rest parameter.
+    if (ts.isArrayLiteralExpression(node) || (ts.isParameter(node) && node.dotDotDotToken)) realmFamilies.add("array");
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
     derivedClasses ||=
