@@ -3,7 +3,7 @@
 // (#7106 S1e, #7562) What the lowering does with a function's own arguments object, by the one scope-correct answer
 // of `ownArgumentsObjectUse` / `argumentsObjectOwner` (`analysis/ast-scope.ts`): the entry frame an invocation takes
 // before a nested call can replace it, and `arguments.length` reads from its count. Element reads over the frame are
-// `arguments-element-read.ts`.
+// `arguments-element-read.ts`. (#8383) A rest parameter's Array is the tail of the same entry.
 
 import { ts } from "../../ts-api.js";
 import {
@@ -24,9 +24,11 @@ import {
   IR_CLOSURE_EXTRAS_VECTOR,
   irClosureVectorReference,
 } from "../core/closure-invocation-callables.js";
-import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../core/callable-bindings.js";
+import { ARGUMENT_ARRAY_HELPER } from "../program/dynamic-realm-calls.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
+import type { PendingParameterBinding } from "./parameter-entry-bindings.js";
 
 /**
  * (#7926) §10.2.11 steps 18-22: only sloppy code with a simple parameter list maps its arguments object onto its
@@ -48,6 +50,8 @@ interface ComputedReads {
 export interface ArgumentsFrame {
   /** The entry count: an object frame takes it itself (after the extras), the caller takes every other frame's. */
   count?: IrValueId;
+  /** An object frame's arguments, as the vector its object was made of. */
+  readonly vector?: IrValueId;
   readonly object?: { owner: ts.FunctionExpression | ts.FunctionDeclaration; value: IrValueId };
   readonly indexed?: {
     owner: ts.SignatureDeclaration;
@@ -75,11 +79,8 @@ export function entryArgumentsObject(
   scope: Map<string, ScopeBinding>,
 ): ArgumentsFrame | undefined {
   if (strict === undefined || !materializesStableArguments(owner, true)) return;
-  requireDynamicIncoming(incoming, builder);
   const calleeValue = builder.emitCoerceToExternref(callee());
-  const extras = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], irVal({ kind: "externref" }))!;
-  const count = builder.emitDynArgumentsLength(incoming.length);
-  const argv = incoming.length ? entryVector(incoming, count, extras, builder) : extras;
+  const { count, vector: argv } = entryArguments(incoming, builder);
   const strictValue = builder.emitConst({ kind: "bool", value: argumentsUnmapped(owner, strict) }, irBool());
   const value = builder.emitCall(
     irIntrinsicFuncRef("js.object.create-arguments"),
@@ -88,7 +89,7 @@ export function entryArgumentsObject(
   )!;
   scope.set("arguments", { kind: "local", value, type: irDynamic() });
   const mapped = mappedArgumentNames(owner);
-  if (strict || !mapped || !mapped.size) return { count, object: { owner, value } };
+  if (strict || !mapped || !mapped.size) return { count, vector: argv, object: { owner, value } };
   const parameters = new Set<string>();
   // Duplicate parameter names are resolved before consulting the actual arity (§10.4.4.7).
   // An absent rightmost duplicate has an independent undefined binding even when an earlier index was supplied.
@@ -104,7 +105,41 @@ export function entryArgumentsObject(
     parameters.add(name);
     scope.set(name, { kind: "mappedParameter", cell, type: irDynamic(), bodyVar: owner.body });
   }
-  return { count, object: { owner, value } };
+  return { count, vector: argv, object: { owner, value } };
+}
+
+/** The entry's count and its arguments as a vector: the extras are taken before the count consumes them. */
+function entryArguments(
+  incoming: readonly IrValueId[],
+  builder: IrFunctionBuilder,
+): { count: IrValueId; vector: IrValueId } {
+  requireDynamicIncoming(incoming, builder);
+  const extras = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], irVal({ kind: "externref" }))!;
+  const count = builder.emitDynArgumentsLength(incoming.length);
+  return { count, vector: incoming.length ? entryVector(incoming, count, extras, builder) : extras };
+}
+
+/**
+ * What an entry takes of its invocation before a default's initializer or a nested call can replace it: the frame's
+ * count, and (#8383) a rest parameter's Array (§10.2.11 step 26, §8.6.3 BindingRestElement), the raw value its binding
+ * takes in place of its slot's one argument. The rest parameter, the last one, has a slot of its own in the signature:
+ * the argument at its index arrives there and only the ones after it are extras, so its Array is the tail of the
+ * arguments vector, which an object frame has taken already.
+ */
+export function takeEntry(
+  pending: readonly PendingParameterBinding[],
+  incoming: readonly IrValueId[],
+  frame: ArgumentsFrame | undefined,
+  builder: IrFunctionBuilder,
+): readonly PendingParameterBinding[] {
+  const rest = pending.find((binding) => binding.parameter.dotDotDotToken !== undefined);
+  const entry = rest && frame?.vector === undefined ? entryArguments(incoming, builder) : undefined;
+  if (frame) frame.count ??= entry?.count ?? builder.emitDynArgumentsLength(incoming.length);
+  if (!rest) return pending;
+  const start = builder.emitConst({ kind: "f64", value: incoming.length - 1 }, irVal({ kind: "f64" }));
+  const vector = frame?.vector ?? entry!.vector;
+  const rawValue = builder.emitCall(irRuntimeFuncRef(ARGUMENT_ARRAY_HELPER), [vector, start], irDynamic())!;
+  return pending.map((binding) => (binding === rest ? { ...binding, rawValue } : binding));
 }
 
 /** The private cell is carried by closures; only these operations expose its JavaScript value to the body. */
