@@ -204,6 +204,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Math.max%",
       "%Math.min%",
       "%Math.pow%",
+      "%Math.atan2%",
       "%console.log%",
       "%console.warn%",
       "%console.error%",
@@ -388,6 +389,13 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%TypedArray.of%",
       "%Int8Array%",
       "%Uint8Array%",
+      // (#8332) Uint8Array's own base64 and hex built-ins
+      "%Uint8Array.prototype.setFromBase64%",
+      "%Uint8Array.prototype.setFromHex%",
+      "%Uint8Array.prototype.toBase64%",
+      "%Uint8Array.prototype.toHex%",
+      "%Uint8Array.fromBase64%",
+      "%Uint8Array.fromHex%",
       "%Int16Array%",
       "%Uint16Array%",
       "%Int32Array%",
@@ -403,6 +411,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get RegExp[@@species]%",
       "%get Set[@@species]%",
       "%get TypedArray[@@species]%",
+      // (#8333) the reactions of an await
+      "%AwaitFulfilledFunctions%",
+      "%AwaitRejectedFunctions%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

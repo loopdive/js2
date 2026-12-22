@@ -78,7 +78,7 @@ new A();
       extrasArrTypeIdx: 5,
       undefinedGlobal: 6,
       anyValueTypeIdx: 7,
-      constructCallee: 9,
+      construct: { callee: 9, target: 8 },
     };
     const slots = { previousThis: 10, previousArgc: 11, previousExtras: 12, result: 13 };
     const body = buildClosureInvocationBoundary(state, 0, slots, []);
@@ -97,21 +97,22 @@ new A();
       instrs.some(
         (instr, index) =>
           instr.op === "ref.null.eq" &&
-          JSON.stringify(instrs[index + 1]) === JSON.stringify({ op: "global.set", index: 9 }) &&
-          instrs[index + 2]?.op === "throw",
+          JSON.stringify(instrs[index + 1]) === JSON.stringify({ op: "global.set", index: 8 }) &&
+          instrs[index + 2]?.op === "ref.null.eq" &&
+          JSON.stringify(instrs[index + 3]) === JSON.stringify({ op: "global.set", index: 9 }) &&
+          instrs[index + 4]?.op === "throw",
       );
     const clearing = lists.filter(({ instrs }) => instrs.some((instr) => instr.op === "ref.null.eq"));
     expect(clearing).toHaveLength(1);
     expect(clearing[0]!.top).toBe(false);
     expect(clearThenThrow(clearing[0]!.instrs)).toBe(true);
-    const without = buildClosureInvocationBoundary({ ...state, constructCallee: undefined }, 0, slots, []);
+    const without = buildClosureInvocationBoundary({ ...state, construct: undefined }, 0, slots, []);
     expect(JSON.stringify(without).includes("ref.null.eq")).toBe(false);
   });
 
   // A member whose body lowering would refuse it at build time is refused at select: no unit is claimed and withdrawn.
   it.each([
     ["a `super` reference", "class C { m() { return super.toString; } }\nnew C().m();", "a `super` reference"],
-    ["a rest parameter", "class C { m(...a) { return a; } }\nnew C().m(1);", "a rest or optional parameter"],
     ["an `arguments` use", "class C { constructor() { this.a = arguments; } }\nnew C();", "an `arguments` use"],
     ["an `arguments.length` read", "class C { m() { return arguments.length; } }\nnew C().m();", "an `arguments` use"],
     ["a direct eval", "var s = 'x';\nclass C { f() { eval(s); } }\nnew C().f();", "a direct `eval` call"],
@@ -135,6 +136,18 @@ new A();
 // function's `new.target` is `undefined`.
 describe("#7844 step B — new.target as a value (Prepared path)", () => {
   it.each([
+    [
+      "distinct explicit newTarget through bindings, a throw and a later normal call",
+      `function F(fail) {
+  if (fail) throw 1;
+  return new.target;
+}
+function G() {}
+var B = F.bind(null);
+out += Reflect.construct(B, [], G) === G;
+try { Reflect.construct(F, [true], G); } catch (e) { out += e; }
+out += typeof F() + "," + (new F() === F) + "," + typeof G();`,
+    ],
     [
       "a declaration under `new`, a call, `call` and `apply`",
       `function f() { return new.target; }

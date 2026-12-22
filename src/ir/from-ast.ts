@@ -56,7 +56,7 @@ import {
   emitAsciiTokenRegionAt,
 } from "./strings/ascii-prefix-lowering.js";
 import { lowerArrayTailRead } from "./arrays/array-tail-lowering.js";
-import { carrierOperand } from "./functions/function-object-lowering.js";
+import { carrierOperand, isFunctionObjectValue } from "./functions/function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
 import { expressionIsDefinitelyBoolean } from "./numeric/definitely-boolean-expression.js";
@@ -72,7 +72,7 @@ import {
   type StringMethodResult,
 } from "./strings/string-method-surface.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
-import { bindLexicalForInKey, forInDeclaration, type LexicalForInHead } from "./bindings/for-in-lexical.js";
+import { bindLexicalForInKey, forInDeclaration, type ForInHead } from "./bindings/for-in-lexical.js";
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
@@ -285,12 +285,12 @@ import { carrierStringFamily, lowerConcatOperand, lowerPrimitiveToString } from 
 import {
   boxVecToDynamic,
   carrierReceiver,
+  dynamicElementReceiver,
   dynamicIndexRead,
   dynamicNamedPropertyRead,
   emitIteratorKey,
   isRawExternrefReceiver,
   isScriptVarVec,
-  nativeIteratorReceiver,
 } from "./dynamic/dynamic-member-keys.js";
 import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./realm/ambient-typeof.js";
 import {
@@ -2041,8 +2041,8 @@ export function lowerFunctionAstToIr(
       override,
       `param ${p.name.text} of ${name}`,
     );
-    // (#7926) A dynamic parameter's default is taken in the body's entry (`lowerEntryParameterBindings`).
-    if (p.questionToken || p.dotDotDotToken || (p.initializer && type.kind !== "dynamic")) {
+    // (#7926, #8383) A dynamic parameter's default and rest Array are the body's entry's (`takeEntry`).
+    if (p.questionToken || ((p.dotDotDotToken || p.initializer) && type.kind !== "dynamic")) {
       demoteToLegacy(
         "param-shape-rejected",
         `ir/from-ast: rest/default/optional param not in Phase 1 IR scope (${name})`,
@@ -2278,12 +2278,12 @@ export function lowerFunctionAstToIr(
   }
 
   // (#7106 S1e) The count is read at entry, before a nested call can replace it (legacy's prologue).
-  if (cx.argumentsFrame) cx.argumentsFrame.count ??= builder.emitDynArgumentsLength(fn.parameters.length);
+  const entryBindings = argumentObject.takeEntry(pendingBindings, parameterValues, cx.argumentsFrame, builder);
   // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry; (#7840) a class member's too.
   // (#8167) A derived constructor's `this` is its frame's record, not the receiver.
   if (options.ambientThisStrict !== undefined && !derivedFrame)
     bindEntryThis(scope, builder, options.ambientThisStrict);
-  lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
+  lowerEntryParameterBindings(entryBindings, cx, sourceScope, ({ parameter, ...bound }) => {
     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
   });
   // (#8124) A class method receives its function object; a declaration reads its module home. (#8330) An async one needs
@@ -4416,10 +4416,10 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
       `ir/from-ast: module-level closure binding '${name}' not in module-init Slice 2 scope (${cx.funcName})`,
     );
   }
-  // Slice 3 (#1169c): closure-literal initializer. Lifted to a
-  // top-level IR function and bound in scope as an IrType.closure
-  // value (so `lowerCall` dispatches via `closure.call`).
-  if (isConst && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer))) {
+  // Slice 3 (#1169c): a closure-literal initializer is lifted and bound as an IrType.closure value, so
+  // `lowerCall` dispatches via `closure.call`. (#8342) A module binding keeps its home instead, like a
+  // `var`: an SSA value is private to its `<module-init>` chunk, and another chunk reads the home.
+  if (isConst && !moduleBinding && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer))) {
     const value = lowerClosureExpression(d.initializer, cx);
     cx.scope.set(name, { kind: "local", value, type: cx.builder.typeOf(value) });
     return;
@@ -6373,13 +6373,12 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
     }
     return dynamicNamedPropertyRead(recv, propName, cx);
   }
-  // (#7106 S1c) A raw externref receiver — the catch binding (`err.name`), a
-  // #7128 open carrier, a host handle — is the host carrier unboxed: box it
-  // into the canonical dynamic carrier (identity on the host strategy,
-  // `__any_from_extern` on gc) and take the same unified reader. Admitted by
-  // the selector for catch bindings and open carriers only.
-  if (isRawExternrefReceiver(recvType, cx)) {
-    return dynamicNamedPropertyRead(cx.builder.emitBox(recv, irDynamic()), propName, cx);
+  // (#7106 S1c) A raw externref receiver — the catch binding (`err.name`), a #7128 open carrier, a host handle — is
+  // the host carrier unboxed: box it into the canonical dynamic carrier (identity on the host strategy,
+  // `__any_from_extern` on gc) and take the same unified reader. Admitted by the selector for catch bindings and open
+  // carriers only. (#8344) A closure where closures are function objects reads as its function value.
+  if (isRawExternrefReceiver(recvType, cx) || isFunctionObjectValue(recvType, cx.resolver)) {
+    return dynamicNamedPropertyRead(memberCarrier(recv, expr.expression, cx), propName, cx);
   }
 
   demoteToLegacy(
@@ -6668,7 +6667,8 @@ function dynamicIndexedRead(recv: IrValueId, arg: ts.Expression, cx: LowerCtx): 
  * key (a name boxed as a string), and whether a failed `[[Set]]` is ignored (sloppy) rather than a TypeError.
  * - (#7106 S3c) a dynamic receiver in a function whose code strictness the lowering knows (an ambient-`this`
  *   subject): PutValue's strict/sloppy failure rule preserved;
- * - (#7354 O3) a raw externref receiver (a Prepared function-local object), boxed onto the carrier as the read's;
+ * - (#7354 O3) a raw externref receiver (a Prepared function-local object), and (#8344) a closure where closures are
+ *   function objects, boxed onto the carrier as the read's ({@link memberCarrier});
  * - (#7292) a script-var vec's expando (`a.index = 2`): the boxed vec, through legacy's sloppy `__extern_set`. The
  *   native strict store keeps no expando for a vec, and `vecUseSupported` keeps the array private.
  */
@@ -6679,11 +6679,11 @@ function dynamicMember(
 ): { readonly target: IrValueId; readonly key: IrValueId; readonly sloppy: boolean } | undefined {
   const recvType = cx.builder.typeOf(recv);
   const moduleVec = recvType.kind === "vec" && isScriptVarVec(lhs.expression, cx);
-  const externReceiver = isRawExternrefReceiver(recvType, cx);
-  const dynamic = (recvType.kind === "dynamic" || externReceiver) && cx.functionCodeStrict !== undefined;
+  const carried = isRawExternrefReceiver(recvType, cx) || isFunctionObjectValue(recvType, cx.resolver);
+  const dynamic = (recvType.kind === "dynamic" || carried) && cx.functionCodeStrict !== undefined;
   const name = ts.isPropertyAccessExpression(lhs) ? lhs.name : undefined;
   if (name === undefined ? !dynamic : (!dynamic && !moduleVec) || !ts.isIdentifier(name)) return undefined;
-  const target = moduleVec ? boxVecToDynamic(recv, cx) : carrierReceiver(recv, cx);
+  const target = moduleVec ? boxVecToDynamic(recv, cx) : memberCarrier(recv, lhs.expression, cx);
   // (#7579) An element's key is evaluated after the receiver, as the dynamic value its access converts.
   const key = ts.isPropertyAccessExpression(lhs)
     ? cx.builder.emitBox(cx.builder.emitStringConst(lhs.name.text), irDynamic(JS_TAG_IDS.String))
@@ -6859,7 +6859,7 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
       `ir/from-ast: element store on a TypedArray view not in IR scope (${cx.funcName})`,
     );
   }
-  const recv = carrierReceiver(lowerExpr(lhs.expression, cx, irVal({ kind: "f64" })), cx);
+  const recv = lowerExpr(lhs.expression, cx, irVal({ kind: "f64" }));
   const recvType = cx.builder.typeOf(recv);
   if ((recvType.kind === "object" || recvType.kind === "class") && ts.isStringLiteralLike(lhs.argumentExpression)) {
     const assignment = lhs.parent;
@@ -6867,14 +6867,15 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
       throw new Error("element store lost its source assignment");
     return lowerPropertyAssignment(assignment, cx, recv);
   }
-  if (recvType.kind === "dynamic" || nativeIteratorReceiver(recvType, lhs.argumentExpression, cx)) {
-    // (#3795 / #7260) A literal key and a concrete value are boxed onto the
-    // carrier; a known sloppy function code ignores a failed `[[Set]]`.
+  if (dynamicElementReceiver(recvType, lhs.argumentExpression, cx)) {
+    // (#3795 / #7260) The receiver is carried before its key is evaluated (as the read's); a literal key and a
+    // concrete value are boxed onto the carrier; a known sloppy function code ignores a failed `[[Set]]`.
+    const carrier = memberCarrier(recv, lhs.expression, cx);
     const arg = lhs.argumentExpression;
     const key = emitIteratorKey(arg, cx) ?? lowerDynamicStoreOperand(arg, cx);
     const result = lowerExpr(rhs, cx, irDynamic());
     const value = boxDynamicStoreOperand(result, rhs, cx);
-    cx.builder.emitDynMemberSet(memberCarrier(recv, lhs.expression, cx), key, value, cx.functionCodeStrict === false);
+    cx.builder.emitDynMemberSet(carrier, key, value, cx.functionCodeStrict === false);
     return result;
   }
   const recvVal = asVal(recvType);
@@ -7245,11 +7246,7 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
   // #3053 U1 / #2949 S5.4 — indexed read `recv[key]` on a dynamic receiver: the unified reader (#3053 U0), a
   // string-literal key as `.k`'s, (#7579) any other key the dynamic value its access converts (as a write's key).
   // (#7557) A string-literal key on a raw externref receiver is the named read `recv.key` (`lowerPropertyAccess`).
-  if (
-    recvType.kind === "dynamic" ||
-    isRawExternrefReceiver(recvType, cx) ||
-    nativeIteratorReceiver(recvType, arg, cx)
-  ) {
+  if (dynamicElementReceiver(recvType, arg, cx)) {
     const carrier = memberCarrier(recv, expr.expression, cx);
     if (!isStringLitKey)
       return cx.builder.emitDynMemberGet(carrier, emitIteratorKey(arg, cx) ?? lowerDynamicStoreOperand(arg, cx));
@@ -7683,8 +7680,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // resolution puts inner-scope names first.
   const binding = cx.scope.get(calleeName);
   if (binding?.kind === "local" && (binding.type.kind === "closure" || binding.type.kind === "callable")) {
-    // (#7354 C2) A direct closure call installs no receiver; where a closure may read one, the dispatcher's call does.
-    if (cx.resolver?.closuresBindReceivers?.() === true)
+    // (#7354 C2, #8383) A direct closure call installs no receiver and hands on no extras: the dispatcher's call does.
+    if (functionObjects.callsThroughDispatcher(expr, binding.type.signature, cx.resolver))
       return functionObjects.lowerBindingCall(expr, undefined, functionObjectLoweringHost(cx));
     return lowerClosureCall(binding.value, binding.type.signature, expr.arguments, cx, statementPosition);
   }
@@ -10898,10 +10895,10 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
   //    is inferred from the lowered value.
   const iterableV = lowerExpr(stmt.expression, cx, irVal({ kind: "externref" }));
   const iterableT = cx.builder.typeOf(iterableV);
-  // (#7839, #7953, #8113) A dynamic value iterates as the realm array it must be; its head is any declaration or
-  // assignment target. (#8129) A string iterates as one, on the carrier, by the realm's String iterator.
+  // Raw references also need synchronous GetIterator, including its TypeError for non-iterables.
+  const rawReference = !stmt.awaitModifier && isRawExternrefReceiver(iterableT, cx);
   if (
-    (iterableT.kind === "dynamic" || iterableT.kind === "string") &&
+    (iterableT.kind === "dynamic" || iterableT.kind === "string" || rawReference) &&
     functionObjects.onPreparedDynamicLane(cx.resolver)
   ) {
     const host = functionObjectLoweringHost(cx);
@@ -11098,13 +11095,12 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   });
 }
 
-/**
- * The for-in receiver on the dynamic carrier. (#7377) Without a selector (the Prepared producer) it may have a
- * concrete type, a typed script var's number for one: a boxed primitive reaches the key snapshot, which aborts.
- */
+/** Prepared receivers include raw references from compound expressions. */
 function forInReceiver(expression: ts.Expression, cx: LowerCtx): IrValueId {
   const value = lowerExpr(expression, cx, irDynamic());
   const type = cx.builder.typeOf(value);
+  if (functionObjects.onPreparedDynamicLane(cx.resolver) && isRawExternrefReceiver(type, cx))
+    return boxDynamicStoreOperand(value, expression, cx);
   const boxed = type.kind === "dynamic" ? value : boxConcreteToDynamic(value, type, expression, cx);
   if (boxed !== null && cx.builder.typeOf(boxed).kind === "dynamic") return boxed;
   throw new IrUnsupportedError(
@@ -11114,22 +11110,16 @@ function forInReceiver(expression: ts.Expression, cx: LowerCtx): IrValueId {
   );
 }
 
-/**
- * (#7377) A Prepared head writes its script binding or an existing writable local. A function's `var` declaration
- * must have joined function-entry hoisting. The ordinary selector can still issue a loop-private slot. (#8135) A
- * `var` or name head the active `with` records resolve writes through them (`throughRecords`).
- */
-function forInHead(
-  stmt: ts.ForInStatement,
-  cx: LowerCtx,
-): {
-  readonly name: ts.Identifier;
-  readonly target: IdentifierWriteTarget | undefined;
-  readonly lexical?: LexicalForInHead;
-  readonly throughRecords?: true;
-} {
+/** A Prepared var uses script or hoisted storage. A with record takes precedence. */
+function forInHead(stmt: ts.ForInStatement, cx: LowerCtx): ForInHead<IdentifierWriteTarget> {
   const init = stmt.initializer;
   const headName = ts.isVariableDeclarationList(init) ? init.declarations[0]?.name : init;
+  if (
+    ts.isVariableDeclarationList(init) &&
+    init.declarations[0]?.initializer &&
+    (cx.moduleBindings || cx.objectEnvironment)
+  )
+    demoteToLegacy("body-shape-rejected", "for-in initializer requires a hoisted function var");
   if (
     cx.objectEnvironment &&
     headName &&
@@ -11150,8 +11140,11 @@ function forInHead(
         hoisting.isHoistedVar(declaration, cx.checker) &&
         binding &&
         hoisting.isDynamicForInBinding(binding)
-      )
+      ) {
+        // Annex B initializes a function var before the receiver, even on an empty enumeration.
+        if (declaration.initializer) lowerIdentifierAssignment(name, declaration.initializer, cx);
         return { name, target: { kind: "scope", binding } };
+      }
       throw new IrUnsupportedError(
         "body-shape-rejected",
         "build",
@@ -16715,7 +16708,7 @@ function liftClosureBody(
     (readsArgumentsEntry
       ? argumentObject.functionArgumentsFrame(expr, parameterValues, { ...cx, functionCodeStrict }, builder)
       : undefined);
-  if (argumentsFrame) argumentsFrame.count ??= builder.emitDynArgumentsLength(expr.parameters.length);
+  const entryBindings = argumentObject.takeEntry(pendingBindings, parameterValues, argumentsFrame, builder);
   // (#8135) A closure created in a `with` body runs in its records.
   const objectEnvironment = objectEnvironments.closureRecords(expr, new Map(scope), (name) => {
     const binding = scope.get(name);
@@ -16772,9 +16765,7 @@ function liftClosureBody(
     allocRegistry: cx.allocRegistry,
   };
 
-  lowerEntryParameterBindings(pendingBindings, innerCx, sourceScope, ({ parameter }) =>
-    storeMutableParameter(parameter),
-  );
+  lowerEntryParameterBindings(entryBindings, innerCx, sourceScope, ({ parameter }) => storeMutableParameter(parameter));
 
   for (const pending of pendingDestructures) {
     lowerBindingPattern(pending.pattern, pending.value, false, innerCx);
@@ -16881,10 +16872,11 @@ function boundaryBox(value: IrValueId, type: IrType, cx: LowerCtx, admitsBoolean
  *   - f64 without projection / i32
  *                              → the historical typed legacy refusal.
  *   - externref                → no-op; passed through.
- *   - object / class /
- *     closure / string / ref / ref_null
- *                              → `extern.convert_any` via
+ *   - object / class / string /
+ *     ref / ref_null            → `extern.convert_any` via
  *                                 `coerce.to_externref`.
+ *   - closure                  → (#8344) its function value on the
+ *                                 Prepared lane, then as above.
  *
  * Lowering produces a single `throw` instr with no fall-through; the
  * caller's surrounding block is responsible for any subsequent
@@ -16914,11 +16906,13 @@ function lowerThrowStatement(stmt: ts.ThrowStatement, cx: LowerCtx): void {
     // `throwOperandAdmissible` is the rule the selector's closure walk reads.
     demoteToLegacy("throw-value-unsupported", `ir/from-ast: throw ${valueType.kind} not in slice 9 (${cx.funcName})`);
   }
-  // Reference-shaped — coerce to externref. The helper is a no-op
-  // when the value is already externref or `IrType.string` in host
-  // mode (mirrors the slice-7b yield value coercion).
-  const valueExt = coerceIrValueToExternref(cx.builder, value);
-  cx.builder.emitThrow(valueExt);
+  // Reference-shaped — coerce to externref; a no-op for an externref and for a host-mode string (as the slice-7b
+  // yield coercion). (#8344) A closure where closures are function objects is thrown as its function value: the
+  // coercion of the bare closure has no carrier kind.
+  const payload = isFunctionObjectValue(valueType, cx.resolver)
+    ? functionObjects.functionObjectDynamicValue(value, stmt.expression, functionObjectLoweringHost(cx))
+    : value;
+  cx.builder.emitThrow(coerceIrValueToExternref(cx.builder, payload));
 }
 
 /**
