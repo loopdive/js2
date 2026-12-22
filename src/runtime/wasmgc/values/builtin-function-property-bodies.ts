@@ -341,8 +341,8 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       ],
     },
   ]);
-  // A configurable, explicitly seeded Symbol is known absent after deletion.
-  // Match both the singleton and key. Other well-known Symbols may be omitted.
+  // A configurable, explicitly seeded Symbol is known absent after deletion. Match both the singleton and key. Other
+  // well-known Symbols may be omitted. A function's storage is complete for every Symbol (`symbolStorageIsComplete`).
   const deletedSymbols = d.objects.flatMap(({ identityOnly, global, properties }): Instr[] => {
     if (!identityOnly || d.boxFamilySymbol === undefined) return [];
     const keys = properties.flatMap(({ key, configurable }): Instr[] =>

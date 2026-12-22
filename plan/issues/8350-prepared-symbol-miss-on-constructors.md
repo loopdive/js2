@@ -58,7 +58,7 @@ ArrayBuffer, Map, Promise, Set and Promise's property check). The same six pass 
 deleted Symbols one by one; this rule covers them and every other Symbol. The other 37 stop on a **string** key
 the catalog does not model (`Uint8Array.fromHex`, `Number.isSafeInteger`, `String.fromCodePoint`), a different gap.
 
-Not covered: reading `C[Symbol.hasInstance]` or `C[s]` with a Symbol known only at run time still aborts, one step
+Not covered: the miss is known on the constructor only. `Object[s]` with `var s = Symbol()`, `s in Object`, `Map[Symbol.for("x")]` and `C[Symbol.hasInstance]` still abort, one step
 later, at Function.prototype, whose own `@@hasInstance` property the realm does not hold.
 
 Lost passes: 0 of 320 related passing files (census: 313 pass, 7 negative tests skipped). The official runner
@@ -66,5 +66,15 @@ Lost passes: 0 of 320 related passing files (census: 313 pass, 7 negative tests 
 gained, none lost.
 
 Object.prototype.toString of a function reads its live @@toStringTag, a getter and an inherited one included, in every
-program that holds Symbols; a write of a Symbol key on a constructor takes effect. Not covered: a write of a Symbol key on
-%Function.prototype% keeps its named abort.
+program that holds Symbols; a write of a Symbol key on a constructor takes effect, and so
+does a plain write of `Symbol.toStringTag` on %Function.prototype%.
+
+**Size.** 40 of 48 sampled programs without a Symbol change by -4 to +24 bytes (review, 2026-12-22). Causes:
+`abortUnknownOwnMiss` lost its early return; the clause for functions in `symbolStorageIsComplete` is written without a
+Symbol too; `js.object.set` passes the storage's owner; the removed %TypedArray% case, which only shrinks. Not gated: a
+"program has Symbols" flag would pass from `native-realm.ts` through the kernel's dependencies and its operands to three
+places in two body modules.
+
+**With PR 8364 (#8288) on main, 2026-12-22.** Its proof for a deleted `Symbol.species` of a constructor is one case of the
+rule here, so the merge keeps that proof for the objects only and its test passes unchanged. The six files count for main
+now, not for this change.
