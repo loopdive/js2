@@ -199,3 +199,57 @@ var out = typeof Math.cos(1) + g();`,
     ]);
   });
 });
+
+describe("#8402 — a refusal belongs to the innermost function a lifted body is written in", () => {
+  /** Refused by the physical plan alone, in a program whose `Math.random()` main refuses at the function itself. */
+  const HELD = "Math.cos(1) + Math.random()";
+  const GENERATOR = `function* () { yield ${HELD}; }`;
+  /** An object whose `j` holds `body` and is not called. */
+  const unrun = (body: string) =>
+    `var o = { j: function (x) { ${body} }, id: function (v) { return v; } }; var out = "" + o.id(4);`;
+
+  // The generator's body is a function lifted out of the one that makes it: the generator aborts, not its maker.
+  it.each([
+    ["top-level code", `var g = ${GENERATOR}; var out = typeof g;`],
+    ["a function expression", unrun("return [(function* () { yield Math.cos(1); })().next(), Math.random()];")],
+    ["a declaration", `function mk() { return ${GENERATOR}; } var g = mk(); var out = typeof g + g.length;`],
+    [
+      "a nested declaration",
+      `function u() { function v() { return ${GENERATOR}; } return v(); } var out = typeof u();`,
+    ],
+    ["an arrow", `var mk = () => ${GENERATOR}; var out = typeof mk();`],
+    ["an object method", `var o = { m() { return ${GENERATOR}; } }; var out = typeof o.m();`],
+    ["a getter", `var o = { get m() { return ${GENERATOR}; } }; var out = typeof o.m;`],
+    ["a setter", `var kept; var o = { set m(v) { kept = ${GENERATOR}; } }; o.m = 1; var out = typeof kept;`],
+    ["a class method", `class A { m() { return ${GENERATOR}; } } var out = typeof new A().m();`],
+    ["a default parameter", `function u(f = ${GENERATOR}) { return typeof f; } var out = u();`],
+  ])("a generator expression made by %s", { timeout: SLOW }, async (_name, source) => {
+    await agreesWithNode(source, true, runnerOptions());
+  });
+
+  it("a generator's body refused when its values are legalized", { timeout: SLOW }, async () => {
+    await agreesWithNode(`var g = function* () { yield () => ${HELD}; }; var out = typeof g;`, true, runnerOptions());
+  });
+
+  // These bodies have a declaration of their own, under the function expression that owns their refusal.
+  it.each([
+    ["an arrow", unrun(`return () => ${HELD};`)],
+    ["an async arrow", unrun(`return async () => ${HELD};`)],
+    ["an async function expression", unrun(`return async function () { return ${HELD}; };`)],
+    ["a nested declaration", unrun(`function h() { return ${HELD}; } return h;`)],
+    ["a nested generator declaration", unrun(`function* g() { yield ${HELD}; } return g;`)],
+    ["a method and a generator method", unrun(`return { m() { return ${HELD}; }, *g() { yield ${HELD}; } };`)],
+    ["accessors", unrun(`return { get a() { return ${HELD}; }, set a(v) { x = ${HELD}; } };`)],
+    ["a default parameter", `var f = function (x = ${HELD}) { return x; }; var out = typeof f + f.length;`],
+  ])("%s", { timeout: SLOW }, async (_name, source) => {
+    await agreesWithNode(source, true, runnerOptions());
+  });
+
+  it("the abort bodies name the generator expression, not its maker", { timeout: SLOW }, async () => {
+    const source = `function mk() { return ${GENERATOR}; } var out = ''; mk()();`;
+    expect(await abortsAtRunTime(source, runnerOptions())).toBe("mk__closure_0");
+    expect(await abortBodies(source, runnerOptions())).toEqual([
+      expect.stringMatching(/^mk__closure_0: body mk__closure_0__generator\S* intrinsic math\.cos needs callable/),
+    ]);
+  });
+});

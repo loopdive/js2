@@ -20,9 +20,10 @@
 // declaration in signature planning, an expression in its enclosing function), so none is an owner today.
 //
 // (#8402) The physical plan refuses after every body is lowered, optimized and inlined: an intrinsic without a provider
-// body (`math.cos`). Its owner is the function whose own lowered body holds the intrinsic, not one it was inlined into,
-// and the driver prepares the program again with that owner's abort body (`adopt`). Deciding after the optimizer keeps
-// every program whose call of such an intrinsic is dead.
+// body (`math.cos`). It belongs to the function whose own lowered body holds the intrinsic, not to one it was inlined
+// into; a body lifted out of another (a generator's) is written in the source function its parent names
+// (`sourceFunctionOf`). The driver prepares the program again with that owner's abort body (`adopt`). Deciding after
+// the optimizer keeps every program whose call of such an intrinsic is dead.
 
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -111,8 +112,8 @@ export function abortBody(builder: IrFunctionBuilder, closureSubtype?: IrFunctio
 export class AbortBodies {
   readonly #refusals = new Map<OrdinaryFunction, IrUnsupportedError>();
   readonly #rows = new Map<OrdinaryFunction, AbortBodyRow>();
-  /** (#8402) Every function as it was lowered, with the declaration a refusal of its body belongs to. */
-  readonly #lowered = new Map<IrUnitId, { readonly fn: IrFunction; readonly declaration: ts.Node | undefined }>();
+  /** (#8402) Every function as it was lowered, with the source function its body is written in, if any. */
+  readonly #lowered = new Map<IrUnitId, { readonly fn: IrFunction; readonly source: ts.Node | undefined }>();
   readonly #sites: AbortSiteRow[] = [];
   /** (#7732) The ids of the program's shared sites, by reason. */
   readonly #shared = new Map<string, number>();
@@ -148,14 +149,10 @@ export class AbortBodies {
   }
 
   /** Record a unit's lowered `functions`, and name the rows of those that got the abort body. */
-  report(
-    functions: readonly IrFunction[],
-    unitDeclaration: ts.Node | undefined,
-    declarationOf: (unit: IrUnitId) => ts.Node | undefined,
-  ): void {
+  report(functions: readonly IrFunction[], sourceOf: (unit: IrUnitId) => ts.Node | undefined): void {
     for (const fn of functions) {
-      const node = declarationOf(fn.unitId) as OrdinaryFunction | undefined;
-      this.#lowered.set(fn.unitId, { fn, declaration: node ?? unitDeclaration });
+      const node = sourceOf(fn.unitId) as OrdinaryFunction | undefined;
+      this.#lowered.set(fn.unitId, { fn, source: node });
       const refusal = node && this.#refusals.get(node);
       if (!node || !refusal) continue;
       const source = node.getSourceFile();
@@ -186,8 +183,8 @@ export class AbortBodies {
       let origin: IrUnitId | undefined = unitId;
       while (origin && !this.#lowered.has(origin)) origin = parents.get(origin);
       const lowered = origin && this.#lowered.get(origin);
-      if (!lowered?.declaration || !holdsIntrinsic(lowered.fn, intrinsic)) continue;
-      const owner = ordinaryOwner(lowered.declaration);
+      if (!lowered?.source || !holdsIntrinsic(lowered.fn, intrinsic)) continue;
+      const owner = ordinaryOwner(lowered.source);
       if (owner && !this.#refusals.has(owner))
         this.#refusals.set(owner, new IrUnsupportedError("body-shape-rejected", "build", detail));
     }

@@ -117,6 +117,14 @@ the cluster; results `.tmp`-free in the scratchpad `mathbase.jsonl`):
   with that owner's abort body. It names no Math member, and it decides after
   the optimizer, because a dead call (`typeof Math.cos(1)`, a branch behind an
   inlined `return false`) must not abort its function.
+- **A lifted body's source function is its unit's parent.** Every body the
+  lowering lifts records its provenance in one place
+  (`recordLiftedUnitProvenance`). A closure or nested declaration is its
+  own inventory unit with its own declaration; every other body goes through
+  `liftSourceBody`, whose unit's parent is the function being lowered
+  (`cx.builder`), not the terminal unit as before. `sourceFunctionOf`
+  (`program-source-units.ts`) climbs from a unit to the nearest declaration;
+  the abort-body record and the legalization's refusals both ask it.
 - Which members are variadic is one question (`mathExtremaOf`,
   `src/shared/contracts/math-extrema.ts`), asked by selection, the call arm
   and the rung table; `mathPlanIsVariadic` is removed.
@@ -254,8 +262,11 @@ merged with main `f1df84e337`:
 
 - The reviewer's 192 programs, against his outputs for main `1182c0c7e6`, and
   60 more (every legacy member, the new forms, generators, closures, inlined
-  helpers, dead calls), against main `f1df84e337`: no program that agrees with
-  node on main disagrees here. A function that holds a legacy
+  helpers, dead calls), against main `f1df84e337`: no function,
+  closure or generator declaration that main runs correctly is lost. That did
+  not hold for generator function expressions, one of which is among the 60:
+  main ran them and this version refused the program or aborted the function
+  around them (found by the third review). A function that holds a legacy
   member alone, which main refuses with its program, is now the run-time abort
   too.
 - Not changed: a legacy member called in top-level code, or in an arrow, a
