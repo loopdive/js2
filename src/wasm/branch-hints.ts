@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { WasmEncoder } from "../emit/encoder.js";
 import { Reader, codeImmediates, type CodeImmediate } from "./code-immediates.js";
+import { inlineHotCalls, type HotCall } from "./hot-calls.js";
 import { outlineColdArms } from "./cold-arms.js";
 
 const branchSection = "metadata.code.branch_hint";
@@ -17,6 +18,7 @@ type Sample = Body & {
 export interface WasmBranchProfile {
   readonly schema: "wasmgc-branch-hints-v1";
   readonly functions: readonly Sample[];
+  readonly hotCalls?: readonly HotCall[];
 }
 
 function sections(bytes: Uint8Array) {
@@ -96,6 +98,11 @@ function check(condition: unknown): asserts condition {
 
 function validateProfile(profile: WasmBranchProfile) {
   check(profile?.schema === "wasmgc-branch-hints-v1" && Array.isArray(profile.functions));
+  if (profile.hotCalls !== undefined) {
+    check(Array.isArray(profile.hotCalls));
+    for (const edge of profile.hotCalls)
+      check(Array.isArray(edge) && edge.length === 3 && edge.every((i) => Number.isSafeInteger(i) && i >= 0));
+  }
   for (const f of profile.functions) {
     check(
       typeof f?.name === "string" &&
@@ -172,14 +179,16 @@ function matchWindows(source: Sample, target: Body) {
 }
 
 /** Apply training hints after the last optimizer round. Profiles without
- * explicit cold masks change metadata only. Every alternative stays executable. */
+ * explicit call sites or cold masks change metadata only. Every alternative stays executable. */
 export function applyWasmBranchProfile(
   binary: Uint8Array,
   profile: WasmBranchProfile,
 ): { binary: Uint8Array; hints: number; functions: number } {
   validateProfile(profile);
   const samples = index(profile.functions, true);
-  const target = inspectWasmCode(binary),
+  const input = inspectWasmCode(binary);
+  const expanded = profile.hotCalls?.length ? inlineHotCalls(binary, input, profile.hotCalls) : binary;
+  const target = expanded === binary ? input : inspectWasmCode(expanded),
     targets = index(target.functions);
   const masks = new Map<number, readonly number[]>();
   if (profile.functions.some((f) => f.coldArms)) {
@@ -188,9 +197,9 @@ export function applyWasmBranchProfile(
       if (fn && mask?.some(Boolean)) masks.set(fn.j, mask);
     }
   }
-  const split = outlineColdArms(binary, target, masks);
+  const split = outlineColdArms(expanded, target, masks);
   const output = split ? inspectWasmCode(split.binary) : target;
-  return writeBranchHints(split?.binary ?? binary, output, ({ j }) => {
+  return writeBranchHints(split?.binary ?? expanded, output, ({ j }) => {
     const fn = target.functions[j];
     if (!fn) return; // new helpers do not inherit hints from any caller
     const id = key(fn);

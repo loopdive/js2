@@ -3,7 +3,7 @@ import { WasmEncoder } from "../emit/encoder.js";
 import type { inspectWasmCode } from "./branch-hints.js";
 import { Reader, codeImmediates } from "./code-immediates.js";
 import { coldArmPlans, type ArmOp, type ColdArmPlan } from "./cold-arm-flow.js";
-import { armTypes } from "./cold-arm-types.js";
+import { armTypes, customName, canRewriteCode } from "./cold-arm-types.js";
 
 type Code = ReturnType<typeof inspectWasmCode>;
 type Helper = { signature: number; body: Uint8Array };
@@ -127,10 +127,6 @@ function writeNames(out: WasmEncoder, payload: Uint8Array, first: number, count:
   }
 }
 
-function customName(payload: Uint8Array) {
-  return new TextDecoder().decode(new Reader(payload).blob());
-}
-
 function emit(binary: Uint8Array, code: Code, pool: ReturnType<typeof helperPool>, bodies: Uint8Array[]) {
   const { helpers, types } = pool;
   const out = new WasmEncoder();
@@ -163,8 +159,7 @@ function emit(binary: Uint8Array, code: Code, pool: ReturnType<typeof helperPool
  * source mappings or other instruction-offset metadata. */
 export function outlineColdArms(binary: Uint8Array, code: Code, masks: ReadonlyMap<number, readonly number[]>) {
   if (!masks.size) return;
-  for (const part of code.parts)
-    if (!part.id && !["name", "producers", "target_features"].includes(customName(part.payload))) return;
+  if (!canRewriteCode(code.parts)) return;
   const section = (id: number) => code.parts.find((p) => p.id === id)!.payload;
   const types = armTypes(section(1), section(3));
   if (!types) return;
@@ -182,7 +177,7 @@ export function outlineColdArms(binary: Uint8Array, code: Code, masks: ReadonlyM
   const removed = new Map<number, Set<number>>();
   for (const [j, mask] of masks) {
     const fn = code.functions[j]!,
-      locals = types.locals(j, fn.body);
+      locals = types.frame(j, fn.body)?.locals;
     if (!locals) continue;
     const cold = new Map<number, number>();
     for (const [i, bits] of mask.entries()) if (bits) cold.set(fn.offsets[i]!, bits);

@@ -15,6 +15,15 @@ function field(r: Reader) {
   r.byte();
 }
 
+export interface FunctionFrame {
+  signature: number;
+  params: number;
+  locals: Uint8Array[];
+  groups: number;
+  first: number;
+  start: number;
+}
+
 export function armTypes(typeSection: Uint8Array, functionSection: Uint8Array) {
   const types: (Uint8Array[] | undefined)[] = [];
   const r = new Reader(typeSection);
@@ -43,20 +52,33 @@ export function armTypes(typeSection: Uint8Array, functionSection: Uint8Array) {
   }
   if (r.pos !== typeSection.length) return;
   const f = new Reader(functionSection);
-  const params = Array.from({ length: f.u32() }, () => types[f.u32()]);
+  const indices = Array.from({ length: f.u32() }, () => f.u32());
   return {
     count: types.length,
-    locals(j: number, body: Uint8Array) {
-      const locals = params[j]?.slice();
-      if (!locals) return;
+    frame(j: number, body: Uint8Array, maxLocals = 50000): FunctionFrame | undefined {
+      const signature = indices[j]!;
+      const args = types[signature];
+      if (!args || args.length > maxLocals) return;
+      const locals = args.slice();
       const decls = new Reader(body);
-      for (let n = decls.u32(); n--; ) {
+      const params = locals.length,
+        groups = decls.u32(),
+        first = decls.pos;
+      for (let n = groups; n--; ) {
         const size = decls.u32(),
           type = value(decls);
-        if (locals.length + size > 50000) return;
+        if (locals.length + size > maxLocals) return;
         for (let i = 0; i < size; i++) locals.push(type);
       }
-      return locals;
+      return { signature, params, locals, groups, first, start: decls.pos };
     },
   };
+}
+
+export function customName(payload: Uint8Array) {
+  return new TextDecoder().decode(new Reader(payload).blob());
+}
+
+export function canRewriteCode(parts: readonly { id: number; payload: Uint8Array }[]) {
+  return parts.every((p) => p.id !== 0 || ["name", "producers", "target_features"].includes(customName(p.payload)));
 }

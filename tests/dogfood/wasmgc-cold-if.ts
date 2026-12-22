@@ -5,13 +5,14 @@
  * node --import tsx tests/dogfood/wasmgc-cold-if.ts --branch-hints training.wasm evaluation.wasm output.wasm
  * node --import tsx tests/dogfood/wasmgc-cold-if.ts --branch-profile training.wasm profile.json
  * node --import tsx tests/dogfood/wasmgc-cold-if.ts --external-cold-profile raw.wasm profile.json
- * node --import tsx tests/dogfood/wasmgc-cold-if.ts --external-branch-profile optimized.wasm profile.json
+ * node --import tsx tests/dogfood/wasmgc-cold-if.ts --external-branch-profile optimized.wasm profile.json [--inline-hot] [--outline-cold]
  * Only the training module can be instantiated. Counts guide layout, never semantics.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { inlineHotCalls, MAX_HOT_BODY_BYTES, type HotCall } from "../../src/wasm/hot-calls.js";
 import { Reader } from "../../src/wasm/code-immediates.js";
 import { applyWasmBranchProfile, inspectWasmCode, type WasmBranchProfile } from "../../src/wasm/branch-hints.js";
 import { loadRuntimeInput } from "./acorn-runtime-input.mjs";
@@ -118,12 +119,13 @@ export function coldRegionProfile(training: Uint8Array, evaluation: Uint8Array, 
 
 // The original condition is on the stack. A value-producing if increments
 // exactly one private i64 counter and passes the same truth value to the real if.
-function probe(index: number) {
-  function arm(bit: number) {
+function probe(index: number, calls: boolean) {
+  function increment(bit: number) {
     const p = cat(Buffer.of(0x41), leb((index * 2 + bit) * 8, true));
-    return cat(p, p, Buffer.of(0x29, 3, 0, 0x42, 1, 0x7c, 0x37, 3, 0, 0x41, bit));
+    return cat(p, p, Buffer.of(0x29, 3, 0, 0x42, 1, 0x7c, 0x37, 3, 0));
   }
-  return cat(Buffer.of(4, 0x7f), arm(1), Buffer.of(5), arm(0), Buffer.of(11));
+  if (calls) return increment(1);
+  return cat(Buffer.of(4, 0x7f), increment(1), Buffer.of(0x41, 1, 5), increment(0), Buffer.of(0x41, 0, 11));
 }
 
 type Run = (exports: WebAssembly.Exports) => void;
@@ -135,6 +137,7 @@ function recordEdges(
   { parts, functions }: ReturnType<typeof inspectWasmCode>,
   workloads: readonly Run[],
   initialize?: Run,
+  calls = false,
 ): EdgeRow[] {
   assert(workloads.length >= 2);
   assert(!parts.some((p) => p.id === 5 || p.id === 8), "training requires no memory or start function");
@@ -144,7 +147,7 @@ function recordEdges(
     let pos = 0;
     const chunks: Uint8Array[] = [];
     for (const offset of offsets) {
-      chunks.push(body.subarray(pos, offset), probe(count++));
+      chunks.push(body.subarray(pos, offset), probe(count++, calls));
       pos = offset;
     }
     return blob(cat(...chunks, body.subarray(pos)));
@@ -189,6 +192,29 @@ function recordEdges(
     }));
 }
 
+// A call profile guides copying only. Recompute branch directions and
+// cold masks on the expanded training module so inserted arms stay aligned.
+function trainCalls(training: Uint8Array, workloads: readonly Run[], initialize?: Run) {
+  const code = inspectWasmCode(training, false);
+  for (const f of code.functions) {
+    f.offsets = f.refs.filter((r) => r.kind === "func" && f.body[r.offset - 1] === 0x10).map((r) => r.offset - 1);
+  }
+  const sites: HotCall[] = [];
+  for (const { j, edges } of recordEdges(training, code, workloads, initialize, true)) {
+    const caller = code.functions[j]!;
+    const reader = new Reader(caller.body);
+    for (const [i, edge] of edges.entries()) {
+      const off = caller.offsets[i]!;
+      reader.pos = off + 1;
+      const target = reader.u32(),
+        size = code.functions[target]!.body.length;
+      const hits = Math.min(edge.then[1]!, edge.then[3]!);
+      if (j !== target && size <= MAX_HOT_BODY_BYTES && hits >= 40 && hits >= size * 0.65) sites.push([j, off, target]);
+    }
+  }
+  return sites;
+}
+
 // Four independent lanes must agree. Hints influence layout only, even when
 // the opposite arm was never observed in training.
 function direction(edge: Edge) {
@@ -205,8 +231,11 @@ export function recordBranchProfile(
   workloads: readonly Run[],
   initialize?: Run,
   outlineCold = false,
+  inlineHot = false,
 ): WasmBranchProfile {
   assert.equal(workloads.length, 2, "expected two training cases");
+  const hotCalls = inlineHot ? trainCalls(training, workloads, initialize) : undefined;
+  if (hotCalls?.length) training = inlineHotCalls(training, inspectWasmCode(training), hotCalls);
   const source = inspectWasmCode(training);
   const rows = new Map(recordEdges(training, source, workloads, initialize).map((row) => [row.j, row.edges]));
   const functions = new Map<string, WasmBranchProfile["functions"][number]>();
@@ -224,7 +253,11 @@ export function recordBranchProfile(
       functions.set(key, { ...sample, coldArms });
     } else functions.set(key, sample);
   }
-  return { schema: "wasmgc-branch-hints-v1", functions: [...functions.values()] };
+  return {
+    schema: "wasmgc-branch-hints-v1",
+    functions: [...functions.values()],
+    ...(hotCalls?.length && { hotCalls }),
+  };
 }
 
 export function withBranchHints(
@@ -268,22 +301,35 @@ const initialize = (exports: WebAssembly.Exports) => (exports.__module_init as C
 
 /** Build a cold profile for the exact raw module, before field ordering.
  * Branch training instead uses the named, optimized module with no hints. */
-export function recordExternalAcornProfile(training: Uint8Array, kind: "cold" | "branch", outlineCold = false) {
+export function recordExternalAcornProfile(
+  training: Uint8Array,
+  kind: "cold" | "branch",
+  outlineCold = false,
+  inlineHot = false,
+) {
   const workloads = externalAcornWorkloads();
   return kind === "cold"
     ? coldRegionProfile(training, training, recordIfEdges(training, workloads, initialize))
-    : recordBranchProfile(training, workloads, initialize, outlineCold);
+    : recordBranchProfile(training, workloads, initialize, outlineCold, inlineHot);
 }
 
 function main(args: string[]) {
   const [mode, train, output, ...extra] = args;
   if (mode === "--external-cold-profile" || mode === "--external-branch-profile") {
-    const outlineCold = mode === "--external-branch-profile" && extra.length === 1 && extra[0] === "--outline-cold";
-    assert(train && output && (!extra.length || outlineCold), `expected ${mode} training.wasm profile.json`);
+    const outlineCold = extra.includes("--outline-cold"),
+      inlineHot = extra.includes("--inline-hot");
+    assert(
+      train &&
+        output &&
+        (!extra.length ||
+          (mode === "--external-branch-profile" && extra.length === Number(outlineCold) + Number(inlineHot))),
+      `expected ${mode} training.wasm profile.json`,
+    );
     const profile = recordExternalAcornProfile(
       readFileSync(train),
       mode === "--external-cold-profile" ? "cold" : "branch",
       outlineCold,
+      inlineHot,
     );
     writeFileSync(output, JSON.stringify(profile), { flag: "wx" });
     return;
