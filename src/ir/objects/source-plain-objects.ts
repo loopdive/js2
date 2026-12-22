@@ -46,7 +46,7 @@ import {
   COLLECTION_DEFAULT_ITERATION,
   COLLECTION_ITERATOR_KINDS,
   HELD_OBJECT_STATICS,
-  LAZY_ITERATOR_NAMES,
+  isLazyIteratorName,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
   NATIVE_STRING_METHOD_NAMES,
@@ -172,6 +172,16 @@ interface ProgramLane {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
+  readonly mayReadIteratorMember?: (member: MemberAccess) => boolean;
+}
+
+type MemberAccess = ts.PropertyAccessExpression | ts.ElementAccessExpression;
+const isMemberAccess = (node: ts.Node): node is MemberAccess =>
+  ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+/** The name `access` spells: its property's, or its string literal key. */
+function spelledMember(access: MemberAccess): string | undefined {
+  if (ts.isPropertyAccessExpression(access)) return access.name.text;
+  return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression.text : undefined;
 }
 
 /** (#8139) A `yield*` of a sync generator. */
@@ -207,6 +217,7 @@ function readsDescriptor(
  * `lane.codeStrictness`: the program's code strictness. `lane.generatorObjects`: (#8038) a generator object is a realm
  * object (the native lane's frames), so a sync generator holds the generator family. `lane.stringTyped`: (#8129) whether
  * the checker types a value as a string (a String object too), which a String iterator iterates.
+ * `lane.mayReadIteratorMember`: (#8371) whether a member read may be one of an iterator's.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
@@ -215,7 +226,12 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  { codeStrictness, generatorObjects = false, stringTyped = () => false }: ProgramLane = {},
+  {
+    codeStrictness,
+    generatorObjects = false,
+    stringTyped = () => false,
+    mayReadIteratorMember = () => true,
+  }: ProgramLane = {},
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -243,6 +259,7 @@ export function programObjects(
   let readsObjectValue = false;
   let withEnvironment = false;
   const memberNames = new Set<string>();
+  const lazyIteratorNames = new Set<string>();
   let namesArrayIterationKind = false;
   let namesIterableCollection = false;
   let iterates = false;
@@ -384,20 +401,13 @@ export function programObjects(
       topLevelThis(node) === "script" ||
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
       (ts.isIdentifier(node) && readsScriptProperty(node));
-    const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
-    const member =
-      memberRead === undefined
-        ? undefined
-        : ts.isPropertyAccessExpression(memberRead)
-          ? memberRead.name.text
-          : ts.isStringLiteralLike(memberRead.argumentExpression)
-            ? memberRead.argumentExpression.text
-            : undefined;
-    if (memberRead !== undefined && member !== undefined) {
+    const member = isMemberAccess(node) ? spelledMember(node) : undefined;
+    if (isMemberAccess(node) && member !== undefined) {
       memberNames.add(member);
+      if (isLazyIteratorName(member) && mayReadIteratorMember(node)) lazyIteratorNames.add(member);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||=
-        ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(memberRead.expression);
+        ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(node.expression);
     }
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
@@ -469,7 +479,7 @@ export function programObjects(
   // read its @@iterator), needs String.prototype held, but makes no String object.
   if (iteratesString) realmFamilies.add("stringIterator");
   const holdsIterators = iteratorKey || namesArrayIterationKind || holdsNamedIterators(realmFamilies, methodValues);
-  if (holdsIterators) holdLazyIterators(realmFamilies, memberNames);
+  if (holdsIterators) holdLazyIterators(realmFamilies, lazyIteratorNames);
   const mayHoldStringObjects = wrappers.has("String");
   if (callsStringMethods || iteratesString) {
     wrappers.add("String");
@@ -493,6 +503,7 @@ export function programObjects(
     namesSymbol,
     prototypeMethodNames,
     methodValues,
+    lazyIteratorNames,
     globalObject,
     realmFamilies,
     mathOwnProperties,
@@ -515,11 +526,10 @@ const holdsNamedIterators = (families: ReadonlySet<RealmFamily>, methodValues: R
  * (#8371) A lazy iterator helper or Iterator.from makes an iterator over one the source holds; flatMap and from iterate
  * an object, which an array answers with an array iterator, and from a string too.
  */
-function holdLazyIterators(realmFamilies: Set<RealmFamily>, memberNames: ReadonlySet<string>): void {
-  if (!realmFamilies.has("generator") && !holdsIteratorObjects(realmFamilies)) return;
-  if (!LAZY_ITERATOR_NAMES.some((name) => memberNames.has(name))) return;
+function holdLazyIterators(realmFamilies: Set<RealmFamily>, names: ReadonlySet<string>): void {
+  if (names.size === 0 || !(realmFamilies.has("generator") || holdsIteratorObjects(realmFamilies))) return;
   realmFamilies.add("lazyIterator").add("array").add("arrayIterator");
-  if (memberNames.has("from")) realmFamilies.add("stringIterator");
+  if (names.has("from")) realmFamilies.add("stringIterator");
 }
 
 function reserveArrayWrappers(

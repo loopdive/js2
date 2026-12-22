@@ -23,6 +23,9 @@ callable too, but is of the kind `proxy`, so the built-in throws a TypeError. 20
 
 - `[1].some(new Proxy(function (x) { return x > 0; }, {}))` throws on main; node answers `true`.
 - The iterator helpers (#8358) do the same for their callback, and for an iterator whose `next` is a Proxy.
+- `Promise.try(new Proxy(function () { return 1; }, {}))` (#8420) answers a promise rejected with the TypeError.
+- `Reflect.construct(X, [], new Proxy(F, {}))` throws the TypeError of IsConstructor(newTarget) where node succeeds, also
+  for a user function as target (found in the review of #8397).
 
 ## Implementation Plan
 
@@ -34,4 +37,4 @@ To be written before the code. Starting point:
   (`dynamic-realm-calls.ts`) would cure array callbacks, iterator-helper callbacks and `next`. To check first: the
   `holds(…, ["function"])` tests that run before `callbackCall` throw the TypeError themselves.
 
-Acceptance: both probes agree with node, and a program that holds no Proxy keeps its bytes.
+Acceptance: the probes agree with node, and a program that holds no Proxy keeps its bytes.

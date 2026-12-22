@@ -4,7 +4,14 @@
 // and Iterator.from agree with node on the Prepared path.
 import { describe, expect, it } from "vitest";
 
-import { agreesWithNode, runPrepared } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  preparedOptions,
+  runnerOptions,
+  runPrepared,
+} from "./helpers/prepared-node-agreement.js";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 
 const SLOW = 600_000;
 const setup = `var I = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())).constructor;
@@ -100,6 +107,66 @@ var W = Object.getPrototypeOf(w); note(thrown(function () { W.next.call({}); }))
 if (log.join() !== "pr,true,pr,true,pr,true,pr,true,pr,true,pr,true,pr,true,pr,true") throw log.join();`;
       expect(await runPrepared(source)).toBe("returned");
     },
+    SLOW,
+  );
+
+  // §27.1.2.1.2 step 6 calls GeneratorResumeAbrupt, whose step 1 is GeneratorValidate (§27.5.3.2), where "If state is
+  // executing, throw a TypeError exception." A `return` that closes its iterators executes; node 25 answers a re-entry
+  // `{ value: undefined, done: true }`.
+  it.each(["next", "return"])(
+    "a helper whose return runs refuses its own %s",
+    async (reentry) => {
+      const source = `${setup}
+[function (s) { return s.map(function (x) { return x; }); }, function (s) { return s.filter(function () { return true; }); },
+ function (s) { return s.take(5); }, function (s) { return s.drop(0); }].forEach(function (make) { closes(make, false); });
+closes(function (s, inner) { return s.flatMap(function () { return inner; }); }, true);
+function closes(make, flat) {
+  var helper;
+  var again = true;
+  function reenter() {
+    note("return");
+    if (again) { again = false; note(thrown(function () { helper.${reentry}(); })); }
+    return {};
+  }
+  var source = it(9, "o");
+  var inner = it(9, "i");
+  if (flat) inner.return = reenter; else source.return = reenter;
+  helper = make(source, inner);
+  helper.next();
+  helper.return();
+  note(helper.next().done);
+}
+var one = "on,return,TypeError,true";
+if (log.join() !== [one, one, one, one, "on,in,return,TypeError,or,true"].join()) throw new Error(log.join());`;
+      expect(await runPrepared(source)).toBe("returned");
+    },
+    SLOW,
+  );
+
+  it.each([
+    ["an Array's map", "[1, 2].map(function (v) { return v; });", "[1, 2].some(function (v) { return v; });", 1_000],
+    ["Array.from", "Array.from([1]);", "Array.of([1]);", 16_000],
+    ["the program's own property", "var o = { from: 3 }; o.from;", "var o = { form: 3 }; o.form;", 2_000],
+  ])(
+    "%s brings no lazy iterator into a program that iterates a generator",
+    async (_, uses, without, most) => {
+      const loop = "function* g() { yield 1; } for (var x of g()) x;";
+      const size = async (body: string) => (await compileAfterRpc(`${loop}\n${body}`, preparedOptions())).binary.length;
+      expect((await size(uses)) - (await size(without))).toBeLessThan(most);
+    },
+    SLOW,
+  );
+
+  it(
+    "a helper read off a binding typed as an array aborts where the binding holds an iterator",
+    () =>
+      abortsAtRunTime(
+        `function* g() { yield 1; }
+var a = [1];
+a = g();
+a.map(function (v) { return v; });`,
+        runnerOptions(),
+      ),
     SLOW,
   );
 });

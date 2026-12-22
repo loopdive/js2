@@ -240,7 +240,7 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * (#8126) `collectionIterator`: %MapIteratorPrototype%'s and %SetIteratorPrototype%'s, held where a collection
  * program names one or iterates. (#8129) `stringIterator`: %StringIteratorPrototype%'s, held where a string may be
  * iterated. (#8371) `lazyIterator`: the iterators made over another, held where an iterator program names a method
- * making one ({@link LAZY_ITERATOR_NAMES}).
+ * making one ({@link isLazyIteratorName}).
  */
 export type RealmFamily =
   | keyof RealmFamilyNames
@@ -274,8 +274,9 @@ export const ITERATOR_OBJECT_FAMILIES = {
   String: "stringIterator",
 } as const satisfies Record<IteratorObjectKind, string>;
 type IteratorObjectFamily = (typeof ITERATOR_OBJECT_FAMILIES)[IteratorObjectKind];
-/** (#8371) The methods that make an iterator over another: the lazy helpers and Iterator.from. */
-export const LAZY_ITERATOR_NAMES = [...LAZY_ITERATOR_HELPERS, "from"] as const;
+const LAZY_ITERATOR_NAMES: ReadonlySet<string> = new Set([...LAZY_ITERATOR_HELPERS, "from"]);
+/** (#8371) Whether `name` is that of a method making an iterator over another: a lazy helper's or Iterator.from's. */
+export const isLazyIteratorName = (name: string): boolean => LAZY_ITERATOR_NAMES.has(name);
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
  * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).

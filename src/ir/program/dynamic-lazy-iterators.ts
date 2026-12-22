@@ -129,9 +129,12 @@ interface Step {
   readonly instr: IrInstr;
   readonly what: string;
   readonly visit: Visit;
-  /** The slots of the count and of flatMap's inner record. */
+  /** The slots of the count, of flatMap's inner record, and of what the step settles on. */
   readonly count: number;
   readonly inner: number;
+  readonly settled: number;
+  readonly value: number;
+  readonly done: number;
   /** The step yields `value`, or ends the iteration where `done`. */
   readonly settle: (value: IrValueId, done?: boolean) => IrInstr[];
   /** `steps`, which close the underlying iterator where they throw. */
@@ -279,6 +282,64 @@ function helperMethod(
   return requireReceiverBrand(b, call, REALM_BRAND[brand], tag, name, whole, result);
 }
 
+/** The {@link Step} of `what` over the underlying `iterator`, whose slots {@link helperNext} fills. */
+function newStep(b: ObjectStaticBuilders, instr: IrInstr, what: string, iterator: IrValueId, visit: Visit): Step {
+  const flag = (name: string): number => b.slot(`${what} ${name}`, FLAG);
+  const [settled, done, value] = [flag("settled"), flag("done"), b.slot(`${what} value`, VALUE)];
+  return {
+    b,
+    instr,
+    what,
+    visit,
+    count: b.slot(`${what} count`, INDEX),
+    inner: b.slot(`${what} inner`, VALUE),
+    settled,
+    value,
+    done,
+    settle: (answer, ends = false) => {
+      const [end, yes] = [b.fresh(), b.fresh()];
+      return [
+        writeSlot(value, answer),
+        booleanConst(ends, end),
+        writeSlot(done, end),
+        booleanConst(true, yes),
+        writeSlot(settled, yes),
+      ];
+    },
+    closing: (steps) => closingOnThrow(b, what, closeIterator(b, instr, what, iterator, "throw"), steps),
+  };
+}
+
+/** The steps of the helper object of kind `kind`, over and over until one settles; `absent` is `undefined`. */
+function untilSettled(step: Step, record: IteratorRecord, kind: IrValueId, absent: IrValueId): IrInstr {
+  const { b, instr, what, settle, settled } = step;
+  const [before, unsettled, within, answer, proceed] = Array.from({ length: 5 }, b.fresh);
+  const pull = [
+    ...iteratorStep(b, instr, what, record, answer, proceed),
+    statementIf(
+      proceed,
+      LAZY_ITERATOR_HELPERS.flatMap((name) => whereKind(b, kind, name, CONSUMERS[name](step, answer))),
+      settle(absent, true),
+    ),
+  ];
+  return {
+    kind: "while.loop",
+    cond: [
+      readSlot(settled, before, BOOLEAN),
+      { kind: "unary", op: "i32.eqz", rand: before, result: unsettled, resultType: BOOLEAN },
+    ],
+    condValue: unsettled,
+    body: [
+      ...whereKind(b, kind, "take", takeLimit(step, record.iterator)),
+      ...whereKind(b, kind, "flatMap", innerStep(step)),
+      readSlot(settled, within, BOOLEAN),
+      statementIf(within, [], pull),
+    ],
+    result: null,
+    resultType: null,
+  };
+}
+
 /** %IteratorHelperPrototype%.next: the helper executes, one loop until a value settles, and is then suspended or done. */
 function helperNext(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, receiver } = call;
@@ -286,60 +347,10 @@ function helperNext(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueI
   const run =
     (state: IrValueId): Arm =>
     (r) => {
-      const [countSlot, innerSlot] = [b.slot(`${what} count`, INDEX), b.slot(`${what} inner`, VALUE)];
-      const [settledSlot, doneSlot] = [b.slot(`${what} settled`, FLAG), b.slot(`${what} done`, FLAG)];
-      const valueSlot = b.slot(`${what} value`, VALUE);
       const { instrs, record } = recordIn(b, state);
       const [callback, inner] = [argumentOf(b, state, 2), argumentOf(b, state, 3)];
-      const [absent, none, kind, start, zero, no, unsettled] = Array.from({ length: 7 }, b.fresh);
-      const step: Step = {
-        b,
-        instr,
-        what,
-        count: countSlot,
-        inner: innerSlot,
-        visit: visitor(b, instr, what, callback.value, absent),
-        settle: (value, done = false) => {
-          const [ends, yes] = [b.fresh(), b.fresh()];
-          return [
-            writeSlot(valueSlot, value),
-            booleanConst(done, ends),
-            writeSlot(doneSlot, ends),
-            booleanConst(true, yes),
-            writeSlot(settledSlot, yes),
-          ];
-        },
-        closing: (steps) => closingOnThrow(b, what, closeIterator(b, instr, what, record.iterator, "throw"), steps),
-      };
-      const whileUnsettled = (steps: IrInstr[]): IrInstr[] => {
-        const settled = b.fresh();
-        return [readSlot(settledSlot, settled, BOOLEAN), statementIf(settled, [], steps)];
-      };
-      const [answer, proceed] = [b.fresh(), b.fresh()];
-      const pull = [
-        ...iteratorStep(b, instr, what, record, answer, proceed),
-        statementIf(
-          proceed,
-          LAZY_ITERATOR_HELPERS.flatMap((name) => whereKind(b, kind, name, CONSUMERS[name](step, answer))),
-          step.settle(absent, true),
-        ),
-      ];
-      const settled = b.fresh();
-      const loop: IrInstr = {
-        kind: "while.loop",
-        cond: [
-          readSlot(settledSlot, settled, BOOLEAN),
-          { kind: "unary", op: "i32.eqz", rand: settled, result: unsettled, resultType: BOOLEAN },
-        ],
-        condValue: unsettled,
-        body: [
-          ...whereKind(b, kind, "take", takeLimit(step, record.iterator)),
-          ...whereKind(b, kind, "flatMap", innerStep(step)),
-          ...whileUnsettled(pull),
-        ],
-        result: null,
-        resultType: null,
-      };
+      const [absent, none, kind, start, zero, no] = Array.from({ length: 6 }, b.fresh);
+      const step = newStep(b, instr, what, record.iterator, visitor(b, instr, what, callback.value, absent));
       const [count, held, suspended, value, done] = Array.from({ length: 5 }, b.fresh);
       return [
         ...instrs,
@@ -351,16 +362,21 @@ function helperNext(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueI
         realmCall("js.object.iterator-index", [receiver], start),
         numberConst(0, zero),
         booleanConst(false, no),
-        writeSlot(countSlot, start),
-        writeSlot(settledSlot, no),
-        writeSlot(innerSlot, none),
-        ...whereInner(b, instr, inner.value, [writeSlot(innerSlot, inner.value)]),
+        writeSlot(step.count, start),
+        writeSlot(step.settled, no),
+        writeSlot(step.inner, none),
+        ...whereInner(b, instr, inner.value, [writeSlot(step.inner, inner.value)]),
         advance(receiver, absent, zero),
-        closingOnThrow(b, `${what} completion`, [advance(receiver, none, zero)], [loop]),
-        readSlot(countSlot, count),
-        readSlot(innerSlot, held, CARRIER),
-        readSlot(valueSlot, value, CARRIER),
-        readSlot(doneSlot, done, BOOLEAN),
+        closingOnThrow(
+          b,
+          `${what} completion`,
+          [advance(receiver, none, zero)],
+          [untilSettled(step, record, kind, absent)],
+        ),
+        readSlot(step.count, count),
+        readSlot(step.inner, held, CARRIER),
+        readSlot(step.value, value, CARRIER),
+        readSlot(step.done, done, BOOLEAN),
         statementIf(
           done,
           [advance(receiver, none, zero)],
@@ -388,16 +404,17 @@ function helperReturn(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValu
       const { instrs, record } = recordIn(b, state);
       const inner = argumentOf(b, state, 3);
       const innerRecord = recordIn(b, inner.value);
-      const [none, zero, unstarted] = [b.fresh(), b.fresh(), b.fresh()];
+      const [none, absent, zero, unstarted] = Array.from({ length: 4 }, b.fresh);
       const complete = advance(receiver, none, zero);
       const closeOuter = (completion: "normal" | "throw") => closeIterator(b, instr, what, record.iterator, completion);
       return [
         ...instrs,
         ...inner.instrs,
         nullConst(none),
+        b.intrinsic(instr, "js.value.undefined", [], absent),
         numberConst(0, zero),
         ...b.anyKind(instr, ["undefined"], inner.value, unstarted),
-        statementIf(unstarted, [complete], [advance(receiver, inner.value, zero)]),
+        statementIf(unstarted, [complete], [advance(receiver, absent, zero)]),
         closingOnThrow(
           b,
           `${what} completion`,

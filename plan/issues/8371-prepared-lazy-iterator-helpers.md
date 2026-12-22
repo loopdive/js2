@@ -71,4 +71,29 @@ of `? :` inside a function, which has no box: `function f(c) { return c ? { v: 1
 
 **Size.** The harness program of an `Iterator.from` test grows from 427,502 to 466,208 bytes.
 
+**Review fixes (2026-12-22).**
+
+- `return` wrote flatMap's inner record as the helper's state while it closed its iterators, so a re-entry read that
+  record as the helper's own and pulled or closed twice. The state is now `undefined` (executing), as in `next`, and
+  the re-entry is the TypeError of GeneratorValidate (§27.5.3.2).
+- A lazy helper and Iterator.from are written once, in the built-in caller, not at each site of their name; and a
+  member read brings them only where it may read an iterator's property: not where the checker finds the member declared
+  by another type (`Array.from`, an Array's `map`, a property of the program's). Where such a value is an iterator all the
+  same (`var a = [1]; a = g(); a.map(f)`), the call is the run-time abort, never a silent miss.
+
+Programs that use no iterator helper, each `function* g() { yield 1; yield 2; } var s = 0; for (var x of g()) s += x;` with
+the addition named. Bytes and compile time, one run each on a loaded machine:
+
+| Addition | #8358 (parent) | Before the fix | After |
+|---|---|---|---|
+| `[1, 2].map(f)` | 77,031, 1.7 s | 97,433, 1.7 s | 77,031, 1.2 s |
+| `Array.from(g())` | 92,217, 2.5 s | 166,836, 3.4 s | 92,217, 1.6 s |
+| an own property `{ from: 3 }`, read | 64,144, 2.0 s | 167,026, 3.2 s | 64,144, 0.9 s |
+| 8 `Array.from(a)` | 200,509, 9.1 s | 572,053, 15.8 s | 200,509, 4.7 s |
+| `Array.from` of a Map, a Set and a Uint8Array, in two functions | 761,183, 44.9 s | V8 refused to compile it (over half its code space) | 761,183, 22.8 s |
+
+The caller alone does not bring them down (8 `Array.from`: 548,720), since the family itself adds iterator kinds to
+every iteration; the member test does. The caller still pays where a program has both: three `Array.from`, `[1].map(f)`
+and `g().map(f)` take 192,664 bytes instead of 289,487.
+
 **Limit.** `take` and `drop` refuse a finite limit above 2^53 - 1 with a RangeError, as the current specification asks; node 25 accepts it.

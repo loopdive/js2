@@ -283,6 +283,8 @@ export interface ProgramObjects {
    * (`var S = String`, `[].map(String)`), which are held for the same reason (`dynamic-held-constructors.ts`).
    */
   readonly methodValues: ReadonlySet<string>;
+  /** (#8371) The names of the methods making an iterator over another that the source may read off an iterator or %Iterator%. */
+  readonly lazyIteratorNames: ReadonlySet<string>;
   /**
    * (#7671) How a program that does not hold the root can leave an object without the `toString` its realm chain is
    * taken to end in: it deletes a property (a held built-in prototype's `toString`, whose objects carry their own
@@ -390,6 +392,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
+  lazyIteratorNames: new Set<string>(),
   deletes: false,
   createsFromPrototype: false,
   regexpUnbuiltMatchParts: new Set<RegExpMatchPart>(),
