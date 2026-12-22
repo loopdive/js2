@@ -75,6 +75,23 @@ function assignmentWidens(
   return assignedTag === "mixed" || assignedTag !== declTag;
 }
 
+/**
+ * Whether `write` stores a value of another known type than the primitive `initializer`, whose slot cannot hold it. A
+ * value of unknown type is no evidence here, unlike in {@link assignmentWidens}: a caller of this question has its own
+ * answer for the dynamic value.
+ */
+export function storesAnotherTypeThanPrimitive(
+  source: HeterogeneousBindingQuerySource,
+  initializer: ts.Expression,
+  write: IdentifierWrite,
+): boolean {
+  const oracle = queryOracle(source);
+  const initialTag = oracle.staticJsTypeOf(initializer);
+  if (initialTag === "mixed" || !HETEROGENEOUS_PRIMITIVE_SLOT_TAGS.has(initialTag)) return false;
+  const storedTag = identifierWriteTag(oracle, write, initialTag, false);
+  return storedTag !== "mixed" && storedTag !== initialTag;
+}
+
 /** True when `expression` is a literal `void <expr>`, ignoring parentheses. */
 function isSyntacticVoidPlaceholder(expression: ts.Expression): boolean {
   let current = expression;

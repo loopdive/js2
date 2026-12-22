@@ -5,12 +5,13 @@
  *
  * from-ast types a local from the value it is created with (or its syntactic annotation, never a JSDoc tag:
  * `syntacticAnnotation`) unless the resolver hook `localNeedsDynamicCarrier` widens it: a hoisted `var` (read before
- * it is written), a local stored into again whose first value has no typed slot on the lane, and a local a later
- * store of which may be the dynamic value as its function shows (provenance's `in-function` question). (#8049) That
+ * it is written), a local stored into again whose first value has no typed slot on the lane, a local created with a
+ * primitive and later stored a value of another known type (`var n = 0; n = "s"`), and a local a later store of which
+ * may be the dynamic value as its function shows (provenance's `in-function` question). (#8049) That
  * covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+` concatenates, so the local must hold the
- * value itself, never its ToNumber); a ToNumeric compound (`-=`, `++`) stores a number and never widens. The join is
- * typed-or-dynamic only: a typed store of another type (`var n = 0; n = "s"`) is still refused by name, by from-ast,
- * and so is a dynamic store only the program shows (a script `var`'s dynamic home, a function's dynamic result).
+ * value itself, never its ToNumber); a ToNumeric compound (`-=`, `++`) stores a number and never widens a number. A
+ * dynamic store only the program shows (a script `var`'s dynamic home, a function's dynamic result) is still refused
+ * by name, by from-ast.
  *
  * The locals whose stores pass values among themselves are answered together, as the least fixpoint over them: all
  * start assumed typed, and one that then may hold the dynamic value leaves the assumption, until none does. A typed
@@ -19,6 +20,7 @@
 import { ts } from "../../ts-api.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
+import { storesAnotherTypeThanPrimitive } from "../modules/heterogeneous-module-bindings.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
@@ -37,6 +39,8 @@ interface LocalFacts {
   readonly hoisted: boolean;
   /** Created with a value the lane has no typed slot for, and stored into again (or its stores are unknown). */
   readonly slotlessRewritten: boolean;
+  /** Created with a primitive, and a store is of another known type. */
+  readonly retyped: boolean;
   /** The stores other than the declaration's own. A `const` has none that land (each throws). */
   readonly stores: readonly IdentifierWrite[];
 }
@@ -64,17 +68,22 @@ export function sourceDynamicLocals(
       ts.isIdentifier(declaration.name) && (declaration.parent.flags & ts.NodeFlags.Const) === 0
         ? preparedOtherWrites(checker, declaration.name)
         : [];
+    const { initializer } = declaration;
     return {
       declaration,
       hoisted: isHoistedVar(declaration, checker),
       slotlessRewritten: stores?.length !== 0 && slotlessInitializer(checker, declaration),
+      retyped:
+        initializer !== undefined &&
+        stores?.some((write) => storesAnotherTypeThanPrimitive(checker, initializer, write)) === true,
       stores: stores ?? [],
     };
   };
-  const answer = ({ declaration, hoisted, slotlessRewritten, stores }: LocalFacts): LocalStorage => {
+  const answer = ({ declaration, hoisted, slotlessRewritten, retyped, stores }: LocalFacts): LocalStorage => {
     // (#8135) A declaration in a `with` body initializes through the object environment, on the carrier.
     const carrier =
-      dynamicCarrier && (hoisted || slotlessRewritten || isInWithBody(declaration) || stores.some(storeCarries));
+      dynamicCarrier &&
+      (hoisted || slotlessRewritten || retyped || isInWithBody(declaration) || stores.some(storeCarries));
     const { initializer } = declaration;
     // Without an initializer a local starts as `undefined`; a for-in or for-of head is bound by its loop.
     const unbound = initializer === undefined && !isLoopHead(declaration);
