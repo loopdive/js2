@@ -130,19 +130,20 @@ test("do not race GitHub as a passing pair lands", () => {
 test("one live pair, one deferred marker and one isolated retry after failure", () => {
   const attempts = [],
     outputs = [];
-  const context = { ...env, GITHUB_REPOSITORY: "example/repo", GITHUB_OUTPUT: "result" };
+  const context = { ...env, GITHUB_REPOSITORY: "example/repo", GITHUB_OUTPUT: "result", GITHUB_RUN_ID: "1" };
   const prefix = { ...run, created_at: new Date().toISOString() };
   const child = { ...tip };
   const api = (endpoint, ...args) => {
     if (endpoint === "graphql") return JSON.stringify({ data: { repository: repo } });
     if (endpoint.includes("/contents/scripts/")) return main;
-    if (endpoint.includes("/jobs?")) return JSON.stringify({ jobs });
+    if (endpoint.includes("/jobs?")) return jobs.map((j) => JSON.stringify(j)).join("\n");
     if (endpoint.includes("head_sha="))
       return JSON.stringify({ workflow_runs: [endpoint.includes("head_sha=" + a) ? prefix : child] });
     if (endpoint === "-X") return attempts.push(args);
     throw Error(endpoint);
   };
   const output = (_, value) => outputs.push(value);
+  coordinate("plan", { ...context, GITHUB_RUN_ID: "99" }, api, output);
   coordinate("plan", context, api, output);
   coordinate("plan", { ...context, GITHUB_SHA: b }, api, output);
   assert.deepEqual(outputs, ["deferred=" + b + "\n"]);

@@ -88,7 +88,7 @@ export function shouldResume(repo, run, jobs, tipRuns, now) {
 }
 
 function gh(...args) {
-  return execFileSync("gh", ["api", ...args], { encoding: "utf8", timeout: 20000, maxBuffer: 8 * 1024 * 1024 });
+  return execFileSync("gh", ["api", ...args], { encoding: "utf8", timeout: 60000, maxBuffer: 8 * 1024 * 1024 });
 }
 function snapshot(api, repository) {
   const [owner, name] = repository.split("/");
@@ -110,6 +110,9 @@ export function coordinate(mode, env, api, writeOutput = appendFileSync) {
   if (mode === "plan") {
     const tip = successor(repo, env.GITHUB_SHA);
     if (!tip || !selectTip(repo, env, runs(tip))) return;
+    // Recovery must be able to resolve this exact run unambiguously.
+    const own = runs(env.GITHUB_SHA).filter((r) => exact(r, env.GITHUB_SHA));
+    if (own.length !== 1 || String(own[0].id) !== env.GITHUB_RUN_ID) return;
     // Do not defer the PR installing recovery before it reaches main.
     const installed = api(
       root + "/contents/scripts/queue-test262-batch.mjs?ref=" + repo.defaultBranchRef.target.oid,
@@ -128,7 +131,15 @@ export function coordinate(mode, env, api, writeOutput = appendFileSync) {
   if (prefixRuns.length !== 1) return;
   const [run] = prefixRuns;
   if (run.status !== "completed" || run.run_attempt !== 1 || run.conclusion !== "success") return;
-  const jobs = JSON.parse(api(root + "/actions/runs/" + run.id + "/jobs?per_page=100")).jobs;
+  const jobs = api(
+    root + "/actions/runs/" + run.id + "/jobs?per_page=30",
+    "--paginate",
+    "--jq",
+    ".jobs[] | {name, conclusion}",
+  )
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
   const tip = successor(repo, head);
   if (!shouldResume(repo, run, jobs, tip ? runs(tip) : [], Date.now())) return;
   // Rerun the immutable original event. Attempt two always measures on its own.

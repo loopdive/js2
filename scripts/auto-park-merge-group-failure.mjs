@@ -302,7 +302,7 @@ function fetchJobs(runId) {
   const out = gh([
     "api",
     "--paginate",
-    `repos/${REPO}/actions/runs/${runId}/jobs?per_page=100`,
+    `repos/${REPO}/actions/runs/${runId}/jobs?per_page=30`,
     "--jq",
     ".jobs[] | {id, name, conclusion, html_url, started_at, completed_at, steps: [(.steps // [])[] | {name, conclusion}]}",
   ]);
@@ -1000,7 +1000,8 @@ if (isMain()) {
     for (const id of ids) {
       const names = gh([
         "api",
-        `repos/${REPO}/actions/runs/${id}/attempts/1/jobs?per_page=100`,
+        "--paginate",
+        `repos/${REPO}/actions/runs/${id}/attempts/1/jobs?per_page=30`,
         "--jq",
         ".jobs[].name",
       ]).split("\n");
