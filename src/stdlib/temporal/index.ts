@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8375 — the namespace object Temporal, with the types that exist so far.
+// #8375 — the namespace object Temporal, with the types that exist so far, and the method on Date.
 import { Duration } from "./duration.js";
 import { Instant } from "./instant.js";
+import { LegacyDate } from "./legacy-date.js";
 import { nowFunctions } from "./now.js";
 import { PlainDate } from "./plain-date.js";
 import { PlainDateTime } from "./plain-date-time.js";
@@ -47,3 +48,5 @@ defineMember(temporalNow, "zonedDateTimeISO", nowFunctions.zonedDateTimeISO);
 defineMember(temporalNow, "plainDateISO", nowFunctions.plainDateISO);
 defineMember(temporalNow, "plainTimeISO", nowFunctions.plainTimeISO);
 defineMember(Temporal, "Now", temporalNow);
+
+defineMember(Date.prototype, "toTemporalInstant", LegacyDate.prototype.toTemporalInstant);
