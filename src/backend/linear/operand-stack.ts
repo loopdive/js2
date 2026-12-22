@@ -5,12 +5,21 @@
 // the place directly behind its producer open, and the consumer that finds out which type is needed fills it.
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
+import { type Known, NOTHING, type Outcome, type Read } from "./local-facts.js";
 
 export interface Operand {
   type: ValType;
   /** Code that runs directly behind the producer. */
   readonly behind: Instr[];
+  /** What was known where it was produced. Code in `behind` runs there, so what is learned later does not count. */
+  known: Known;
+  /** The variable that holds the same reference. */
+  readonly of?: Read;
+  /** What follows from the operand as a condition. */
+  readonly outcome: Outcome;
 }
+/** What is proven about an operand, beyond its type. */
+export type Proof = Partial<Pick<Operand, "known" | "of" | "outcome">>;
 
 export class OperandStack {
   readonly #operands: Operand[] = [];
@@ -19,9 +28,9 @@ export class OperandStack {
   emit(code: readonly Instr[]): void {
     this.#chunks.at(-1)!.push(...code);
   }
-  push(type: ValType): void {
+  push(type: ValType, { known = {}, of, outcome = NOTHING }: Proof = {}): void {
     const behind: Instr[] = [];
-    this.#operands.push({ type, behind });
+    this.#operands.push({ type, behind, known, of, outcome });
     this.#chunks.push(behind, []);
   }
   peek(): Operand {

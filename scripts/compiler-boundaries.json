@@ -20113,6 +20113,11 @@
       "layer": "backend-linear"
     },
     {
+      "path": "src/backend/linear/local-facts.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
       "path": "src/backend/linear/module-lowering.ts",
       "state": "clean",
       "layer": "backend-linear"

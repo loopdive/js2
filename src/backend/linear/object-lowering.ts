@@ -4,13 +4,19 @@
 // element outside its sequence, and a cast to a type the object does not have.
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
-import { type ObjectOperation, SMALL_INTEGER } from "../../wasm/model/neutral-instructions.js";
+import {
+  ANY_OBJECT,
+  COMPARABLE_OBJECT,
+  type ObjectOperation,
+  SMALL_INTEGER,
+} from "../../wasm/model/neutral-instructions.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, i32, i64, op, set, tee, trapIf } from "./emit.js";
 import type { FunctionTable } from "./function-table.js";
 import type { Heap } from "./heap.js";
-import type { Operand, OperandStack } from "./operand-stack.js";
+import type { Fact, Known, LocalFacts } from "./local-facts.js";
+import type { Operand, OperandStack, Proof } from "./operand-stack.js";
 import { type Layouts, load, store } from "./record-layout.js";
 import type { TypeTests } from "./type-tests.js";
 import { boxAddress, boxInteger, isNull, PRIMITIVES, unboxAddress, unboxInteger } from "./value-code.js";
@@ -26,24 +32,24 @@ export interface ObjectModule {
 /** A function is called where calls are: in `function-lowering.ts`. */
 export type StoredObjectOperation = Exclude<ObjectOperation, { op: "function.call" }>;
 export type CoreKind = "i32" | "i64" | "f32" | "f64";
-/** Extra locals of a function. Code that sets a scratch local reads it before anything else is lowered. */
-export interface ScratchLocals {
+/** The locals of a function. Code that sets a scratch local reads it before anything else is lowered. */
+export interface FunctionLocals {
+  readonly facts: LocalFacts;
   scratch(kind: CoreKind, slot?: number): number;
   fresh(kind: CoreKind): number;
 }
 
 const JS_VALUE: ValType = { kind: "externref" };
-const ANY_OBJECT: ValType = { kind: "anyref" };
+const OBJECT: ValType = { kind: "anyref" };
 const reference = (typeIdx: number): ValType => ({ kind: "ref", typeIdx });
-const isNullable = (type: ValType): boolean => type.kind !== "ref" && type.kind !== "ref_extern";
 const nonNull = (type: ValType): ValType => (type.kind === "ref_null" ? { ...type, kind: "ref" } : type);
 
 export class ObjectLowering {
   readonly #module: ObjectModule;
   readonly #types: DeclaredTypes;
-  readonly #locals: ScratchLocals;
+  readonly #locals: FunctionLocals;
 
-  constructor(module: ObjectModule, locals: ScratchLocals) {
+  constructor(module: ObjectModule, locals: FunctionLocals) {
     this.#module = module;
     this.#types = module.types;
     this.#locals = locals;
@@ -56,15 +62,40 @@ export class ObjectLowering {
   /** Give the operand the carrier `type` has, directly behind its producer. */
   convert(operand: Operand, type: ValType): void {
     const from = operand.type;
+    operand.known = this.known(operand);
     if (this.#types.isValue(type) && !this.#types.isValue(from) && (from.kind === "ref" || from.kind === "ref_null")) {
-      const nullable = from.kind === "ref_null" ? { scratch: this.#locals.scratch("i32") } : undefined;
+      const nullable = operand.known.nonNull ? undefined : { scratch: this.#locals.scratch("i32") };
       operand.behind.push(...boxAddress(this.#types.tag(from.typeIdx), nullable));
     } else if (this.#kind(from) !== this.#kind(type))
       throw new Error(`linear backend: ${JSON.stringify(from)} does not convert to ${JSON.stringify(type)}`);
     operand.type = type;
   }
-  popAs(stack: OperandStack, type: ValType): void {
-    this.convert(stack.pop(), type);
+  popAs(stack: OperandStack, type: ValType): Operand {
+    const operand = stack.pop();
+    this.convert(operand, type);
+    return operand;
+  }
+
+  /** What the declared type of an operand and the facts about it say. */
+  known({ type, known }: Operand): Known {
+    const nonNull = known.nonNull || type.kind === "ref" || type.kind === "ref_extern";
+    const declared = type.kind === "ref" || type.kind === "ref_null" ? type.typeIdx : undefined;
+    return { nonNull, type: known.type ?? declared };
+  }
+  /** `known`, said of the variable the operand was read from. */
+  #facts({ of }: Operand, known: Known): Fact[] {
+    return of ? [{ of, known }] : [];
+  }
+  /** `known` holds from here on. */
+  #learn(operand: Operand, known: Known): void {
+    this.#locals.facts.learn(this.#facts(operand, known));
+  }
+  /** Whether the operand is null or certainly of `type`. */
+  #isProven(operand: Operand, type: number): boolean {
+    const known = this.known(operand).type;
+    // Every object there is counts as these two.
+    if (known === type || type === ANY_OBJECT || type === COMPARABLE_OBJECT) return true;
+    return known !== undefined && known >= 0 && type >= 0 && this.#types.isSubtype(known, type);
   }
 
   lower(instr: StoredObjectOperation, stack: OperandStack): void {
@@ -78,7 +109,7 @@ export class ObjectLowering {
       }
       case "record.get": {
         const primitive = this.#types.primitive(instr.type);
-        if (primitive) stack.emit([...this.#trapOnNull(stack.pop().type), ...PRIMITIVES[primitive].unbox()]);
+        if (primitive) stack.emit([...this.#trapOnNull(stack.pop()), ...PRIMITIVES[primitive].unbox()]);
         else {
           this.#popAddress(stack);
           stack.emit(load(this.#field(instr)));
@@ -88,9 +119,10 @@ export class ObjectLowering {
       case "record.set": {
         const { type } = this.#types.record(instr.type).fields[instr.field]!;
         this.popAs(stack, type);
-        const nullable = isNullable(stack.peek().type);
-        this.#unboxBelow(stack);
-        return stack.emit([...(nullable ? this.#trapOnNullBelow(type) : []), ...store(this.#field(instr))]);
+        const record = this.#unboxBelow(stack);
+        const trap = this.known(record).nonNull ? [] : this.#trapOnNullBelow(type);
+        this.#learn(record, { nonNull: true });
+        return stack.emit([...trap, ...store(this.#field(instr))]);
       }
       case "sequence.new":
         for (const type of [I32, this.#element(instr.type)]) this.popAs(stack, type);
@@ -121,32 +153,34 @@ export class ObjectLowering {
         this.#unboxBelow(stack);
         return stack.emit([call(heap.fill(instr.type))]);
       case "object.null":
-        return this.#null(instr.type === undefined ? ANY_OBJECT : { kind: "ref_null", typeIdx: instr.type }, stack);
+        return this.#null(instr.type === undefined ? OBJECT : { kind: "ref_null", typeIdx: instr.type }, stack);
       case "object.is_null":
-        return this.#produce(stack, this.#isNull(stack.pop().type), I32);
+        return this.#testNull(stack);
       case "object.non_null": {
-        const { type } = stack.pop();
-        return this.#produce(stack, this.#trapOnNull(type), nonNull(type));
+        const operand = stack.pop();
+        const { type, of, known } = operand;
+        return this.#produce(stack, this.#trapOnNull(operand), nonNull(type), {
+          of,
+          known: { ...known, nonNull: true },
+        });
       }
       case "object.same":
         return this.#compare(stack);
       case "object.is":
-        return this.#produce(stack, this.#test(this.#popTested(instr.type, stack), instr.type), I32);
+        return this.#test(instr.type, stack);
       case "object.as":
         return this.#cast(instr.type, instr.nullable ?? false, stack);
       case "value.null":
         return this.#null(JS_VALUE, stack);
       case "value.to_object":
-        this.popAs(stack, JS_VALUE);
-        return stack.push(ANY_OBJECT);
+        return this.#retype(JS_VALUE, OBJECT, stack);
       case "value.from_object":
-        this.popAs(stack, ANY_OBJECT);
-        return stack.push(JS_VALUE);
+        return this.#retype(OBJECT, JS_VALUE, stack);
       case "integer.box":
         this.popAs(stack, I32);
         return this.#produce(stack, boxInteger(), reference(SMALL_INTEGER));
       case "integer.unbox":
-        return this.#produce(stack, [...this.#trapOnNull(stack.pop().type), ...unboxInteger()], I32);
+        return this.#produce(stack, [...this.#trapOnNull(stack.pop()), ...unboxInteger()], I32);
       case "function.null":
         return this.#null({ kind: "funcref" }, stack);
       case "function.value": {
@@ -156,9 +190,14 @@ export class ObjectLowering {
     }
   }
 
-  #produce(stack: OperandStack, code: readonly Instr[], type: ValType): void {
+  #produce(stack: OperandStack, code: readonly Instr[], type: ValType, proof?: Proof): void {
     stack.emit(code);
-    stack.push(type);
+    stack.push(type, proof);
+  }
+  /** Both types have the same carrier, so the operand stays what it is. */
+  #retype(from: ValType, to: ValType, stack: OperandStack): void {
+    const { of, known } = this.popAs(stack, from);
+    stack.push(to, { of, known });
   }
   #null(type: ValType, stack: OperandStack): void {
     this.#produce(stack, [this.#types.isValue(type) ? i64(JS_NULL) : i32(0)], type);
@@ -176,23 +215,25 @@ export class ObjectLowering {
     return this.#types.isValue(type) ? isNull() : [op("i32.eqz")];
   }
   /** `[reference] -> [reference]`. */
-  #trapOnNull(type: ValType): Instr[] {
-    if (!isNullable(type)) return [];
-    const held = this.#locals.scratch(this.#kind(type));
-    return [tee(held), ...this.#isNull(type), trapIf(), get(held)];
+  #trapOnNull(operand: Operand): Instr[] {
+    if (this.known(operand).nonNull) return [];
+    this.#learn(operand, { nonNull: true });
+    const held = this.#locals.scratch(this.#kind(operand.type));
+    return [tee(held), ...this.#isNull(operand.type), trapIf(), get(held)];
   }
   /** Turn the reference on top of the stack into its address, which is not null. */
   #popAddress(stack: OperandStack): void {
-    const { type } = stack.pop();
-    stack.emit([...this.#trapOnNull(type), ...(this.#types.isValue(type) ? unboxAddress() : [])]);
+    const operand = stack.pop();
+    stack.emit([...this.#trapOnNull(operand), ...(this.#types.isValue(operand.type) ? unboxAddress() : [])]);
   }
   /**
    * The same for a reference other operands lie on, but it may be null, whose address is zero: the operation traps, and
    * only after the other operands have run, because one of them may throw.
    */
-  #unboxBelow(stack: OperandStack): void {
-    const { type, behind } = stack.pop();
-    if (this.#types.isValue(type)) behind.push(...unboxAddress());
+  #unboxBelow(stack: OperandStack): Operand {
+    const operand = stack.pop();
+    if (this.#types.isValue(operand.type)) operand.behind.push(...unboxAddress());
+    return operand;
   }
   /** `[address, value of `type`] -> [address, value]`. */
   #trapOnNullBelow(type: ValType): Instr[] {
@@ -205,31 +246,56 @@ export class ObjectLowering {
     const right = stack.pop();
     const left = stack.pop();
     const asValues = this.#types.isValue(left.type) || this.#types.isValue(right.type);
-    if (asValues) for (const operand of [left, right]) this.convert(operand, ANY_OBJECT);
+    if (asValues) for (const operand of [left, right]) this.convert(operand, OBJECT);
     this.#produce(stack, [op(asValues ? "i64.eq" : "i32.eq")], I32);
   }
 
-  /** Pop the operand of a test or a cast. One for a string looks at the tag, so its operand gets one. */
-  #popTested(type: number, stack: OperandStack): ValType {
+  #testNull(stack: OperandStack): void {
     const operand = stack.pop();
-    if (this.#types.isValue(reference(type))) this.convert(operand, ANY_OBJECT);
-    return operand.type;
+    if (this.known(operand).nonNull) return this.#produce(stack, [op("drop"), i32(0)], I32);
+    const whenFalse = this.#facts(operand, { nonNull: true });
+    this.#produce(stack, this.#isNull(operand.type), I32, { outcome: { whenTrue: [], whenFalse } });
   }
   /** `[reference of type `from`] -> [i32]`, false for null. */
-  #test(from: ValType, type: number): Instr[] {
+  #isOf(from: ValType, type: number): Instr[] {
     if (this.#types.isValue(from)) return this.#module.tests.value(type, this.#locals.scratch("i64"));
     return this.#module.tests.address(type, this.#locals.scratch("i32"));
   }
+  /** A test for a string looks at the tag, so its operand gets one. */
+  #convertTested(operand: Operand, type: number): void {
+    if (this.#types.isValue(reference(type))) this.convert(operand, OBJECT);
+  }
+  #test(type: number, stack: OperandStack): void {
+    const operand = stack.pop();
+    const { nonNull } = this.known(operand);
+    const proven = this.#isProven(operand, type);
+    if (proven && nonNull) return this.#produce(stack, [op("drop"), i32(1)], I32);
+    this.#convertTested(operand, type);
+    const test = proven ? [...this.#isNull(operand.type), op("i32.eqz")] : this.#isOf(operand.type, type);
+    const whenTrue = this.#facts(operand, { nonNull: true, type: proven ? undefined : type });
+    this.#produce(stack, test, I32, { outcome: { whenTrue, whenFalse: [] } });
+  }
 
   #cast(type: number, nullable: boolean, stack: OperandStack): void {
-    const from = this.#popTested(type, stack);
+    const operand = stack.pop();
+    const before = this.known(operand);
+    const proven = this.#isProven(operand, type);
+    this.#convertTested(operand, type);
+    const from = operand.type;
     const target: ValType = { kind: nullable ? "ref_null" : "ref", typeIdx: type };
-    const held = this.#locals.scratch(this.#kind(from), 1);
-    const unboxed = this.#types.isValue(from) && !this.#types.isValue(target);
-    const orNull = nullable ? [get(held), ...this.#isNull(from), op("i32.or")] : [];
-    const checked = [tee(held), ...this.#test(from, type), ...orNull, op("i32.eqz"), trapIf(), get(held)];
+    const known: Known = { nonNull: before.nonNull || !nullable, type: proven ? before.type : type };
+    if (!proven) stack.emit(this.#checked(from, type, nullable && !before.nonNull));
+    else if (!nullable) stack.emit(this.#trapOnNull(operand));
+    this.#learn(operand, known);
     // The payload of the null `JSValue` is zero, the null address.
-    this.#produce(stack, [...checked, ...(unboxed ? unboxAddress() : [])], target);
+    const unboxed = this.#types.isValue(from) && !this.#types.isValue(target);
+    this.#produce(stack, unboxed ? unboxAddress() : [], target, { of: operand.of, known });
+  }
+  /** `[reference] -> [reference]`: traps unless it is of `type`, or null where that is allowed. */
+  #checked(from: ValType, type: number, orNull: boolean): Instr[] {
+    const held = this.#locals.scratch(this.#kind(from), 1);
+    const isNullToo = orNull ? [get(held), ...this.#isNull(from), op("i32.or")] : [];
+    return [tee(held), ...this.#isOf(from, type), ...isNullToo, op("i32.eqz"), trapIf(), get(held)];
   }
 
   /** Each element is stored as soon as it is computed, so the sequence is allocated behind the first of them. */
@@ -273,7 +339,7 @@ export class ObjectLowering {
 
   #readElement(type: number, stack: OperandStack): void {
     this.popAs(stack, I32);
-    this.#unboxBelow(stack);
+    this.#learn(this.#unboxBelow(stack), { nonNull: true });
     const read = [...this.#elementBase(type), ...load(this.#module.layouts.sequence(type).elements)];
     this.#produce(stack, read, this.#element(type));
   }
@@ -281,7 +347,7 @@ export class ObjectLowering {
   #writeElement(type: number, stack: OperandStack): void {
     const element = this.#element(type);
     for (const operand of [element, I32]) this.popAs(stack, operand);
-    this.#unboxBelow(stack);
+    this.#learn(this.#unboxBelow(stack), { nonNull: true });
     const value = this.#locals.scratch(this.#kind(element), 2);
     const { elements } = this.#module.layouts.sequence(type);
     stack.emit([set(value), ...this.#elementBase(type), get(value), ...store(elements)]);
