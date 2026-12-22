@@ -38,7 +38,13 @@ import {
   isScriptVarFunction,
 } from "../../shared/annexb-block-functions.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
-import { occurrenceIsWriteTarget, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
+import {
+  hasDynamicScope,
+  identifierWritesOf,
+  occurrenceIsWriteTarget,
+  outermostParenthesized,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
 
@@ -257,6 +263,46 @@ export function collectReferencedIdentifiers(node: ts.Node, names: Set<string>, 
  */
 export function resolvesToSourceBinding(identifier: ts.Identifier): boolean {
   return bindingScope(identifier, false) !== undefined;
+}
+
+/** The `let` or `const` declaration `identifier` names, when a declarator binds that name by itself. */
+export function lexicalVariableDeclarationOf(identifier: ts.Identifier): ts.VariableDeclaration | undefined {
+  const scope = bindingScope(identifier, false);
+  for (const declaration of scope ? lexicalDeclarations(scope) : []) {
+    const list = ts.isVariableStatement(declaration) ? declaration.declarationList : declaration;
+    if (!ts.isVariableDeclarationList(list) || isVarList(list)) continue;
+    for (const declarator of list.declarations)
+      if (ts.isIdentifier(declarator.name) && declarator.name.text === identifier.text) return declarator;
+  }
+  return undefined;
+}
+
+const unwrittenBindings = new WeakMap<ts.Node, boolean>();
+
+/** The `let`, `const` or parameter `identifier` names, when nothing ever stores into it after its declaration. */
+export function unwrittenBindingOf(identifier: ts.Identifier): ts.Node | undefined {
+  const scope = bindingScope(identifier, false);
+  if (!scope) return undefined;
+  const { text } = identifier;
+  const parameters = isFunctionScopeBoundary(scope) ? (scope as ts.SignatureDeclaration).parameters : [];
+  const binding =
+    lexicalVariableDeclarationOf(identifier) ??
+    parameters.find(({ name, dotDotDotToken }) => !dotDotDotToken && ts.isIdentifier(name) && name.text === text);
+  if (!binding) return undefined;
+  let unwritten = unwrittenBindings.get(binding);
+  if (unwritten === undefined) unwrittenBindings.set(binding, (unwritten = !mayStoreInto(scope, text)));
+  return unwritten ? binding : undefined;
+}
+
+/** Whether code in `scope` may store into its binding `name`: by an assignment, `eval`, `with` or `arguments[0]`. */
+function mayStoreInto(scope: ts.Node, name: string): boolean {
+  if (hasDynamicScope(scope)) return true;
+  if (isFunctionScopeBoundary(scope) && ownArgumentsObjectUse(scope as ts.SignatureDeclaration) !== "none") return true;
+  const stores = (node: ts.Node): boolean =>
+    (ts.isFunctionDeclaration(node) && node !== scope && node.name?.text === name) ||
+    identifierWritesOf(node).some(({ target }) => target.text === name && !bindsBelow(target, scope)) ||
+    forEachChild(node, (child) => stores(child) || undefined) === true;
+  return stores(scope);
 }
 
 /**

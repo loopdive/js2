@@ -4,7 +4,7 @@ title: "legacy detectI32LoopVar promotes a for-counter without inspecting the lo
 status: ready
 sprint: current
 created: 2026-07-28
-updated: 2026-07-28
+updated: 2026-12-22
 priority: high
 horizon: m
 feasibility: medium
@@ -14,7 +14,8 @@ area: codegen
 language_feature: loops
 goal: core-semantics
 depends_on: []
-related: [1120, 1236, 3734, 3741]
+related: [1120, 1236, 3419, 3734, 3741, 3907, 7682, 7683, 8416]
+assignee: "ttraenkler/claude-ir-dependence"
 ---
 
 # #3760 — legacy `detectI32LoopVar` is body-blind: assigning a non-integer to the counter miscompiles
@@ -105,6 +106,39 @@ Conservative alternative if that proves fiddly: reject whenever the body
 assigns to the counter at all (beyond the incrementor). Loops that reassign
 their own counter mid-body are rare enough that the lost optimization is
 cheap, and correctness is the priority.
+
+## Extended scope (2026-12-22): the bound
+
+The head is not enough either. `detectI32LoopVar` accepts any bound, so a counter also wraps when the bound or the step
+takes it past 2^31. #7683 names this defect ("the syntax matcher is unsound for an unbounded limit"). It is on every
+pipeline, not only on the legacy one, and it is silent: the loop never ends, or it computes with negative numbers.
+
+```ts
+for (let i = 0; i < 3000000000; i += 500000000) {} // never ends
+for (let i = 2147483640; i <= 2147483647; i++) {} // never ends
+for (let i = 0; i < n; i += 500000000) {} // never ends for n = 3e9
+```
+
+## Implementation Plan
+
+1. **One proof.** `src/ir/analysis/loop-counter.ts` takes over `detectI32LoopVar` from `loop-shape.ts`. A counter is an
+   int32 if it starts at an int32 literal and steps by an integer literal, if the last value its bound lets through still
+   fits after one more step, and if every other store into it is a step or an int32 constant with room under the same
+   bound. A `var` counter needs that of every loop and store of its function. The arithmetic on the bound (`counter-bounds.ts`) is
+   shared with the IR proof of #7683 (`induction.ts`), which accepts what it did before.
+2. **Lengths.** A `.length` counts as at most 2^30: no engine allocates a longer string or dense array.
+3. **Unknown bounds** (ADR-0023 B). For `i < n` with an `n` that is never written, `Math.abs(n) <= 2 ** 30` is checked once
+   before the loop. The loop is emitted twice: with int32 counters, and with Number counters for a greater bound or NaN.
+   Loops inside share the check. A loop stays in one copy with a Number counter if it is long, has a label, or creates a
+   function or class. The rule is in `src/ir/control-flow/checked-counter-loop.ts`; the legacy lowering uses it through
+   `src/codegen/statements/checked-counter-loop.ts`.
+4. **Consumers.** The other analyses that kept their own lists of counter names ask the shared proof
+   (`i32-coerced-locals.ts`, `i32-pure-bitwise.ts`, `array-element-typing.ts`).
+
+### Not covered
+
+A `.length` above 2^31 that a program sets by hand (a sparse array, `{ length: 3e9 }`) still wraps a counter with a large
+step, as before.
 
 ## Acceptance criteria
 

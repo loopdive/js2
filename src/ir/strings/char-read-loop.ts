@@ -56,10 +56,10 @@
 import { ts } from "../../ts-api.js";
 import {
   bodyHasMatchingCharRead,
-  detectI32LoopVar,
   isIncreasingStep,
   loopBodyMutatesStringReadInvariants,
 } from "../analysis/loop-shape.js";
+import { detectI32LoopVar } from "../analysis/loop-counter.js";
 
 /** The recognised shape — receiver + induction variable of a canonical loop. */
 export interface CanonicalCharReadLoop {

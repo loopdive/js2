@@ -65,7 +65,7 @@ import { forEachChild, ts } from "../../ts-api.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import type { IrBinop } from "../nodes.js";
 import { collectI32CoercedLocals } from "./i32-coerced-locals.js";
-import { detectI32LoopVar } from "./loop-shape.js";
+import { detectI32LoopVar, type CheckedBounds } from "./loop-counter.js";
 import { numberCompoundBinaryOperator } from "./operand-admissibility.js";
 
 const I32_MIN = -2147483648;
@@ -511,12 +511,13 @@ interface Candidate {
 export function planI32Slots(
   fn: ts.FunctionLikeDeclaration,
   mutatedLets: ReadonlySet<string>,
+  checked?: CheckedBounds,
 ): ReadonlySet<ts.VariableDeclaration> {
   if (!fn.body || !ts.isBlock(fn.body) || mutatedLets.size === 0) return EMPTY;
 
   // (1) Q-CANON — legacy's hardened value proof, reused verbatim. Name-keyed,
   // and it already drops any name declared twice among `VariableStatement`s.
-  const canonNames = collectI32CoercedLocals(fn);
+  const canonNames = collectI32CoercedLocals(fn, checked);
 
   // (1b) for-loop counters, via legacy's `detectI32LoopVar` (also verbatim).
   // `collectI32CoercedLocals` deliberately does NOT return these (it only
@@ -526,7 +527,7 @@ export function planI32Slots(
   const collectCounters = (node: ts.Node): void => {
     if (node !== fn && isFunctionLikeNode(node)) return;
     if (ts.isForStatement(node)) {
-      const info = detectI32LoopVar(node);
+      const info = detectI32LoopVar(node, checked);
       const init = node.initializer;
       if (info && init && ts.isVariableDeclarationList(init) && init.declarations.length === 1) {
         counterDecls.add(init.declarations[0]!);

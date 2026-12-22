@@ -5,6 +5,8 @@ import { loopBodyMutatesIndexOrArray } from "./loop-shape.js";
 
 export interface StaticIntegerRangeContext {
   readonly oracle: Pick<TypeOracle, "variableDeclarationOf">;
+  /** The range of an expression this proof has none for. */
+  readonly otherRange?: (expression: ts.Expression) => StaticIntegerRange | undefined;
 }
 
 export interface StaticIntegerRange {
@@ -21,6 +23,14 @@ export function staticIntegerRange(
 }
 
 function staticIntegerRangeInner(
+  ctx: StaticIntegerRangeContext,
+  expression: ts.Expression,
+  visiting: Set<ts.VariableDeclaration>,
+): StaticIntegerRange | undefined {
+  return provenIntegerRange(ctx, expression, visiting) ?? ctx.otherRange?.(expression);
+}
+
+function provenIntegerRange(
   ctx: StaticIntegerRangeContext,
   expression: ts.Expression,
   visiting: Set<ts.VariableDeclaration>,
