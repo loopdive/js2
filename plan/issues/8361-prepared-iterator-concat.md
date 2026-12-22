@@ -1,7 +1,8 @@
 ---
 id: 8361
 title: "Prepared IR path: Iterator.concat"
-status: in-progress
+status: done
+completed: 2026-12-22
 assignee: ttraenkler/claude-built-ins
 created: 2026-12-22
 updated: 2026-12-22
@@ -80,7 +81,9 @@ What stops the other 11:
 | `next-method-returns-throwing-value-done` | `class … extends Error` | PR 8477; with it the file ends at a run-time abort in `js.object.get`, reported by its author on a merge without this branch |
 | `prop-desc` | the runner's own stand-in for the global `Iterator` (`scripts/test262-iterator-binding.mjs`) copies the statics by assignment, so they are enumerable. `verifyProperty` on the realm's %Iterator% passes. `from/prop-desc` fails for the same reason | a global `Iterator` on the Prepared path |
 
-Related files: being measured.
+Related files, same runner: all 203 of `Iterator/from` and `Iterator/prototype/{map,filter,take,drop,flatMap}`. 160 pass
+here. The other 43 were run on `03e9a4c00d` too and have the same status there, so none is lost. The rest of
+`built-ins/Iterator` and other iteration files were not run.
 
 Node 22 has no `Iterator.concat`; the test programs' logs are what JavaScriptCore (bun 1.4.4) prints for them.
 
