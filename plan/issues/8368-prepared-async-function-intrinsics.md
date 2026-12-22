@@ -1,10 +1,11 @@
 ---
 id: 8368
 title: "Prepared IR path: %AsyncFunction.prototype% on an async function's chain (§27.7.3)"
-status: in-progress
+status: done
 assignee: ttraenkler/claude-async
 created: 2026-12-21
 updated: 2026-12-22
+completed: 2026-12-22
 priority: medium
 horizon: s
 feasibility: medium
@@ -56,4 +57,12 @@ As #8038 and #8386 did for the two kinds of generator function, whose tables thi
 
 ## Result
 
-(filled in with the PR)
+Measured 2026-12-22 with `prepared-census.mts --harness real` on frozen trees: of 196 files (those of #8421, and all that
+name `AsyncFunction` or ask an async function for its prototype, tag or constructor) #8401's code passes 5, #8421's 61 and
+this 62, 0 lost. The one file is `AsyncFunctionPrototype-is-not-callable.js`; the gain is the four answers above, which
+were silently wrong. The guard of 330 related passing files keeps 330. Of 14 fixed programs only the two with an async
+function change bytes.
+
+**What still stops.** 8 of the 18 files in `built-ins/AsyncFunction` read `.constructor` straight off a function literal, which
+the Prepared path refuses for every kind of function. In a program that names `Symbol`, `Object.prototype.toString.call(f)`
+is a run-time abort, as for generator functions, until #8350 reads the live tag.

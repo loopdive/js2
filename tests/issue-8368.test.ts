@@ -26,7 +26,7 @@ print(f instanceof Function); print(f instanceof A); print((function () {}) inst
 
 agrees(
   "@@toStringTag read by its symbol",
-  `var f = async function () {}; print(f[Symbol.toStringTag]); print((async () => 1)[Symbol.toStringTag]);`,
+  `var f = async function () {}; print(f[Symbol.toStringTag]); var g = async () => 1; print(g[Symbol.toStringTag]);`,
 );
 
 agrees(
