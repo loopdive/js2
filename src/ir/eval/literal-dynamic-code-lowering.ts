@@ -34,6 +34,7 @@ export interface LiteralDynamicCodeResolver {
     | {
         init: IrFuncRef | null;
         completion: boolean;
+        tdz?: boolean;
         varNames?: readonly string[];
         functions?: readonly { name: string; value: SourceCallableUnit }[];
       }
@@ -84,6 +85,8 @@ export function lowerLiteralDynamicCodeSite(
   const evaluationSite = ts.isCallExpression(site) ? cx.resolver?.literalEvalCalledInit?.(site) : undefined;
   // (#7363 A4) The eval's text, a called script of the program; `null` when the text runs nothing.
   if (evaluationSite) {
+    if (evaluationSite.tdz)
+      return throwRealmError("%ReferenceError%", "Cannot access binding before initialization", cx.builder);
     const { init, completion } = evaluationSite;
     for (const { name, value } of evaluationSite.functions ?? []) {
       const { key, target } = globalBindingProperty(cx.builder, name);
