@@ -52,10 +52,13 @@ import {
   NATIVE_STRING_METHOD_NAMES,
   WRAPPER_OF_PRIMITIVE,
   isFamilyPrimitive,
+  isHeritageConstructor,
   realmConstructorId,
   realmObjectOf,
   familiesOfMethodValue,
   type FamilyPrimitive,
+  type HeritageConstructor,
+  type RealmConstructor,
   type RealmFamily,
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
@@ -133,14 +136,40 @@ function wrapperUse(node: ts.Identifier, member: string | undefined): "value" | 
 const constructorFamily = (callee: ts.Expression): RealmFamily | undefined =>
   ts.isIdentifier(callee) ? realmConstructorId(callee.text)?.family : undefined;
 
+/** (#8593) The target `node` names, where it is spelled `Reflect.construct(target, …)`. */
+function reflectConstructTarget(node: ts.Node): ts.Expression | undefined {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
+  const { expression, name } = node.expression;
+  return ts.isIdentifier(expression) && expression.text === "Reflect" && name.text === "construct"
+    ? node.arguments[0]
+    : undefined;
+}
+
+/** The constructor `node` runs with a newTarget of its own: (#8441) a class heritage, by `super`, or (#8593) that target. */
+const newTargetCallee = (node: ts.Node): ts.Expression | undefined =>
+  ts.isClassLike(node) ? classHeritage(node) : reflectConstructTarget(node);
+
+/** (#8167) Whether the class has a heritage other than `null`. */
+const derives = (node: ts.ClassLikeDeclaration): boolean =>
+  (classHeritage(node)?.kind ?? ts.SyntaxKind.NullKeyword) !== ts.SyntaxKind.NullKeyword;
+
+/** Whether `node` makes `builtin`'s objects with another prototype: `Reflect.construct(RegExp, …)` is not served. */
+const takesNewTarget = (node: ts.Node, builtin: RealmConstructor): builtin is HeritageConstructor =>
+  isHeritageConstructor(builtin) && (builtin.family !== "regexp" || !ts.isCallExpression(node));
+
+/** The constructor whose object `node` may make from an argument: a `new`'s, or a {@link newTargetCallee}. */
+const argumentConstructor = (node: ts.Node): ts.Expression | undefined =>
+  ts.isNewExpression(node) ? (node.arguments?.length ? node.expression : undefined) : newTargetCallee(node);
+
 /**
  * (#8126) `node` may run GetIterator on a value it does not spell: a for-of, a spread, an array pattern, a `yield*`, or
  * a collection or TypedArray constructed from an argument.
  */
 const iteratesValue = (node: ts.Node): boolean => {
-  if (ts.isNewExpression(node)) {
-    const family = constructorFamily(node.expression);
-    return (family === "collection" || family === "typedArray") && (node.arguments?.length ?? 0) > 0;
+  const ctor = argumentConstructor(node);
+  if (ctor !== undefined) {
+    const family = constructorFamily(ctor);
+    return family === "collection" || family === "typedArray";
   }
   return (
     ts.isForOfStatement(node) ||
@@ -249,6 +278,7 @@ export function programObjects(
   let iteratorKey = false;
   let delegatesYield = false;
   let derivedClasses = false;
+  const newTargetConstructors = new Set<HeritageConstructor>();
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
   const methods = methodValueSurvey();
@@ -367,8 +397,10 @@ export function programObjects(
     if (ts.isArrayLiteralExpression(node) || (ts.isParameter(node) && node.dotDotDotToken)) realmFamilies.add("array");
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
-    derivedClasses ||=
-      ts.isClassLike(node) && ![undefined, ts.SyntaxKind.NullKeyword].includes(classHeritage(node)?.kind);
+    derivedClasses ||= ts.isClassLike(node) && derives(node);
+    const callee = newTargetCallee(node);
+    const builtin = callee && ts.isIdentifier(callee) ? realmRead(callee)?.ctor : undefined;
+    if (builtin && takesNewTarget(node, builtin)) newTargetConstructors.add(builtin);
     if (ts.isRegularExpressionLiteral(node)) {
       realmFamilies.add("regexp");
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
@@ -444,6 +476,7 @@ export function programObjects(
   };
   sourceFiles.forEach(visit);
   if (mathOwnProperties) realmFamilies.add("math");
+  if (realmFamilies.has("sharedBuffer")) realmFamilies.add("buffer");
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
   // The traps of [[Call]] and [[Construct]] get an argument list, and the others the well-known symbols of a protocol.
   if (realmFamilies.has("proxy")) realmFamilies.add("array").add("symbol");
@@ -512,6 +545,7 @@ export function programObjects(
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
+    ...(newTargetConstructors.size > 0 ? { newTargetConstructors } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,

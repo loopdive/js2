@@ -104,7 +104,9 @@ export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result
   const fromLastIndex: Arm = (r) => builtinExec(b, instr, search, subject, contract, [template], r);
   const replaced: Arm = (r) => [
     ...argumentString(b, instr, replacement, template),
-    ...ownProtocol(b, search, unsupported, byGlobal(b, fromZero, fromLastIndex), r),
+    ...unlessSubclassMade(b, instr, search, unsupported, (s) =>
+      ownProtocol(b, search, unsupported, byGlobal(b, fromZero, fromLastIndex), s),
+    )(r),
   ];
   const strings: Arm = (r) => {
     const conversion = argumentString(b, instr, receiver, subject);
@@ -154,8 +156,9 @@ export const methodAbort =
  * (#7826) The RegExp protocol of a realm RegExp `regexp` is %RegExp.prototype%'s while no write has changed that
  * object ((#8150) the realm's answer reads its guard mark: `NativeRealmIntrinsic.guarded`) and `regexp`'s only own
  * property is `lastIndex`: so its `exec`, `constructor` and flags are the realm's and the realm's matcher answers for
- * them. Then `then` with the realm's i32 `js.object.regexp-global` answer, else the abort: any other own property, or
- * a changed prototype, may shadow one of them.
+ * them, given that %RegExp.prototype% is its [[Prototype]] ({@link unlessSubclassMade}). Then `then` with the realm's
+ * i32 `js.object.regexp-global` answer, else the abort: any other own property, or a changed prototype, may shadow
+ * one of them.
  */
 export function ownProtocol(
   b: ObjectStaticBuilders,
@@ -176,6 +179,30 @@ export function ownProtocol(
       CARRIER,
     ),
   ];
+}
+
+/**
+ * (#8441) `then` for a realm RegExp whose [[Prototype]] is %RegExp.prototype%, else the abort: a class that extends
+ * RegExp makes one that inherits the class's `exec`, `constructor` and flags, which {@link ownProtocol} does not see.
+ */
+export function unlessSubclassMade(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  regexp: IrValueId,
+  unsupported: Unsupported,
+  then: Arm,
+): Arm {
+  const heritages = [...(b.program.objects.newTargetConstructors ?? [])];
+  if (!heritages.some(({ family }) => family === "regexp")) return then;
+  return (r) => {
+    const prototype = b.fresh();
+    const own = identityTest(b, instr, REGEXP_PROTOTYPE_ID, prototype, then);
+    return [
+      realmCall("js.object.get-prototype-of", [regexp], prototype),
+      ...own.instrs,
+      b.branch(own.cond, own.answer, unsupported("on a RegExp made by a class that extends RegExp"), r, CARRIER),
+    ];
+  };
 }
 
 /** The continuation of {@link ownProtocol} that takes `global` or `nonGlobal` by the realm's answer for the flag. */

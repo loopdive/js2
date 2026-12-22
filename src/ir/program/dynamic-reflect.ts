@@ -10,11 +10,11 @@
  * that could answer `false` is the run-time abort except for array length. The functions that are not native (`REFLECT_METHODS`) have no
  * algorithm here: a call of one is the realm's named abort.
  */
-import { withTypedArrayTarget } from "./dynamic-typed-array.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REFLECT_METHODS, type NativeReflectMethod } from "../../shared/contracts/reflect-methods.js";
 import { PROXY_TRAPS, type ProxyTrap } from "../../shared/contracts/proxy.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { constructBuiltin } from "./dynamic-builtin-construction.js";
 import {
   describedBy,
   hasProperty,
@@ -27,7 +27,7 @@ import {
 } from "./dynamic-object-statics.js";
 import { reflectConstruct } from "./dynamic-function-operations.js";
 import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
-import { argumentCount, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { argumentCount, namedKey, realmCall, realmConstructorOf, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -135,14 +135,21 @@ const construct: Algorithm = (b, call, result) => {
         target,
         (kind) => kind === "proxy",
         proxyConstruct(b, instr, target, withList, newTarget),
-        () => (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, s),
+        () => (s) =>
+          reflectConstruct(
+            b.functionOperations,
+            instr,
+            target,
+            newTarget,
+            withList,
+            constructBuiltin(b, instr, realmConstructorOf(target, b.definitions)),
+            s,
+          ),
         r,
         CARRIER,
       );
   b.kinds.learn(result, b.functionOperations.objects);
-  const dispatch = (newTarget: IrValueId | undefined) =>
-    withTypedArrayTarget(b, instr, target, newTarget, withList, constructWith(newTarget));
-  return [...padded.instrs, ...withOptional(b, call, 2, dispatch, result)];
+  return [...padded.instrs, ...withOptional(b, call, 2, constructWith, result)];
 };
 
 /**
