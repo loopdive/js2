@@ -76,3 +76,11 @@ Six files need methods of Duration that come with T2: `since/` and `until/` each
 - All 465 files but the six above pass in Node, and the two PlainTime files too.
 - The value check has no difference between Node and the compiled program.
 - No abort body in the library. No size grant. No operation exists twice.
+
+## Built-ins that the Prepared path lacks
+
+An addition to the table "Forms the Prepared path refuses" of #8375. Found on 7fc6ff9a0c on 2026-12-22.
+
+| Form | What happens | What the library does | To remove when |
+| --- | --- | --- | --- |
+| `Math.sign(x)` | the call traps at run time | `sign` in `mathematical.ts` | `Math.sign` can be called on the Prepared path |
