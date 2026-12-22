@@ -174,6 +174,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.some%",
       // (#8122) Array.prototype.sort
       "%Array.prototype.sort%",
+      "%Array.prototype.toLocaleString%",
       "%Array.prototype.values%",
       "%Date%",
       "%Date.UTC%",
@@ -226,6 +227,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%BigInt.prototype.toString%",
       "%BigInt.prototype.valueOf%",
       "%Symbol%",
+      "%Symbol.for%",
+      "%Symbol.keyFor%",
       "%Symbol.prototype.toString%",
       "%Symbol.prototype.valueOf%",
       "%get Symbol.prototype.description%",
@@ -291,6 +294,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Set.prototype.forEach%",
       "%Set.prototype.values%",
       "%Set.prototype.add%",
+      // (#8407) the Set methods
+      "%Set.prototype.difference%",
+      "%Set.prototype.intersection%",
+      "%Set.prototype.isDisjointFrom%",
+      "%Set.prototype.isSubsetOf%",
+      "%Set.prototype.isSupersetOf%",
+      "%Set.prototype.symmetricDifference%",
+      "%Set.prototype.union%",
       "%get Set.prototype.size%",
       "%WeakMap%",
       "%WeakMap.prototype.delete%",
@@ -301,6 +312,15 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakSet.prototype.delete%",
       "%WeakSet.prototype.has%",
       "%WeakSet.prototype.add%",
+      // (#8358) Iterator.prototype's eager helpers and its two accessors' getters
+      "%IteratorPrototype.every%",
+      "%IteratorPrototype.find%",
+      "%IteratorPrototype.forEach%",
+      "%IteratorPrototype.reduce%",
+      "%IteratorPrototype.some%",
+      "%IteratorPrototype.toArray%",
+      "%get IteratorPrototype.constructor%",
+      "%get IteratorPrototype.Symbol.toStringTag%",
       // (#8138) %GeneratorFunction%, held as an identity whose call refuses
       "%GeneratorFunction%",
       // (#8038) %GeneratorPrototype%'s methods, each a resume of the receiver's frame
@@ -320,6 +340,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7932) the buffer family: the constructors, their prototypes' getters and DataView's accessors
       "%ArrayBuffer%",
       "%get ArrayBuffer.prototype.byteLength%",
+      "%ArrayBuffer.prototype.slice%",
       "%ArrayBuffer.isView%",
       "%DataView%",
       "%get DataView.prototype.buffer%",
@@ -347,6 +368,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get TypedArray.prototype.byteLength%",
       "%get TypedArray.prototype.byteOffset%",
       "%get TypedArray.prototype.length%",
+      "%get TypedArray.prototype.Symbol.toStringTag%",
       // (#8070) %TypedArray.prototype%'s methods, each validating its receiver
       "%TypedArray.prototype.at%",
       "%TypedArray.prototype.copyWithin%",
