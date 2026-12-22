@@ -6,7 +6,7 @@
 // named write refused ("property assignment on closure()->dynamic is not in slice 4") and the throw had no carrier
 // kind ("coerce.to_externref of a value of type closure").
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agreesWithNode, runnerOptions, runPrepared, throwsAsNode } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 /** A closure pulls in the native realm, whose emission takes tens of seconds on a loaded box. */
 const SLOW = 240_000;
@@ -50,19 +50,21 @@ out = typeof instance.first + instance.prop + instance("SAM");`,
     SLOW,
   );
 
-  for (const name of ["caller", "arguments"]) {
-    it(
-      `strict code writing .${name} of a function instance throws the realm's TypeError`,
-      async () => {
-        await throwsAsNode(`"use strict";
+  it(
+    "strict code writing .caller and .arguments of a function instance throws the realm's TypeError",
+    async () => {
+      await agreesWithNode(
+        `"use strict";
+var out = "";
 (function () {
   var foo = function () {};
-  foo.${name} = 20;
-})();`);
-      },
-      SLOW,
-    );
-  }
+  try { foo.caller = 20; } catch (e) { out += "" + (e instanceof TypeError) + (e.constructor === TypeError); }
+  try { foo.arguments = 20; } catch (e) { out += "" + (e instanceof TypeError) + (e.constructor === TypeError); }
+})();`,
+      );
+    },
+    SLOW,
+  );
 });
 
 describe("#8344 a thrown closure", () => {

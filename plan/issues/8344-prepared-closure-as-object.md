@@ -3,7 +3,7 @@ id: 8344
 title: "Closures as objects on the Prepared path: own properties and the thrown function value"
 status: done
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 completed: 2026-12-21
 priority: high
 horizon: s
@@ -88,7 +88,28 @@ this branch:
   (`after3-closure-results-after3-closure.jsonl`).
 - Both neighbour runs were made on a box at load 18–25 with 6 lanes; 5 files timed out at the pool's 10 s compile cap in both
   runs alike (`13.2-15-1`, `13.2-17-1`, `13.2-18-1`, `length-dflt`, `name`).
-- Code quality: no budget grant (`from-ast.ts` 16973 ≤ 16974 after folding the two element-arm conditions into
-  `dynamicElementReceiver`); one predicate at the four member paths and the throw; `nativeIteratorReceiver` is gone.
+- Code quality: no budget grant; one predicate at the four member paths and the throw; `nativeIteratorReceiver` is
+  gone (folded into `dynamicElementReceiver`).
+- Deviations from the plan, after the adversarial review (2026-12-22):
+  - The predicate is `isFunctionObjectValue(type, resolver)` in `src/ir/functions/function-object-lowering.ts`,
+    beside `createsFunctionObjects`, not `isFunctionObjectReceiver` in `dynamic-member-keys.ts`: the throw asks it
+    about a value that is no receiver, and the keys module is not where the lane's function-object predicates live.
+    `MemberKeyContext.resolver` still picks `createsFunctionObjects`, so the context's resolver is a `LaneResolver`.
+  - `lowerThrowStatement` calls `functionObjectDynamicValue` under the predicate instead of `storedCarrierValue`:
+    `storedCarrierValue` would also box an object or class throw onto the dynamic carrier, which changes what the
+    catch binding holds for those; the function-value projection is the one representation the closure needs.
+  - `lowerElementStore` no longer boxes a raw externref receiver before the object/class arm: the receiver is
+    carried by `memberCarrier` inside the dynamic arm, before the key is evaluated, as the element read carries it.
+    Same emission (the object/class test emits nothing), one carrier call instead of two.
+- Pre-existing wall now reached through a new front door (recorded, not fixed here): a *sloppy* function's
+  `f.arguments` read or write on a closure-typed local compiles and traps at run time (`unreachable`, abort site
+  `a function's own arguments object`, `accessFunctionArguments` in `src/ir/program/dynamic-realm-calls.ts`),
+  where base refused the unit by name; Node returns `null`. The realm installs only `caller` as a sloppy function's
+  own key (`SLOPPY_FUNCTION_OWN_CALLER_KEY`); a dynamic receiver (`o.f.arguments`) traps the same way on base. Both
+  are failures, so no verdict changes. Fix for a later issue: install an own read-only `arguments: null` beside the
+  caller key. Strict `.caller`/`.arguments` and sloppy `.caller` agree with Node.
+- Other pre-existing walls the review confirmed unchanged for closure receivers: `F.prototype = {…}` then `new F()`
+  (`unknown class "F"`), `for (k in f)` (`for-in receiver of closure has no dynamic carrier`), `String(f)`
+  (`String() of closure operand is deferred`). Separate slices.
 - Not done: nothing of the cluster. `try/12.14-13` (a thrown function *declaration* that writes `this.x` on the
   global object) stays at the `%GlobalObject%` own-property wall of cluster `C-globalobj`.

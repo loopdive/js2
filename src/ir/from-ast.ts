@@ -56,7 +56,7 @@ import {
   emitAsciiTokenRegionAt,
 } from "./strings/ascii-prefix-lowering.js";
 import { lowerArrayTailRead } from "./arrays/array-tail-lowering.js";
-import { carrierOperand } from "./functions/function-object-lowering.js";
+import { carrierOperand, isFunctionObjectValue } from "./functions/function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
 import { expressionIsDefinitelyBoolean } from "./numeric/definitely-boolean-expression.js";
@@ -289,7 +289,6 @@ import {
   dynamicIndexRead,
   dynamicNamedPropertyRead,
   emitIteratorKey,
-  isFunctionObjectValue,
   isRawExternrefReceiver,
   isScriptVarVec,
 } from "./dynamic/dynamic-member-keys.js";
@@ -6366,7 +6365,7 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
   // the host carrier unboxed: box it into the canonical dynamic carrier (identity on the host strategy,
   // `__any_from_extern` on gc) and take the same unified reader. Admitted by the selector for catch bindings and open
   // carriers only. (#8344) A closure where closures are function objects reads as its function value.
-  if (isRawExternrefReceiver(recvType, cx) || isFunctionObjectValue(recvType, cx)) {
+  if (isRawExternrefReceiver(recvType, cx) || isFunctionObjectValue(recvType, cx.resolver)) {
     return dynamicNamedPropertyRead(memberCarrier(recv, expr.expression, cx), propName, cx);
   }
 
@@ -6668,7 +6667,7 @@ function dynamicMember(
 ): { readonly target: IrValueId; readonly key: IrValueId; readonly sloppy: boolean } | undefined {
   const recvType = cx.builder.typeOf(recv);
   const moduleVec = recvType.kind === "vec" && isScriptVarVec(lhs.expression, cx);
-  const carried = isRawExternrefReceiver(recvType, cx) || isFunctionObjectValue(recvType, cx);
+  const carried = isRawExternrefReceiver(recvType, cx) || isFunctionObjectValue(recvType, cx.resolver);
   const dynamic = (recvType.kind === "dynamic" || carried) && cx.functionCodeStrict !== undefined;
   const name = ts.isPropertyAccessExpression(lhs) ? lhs.name : undefined;
   if (name === undefined ? !dynamic : (!dynamic && !moduleVec) || !ts.isIdentifier(name)) return undefined;
@@ -6848,7 +6847,7 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
       `ir/from-ast: element store on a TypedArray view not in IR scope (${cx.funcName})`,
     );
   }
-  const recv = carrierReceiver(lowerExpr(lhs.expression, cx, irVal({ kind: "f64" })), cx);
+  const recv = lowerExpr(lhs.expression, cx, irVal({ kind: "f64" }));
   const recvType = cx.builder.typeOf(recv);
   if ((recvType.kind === "object" || recvType.kind === "class") && ts.isStringLiteralLike(lhs.argumentExpression)) {
     const assignment = lhs.parent;
@@ -6857,13 +6856,14 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
     return lowerPropertyAssignment(assignment, cx, recv);
   }
   if (dynamicElementReceiver(recvType, lhs.argumentExpression, cx)) {
-    // (#3795 / #7260) A literal key and a concrete value are boxed onto the
-    // carrier; a known sloppy function code ignores a failed `[[Set]]`.
+    // (#3795 / #7260) The receiver is carried before its key is evaluated (as the read's); a literal key and a
+    // concrete value are boxed onto the carrier; a known sloppy function code ignores a failed `[[Set]]`.
+    const carrier = memberCarrier(recv, lhs.expression, cx);
     const arg = lhs.argumentExpression;
     const key = emitIteratorKey(arg, cx) ?? lowerDynamicStoreOperand(arg, cx);
     const result = lowerExpr(rhs, cx, irDynamic());
     const value = boxDynamicStoreOperand(result, rhs, cx);
-    cx.builder.emitDynMemberSet(memberCarrier(recv, lhs.expression, cx), key, value, cx.functionCodeStrict === false);
+    cx.builder.emitDynMemberSet(carrier, key, value, cx.functionCodeStrict === false);
     return result;
   }
   const recvVal = asVal(recvType);
@@ -16839,10 +16839,11 @@ function boundaryBox(value: IrValueId, type: IrType, cx: LowerCtx, admitsBoolean
  *   - f64 without projection / i32
  *                              → the historical typed legacy refusal.
  *   - externref                → no-op; passed through.
- *   - object / class /
- *     closure / string / ref / ref_null
- *                              → `extern.convert_any` via
+ *   - object / class / string /
+ *     ref / ref_null            → `extern.convert_any` via
  *                                 `coerce.to_externref`.
+ *   - closure                  → (#8344) its function value on the
+ *                                 Prepared lane, then as above.
  *
  * Lowering produces a single `throw` instr with no fall-through; the
  * caller's surrounding block is responsible for any subsequent
@@ -16875,7 +16876,7 @@ function lowerThrowStatement(stmt: ts.ThrowStatement, cx: LowerCtx): void {
   // Reference-shaped — coerce to externref; a no-op for an externref and for a host-mode string (as the slice-7b
   // yield coercion). (#8344) A closure where closures are function objects is thrown as its function value: the
   // coercion of the bare closure has no carrier kind.
-  const payload = isFunctionObjectValue(valueType, cx)
+  const payload = isFunctionObjectValue(valueType, cx.resolver)
     ? functionObjects.functionObjectDynamicValue(value, stmt.expression, functionObjectLoweringHost(cx))
     : value;
   cx.builder.emitThrow(coerceIrValueToExternref(cx.builder, payload));

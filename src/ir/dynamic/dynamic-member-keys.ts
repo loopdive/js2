@@ -8,7 +8,7 @@ import { outermostParenthesized, stripParens } from "../../shared/binding-writes
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
-import { createsFunctionObjects } from "../functions/function-object-lowering.js";
+import { isFunctionObjectValue } from "../functions/function-object-lowering.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
@@ -46,14 +46,6 @@ export function isRawExternrefReceiver(recvType: IrType, cx: MemberKeyContext): 
   return asVal(recvType)?.kind === "externref" && cx.resolver?.stringIsExternref?.() !== true;
 }
 
-/**
- * (#8344) A closure value where closures are function objects: a member read or write on it, and a throw of it, box
- * it as its function value (`functionObjectDynamicValue`).
- */
-export function isFunctionObjectValue(type: IrType, cx: MemberKeyContext): boolean {
-  return type.kind === "closure" && createsFunctionObjects(cx.resolver);
-}
-
 /** A member access's receiver on the dynamic carrier where it is a raw externref ({@link isRawExternrefReceiver}). */
 export function carrierReceiver(recv: IrValueId, cx: MemberKeyContext): IrValueId {
   return isRawExternrefReceiver(cx.builder.typeOf(recv), cx) ? cx.builder.emitBox(recv, irDynamic()) : recv;
@@ -87,7 +79,7 @@ export function dynamicElementReceiver(type: IrType, key: ts.Expression, cx: Mem
   return (
     type.kind === "dynamic" ||
     isRawExternrefReceiver(type, cx) ||
-    isFunctionObjectValue(type, cx) ||
+    isFunctionObjectValue(type, cx.resolver) ||
     (type.kind === "closure" && preparedIteratorKey(key, cx))
   );
 }
