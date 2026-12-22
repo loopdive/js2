@@ -57,4 +57,17 @@ Stacked on #8411, whose branch holds the split of the RegExp construction this b
 
 ## Result
 
-RESULT
+Census on the Prepared path, real harness, 2026-12-22, 286 files: `annexB/built-ins/RegExp`, `staging/sm/RegExp`, and
+RegExp.prototype's `exec`, `test` and `toString`. Base: fb4335be03 (#8411 with main 8b0dc5bab9).
+
+| Set | Base | This change |
+| --- | --- | --- |
+| `RegExp/prototype/compile` (23 files) | 0 | 14 |
+| all 286 files | 175 | 199 |
+| passed before, fails now | | 0 |
+
+- Of the nine compile files left, six end in `regexp.toString()`, which this path does not have yet (#8424); the others
+  need duplicate named groups, a second realm and `class extends RegExp`.
+- One file each for `exec` and `test` read as a value passes as well.
+- Size of ordinary programs: fifteen small ones that do not name `compile` keep their size.
+- Aborts by name: a pattern outside the run-time compiler, and the `d` flag where the program reads a match result.
