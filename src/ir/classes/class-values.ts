@@ -179,8 +179,6 @@ function defineClass(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: I
   const b = cx.builder;
   const heritageExpression = classHeritage(node);
   const heritage = heritageExpression && cx.lowerDynamic(heritageExpression);
-  // A value's id may be 0: every test of the heritage is one of its presence.
-  const derived = heritage !== undefined;
   const own = sourceCallable(cx, node, heritage);
   const classValue = emitSourceCallableObject(cx, own.callable, name, own.captures);
   const elements = node.members.filter(
@@ -189,15 +187,15 @@ function defineClass(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: I
   );
   const isStatic = (member: ts.ClassElement) => (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
   const homes = {
-    constructor: elements.some(isStatic) || derived ? b.emitCoerceToExternref(classValue) : undefined,
+    constructor: elements.some(isStatic) || heritage !== undefined ? b.emitCoerceToExternref(classValue) : undefined,
     prototype:
-      elements.every(isStatic) && !derived
+      elements.every(isStatic) && heritage === undefined
         ? undefined
         : b.emitCoerceToExternref(
             b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String))),
           ),
   };
-  if (derived)
+  if (heritage !== undefined)
     b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!, homes.constructor!], DYNAMIC);
   for (const member of elements) {
     const home = homes[isStatic(member) ? "constructor" : "prototype"]!;

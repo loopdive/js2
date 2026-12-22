@@ -679,8 +679,8 @@ const asyncDemand = (fn: Pick<PreparedIrFunction, "asyncPlan" | "asyncRuntime">)
 /**
  * The numeric presentation contract. (#7354 R) An authenticated native setup (standalone) owns reference values:
  * it asks for the detached finalization (`beginPreparedPresentationFinalization`), which widens a data copy and
- * authenticates the post-state, so the emission the receipts check stays the completed one. Answers whether it is
- * needed.
+ * authenticates the post-state while the Prepared self-checks are on, so the emission the receipts check stays the
+ * completed one. Answers whether it is needed.
  */
 function checkResourceDemand(
   program: PreparedIrProgram,
@@ -881,6 +881,12 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   // A Promise-returning source callable crosses only into a JS host, whose presentation lane is parked (#8057).
   if (mixed) gap("runtime", "mixed-projection", "a Promise-returning presentation has no projection on this target");
   const detached = checkResourceDemand(program, emission, capture.backend, gap);
+  if (detached && capture.context.options.standaloneAllocationOwnerExport !== undefined)
+    gap(
+      "options.standaloneAllocationOwnerExport",
+      "allocation-owner-demand",
+      "allocation owner stamping rewrites the types a detached finalization has already planned",
+    );
   const startup = joinStartup(program, emission, capture.input, gap);
   if (!mod.functions.length !== !program.inventory.terminalUnits.length)
     gap("emission", "empty-population", "presentation requires an empty module exactly for an empty script");
@@ -982,7 +988,8 @@ export interface PreparedPresentationFinalizationReceipt {
   readonly kind: "prepared-presentation-finalization";
   readonly phase: "after-reference-widening";
   readonly widenedSlots: number;
-  readonly originalEmissionUnchanged: true;
+  /** `"unchecked"` when the Prepared self-checks were off at presentation, so nothing was observed to compare. */
+  readonly originalEmissionUnchanged: true | "unchecked";
 }
 type DetachedPresentation = Extract<IrProgramPresentationResult, { kind: "prepared-presentation" }>;
 const detachedPresentations = new WeakMap<
@@ -1144,7 +1151,7 @@ export function completePreparedPresentationFinalization(
     kind: "prepared-presentation-finalization",
     phase: "after-reference-widening",
     widenedSlots: [...observation.widening.values()].reduce((total, slots) => total + slots.size, 0),
-    originalEmissionUnchanged: true,
+    originalEmissionUnchanged: observation.original.length > 0 ? true : "unchecked",
   });
 }
 
