@@ -178,3 +178,5 @@ Thread CPU per call against the same function in V8 (Node 24.24.0, shared machin
   (`d -= arr[0]` with a dynamic element); it now compiles, and the test asserts that too.
   `tests/issue-3518-vector-runtime-callable-admission.test.ts` asserted that no `f64` element store is admitted; it now
   pins that declaration and its provider.
+- Two more test files of #3518 use the renamed helper. Five of their tests failed on main already: the first located gap
+  had changed (#7554), and the canonical async plan had four exports more (#7886, #8137). They state today's values now.

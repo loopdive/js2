@@ -396,17 +396,22 @@ describe("canonical provider identities and catalogs", () => {
   ])("forwards every existing $name value by identity", ({ historical, canonical }) => {
     const names = Object.keys(historical).sort();
     expect(names.length).toBeGreaterThan(0);
-    const added =
-      historical === oldCallables
-        ? [
-            "REFERENCE_ERROR_RUNTIME_PROVIDERS",
-            "REFERENCE_ERROR_SIGNATURE",
-            "SEMANTIC_CALLABLE_RUNTIME_PROVIDERS",
-            "semanticCallablePolicyMismatch",
-            "semanticCallableProviderMismatch",
-          ]
-        : [];
-    expect([...names, ...added].sort()).toEqual(Object.keys(canonical).sort());
+    // What the canonical modules gained after the split; the historical paths do not grow.
+    const added = new Map<object, readonly string[]>([
+      [
+        oldCallables,
+        [
+          "REFERENCE_ERROR_RUNTIME_PROVIDERS",
+          "REFERENCE_ERROR_SIGNATURE",
+          "SEMANTIC_CALLABLE_RUNTIME_PROVIDERS",
+          "semanticCallablePolicyMismatch",
+          "semanticCallableProviderMismatch",
+        ],
+      ],
+      // #7886 and #8137: the native frames.
+      [oldPlan, ["PLAN_FUNC_KIND", "frameBindsResume", "frameEntries", "planSuspendOperand"]],
+    ]);
+    expect([...names, ...(added.get(historical) ?? [])].sort()).toEqual(Object.keys(canonical).sort());
     for (const name of names) {
       expect(Reflect.get(canonical, name)).toBeDefined();
       expect(Reflect.get(historical, name)).toBe(Reflect.get(canonical, name));
