@@ -1,10 +1,11 @@
 ---
 id: 8540
 title: "Prepared: Atomics over the integer TypedArrays (ES2017)"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 feasibility: medium
@@ -72,3 +73,22 @@ read-modify-write functions are one algorithm with an operation each.
   order of conversions, the TypeErrors and RangeErrors, and `wait`.
 - Quality: no runtime body; no algorithm per read-modify-write function; a program without `Atomics` compiles to the
   same bytes as before.
+
+## Result
+
+2026-12-22, test262 b363f29d3c43, official runner, `TEST262_COMPILER_PATH=ir`, standalone, compile limit 90 s, the 167
+files of `built-ins/Atomics/` that do not use `$262.agent`:
+
+| | main eb67fb97 | this change |
+| --- | --- | --- |
+| pass | 0 | 163 |
+| fail | 167 | 4 |
+
+| Files | Blocker |
+| --- | --- |
+| `load/non-shared-bufferdata.js`, `store/good-views.js` | the harness calls `Array.prototype.splice` (#8518) |
+| `prop-desc.js` | `Object.getOwnPropertyDescriptor(this, "Atomics")` of the global object is not modelled; `Reflect` aborts alike |
+| `wait/cannot-suspend-throws.js` | for a host whose agent cannot block (`CanBlockIsFalse`); this one answers "timed-out", which the other `wait` files need |
+| 42 more, not run | `$262.agent`: a WasmGC program has no second agent, and its arrays cannot be shared with one |
+
+A call through a value read three arguments of a built-in at most; `Atomics[name](a, i, v, t)` needs four.
