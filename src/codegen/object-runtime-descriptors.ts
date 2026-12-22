@@ -56,8 +56,8 @@ import { protoIndexOwnViewSubstituteInstrs } from "./proto-index-store.js"; // (
 import { CLOSURE_PROTO_OF } from "./closure-prototype-edge.js";
 import { stringExoticLengthBeforeNamedKeyInstrs } from "./object-model/object-own-key-order.js"; // (#6770 S3)
 import { ensureDefineRejectionGlobal } from "./object-model/define-rejection-channel.js"; // (#6770 S4)
-import { installClosedStructPropertiesGuard } from "./object-model/proxy-own-keys-surfaces.js";
-import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js"; // (#6770 S7)
+import { installClosedStructPropertiesGuard } from "./object-model/proxy-own-keys-surfaces.js"; // (#6770 S7)
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 function closurePrototypeDescriptorArm(
   ctx: CodegenContext,

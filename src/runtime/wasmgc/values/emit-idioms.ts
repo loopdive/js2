@@ -17,8 +17,8 @@
 // (#8379) They only arrange instructions, so they serve a neutral body and a
 // body of GC instructions alike: `I` is the instruction type of the caller.
 
-import type { BlockType, Instr, LocalDef } from "../../../wasm/model/instructions.js";
-import type { LoweredInstr, NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { BlockType, LocalDef } from "../../../wasm/model/instructions.js";
+import type { Conditional, LoweredInstr, NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** `block { loop { … } }` over the instruction type of the caller. */
 type BlockLoop<I> = {
@@ -106,9 +106,7 @@ export function clampToLength(position: number, length: number): PlainInstr[] {
 }
 
 /** (#7700) `if (cond) { then } else { otherwise }` over the i32 on the stack, leaving nothing. */
-export function ifEmpty(then: NeutralInstr[], otherwise?: NeutralInstr[]): NeutralInstr;
-export function ifEmpty(then: Instr[], otherwise?: Instr[]): Instr;
-export function ifEmpty(then: LoweredInstr[], otherwise: LoweredInstr[] = []): LoweredInstr {
+export function ifEmpty<I extends LoweredInstr>(then: I[], otherwise: I[] = []): Conditional<I> {
   return { op: "if", blockType: { kind: "empty" }, then, else: otherwise };
 }
 

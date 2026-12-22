@@ -337,8 +337,8 @@ import type {
   ToPrimitiveSymbolBindings,
 } from "../runtime/wasmgc/values/to-primitive-method-bodies.js";
 import { requireHelper } from "./helpers/required-helper.js";
-import { collectTupleArrayCarrierTypeIdxs } from "./array/tuple-array-carrier.js";
-import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js"; // (#7020)
+import { collectTupleArrayCarrierTypeIdxs } from "./array/tuple-array-carrier.js"; // (#7020)
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 const restOnlyApplyServices = {
   get classifyClosureDispatchRest() {

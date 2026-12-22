@@ -52,8 +52,7 @@ import {
 } from "./funcref-wrapper-types.js";
 import { hasExplicitThisParameter } from "./func-value-callable-signature.js";
 import { noteFunctionValueInhabitant } from "./closure-type-sources.js"; // (#6913)
-import { publishNestedFnValueInstrs } from "../closure-prototype-edge.js";
-import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js"; // (#6987)
+import { publishNestedFnValueInstrs } from "../closure-prototype-edge.js"; // (#6987)
 
 /**
  * (#5270 step 1.3) A `__fn_tramp_*` body is a PURE FORWARDER — it re-pushes the

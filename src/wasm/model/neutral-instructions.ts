@@ -30,7 +30,7 @@ interface Block<I> {
   blockType: BlockType;
   body: I[];
 }
-interface Conditional<I> {
+export interface Conditional<I> {
   op: "if";
   blockType: BlockType;
   then: I[];

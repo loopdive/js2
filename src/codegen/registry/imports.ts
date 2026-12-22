@@ -51,8 +51,8 @@ import {
   buildStringToBigIntBody,
   buildStringToBigIntLocals,
 } from "../../runtime/wasmgc/values/string-to-bigint-body.js"; // (#6642 S61)
-import { boxBooleanBody } from "../interned-boolean-boxes.js";
-import { gcFragment, neutralToGc } from "../../wasm/physical/neutral-to-gc.js"; // (#3780) interned true/false carriers
+import { boxBooleanBody } from "../interned-boolean-boxes.js"; // (#3780) interned true/false carriers
+import { gcFragment, neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 
 function stringConstantExternrefInstrs(ctx: CodegenContext, value: string): Instr[] {
   return [...nativeStringLiteralInstrs(ctx, value), { op: "extern.convert_any" }];

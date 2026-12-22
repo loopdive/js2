@@ -3,12 +3,12 @@
  * #6677 — a small structured builder for hand-authored Wasm helper bodies.
  *
  * The run-time RegExp compiler (this directory) is a few dozen Wasm helper
- * functions written as `Instr[]`. Writing those with raw `br` depths is the
+ * functions written as `NeutralInstr[]`. Writing those with raw `br` depths is the
  * classic source of silent mis-targeted branches: every enclosing `if` shifts
  * the depth. This module lets a body name its `block`/`loop` targets instead
  * and resolves the names to depths ONCE, in {@link resolveLabels}, when the
  * function is finalized. It adds nothing to the emitted Wasm — the output is
- * ordinary `Instr[]`.
+ * ordinary `NeutralInstr[]`.
  */
 import type { BlockType, ValType } from "../../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../../wasm/model/neutral-instructions.js";

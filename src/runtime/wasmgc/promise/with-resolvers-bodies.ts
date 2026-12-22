@@ -18,6 +18,7 @@
 // user constructor) is built at the call site by
 // src/codegen/promise/receiver-capability.ts (#7089).
 
+import { closureBagInitInstr } from "../values/closure-layouts.js";
 import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PromiseSettleClosureResources } from "./resolution-bodies.js";
@@ -62,7 +63,7 @@ function pendingPromiseInstrs(r: PromiseWithResolversResources, promise: number,
     { op: "i32.const", value: PROMISE_STATE_PENDING },
     { op: "value.null" },
     { op: "value.null" },
-    { op: "value.null" },
+    closureBagInitInstr(),
     { op: "i32.const", value: 0 },
     { op: "record.new", type: r.promiseTypeIdx },
     { op: "local.set", index: promise },

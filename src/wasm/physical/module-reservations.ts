@@ -918,8 +918,7 @@ export class PhysicalModuleReservations {
   fillOwnedFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
     try {
-      const { locals, body } = definition;
-      const data = copyOwnedFunctionDefinition({ locals, body: this.storedBody(body) });
+      const data = copyOwnedFunctionDefinition(definition, (body) => this.storedBody(body));
       // Capture may invoke proxy traps: do not carry reservation authority across it.
       this.#requireFunctionFill(token);
       this.#validateFunctionDefinition(token.object.name, data);

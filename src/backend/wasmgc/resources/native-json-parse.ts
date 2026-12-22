@@ -123,11 +123,7 @@ export function fillJsonParser(
       { op: "unreachable" },
     ],
   });
-  for (const role of ["value", "string", "text"] as const)
-    tx.fillFunction(f[role], {
-      locals: bodies[role].locals.map(({ type }, i) => ({ name: role + i, type })),
-      body: bodies[role].body,
-    });
+  for (const role of ["value", "string", "text"] as const) tx.fillFunction(f[role], bodies[role]);
   const record = p.reviver.record.typeIndex;
   fillJsonReviver(tx, p.reviver, deps, f.object.handle, f.text.handle);
   tx.fillFunction(

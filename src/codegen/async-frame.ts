@@ -1,6 +1,6 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import type { Instr, ValType, WasmFunction } from "../ir/types.js";
-// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * Host-free async-frame substrate (#2895 PATH B, slice 1 — foundation).
  *
@@ -144,6 +144,9 @@ export interface HostAsyncImports {
   /** Exact prepared Promise<void> fulfillment provider. */
   undefinedIdx?: number;
 }
+
+/** The inert value a spill slot of `type` starts with. */
+const spillDefault = (type: ValType): Instr => neutralToGc([defaultSpillInstr(type)])[0]!;
 
 function asyncUndefinedInstrs(ctx: CodegenContext, info: AsyncFrameInfo): Instr[] {
   if (info.hostImports?.undefinedIdx !== undefined) {
@@ -902,14 +905,14 @@ function nativeThenableAdoption(
   if (resolveValueFuncIdx === undefined) return undefined;
   return {
     resolveValueFuncIdx,
-    newPendingPromise: gcFragment([
+    newPendingPromise: [
       { op: "i32.const", value: PROMISE_STATE_PENDING },
-      { op: "ref.null.extern" },
-      { op: "ref.null.extern" },
-      closureBagInitInstr(),
+      { op: "value.null" },
+      { op: "value.null" },
+      { op: "value.null" }, // (#4241) $bag
       { op: "i32.const", value: 1 },
-      { op: "struct.new", typeIdx: promiseTypeIdx },
-    ]),
+      { op: "record.new", type: promiseTypeIdx },
+    ],
   };
 }
 
@@ -2758,13 +2761,13 @@ function emitAsyncFrameEntry(
       if (derivedInitLocal !== undefined) {
         fctx.body.push({ op: "local.get", index: derivedInitLocal });
       } else {
-        fctx.body.push(...neutralToGc([defaultSpillInstr(cell.valType)]));
+        fctx.body.push(spillDefault(cell.valType));
       }
       fctx.body.push({ op: "struct.new", typeIdx: cell.refCellTypeIdx });
     } else if (derivedInitLocal !== undefined) {
       fctx.body.push({ op: "local.get", index: derivedInitLocal });
     } else {
-      fctx.body.push(...neutralToGc([defaultSpillInstr(info.spillTypes[i]!)]));
+      fctx.body.push(spillDefault(info.spillTypes[i]!));
     }
   }
   // (#4618) TDZ flag cells — one fresh 0-initialized i32 cell per flagged spill.
@@ -3181,13 +3184,13 @@ export function emitAsyncGenerator(ctx: CodegenContext, fctx: FunctionContext, d
       if (derivedInitLocal !== undefined) {
         fctx.body.push({ op: "local.get", index: derivedInitLocal });
       } else {
-        fctx.body.push(...neutralToGc([defaultSpillInstr(cell.valType)]));
+        fctx.body.push(spillDefault(cell.valType));
       }
       fctx.body.push({ op: "struct.new", typeIdx: cell.refCellTypeIdx });
     } else if (derivedInitLocal !== undefined) {
       fctx.body.push({ op: "local.get", index: derivedInitLocal });
     } else {
-      fctx.body.push(...neutralToGc([defaultSpillInstr(info.spillTypes[i]!)]));
+      fctx.body.push(spillDefault(info.spillTypes[i]!));
     }
   }
   // (#4618) TDZ flag cells — one fresh 0-initialized i32 cell per flagged spill.
