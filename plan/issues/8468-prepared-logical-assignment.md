@@ -55,4 +55,22 @@ capability-deferred", "unsupported body ExpressionStatement shape").
 
 ## Result
 
-@@R@@
+2026-12-22, `prepared-census.mts --harness real`. Before: main `e5731fa4c2` with PR 8478 (`4573084712`) merged; after: the same with this change.
+
+| Files | Before | After |
+|---|---|---|
+| 133 files with a logical assignment, 32 of them negative tests the census skips, so 101 | 0 pass | 56 pass |
+| 813 control files over all editions, 106 of them negative tests | 707 compile | the same 707 binaries |
+
+First cause of the 45 that remain:
+
+| Files | Cause |
+|---|---|
+| 21 | private names and accessors of a class |
+| 12 | a class field with a computed key |
+| 4 | BigInt literals |
+| 3 | `base[prop()]` of `null` or `undefined`: a computed access of a nullish base is the bare run-time abort, for `+=` too |
+| 2 | `[[IsHTMLDDA]]` |
+| 1 | a write of a `const` (#8466) |
+| 1 | a class in a block |
+| 1 | an unknown class `PropertyKey` in the shell functions of `staging/sm` |
