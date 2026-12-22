@@ -63,8 +63,14 @@ literal plan bound without an iterator).
   string `*_UNHELD_KEYS` (`stringKeyed`), so `verifyProperty(Function.prototype, Symbol.hasInstance)` is exact.
 - **Backend**: the kernel seeds `@@hasInstance`/`@@unscopables` (`SEEDED_SYMBOLS`), a `boolean` property value (a
   boxed Boolean) and a null-prototype family object (`realmFamilyAllocation`).
-- **Literal pattern** (`literal-pattern-plan.ts`): no plan in a program that may patch Array.prototype or
-  Object.prototype (`sourceMayPatchPrototype`), so its declarations take the iterator protocol.
+- **Literal pattern** (`literal-pattern-plan.ts`): in a program that may patch Array.prototype or Object.prototype
+  (`sourceMayPatchPrototype`), an array literal source has no plan (its iterator and holes read them), and an object
+  literal source has none where a key is missing (Object.prototype only), so those declarations take the iterator
+  protocol or an ordinary [[Get]]. (Review finding 2) On the Prepared lane a pattern over a non-literal source always
+  reads a dynamic value (`lowerDeclarationPattern`): the typed readers demoted there and left an `unreachable` body.
+  `planFlatPatternReads` (`binding-pattern-plan.ts`) is the one object/array choice of the typed readers.
+- **GetMethod** (`dynamic-symbol.ts`): `getMethod` is the one GetMethod(@@name) read of `unlessSymbolProtocol`,
+  `exoticToPrimitive` and `instanceof`.
 
 Acceptance: the 21 files pass; ES5 guard 0 pass→not-pass; code quality: one OrdinaryHasInstance walk shared by
 `instanceof` and the method, one unscopables name list, no new IR instruction kind.
@@ -72,11 +78,28 @@ Acceptance: the 21 files pass; ES5 guard 0 pass→not-pass; code quality: one Or
 ## Result
 
 Census, same 56 files, branch vs base on main 0c28e608c4: 34 → 55 (+21: 10 hasInstance, 5 unscopables, 6
-declaration rows). Remaining: `value-get-prototype-of-err.js` (Proxy call). ES5 guard: see the PR body.
+declaration rows). Remaining: `value-get-prototype-of-err.js` (Proxy call).
 
-Tests: `tests/issue-8589-ir-has-instance-unscopables.test.ts` (node agreement); updated
-`tests/issue-3518-native-realm-requirements.test.ts`, `tests/issue-7934-prepared-symbol-values.test.ts`. Not updated: `tests/issue-7560-bind.test.ts`, whose five rows
+After the adversarial review (verdict FIX-FIRST, 9 findings; all fixed, #9 filed as
+[#8630](8630-ir-with-unscopables-runtime.md)), on merge head d664c88dbe (main 3639247a26 merged), 2026-12-22,
+`prepared-census.mts --harness real --jobs 2`:
+
+| set | base | branch | pass→not-pass |
+|---|---|---|---|
+| review's 62 instanceof/bind/hasInstance/unscopables + 14 patched-prototype destructuring files (base 0c28e608c4) | 42 | 72 | 0 |
+| ES2015 sample rows with dstr/destructuring/instanceof in the path, 253 files (`w15/s15-base.jsonl`, main 6609241946) | 209 | 216 | 0 |
+| **ES5 guard**, full 1,200-file sample (`w15/s5-base.jsonl`, main 6609241946) | 1,059 | 1,061 | **0** |
+
+The author's own ES5 guard before the review (head fda98f923d, base main 0c28e608c4, same sample and base file):
+1,059 → 1,061, 0 pass→not-pass.
+
+Size (`Symbol` + `bind` program, `instanceof` sites 1 vs 5; `.tmp/r8589/sz.mts`): per extra site base 857 B, branch
+before the review 2,357 B, now 1,318 B: one OrdinaryHasInstance walk per InstanceofOperator, and a bound function's
+target takes its own (one level; a second is the named abort). Without `bind`: base 804 B, now 848 B.
+
+Tests: `tests/issue-8589-ir-has-instance-unscopables.test.ts` (node agreement, incl. the review's destructuring
+probes); updated `tests/issue-3518-native-realm-requirements.test.ts`, `tests/issue-7934-prepared-symbol-values.test.ts`,
+`tests/issue-7560-bind.test.ts`: its row `instanceof a bound function` is now a node-agreement row; its five rows
 `new of a bound function`, `a bound Array.prototype method's missing body`, `a sloppy target given undefined as its
 bound this`, `bind off a function expression` and `a static of Function the realm lacks` already fail on main
-6609241946; its row `instanceof a bound function` now answers (OrdinaryHasInstance follows one bound level) and the
-doubly bound abort is covered in this issue's test. That file needs its own refresh.
+6609241946 (run 2026-12-22) and are `it.fails` until that file's own refresh.
