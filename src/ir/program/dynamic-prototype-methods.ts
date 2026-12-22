@@ -81,8 +81,13 @@ import { symbolFor, symbolKeyFor, symbolOf } from "./dynamic-symbol.js";
 import { consoleWrite } from "./dynamic-console.js";
 import { REFLECT_ALGORITHMS } from "./dynamic-reflect.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
-import { isMathExtrema } from "../../shared/contracts/math-extrema.js";
-import { MATH_RANDOM, REALM_MATH_ALGORITHMS, type RealmMathAlgorithm } from "../../shared/contracts/math-methods.js";
+import { mathExtremaOf } from "../../shared/contracts/math-extrema.js";
+import {
+  MATH_RANDOM,
+  NUMERIC_MATH_METHODS,
+  REALM_MATH_ALGORITHMS,
+  type RealmMathAlgorithm,
+} from "../../shared/contracts/math-methods.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
 import { proxyInvoke } from "./dynamic-proxy-invocation.js";
@@ -134,12 +139,13 @@ type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId)
  * (#8402) The algorithm of a Math member the realm calls natively (`REALM_MATH_ALGORITHMS`): the variadic extrema, the
  * generator, or a fixed-arity method over its parameters.
  */
-const mathAlgorithm = (name: RealmMathAlgorithm): Algorithm =>
-  name === MATH_RANDOM
-    ? mathRandom
-    : isMathExtrema(name)
-      ? (b, call, r) => mathExtrema(b, call, name, r)
-      : (b, call, r) => mathFixed(b, call, name, r);
+const mathAlgorithm = (name: RealmMathAlgorithm): Algorithm => {
+  if (name === MATH_RANDOM) return mathRandom;
+  const extrema = mathExtremaOf(NUMERIC_MATH_METHODS[name].intrinsic);
+  return extrema === undefined
+    ? (b, call, r) => mathFixed(b, call, name, r)
+    : (b, call, r) => mathExtrema(b, call, extrema, r);
+};
 /**
  * The algorithm of each realm plain object method a call answers, by catalog id: the Math members the realm calls
  * natively, (#7771) `JSON.parse`, (#7709) the console's output methods and (#7979) the native Reflect functions. A

@@ -3,8 +3,8 @@
  * Parameter counts and lowering plans of the numeric Math intrinsics. A method without a backend plan (`op`,
  * `sequence`, `composite`) is a library body (`src/stdlib/math`): `library` says whether that body agrees with node
  * on every input (`exact`, written from the reference algorithm) or is still a legacy formula (`legacy`), which the
- * Prepared path refuses rather than answer wrongly (#7564, #7666). tests/issue-8402-realm-math-values.test.ts binds
- * each mark to the stdlib's `EXACT_MATH_LIBRARY`.
+ * Prepared path refuses rather than answer wrongly (#7564, #7666). The stdlib's `EXACT_MATH_LIBRARY` derives from
+ * these marks.
  */
 export type MathLibraryState = "exact" | "legacy";
 

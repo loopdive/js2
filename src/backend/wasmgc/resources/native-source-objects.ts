@@ -1494,12 +1494,17 @@ export function reserveNativeSourceObjectResources(
   return pack;
 }
 
-/** The own helpers this pack reserved and fills (a served row's function is the row's). */
-const filledOwn = ({ own }: Owner): readonly FunctionReservation[] =>
-  [...own.values()].flat().flatMap(({ token, filled }) => (filled ? [token] : []));
-/** (#7771) The JSON parser pack's functions, which this pack inventories whole (`fillJsonParser` fills them). */
-const jsonFunctions = ({ json }: Owner): readonly FunctionReservation[] =>
-  json ? [...Object.values(json.f), ...Object.values(json.decimal), ...Object.values(json.reviver.f)] : [];
+/**
+ * The helpers this pack reserved and fills beside its served rows: the rows' own (a served row's function is the
+ * row's), the whole of each requested sub-pack, and ToPropertyDescriptor.
+ */
+const ownedHelpers = ({ own, json, casing, random, toPropertyDescriptor }: Owner): readonly FunctionReservation[] => [
+  ...[...own.values()].flat().flatMap(({ token, filled }) => (filled ? [token] : [])),
+  ...(json ? [...Object.values(json.f), ...Object.values(json.decimal), ...Object.values(json.reviver.f)] : []),
+  ...(casing?.functions ?? []),
+  ...(random ? [random.next] : []),
+  ...(toPropertyDescriptor ? [toPropertyDescriptor] : []),
+];
 /** Physical types allocated only by the requested JSON and String algorithms. */
 export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
   const { json, casing } = requireOwner(tx, pack);
@@ -1517,14 +1522,7 @@ export function nativeSourceObjectReservationInventory(
   pack: NativeSourceObjectReservations,
 ): readonly FunctionReservation[] {
   const owner = requireOwner(tx, pack);
-  return [
-    ...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token),
-    ...filledOwn(owner),
-    ...jsonFunctions(owner),
-    ...(owner.casing?.functions ?? []),
-    ...(owner.random ? [owner.random.next] : []),
-    ...(owner.toPropertyDescriptor ? [owner.toPropertyDescriptor] : []),
-  ];
+  return [...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token), ...ownedHelpers(owner)];
 }
 export function fillNativeSourceObjectResources(
   tx: PhysicalModuleReservations,
@@ -1571,14 +1569,7 @@ export function requireCompletedNativeSourceObjects(
   if (!owner.filled) fail("missing canonical fill");
   for (const type of nativeSourceObjectTypes(tx, pack)) tx.physicalIndex(type);
   for (const token of nativeSourceObjectGlobals(tx, pack)) tx.assertCompletedReservation(token);
-  for (const token of [
-    ...pack.served.map((row) => row.token),
-    ...filledOwn(owner),
-    ...jsonFunctions(owner),
-    ...(owner.casing?.functions ?? []),
-    ...(owner.random ? [owner.random.next] : []),
-    ...(owner.toPropertyDescriptor ? [owner.toPropertyDescriptor] : []),
-  ])
+  for (const token of [...pack.served.map((row) => row.token), ...ownedHelpers(owner)])
     tx.assertCompletedReservation(token);
   return pack;
 }

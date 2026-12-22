@@ -14,13 +14,14 @@ area: ir
 language_feature: builtins
 goal: ir-full-coverage
 sprint: current
-related: [7566, 7666, 7895, 8193, 8289]
+related: [7566, 7666, 7895, 7896, 8193, 8289]
 assignee: "ttraenkler/claude-es5"
 loc-budget-allow:
   # 2026-12-22: native-source-objects.ts is over the 1,500-line ceiling at
   # the base; it gains the served `js.object.math-random` row and the owner
-  # plumbing of its sub-pack (+18 lines; the generator itself is the new
-  # module native-math-random.ts). from-ast.ts gains one import statement:
+  # plumbing of its sub-pack (+9 lines; the generator itself is
+  # src/wasm/physical/math-random.ts, and the two copies of the owned-helper
+  # list are folded into one). from-ast.ts gains one import statement:
   # `mathParameters` moved from the Math table to the foundation contract,
   # which the ordinary pipeline's call arm reads from a second module (+1,
   # no code).
@@ -41,8 +42,9 @@ ES5 cluster C-math-values (7 files): `built-ins/Math/cos/S15.8.2.7_A2`,
    the library bodies of `sin`, `cos`, `tan` (and the hyperbolic, cube-root,
    `log1p`/`expm1`/`log2`/`log10` members) are legacy formulas that do not
    agree with node, so they are not f64 leaves (#7666) and the physical plan
-   refuses the program instead of computing a wrong value. The fix is the
-   fdlibm port of #7566 slice 3, which this issue does not take. Five of the
+   refuses the program instead of computing a wrong value. The fix is
+   #7896 (the ported bodies and the storage the reduction needs, which is a
+   new Prepared resource), which this issue does not take; it is `blocked`. Five of the
    seven files stay refused (or, for `S13.2.1_A5_T2`, which calls `Math.sin`
    through a value, stay a run-time abort).
 2. `Math.random()`: "not in IR whitelist". The member has no numeric
@@ -70,9 +72,9 @@ the cluster; results `.tmp`-free in the scratchpad `mathbase.jsonl`):
   `ir → runtime` import: the import-cycles ratchet) and becomes the numeric
   methods whose intrinsic is exact on every input plus `random`. Exactness
   is declared next to each plan in the same contract (`library: "exact" |
-  "legacy"` on the rows without a backend plan; `EXACT_MATH_METHODS`) and
-  proven by a test against the stdlib's `EXACT_MATH_LIBRARY` (the contract
-  is a foundation module, which the layering forbids to read the stdlib).
+  "legacy"` on the rows without a backend plan; `EXACT_MATH_METHODS`), and
+  the stdlib's `EXACT_MATH_LIBRARY` derives from it (it had its own list of
+  legacy functions, removed here).
   The catalog's `nativeMethods` and the pinned list in
   `tests/issue-3518-native-realm-requirements.test.ts` follow it. The
   catalog's positional selector list keeps its original `pow`/`min`/`max`
@@ -91,18 +93,22 @@ the cluster; results `.tmp`-free in the scratchpad `mathbase.jsonl`):
 - **`Math.random` as a realm callable**, the shape of `parseInt` /
   `parseFloat` (#7697): contract `js.object.math-random` (manifest feature
   and provider id, declaration in `ordinary-object-callables.ts`), served by
-  a row in `native-source-objects.ts` whose generator is a sub-pack
-  (`native-math-random.ts`, the shape of `native-json-parse.ts`): one
-  mutable i64 global seeded at instantiation and one xorshift64* step that
-  scales the top 53 bits into [0, 1). The realm lane
+  a row in `native-source-objects.ts` whose state global and function are a
+  sub-pack (`native-math-random.ts`, the shape of `native-json-parse.ts`).
+  The generator itself is the ordinary pipeline's: its body and seed move
+  from `src/codegen/math-helpers.ts` to `src/wasm/physical/math-random.ts`
+  (the shape of `number-remainder.ts`), which both pipelines call. The realm lane
   (`lowerRealmMathCall`) answers `Math.random(…)` with that call after
   evaluating the arguments; the rung answers the saved value. The ordinary
   pipeline keeps demoting (`random` stays out of `IR_MATH_METHOD_TABLE`),
   so JS-environment output is unchanged.
-- The Math family of `native-realm-requirements.ts` holds its object in
-  `base` and its members by use (pinned by key or named by a rung's identity
-  test), the rule every other member already follows; the native ones were
-  held unconditionally.
+- The Math family of `native-realm-requirements.ts` keeps holding its object
+  and every natively called member in `base`, over the derived list: a key
+  the compiler cannot see (`Math[k]`, `Reflect.get(Math, k)`) may read any of
+  them, and a member not held is a run-time abort.
+- Which members are variadic is one question (`mathExtremaOf`,
+  `src/shared/contracts/math-extrema.ts`), asked by selection, the call arm
+  and the rung table; `mathPlanIsVariadic` is removed.
 
 ### Acceptance criteria
 
@@ -117,9 +123,10 @@ the cluster; results `.tmp`-free in the scratchpad `mathbase.jsonl`):
   called through a value stays the run-time abort.
 - Code quality: no Math member is named in a lowering arm, a rung table or
   the catalog by hand; the contract's exactness marks are the single
-  declaration and are test-bound to the stdlib; no new helper duplicates
-  `mathParameters`; the new module has one concern (the generator and its
-  state) and a boundaries inventory row.
+  declaration, from which the stdlib's exact list derives; no new helper
+  duplicates `mathParameters`; one `Math.random` generator body in the
+  repository; each new module has one concern and a boundaries inventory
+  row.
 - gc output byte-identical (equivalence shard).
 
 ## Results
@@ -138,7 +145,7 @@ Transitions: `Math/atan2/S15.8.2.5_A1` fail → pass, `Math/random/S15.8.2.14_A1
 compile_error → pass; no pass → not-pass. Cluster 2/7: `cos/S15.8.2.7_A2`,
 `cos/S15.8.2.7_A3`, `function/S13_A18` and `return/S12.9_A4` keep the
 `math.cos` / `math.sin` materialization refusal and `S13.2.1_A5_T2` (calls
-`Math.sin` through a value) the run-time abort — the #7566 slice 3 work.
+`Math.sin` through a value) the run-time abort — the work of #7896.
 The other nine non-passing neighbours are unchanged and unrelated to Math
 (`statements/function` strict-mode and closure cases).
 

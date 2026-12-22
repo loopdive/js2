@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The ambient `Math` methods the IR lowers to semantic intrinsics, shared by selection, call-graph closure and the AST→IR builder. */
+import { mathExtremaOf } from "../../shared/contracts/math-extrema.js";
 import { NUMERIC_MATH_METHODS, type MathLibraryState } from "../../shared/contracts/math-methods.js";
 import { ts } from "../../ts-api.js";
 import type { IntrinsicId } from "../intrinsics.js";
@@ -44,12 +45,7 @@ export const IR_MATH_METHOD_TABLE: Readonly<typeof MATH_METHODS & Record<string,
  * `min` and `max` are variadic; the builder lowers them with exactly two.
  */
 export function mathCallArgumentsFit(plan: IrMathMethodPlan, count: number): boolean {
-  return !mathPlanIsVariadic(plan) || count === plan.arity;
-}
-
-/** `Math.min` and `Math.max`, which take any number of arguments and convert each. */
-export function mathPlanIsVariadic(plan: IrMathMethodPlan): boolean {
-  return plan.intrinsic === "math.min" || plan.intrinsic === "math.max";
+  return mathExtremaOf(plan.intrinsic) === undefined || count === plan.arity;
 }
 
 /**

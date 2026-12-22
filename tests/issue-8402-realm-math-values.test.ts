@@ -2,20 +2,15 @@
 //
 // #8402 — Math members through a function value on the Prepared path, and Math.random. The realm calls a member
 // natively when its intrinsic is exact on every input (`EXACT_MATH_METHODS`: a backend plan, or a library body the
-// contract marks `exact`, bound here to the stdlib's `EXACT_MATH_LIBRARY`) and `random`; a legacy library member is
-// a held value whose call stays the run-time abort (#7564: never a wrong value).
+// contract marks `exact`) and `random`; a legacy library member is a held value whose call stays the run-time abort
+// (#7564: never a wrong value).
 //
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  EXACT_MATH_METHODS,
-  MATH_RANDOM,
-  NUMERIC_MATH_METHODS,
-  REALM_MATH_ALGORITHMS,
-  type MathLibraryState,
-} from "../src/shared/contracts/math-methods.js";
-import { EXACT_MATH_LIBRARY, mathLibraryClosure, mathLibraryMember } from "../src/stdlib/math/index.js";
+import { REALM_MATH_ALGORITHMS } from "../src/shared/contracts/math-methods.js";
+import { LEGACY_CORE_FUNCTIONS, LEGACY_DERIVED_FUNCTIONS } from "../src/stdlib/math.js";
+import { EXACT_MATH_LIBRARY } from "../src/stdlib/math/index.js";
 import { NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -27,49 +22,17 @@ const SLOW = 300_000;
 const ADD = `var out = "";
 function add(v) { var s = "" + v; if (v !== v) s = "NaN"; else if (v === 0) { if (1 / v > 0) s = "+0"; else s = "-0"; } out = out + s + ","; }`;
 
-describe("#8402 — the contract's exactness marks are the stdlib's", () => {
-  it("marks a member exact exactly when its intrinsic has no legacy formula", () => {
-    const exact = new Set(EXACT_MATH_LIBRARY.map(mathLibraryMember));
-    const marks = Object.entries(NUMERIC_MATH_METHODS).map(([name, plan]) => {
-      const library: MathLibraryState | undefined = "library" in plan ? plan.library : undefined;
-      const body = mathLibraryClosure([name]).some((fn) => mathLibraryMember(fn) === name);
-      return [name, library, body] as const;
-    });
-    for (const [name, library, body] of marks) {
-      // A backend plan has no library body; a library body's mark says whether it agrees with node.
-      expect([name, library]).toEqual([name, body ? (exact.has(name) ? "exact" : "legacy") : undefined]);
-    }
-    expect(marks.filter(([, library]) => library === "legacy").map(([name]) => name)).toEqual([
-      "asinh",
-      "acosh",
-      "atanh",
-      "cbrt",
-      "sin",
-      "cos",
-      "tan",
-      "sinh",
-      "cosh",
-      "tanh",
-      "expm1",
-      "log10",
-      "log1p",
-      "log2",
-    ]);
+describe("#8402 — the contract's exactness marks", () => {
+  it("mark no member exact whose body reaches a legacy formula", () => {
+    const legacy = new Set([...LEGACY_CORE_FUNCTIONS, ...LEGACY_DERIVED_FUNCTIONS]);
+    expect(EXACT_MATH_LIBRARY.filter((fn) => legacy.has(fn))).toEqual([]);
   });
 
-  it("derives the realm's native Math algorithms from the exact members and random", () => {
-    expect(REALM_MATH_ALGORITHMS).toEqual([...EXACT_MATH_METHODS, MATH_RANDOM]);
+  it("decide the realm's native Math functions, with random", () => {
     const native = NATIVE_REALM_CATALOG.intrinsics.filter(
       (row) => row.id.startsWith("%Math.") && row.callable && row.callable.implementation !== "unavailable",
     );
     expect(native.map((row) => row.id)).toEqual(REALM_MATH_ALGORITHMS.map((name) => `%Math.${name}%`));
-    expect(EXACT_MATH_METHODS).toEqual(
-      Object.keys(NUMERIC_MATH_METHODS).filter(
-        (name) =>
-          !("library" in NUMERIC_MATH_METHODS[name as keyof typeof NUMERIC_MATH_METHODS]) ||
-          EXACT_MATH_LIBRARY.some((fn) => mathLibraryMember(fn) === name),
-      ),
-    );
   });
 });
 
@@ -99,6 +62,24 @@ var pairs = [[Math.pow, 2, 10], [Math.atan2, -0, -1], [Math.imul, 7, 6], [Math.m
 for (var i = 0; i < pairs.length; i++) add(pairs[i][0](pairs[i][1], pairs[i][2]));
 out += "" + Math.cos.length + Math.sin.name + typeof Math.tan;`,
     ],
+  ])("%s", { timeout: SLOW }, async (_name, source) => {
+    await agreesWithNode(source, true, runnerOptions());
+  });
+});
+
+describe("#8402 — an exact member read by a key the compiler cannot see agrees with node", () => {
+  // Each program is its own compile: a member one of them names would hold that member's row for the others.
+  const GET = "function get(o, k) { return o[k]; } ";
+  it.each([
+    ["through a parameter", `${GET}var out = typeof get(Math, "ma" + "x") + typeof get(Math, ["po", "w"].join(""));`],
+    ["a member only the derived list holds", `${GET}var out = typeof get(Math, "flo" + "or");`],
+    ["inherited from Math", `${GET}var out = typeof get(Object.create(Math), "mi" + "n");`],
+    [
+      "over split names",
+      'var out = "", ks = "max,min,pow".split(","); for (var i = 0; i < ks.length; i++) out += typeof Math[ks[i]] + Math[ks[i]].length;',
+    ],
+    ["by Reflect.get", 'var out = typeof Reflect.get(Math, "ma" + "x");'],
+    ["off an alias", 'function id(x) { return x; } var m = id(Math), k = id("mi" + "n"); var out = typeof m[k];'],
   ])("%s", { timeout: SLOW }, async (_name, source) => {
     await agreesWithNode(source, true, runnerOptions());
   });

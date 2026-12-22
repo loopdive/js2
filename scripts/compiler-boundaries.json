@@ -19496,6 +19496,11 @@
       "layer": "ir-runtime"
     },
     {
+      "path": "src/wasm/physical/math-random.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
+    },
+    {
       "path": "src/wasm/physical/number-remainder.ts",
       "state": "clean",
       "layer": "wasm-physical"

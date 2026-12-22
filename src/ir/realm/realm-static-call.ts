@@ -24,13 +24,13 @@ import {
   type FunctionObjectLoweringHost,
 } from "../functions/function-object-lowering.js";
 import { IrUnsupportedError } from "../outcomes.js";
-import { type IrMathMethodPlan, IR_MATH_METHOD_TABLE, mathCallee, mathPlanIsVariadic } from "./math-method-table.js";
+import { type IrMathMethodPlan, IR_MATH_METHOD_TABLE, mathCallee } from "./math-method-table.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { STRING_FROM_CHAR_CODE, SYMBOL_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
-import { foldMathExtrema, mathExtremaPlan } from "../../shared/contracts/math-extrema.js";
+import { foldMathExtrema, mathExtremaOf, mathExtremaPlan } from "../../shared/contracts/math-extrema.js";
 import { MATH_RANDOM, mathParameters } from "../../shared/contracts/math-methods.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { objectStaticHelper } from "../program/dynamic-object-statics.js";
@@ -349,10 +349,11 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
     const exact = input === undefined ? undefined : exactUnaryBoundary(plan.intrinsic, input);
     if (exact !== undefined) return f64(exact);
   }
-  if (!mathPlanIsVariadic(plan)) {
+  const extrema = mathExtremaOf(plan.intrinsic);
+  if (extrema === undefined) {
     return emit(mathParameters(plan, values.slice(0, plan.arity).map(toNumber), () => f64(NaN)));
   }
-  const { empty } = mathExtremaPlan(plan.intrinsic === "math.min" ? "min" : "max");
+  const { empty } = mathExtremaPlan(extrema);
   return foldMathExtrema(
     values.map(toNumber),
     (a, b) => emit([a, b]),
