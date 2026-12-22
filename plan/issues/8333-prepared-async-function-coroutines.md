@@ -60,9 +60,8 @@ An async function is a **coroutine over the native generator frame**, not a seco
   `yield` and `await`. `isAsyncFunction` sits beside `isSyncGeneratorFunction` (`generator-selection.ts`).
 - **Legalization** (`src/ir/program/dynamic-async-functions.ts`, new, beside `dynamic-promise-finally.ts`):
   AsyncFunctionStart (§27.7.5.1) and Await (§27.7.5.3) written with the promise family's builders. Two anonymous
-  built-ins, `%AwaitFulfilledFunctions%` and `%AwaitRejectedFunctions%` (rows of `PROMISE_ABSTRACT_FUNCTIONS`, so the
-  catalog and the held set follow), are bound over `[coroutine, resolve, reject]`; each resumes the frame
-  (`js.object.generator-resume`) in `next` or `throw` mode. A completed frame resolves the promise, a throw rejects
+  built-ins, `%AwaitFulfilledFunctions%` and `%AwaitRejectedFunctions%` (rows of `AWAIT_FUNCTIONS`), are bound over
+  `[coroutine, resolve, reject]`; each resumes the frame (`js.object.generator-resume`) in `next` or `throw` mode. A completed frame resolves the promise, a throw rejects
   it, a suspension awaits: PromiseResolve(%Promise%, value), then PerformPromiseThen without a capability.
 - **Reuse / duplicates removed:** `performThen`'s tail becomes `reactTo` (PerformPromiseThen steps 9-12), which `then`
   and Await share; a reaction without a capability (§27.2.2.1 step 1.f) is the one new case of `reactionJob`;
@@ -136,11 +135,11 @@ Known limits:
   written local, and an indexed `arguments` object (open generator PRs #8387 and #8383 of the ES2015 lane).
 
 A program without an async function is byte-identical to main: Await's closures are rows of their own
-(`AWAIT_FUNCTIONS`, appended after the catalog's last row, held only where the start of an async function names
-them, the `asyncFunction` realm family), and a reaction without a capability is asked for only in such a program.
+(`AWAIT_FUNCTIONS`, appended after the catalog's last row and the last selector, held only where the start of an async
+function names them, the `asyncFunction` realm family), and a reaction without a capability is asked for only in such a program.
 A call reads no `prototype` of the function: the coroutine's frame starts from a null-prototype object.
 
-`tests/issue-8333.test.ts` (6 programs, compared line by line with node, so job order is checked): return values and
+`tests/issue-8333.test.ts` (7 programs, compared line by line with node, so job order is checked): return values and
 thenable adoption; one job for `await` of a value or a native promise and three for a thenable; two interleaved
 coroutines; throws before and after the first `await`; a rejection thrown into the frame in throw mode, caught,
 rethrown and run through `finally`; a native promise's `then` is not read and its `constructor` is read once.

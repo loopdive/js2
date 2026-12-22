@@ -2067,7 +2067,6 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   GENERATOR_FUNCTION_ID,
   // (#8136) Appended, so no earlier selector moves.
   ...intlRows().map(({ id }) => id),
-  ...Object.values(AWAIT_FUNCTIONS).map(({ id }) => id),
   // (#8150) Appended, so no earlier selector moves.
   ...REGEXP_LEGACY_STATIC_IDS,
   // (#8154) Appended, so no earlier selector moves.
@@ -2076,7 +2075,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("ArrayBuffer", ARRAY_BUFFER_IS_VIEW),
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
-  // (#8386) Appended, so no earlier selector moves.
+  // (#8333, #8386) Appended, so no earlier selector moves.
+  ...Object.values(AWAIT_FUNCTIONS).map(({ id }) => id),
   ...asyncGeneratorRows().map(({ id }) => id),
   ...Object.values(ASYNC_GENERATOR_FUNCTIONS).map(({ id }) => id),
 ]);

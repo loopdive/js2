@@ -1,10 +1,11 @@
 ---
 id: 8364
 title: "Prepared IR path: class async methods as coroutine units (§15.8, §27.7)"
-status: in-progress
+status: done
 assignee: ttraenkler/claude-es2018-async
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
@@ -66,4 +67,16 @@ Reuse: everything of #8333 and #8124. Code-quality acceptance: no second class-m
 
 ## Result
 
-(filled in with the PR)
+Measured 2026-12-22 with `scripts/ir-census/prepared-census.mts --harness real --jobs 2` on frozen trees, base
+`6423d278f3` (#8333's branch) against head `72738e1701`; the head then merged #8333's last commit, which only moves
+selector numbers.
+
+| files | base pass | head pass | lost |
+|---|---|---|---|
+| 120 of the 274 `class/**` async-method files of test262 | 0 | 12 | 0 |
+| 350 related files (126 negative tests are skipped by the census) | 224 | 224 | 0 |
+| 160 further passing files | 160 | 160 | 0 |
+
+The other 108 class files are stopped by something else in the same class: a field (45), a private name (43), a
+parameter default or pattern (10), and single cases. None of the 3,396 files of the async-iteration cluster depends on
+this step alone; it is what the async generator methods build on.

@@ -20000,6 +20000,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-async-generator-objects.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-async-generator-queue.ts",
       "state": "clean",
       "layer": "ir-program"

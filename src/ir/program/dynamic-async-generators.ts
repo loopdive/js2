@@ -1,19 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8386) Async generators (§27.6) in the dynamic-value legalization. The object a program sees holds a record
- * (`dynamic-async-generator-queue.ts`): the coroutine that runs the body, a frame object no program reaches, the generator's state and its
- * queue of requests , each a call of `next`, `return` or `throw` with the promise it answered. Three
- * anonymous built-ins over the record drive it: `serve` starts the next request the state allows, `resume` runs the
+ * (`dynamic-async-generator-queue.ts`):
+ * the coroutine that runs the body, a frame object no program reaches, the generator's state and its queue of requests,
+ * each a call of `next`, `return` or `throw` with the promise it answered. Three anonymous built-ins over the record
+ * drive it: `serve` starts the next request the state allows, `resume` runs the
  * coroutine and acts on how it stops, and `settle` answers the head request of a generator whose body is done
  * (AsyncGeneratorCompleteStep). A resumption goes through Await's reactions to `resume` or `settle` again.
  */
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import { ASYNC_GENERATOR_FUNCTIONS } from "../../shared/contracts/promise-members.js";
-import {
-  ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID,
-  ASYNC_GENERATOR_PROTOTYPE_ID,
-  type GeneratorMethod,
-} from "../../runtime/contracts/native-realm-catalog.js";
+import type { GeneratorMethod } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall, InPlaceCall } from "./builtin-method-algorithms.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
@@ -32,12 +29,10 @@ import { readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { PromiseAlgorithm } from "./dynamic-promise.js";
 import { callWith, createResolvingFunctions } from "./dynamic-promise-jobs.js";
-import { argumentOf, attempt, callbackCall, getNamed, operand, realmCall, vectorOf } from "./dynamic-realm-calls.js";
+import { argumentOf, attempt, callbackCall, operand, realmCall, vectorOf } from "./dynamic-realm-calls.js";
 import { I32 } from "./dynamic-value-chains.js";
-import { IS_OBJECT, article, isOrdinaryObject } from "./dynamic-value-kinds.js";
 import { CARRIER, booleanConst, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
-type Call = Extract<IrInstr, { kind: "call" }>;
 type Driver = keyof typeof ASYNC_GENERATOR_FUNCTIONS;
 
 /** Call the driver `kind` with `args`: the record and, but for `serve`, a boxed mode and a value. */
@@ -286,62 +281,6 @@ export function asyncGeneratorMethod(
       (error) => callWith(b, instr, resolving.reject, error),
     ),
     carried(promise, result),
-  ];
-}
-
-/**
- * `IR_DYN_ASYNC_GENERATOR_START(function, coroutine)`: the suspended async generator over `coroutine`
- * (OrdinaryCreateFromConstructor, §15.6.2 step 3): its [[Prototype]] is the function's `prototype` where that is an
- * ordinary object, %AsyncGeneratorPrototype% where it is no object; another kind of object is the run-time abort.
- */
-export function asyncGeneratorStart(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
-  const [fn, coroutine] = instr.args as [IrValueId, IrValueId];
-  const f = fields(b, instr);
-  const [none, record, prototype, generator] = Array.from({ length: 4 }, b.fresh);
-  const state = f.boxed(GENERATOR_STATE.suspendedStart);
-  const read = getNamed(b, fn, "prototype", prototype);
-  return [
-    ...state.instrs,
-    f.nothing(none),
-    ...vectorOf(b, [coroutine, state.value, none, none], record),
-    realmCall("js.object.create-async-generator", [record], generator),
-    ...read.instrs,
-    read.get,
-    ...b.kindChain(
-      instr,
-      prototype,
-      b.fresh(),
-      (kind, r) => {
-        if (IS_OBJECT[kind] && !isOrdinaryObject(kind))
-          return b.abort(instr, `an async generator whose prototype is ${article(kind)}`, r);
-        return [
-          ...(IS_OBJECT[kind] ? [realmCall("js.object.set-prototype-link", [generator, prototype])] : []),
-          b.intrinsic(instr, "js.value.undefined", [], r),
-        ];
-      },
-      b.admitted,
-      CARRIER,
-    ),
-    carried(generator, instr.result!),
-  ];
-}
-
-/**
- * `IR_DYN_ASYNC_GENERATOR_FUNCTION(function)`: InstantiateAsyncGeneratorFunctionObject (§15.6.3) of a function object
- * made as a sync generator's: its `prototype` inherits %AsyncGeneratorPrototype% and the function itself
- * %AsyncGeneratorFunction.prototype%.
- */
-export function asyncGeneratorFunction(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
-  const [fn] = instr.args as [IrValueId];
-  const [prototype, generatorPrototype, functionPrototype] = Array.from({ length: 3 }, b.fresh);
-  const read = getNamed(b, fn, "prototype", prototype);
-  return [
-    ...read.instrs,
-    read.get,
-    ...b.realmIntrinsic(ASYNC_GENERATOR_PROTOTYPE_ID, generatorPrototype),
-    realmCall("js.object.set-prototype-link", [prototype, generatorPrototype]),
-    ...b.realmIntrinsic(ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID, functionPrototype),
-    realmCall("js.object.link-constructor-heritage", [fn, functionPrototype]),
   ];
 }
 
