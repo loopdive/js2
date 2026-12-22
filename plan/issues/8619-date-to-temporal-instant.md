@@ -56,6 +56,8 @@ gets a wrapper, and the Prepared path has none for a Symbol.
 - **The native catalog already has a row for this member.** Today `typeof`, `in`, the descriptor and a computed name find a
   function without the library, but a call is refused at compile time (compiler of 7dea763bf9, 2026-12-22). So a name put
   together at run time (`d["toTemporal" + "Instant"]()`) needs no library to be read, but its call does.
+- **Known limit of the rule, for step F1 of #8341:** a program can list the keys of `Date.prototype`, for example with
+  `Object.getOwnPropertyNames(Date.prototype)`, and reach the method without having its name in the text.
 - The library must have started before the first statement of the program, because it replaces that row.
 
 ### Acceptance
