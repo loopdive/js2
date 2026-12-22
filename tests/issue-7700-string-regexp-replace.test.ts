@@ -176,17 +176,13 @@ it(
       deferred(),
       "String.prototype.replace with a string search and a replacement template that holds '$'",
     );
-    // RegExp.prototype.exec replaced through the prototype: RegExpExec would call it. (#7826) %RegExp.prototype% is
-    // fixed, so the write itself aborts in the kernel's named abort of the row. Node runs this in a fresh realm, so
-    // this worker's RegExp.prototype stays intact.
-    expect(
-      await abortsAtRunTime(
-        `var p = /x/.constructor.prototype; p.exec = function () { return null; }; var out = "aba".replace(/a/, "c");`,
-        deferred(),
-        undefined,
-        freshRealmOut,
-      ),
-    ).toMatch(/:builtins:unmodelled:%RegExp\.prototype%$/);
+    // #8150 permits the write. replace must refuse the changed protocol before using the built-in matcher.
+    await abortsAtRunTime(
+      `var p = /x/.constructor.prototype; p.exec = function () { return null; }; var out = "aba".replace(/a/, "c");`,
+      deferred(),
+      "String.prototype.replace on a RegExp with an own property besides lastIndex",
+      freshRealmOut,
+    );
   },
   SLOW,
 );
