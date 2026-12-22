@@ -23,7 +23,7 @@
  */
 import { forEachChild, ts } from "../../ts-api.js";
 import { collectPatternBindingNames, collectReferencedIdentifiers } from "./ast-scope.js";
-import { isLexicalBindingWrite } from "../../shared/binding-writes.js";
+import { hasDynamicScope, identifierWritesOf, isLexicalBindingWrite } from "../../shared/binding-writes.js";
 
 /**
  * Shared compound-assignment operator classifier: is `kind` one of the
@@ -59,9 +59,8 @@ function isAssignmentOperator(kind: ts.SyntaxKind): boolean {
  *
  * Returns `true` if the body contains anything that could mutate either
  * binding:
- *   - Direct assignment / compound assignment to `i` or `arr`
- *     (`i = …`, `i += …`, `arr = …`, etc.)
- *   - `i++ / ++i / i-- / --i` or the same on `arr`
+ *   - Any store into `i` or `arr` ({@link identifierWritesOf}), and a direct
+ *     `eval` or `with`, which may hide one (#3760)
  *   - Method calls on `arr` (`arr.push()`, `arr.length = …`, etc.)
  *   - `arr.length = …` assignment
  *   - Any nested function / arrow / class — closures could capture and mutate
@@ -76,37 +75,26 @@ function isAssignmentOperator(kind: ts.SyntaxKind): boolean {
 // the exact same counted-loop non-mutation proof when porting the
 // `safeIndexedArrays` in-bounds proof into the IR.
 export function loopBodyMutatesIndexOrArray(body: ts.Statement, indexName: string, arrayName: string): boolean {
-  let mutates = false;
+  let mutates = hasDynamicScope(body);
 
   function visit(node: ts.Node): void {
     if (mutates) return;
 
-    // Direct assignment to index / array binding, or to arr.length
+    // Any store into the index / array binding: assignment, update, destructuring target, for-in/of head, `var`.
+    if (identifierWritesOf(node).some(({ target }) => target.text === indexName || target.text === arrayName)) {
+      mutates = true;
+      return;
+    }
+
+    // arr.length = …
     if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
       const lhs = node.left;
-      if (ts.isIdentifier(lhs) && (lhs.text === indexName || lhs.text === arrayName)) {
-        mutates = true;
-        return;
-      }
-      // arr.length = …
       if (
         ts.isPropertyAccessExpression(lhs) &&
         ts.isIdentifier(lhs.expression) &&
         lhs.expression.text === arrayName &&
         lhs.name.text === "length"
       ) {
-        mutates = true;
-        return;
-      }
-    }
-
-    // Pre/post-fix increment/decrement: i++, ++i, i--, --i, arr++, etc.
-    if (
-      (ts.isPostfixUnaryExpression(node) || ts.isPrefixUnaryExpression(node)) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
-    ) {
-      const op = node.operand;
-      if (ts.isIdentifier(op) && (op.text === indexName || op.text === arrayName)) {
         mutates = true;
         return;
       }

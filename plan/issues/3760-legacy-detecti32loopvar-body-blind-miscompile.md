@@ -141,6 +141,10 @@ for (let i = 0; i < n; i += 500000000) {} // never ends for n = 3e9
 5. **Consumers.** The other analyses that kept their own lists of counter names ask the shared proof
    (`i32-coerced-locals.ts`, `i32-pure-bitwise.ts`, `array-element-typing.ts`).
 
+6. **Older range of a counter as a bound.** `static-numeric-range.ts` took `i` for at most 4 in `i < 5` although the body
+   stored into `i` by destructuring, a `for (i of …)` head or a direct `eval`, and also after the loop of a `var`. The scan
+   `loopBodyMutatesIndexOrArray` now sees every store, and the range holds in the loop body only.
+
 ### Not covered
 
 - A `.length` above 2^30 that a program sets by hand (a sparse array, `{ length: 3e9 }`) can still wrap a counter with a

@@ -346,7 +346,7 @@ function suspends({ asteriskToken, modifiers }: ts.FunctionLikeDeclaration): boo
 }
 
 function isNamedInItsLoopsOnly(scope: ts.Node, name: string): boolean {
-  const startsCounter = (node: ts.Node): node is ts.ForStatement =>
+  const startsCounter = (node: ts.Node): node is ts.ForStatement & { initializer: ts.VariableDeclarationList } =>
     ts.isForStatement(node) && isVarHead(node) && counterStart(node.initializer)?.name === name;
   const isRedeclared = ({ parent }: ts.Identifier): boolean =>
     ts.isVariableDeclaration(parent) &&
@@ -360,7 +360,10 @@ function isNamedInItsLoopsOnly(scope: ts.Node, name: string): boolean {
     }
     if (node !== scope && isFunctionScopeBoundary(node)) loops = 2; // a closure may outlive the loop
     const starts = startsCounter(node);
-    if (starts && !(node.incrementor && counterStep(node.incrementor, name) && storesInLoop(node, name))) return false;
+    if (starts) {
+      if (bindsBelow(node.initializer.declarations[0]!.name as ts.Identifier, scope)) return false; // `catch (i)`
+      if (!node.incrementor || !counterStep(node.incrementor, name) || !storesInLoop(node, name)) return false;
+    }
     return forEachChild(node, (child) => (visit(child, starts ? loops + 1 : loops) ? undefined : true)) !== true;
   };
   return !hasDynamicScope(scope) && visit(scope, 0);

@@ -44,6 +44,8 @@ const PROGRAMS: Record<string, string> = {
     "let s = 0; var n = Number('4'); for (let i = 0; i < n; i++) { s += i; if (i === 1) n = 8; } return s;",
   "labels around both copies": `let s = 0; const n = Number('4'); outer: for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { if (j === 2) continue outer; if (i === 3) break outer; s += i * j + 1; } return s;`,
   "a counted string append in the loop": `let s = 0; const n = Number('3'); for (let i = 0; i < n; i++) { let t = ""; for (let j = 0; j < 4; j++) t += "ab"; s += t.length; } return s;`,
+  "an inner bound that a destructuring stores into": `let s = 0; const ns = [${big}]; for (let i = 0; i < 5; i++) { if (i === 0) [i] = ns; for (let j = 0; j < i; j += 1000000000) { ${LIMITED} } } return s;`,
+  "a var counter past its last value as a bound": `let s = 0; for (var i = 0; i <= 1073741823; i += 1073741823); for (let j = 0; j <= i; j += 1000000000) { ${LIMITED} } return s;`,
   "a var counter stored into after its loop": "let s = 0; for (var i = 0; i < 4; i++) s += i; i += 0.5; return s + i;",
 };
 
@@ -101,6 +103,12 @@ describe("#3760 the range of a for counter", () => {
       `function* g(n: number): Generator<number> { yield 1; let s = 0; for (var i = 0; i < 4; i++) s += i; for (var j = 0; j < n; j++) yield j; yield s; }
        export function run(): number { let s = 0; for (const x of g(3)) s = s * 7 + x; return s; }`,
       2470,
+    ],
+    [
+      "a var counter that stores into the parameter of a catch",
+      `function f(n: number): number { try { throw 2.5; } catch (i: any) { for (var i: any = 0; i < n; i++); return i; } }
+       export function run(): number { return f(3); }`,
+      3,
     ],
     [
       "a var counter that its body declares again",

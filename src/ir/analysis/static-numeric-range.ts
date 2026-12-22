@@ -128,6 +128,8 @@ function countedLoopIdentifierRange(
   const list = declaration.parent;
   const loop = ts.isVariableDeclarationList(list) && ts.isForStatement(list.parent) ? list.parent : undefined;
   if (!loop || loop.initializer !== list || !loop.condition || !loop.incrementor) return undefined;
+  // Elsewhere a `var` counter may be past its last value, or not set yet.
+  if (identifier.pos < loop.statement.pos || identifier.end > loop.statement.end) return undefined;
   const start = staticIntegerRangeInner(ctx, declaration.initializer, visiting);
   if (!start || start.min !== start.max) return undefined;
   if (!ts.isBinaryExpression(loop.condition) || !ts.isIdentifier(loop.condition.left)) return undefined;
