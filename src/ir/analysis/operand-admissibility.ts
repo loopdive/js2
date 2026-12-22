@@ -344,16 +344,17 @@ export function isBigIntUnsafeDynamicOperator(op: ts.SyntaxKind): boolean {
 }
 
 /**
- * (#8349) The dynamic operators the Prepared lane implements over a BigInt operand: `+`, `-` (binary and unary), `*`
- * and the comparisons. The rest of {@link isBigIntUnsafeDynamicOperator} is still refused there (#7526).
+ * (#8349, #8377) The operators the Prepared lane implements over a BigInt operand: every binary one
+ * {@link isBigIntUnsafeDynamicOperator} names and `**`, unary `-` and `~`, and `++` / `--`. Unary `+` is ToNumber,
+ * which a BigInt has none of (#7526).
  */
 export function isBigIntCarryingOperator(op: ts.SyntaxKind): boolean {
   return (
-    op === ts.SyntaxKind.PlusToken ||
-    op === ts.SyntaxKind.MinusToken ||
-    op === ts.SyntaxKind.AsteriskToken ||
-    isRelationalOperator(op) ||
-    isEqualityOperator(op)
+    isTypedBinaryOperator(op) ||
+    op === ts.SyntaxKind.AsteriskAsteriskToken ||
+    op === ts.SyntaxKind.TildeToken ||
+    op === ts.SyntaxKind.PlusPlusToken ||
+    op === ts.SyntaxKind.MinusMinusToken
   );
 }
 

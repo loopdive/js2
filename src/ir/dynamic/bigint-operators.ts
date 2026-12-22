@@ -16,11 +16,11 @@ import {
   type FunctionObjectLoweringHost,
   type LaneResolver,
 } from "../functions/function-object-lowering.js";
-import { isBigIntCarryingOperator, isBigIntUnsafeDynamicOperator } from "../analysis/operand-admissibility.js";
+import { isBigIntCarryingOperator } from "../analysis/operand-admissibility.js";
 import {
-  IR_DYN_NEGATE_FN,
   NUMERIC_OPERATORS,
   RELATIONAL_OPERATORS,
+  UNARY_NUMERIC_OPERATORS,
 } from "../../shared/contracts/dynamic-operator-helpers.js";
 import {
   refuseBigIntDynamicOperand,
@@ -49,6 +49,14 @@ export function takesBigIntRoute(
   return true;
 }
 
+/** A binary operator's operands: their values and the expressions they lower. */
+export interface BinaryOperands {
+  readonly lhs: IrValueId;
+  readonly rhs: IrValueId;
+  readonly left: ts.Expression;
+  readonly right: ts.Expression;
+}
+
 /** The row of `table` under `key`, if it has one of its own. */
 const own = <T extends object>(table: T, key: string): T[keyof T] | undefined =>
   Object.hasOwn(table, key) ? table[key as keyof T] : undefined;
@@ -61,24 +69,63 @@ const own = <T extends object>(table: T, key: string): T[keyof T] | undefined =>
  */
 export function lowerBigIntCarryingBinary(
   cx: BigIntRouteContext,
-  expr: ts.BinaryExpression,
-  lhs: IrValueId,
-  rhs: IrValueId,
+  op: ts.SyntaxKind,
+  { lhs, rhs, left, right }: BinaryOperands,
   host: FunctionObjectLoweringHost,
 ): IrValueId | null {
-  const op = expr.operatorToken.kind;
-  if (!isBigIntUnsafeDynamicOperator(op) || !takesBigIntRoute(cx, op, expr.left, expr.right)) return null;
   const token = ts.tokenToString(op)!;
   const relational = own(RELATIONAL_OPERATORS, token);
   const operator = relational ?? own(NUMERIC_OPERATORS, token);
-  if (operator === undefined) return null;
-  const [left, right] = [carrierOperand(lhs, expr.left, host), carrierOperand(rhs, expr.right, host)];
-  if (left === null || right === null) return null;
+  if (operator === undefined || !takesBigIntRoute(cx, op, left, right)) return null;
+  const [l, r] = [carrierOperand(lhs, left, host), carrierOperand(rhs, right, host)];
+  if (l === null || r === null) return null;
   const type = relational === undefined ? irDynamic() : irBool();
-  return host.builder.emitCall(irRuntimeFuncRef(operator.helper), [left, right], type);
+  return host.builder.emitCall(irRuntimeFuncRef(operator.helper), [l, r], type);
 }
 
-/** `-v` of the carrier `value` on the BigInt route, a carrier. */
-export function lowerBigIntCarryingNegate(value: IrValueId, host: FunctionObjectLoweringHost): IrValueId {
-  return host.builder.emitCall(irRuntimeFuncRef(IR_DYN_NEGATE_FN), [value], irDynamic())!;
+const PREFIX_OPERATORS: Partial<Record<ts.SyntaxKind, keyof typeof UNARY_NUMERIC_OPERATORS>> = {
+  [ts.SyntaxKind.MinusToken]: "negate",
+  [ts.SyntaxKind.TildeToken]: "complement",
+  [ts.SyntaxKind.PlusPlusToken]: "increment",
+  [ts.SyntaxKind.MinusMinusToken]: "decrement",
+};
+
+const unaryNumeric = (
+  operator: keyof typeof UNARY_NUMERIC_OPERATORS,
+  value: IrValueId,
+  host: FunctionObjectLoweringHost,
+): IrValueId =>
+  host.builder.emitCall(irRuntimeFuncRef(UNARY_NUMERIC_OPERATORS[operator].helper), [value], irDynamic())!;
+
+/**
+ * `-v` or `~v` of the dynamic `value` where it takes the BigInt route, a carrier; `null` off the route and for any
+ * other prefix operator.
+ */
+export function lowerBigIntCarryingPrefix(
+  cx: BigIntRouteContext,
+  expr: ts.PrefixUnaryExpression,
+  value: IrValueId,
+  host: FunctionObjectLoweringHost,
+): IrValueId | null {
+  const operator = PREFIX_OPERATORS[expr.operator];
+  if (operator === undefined || operator === "increment" || operator === "decrement") return null;
+  if (host.builder.typeOf(value).kind !== "dynamic" || !takesBigIntRoute(cx, expr.operator, expr.operand)) return null;
+  return unaryNumeric(operator, value, host);
+}
+
+/**
+ * `++` / `--` (`token`) of the carrier `current`, the value of `operand`, where it takes the BigInt route: ToNumeric
+ * of it and the stepped value, both carriers. `null` off the route.
+ */
+export function lowerBigIntCarryingUpdate(
+  cx: BigIntRouteContext,
+  token: ts.SyntaxKind,
+  operand: ts.Expression,
+  current: IrValueId,
+  host: FunctionObjectLoweringHost,
+): { readonly old: IrValueId; readonly updated: IrValueId; readonly stored: IrValueId } | null {
+  if (!takesBigIntRoute(cx, token, operand)) return null;
+  const old = unaryNumeric("numeric", current, host);
+  const updated = unaryNumeric(PREFIX_OPERATORS[token] as "increment" | "decrement", old, host);
+  return { old, updated, stored: updated };
 }

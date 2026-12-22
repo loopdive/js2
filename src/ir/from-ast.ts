@@ -425,7 +425,12 @@ import { tryEmitUnrolledReduction } from "./control-flow/reduction-unroll.js";
 import { demoteToLegacy, IrInvariantError, IrUnsupportedError, refuseUnselected } from "./outcomes.js";
 import { lowerBigIntLiteral } from "./dynamic/bigint-literal.js";
 import { refuseBigIntDynamicOperand } from "./dynamic/bigint-operand-refusal.js"; // (#7525)
-import { lowerBigIntCarryingBinary, lowerBigIntCarryingNegate, takesBigIntRoute } from "./dynamic/bigint-operators.js";
+import {
+  lowerBigIntCarryingBinary,
+  lowerBigIntCarryingPrefix,
+  lowerBigIntCarryingUpdate,
+  takesBigIntRoute,
+} from "./dynamic/bigint-operators.js";
 import {
   boxWrapper,
   emitToPrimitive,
@@ -10461,10 +10466,9 @@ function lowerCarrierCompound(
   reference: objectEnvironments.CarrierReference,
   cx: LowerCtx,
 ): UpdatedValues {
-  refuseBigIntDynamicOperand(cx, lhs, ...(rhs === null ? [] : [rhs]));
   const old = reference.read();
   const step =
-    rhs === null ? dynamicIncrement(old, token, cx) : { old, ...dynamicCompoundStep(token, old, lhs, rhs, cx) };
+    rhs === null ? dynamicIncrement(old, token, lhs, cx) : { old, ...dynamicCompoundStep(token, old, lhs, rhs, cx) };
   reference.write(step.stored);
   return step;
 }
@@ -10490,6 +10494,9 @@ function dynamicCompoundStep(
   cx: LowerCtx,
 ): { readonly updated: IrValueId; readonly stored: IrValueId } {
   const rhsValue = lowerExpr(rhs, cx, irDynamic());
+  const operands = { lhs: old, rhs: rhsValue, left, right: rhs };
+  const carried = lowerBigIntCarryingBinary(cx, compoundStepOperator(token), operands, functionObjectLoweringHost(cx));
+  if (carried !== null) return { updated: carried, stored: carried };
   const rhsType = cx.builder.typeOf(rhsValue);
   const rhsFamily = irOperandFamily(rhsType, rhs);
   if (
@@ -13289,14 +13296,16 @@ function lowerCompoundAssignment(
     store(result, proof.resultEncoding);
     return result;
   }
-  if (slotFamily === "dynamic") refuseBigIntDynamicOperand(cx, id, rhs);
   const binaryOp = numberCompoundBinaryOperator(compoundOp);
   // invariant (producer-promise): every caller passes a numeric compound operator (`isNumberCompoundAssignOperator`).
   if (binaryOp === undefined) throw new Error(`ir/from-ast: compound operator has no binary form in ${cx.funcName}`);
   // (#7354 O7) A dynamic slot reads the binding before the RHS, then takes the dynamic compound step; `**=` has none.
   // (#7354 L0c) A captured cell of the dynamic value exists only on the Prepared lane, where the carrier's cells are
   // native.
-  if (slotFamily === "dynamic" && compoundOp !== ts.SyntaxKind.AsteriskAsteriskEqualsToken) {
+  if (
+    slotFamily === "dynamic" &&
+    (binaryOp !== ts.SyntaxKind.AsteriskAsteriskToken || takesBigIntRoute(cx, binaryOp, id, rhs))
+  ) {
     const { updated, stored } = dynamicCompoundStep(compoundOp, read(), id, rhs, cx);
     write(stored);
     return updated;
@@ -13410,14 +13419,13 @@ function lowerIncrementDecrement(
     );
   }
   if (slotFamily === "dynamic") {
-    refuseBigIntDynamicOperand(cx, id);
     const current =
       storage.kind === "moduleGlobal"
         ? cx.builder.emitGlobalGet(storage.globalRef, logicalType)
         : storage.kind === "slot"
           ? cx.builder.emitSlotReadAs(storage.slotIndex, logicalType)
           : cx.builder.emitRefCellGet(storage.value, capturedCellType!.inner);
-    const { old, updated, stored } = dynamicIncrement(current, op, cx);
+    const { old, updated, stored } = dynamicIncrement(current, op, id, cx);
     if (storage.kind === "moduleGlobal") cx.builder.emitGlobalSet(storage.globalRef, stored);
     else if (storage.kind === "slot") cx.builder.emitSlotWrite(storage.slotIndex, stored);
     else cx.builder.emitRefCellSet(storage.value, stored);
@@ -14106,6 +14114,8 @@ function lowerPrefixUnary(expr: ts.PrefixUnaryExpression, cx: LowerCtx): IrValue
     skipOuterExpressions(expr.operand).kind === ts.SyntaxKind.NullKeyword
       ? cx.builder.emitConst({ kind: "f64", value: 0 }, irVal({ kind: "f64" }))
       : lowerExpr(expr.operand, cx, irVal({ kind: "f64" }));
+  const carried = lowerBigIntCarryingPrefix(cx, expr, rand, functionObjectLoweringHost(cx));
+  if (carried !== null) return carried;
   switch (expr.operator) {
     case ts.SyntaxKind.MinusToken:
     case ts.SyntaxKind.PlusToken: {
@@ -14113,8 +14123,6 @@ function lowerPrefixUnary(expr: ts.PrefixUnaryExpression, cx: LowerCtx): IrValue
       const minus = expr.operator === ts.SyntaxKind.MinusToken;
       let number: IrValueId | null;
       if (type.kind === "dynamic") {
-        if (minus && takesBigIntRoute(cx, expr.operator, expr.operand))
-          return lowerBigIntCarryingNegate(rand, functionObjectLoweringHost(cx));
         refuseBigIntDynamicOperand(cx, expr.operand);
         number = cx.builder.emitDynToNumber(rand);
       } else if (
@@ -14929,7 +14937,8 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
     ((lt.kind === "dynamic" || rt.kind === "dynamic") && operandsAdmissible) ||
     comparisonTakesCarrier(op, lt, rt, host)
   ) {
-    const carried = lowerBigIntCarryingBinary(cx, expr, lhs, rhs, host) ?? tryLowerDynamicEq(expr, op, lhs, rhs, cx);
+    const operands = { lhs, rhs, left: expr.left, right: expr.right };
+    const carried = lowerBigIntCarryingBinary(cx, op, operands, host) ?? tryLowerDynamicEq(expr, op, lhs, rhs, cx);
     if (carried !== null) return carried;
     // `+` and the ToNumeric operators: the dynamic binary producer, shared with the compound assignments (#7354 O7).
     // The relational operators are disjoint from both.
@@ -15488,12 +15497,20 @@ function emitExactNumericExponentiation(
   cx: LowerCtx,
 ): IrValueId {
   // (#7354 D1) No dynamic `**`: the selector never claims a dynamic operand.
-  if (cx.builder.typeOf(lhs).kind === "dynamic" || cx.builder.typeOf(rhs).kind === "dynamic")
+  if (cx.builder.typeOf(lhs).kind === "dynamic" || cx.builder.typeOf(rhs).kind === "dynamic") {
+    const carried = lowerBigIntCarryingBinary(
+      cx,
+      ts.SyntaxKind.AsteriskAsteriskToken,
+      { lhs, rhs, left, right },
+      functionObjectLoweringHost(cx),
+    );
+    if (carried !== null) return carried;
     refuseUnselected(
       cx.unselected,
       "operand-coercion-unsupported",
       `ir/from-ast: '**' on a dynamic operand in ${cx.funcName}`,
     );
+  }
   if (!checkerProvesExactNumericExponentOperand(left, cx) || !checkerProvesExactNumericExponentOperand(right, cx)) {
     throw new IrInvariantError(
       "selection-preparation-mismatch",
@@ -15889,8 +15906,11 @@ function dynamicBinaryOnCarrier(result: IrValueId, cx: LowerCtx): IrValueId {
 function dynamicIncrement(
   current: IrValueId,
   op: ts.SyntaxKind,
+  operand: ts.Expression,
   cx: LowerCtx,
 ): UpdatedValues & { readonly stored: IrValueId } {
+  const carried = lowerBigIntCarryingUpdate(cx, op, operand, current, functionObjectLoweringHost(cx));
+  if (carried !== null) return carried;
   const numeric = cx.builder.emitDynToNumber(current);
   const one = cx.builder.emitConst({ kind: "f64", value: 1 }, IR_F64);
   const updated = cx.builder.emitBinary(

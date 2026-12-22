@@ -7,7 +7,7 @@
  * leading zero limb (the form carrier equality and ordering rely on). No operation goes through an i64 that could
  * wrap.
  */
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { BIGINT_ARITHMETIC, type BigIntArithmetic } from "../../../shared/contracts/bigint-arithmetic.js";
 import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
 import { WIDE_FIELD_MAG, WIDE_FIELD_SIGN } from "./bigint-carrier-layouts.js";
@@ -32,7 +32,7 @@ export interface Magnitude {
 }
 
 /** `limbs[index]` of `magnitude` as an unsigned i64, or 0 past its significant limbs. */
-function limbOrZero(types: BigIntCarrierTypes, magnitude: Magnitude, index: Instr[]): Instr[] {
+export function limbOrZero(types: BigIntCarrierTypes, magnitude: Magnitude, index: Instr[]): Instr[] {
   return [
     ...index,
     localGet(magnitude.length),
@@ -180,12 +180,31 @@ export function compareMagnitudes(
   ];
 }
 
-/** The locals of the arithmetic function after its three parameters. */
-function arithmeticSlots(types: BigIntCarrierTypes) {
+/** The locals every function over two BigInt operands has, as {@link operandSlots} lays them out. */
+export interface OperandSlots {
+  readonly NEG_A: number;
+  readonly NEG_B: number;
+  readonly MAG_A: number;
+  readonly MAG_B: number;
+  readonly LEN_A: number;
+  readonly LEN_B: number;
+  /** The result's limbs, its significant length and its sign ({@link canonicalCarrier}). */
+  readonly OUT: number;
+  readonly N: number;
+  readonly NEG: number;
+  /** Scratch: two i64s and the wide carrier's exact-length magnitude. */
+  readonly T: number;
+  readonly LOW: number;
+  readonly MAG: number;
+}
+
+/**
+ * The locals of a function `(a, b, operation)` over two BigInt operands, after its three parameters: the operands'
+ * signs and magnitudes, the result, and `extra` of its own.
+ */
+export function operandSlots<K extends string>(types: BigIntCarrierTypes, extra: { readonly [P in K]: LocalDef }) {
   const limbs: ValType = { kind: "ref_null", typeIdx: types.limbs };
-  return localSlotTable(3, {
-    A: { name: "a", type: { kind: "anyref" } },
-    B: { name: "b", type: { kind: "anyref" } },
+  return localSlotTable<keyof OperandSlots | K>(3, {
     NEG_A: { name: "negA", type: I32 },
     NEG_B: { name: "negB", type: I32 },
     MAG_A: { name: "magA", type: limbs },
@@ -194,20 +213,47 @@ function arithmeticSlots(types: BigIntCarrierTypes) {
     LEN_B: { name: "lenB", type: I32 },
     OUT: { name: "out", type: limbs },
     N: { name: "n", type: I32 },
-    I: { name: "i", type: I32 },
-    J: { name: "j", type: I32 },
-    ORDER: { name: "order", type: I32 },
     NEG: { name: "neg", type: I32 },
-    CARRY: { name: "carry", type: I64 },
     T: { name: "t", type: I64 },
     LOW: { name: "low", type: I64 },
     MAG: { name: "mag", type: limbs },
-  });
+    ...extra,
+  } as { readonly [P in keyof OperandSlots | K]: LocalDef });
 }
-type Slots = ReturnType<typeof arithmeticSlots>["at"];
+
+/** The operands' magnitudes as {@link operandSlots} holds them. */
+export const operandMagnitudes = (at: OperandSlots): { readonly a: Magnitude; readonly b: Magnitude } => ({
+  a: { limbs: at.MAG_A, length: at.LEN_A },
+  b: { limbs: at.MAG_B, length: at.LEN_B },
+});
+
+/** Read the carriers in the anyref locals `a` and `b` into the operand slots ({@link readMagnitude}). */
+export function readOperands(types: BigIntCarrierTypes, at: OperandSlots, a: number, b: number): Instr[] {
+  const magnitudes = operandMagnitudes(at);
+  return [
+    ...readMagnitude(types, a, at.NEG_A, magnitudes.a, at.T),
+    ...readMagnitude(types, b, at.NEG_B, magnitudes.b, at.T),
+  ];
+}
+
+const arithmeticSlots = (types: BigIntCarrierTypes) =>
+  operandSlots(types, {
+    A: { name: "a", type: { kind: "anyref" } },
+    B: { name: "b", type: { kind: "anyref" } },
+    I: { name: "i", type: I32 },
+    J: { name: "j", type: I32 },
+    ORDER: { name: "order", type: I32 },
+    CARRY: { name: "carry", type: I64 },
+  });
+/** The loop locals the magnitude operations below use, beside the result's. */
+export type MagnitudeLoopSlots = Pick<OperandSlots, "OUT" | "N" | "T"> & {
+  readonly I: number;
+  readonly J: number;
+  readonly CARRY: number;
+};
 
 /** `OUT = new limbs[N]`, with `N` computed by `length`. */
-function allocate(types: BigIntCarrierTypes, at: Slots, length: Instr[]): Instr[] {
+export function allocate(types: BigIntCarrierTypes, at: Pick<OperandSlots, "OUT" | "N">, length: Instr[]): Instr[] {
   return [
     ...length,
     localSet(at.N),
@@ -218,7 +264,7 @@ function allocate(types: BigIntCarrierTypes, at: Slots, length: Instr[]): Instr[
 }
 
 /** `OUT[index] = low 32 bits of T; CARRY = T >> 32` (logical). */
-function storeAndCarry(types: BigIntCarrierTypes, at: Slots, index: Instr[]): Instr[] {
+function storeAndCarry(types: BigIntCarrierTypes, at: MagnitudeLoopSlots, index: Instr[]): Instr[] {
   return [
     localGet(at.OUT),
     ...index,
@@ -233,7 +279,7 @@ function storeAndCarry(types: BigIntCarrierTypes, at: Slots, index: Instr[]): In
 }
 
 /** `OUT = x + y`, one limb longer than the longer operand. */
-function addMagnitudes(types: BigIntCarrierTypes, at: Slots, x: Magnitude, y: Magnitude): Instr[] {
+function addMagnitudes(types: BigIntCarrierTypes, at: MagnitudeLoopSlots, x: Magnitude, y: Magnitude): Instr[] {
   const longer: Instr[] = [
     localGet(x.length),
     localGet(y.length),
@@ -265,7 +311,7 @@ function addMagnitudes(types: BigIntCarrierTypes, at: Slots, x: Magnitude, y: Ma
 }
 
 /** `OUT = x - y` for `x >= y`, as long as `x`. The borrow is the difference's sign bit. */
-function subtractMagnitudes(types: BigIntCarrierTypes, at: Slots, x: Magnitude, y: Magnitude): Instr[] {
+function subtractMagnitudes(types: BigIntCarrierTypes, at: MagnitudeLoopSlots, x: Magnitude, y: Magnitude): Instr[] {
   return [
     ...allocate(types, at, [localGet(x.length)]),
     i64Const(0n),
@@ -297,7 +343,12 @@ function subtractMagnitudes(types: BigIntCarrierTypes, at: Slots, x: Magnitude, 
 }
 
 /** `OUT = x * y`, schoolbook: a limb product plus two limbs never exceeds 64 bits. */
-function multiplyMagnitudes(types: BigIntCarrierTypes, at: Slots, x: Magnitude, y: Magnitude): Instr[] {
+export function multiplyMagnitudes(
+  types: BigIntCarrierTypes,
+  at: MagnitudeLoopSlots,
+  x: Magnitude,
+  y: Magnitude,
+): Instr[] {
   const position: Instr[] = [localGet(at.I), localGet(at.J), { op: "i32.add" }];
   const limb = (magnitude: Magnitude, index: number): Instr[] => [
     localGet(magnitude.limbs),
@@ -351,7 +402,7 @@ function multiplyMagnitudes(types: BigIntCarrierTypes, at: Slots, x: Magnitude, 
  * The canonical carrier of sign `NEG` and magnitude `OUT[0..N)`, as the function's `externref` answer. `N` is trimmed
  * first; zero is never negative; a magnitude of at most 2^63 - 1, or of 2^63 when negative, is narrow.
  */
-function canonicalCarrier(types: BigIntCarrierTypes, at: Slots): Instr[] {
+export function canonicalCarrier(types: BigIntCarrierTypes, at: OperandSlots): Instr[] {
   const out: Magnitude = { limbs: at.OUT, length: at.N };
   const signedLow: Instr[] = [
     i64Const(0n),
@@ -417,15 +468,24 @@ function canonicalCarrier(types: BigIntCarrierTypes, at: Slots): Instr[] {
   ];
 }
 
+/** An operation the arithmetic function hands to a function of its own, `(anyref a, anyref b, i32 flag) -> externref`. */
+export interface BigIntArithmeticDelegate {
+  readonly operation: BigIntArithmetic;
+  readonly handle: FuncHandle;
+  readonly flag: number;
+}
+
 /**
  * `(externref, externref, f64) -> externref`: `a <operation> b` of the BigInt carriers params 0 and 1, the operation
  * a {@link BIGINT_ARITHMETIC} value. A sum of two signs that differ is the larger magnitude less the smaller, under the
- * larger one's sign; a subtraction is the sum with `b`'s sign flipped.
+ * larger one's sign; a subtraction is the sum with `b`'s sign flipped. Each of `delegates` answers its own operation.
  */
-export function buildBigIntArithmeticDefinition(types: BigIntCarrierTypes): { locals: LocalDef[]; body: Instr[] } {
+export function buildBigIntArithmeticDefinition(
+  types: BigIntCarrierTypes,
+  delegates: readonly BigIntArithmeticDelegate[],
+): { locals: LocalDef[]; body: Instr[] } {
   const { at, locals } = arithmeticSlots(types);
-  const a: Magnitude = { limbs: at.MAG_A, length: at.LEN_A };
-  const b: Magnitude = { limbs: at.MAG_B, length: at.LEN_B };
+  const { a, b } = operandMagnitudes(at);
   const operationIs = (operation: BigIntArithmetic): Instr[] => [
     { op: "local.get", index: 2 },
     { op: "f64.const", value: BIGINT_ARITHMETIC[operation] },
@@ -472,8 +532,11 @@ export function buildBigIntArithmeticDefinition(types: BigIntCarrierTypes): { lo
     body: [
       ...operand(0, at.A),
       ...operand(1, at.B),
-      ...readMagnitude(types, at.A, at.NEG_A, a, at.T),
-      ...readMagnitude(types, at.B, at.NEG_B, b, at.T),
+      ...delegates.flatMap(({ operation, handle, flag }) => [
+        ...operationIs(operation),
+        ifEmpty([localGet(at.A), localGet(at.B), i32Const(flag), { op: "call", funcIdx: handle }, { op: "return" }]),
+      ]),
+      ...readOperands(types, at, at.A, at.B),
       ...operationIs("multiply"),
       ifEmpty(product, sum),
       ...canonicalCarrier(types, at),

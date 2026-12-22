@@ -41,9 +41,9 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { irRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { typeofComparisons } from "./typeof-comparisons.js";
-import { IR_DYN_ADD_FN, IR_DYN_NEGATE_FN } from "../../shared/contracts/dynamic-operator-helpers.js";
+import { IR_DYN_ADD_FN } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { comparisonBuilders, relationalOfHelper } from "./dynamic-comparisons.js";
-import { numericOfHelper, numericOperatorBuilders } from "./dynamic-numeric-operators.js";
+import { numericOperatorBuilders } from "./dynamic-numeric-operators.js";
 import {
   IR_DYN_DELETE_SLOPPY_HELPER,
   IR_DYN_DELETE_STRICT_HELPER,
@@ -528,10 +528,8 @@ export function legalizeDynamicValues(
         const relational = symbol === undefined ? undefined : relationalOfHelper(symbol);
         if (relational !== undefined)
           return comparisons.relational(instr, relational, [instr.args[0]!, instr.args[1]!], instr.result!);
-        const numeric = symbol === undefined ? undefined : numericOfHelper(symbol);
-        if (numeric !== undefined)
-          return numerics.binary(instr, numeric, [instr.args[0]!, instr.args[1]!], instr.result!);
-        if (symbol === IR_DYN_NEGATE_FN) return numerics.negate(instr, instr.args[0]!, instr.result!);
+        const numeric = symbol === undefined ? undefined : numerics.expansionOf(symbol);
+        if (numeric !== undefined) return numeric(instr);
         if (symbol === IR_DYN_DELETE_STRICT_HELPER || symbol === IR_DYN_DELETE_SLOPPY_HELPER)
           return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
         const helper = symbol === undefined ? undefined : HELPER_ALGORITHMS.get(symbol);

@@ -8,18 +8,30 @@
  * or, for a string, against its StringToBigInt.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { BIGINT_ARITHMETIC, type BigIntArithmetic } from "../../shared/contracts/bigint-arithmetic.js";
-import type { NumericOperator } from "../../shared/contracts/dynamic-operator-helpers.js";
-import { NUMERIC_OPERATORS } from "../../shared/contracts/dynamic-operator-helpers.js";
-import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
+import {
+  BIGINT_ARITHMETIC,
+  BIGINT_ARITHMETIC_RANGE_ERRORS,
+  type BigIntArithmetic,
+} from "../../shared/contracts/bigint-arithmetic.js";
+import {
+  NUMERIC_OPERATORS,
+  UNARY_NUMERIC_OPERATORS,
+  type NumericOperator,
+  type UnaryNumericOperator,
+} from "../../shared/contracts/dynamic-operator-helpers.js";
+import { FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
+import { rangeErrorAnswer, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { SYMBOL_CONVERSION } from "./dynamic-symbol.js";
 import { BIGINT, choose, operandsHold, pair, type Pair } from "./dynamic-operand-kinds.js";
 import type { Arm, ChainBuilders, conversionBuilders } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
 /** V8's message for a numeric operator of a BigInt and a value of another type (§13.15.3 step 6). */
 const MIXED_TYPES = "Cannot mix BigInt and other types, use explicit conversions";
+/** V8's message for `>>>` of two BigInts (§6.1.6.2.11). */
+const NO_UNSIGNED_SHIFT = "BigInts have no unsigned right shift, use >> instead";
 const STRING: readonly CarrierKind[] = ["string"];
 const SYMBOL: readonly CarrierKind[] = ["symbol"];
 type ToNumber = ReturnType<typeof conversionBuilders>["toNumber"];
@@ -40,16 +52,36 @@ const numberOf = (
     b.kinds.kindsOf(value).filter((kind) => !besides.includes(kind)),
   );
 
-/** The numeric operator the front-end helper `symbol` stands for, if it is one. */
-export const numericOfHelper = (symbol: string): NumericOperator | undefined =>
-  Object.values(NUMERIC_OPERATORS).find((operator) => operator.helper === symbol);
-
-/** `left <operation> right` of two BigInts into `result`. */
-function arithmetic(b: ChainBuilders, operation: BigIntArithmetic, [left, right]: Pair, result: IrValueId): IrInstr[] {
+/**
+ * `left <operation> right` of two BigInts into `result`, or the operation's RangeError where the row has no answer;
+ * the TypeError where BigInts have no such operation.
+ */
+function arithmetic(
+  b: ChainBuilders,
+  instr: IrInstr,
+  operation: BigIntArithmetic | null,
+  [left, right]: Pair,
+  result: IrValueId,
+): IrInstr[] {
+  if (operation === null) return typeErrorAnswer(b, instr, NO_UNSIGNED_SHIFT, result);
   const code = b.fresh();
-  return [
+  const call = (answer: IrValueId): IrInstr[] => [
     numberConst(BIGINT_ARITHMETIC[operation], code),
-    realmCall("js.object.bigint-arithmetic", [left, right, code], result),
+    realmCall("js.object.bigint-arithmetic", [left, right, code], answer),
+  ];
+  const rangeError = BIGINT_ARITHMETIC_RANGE_ERRORS[operation];
+  if (rangeError === undefined) return call(result);
+  const [answer, none] = [b.fresh(), b.fresh()];
+  return [
+    ...call(answer),
+    { kind: "unary", op: "ref.is_null", rand: answer, result: none, resultType: BOOLEAN },
+    b.branch(
+      none,
+      (r) => rangeErrorAnswer(b, instr, rangeError, r),
+      (r) => [carried(answer, r)],
+      result,
+      CARRIER,
+    ),
   ];
 }
 
@@ -60,7 +92,7 @@ function arithmetic(b: ChainBuilders, operation: BigIntArithmetic, [left, right]
 export function bigintArithmeticOr(
   b: ChainBuilders,
   instr: IrInstr,
-  operation: BigIntArithmetic,
+  operation: BigIntArithmetic | null,
   operands: Pair,
   numbers: Arm,
   result: IrValueId,
@@ -76,7 +108,7 @@ export function bigintArithmeticOr(
       choose(
         b,
         both,
-        (s) => arithmetic(b, operation, operands, s),
+        (s) => arithmetic(b, instr, operation, operands, s),
         (s) => typeErrorAnswer(b, instr, MIXED_TYPES, s),
         r,
         CARRIER,
@@ -154,18 +186,32 @@ export function bigintOrder(
   );
 }
 
+type Expansion = (instr: IrInstr & { kind: "call" }) => IrInstr[];
+
 export function numericOperatorBuilders(builders: ChainBuilders, conversions: ReturnType<typeof conversionBuilders>) {
   const { fresh, intrinsic, kinds } = builders;
   const { toNumber, primitivesOf } = conversions;
-  /** `op` of the ToNumbers of `operands`, boxed into the carrier `result`. */
-  const numbers = (instr: IrInstr, op: "f64.sub" | "f64.mul", operands: Pair, result: IrValueId): IrInstr[] => {
-    const [left, right, value] = [fresh(), fresh(), fresh()];
-    return [
-      ...numberOf(builders, toNumber, instr, operands[0], left),
-      ...numberOf(builders, toNumber, instr, operands[1], right),
-      { kind: "binary", op, lhs: left, rhs: right, result: value, resultType: F64 },
-      intrinsic(instr, "js.number.box", [value], result),
-    ];
+  /** `operation` of the f64s `left` and `right` into the f64 `result`. */
+  const ofNumbers = (
+    instr: IrInstr,
+    operation: NumericOperator["number"],
+    [lhs, rhs]: Pair,
+    result: IrValueId,
+  ): IrInstr => {
+    if (operation === "power") return intrinsic(instr, "math.pow", [lhs, rhs], result);
+    if (operation === "remainder")
+      return { kind: "call", target: irIntrinsicFuncRef(FMOD_FN), args: [lhs, rhs], result, resultType: F64 };
+    return { kind: "binary", op: operation, lhs, rhs, result, resultType: F64 };
+  };
+  /** `operation` of the Numbers `operands`, boxed into the carrier `result`. */
+  const boxed = (
+    instr: IrInstr,
+    operation: NumericOperator["number"],
+    operands: Pair,
+    result: IrValueId,
+  ): IrInstr[] => {
+    const value = fresh();
+    return [ofNumbers(instr, operation, operands, value), intrinsic(instr, "js.number.box", [value], result)];
   };
   /**
    * `l <operator> r` of two once-evaluated carrier operands into the carrier `result`. ToNumeric of the left operand
@@ -174,16 +220,17 @@ export function numericOperatorBuilders(builders: ChainBuilders, conversions: Re
   const binary = (instr: IrInstr, operator: NumericOperator, operands: Pair, result: IrValueId): IrInstr[] => {
     const [left, right] = operands.map((operand) => primitivesOf(instr, [operand]));
     const primitives = pair([left!.values[0]!, right!.values[0]!]);
+    const numbers: Arm = (r) => {
+      const [l, n] = [fresh(), fresh()];
+      return [
+        ...numberOf(builders, toNumber, instr, primitives[0], l),
+        ...numberOf(builders, toNumber, instr, primitives[1], n),
+        ...boxed(instr, operator.number, [l, n], r),
+      ];
+    };
     const afterLeft: Arm = (r) => [
       ...right!.instrs,
-      ...bigintArithmeticOr(
-        builders,
-        instr,
-        operator.bigint,
-        primitives,
-        (s) => numbers(instr, operator.number, primitives, s),
-        r,
-      ),
+      ...bigintArithmeticOr(builders, instr, operator.bigint, primitives, numbers, r),
     ];
     return [
       ...left!.instrs,
@@ -197,29 +244,45 @@ export function numericOperatorBuilders(builders: ChainBuilders, conversions: Re
       ),
     ];
   };
-  /** `-v` of the once-evaluated carrier `value` into the carrier `result`: a BigInt's is `0n - v`. */
-  const negate = (instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] => {
+  /** `v <operator> constant` of the once-evaluated carrier `value` into the carrier `result`, the constant of its type. */
+  const unary = (
+    instr: IrInstr,
+    { operator, constant }: UnaryNumericOperator,
+    value: IrValueId,
+    result: IrValueId,
+  ): IrInstr[] => {
     const { instrs, values } = primitivesOf(instr, [value]);
     const primitive = values[0]!;
     const big = builders.holds(instr, primitive, BIGINT);
     if (big.known !== undefined) kinds.learn(result, [big.known ? "bigint" : "number"]);
     const ofBigInt: Arm = (r) => {
-      const [zero, origin] = [fresh(), fresh()];
+      const [number, other] = [fresh(), fresh()];
       return [
-        numberConst(0, zero),
-        realmCall("js.object.bigint-from-number", [zero], origin),
-        ...arithmetic(builders, "subtract", [origin, primitive], r),
+        numberConst(constant, number),
+        realmCall("js.object.bigint-from-number", [number], other),
+        ...arithmetic(builders, instr, operator.bigint, [primitive, other], r),
       ];
     };
     const ofNumber: Arm = (r) => {
-      const [number, negated] = [fresh(), fresh()];
+      const [number, other] = [fresh(), fresh()];
       return [
         ...numberOf(builders, toNumber, instr, primitive, number),
-        { kind: "unary", op: "f64.neg", rand: number, result: negated, resultType: F64 },
-        intrinsic(instr, "js.number.box", [negated], r),
+        numberConst(constant, other),
+        ...boxed(instr, operator.number, [number, other], r),
       ];
     };
     return [...instrs, ...choose(builders, big, ofBigInt, ofNumber, result, CARRIER)];
   };
-  return { binary, negate };
+  const expansions = new Map<string, Expansion>([
+    ...Object.values(NUMERIC_OPERATORS).map((operator): [string, Expansion] => [
+      operator.helper,
+      (instr) => binary(instr, operator, [instr.args[0]!, instr.args[1]!], instr.result!),
+    ]),
+    ...Object.values(UNARY_NUMERIC_OPERATORS).map((operator): [string, Expansion] => [
+      operator.helper,
+      (instr) => unary(instr, operator, instr.args[0]!, instr.result!),
+    ]),
+  ]);
+  /** The expansion of the front-end helper `symbol`, if it is a numeric operator's. */
+  return { expansionOf: (symbol: string) => expansions.get(symbol) };
 }
