@@ -22,6 +22,7 @@ import {
 } from "../dynamic/source-dynamic-contracts.js";
 import { generatorLoweringOption } from "../async/generator-selection.js";
 import type { IrDerivedUnitProvenance } from "../identity.js";
+import { nearestKnownUnit } from "../../shared/contracts/identity-values.js";
 import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
 import { liftToPrimitiveHelpers } from "../objects/to-primitive-helpers.js";
@@ -396,17 +397,10 @@ function lowerUnitOnce(
  * (#8402) The source function the body of a lowered unit is written in: the unit's own declaration or, for a body the
  * lowering lifted out of another (`lifted`), the one its nearest parent has. None for top-level code.
  */
-function sourceFunctionOf(
+const sourceFunctionOf = (
   identity: SourceUnitLowering["identity"],
   lifted: readonly IrDerivedUnitProvenance[],
-): (unit: IrUnitId) => ts.Node | undefined {
-  const parents = new Map(lifted.map(({ id, parentId }) => [id, parentId]));
-  return (unit) => {
-    let holder: IrUnitId | undefined = unit;
-    while (holder && !identity.declarationByUnitId.has(holder)) holder = parents.get(holder);
-    return holder && identity.declarationByUnitId.get(holder);
-  };
-}
+): ((unit: IrUnitId) => ts.Node | undefined) => nearestKnownUnit(lifted, identity.declarationByUnitId);
 
 const refusalOwners = (
   { identity }: SourceUnitLowering,

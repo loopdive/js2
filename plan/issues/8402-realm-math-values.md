@@ -125,6 +125,14 @@ the cluster; results `.tmp`-free in the scratchpad `mathbase.jsonl`):
   (`cx.builder`), not the terminal unit as before. `sourceFunctionOf`
   (`program-source-units.ts`) climbs from a unit to the nearest declaration;
   the abort-body record and the legalization's refusals both ask it.
+  That climb and `AbortBodies.adopt`'s are one helper, `nearestKnownUnit`
+  (`src/shared/contracts/identity-values.ts`, beside the function that makes a
+  derived unit's id from its parent).
+- **A frame's ABI rows sit in its function's source.** `FrameDeclarations`
+  takes the source order from the ABI row of the function that owns the frame,
+  not from the program's entry source; host imports stay in the entry source.
+  `planAsyncFrameSetup` starts the declaration orders past the rows of every
+  source.
 - Which members are variadic is one question (`mathExtremaOf`,
   `src/shared/contracts/math-extrema.ts`), asked by selection, the call arm
   and the rung table; `mathPlanIsVariadic` is removed.
@@ -322,3 +330,20 @@ same `sourceFunctionOf` now.
   body's name). The other eight pin the bodies that already had an owner.
 - Not changed: a class generator method outside any function, like every other
   body no function encloses, still refuses the program, on main too.
+
+### After the fourth review (2026-12-22)
+
+Merged with main `6e0105ee74`. One conflict, the comment above
+`REALM_OBJECT_ALGORITHMS`: the derived list stays, with main's note that
+`JSON.stringify` (#8363) has a rung of its own.
+
+The review found that programs which only create a generator expression with
+`Math.random()` in literal `eval` or `new Function` code crashed the compiler
+here and ran on main. The cause is older than this issue: the rows of a
+generator's frame were planned in the entry source, but the ABI requires them
+in the source of the generator, and an eval source is one of its own
+(`inventory-source-order-mismatch`). Every generator expression in such code
+crashed on main; the refusal of `Math.random()` hid it for these programs.
+Fixed at the frame's declarations (see the plan). The generators also run:
+`next`, `throw`, `for`-`of`, two eval sources beside a generator of the
+program. Three new tests.
