@@ -6,7 +6,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { TYPED_ARRAY_CONSTRUCTORS } from "./builtin-prototype-keys.js";
-import { getIndex } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { toIndex, unlessUndefined } from "./dynamic-buffer.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -84,7 +84,7 @@ export function copyElements(
     ...indexLoop(b, name, from, to, (index) => {
       const [value, written] = [b.fresh(), b.fresh()];
       return [
-        ...getIndex(b, source, index, value),
+        getIndex(source, index, value),
         { kind: "binary", op: "f64.add", lhs: index, rhs: shift, result: written, resultType: F64 },
         ...setTypedArrayElement(b, instr, target, written, value),
       ];

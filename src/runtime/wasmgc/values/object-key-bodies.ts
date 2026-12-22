@@ -29,6 +29,8 @@ export interface ObjectFindResources extends ObjectKeyResources {
   readonly tombstoneFlag: number;
   /** Prepared standalone can try an interned key's previous slot in the current table. */
   readonly slotHintStringTypeIdx?: TypeHandle;
+  /** (#8536) The array type and the search `(object, key) -> entry` that answers for an array whose table has no such key. */
+  readonly arrays?: { readonly typeIdx: TypeHandle; readonly find: FuncHandle };
 }
 
 /** The registered prefix remains mutable until the legacy caller installs its late arm. */
@@ -500,8 +502,9 @@ export function buildObjectHintedIndex(
 
 /** Own-table lookup only; a tombstone does not terminate collision probing. */
 export function buildObjectFindBody(resources: ObjectFindResources): NeutralInstr[] {
-  const { objectTypeIdx, propMapTypeIdx, propEntryTypeIdx, objHashIdx, tombstoneFlag, slotHintStringTypeIdx } =
+  const { objectTypeIdx, propMapTypeIdx, propEntryTypeIdx, objHashIdx, tombstoneFlag, slotHintStringTypeIdx, arrays } =
     resources;
+  const absent: NeutralInstr[] = [{ op: "object.null", type: propEntryTypeIdx }, { op: "return" }];
   const classify = buildObjectKeyClassification(resources, 1, 8, 9, 10, 7);
   const match = buildObjectKeyMatch(resources, 6, 9, 10, 7);
   const identity = slotHintStringTypeIdx !== undefined;
@@ -694,7 +697,23 @@ export function buildObjectFindBody(resources: ObjectFindResources): NeutralInst
             {
               op: "if",
               blockType: { kind: "empty" },
-              then: [{ op: "object.null", type: propEntryTypeIdx }, { op: "return" }],
+              then: arrays
+                ? [
+                    { op: "local.get", index: 0 },
+                    { op: "object.is", type: arrays.typeIdx },
+                    {
+                      op: "if",
+                      blockType: { kind: "empty" },
+                      then: [
+                        { op: "local.get", index: 0 },
+                        { op: "local.get", index: 1 },
+                        { op: "call", funcIdx: arrays.find },
+                        { op: "return" },
+                      ],
+                    },
+                    ...absent,
+                  ]
+                : absent,
             },
             // if !(e.flags & TOMBSTONE) && key_match(e.key) → return e  (#2866)
             ...liveEntry(),

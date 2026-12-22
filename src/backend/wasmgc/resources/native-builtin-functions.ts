@@ -48,7 +48,10 @@ import {
   buildBuiltinFunctionWriteOwn,
   buildBuiltinFunctionWriteOwnStrict,
   buildBuiltinFunctionOwnKeys,
+  type VirtualIndices,
 } from "../../../runtime/wasmgc/values/builtin-function-property-bodies.js";
+import { PRIMITIVE_WRAPPER_DATA_FIELD } from "../../../runtime/wasmgc/values/primitive-wrapper-layouts.js";
+import { denseArrayField } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
 import {
   buildStringExoticIndexDefinition,
   buildStringVirtualOwnDescriptorDefinition,
@@ -278,7 +281,8 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   assertBuiltinFunctionDataRecord(dd.sameValueDependencies.valueDependencies);
   nativeClosureReservationInventory(tx, d.closures, d.closurePlan);
   const inventory = nativeObjectDescriptorReservationInventory(tx, d.descriptors, dd);
-  const objects = dd.storageDependencies.lookupDependencies.layouts.object;
+  const { layouts, arrays } = dd.storageDependencies.lookupDependencies;
+  const objects = layouts.object;
   const ordinary = objects.object;
   // ref.test includes subtypes. Plain storage lookup cannot stand in for an
   // exotic carrier's own-property method (String's virtual indices, for example).
@@ -324,6 +328,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     ["derived constructor bag", d.derivedConstructor],
     ["iterator", d.iterator],
     ["promise", d.promise],
+    ["array", arrays?.type],
   ] as const) {
     const shape = carrier?.object;
     if (shape && (shape.kind !== "struct" || shape.superTypeIdx !== objects.typeIndex || shape.final !== true))
@@ -338,7 +343,8 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     d.generator !== undefined ||
     d.derivedConstructor !== undefined ||
     d.iterator !== undefined ||
-    d.promise !== undefined;
+    d.promise !== undefined ||
+    arrays !== undefined;
   if (ordinary.kind !== "struct" || (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !subtyped))
     fail("extensible ordinary carrier requires heterogeneous prototype dispatch");
   if (
@@ -796,6 +802,7 @@ function operands(
     }),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,
     mapTypeIdx: lookup.layouts.propMap.typeIndex,
+    ...(lookup.arrays && { arrays: { ...lookup.arrays.types, expose: lookup.arrays.expose.handle } }),
     hashedStringType: lookup.strings.layout.hashedStrTypeIdx,
     stringWrapperType:
       owner.dependencies.wrappers && tx.physicalIndex(owner.dependencies.wrappers.layouts.types.String),
@@ -968,16 +975,23 @@ export function fillNativeBuiltinFunctionResources(
       arrayIndex: pack.functions.arrayIndex.handle,
     }),
   );
-  const stringKeys =
-    pack.stringVirtualOwn && pack.indexKey
-      ? {
-          wrapperTypeIdx: tx.physicalIndex(owner.dependencies.wrappers!.layouts.types.String),
-          anyStrTypeIdx: stringLayout.anyStrTypeIdx,
-          indexKey: pack.indexKey.handle,
-        }
-      : undefined;
-  fill("ownKeys", buildBuiltinFunctionOwnKeys(d, stringKeys));
-  if (pack.storedOwnKeys) tx.fillFunction(pack.storedOwnKeys, buildBuiltinFunctionOwnKeys(d, stringKeys, "stored"));
+  const receivers: VirtualIndices["receivers"] = [
+    ...(pack.stringVirtualOwn && d.stringWrapperType !== undefined
+      ? [
+          {
+            typeIdx: d.stringWrapperType,
+            count: [
+              { op: "record.get", type: d.stringWrapperType, field: PRIMITIVE_WRAPPER_DATA_FIELD } as const,
+              { op: "record.get", type: stringLayout.anyStrTypeIdx, field: 0 } as const,
+            ],
+          },
+        ]
+      : []),
+    ...(d.arrays ? [{ typeIdx: d.arrays.arrayTypeIdx, count: [denseArrayField(d.arrays, "size")] }] : []),
+  ];
+  const virtual = pack.indexKey && receivers.length ? { indexKey: pack.indexKey.handle, receivers } : undefined;
+  fill("ownKeys", buildBuiltinFunctionOwnKeys(d, virtual));
+  if (pack.storedOwnKeys) tx.fillFunction(pack.storedOwnKeys, buildBuiltinFunctionOwnKeys(d, virtual, "stored"));
   fill("lookup", buildBuiltinFunctionLookup(d));
   fill("get", buildBuiltinFunctionGet(d));
   fill("has", buildBuiltinFunctionHas(d));

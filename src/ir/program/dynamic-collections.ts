@@ -24,6 +24,7 @@ import {
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { forEachIterated } from "./dynamic-for-of.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
@@ -261,13 +262,13 @@ function addEntries(
   const entry = (item: IrValueId): IrInstr[] => {
     if (!collection.keyed) return add([item]);
     const [key, value] = [b.fresh(), b.fresh()];
-    const [readKey, readValue] = [getNamed(b, item, "0", key), getNamed(b, item, "1", value)];
+    const [zero, one] = [b.fresh(), b.fresh()];
     const object = holdsObject(b, instr, item);
     const fields: Arm = (r) => [
-      ...readKey.instrs,
-      readKey.get,
-      ...readValue.instrs,
-      readValue.get,
+      numberConst(0, zero),
+      getIndex(item, zero, key),
+      numberConst(1, one),
+      getIndex(item, one, value),
       ...add([key, value]),
       carried(item, r),
     ];

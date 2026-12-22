@@ -6,7 +6,8 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { getIndex, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { lengthOfArrayLike } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { iterableOrArrayLike, mapperOf, type Mapping } from "./dynamic-array-from.js";
 import type { ValueLoop } from "./dynamic-for-of.js";
 import { whereConstructor } from "./dynamic-function-operations.js";
@@ -44,7 +45,7 @@ const filled =
       ...indexLoop(b, `${FROM} index`, zero, length, (index) => {
         const [value, mapped] = [b.fresh(), b.fresh()];
         return [
-          ...getIndex(b, items, index, value),
+          getIndex(items, index, value),
           ...map(value, index, mapped),
           ...setTypedArrayElement(b, call.instr, target, index, mapped),
         ];

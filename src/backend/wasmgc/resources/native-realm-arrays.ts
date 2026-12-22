@@ -24,9 +24,17 @@ import {
 } from "../../../runtime/wasmgc/values/realm-array-bodies.js";
 import type { PartialOwnKeyReceiver } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
+import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeValueReservations } from "./native-values.js";
+import {
+  fillNativeDenseArrays,
+  type NativeDenseArrays,
+  nativeDenseArrayFunctions,
+  reserveNativeDenseArrays,
+} from "./native-dense-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import {
+  buildNumberIndexKeyDefinition,
   buildStringIndexKeyDefinition,
   SMALL_INDEX_KEY_COUNT,
 } from "../../../runtime/wasmgc/values/string-index-key-body.js";
@@ -38,10 +46,13 @@ import { buildNativeWtf16LiteralInitializer } from "../../../runtime/wasmgc/valu
  */
 export interface NativeIndexKeys {
   readonly indexKey: FunctionReservation;
+  /** (#8552) The key of an f64 index up to 2^53 - 1, where the program calls an index operation. */
+  readonly numberKey?: FunctionReservation;
   readonly indexCache: { readonly type: TypeReservation; readonly global: GlobalReservation };
 }
 
 export interface NativeRealmArrays {
+  readonly dense: NativeDenseArrays;
   readonly create: FunctionReservation;
   readonly define: FunctionReservation;
   /** The realm's shared {@link NativeIndexKeys} formatter, which the arrays borrow. */
@@ -54,8 +65,11 @@ export function reserveNativeRealmArrays(
   tx: PhysicalModuleReservations,
   key: string,
   { indexKey }: NativeIndexKeys,
+  layouts: NativeObjectLayoutReservations,
+  elements: TypeReservation,
 ): NativeRealmArrays {
   return Object.freeze({
+    dense: reserveNativeDenseArrays(tx, key + ":arrays:dense", layouts, elements),
     create: tx.reserveFunction(key + ":arrays:create", key + ":array-create", {
       params: [{ kind: "f64" }],
       results: [EXTERNREF],
@@ -72,6 +86,7 @@ export function reserveNativeIndexKeys(
   tx: PhysicalModuleReservations,
   key: string,
   stringType: TypeHandle,
+  takesNumbers: boolean,
 ): NativeIndexKeys {
   const indexKey = tx.reserveFunction(key + ":arrays:index-key", key + ":array-index-key", {
     params: [{ kind: "i32" }],
@@ -89,11 +104,17 @@ export function reserveNativeIndexKeys(
     { kind: "ref", typeIdx: type.typeIndex },
     false,
   );
-  return Object.freeze({ indexKey, indexCache: Object.freeze({ type, global }) });
+  const numberKey = takesNumbers
+    ? tx.reserveFunction(key + ":arrays:number-index-key", key + ":number-index-key", {
+        params: [{ kind: "f64" }],
+        results: [EXTERNREF],
+      })
+    : undefined;
+  return Object.freeze({ indexKey, ...(numberKey && { numberKey }), indexCache: Object.freeze({ type, global }) });
 }
 
 export const nativeIndexKeyInventory = (keys: NativeIndexKeys) => ({
-  functions: [keys.indexKey],
+  functions: [keys.indexKey, ...(keys.numberKey ? [keys.numberKey] : [])],
   types: [keys.indexCache.type],
   globals: [keys.indexCache.global],
 });
@@ -101,6 +122,7 @@ export const nativeIndexKeyInventory = (keys: NativeIndexKeys) => ({
 export const nativeRealmArrayInventory = (arrays: NativeRealmArrays): readonly FunctionReservation[] => [
   arrays.create,
   arrays.define,
+  ...nativeDenseArrayFunctions(arrays.dense),
 ];
 
 /** The realm's RangeError selector (`js.object.create-error`). */
@@ -142,15 +164,17 @@ export function fillNativeRealmArrays(
 ): void {
   const { kernel, values } = dependencies;
   const d = nativeBuiltinFunctionOperands(tx, kernel);
+  const arrayPrototype = nativeArrayPrototypeGlobal(d.objects);
+  const { dense } = arrays;
   const operands: RealmArrayOperands = {
+    dense: { ...dense.types, expose: dense.expose.handle, append: dense.append.handle },
     kernel: d,
     read: kernel.functions.get.handle,
     objectTypeIdx: d.objectTypeIdx,
     entryTypeIdx: d.entryTypeIdx,
     mapTypeIdx: d.mapTypeIdx,
     boxedBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
-    readPrototype: readBuiltinRealmGlobal(d, nativeArrayPrototypeGlobal(d.objects)),
-    createWithPrototype: d.createWithPrototype,
+    readPrototype: readBuiltinRealmGlobal(d, arrayPrototype),
     findOwn: d.findOrdinary,
     deleteOwn: kernel.functions.deleteOwn.handle,
     indexKey: arrays.indexKey.handle,
@@ -166,13 +190,14 @@ export function fillNativeRealmArrays(
     throwTypeError: (message) => builtinTypeError(d, d.text(message)),
     throwRangeError: realmRangeError(d, kernel),
   };
+  fillNativeDenseArrays(tx, dense, d, { indexKey: arrays.indexKey, arrayPrototype });
   tx.fillFunction(arrays.create, buildArrayCreateDefinition(operands));
   tx.fillFunction(arrays.define, buildArrayDefineDefinition(operands));
 }
 
 export function fillNativeIndexKeys(
   tx: PhysicalModuleReservations,
-  { indexKey, indexCache }: NativeIndexKeys,
+  { indexKey, numberKey, indexCache }: NativeIndexKeys,
   kernel: NativeBuiltinFunctionReservations,
 ): void {
   const { layout } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
@@ -191,6 +216,11 @@ export function fillNativeIndexKeys(
       global: tx.physicalIndex(indexCache.global),
     }),
   );
+  if (numberKey)
+    tx.fillFunction(
+      numberKey,
+      buildNumberIndexKeyDefinition(layout.nativeStrTypeIdx, layout.nativeStrDataTypeIdx, indexKey.handle),
+    );
 }
 
 /**

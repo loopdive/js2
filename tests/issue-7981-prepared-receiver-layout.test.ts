@@ -50,6 +50,8 @@ function fixture(extraKeys: number, target = "C.prototype", primitives = true) {
     var a = new C(5), b = new C(7);
     note(read(a)); note(a.readPair()); note(a.readPair()); note(b.readPair());
     note(a.run()); note(a.run()); a.x = 9; note(a.readX()); note(a.run());
+    // (#8536) Creating an array writes a table of its own, which must not turn the layouts off.
+    var list = [a.x]; list.push(b.x); note(list.length + ":" + list[1]);
     note(a.readCollision()); note(a.readCollision());
     C.prototype.y = 32; note(a.readY());
     note(a.around(function(o) { o.y = 45; }));

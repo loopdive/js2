@@ -6,7 +6,8 @@
  * holds the next pass's runs.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { createDataElement, emptyArray, getIndex } from "./dynamic-array-like.js";
+import { emptyArray } from "./dynamic-array-like.js";
+import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { INDEX, VALUE, indexLoop, readSlot, slotLoop, successor, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, booleanOf, numberConst, statementIf } from "./dynamic-value-types.js";
@@ -85,15 +86,15 @@ function merge(
     const take = (slot: number, head: IrValueId): IrInstr[] => {
       const [value, next] = [b.fresh(), b.fresh()];
       return [
-        ...getIndex(b, from, head, value),
-        ...createDataElement(b, into, index, value),
+        getIndex(from, head, value),
+        createIndex(into, index, value),
         ...successor(b, head, next),
         writeSlot(slot, next),
       ];
     };
     const ordered = (r: IrValueId): IrInstr[] => {
       const [x, y] = [b.fresh(), b.fresh()];
-      return [...getIndex(b, from, i, x), ...getIndex(b, from, j, y), ...after(x, y, r)];
+      return [getIndex(from, i, x), getIndex(from, j, y), ...after(x, y, r)];
     };
     return [
       readSlot(left, i),
