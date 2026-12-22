@@ -192,6 +192,8 @@ describe("#3760 the range of a for counter", () => {
     expect(await count("for (let i = 0; i < n; i++) s += i;")).toBe(1);
     expect(await count("for (let i = 0; i < 9; i++) s += a[i];")).toBe(1);
     expect(await count("for (let i = 0; i < a.length; i++) { a.push(i); if (i > 9) break; }")).toBe(1);
+    expect(await count("const b = [n]; b.push(n); for (let i = 0; i < b.length; i++) s += b[i];")).toBe(1);
+    expect(await count("const b = [n]; b.length = n; for (let i = 0; i < b.length; i++) s += b[i];")).toBe(2);
     expect(await count("let m = n; if (n > 9) m = 9; for (let i = 0; i < m; i++) s += a[i];")).toBe(2);
     expect(await count("let m = n; for (let i = 0; i < m; i++) { s += a[i]; m = m - 1; }")).toBe(1);
     const nested = `for (let i = 0; i < n; i++) { const p = n + i;
@@ -239,10 +241,9 @@ describe("#3760 the range of a for counter", () => {
     const build = 'let t = "ab"; if (n > 1) t = t + "c"; let h = 0;';
     const loop = "for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; s = h;";
     const { count, text } = await loopsOf(`${build} ${loop}`, options, "n: number");
-    expect(count).toBe(2);
-    const int32Copy = text.split("(loop")[1]!;
-    expect(int32Copy).toContain("i32.mul");
-    expect(int32Copy).not.toMatch(/f64\.(add|mul)/);
+    expect(count).toBe(1);
+    expect(text).toContain("i32.mul");
+    expect(text).not.toMatch(/f64\.(add|mul)/);
   });
 
   const list = (count: number, text: (index: number) => string, separator: string): string =>
@@ -297,6 +298,26 @@ describe("#3760 the range of a for counter", () => {
     ['const t = "ab"; for (let i = 0; i < t.length; i += 4) use(i);', { min: 0, max: 2 ** 30 + 3 }],
     ["let t: string = f(); t = f(); for (let i = 0; i < t.length; i++) use(i);", { min: 0, max: 2 ** 30 }],
     ['let t = "ab"; t = f(); for (let i = 0; i < t.length; i++) use(i);', undefined],
+    ...[
+      ["const a = [1, 2]; a.push(3); use(a[0]);", { min: 0, max: 2 ** 30 }],
+      ["const a = [1, 2] as number[]; const f = () => o.a + a[1];", { min: 0, max: 2 ** 30 }],
+      ["const a = [1, ...b];", undefined],
+      ["let a = [1]; a = b;", undefined],
+      ["const a = [1]; a.length = 3e9;", undefined],
+      ["const a = [1]; [a.length] = [3e9];", undefined],
+      ["const a = [1]; a[n] = 2;", undefined],
+      ["const a = [1]; for (a[n] of b);", undefined],
+      ["const a = [1]; use(a);", undefined],
+      ["const a = [f]; use(a[0]);", { min: 0, max: 2 ** 30 }],
+      ["const a = [f]; (a[0]!)();", undefined],
+      ["const a = [f]; a[0]`x`;", undefined],
+      ["const a = [1]; use({ a });", undefined],
+      ["const a = [1]; const { push } = a;", undefined],
+      ["const a = [1]; a.push = f;", undefined],
+      ["const a = [1]; a.reverse();", undefined],
+      ["const a = [1]; eval(code);", undefined],
+    ].map(([before, range]) => [`{ ${before} for (let i = 0; i < a.length; i++) use(i); }`, range] as const),
+    ["const a = [1]; for (let i = 0; i < a.length; i++) use(i);", undefined],
     ["for (let i = 0; i < n; i++) use(i);", undefined],
     ["for (let i = 9; i >= 0; i--) use(i);", { min: -1, max: 9 }],
     ["for (let i = 0; i < 9; i++) { i += 2; }", { min: 0, max: 11 }],
@@ -310,7 +331,8 @@ describe("#3760 the range of a for counter", () => {
     ["for (let i = 0; i < n >>> 0; i++) use(i);", undefined],
   ])("%s", (source, range) => {
     const file = ts.createSourceFile("t.ts", source, ts.ScriptTarget.Latest, true);
-    const counter = detectI32LoopVar(file.statements.at(-1) as ts.ForStatement);
+    const last = file.statements.at(-1)!;
+    const counter = detectI32LoopVar((ts.isBlock(last) ? last.statements.at(-1) : last) as ts.ForStatement);
     expect(counter ? { min: counter.min, max: counter.max } : undefined).toEqual(range);
   });
 });

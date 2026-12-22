@@ -12,7 +12,13 @@
  * An unknown bound (`i < n`) proves nothing: the counter passes 2^31 when `n` does. Pure AST: the bindings are
  * resolved lexically, so callers without a checker can ask.
  */
-import { hasDynamicScope, identifierWritesOf, skipOuterExpressions } from "../../shared/binding-writes.js";
+import {
+  hasDynamicScope,
+  identifierWritesOf,
+  isNonReferenceName,
+  isStoreTarget,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import {
@@ -20,6 +26,7 @@ import {
   bindsBelow,
   isFunctionScopeBoundary,
   lexicalVariableDeclarationOf,
+  namesakesOf,
   unwrittenBindingOf,
 } from "./ast-scope.js";
 import {
@@ -83,7 +90,8 @@ export class CheckedBounds {
 
   private hasShortLength(receiver: ts.Identifier): boolean {
     if (this.wasChecked(receiver, this.lengths)) return true;
-    return isDeclaredString(bindingOf(receiver), unwrittenBindingOf(receiver) !== undefined);
+    const unwritten = unwrittenBindingOf(receiver);
+    return isDeclaredString(bindingOf(receiver), unwritten !== undefined) || isFilledArray(receiver, unwritten);
   }
 
   private wasChecked(name: ts.Identifier, checked: ReadonlySet<ts.Node>): boolean {
@@ -111,6 +119,44 @@ function isDeclaredString(binding: ts.Node | undefined, isUnwritten: boolean): b
   if (binding.type) return binding.type.kind === ts.SyntaxKind.StringKeyword;
   const value = ts.isVariableDeclaration(binding) && isUnwritten ? binding.initializer : undefined;
   return !!value && (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value));
+}
+
+const filledArrays = new WeakMap<ts.Node, boolean>();
+
+/**
+ * Whether `name`, bound by `binding`, holds an array whose every element was written out or pushed: it starts as a
+ * literal and is only read and pushed to. No engine has memory for 2^30 elements. Any other use may set its `length`.
+ */
+function isFilledArray(name: ts.Identifier, binding: ts.Node | undefined): boolean {
+  if (!binding || !ts.isVariableDeclaration(binding) || !binding.initializer) return false;
+  let answer = filledArrays.get(binding);
+  if (answer === undefined) {
+    const start = skipOuterExpressions(binding.initializer);
+    answer =
+      ts.isArrayLiteralExpression(start) &&
+      !start.elements.some(ts.isSpreadElement) &&
+      namesakesOf(name)?.every((use) => isNonReferenceName(use) || isReadOrPush(use)) === true;
+    filledArrays.set(binding, answer);
+  }
+  return answer;
+}
+
+/** `a[i]` or `a.length` that is not stored to, or a call of `a.push`. The function `a[i]()` calls has `a` as `this`. */
+function isReadOrPush(array: ts.Identifier): boolean {
+  const { parent } = array;
+  if (ts.isElementAccessExpression(parent)) {
+    let user: ts.Node = parent.parent;
+    while (ts.isExpression(user) && skipOuterExpressions(user) === parent) user = user.parent;
+    const called = ts.isCallExpression(user)
+      ? user.expression
+      : ts.isTaggedTemplateExpression(user)
+        ? user.tag
+        : parent.argumentExpression;
+    return parent.expression === array && !isStoreTarget(parent) && skipOuterExpressions(called) !== parent;
+  }
+  if (!ts.isPropertyAccessExpression(parent) || parent.expression !== array) return false;
+  if (parent.name.text === "length") return !isStoreTarget(parent);
+  return parent.name.text === "push" && ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
 }
 
 /** The range of a bitwise operation. One operand must be a known Number: two BigInts make a BigInt. */

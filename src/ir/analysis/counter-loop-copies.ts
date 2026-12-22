@@ -7,8 +7,9 @@
  * its counter is where it shows, up to twice the time. Only such a loop is emitted twice, and a function gets
  * {@link MAX_COPIED_NODES} of copies at most, so its size does not grow with the number of its loops.
  *
- * The check compares Numbers, and the `length` of the arrays and strings that bound the loop itself, as long as nothing
- * stores into their names while the loop runs. An array's `length` counts only where the loop cannot raise it.
+ * The check compares Numbers, and the `length` of the arrays that bound the loop itself, as long as nothing stores into
+ * their names while the loop runs. An array's `length` counts only where the loop cannot raise it. A string's is always
+ * small enough: a loop that only strings bound keeps one copy, with int32 counters.
  */
 import { forEachChild, ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
@@ -36,7 +37,7 @@ export interface CheckedName {
   readonly length?: ts.PropertyAccessExpression;
 }
 
-/** The check that gives the copy of a loop its int32 counters. */
+/** The check that gives the copy of a loop its int32 counters. Without `bounds` to compare, one copy is enough. */
 export interface CounterCheck {
   readonly checked: CheckedBounds;
   readonly bounds: readonly CheckedName[];
@@ -50,7 +51,9 @@ export function counterCheckOf(stmt: ts.ForStatement, kindOf: KindOf): CounterCh
   if (bounds.some(({ name, length }) => length && isArray(name)) && !keepsLengths(stmt, checkOf(stmt, bounds), kindOf))
     bounds = boundsOfNest(stmt, (name) => (isArray(name) ? undefined : kindOf(name)));
   const checked = checkOf(stmt, bounds);
-  return gainsCounters(stmt, checked) ? { checked, bounds } : undefined;
+  if (!gainsCounters(stmt, checked)) return undefined;
+  // No string is longer than the check allows.
+  return { checked, bounds: bounds.filter(({ name, length }) => !length || isArray(name)) };
 }
 
 function checkOf(stmt: ts.ForStatement, bounds: readonly CheckedName[]): CheckedBounds {

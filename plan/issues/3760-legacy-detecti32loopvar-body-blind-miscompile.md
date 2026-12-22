@@ -131,18 +131,21 @@ for (let i = 0; i < n; i += 500000000) {} // never ends for n = 3e9
    (`counter-bounds.ts`) is shared with the IR proof of #7683 (`induction.ts`), which accepts what it did before.
 2. **Known bounds.** A bitwise operation is an int32 (`i < (n | 0)`, `i < n >> 1`). A `let` that is never written has the
    range of its initializer. The `length` of a name declared as a string counts as at most 2^30, since no JS engine has a
-   longer one. Any other `length` proves nothing: `a.length = 3e9` is allowed.
+   longer one. So does that of an array in a function that starts as a literal and is only read and pushed to
+   (`isFilledArray`): no engine has memory for more elements. Any other `length` proves nothing: `a.length = 3e9` is
+   allowed.
 3. **Unknown bounds** (ADR-0023 B). A counter without a proof is a Number. Where that costs time, the loop is emitted
    twice behind one check: with int32 counters if every bound is at most 2^30, and with Number counters otherwise.
    - *Which loops* (`src/ir/analysis/counter-loop-copies.ts`): those that reach elements or characters by the counter, up
      to 150 syntax nodes each and 200 in one function. Everything else keeps one copy. No loop is emitted more than twice:
      a copy is not split again, and a loop stays whole around one that needs a check of its own.
-   - *What is checked*: Numbers, and the `length` of an array of numbers or a string in the loop's own condition. Nothing
+   - *What is checked*: Numbers, and the `length` of an array of numbers in the loop's own condition. A name the lowering
+     knows to hold a string needs no check: a loop that only strings bound has one copy, with int32 counters. Nothing
      may store into their names while the loop runs; before and after it is fine. An array counts only if the loop cannot
      raise a `length`: it holds nothing but numbers, strings and operators, and stores elements at its counters alone.
    - *What the check may read*: it must not fail where the loop does not. The loop itself reads at once what its own
      condition reads first. A branch of `?:`, an inner condition and what follows a call may never be read: from there only
-     a name that surely has a value counts, since a `let` may be in its temporal dead zone (`isInitializedAt`) and a string
+     a name that surely has a value counts, since a `let` may be in its temporal dead zone (`isInitializedAt`) and an array
      may be missing. In front of a `length` stand only literals, the counter and Numbers the check reads too: any other
      operand may throw or run code when it becomes a Number.
    - The IR lowers the copies in `src/ir/control-flow/checked-counter-loop.ts`, the legacy path in

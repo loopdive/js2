@@ -119,7 +119,8 @@ function exactSequentialLoop(fn: IrFunction): { readonly loop: IrForLoop; readon
     fn.slots[0]?.name !== "total" ||
     fn.slots[0]?.type.kind !== "f64" ||
     fn.slots[1]?.name !== "i" ||
-    fn.slots[1]?.type.kind !== "i32"
+    // The plan counts in an i32 of its own. It suspends for every element, so it never gets to 2^31 of them.
+    (fn.slots[1]?.type.kind !== "i32" && fn.slots[1]?.type.kind !== "f64")
   ) {
     return null;
   }

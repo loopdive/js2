@@ -345,6 +345,32 @@ export function bindingHeldIn(identifier: ts.Identifier, region: ts.Node): ts.No
   return isInScopeItself(region.parent) && stores.every(isInScopeItself) ? binding : undefined;
 }
 
+const identifiersByName = new WeakMap<ts.Node, ReadonlyMap<string, readonly ts.Identifier[]>>();
+
+/**
+ * Every identifier with the name of `identifier` in the block or function that binds it: all that can mean the same
+ * binding, and maybe others. `undefined` for a binding of a script, a module or a namespace, which other files may name.
+ */
+export function namesakesOf(identifier: ts.Identifier): readonly ts.Identifier[] | undefined {
+  const scope = storedBindingOf(identifier)?.scope;
+  if (!scope || ts.isSourceFile(scope) || ts.isModuleBlock(scope)) return undefined;
+  let byName = identifiersByName.get(scope);
+  if (!byName) {
+    const found = new Map<string, ts.Identifier[]>();
+    const visit = (node: ts.Node): void => {
+      if (ts.isIdentifier(node)) {
+        const alike = found.get(node.text);
+        if (alike) alike.push(node);
+        else found.set(node.text, [node]);
+      }
+      forEachChild(node, visit);
+    };
+    visit(scope);
+    identifiersByName.set(scope, (byName = found));
+  }
+  return byName.get(identifier.text);
+}
+
 function isVarDeclarator({ parent }: ts.Node): boolean {
   return ts.isVariableDeclarationList(parent) && isVarList(parent);
 }

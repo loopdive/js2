@@ -72,8 +72,6 @@ export function lowerCheckedCounterLoop<Binding extends NumberBinding, Cx extend
     const limit = builder.emitConst({ kind: "f64", value: MAX_CHECKED_BOUND }, F64);
     return builder.emitBinary("f64.le", builder.emitUnary("f64.abs", value, F64), limit, I32);
   };
-  const fits = check.bounds.map(isWithinLimit);
-  const allFit = fits.reduce((all, fit) => builder.emitBinary("i32.and", all, fit, I32));
   const inside = planCounters(check.checked);
   const int32Copy: Cx = {
     ...cx,
@@ -82,6 +80,12 @@ export function lowerCheckedCounterLoop<Binding extends NumberBinding, Cx extend
     i32PureNames: new Set([...cx.i32PureNames, ...inside.i32PureNames]),
     checkedBounds: check.checked,
   };
+  if (check.bounds.length === 0) {
+    lower(stmt, int32Copy);
+    return [int32Copy.scope];
+  }
+  const fits = check.bounds.map(isWithinLimit);
+  const allFit = fits.reduce((all, fit) => builder.emitBinary("i32.and", all, fit, I32));
   const generalCopy: Cx = { ...cx, scope: new Map(cx.scope), checkedBounds: NOTHING_CHECKED };
   builder.emitIfStmt({
     cond: allFit,

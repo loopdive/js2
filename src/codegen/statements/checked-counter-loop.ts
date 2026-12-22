@@ -22,6 +22,15 @@ export function compileCheckedCounterLoop(
 ): boolean {
   const check = fctx.checkedBounds ? undefined : counterCheckOf(stmt, (name) => kindOfName(ctx, fctx, name));
   if (!check) return false;
+  const compileChecked = (checked: CheckedBounds): void => {
+    fctx.checkedBounds = checked;
+    compile(ctx, fctx, stmt);
+    fctx.checkedBounds = undefined;
+  };
+  if (check.bounds.length === 0) {
+    compileChecked(check.checked);
+    return true;
+  }
 
   check.bounds.forEach(({ name, length }, position) => {
     const type = compileExpression(ctx, fctx, length ?? name, { kind: "f64" });
@@ -32,9 +41,7 @@ export function compileCheckedCounterLoop(
   const copy = (checked: CheckedBounds): Instr[] => {
     const outer = pushBody(fctx);
     shiftLoopDepths(fctx, 1);
-    fctx.checkedBounds = checked;
-    compile(ctx, fctx, stmt);
-    fctx.checkedBounds = undefined;
+    compileChecked(checked);
     shiftLoopDepths(fctx, -1);
     const body = fctx.body;
     popBody(fctx, outer);
