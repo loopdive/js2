@@ -296,13 +296,14 @@ function namesBelowScript(node: ts.Node, functionScopes: boolean): ReadonlySet<s
  */
 export function resolvesInFunctionVarEnvironment(identifier: ts.Identifier): boolean {
   for (let child: ts.Node = identifier, scope = child.parent; scope; child = scope, scope = child.parent)
-    if (
-      isFunctionScopeBoundary(scope) &&
-      (scope as ts.FunctionLikeDeclaration).body === child &&
-      functionVarEnvironment(scope as ts.FunctionLikeDeclaration).has(identifier.text)
-    )
-      return true;
+    if (functionBodyBinds(scope, child, identifier.text)) return true;
   return false;
+}
+
+/** Whether `scope` is a function whose variable environment binds `name` for the code in `child`, which must be its body. */
+export function functionBodyBinds(scope: ts.Node, child: ts.Node, name: string): boolean {
+  const fn = scope as ts.FunctionLikeDeclaration;
+  return isFunctionScopeBoundary(scope) && fn.body === child && functionVarEnvironment(fn).has(name);
 }
 
 /**
