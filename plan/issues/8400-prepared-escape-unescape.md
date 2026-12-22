@@ -58,7 +58,9 @@ natives. `escape` / `unescape` are the same shape with a string answer, so they 
 | layer | module | change |
 | --- | --- | --- |
 | runtime body | new `src/runtime/wasmgc/values/escape-bodies.ts` | `buildEscapeDefinition` / `buildUnescapeDefinition`: the pure `escape` (§B.2.1.1) / `unescape` (§B.2.1.2) bodies, moved out of `src/codegen/escape-native.ts`. Bindings `{ nativeStrTypeIdx, nativeStrDataTypeIdx, flatString }` as `parse-number-bodies.ts`; written with the runtime idioms (`emit-idioms.ts`: `localSlotTable`, `counterLoopInstrs`, `ifEmpty`; `string-layouts.ts`: `nativeStringBoundsInstrs`) instead of private copies |
-| runtime idiom | `src/runtime/wasmgc/values/emit-idioms.ts`, `string-number-grammar.ts` | `inRangeInstrs(value, lo, hi)`: the one unsigned range test (`isWsBody`'s private copy folds into it, byte-identical). `hexDigitCodeUnit(nibble)`: the one uppercase hex digit emitter; replaces the two instruction-identical copies (`escape-native.ts`'s module-level `hexDigit`, `uri-encoding-native.ts`'s inner closure). `hexDigitValue(unit, scratch)`: its decode-side counterpart (0–15, or -1), the one classifier for `unescape` and for `__uri_decode`'s `hexVal` |
+| runtime idiom | `src/runtime/wasmgc/values/emit-idioms.ts`, `string-number-grammar.ts` | `inRangeInstrs(value, lo, hi)`: the one unsigned range test (`isWsBody`'s private copy folds into it, byte-identical). `hexDigitCodeUnit(nibble, letters)`: the runtime's one hex digit emitter, the letter base (`'A'` / `'a'`) a parameter; replaces the two instruction-identical copies (`escape-native.ts`'s module-level `hexDigit`, `uri-encoding-native.ts`'s inner closure) and `json-bodies.ts`'s lowercase one. `hexDigitValue(unit, scratch)`: its decode-side counterpart (0–15, or -1), the one classifier for `unescape`, `__uri_decode` and JSON.parse's `\uXXXX` (`json-parse-string.ts`) |
+| name list | new `src/shared/contracts/realm-string-functions.ts` | the four names, once: the front end's plans and the IR's name → contract table derive from it |
+| inventory | `scripts/compiler-boundaries.json` | the two new modules classified (`native-runtime`, `foundation`) |
 | legacy native | `src/codegen/escape-native.ts` | keeps only the registration (`__escape` / `__unescape` in `ctx.funcMap`, as `parse-number-native.ts` does for the parse bodies): one parameterised emitter for both names, the legacy flatten prelude as its `flatString` |
 | contract | `src/ir/runtime/contracts/manifest.ts` | `js.object.escape`, `js.object.unescape` join `ORDINARY_OBJECT_RUNTIME_FEATURES` and the provider ids at the same index, beside `parse-float` |
 | contract | `src/ir/runtime/ordinary-object-callables.ts` | two `declaration` rows `(externref) -> externref`, beside the parse rows |
@@ -87,12 +89,14 @@ in #7697).
    `%XX`, `%uXXXX`, case-insensitive hex, and the malformed forms (`%u004`, `%u004G`, `%4`, `%zz`, trailing `%`); the
    round trip; argument evaluation then ToString; a program's own `escape` kept; the spread and value forms refused by
    name.
-3. gc output byte-identical (`check:prepared-bytes` against the base checkout: identical, no proving program names
-   `escape`; the legacy tests of #3064 / #4516 / #3063 / #5123 / #2500 pass). The legacy standalone `__escape` /
-   `__unescape` bodies change only by the shared bounds prelude's operand order; `__uri_decode` (standalone only) by
-   the shared classifier's select chain in place of its if-chain.
+3. Prepared standalone byte identity (`check:prepared-bytes`, the 805 proving programs, against the base checkout; no
+   proving program names `escape`); the legacy tests of #3064 / #4516 / #3063 / #5123 and the standalone rows of #2500 pass. gc output cannot be
+   measured: the JS host mode left main with #8057. The other bodies change: legacy `__escape` / `__unescape` by
+   the shared bounds prelude's operand order and the dropped redundant `ref.cast (ref $NativeString)` after
+   `__str_flatten`; `__uri_decode` and JSON.parse's `\uXXXX` loop by the shared classifier's select chain in place of
+   their if-chains; `JSON.stringify`'s quote by the shared emitter's select and one scratch local less.
 4. Code quality: one body module in the siblings' shape; the legacy emitter is registration only; one hex digit
-   emitter and one hex digit classifier; one range test; one lowering arm and one plan hook for the four names (no
+   emitter and one hex digit classifier in the runtime; one range test; one lowering arm and one plan hook for the four names (no
    `if (escape)` beside `if (parse)`); the only budget grant is the two rows in `native-source-objects.ts`, dated above.
 
 ## Result (2026-12-22, branch `claude/inspiring-gates-0vbz2g-es5-escape` on main `14342e0bf5`)
@@ -130,7 +134,7 @@ the four directories named above):
 - Re-measured on the final head (`benchmarks/results/esc-after2-results-esc-after2.jsonl`, 2026-12-22, main
   `8b0dc5bab9` merged, the review fixes below included): the same 122 rows status for status (Annex B: 25 pass,
   8 `compile_error`, 2 `compile_timeout`; URI: 82 `compile_error`, 3 `fail`, 2 `compile_timeout`); pass → not-pass:
-  none. gc bytes of the 805 proving programs against main `c5609537b1`: identical (748 hashes, 29 refused, 28 threw);
+  none. Prepared standalone bytes of the 805 proving programs against main `c5609537b1`: identical (748 hashes, 29 refused, 28 threw);
   the later main commit (#8367) touches no file of this branch. Gates with `LOC_GATE_BASE=c5609537b1`: OK (net
   -240 LOC).
 
@@ -140,11 +144,10 @@ Two findings confirmed and fixed on the branch:
 
 - The body module added a fourth private `inRange` (beside `isWsBody`'s, `regexp-vm-arms.ts`'s signed one and the
   `string-case-body.ts` call). It is now `inRangeInstrs` in `emit-idioms.ts`; `isWsBody`'s instruction-identical copy
-  folds into it (gc bytes unchanged), the regexp one compares signed code points and stays.
+  folds into it (Prepared bytes unchanged), the regexp one compares signed code points and stays.
 - The decode-side hex digit classifier was written twice: `unescape`'s select chain and `__uri_decode`'s `hexVal`
   if-chain, the same predicate (0–15, or -1, of a code unit through a scratch local). It is now `hexDigitValue` in
-  `string-number-grammar.ts`, beside `hexDigitCodeUnit`, and both bodies call it; `__uri_decode` is standalone-only, so
-  no gc byte changes.
+  `string-number-grammar.ts`, beside `hexDigitCodeUnit`, and both bodies call it.
 
 Rebutted: `EscapeBindings` beside `ParseNumberBindings` (they differ in `flatString`'s contract: the parse bodies pass
 a scratch `anyref` local for their ToString arm; two shared type-index fields are not an abstraction); `hexDigitValue`
@@ -152,3 +155,36 @@ beside `emitDigitValue` (a radix-36 digit classifier that leaves its local untou
 predicate); the mixed range / single-unit `UNRESERVED` table (keeps the single-member `i32.eq`, so `__escape`'s
 instruction shape is the legacy one); the module-level `EXTERNREF` of `escape-native.ts` (the codegen modules'
 convention; no shared constant exists). Verdict after the two folds: the quality goal is met.
+
+### Second review (2026-12-22, fresh context, head `43205fad8a`): five minors, all fixed
+
+| finding | resolution |
+| --- | --- |
+| F1: `json-bodies.ts` keeps a third hex digit emitter | folded: `hexDigitCodeUnit` takes the letter base. The same check found a classifier duplicate in `json-parse-string.ts`, folded into `hexDigitValue`. Left in the frozen legacy path: `native-strings-rewrite.ts`'s `hexNibble` (`RegExp.escape`) and `uint8-codec.ts`'s `__hex_char` / `__hex_digit` helper functions |
+| F2: the four names listed twice | one list, `src/shared/contracts/realm-string-functions.ts`; the IR table is `satisfies Record<RealmStringFunctionName, …>`, so a name missing on either side is a type error |
+| F3: "gc byte-identical" is not what was measured | reworded to Prepared standalone byte identity; the legacy body changes listed in full (Acceptance 3) |
+| F4: stale JSDoc, narrating alias | the JSDoc of `lowerPreparedConversionCall` refers to the plan module instead of listing names; the `hexVal` alias is gone |
+| F5: two slot tables in one body, `answer` a value beside makers | `stringScan(bindings, extra)` owns the one table; `answer` is a maker |
+
+Found while fixing, in neither review: `check:compiler-boundaries` (run by the merge queue, not by the pre-push hook)
+rejected the branch, because `escape-bodies.ts` was unclassified. Both new modules are now in
+`scripts/compiler-boundaries.json`; inventory mode against main reports no error.
+
+Measured on this head with main `cf1d8e8887` merged, against a checkout of `cf1d8e8887` (both run 2026-12-22, IR path,
+standalone, 396 files: the 122 above plus `built-ins/JSON`, `built-ins/parseInt`, `built-ins/parseFloat`;
+`benchmarks/results/esc-{base3,after3}-results-esc-{base3,after3}.jsonl`):
+
+| file set | base | head |
+| --- | --- | --- |
+| the two ES5 targets | 0 / 2 pass | 2 / 2 pass |
+| 35 files of `annexB/built-ins/{escape,unescape}` | 0 pass | 25 pass (19 `compile_error` → pass, 6 `fail` → pass) |
+| 87 URI files | 0 pass | 0 pass, every status unchanged |
+| 274 JSON / parseInt / parseFloat files | 184 pass | 184 pass, every status unchanged |
+| pass → not-pass | — | none |
+
+- `check:prepared-bytes`: the 805 rows of the two checkouts are identical (748 byte hashes, 29 refused, 28 threw).
+- `tests/issue-8400-prepared-escape.test.ts`: 6 tests pass; the new one compares JSON.parse's `\uXXXX` digits with node.
+- Regression tests: #7697, #3064, #4516, #5123, #2868, #7267, #7354 (truthiness), #1599 (runtime, carriers), #2933,
+  #3769, #3518 (compiler boundaries, runtime providers) pass. Eight rows fail on both checkouts: `json.test.ts` (5) and one row of
+  #2500 (host imports, gone with #8057), one of `issue-1599.test.ts` (expects a refusal main no longer makes), and
+  the reviver row of #7771 (`RuntimeError` instead of a throw).

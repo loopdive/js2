@@ -47,6 +47,16 @@ var t = { toString: function () { log = log + "t"; return "%u0100"; } };
 var out = call(s, 0) + ":" + back(t, 0) + ":" + log + ":" + unescape(escape("\\u0100 ~%")) + ":" + escape(unescape("%u0100%20%7E"));`);
   }, 120_000);
 
+  it("JSON.parse's \\uXXXX digits, which share unescape's classifier, agree with node", async () => {
+    await agreesWithNode(`var out = "", parse = JSON.parse, slash = String.fromCharCode(92);
+function add(digits) {
+  try { out = out + parse('"' + slash + "u" + digits + '"') + ","; }
+  catch (e) { out = out + (e instanceof SyntaxError) + ","; }
+}
+add("0041"); add("00e9"); add("00E9"); add("fFaA"); add("d834"); add("20AC!"); add("005"); add("0X50"); add("00G0");
+add("000g"); add("/000"); add(":000"); add("@000"); add("\`000"); add("\\u0130041");`);
+  }, 120_000);
+
   it("keeps a program's own escape, and refuses the call forms without a plan by name", async () => {
     await agreesWithNode(`function own(s) { var escape = function (v) { return "mine:" + v; }; return escape(s); }
 function param(unescape, s) { return unescape(s); }

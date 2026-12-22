@@ -457,6 +457,7 @@
         "src/runtime/wasmgc/values/string-number-grammar.ts",
         "src/runtime/wasmgc/values/decimal-scale-bodies.ts",
         "src/runtime/wasmgc/values/parse-number-bodies.ts",
+        "src/runtime/wasmgc/values/escape-bodies.ts",
         "src/runtime/wasmgc/values/string-number-bodies.ts",
         "src/runtime/wasmgc/values/string-to-bigint-body.ts",
         "src/runtime/wasmgc/values/bigint-wide-parse-body.ts",
@@ -2821,6 +2822,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/parse-number-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/escape-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -19203,6 +19209,11 @@
     },
     {
       "path": "src/shared/contracts/provided-global-name.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/realm-string-functions.ts",
       "state": "clean",
       "layer": "foundation"
     },
