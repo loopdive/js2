@@ -83,3 +83,35 @@ Changed for a second user, not copied:
   ZonedDateTime. Every Duration file that fails needs a time zone or PlainMonthDay.
 - The compiled programs give Node's answers, with no abort body in the library.
 - No size grant. No operation exists twice.
+
+## Where the polyfill differs: rounding to a month that lacks the start day
+
+The rule is in ComputeNudgeWindow and NudgeToCalendarUnit (`sec-temporal-computenudgewindow`,
+`sec-temporal-nudgetocalendarunit`). Rounding to months or years looks for the two neighbouring whole months around the end
+of the duration. The first guess counts whole months with the day of the start. January 31 has no counterpart in February,
+so the guess for the end February 29 is the window from January 31 to February 29. One hour later the end lies outside that
+window. The text then moves the window on by one step, to February 29 until March 31. The js-temporal polyfill 0.5.1 has
+the older text, which keeps the first window.
+
+`Temporal.Duration.from({ months: 1, hours: 10 }).total({ unit: "months", relativeTo: "2020-01-31" })`:
+
+| | Answer | Meaning |
+| --- | --- | --- |
+| library, specification, test262 | 1.0134408602150538 | 1 + 10 hours of the 31 days that follow |
+| polyfill 0.5.1 | 1.014367816091954 | 1 + 10 hours of the 29 days before |
+
+In 1.86 million random calls (Node, 2026-12-22) there are 39 differences, and in all 39 the library moved the window.
+
+No test262 file expects the polyfill's answer. Of the 652 PlainDate and 540 Duration files, two reach the moved window,
+`Duration/prototype/round/rounding-window.js` and `Duration/prototype/total/rounding-window.js`. They were written for this
+rule, pass with the library and fail with the polyfill. No other directory has such a file.
+
+## Forms that the Prepared path refuses
+
+An addition to the table of #8375. Found on 7fc6ff9a0c on 2026-12-22.
+
+| Form | What happens | What the library does | Open fix |
+| --- | --- | --- | --- |
+| `c ? { a: 1 } : { a: 2 }`, an object literal in both arms | the function body aborts | two `return` statements | #8492, PR 8518: the form works on 52d357d6d2 |
+
+One literal and `undefined`, or one literal and a parameter, work.

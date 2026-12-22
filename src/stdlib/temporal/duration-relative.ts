@@ -124,7 +124,8 @@ function progressInWindow(direction: number, window: NudgeWindow, destination: E
   const start = negateTimeDuration(window.startEpoch);
   const part = addTimeDuration(destination, start);
   const length = addTimeDuration(window.endEpoch, start);
-  return direction < 0 ? { part: negateTimeDuration(part), length: negateTimeDuration(length) } : { part, length };
+  if (direction < 0) return { part: negateTimeDuration(part), length: negateTimeDuration(length) };
+  return { part, length };
 }
 
 /** NudgeToCalendarUnit, without the total. */
@@ -144,9 +145,8 @@ function nudgeToCalendarUnit(
   const isUp =
     timeDurationSign(rest) === 0 ||
     (timeDurationSign(part) !== 0 && roundsToUpper(compareTimeDuration(part, rest), isOdd, mode));
-  return isUp
-    ? { duration: { date: window.end, time: NO_TIME }, epoch: window.endEpoch, didExpand: true }
-    : { duration: { date: window.start, time: NO_TIME }, epoch: window.startEpoch, didExpand: window.isShifted };
+  if (isUp) return { duration: { date: window.end, time: NO_TIME }, epoch: window.endEpoch, didExpand: true };
+  return { duration: { date: window.start, time: NO_TIME }, epoch: window.startEpoch, didExpand: window.isShifted };
 }
 
 /** NudgeToDayOrTime. */
