@@ -972,7 +972,8 @@ function receiverBindings(
  * wrote. The Prepared path has no checked unbox yet (a mismatch must convert or
  * throw, never pass), so the flow refuses by name. A store into a binding that
  * itself holds the dynamic value is no such flow, whatever the checker types
- * that binding (`landsInCarrier`). An operator that converts explicitly (`+v`,
+ * that binding (`landsInCarrier`). An object spread's source is read by CopyDataProperties, whatever type the
+ * literal lands in. An operator that converts explicitly (`+v`,
  * `v * 2`, `v === w`) gives its operand no contextual type; the legalization
  * expresses it or refuses it by name.
  */
@@ -999,6 +1000,7 @@ function refuseImplicitDynamicFlows(
       converted ||
       ((ts.isCallExpression(e) || ts.isNewExpression(e)) && converts(e)) ||
       realmBuiltinOperand(e, globals) ||
+      ts.isSpreadAssignment(parent) ||
       isTypedByAssignmentPattern(e);
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {
       const contextual = checker.getContextualType(node) ?? inferredResult(checker, node);
