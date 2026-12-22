@@ -6,7 +6,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { arrayLikeObject, getIndex } from "./dynamic-array-like.js";
-import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { POSITION, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { I32, type Arm } from "./dynamic-value-chains.js";
@@ -58,7 +58,7 @@ export function substitution(
 ): IrInstr[] {
   const [from, literal, piece, rest, whole, tail, expanded] = Array.from({ length: 7 }, b.fresh);
   const output = b.slot("substitution result", VALUE);
-  const reached = b.slot("substitution template position", { kind: "i32" });
+  const reached = b.slot("substitution template position", POSITION);
   const [start, search, end]: IrInstr[][] = [[], [], []];
   const zero = positions(b.fresh, start).constant(0);
   const dollar = indexOfLiteral(b, search, template, "$", from);

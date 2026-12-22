@@ -16,11 +16,11 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentString, holdsLiteral } from "./string-operands.js";
-import { getNamed, realmCall, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
+import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
-import { holdsFamily, holdsRegExpExec, mayReplaceSymbolMethod, objectKinds } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
-import { type Arm, I32, booleanConst, holdsObject } from "./dynamic-value-chains.js";
+import { holdsRegExpExec, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
+import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
+import { type Arm, I32, holdsObject } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import { unlessProxy } from "./dynamic-proxy.js";
 import { proxyInvoke, whereCallableProxy } from "./dynamic-proxy-invocation.js";
@@ -145,6 +145,19 @@ export const ownProtocol = (
   then: (flags: IrValueId, result: IrValueId) => IrInstr[],
   result: IrValueId,
 ): IrInstr[] => byProtocol(b, regexp, unsupported("on a RegExp with an own property besides lastIndex"), then, result);
+
+/**
+ * (#8423) `then`, else the abort where a program that calls `compile` converts the object `value`: the conversion comes
+ * between a RegExp's protocol check and the read of its matcher, which the program's code may have changed.
+ */
+export const unlessRecompiling =
+  (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId | undefined, unsupported: Unsupported, then: Arm): Arm =>
+  (r) => {
+    if (value === undefined || !b.program.objects.recompilesRegExp) return then(r);
+    const object = holdsObject(b, instr, value);
+    const refused = unsupported("converting an object in a program that calls RegExp.prototype.compile");
+    return [...object.instrs, b.branch(object.cond, refused, then, r, CARRIER)];
+  };
 
 /** The continuation of {@link ownProtocol} that takes `global` or `nonGlobal` by the realm's answer for the flag. */
 export function byGlobal(b: ObjectStaticBuilders, global: Arm, nonGlobal: Arm) {
@@ -326,7 +339,7 @@ function builtinTest(b: ObjectStaticBuilders, call: BuiltinCall, subject: IrValu
 
 /**
  * RegExpBuiltinExec past the brand and ToString: [[Get]] and ToNumber of `regexp`'s `lastIndex` (the realm
- * completes ToLength), then the realm's match `contract` of `subject` from it.
+ * completes ToLength), then the realm's match `contract` of `subject` from it. `admit` may refuse the `lastIndex` read.
  */
 export function builtinExec<C extends MatchContract>(
   b: ObjectStaticBuilders,
@@ -336,15 +349,15 @@ export function builtinExec<C extends MatchContract>(
   contract: C,
   trailing: TrailingOperands<C>,
   result: IrValueId,
+  admit: (index: IrValueId, then: Arm) => Arm = (_, then) => then,
 ): IrInstr[] {
   const [index, start] = [b.fresh(), b.fresh()];
   const last = getNamed(b, regexp, "lastIndex", index);
-  return [
-    ...last.instrs,
-    last.get,
+  const match: Arm = (r) => [
     ...b.toNumber(instr, index, start),
-    realmCall(contract, [regexp, subject, start, ...trailing], result),
+    realmCall(contract, [regexp, subject, start, ...trailing], r),
   ];
+  return [...last.instrs, last.get, ...admit(index, match)(result)];
 }
 
 /**

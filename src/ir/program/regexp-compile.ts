@@ -4,7 +4,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { copyRegExp, initializeRegExp } from "./dynamic-regexp-construction.js";
-import { realmCall, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
+import { namedKey, realmCall, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
 import { requireRegExp } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
@@ -44,15 +44,15 @@ export function regexpCompile(b: ObjectStaticBuilders, call: BuiltinCall, result
   const made: Arm =
     pattern === undefined ? strings : (r) => requireRegExp(b, instr, pattern, slots(pattern), strings, r);
   const recompile: Arm = (r) => {
-    const [initialized, adopted, key, name, zero, start] = Array.from({ length: 6 }, b.fresh);
+    const [initialized, adopted, zero, start] = Array.from({ length: 4 }, b.fresh);
+    const last = namedKey(b, "lastIndex");
     return [
       ...made(initialized),
       realmCall("js.object.regexp-adopt-matcher", [receiver, initialized], adopted),
-      b.text("lastIndex", name),
-      carried(name, key),
+      ...last.instrs,
       numberConst(0, zero),
       b.intrinsic(instr, "js.number.box", [zero], start),
-      ...setLastIndex(b, receiver, key, start),
+      ...setLastIndex(b, receiver, last.key, start),
       carried(adopted, r),
     ];
   };
