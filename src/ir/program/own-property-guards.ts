@@ -126,9 +126,10 @@ function unheldSymbolKeyTests(
 }
 
 /**
- * (#7561) The run-time abort of an operation that reads stored own properties alone (a define, a properties map,
- * (#7560) a read of its elements as an array-like) where `object` is a String object with virtual indices and `key`
- * may be one; `then` otherwise, and wherever no String object can exist. (#8399) An own-key list is no such operation.
+ * (#7561) The run-time abort of an operation that reads stored own properties alone (a define, (#7560) a
+ * read of its elements as an array-like) where `object` is a String object with virtual indices and `key` may be one;
+ * `then` otherwise, and wherever no String object can exist. (#8399) `indexed`: the answer in the abort's place, where
+ * an index property settles it (a properties map's). An own-key list is no such operation.
  */
 export function unlessStringObject(
   b: ChainBuilders,
@@ -137,15 +138,13 @@ export function unlessStringObject(
   object: IrValueId,
   key: string | undefined,
   then: Arm,
+  indexed: Arm = (r) => b.abort(instr, STRING_OBJECT_OWN, r),
 ): Arm {
   if (!program.objects.mayHoldStringObjects || (key !== undefined && !isArrayIndexKey(key))) return then;
   // Only a non-empty string has index properties (String.prototype's is "").
   return (r) => {
-    const indexed = b.fresh();
-    return [
-      ...stringObjectHasIndices(b, instr, object, indexed),
-      b.branch(indexed, (s) => b.abort(instr, STRING_OBJECT_OWN, s), then, r, CARRIER),
-    ];
+    const hasIndices = b.fresh();
+    return [...stringObjectHasIndices(b, instr, object, hasIndices), b.branch(hasIndices, indexed, then, r, CARRIER)];
   };
 }
 

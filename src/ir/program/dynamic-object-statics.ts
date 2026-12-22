@@ -13,11 +13,11 @@ import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { IterationSlots } from "./dynamic-iterator-record.js";
 import { numberConst } from "./dynamic-value-types.js";
-import { toObjectOf } from "./dynamic-object-constructors.js";
+import { heldObjectOf } from "./dynamic-object-constructors.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
-import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
+import { isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
 import {
@@ -47,7 +47,6 @@ import {
   IS_OBJECT,
   MEMBER_ACCESS_ARM,
   article,
-  canMakeWrapper,
   holdsFamily,
   isSymbolKind,
   type CarrierKind,
@@ -240,10 +239,7 @@ function ordinaryHasProperty(
   result: IrValueId,
 ): IrInstr[] {
   const resolved = known === "valueOf" && holdsFamily(b.program, "object");
-  const safeMiss =
-    known !== undefined &&
-    !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family)) &&
-    !(b.program.objects.mayHoldStringObjects && isArrayIndexKey(known));
+  const safeMiss = known !== undefined && !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family));
   const [key, found] = [b.fresh(), b.fresh()];
   const query = [
     ...toPropertyKey(b, instr, operand, key, known),
@@ -411,7 +407,7 @@ const orThrow =
 
 /**
  * (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`), or for a
- * String object's virtual index (`unlessStringObject`): a define or a properties map reads stored entries alone.
+ * String object's virtual index (`unlessStringObject`): a define reads stored entries alone.
  * `known` names the key `key` (an operand or a property key), where it is a constant.
  */
 function unlessUnheldKey(
@@ -503,6 +499,9 @@ export const ordinaryDefine = (
   return unlessUnheldOwnKey(b, instr, b.program, object, constantArgumentOf(b.definitions, operand), define, key);
 };
 
+/** ToPropertyDescriptor's TypeError message for a value that is no object. */
+const TO_PROPERTY_DESCRIPTOR = "Property description must be an object";
+
 /**
  * (#8166) ToPropertyDescriptor's check of `attributes` before `then`: the TypeError where it is no object (the kind
  * chain's abort where it is a proxy).
@@ -515,7 +514,7 @@ export const describedBy =
       attributes,
       (kind) => IS_OBJECT[kind],
       then,
-      () => (r) => typeErrorAnswer(b, instr, "Property description must be an object", r),
+      () => (r) => typeErrorAnswer(b, instr, TO_PROPERTY_DESCRIPTOR, r),
       result,
       CARRIER,
     );
@@ -547,12 +546,10 @@ function ordinaryObjectStatic(
     return [...toPropertyKey(b, instr, value, key), ...then(key)];
   };
   const nullish = (kind: CarrierKind) => MEMBER_ACCESS_ARM[kind] === "type-error";
-  const unlessUnheld = (object: IrValueId, key: IrValueId | undefined, then: Arm) =>
-    unlessUnheldKey(b, instr, object, key && constantArgumentOf(b.definitions, key), then, key);
   /**
    * (#8399) {@link byKind} after ToObject (§7.1.18) of a string: `object` over its String object, whose indices and
-   * `length` the kernel's own-property operations serve, where the program may hold one ({@link canMakeWrapper}); the
-   * run-time abort otherwise. A number or a Boolean stays with `other`: its wrapper owns nothing.
+   * `length` the kernel's own-property operations serve, where the program may hold one; the run-time abort otherwise.
+   * A number or a Boolean stays with `other`: its wrapper owns nothing.
    */
   const byConverted = (
     value: IrValueId,
@@ -561,34 +558,44 @@ function ordinaryObjectStatic(
     r: IrValueId,
   ) => {
     const string = (s: IrValueId): IrInstr[] => {
-      if (!canMakeWrapper(b.program.objects, "String"))
-        return b.abort(instr, `Object.${name} of a string: needs an unheld String object`, s);
       const wrapper = b.fresh();
-      return [...toObjectOf(b, value, "string", wrapper)!.instrs, ...object(wrapper)(s)];
+      const converted = heldObjectOf(b, b.program.objects, value, "string", wrapper);
+      return converted
+        ? [...converted, ...object(wrapper)(s)]
+        : b.abort(instr, `Object.${name} of a string: needs an unheld String object`, s);
     };
     return byKind(value, object(value), (kind, s) => (kind === "string" ? string(s) : other(kind, s)), r);
   };
   /**
    * ObjectDefineProperties(object, properties) after ToObject(properties), answering `object`. A number or a Boolean
-   * becomes a wrapper without own properties. `undefinedMap`: what an `undefined` map is: `Object.defineProperties`
+   * becomes a wrapper without own properties. (#8399) A string or a String object with characters is a TypeError before
+   * any define: its first own key is the enumerable index 0, whose value is a string and no descriptor; the empty
+   * string's object owns no enumerable property. `undefinedMap`: what an `undefined` map is: `Object.defineProperties`
    * throws ToObject's TypeError, `Object.create` takes it as no properties at all.
    */
-  const defineAll = (object: IrValueId, properties: IrValueId, r: IrValueId, undefinedMap: "TypeError" | "none") =>
-    byConverted(
+  const defineAll = (object: IrValueId, properties: IrValueId, r: IrValueId, undefinedMap: "TypeError" | "none") => {
+    const unchanged: Arm = (s) => [carried(object, s)];
+    const indexed: Arm = (s) => typeErrorAnswer(b, instr, TO_PROPERTY_DESCRIPTOR, s);
+    const define: Arm = (s) => [realmCall("js.object.descriptors-define", [object, properties]), ...unchanged(s)];
+    const described = unlessStringObject(b, instr, b.program, properties, undefined, define, indexed);
+    return byKind(
       properties,
-      (map) =>
-        unlessUnheld(map, undefined, (s) => [
-          realmCall("js.object.descriptors-define", [object, map]),
-          carried(object, s),
-        ]),
-      (kind, s) =>
-        undefinedMap === "none" && kind === "undefined"
-          ? [carried(object, s)]
-          : nullish(kind)
-            ? typeErrorAnswer(b, instr, TO_OBJECT, s)
-            : [carried(object, s)],
+      unlessUnheldOwnKey(b, instr, b.program, properties, undefined, described),
+      (kind, s) => {
+        if (kind === "string") {
+          const characters = b.fresh();
+          return [
+            b.intrinsic(instr, "js.value.to_boolean", [properties], characters),
+            b.branch(characters, indexed, unchanged, s, CARRIER),
+          ];
+        }
+        return nullish(kind) && !(undefinedMap === "none" && kind === "undefined")
+          ? typeErrorAnswer(b, instr, TO_OBJECT, s)
+          : unchanged(s);
+      },
       r,
     );
+  };
   const onObject = (object: Arm) =>
     byKind(first, object, (_kind, r) => typeErrorAnswer(b, instr, `Object.${name} called on non-object`, r), result);
   switch (name) {
@@ -599,7 +606,7 @@ function ordinaryObjectStatic(
         ),
       );
     case "defineProperties":
-      return onObject(unlessUnheld(first, undefined, (r) => defineAll(first, second, r, "TypeError")));
+      return onObject(unlessUnheldKey(b, instr, first, undefined, (r) => defineAll(first, second, r, "TypeError")));
     case "getOwnPropertyDescriptor":
       return byConverted(
         first,

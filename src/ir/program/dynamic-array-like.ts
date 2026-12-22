@@ -10,9 +10,9 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { DETACHED_BUFFER_MESSAGE, REALM_BRAND, isFamilyPrimitive } from "./builtin-prototype-keys.js";
-import { OBJECT_TAG, article, canMakeWrapper, type CarrierKind, holdsFamily } from "./dynamic-value-kinds.js";
+import { MEMBER_ACCESS_ARM, OBJECT_TAG, article, type CarrierKind, holdsFamily } from "./dynamic-value-kinds.js";
 import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
-import { toObjectOf } from "./dynamic-object-constructors.js";
+import { heldObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { TO_OBJECT, getNamed, isStringObject, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
@@ -78,18 +78,19 @@ export function arrayLikeObject(
   onString: Arm | undefined,
   object: IrValueId,
 ): IrInstr[] {
-  const unheld: Arm = (r) => b.abort(instr, `${reader} needs an unheld primitive wrapper`, r);
   return b.kindChain(
     instr,
     value,
     object,
     (kind, r) => {
       if (kind === "string" && onString) return onString(r);
-      const converted = toObjectOf(b, value, kind, r);
-      if (converted) return canMakeWrapper(b.program.objects, converted.wrapper) ? converted.instrs : unheld(r);
-      return isFamilyPrimitive(kind)
-        ? b.abort(instr, `${reader} of ${article(kind)}: ${OBJECT_TAG[kind]} objects are not implemented`, r)
-        : typeErrorAnswer(b, instr, TO_OBJECT, r);
+      if (MEMBER_ACCESS_ARM[kind] === "type-error") return typeErrorAnswer(b, instr, TO_OBJECT, r);
+      if (isFamilyPrimitive(kind))
+        return b.abort(instr, `${reader} of ${article(kind)}: ${OBJECT_TAG[kind]} objects are not implemented`, r);
+      return (
+        heldObjectOf(b, b.program.objects, value, kind, r) ??
+        b.abort(instr, `${reader} needs an unheld primitive wrapper`, r)
+      );
     },
     kinds,
     CARRIER,

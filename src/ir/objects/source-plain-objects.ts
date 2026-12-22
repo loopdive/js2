@@ -359,7 +359,8 @@ export function programObjects(
       isClassDefinition(node) ||
       objectStatic !== undefined;
     if (ownKeyListOf("Object", objectStatic) !== undefined) realmFamilies.add("array");
-    if (convertsStringLiteral(node, objectStatic)) wrappers.add(WRAPPER_OF_PRIMITIVE.string);
+    if (ts.isCallExpression(node) && objectStatic !== undefined && convertsStringLiteral(node, objectStatic))
+      wrappers.add(WRAPPER_OF_PRIMITIVE.string);
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
@@ -530,26 +531,26 @@ function reserveArrayWrappers(
 }
 
 /**
- * (#8399) The argument an Object static converts with ToObject (§20.1.2), by the static: the object of `keys`,
- * `getOwnPropertyNames` and `getOwnPropertyDescriptor`, the properties map of `defineProperties` and `create`.
+ * (#8399) The Object statics that read the own properties of their first argument's String object. `hasOwn` and
+ * `getPrototypeOf` answer a string without making one, as does a properties map (`defineAll`).
  */
-const TO_OBJECT_ARGUMENT: Readonly<Partial<Record<NativeObjectStatic, number>>> = {
-  keys: 0,
-  getOwnPropertyNames: 0,
-  getOwnPropertyDescriptor: 0,
-  defineProperties: 1,
-  create: 1,
-};
+const READS_STRING_OBJECT: ReadonlySet<NativeObjectStatic> = new Set([
+  "keys",
+  "getOwnPropertyNames",
+  "getOwnPropertyDescriptor",
+]);
 
 /**
- * (#8399) Whether `node` calls the Object static `name` with a string literal at the argument ToObject converts
- * (`TO_OBJECT_ARGUMENT`), which makes a String object. As for {@link objectWraps}, a literal decides: any other
- * string there is the static's run-time abort.
+ * (#8399) Whether `call` of the Object static `name` makes a String object of a string literal
+ * ({@link READS_STRING_OBJECT}). Unlike {@link objectWraps}, an argument that is no literal reserves nothing: a String
+ * object reserved for every `Object.keys(x)` would cost every such program, so a string there is the run-time abort
+ * unless the program holds String objects for another reason.
  */
-function convertsStringLiteral(node: ts.Node, name: NativeObjectStatic | undefined): boolean {
-  const index = name === undefined ? undefined : TO_OBJECT_ARGUMENT[name];
-  const argument = index === undefined || !ts.isCallExpression(node) ? undefined : node.arguments[index];
-  return argument !== undefined && ts.isStringLiteralLike(argument);
+function convertsStringLiteral(call: ts.CallExpression, name: NativeObjectStatic): boolean {
+  const [argument] = call.arguments;
+  return (
+    READS_STRING_OBJECT.has(name) && argument !== undefined && ts.isStringLiteralLike(skipOuterExpressions(argument))
+  );
 }
 
 // (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.

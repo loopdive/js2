@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // (#8399) The own keys of a String object and of a string on the Prepared path: Object.keys lists a String object's
 // indices (the kernel's walk formats them and reads their attribute), and the statics that ToObject their argument
-// (keys, getOwnPropertyNames, getOwnPropertyDescriptor, the properties map of defineProperties and create) take a
-// string through its String object.
+// (keys, getOwnPropertyNames, getOwnPropertyDescriptor) take a string through its String object. A string as the
+// properties map of defineProperties and create needs none: with characters it is a TypeError, else it defines nothing.
 import { expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { programObjects } from "../src/ir/objects/source-plain-objects.js";
@@ -25,11 +25,15 @@ it("makes a String object for a string literal where an Object static converts i
     'Object.keys("ab")',
     "Object.getOwnPropertyNames('ab')",
     'Object.getOwnPropertyDescriptor("ab", "0")',
-    'Object.defineProperties({}, "")',
-    'Object.create(null, "")',
+    'Object.keys(("ab"))',
   ])
     expect(mayHoldStringObjects(`export const v = ${call};`), call).toBe(true);
-  for (const call of ['Object.keys({ a: "ab" })', 'Object.defineProperties("", {})', 'Object.freeze("ab")'])
+  for (const call of [
+    'Object.keys({ a: "ab" })',
+    'Object.defineProperties({}, "ab")',
+    'Object.create(null, "")',
+    'Object.freeze("ab")',
+  ])
     expect(mayHoldStringObjects(`export const v = ${call};`), call).toBe(false);
 });
 
@@ -60,7 +64,19 @@ it("takes a string as the properties map of defineProperties and create", async 
   await agrees(`var target = { "123": 100 };
 var same = Object.defineProperties(target, "") === target;
 var created = Object.create(null, "");
-var out = String(same) + "/" + Object.getOwnPropertyNames(created).length + "/" + Object.keys(target).join("|");`);
+function caught(define) { try { define(); } catch (e) { return String(e instanceof TypeError); } return "none"; }
+var letters = "a";
+var out = String(same) + "/" + Object.getOwnPropertyNames(created).length + "/" + Object.keys(target).join("|") + "/" +
+  caught(function () { Object.defineProperties(target, "a"); }) + caught(function () { Object.create({}, letters); }) +
+  caught(function () { Object.create({}, new String("ab")); }) +
+  caught(function () { Object.defineProperties(target, new String("")); }) + "/" + Object.keys(target).join("|");`);
+}, 180_000);
+
+it("answers an index key's absence by `in` where the program may hold String objects", async () => {
+  await agrees(`function unused() { return Object.keys("ab"); }
+var a = new String("a");
+var out = String("0" in {}) + String("0" in a) + String("5" in a) + String(0 in a) + String(1 in a) +
+  String("0" in Object.create(a)) + String("1" in Object.create(a)) + String("3" in [1]) + String("0" in String.prototype);`);
 }, 180_000);
 
 it("aborts by name for a computed string in a program that makes no String object", async () => {
