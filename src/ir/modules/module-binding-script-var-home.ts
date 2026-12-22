@@ -59,7 +59,7 @@ import { moduleDeclares } from "./module-declares.js";
  * when the value its site makes is called. Their reads break no proof: the site names `eval` or `Function`, so its
  * file has no typed home (`sourceRunsDynamicCode`).
  * `storesDynamic` (the lane's dynamic provenance, absent without a carrier) says whether a store may be the
- * dynamic value.
+ * dynamic value; (#8378) `numberMayBeBigInt` whether a `let`/`const` the checker types as a number may hold a BigInt.
  */
 export function irOwnedScriptVarHome(
   checker: ts.TypeChecker,
@@ -67,6 +67,7 @@ export function irOwnedScriptVarHome(
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
   storesDynamic?: (declaration: ts.VariableDeclaration) => boolean,
   entrySource?: ts.SourceFile,
+  numberMayBeBigInt?: (declaration: NamedVariableDeclaration) => boolean,
 ): (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined {
   const soleSource = startupSources.length === 1 ? startupSources[0] : undefined;
   const internalSources =
@@ -93,7 +94,9 @@ export function irOwnedScriptVarHome(
     if (moduleBindingLexicalFlags(declaration) !== 0)
       return storesDynamic &&
         ownsStartup(declaration) &&
-        (leaf || (declaration.type === undefined && holdsUntypedValue(checker, declaration)))
+        (leaf ||
+          (declaration.type === undefined &&
+            (holdsUntypedValue(checker, declaration) || numberMayBeBigInt?.(declaration))))
         ? "dynamic"
         : undefined;
     if (storesDynamic && isBareFunctionVar(declaration)) return undefined;

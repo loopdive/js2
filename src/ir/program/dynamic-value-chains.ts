@@ -28,7 +28,7 @@ import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest
 import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, tagAnswer } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { BIGINT_ABORT, bigintText } from "./dynamic-bigint.js";
+import { BIGINT_TO_NUMBER, bigintText } from "./dynamic-bigint.js";
 import { bigintArithmeticOr } from "./dynamic-numeric-operators.js";
 import { pair } from "./dynamic-operand-kinds.js";
 import { SYMBOL_CONVERSION, exoticToPrimitive } from "./dynamic-symbol.js";
@@ -604,10 +604,12 @@ export function conversionBuilders(
     if (converted.length === 0) return unbox(value, result);
     const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
       const primitive = fresh();
-      if (TO_NUMBER_ARM[kind] === "abort")
-        return [...builders.abort(instr, BIGINT_ABORT.toNumber, primitive, true), ...unbox(primitive, r)];
       if (TO_NUMBER_ARM[kind] === "type-error")
-        return typeErrorThen(errors, SYMBOL_CONVERSION.number, numberConst(NaN, r));
+        return typeErrorThen(
+          errors,
+          kind === "bigint" ? BIGINT_TO_NUMBER : SYMBOL_CONVERSION.number,
+          numberConst(NaN, r),
+        );
       return [
         ...toPrimitive(instr, value, toPrimitiveVariant(kind, "number"), primitive),
         ...toNumber(instr, primitive, r, answers),
@@ -628,8 +630,6 @@ export function conversionBuilders(
           !converted.every((kind, i) => kind === slowNumberKinds[i])
         )
           return convert(r);
-        // Keep the program-wide abort id and diagnostic owner at the first conversion site.
-        if (converted.includes("bigint")) builders.abortSite(BIGINT_ABORT.toNumber, true);
         return [sharedConversionCall(instr, NUMBER_FALLBACK_HELPER, value, r, F64)];
       };
       return [...anyKind(instr, primitives, value, cond), branch(cond, (r) => unbox(value, r), fallback, result, F64)];
@@ -637,10 +637,14 @@ export function conversionBuilders(
     return [...anyKind(instr, converted, value, cond), branch(cond, convert, (r) => unbox(value, r), result, F64)];
   };
   /**
-   * (#7354 F2) `+`'s ToPrimitive (hint default) of the once-evaluated `value`: a carrier of a primitive
+   * (#7354 F2) The ToPrimitive with `hint` of the once-evaluated `value`: a carrier of a primitive
    * kind, which `learn` records for the addition's roles. A value that may hold no object is its own primitive.
    */
-  const primitiveOf = (instr: IrInstr, value: IrValueId): { readonly instrs: IrInstr[]; readonly value: IrValueId } => {
+  const primitiveOf = (
+    instr: IrInstr,
+    value: IrValueId,
+    hint: "number" | "default",
+  ): { readonly instrs: IrInstr[]; readonly value: IrValueId } => {
     const held = kinds.kindsOf(value);
     if (!held.some((kind) => ADD_ROLE[kind] === "to-primitive")) return { instrs: [], value };
     const result = fresh();
@@ -650,7 +654,7 @@ export function conversionBuilders(
       result,
       (kind, r) =>
         ADD_ROLE[kind] === "to-primitive"
-          ? toPrimitive(instr, value, toPrimitiveVariant(kind, "default", admitted.includes("symbol")), r)
+          ? toPrimitive(instr, value, toPrimitiveVariant(kind, hint, admitted.includes("symbol")), r)
           : [carried(value, r)],
       held,
       CARRIER,
@@ -663,10 +667,11 @@ export function conversionBuilders(
   };
   /**
    * (#7354 L0a) The ToPrimitive of each once-evaluated operand in source order (`+`, the relational operators and
-   * loose equality convert the left operand first): the instructions, then the primitives they answer.
+   * loose equality convert the left operand first): the instructions, then the primitives they answer. `hint` is
+   * "number" for the numeric (§7.1.3) and the relational operators (§7.2.13).
    */
-  const primitivesOf = (instr: IrInstr, values: readonly IrValueId[]) => {
-    const converted = values.map((value) => primitiveOf(instr, value));
+  const primitivesOf = (instr: IrInstr, values: readonly IrValueId[], hint: "number" | "default" = "default") => {
+    const converted = values.map((value) => primitiveOf(instr, value, hint));
     return {
       instrs: converted.flatMap((operand) => operand.instrs),
       values: converted.map((operand) => operand.value),

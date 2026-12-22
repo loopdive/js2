@@ -105,12 +105,13 @@ import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue, typedArrayElementWrite } from "./dynamic-typed-array.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
-import { bigintLiteral } from "./dynamic-bigint.js";
+import { bigintLiteral, numberRepresentation } from "./dynamic-bigint.js";
 import { constructHeldThroughValue } from "./dynamic-held-constructors.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import { classHeritageAlgorithm, derivedResult, superConstruct } from "./dynamic-class-heritage.js";
 import {
   BIGINT_LITERAL_HELPER,
+  NUMBER_REPRESENTATION_HELPER,
   CLASS_HERITAGE_HELPER,
   DERIVED_RESULT_HELPER,
   KEY_FUNCTION_NAME_HELPER,
@@ -231,6 +232,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
   [BIGINT_LITERAL_HELPER, bigintLiteral],
+  [NUMBER_REPRESENTATION_HELPER, numberRepresentation],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
   [SUPER_CONSTRUCT_HELPER, superConstruct],
@@ -370,6 +372,7 @@ export function legalizeDynamicValues(
     stringOf,
     keyTextOf,
     toNumber,
+    numberOfNumeric: numerics.numberOfNumeric,
     program,
     definitions,
     slot,

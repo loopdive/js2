@@ -96,7 +96,7 @@ export function comparisonBuilders(
   /** `l <op> r` of two once-evaluated carrier operands into `result` (IsLessThan with the operator's fold). */
   const generalRelational = (instr: IrInstr, operator: RelationalOperator, operands: Pair, result: IrValueId) => {
     const type = instr.resultType!;
-    const { instrs, values: primitives } = primitivesOf(instr, operands);
+    const { instrs, values: primitives } = primitivesOf(instr, operands, "number");
     const values = pair(primitives);
     const compare = (r: IrValueId): IrInstr[] => {
       const [left, right, sign, zero] = [fresh(), fresh(), fresh(), fresh()];

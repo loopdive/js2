@@ -21,7 +21,8 @@ import {
   type UnaryNumericOperator,
 } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
-import { rangeErrorAnswer, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { bigintDigits } from "./dynamic-bigint.js";
+import { NUMBER_OF_NUMERIC_HELPER, rangeErrorAnswer, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { SYMBOL_CONVERSION } from "./dynamic-symbol.js";
 import { BIGINT, choose, operandsHold, pair, type Pair } from "./dynamic-operand-kinds.js";
 import type { Arm, ChainBuilders, conversionBuilders } from "./dynamic-value-chains.js";
@@ -218,7 +219,7 @@ export function numericOperatorBuilders(builders: ChainBuilders, conversions: Re
    * is complete before the right one's ToPrimitive runs (§13.15.3 steps 3 and 4), so a left Symbol throws first.
    */
   const binary = (instr: IrInstr, operator: NumericOperator, operands: Pair, result: IrValueId): IrInstr[] => {
-    const [left, right] = operands.map((operand) => primitivesOf(instr, [operand]));
+    const [left, right] = operands.map((operand) => primitivesOf(instr, [operand], "number"));
     const primitives = pair([left!.values[0]!, right!.values[0]!]);
     const numbers: Arm = (r) => {
       const [l, n] = [fresh(), fresh()];
@@ -251,7 +252,7 @@ export function numericOperatorBuilders(builders: ChainBuilders, conversions: Re
     value: IrValueId,
     result: IrValueId,
   ): IrInstr[] => {
-    const { instrs, values } = primitivesOf(instr, [value]);
+    const { instrs, values } = primitivesOf(instr, [value], "number");
     const primitive = values[0]!;
     const big = builders.holds(instr, primitive, BIGINT);
     if (big.known !== undefined) kinds.learn(result, [big.known ? "bigint" : "number"]);
@@ -273,7 +274,23 @@ export function numericOperatorBuilders(builders: ChainBuilders, conversions: Re
     };
     return [...instrs, ...choose(builders, big, ofBigInt, ofNumber, result, CARRIER)];
   };
+  /**
+   * (#8378) `Number(v)` (§21.1.1.1) of the once-evaluated carrier `value` into the f64 `result`: ToNumeric of it, a
+   * BigInt then read as StringToNumber of its decimal digits, which is the correctly rounded Number.
+   */
+  const numberOfNumeric = (instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] => {
+    if (!builders.admitted.includes("bigint")) return toNumber(instr, value, result);
+    const { instrs, values } = primitivesOf(instr, [value], "number");
+    const primitive = values[0]!;
+    const ofBigInt: Arm = (r) => {
+      const digits = fresh();
+      return [...bigintDigits(builders, primitive, digits), ...toNumber(instr, digits, r)];
+    };
+    const ofOther: Arm = (r) => numberOf(builders, toNumber, instr, primitive, r);
+    return [...instrs, ...choose(builders, builders.holds(instr, primitive, BIGINT), ofBigInt, ofOther, result, F64)];
+  };
   const expansions = new Map<string, Expansion>([
+    [NUMBER_OF_NUMERIC_HELPER, (instr) => numberOfNumeric(instr, instr.args[0]!, instr.result!)],
     ...Object.values(NUMERIC_OPERATORS).map((operator): [string, Expansion] => [
       operator.helper,
       (instr) => binary(instr, operator, [instr.args[0]!, instr.args[1]!], instr.result!),
@@ -284,5 +301,5 @@ export function numericOperatorBuilders(builders: ChainBuilders, conversions: Re
     ]),
   ]);
   /** The expansion of the front-end helper `symbol`, if it is a numeric operator's. */
-  return { expansionOf: (symbol: string) => expansions.get(symbol) };
+  return { expansionOf: (symbol: string) => expansions.get(symbol), numberOfNumeric };
 }
