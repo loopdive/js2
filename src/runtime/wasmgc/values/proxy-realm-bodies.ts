@@ -2,8 +2,8 @@
 /**
  * (#8039) The Prepared realm's proxy carrier (§10.5): a struct of its own, no ordinary object, holding
  * [[ProxyTarget]] and [[ProxyHandler]]. The IR dispatches the internal methods it answers before any realm operation
- * (`dynamic-proxy.ts`). A realm body that casts to an ordinary object traps on a proxy, but one that first tests "is an
- * object" (an ordinary object or a closure) reads it as a non-object, a wrong answer (#8064).
+ * (`dynamic-proxy.ts`). A realm body that casts to an ordinary object traps on a proxy; one that first tests "is an
+ * object" (an ordinary object or a closure) asks {@link abortOnProxy} before.
  */
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
@@ -26,6 +26,20 @@ const proxy = (proxyTypeIdx: number): Instr[] => [
   { op: "any.convert_extern" },
   { op: "ref.cast", typeIdx: proxyTypeIdx },
 ];
+
+/**
+ * (#8064) The run-time abort where `value` is a proxy, before a test that knows an ordinary object and a closure alone
+ * and would take it for no object. Nothing in a realm that holds no proxies.
+ */
+export const abortOnProxy = (proxyTypeIdx: number | undefined, value: readonly Instr[]): Instr[] =>
+  proxyTypeIdx === undefined
+    ? []
+    : [
+        ...value,
+        { op: "any.convert_extern" },
+        { op: "ref.test", typeIdx: proxyTypeIdx },
+        { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+      ];
 
 /** `(externref) -> i32`: whether param 0 is a proxy. */
 export const buildIsProxyDefinition = (proxyTypeIdx: number): Definition => ({

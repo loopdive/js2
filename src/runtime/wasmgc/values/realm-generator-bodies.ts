@@ -12,6 +12,7 @@ import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructio
 import { kernelGetInto } from "./kernel-get-body.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
+import { abortOnProxy } from "./proxy-realm-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
 export const GENERATOR_FIELD = Object.freeze({
@@ -27,6 +28,8 @@ export interface GeneratorOperands {
 export interface GeneratorCreateOperands extends GeneratorOperands {
   readonly objectTypeIdx: number;
   readonly mapTypeIdx: number;
+  /** Where the realm holds proxies: their carrier ({@link abortOnProxy}). */
+  readonly proxyTypeIdx?: number;
   /** The realm's initializer and the global holding %GeneratorPrototype% once it has run. */
   readonly initializer: FuncHandle;
   readonly prototype: number;
@@ -50,8 +53,8 @@ const generator = (d: GeneratorOperands): Instr[] => [
 /**
  * `(function, frame, step) -> generator`: a new generator object over a suspended frame (§27.5.3.1 step 2,
  * OrdinaryCreateFromConstructor): its [[Prototype]] is the generator function's `prototype` where that is an ordinary
- * object, %GeneratorPrototype% where it is no object; a function `prototype` (no ordinary object) is the run-time
- * abort.
+ * object, %GeneratorPrototype% where it is no object; a function or a proxy as `prototype` (no ordinary object) is
+ * the run-time abort.
  */
 export function buildGeneratorCreate(d: GeneratorCreateOperands): SourceObjectDefinition {
   const PROTOTYPE = 3;
@@ -76,6 +79,7 @@ export function buildGeneratorCreate(d: GeneratorCreateOperands): SourceObjectDe
           get(PROTOTYPE),
           { op: "call", funcIdx: d.match },
           { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+          ...abortOnProxy(d.proxyTypeIdx, [get(PROTOTYPE)]),
           ...object([{ op: "global.get", index: d.prototype }]),
         ],
       },

@@ -27,6 +27,12 @@ export interface ProxyDependencies {
   readonly proxies?: TypeReservation;
 }
 
+/** The carrier's type index for the bodies that abort on a proxy, where the realm holds proxies. */
+export const proxyOperand = (
+  tx: PhysicalModuleReservations,
+  proxies: TypeReservation | undefined,
+): { readonly proxyTypeIdx?: number } => (proxies ? { proxyTypeIdx: tx.physicalIndex(proxies) } : {});
+
 function carrier({ proxies }: ProxyDependencies, tx: PhysicalModuleReservations): number {
   if (!proxies) throw new Error("native realm proxies: missing proxy carrier");
   return tx.physicalIndex(proxies);

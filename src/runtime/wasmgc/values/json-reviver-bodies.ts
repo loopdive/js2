@@ -3,6 +3,7 @@ import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.
 import { CREATE_DATA_PROPERTY as DATA } from "./source-object-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, ifArrayBrand } from "./ordinary-object-descriptor-common.js";
 import { kernelGetInto } from "./kernel-get-body.js";
+import { abortOnProxy } from "./proxy-realm-bodies.js";
 import type { BuiltinFunctionPrototypeOperands as Runtime } from "./builtin-function-prototype-bodies.js";
 
 const ext: ValType = { kind: "externref" },
@@ -71,6 +72,8 @@ export function unwrapJsonMember(record: number, k: Runtime, parent: number, chi
 
 export interface ReviverBodies {
   readonly k: Runtime;
+  /** Where the realm holds proxies: their carrier ({@link abortOnProxy}). */
+  readonly proxyTypeIdx?: number;
   readonly record: number;
   readonly create: number;
   readonly read: number;
@@ -234,6 +237,7 @@ function internalize(b: ReviverBodies): Body {
           iff(define(b.k, [get(context)], b.k.text("source"), field(b.record, node, 2))),
         ]),
       ]),
+      ...abortOnProxy(b.proxyTypeIdx, [get(value)]),
       ...isObject(b, value),
       iff(walkChildren),
       get(holder),
