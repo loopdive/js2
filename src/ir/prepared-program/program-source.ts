@@ -1396,7 +1396,6 @@ export function prepareIrProgramSources(
         numberStorage: "f64",
         allowHostExterns: input.policy.target === "host",
         allowBuiltinMapExtern: input.policy.target === "host" && input.policy.stringConst?.storage !== "native",
-        allowNativeMapStorage: input.policy.stringConst?.storage === "native",
         oracle: input.oracle,
         ...dynamicContracts.bindingHomes,
         scriptVarModel: "with-for-in-of-heads",
