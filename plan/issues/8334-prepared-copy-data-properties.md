@@ -61,9 +61,12 @@ Where the change lives:
   already was (one field for both shapes instead of a Boolean for one). Also `copiesDataProperties(node)`, the
   syntactic predicate of the operation's sites, beside the pattern shapes it reads.
 - `src/ir/dynamic/dynamic-binding-pattern.ts`: the object arm stores the rest target from a new object filled by the
-  operation, excluding the keys the pattern read. A computed key is converted once with the existing
-  `PROPERTY_KEY_HELPER` where it is evaluated, in every object pattern (§13.2.5.5), which is before the element's
-  target is evaluated. One `lowerRest` stores the rest target of both pattern shapes.
+  operation, excluding the keys the pattern read. A computed key that may be an object is converted once where it
+  is evaluated, in every object pattern (§13.2.5.5), which is before the element's target is evaluated
+  (`EVALUATED_KEY_HELPER`, `dynamicEvaluatedKey`: an object's ToPropertyKey; a primitive stays itself, because its
+  conversion is not observable and a number key reads an index of a primitive source, which its string does not).
+  The rest element compares the keys as property keys (`PROPERTY_KEY_HELPER`, not observable on a primitive). One
+  `lowerRest` stores the rest target of both pattern shapes.
 - `src/ir/objects/source-plain-objects.ts`: a program with a spread or an object rest holds the Array family (the key
   list is a realm array), by the same predicate.
 - `src/ir/dynamic/source-dynamic-contracts.ts`: a spread's source is exempt from the "dynamic value flows into a
@@ -128,3 +131,20 @@ Adversarial review verdict: NOT MET, narrowly. Answers:
 8. Rest-target wrapper written twice: `lowerRest`.
 9. Tests added: key converted once, symbol keys in a rest, the typed-context exemption, `arguments`, a null-prototype
    source, an own `__proto__` key, string sources.
+
+### Re-check, 2026-12-21: one blocker
+
+A. Always converting a computed key to a string broke patterns without a rest on a primitive source
+(`var {[1]:b=9}="x"`). Fixed: the key is evaluated with `EVALUATED_KEY_HELPER`, which converts objects only; a key
+whose type proves a primitive is not passed through a helper at all and stays a constant to its reader. Tested.
+
+B. In a generator the key's `toString` ran more than once. With the fix for A the pattern forms convert once,
+including the form with a `yield` before the rest (tested). The non-pattern forms the reviewer named (`{x:1}[k]`,
+`{[k]:1}` in a generator) are main's and not this change's; main a45100cc3f restricts `rematerializes`
+(`src/ir/async/async-linear-prepare.ts`) to constants for this reason.
+
+Measured after the re-check fix (2026-12-22, head with origin/main merged, `scripts/run-test262-vitest.sh`, runs
+`20261222-003321` and, for the 48 files that hit the compile timeout under machine load, `20261222-005537`): 252 of
+261 cluster files, 851 of 852 files of the regression sample (the last one timed out twice and passes in the
+lock-free census), 136 of the 205 computed-key files with the same 69 non-passing as before. No file that passed in
+run `20261221-231453` stopped passing.

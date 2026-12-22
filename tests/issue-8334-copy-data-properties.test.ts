@@ -66,6 +66,44 @@ it("a computed key is converted once, where it is evaluated, with or without a r
   );
 }, 180000);
 
+it("a primitive computed key reads a primitive source as it did without the conversion", async () => {
+  await agreesWithNode(
+    `
+    var { [1]: b = 9 } = "x";
+    var out = "" + b;
+    for (var { [2]: c = "-" } of ["ab", "cde"]) out += c;
+    function first({ [0]: a = "none" }) { return a; }
+    out += first("") + first("q") + first([]) + first({});
+    var { [3]: d = 9 } = 5;
+    function at(key, source) { var { [key]: v = "-" } = source; return v; }
+    out += d + at(1, "xy") + at(5, "xy") + at("length", "xy") + at(true, { true: 1 });
+    var { [1]: w, [true]: t, ...rest } = { 1: 4, true: 5, c: 6 };
+    out += w + "" + t + Object.keys(rest).join();
+  `,
+    true,
+    runnerOptions(),
+  );
+}, 180000);
+
+it("a generator converts a pattern's computed key once, also across a yield before the rest", async () => {
+  await agreesWithNode(
+    `
+    var n = 0;
+    var once = { toString() { n++; return "x"; } };
+    function* plain() { var { [once]: a } = { x: 1 }; return a; }
+    var out = plain().next().value + "|" + n;
+    var m = 0;
+    var changing = { toString() { return m++ ? "y" : "x"; } };
+    function* suspended() { var { [changing]: a, b = yield 1, ...r } = { x: 1, y: 2 }; return a + Object.keys(r).join(); }
+    var run = suspended();
+    run.next();
+    out += "|" + run.next("y").value + "|" + m;
+  `,
+    true,
+    runnerOptions(),
+  );
+}, 180000);
+
 it("symbol keys, a null-prototype source and an own __proto__ key are copied as data properties", async () => {
   await agreesWithNode(
     `

@@ -146,6 +146,33 @@ export function dynamicPropertyKey(b: ObjectStaticBuilders, instr: Call): IrInst
 }
 
 /**
+ * `EVALUATED_KEY_HELPER(value)`: what evaluating a computed key leaves of `value`. An object or a function is its
+ * property key ({@link toPropertyKey}), the conversion that calls the program's `toString` and so must run once, where
+ * the key is evaluated. A primitive stays itself: its conversion is not observable, and a member read by a number
+ * reads an index, which its string would not on a primitive receiver.
+ */
+export function dynamicEvaluatedKey(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [value, result] = [instr.args[0]!, instr.result!];
+  const held = b.kinds.kindsOf(value);
+  const primitives = held.filter((kind) => !IS_OBJECT[kind]);
+  b.kinds.learn(result, [
+    ...new Set<CarrierKind>([...primitives, ...(primitives.length < held.length ? ["string" as const] : [])]),
+  ]);
+  return b.splitKinds(
+    instr,
+    value,
+    (kind) => !IS_OBJECT[kind],
+    (r) => [carried(value, r)],
+    (objects) => (r) => {
+      const text = b.fresh();
+      return [...b.keyTextOf(instr, value, text, objects), carried(text, r)];
+    },
+    result,
+    CARRIER,
+  );
+}
+
+/**
  * `COPY_SOURCE_HELPER(source)`: the object CopyDataProperties (§7.3.26) reads, ToObject(source), or `undefined` where
  * there is nothing to copy: for `undefined` and `null` (step 3), and for a number, a Boolean, a Symbol or a BigInt,
  * whose wrapper owns no property. A string's wrapper owns its indices: the String object where the program can make
