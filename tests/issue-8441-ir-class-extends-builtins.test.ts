@@ -233,3 +233,26 @@ it.each([
   },
   SLOW,
 );
+
+it(
+  "a new.target other than the class: its prototype, or the named abort where that is no object",
+  async () => {
+    await agreesWithNode(
+      `class A extends Array {}
+class O extends Object {}
+function F() {}
+function G() {}
+G.prototype = 3;
+var a = Reflect.construct(A, [1, 2], F), o = Reflect.construct(O, [], G);
+var out = [Object.getPrototypeOf(a) === F.prototype, a.length, a[1], Object.getPrototypeOf(o) === Object.prototype].join();`,
+      true,
+      runnerOptions(),
+    );
+    await abortsAtRunTime(
+      "class M extends Map {}\nfunction G() {}\nG.prototype = 3;\nReflect.construct(M, [], G);",
+      runnerOptions(),
+      "super() of a realm built-in constructor whose new.target gives the new object Object.prototype",
+    );
+  },
+  SLOW,
+);

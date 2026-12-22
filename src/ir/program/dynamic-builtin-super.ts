@@ -8,9 +8,12 @@
  * already made from it. Linking after the construction is what the specification's order shows: reading a class's
  * `prototype`, which is fixed, runs no program code, and no construction hands its object out before it is done, except
  * a keyed collection's, which reads its adder off the object and so is linked before it adds.
+ *
+ * Only `Reflect.construct` passes a new.target that is no class, whose `prototype` may be no object. The new object then
+ * has %Object.prototype%, where the built-in's own prototype is due ({@link unlessDefaultPrototype}).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { realmConstructorId, type HeritageConstructor } from "./builtin-prototype-keys.js";
+import { OBJECT_PROTOTYPE_ID, realmConstructorId, type HeritageConstructor } from "./builtin-prototype-keys.js";
 import { arrayOfArguments } from "./dynamic-array-constructors.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { dynamicCollectionConstruction } from "./dynamic-collections.js";
@@ -33,9 +36,28 @@ const OBJECT = realmConstructorId("Object") as HeritageConstructor;
 
 /** The parents' identity tests: `Object`, and each realm constructor the program names as a class heritage. */
 export const builtinSuperTests = (b: ObjectStaticBuilders, operands: SuperOperands): (() => BuiltinMethodTest)[] =>
-  [...new Set([OBJECT, ...(b.program.objects.builtinHeritages ?? [])])].map(
-    (ctor) => () => identityTest(b, operands.instr, ctor.id, operands.parent, constructed(b, operands, ctor)),
-  );
+  [...new Set([OBJECT, ...(b.program.objects.builtinHeritages ?? [])])].map((ctor) => () => {
+    const construct = constructed(b, operands, ctor);
+    const answer = ctor.id === OBJECT.id ? construct : unlessDefaultPrototype(b, operands, construct);
+    return identityTest(b, operands.instr, ctor.id, operands.parent, answer);
+  });
+
+/**
+ * `construct` where the new object's [[Prototype]] is not %Object.prototype%, else the abort: the object does not tell a
+ * new.target whose `prototype` is %Object.prototype% from one whose `prototype` is no object.
+ */
+function unlessDefaultPrototype(b: ObjectStaticBuilders, { instr, receiver }: SuperOperands, construct: Arm): Arm {
+  return (r) => {
+    const prototype = b.fresh();
+    const reason = "super() of a realm built-in constructor whose new.target gives the new object Object.prototype";
+    const isDefault = identityTest(b, instr, OBJECT_PROTOTYPE_ID, prototype, (s) => b.abort(instr, reason, s));
+    return [
+      realmCall("js.object.get-prototype-of", [receiver], prototype),
+      ...isDefault.instrs,
+      b.branch(isDefault.cond, isDefault.answer, construct, r, CARRIER),
+    ];
+  };
+}
 
 /** `ctor`'s object with the [[Prototype]] of the new object; `Object`'s is the new object itself (§20.1.1.1 step 1). */
 function constructed(b: ObjectStaticBuilders, operands: SuperOperands, ctor: HeritageConstructor): Arm {

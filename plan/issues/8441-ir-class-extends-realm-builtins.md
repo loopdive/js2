@@ -78,9 +78,9 @@ the refusals pinned in `tests/issue-8441-ir-class-extends-builtins.test.ts`.
 
 - `extends Function` and `extends GeneratorFunction` (dynamic code), `new.target`, `super` properties, a spread in
   `super(…)` (#8167's refusals).
-- `Reflect.construct(Sub, args, other)`: still the abort of a newTarget other than the target. PR 8392 lifts it. The
-  prototype fallback for an `other.prototype` that is no object must then be the built-in's own prototype, not
-  Object.prototype.
+- `Reflect.construct(Sub, args, other)` (possible since PR 8392) where `other.prototype` is no object: the prototype due
+  is the built-in's own, not Object.prototype. The new object does not tell the two apart, so a built-in parent with
+  Object.prototype as the new prototype is a named abort (`unlessDefaultPrototype`).
 - `new RegExp(value)` in a program that names `Symbol` stays refused, so a RegExp subclass there is too.
 
 ## Result
