@@ -8,7 +8,7 @@ import { maskOwnDataEntryFlags } from "./ordinary-object-descriptor-common.js";
 import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import { RE_FIELD_FLAGS, RE_FIELD_PROG } from "./regexp-carrier-layouts.js";
 import { hasIndexedAlternativeProgram } from "./regexp-indexed-alternatives.js";
-import { nativeStrField, NATIVE_STR_FIELD_DATA, NATIVE_STR_FIELD_OFF, NATIVE_STR_FIELD_LEN } from "./string-layouts.js";
+import { NATIVE_STR_FIELD_DATA, NATIVE_STR_FIELD_OFF, NATIVE_STR_FIELD_LEN } from "./string-layouts.js";
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 
 interface RegExpTestProbeOperands {
@@ -79,9 +79,12 @@ export function buildRegExpTestProbe(d: RegExpTestProbeOperands): { locals: Loca
         { op: "local.set", index: subject },
         get(program),
         { op: "ref.as_non_null" },
-        ...nativeStrField(subject, i.flatString, NATIVE_STR_FIELD_DATA),
-        ...nativeStrField(subject, i.flatString, NATIVE_STR_FIELD_OFF),
-        ...nativeStrField(subject, i.flatString, NATIVE_STR_FIELD_LEN),
+        get(subject),
+        field(i.flatString, NATIVE_STR_FIELD_DATA),
+        get(subject),
+        field(i.flatString, NATIVE_STR_FIELD_OFF),
+        get(subject),
+        field(i.flatString, NATIVE_STR_FIELD_LEN),
         { op: "call", funcIdx: i.test },
         { op: "return" },
       ],

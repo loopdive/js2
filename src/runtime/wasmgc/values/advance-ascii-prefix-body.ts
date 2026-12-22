@@ -40,6 +40,8 @@ import {
   NATIVE_STR_FIELD_OFF,
   type NativeStringLayout,
 } from "./string-layouts.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
+import { localGet } from "./emit-idioms.js";
 import { buildFlatStringView } from "./string-substring-body.js";
 
 import { buildAsciiRadixReduction } from "./ascii-radix-reduction.js";
@@ -978,7 +980,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
                     ...verifyMethod(mode.sliceKey, mode.slice),
                     ...commitWordFlag,
                     ...publish,
-                    ...buildFlatStringView(nativeStrTypeIdx, start, cursor, offset, [get(data)]),
+                    ...neutralToGc(buildFlatStringView(nativeStrTypeIdx, start, cursor, offset, [localGet(data)])),
                     { op: "extern.convert_any" } as const,
                   ]
                 : [],

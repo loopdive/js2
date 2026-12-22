@@ -16,6 +16,7 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instructions.js";
 import { NATIVE_ERROR_CONSTRUCTORS, OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { OWN_KEY_LISTS, type OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
@@ -232,7 +233,7 @@ export function fillNativeIndexKeys(
   // initializer. Their shared slot hint is rechecked against each live table.
   const literals = new Map(globals.map(({ cacheKey, global }) => [cacheKey, global]));
   const cacheIndex = tx.physicalIndex(indexCache.global);
-  const keys = Array.from({ length: SMALL_INDEX_KEY_COUNT }, (_, index): Instr[] => {
+  const keys = Array.from({ length: SMALL_INDEX_KEY_COUNT }, (_, index): NeutralInstr[] => {
     const text = String(index);
     const literal = literals.get(selectNativeStringLiteral(false, false, text).key);
     if (!literal || literal.object.mutable) return buildNativeWtf16LiteralInitializer(layout, text);
@@ -244,7 +245,7 @@ export function fillNativeIndexKeys(
   const arrayType = indexCache.type.typeIndex;
   tx.fillGlobal(indexCache.global, [
     ...keys.flat(),
-    { op: "array.new_fixed", typeIdx: arrayType, length: keys.length },
+    { op: "sequence.new_fixed", type: arrayType, length: keys.length },
   ]);
   const lazyType = lazyIndexCache.type.typeIndex;
   tx.fillGlobal(lazyIndexCache.global, [

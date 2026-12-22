@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { wrapNativeWtf16String } from "./string-literal-bodies.js";
 import type { GlobalHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 
@@ -110,7 +111,9 @@ export function buildStringIndexKeyDefinition(
       ...(cache
         ? whenCacheable([
             ...newKey,
-            ...wrapNativeWtf16String({ nativeStrTypeIdx: flatType, hashedStrTypeIdx: cache.lazy.hashedType }, 0),
+            ...neutralToGc(
+              wrapNativeWtf16String({ nativeStrTypeIdx: flatType, hashedStrTypeIdx: cache.lazy.hashedType }, 0),
+            ),
             set(saved),
             readCache(cache.lazy.global),
             get(0),

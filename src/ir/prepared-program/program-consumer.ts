@@ -101,6 +101,7 @@ import {
   planNativeNumberFormatStringLayout,
   planNativeNumberFormatPhysical,
 } from "../../backend/wasmgc/program/native-number-format.js";
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 import { buildInlineNativeStringLiteral } from "../../runtime/wasmgc/values/string-literal-bodies.js";
 import {
   deriveNativeNumberFormatRequirements,
@@ -862,7 +863,7 @@ function fillFormatterSupport(
       const instruction = uses[0]!.instruction;
       if (Object.hasOwn(instruction, "storage") || Object.hasOwn(instruction, "materializer") || value.length > 10000)
         emissionFailed("formatter inline literal exceeds its accepted construction contract");
-      return buildInlineNativeStringLiteral(pack.strings.layout, value);
+      return neutralToGc(buildInlineNativeStringLiteral(pack.strings.layout, value));
     },
   };
   const lowered = lowerIrFunctionBody<Instr[], ValType>(
