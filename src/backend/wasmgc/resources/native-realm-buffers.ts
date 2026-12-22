@@ -25,6 +25,8 @@ import {
 import { builtinTypeError, builtinUndefined } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   BUFFER_FIELD,
+  buildBufferSliceLength,
+  buildBufferSliceCopy,
   buildArrayBufferCreateDefinition,
   buildArrayBufferDetachDefinition,
   buildBufferGetterDefinition,
@@ -83,6 +85,8 @@ const BUFFER_BODIES: Readonly<
   "js.object.data-view-length": buildDataViewLengthDefinition,
   "js.object.data-view-get": buildDataViewGetDefinition,
   "js.object.data-view-set": buildDataViewSetDefinition,
+  "js.object.buffer-slice-length": buildBufferSliceLength,
+  "js.object.buffer-slice-copy": buildBufferSliceCopy,
   "js.object.detach-array-buffer": buildArrayBufferDetachDefinition,
 };
 type TypedArrayOperands = RealmTypedArrayOperands & TypedArrayKeyOperands;
