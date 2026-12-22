@@ -15,6 +15,7 @@ import {
   HOST_ONLY_GLOBAL_NAMES,
   PROVIDED_GLOBAL_NAMES,
   STANDALONE_ABSENT_GLOBAL_NAMES,
+  TEMPORAL_NAMESPACE,
   isProvidedGlobalName,
   type GlobalObjectEnumeration,
 } from "../../shared/contracts/provided-global-name.js";
@@ -538,11 +539,11 @@ export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");
 
 /**
  * (#8004) A provided global the native realm does not hold: a TypedArray constructor of a later edition
- * (`UNHELD_TYPED_ARRAY_CONSTRUCTORS`) or a host's name (`HOST_ONLY_GLOBAL_NAMES`). Its global object has no such
- * property, whatever the lib declares.
+ * (`UNHELD_TYPED_ARRAY_CONSTRUCTORS`), a host's name (`HOST_ONLY_GLOBAL_NAMES`) or (#8625) `Temporal`. Its
+ * global object has no such property, whatever the lib declares.
  */
 export const isUnheldGlobalName = (name: string): boolean =>
-  UNHELD_TYPED_ARRAY_CONSTRUCTORS.has(name) || HOST_ONLY_GLOBAL_NAMES.has(name);
+  UNHELD_TYPED_ARRAY_CONSTRUCTORS.has(name) || HOST_ONLY_GLOBAL_NAMES.has(name) || name === TEMPORAL_NAMESPACE;
 
 /**
  * (#8004) Whether the realm's global environment may hold a binding of `name` before any code runs: a provided or realm

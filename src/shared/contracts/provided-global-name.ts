@@ -102,9 +102,9 @@ export function isProvidedGlobalName(name: string): boolean {
 }
 
 /**
- * (#8045) The provided names only a host defines (a test262 runner's `print` and `$262`, a browser's `window`), and
- * `Temporal`, of a later edition: a standalone realm's global object lives inside the module, where no embedder adds
- * a property, so it has none of them, whatever the lib declares.
+ * (#8045) The provided names only a host defines (a test262 runner's `print` and `$262`, a browser's `window`): a
+ * standalone realm's global object lives inside the module, where no embedder adds a property, so it has none of them,
+ * whatever the lib declares.
  */
 export const STANDALONE_ABSENT_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "$262",
@@ -112,8 +112,10 @@ export const STANDALONE_ABSENT_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "self",
   "window",
   "global",
-  "Temporal",
 ]);
+
+/** (#8625) The namespace object of a later edition, which no realm holds yet. */
+export const TEMPORAL_NAMESPACE = "Temporal";
 
 /**
  * (#8045) The own string keys of a standalone Script's global object that a for-in cannot read from its storage;
