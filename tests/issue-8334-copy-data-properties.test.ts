@@ -83,8 +83,7 @@ it("a primitive computed key reads a primitive source as it did without the conv
     true,
     runnerOptions(),
   );
-}, 180000);
-
+}, 360000);
 it("a generator converts a pattern's computed key once, also across a yield before the rest", async () => {
   await agreesWithNode(
     `

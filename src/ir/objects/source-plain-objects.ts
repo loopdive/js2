@@ -224,6 +224,15 @@ function readsDescriptor(
 }
 
 /**
+ * (#7579) An array literal makes an array, as `Array(…)` does, and (#8383) a rest parameter; (#8334) an object spread or
+ * an object rest element lists its source's own keys in one.
+ */
+const makesArray = (node: ts.Node): boolean =>
+  ts.isArrayLiteralExpression(node) ||
+  (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
+  copiesDataProperties(node);
+
+/**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
  * Such a function, like a function expression or (#7840) a class, is a constructor whose `prototype` is an ordinary
@@ -343,6 +352,11 @@ export function programObjects(
       read?.object?.family === "json" &&
       (read.member === undefined || read.member === "parse") &&
       !ts.isTypeOfExpression(outermostParenthesized(node).parent);
+    // (#8316) Spread uses the iterator protocol and the caller's list reader on a private array.
+    const spreadCall = ts.isCallExpression(node) && node.arguments.some(ts.isSpreadElement);
+    if (spreadCall) realmFamilies.add("array");
+    iteratorKey ||= spreadCall;
+    reflectLists ||= spreadCall;
     // (#7979) Reflect.apply and Reflect.construct read their argument list through the built-in caller; a Reflect read
     // as a value may reach either.
     reflectLists ||=
@@ -358,14 +372,7 @@ export function programObjects(
       if (read.object.family === "math")
         mathOwnProperties ||= read.member !== "pow" || occurrenceIsWriteTarget(node.parent);
     }
-    // (#7579) An array literal makes an array, as `Array(…)` does, and (#8383) a rest parameter; an object spread or
-    // an object rest element lists its source's own keys in one.
-    if (
-      ts.isArrayLiteralExpression(node) ||
-      (ts.isParameter(node) && node.dotDotDotToken) ||
-      copiesDataProperties(node)
-    )
-      realmFamilies.add("array");
+    if (makesArray(node)) realmFamilies.add("array");
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
     derivedClasses ||=
