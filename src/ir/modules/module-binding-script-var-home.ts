@@ -20,8 +20,8 @@
  * needs the presentation's string policies (#7354 Str).
  *
  * (#7831, #8436) A top-level `let`/`const` has the same `dynamic` home on that lane, unless it holds only the numbers,
- * booleans or strings its checker type says; the resolver types those, and a native-Map binding. The binding's TDZ
- * global, not a reads proof, guards a read before its initializer.
+ * booleans or strings its checker type says; the resolver types those. (#8413) So a Map has it too: only the ordinary
+ * pipeline stores its native struct. The binding's TDZ global, not a reads proof, guards a read before its initializer.
  *
  * Not shared with codegen's classifier: that one reads back the slot legacy's
  * allocation chose (including legacy's own zero for an unwritten typed slot),
