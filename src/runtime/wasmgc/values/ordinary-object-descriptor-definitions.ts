@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { orProxyTest } from "./proxy-realm-bodies.js";
 import type { FuncHandle, GlobalHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import { buildOrdinaryObjectDataDescriptorBody } from "./ordinary-object-descriptor-data.js";
 import {
@@ -59,6 +60,8 @@ export interface OrdinaryDescriptorCallBindings {
   readonly objectTypeIdx: TypeHandle;
   readonly anyValueTypeIdx: TypeHandle;
   readonly closureRootTypeIdx: TypeHandle;
+  /** (#8602) The realm's proxy carrier, where it holds proxies: the caller tested that a proxy half is callable. */
+  readonly proxyTypeIdx?: number;
   readonly undefinedGlobalIdx: GlobalHandle;
   readonly dataIdx: FuncHandle;
   readonly accessorIdx: FuncHandle;
@@ -171,6 +174,7 @@ function normalizeHalf(d: OrdinaryDescriptorCallBindings, local: number, bit: nu
             { op: "local.get", index: local },
             { op: "any.convert_extern" },
             { op: "ref.test", typeIdx: d.closureRootTypeIdx },
+            ...orProxyTest(local, d.proxyTypeIdx),
             { op: "i32.eqz" },
             { op: "if", blockType: { kind: "empty" }, then: descriptorTypeError(d.errors, 2) },
           ],

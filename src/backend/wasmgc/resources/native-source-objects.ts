@@ -1535,6 +1535,8 @@ export function fillNativeSourceObjectResources(
       buildToPropertyDescriptorDefinition(
         objectStaticOperands(owner.dependencies, tx),
         owner.dependencies.toBoolean!.handle,
+        // (#8602) The built-in caller asks this contract wherever the realm holds proxies.
+        pack.served.find((row) => row.feature === "js.object.proxy-callable")?.token.handle,
       ),
     );
   if (owner.casing) fillStringCase(tx, owner.casing, owner.dependencies);

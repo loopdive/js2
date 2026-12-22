@@ -109,11 +109,11 @@ export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result
   const strings: Arm = (r) => {
     const conversion = argumentString(b, instr, receiver, subject);
     if (replacement === undefined) return [...conversion, ...replaced(r)];
-    const callable = b.fresh();
+    const callable = b.callable(instr, replacement);
     return [
       ...conversion,
-      ...b.anyKind(instr, ["function"], replacement, callable),
-      b.branch(callable, unsupported("with a function replacement"), replaced, r, CARRIER),
+      ...callable.instrs,
+      b.branch(callable.cond, unsupported("with a function replacement"), replaced, r, CARRIER),
     ];
   };
   const prototype = identityTest(
@@ -269,23 +269,17 @@ function execDispatch(
   builtin: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const [name, key, exec, callable, different, override] = [
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-  ];
+  const [name, key, exec, different, override] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  const callable = b.callable(instr, exec);
   const native = identityTest(b, instr, REGEXP_EXEC_ID, exec, builtin);
   return [
     b.text("exec", name),
     carried(name, key),
     realmCall("js.object.get", [regexp, key, regexp], exec),
     ...native.instrs,
-    ...b.anyKind(instr, ["function"], exec, callable),
+    ...callable.instrs,
     { kind: "unary", op: "i32.eqz", rand: native.cond, result: different, resultType: BOOLEAN },
-    { kind: "binary", op: "i32.and", lhs: callable, rhs: different, result: override, resultType: BOOLEAN },
+    { kind: "binary", op: "i32.and", lhs: callable.cond, rhs: different, result: override, resultType: BOOLEAN },
     b.branch(override, (r) => overridden(exec, r), native.answer, result, CARRIER),
   ];
 }

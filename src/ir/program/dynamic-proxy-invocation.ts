@@ -1,11 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
+import { callWithList } from "./dynamic-function-methods.js";
 import { argumentArray } from "./dynamic-array-like.js";
-import { arrayOfValues } from "./dynamic-array-constructors.js";
 import {
   whereConstructor,
-  whereFunction,
   whereSourceClosure,
   ordinaryConstruct,
   getPrototype,
@@ -17,7 +15,7 @@ import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
-import { namedKey, callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { internalMethod } from "./dynamic-proxy.js";
 
 /** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
@@ -42,79 +40,91 @@ export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValu
   return { base, instrs: [writeSlot(slot, proxy), walk, readSlot(slot, base, CARRIER)] };
 }
 
-/** §10.5.12–13. Check the target capabilities before collecting a Reflect list
- * or consulting a handler. Only an actual trap receives a fresh arguments array.
- * An absent trap forwards with the original receiver or newTarget. */
-export function proxyInvoke(
+/**
+ * §10.5.12 [[Call]] of `proxy` with `self` and the arguments of the caller vector `vector`: the `apply` trap's answer
+ * over a fresh array of them; without a trap, Call of the target with the vector itself.
+ */
+export function proxyCall(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   proxy: IrValueId,
-  args: readonly IrValueId[],
-  self?: IrValueId,
-  reflect?: { arrayLike: IrValueId; newTarget?: IrValueId },
+  self: IrValueId,
+  vector: IrValueId,
 ): Arm {
-  const { base, instrs } = proxyBase(b, instr, proxy);
-  const construct = self === undefined;
-  const newTarget = reflect?.newTarget ?? proxy;
-  const invalid: Arm = (r) =>
-    typeErrorAnswer(b, instr, construct ? "Value is not a constructor" : "Value is not callable", r);
-  const forward = (target: IrValueId, vector?: IrValueId): Arm => {
-    const call = (fn: IrValueId, receiver: IrValueId, result: IrValueId) =>
-      vector === undefined
-        ? callbackCall(b, instr, "forwarded proxy", fn, receiver, args, result)
-        : callWithList(fn, receiver)(vector)(result);
-    if (!construct) return (r) => call(target, self, r);
+  const list = b.fresh();
+  const callable = b.callable(instr, proxy);
+  const invoke = internalMethod(b, instr, proxy, {
+    trap: "apply",
+    resultType: CARRIER,
+    prepare: argumentArray(b, vector, undefined, list),
+    operands: [self, list],
+    called: (_target, answer, r) => [carried(answer, r)],
+    forward: (target) => callWithList(target, self)(vector),
+  });
+  const notCallable: Arm = (r) => typeErrorAnswer(b, instr, "Value is not callable", r);
+  return (r) => [...callable.instrs, b.branch(callable.cond, invoke, notCallable, r, CARRIER)];
+}
+
+/**
+ * §10.5.13 [[Construct]] of `proxy` with `newTarget` and the arguments `withList` reads once both are known to be
+ * constructors: the `construct` trap's answer, which must be an object; without a trap, [[Construct]] of the target.
+ */
+export function proxyConstruct(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  proxy: IrValueId,
+  withList: (then: (list: IrValueId) => Arm) => Arm,
+  newTarget: IrValueId = proxy,
+): Arm {
+  const f = b.functionOperations;
+  const notConstructor: Arm = (r) => typeErrorAnswer(b, instr, "Value is not a constructor", r);
+  const readPrototype = (r: IrValueId): IrInstr[] =>
+    byProxy(
+      b,
+      instr,
+      newTarget,
+      (p) => (s) => {
+        const name = namedKey(b, "prototype");
+        return [...name.instrs, objectOperation(b, "get", [p, name.key, p], s)];
+      },
+      (fn) => (s) => getPrototype(f, fn, s),
+      CARRIER,
+    )(r);
+  const forward = (target: IrValueId, vector: IrValueId): Arm => {
     // The existing invocation record can publish only the actual callee.
     if (b.program.observesNewTarget) return (r) => b.abort(instr, "new.target in a forwarded proxy constructor", r);
-    const read = (result: IrValueId) =>
-      byProxy(
-        b,
-        instr,
-        newTarget,
-        (p) => (r) => {
-          const name = namedKey(b, "prototype");
-          return [...name.instrs, objectOperation(b, "get", [p, name.key, p], r)];
-        },
-        (fn) => (r) => getPrototype(b.functionOperations, fn, r),
-        CARRIER,
-      )(result);
-    return whereSourceClosure(
-      b.functionOperations,
-      target,
-      ordinaryConstruct(b.functionOperations, instr, target, call, newTarget, read),
-      (r) => b.abort(instr, "a forwarded proxy with a built-in constructor", r),
+    const invoke = (fn: IrValueId, object: IrValueId, answer: IrValueId) => callWithList(fn, object)(vector)(answer);
+    return whereSourceClosure(f, target, ordinaryConstruct(f, instr, target, invoke, newTarget, readPrototype), (r) =>
+      b.abort(instr, "a forwarded proxy with a built-in constructor", r),
     );
   };
-  const invoke = (vector?: IrValueId): Arm => {
+  const construct = (vector: IrValueId): Arm => {
     const list = b.fresh();
     return internalMethod(b, instr, proxy, {
-      trap: construct ? "construct" : "apply",
+      trap: "construct",
       resultType: CARRIER,
-      prepare: vector === undefined ? arrayOfValues(b, args, list) : argumentArray(b, vector, undefined, list),
-      operands: construct ? [list, newTarget] : [self, list],
+      prepare: argumentArray(b, vector, undefined, list),
+      operands: [list, newTarget],
       called: (_target, answer, r) =>
-        construct
-          ? b.answeringProxies.splitKinds(
-              instr,
-              answer,
-              (kind) => IS_OBJECT[kind],
-              (s) => [carried(answer, s)],
-              () => (s) => typeErrorAnswer(b, instr, "Proxy construct trap must return an object", s),
-              r,
-              CARRIER,
-            )
-          : [carried(answer, r)],
+        b.answeringProxies.splitKinds(
+          instr,
+          answer,
+          (kind) => IS_OBJECT[kind],
+          (s) => [carried(answer, s)],
+          () => (s) => typeErrorAnswer(b, instr, "Proxy construct trap must return an object", s),
+          r,
+          CARRIER,
+        ),
       forward: (target) => forward(target, vector),
     });
   };
-  const collected = reflect ? withArgumentList(b, instr, reflect.arrayLike, false, invoke) : invoke();
-  const checked: Arm =
-    reflect?.newTarget === undefined
-      ? collected
-      : (r) => {
-          const other = proxyBase(b, instr, newTarget);
-          return [...other.instrs, ...whereConstructor(b.functionOperations, instr, other.base, collected, invalid)(r)];
-        };
-  const check = construct ? whereConstructor : whereFunction;
-  return (r) => [...instrs, ...check(b.functionOperations, instr, base, checked, invalid)(r)];
+  /** `then` where the innermost target of `value` is a constructor. */
+  const whereBaseConstructs =
+    (value: IrValueId, then: Arm): Arm =>
+    (r) => {
+      const { base, instrs } = proxyBase(b, instr, value);
+      return [...instrs, ...whereConstructor(f, instr, base, then, notConstructor)(r)];
+    };
+  const collected = withList(construct);
+  return whereBaseConstructs(proxy, newTarget === proxy ? collected : whereBaseConstructs(newTarget, collected));
 }

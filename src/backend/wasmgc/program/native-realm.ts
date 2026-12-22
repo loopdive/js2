@@ -721,6 +721,7 @@ function reserveKernelResources(
     errorDependencies: pack.substrate.errorDependencies,
     closures: population.closures,
     ...(arrays ? { arrayDefine: arrays.define } : {}),
+    ...(proxies ? { proxies } : {}),
   };
   const descriptors = reserveNativeObjectDescriptorResources(
     tx,
@@ -747,6 +748,7 @@ function reserveKernelResources(
     ...(derivedConstructorBag ? { derivedConstructor: derivedConstructorBag } : {}),
     ...(iterators ? { iterator: iterators } : {}),
     ...(promises ? { promise: promises.carrier } : {}),
+    ...(proxies ? { proxies } : {}),
     algorithms: {
       ...regexpAccessors?.algorithms,
       ...collections?.algorithms,
@@ -959,6 +961,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...population,
     arrayIndexKey: k.arrays?.indexKey,
     generators: k.generators,
+    proxies: k.proxies,
     kernel: k.kernel,
     bigints: k.bigints,
     sourceObjects: k.sourceObjects.served,

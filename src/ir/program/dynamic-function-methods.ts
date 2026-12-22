@@ -15,7 +15,7 @@ import {
   IR_CLOSURE_ARGUMENT_LIST,
   IR_CLOSURE_BIND,
 } from "../core/closure-invocation-callables.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { BuiltinCall, Call } from "./builtin-method-algorithms.js";
 import { functionPrototypeMethodId, type FunctionPrototypeMethod } from "./builtin-prototype-keys.js";
 import {
   bindsFunctions,
@@ -23,22 +23,28 @@ import {
   functionMethodTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { byProxy, objectStatic, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { I32, type Arm } from "./dynamic-value-chains.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import { unlessStringObject } from "./own-property-guards.js";
 import {
   argumentCount,
   argumentOf,
   callSpliced,
   closureCall,
-  getNamed,
   realmCall,
   typeErrorAnswer,
 } from "./dynamic-realm-calls.js";
 import { readArrayLikeLength } from "./dynamic-array-like.js";
 import { nonNegative } from "./dynamic-number-steps.js";
-import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import {
+  IS_OBJECT,
+  MEMBER_ACCESS_ARM,
+  objectKinds,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
 import { FUNCTION_CONSTRUCTOR_KIND } from "../../shared/contracts/function-constructor-kind.js";
 
@@ -61,11 +67,10 @@ const LIST_LIMIT = 10_000;
 
 /** `then` where the call's `this` is callable, else a TypeError, into `result` (IsCallable(func), `apply`'s and `bind`'s step 2). */
 function whereCallable(b: ObjectStaticBuilders, call: BuiltinCall, then: Arm, result: IrValueId): IrInstr[] {
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    kind === "function"
-      ? then(r)
-      : typeErrorAnswer(b, call.instr, "Function.prototype method called on a value that is not a function", r);
-  return b.kindChain(call.instr, call.receiver, result, arm, b.kinds.kindsOf(call.receiver), CARRIER);
+  const callable = b.callable(call.instr, call.receiver);
+  const notCallable: Arm = (r) =>
+    typeErrorAnswer(b, call.instr, "Function.prototype method called on a value that is not a function", r);
+  return [...callable.instrs, b.branch(callable.cond, then, notCallable, result, CARRIER)];
 }
 
 /** §20.2.3.3 Function.prototype.call(thisArg, ...args): Call(`this`, thisArg, the vector's elements after it). */
@@ -235,7 +240,7 @@ export function seedBoundFunction(
 function boundLength(b: ObjectStaticBuilders, call: BuiltinCall, vector: IrValueId, result: IrValueId): IrInstr[] {
   const { instr, receiver } = call;
   const [value, has, count, one, after, bound] = Array.from({ length: 6 }, b.fresh);
-  const length = getNamed(b, receiver, "length", value);
+  const length = getNamedOf(b, receiver, "length", value);
   const remaining = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     if (kind !== "number") return [numberConst(0, r)];
     const [target, whole, left] = [b.fresh(), b.fresh(), b.fresh()];
@@ -252,7 +257,7 @@ function boundLength(b: ObjectStaticBuilders, call: BuiltinCall, vector: IrValue
     numberConst(1, one),
     { kind: "binary", op: "f64.sub", lhs: count, rhs: one, result: after, resultType: F64 },
     ...nonNegative(b, after, bound),
-    ...b.selectorCall("js.object.has-own", [receiver, length.key], 0, has),
+    ...ownsProperty(b, instr, receiver, length.key)(has),
     b.branch(
       has,
       (r) => [length.get, ...b.kindChain(instr, value, r, remaining, b.kinds.kindsOf(value), F64)],
@@ -263,10 +268,27 @@ function boundLength(b: ObjectStaticBuilders, call: BuiltinCall, vector: IrValue
   ];
 }
 
+/** §7.3.13 HasOwnProperty(`object`, `key`), a Boolean: a proxy's is whether its [[GetOwnProperty]] answers one. */
+const ownsProperty = (b: ObjectStaticBuilders, instr: Call, object: IrValueId, key: IrValueId): Arm =>
+  byProxy(
+    b,
+    instr,
+    object,
+    (proxy) => (r) => {
+      const descriptor = b.fresh();
+      return [
+        ...objectStatic(b, instr, "getOwnPropertyDescriptor", [proxy, key], descriptor),
+        ...b.anyKind(instr, objectKinds(b.admitted), descriptor, r),
+      ];
+    },
+    (ordinary) => (r) => b.selectorCall("js.object.has-own", [ordinary, key], 0, r),
+    BOOLEAN,
+  );
+
 /** Steps 7–9: "bound " followed by Get(target, "name") where it is a String, else "bound ". */
 function boundName(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const value = b.fresh();
-  const name = getNamed(b, call.receiver, "name", value);
+  const name = getNamedOf(b, call.receiver, "name", value);
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     if (kind !== "string") return [b.text("bound ", r)];
     const [prefix, text] = [b.fresh(), b.fresh()];

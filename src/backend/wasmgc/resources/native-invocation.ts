@@ -615,7 +615,8 @@ function entries(
 
 /**
  * Bodies are shared canonical recipes; only the existing unit owner supplies lifted slots. (#7354 P1)
- * `builtinMethods`: the realm holds built-in methods a program can call through a value (`ClosureInvocationFailure`).
+ * `builtinMethods`: the realm holds built-in methods a program can call through a value (`ClosureInvocationFailure`);
+ * (#8602) `proxies`: its proxy carrier, if it holds proxies.
  */
 export function fillNativeInvocationResources(
   tx: PhysicalModuleReservations,
@@ -623,6 +624,7 @@ export function fillNativeInvocationResources(
   callables: NativeSourceClosureCallables,
   exception: TagReservation | TagImportReservation,
   builtinMethods = false,
+  proxies?: TypeReservation,
 ): InvocationContextSlots {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate fill");
@@ -671,6 +673,7 @@ export function fillNativeInvocationResources(
       ? { builtinRootTypeIdx: owner.layout.rootTypeIdx ?? fail("dispatch needs the source wrapper root") }
       : {}),
     ...(pack.builtinCaller ? { builtinCaller: builtinCallerArm(tx, pack, pack.builtinCaller) } : {}),
+    ...(proxies ? { proxyTypeIdx: tx.physicalIndex(proxies) } : {}),
   };
   if (owner.borrowedSubstrate.value === undefined) fillNativeInvocationSubstrateResources(tx, owner.substrate);
   else requireCompletedNativeInvocationSubstrate(tx, owner.substrate, substrateDependencies(owner.dependencies));

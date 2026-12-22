@@ -5,11 +5,16 @@
  */
 import {
   buildIsProxyDefinition,
+  buildProxyCallableDefinition,
   buildProxyCreateDefinition,
   buildProxySlotDefinition,
   createProxyCarrierType,
 } from "../../../runtime/wasmgc/values/proxy-realm-bodies.js";
-import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
+import type {
+  FunctionReservation,
+  PhysicalModuleReservations,
+  TypeReservation,
+} from "../../../wasm/physical/module-reservations.js";
 
 const EXT = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -25,6 +30,7 @@ export const reserveNativeRealmProxies = (tx: PhysicalModuleReservations, key: s
 export interface ProxyDependencies {
   /** Where the realm holds proxies: their carrier. */
   readonly proxies?: TypeReservation;
+  readonly kernel: { readonly functions: { readonly match: FunctionReservation } };
 }
 
 function carrier({ proxies }: ProxyDependencies, tx: PhysicalModuleReservations): number {
@@ -49,5 +55,15 @@ export const PROXY_ROWS = {
   "js.object.proxy-handler": {
     signature: { params: [EXT], results: [EXT] },
     body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxySlotDefinition(carrier(d, tx), "handler"),
+  },
+  "js.object.proxy-callable": {
+    signature: { params: [EXT], results: [I32] },
+    // `match` answers a function value's ordinal, 0 for any other value.
+    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) =>
+      buildProxyCallableDefinition(carrier(d, tx), [
+        { op: "call", funcIdx: d.kernel.functions.match.handle },
+        { op: "i32.const", value: 0 },
+        { op: "i32.ne" },
+      ]),
   },
 } as const;

@@ -147,7 +147,7 @@ function requireCallback(
   whole: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const callable = b.holds(instr, callback.value, ["function"]);
+  const callable = b.callable(instr, callback.value);
   const invalid: Arm = (r) => typeErrorAnswer(b, instr, "The collection's callback is not a function", r);
   return [...callback.instrs, ...callable.instrs, b.branch(callable.cond, whole, invalid, result, CARRIER)];
 }
@@ -338,7 +338,7 @@ function addEntries(
   const name = adderName(collection);
   const adder = b.fresh();
   const read = getNamed(b, target, name, adder);
-  const callable = b.holds(instr, adder, ["function"]);
+  const callable = b.callable(instr, adder);
   const [builtin, pristine] = [b.fresh(), b.fresh()];
   const add = (args: readonly IrValueId[]): IrInstr[] => [
     b.branch(

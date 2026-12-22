@@ -96,7 +96,7 @@ export function stringReplace(
     carried(needleText, needle),
   ];
   if (replacement === undefined) return [...conversions, ...templated(result)];
-  const callable = b.holds(instr, replacement, ["function"]);
+  const callable = b.callable(instr, replacement);
   return [
     ...conversions,
     ...(callable.known === false

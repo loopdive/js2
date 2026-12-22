@@ -1,0 +1,84 @@
+---
+id: 8602
+title: "IR path: a proxy of a function is callable wherever a built-in takes or calls a function"
+status: in-progress
+sprint: current
+created: 2026-12-22
+updated: 2026-12-22
+priority: high
+horizon: m
+feasibility: medium
+reasoning_effort: medium
+task_type: bugfix
+area: ir
+goal: ir-full-coverage
+parent: 7354
+assignee: ttraenkler/session-f
+depends_on: [8541]
+related: [7557, 8039, 8158, 8254, 8578]
+# 2026-12-22 (#8602): +2 lines. The one fill of ToPropertyDescriptor names the realm's callable test for proxies.
+loc-budget-allow:
+  - src/backend/wasmgc/resources/native-source-objects.ts
+---
+
+# IR path: callable proxies as callbacks
+
+## Problem
+
+`new Map([[1, 2]]).forEach(new Proxy(function () {}, {}))` throws a TypeError on the Prepared path. A proxy has [[Call]]
+where its target has one (§10.5.14 step 7), so every built-in that takes a function takes such a proxy.
+
+**Measured on main 28ebd46b, 2026-12-22** (standalone, Prepared, one small program per row, the callback a proxy with
+an `apply` trap, the answer compared with node):
+
+| Built-in | Answer |
+| --- | --- |
+| `Map.prototype.forEach`, `Set.prototype.forEach` | wrong (TypeError) |
+| `map`, `filter`, `forEach`, `some`, `every`, `find`, `findIndex`, `reduce`, `reduceRight`, `sort` of an Array | wrong (TypeError) |
+| `Array.from`, `%TypedArray%.from`, `map`, `filter`, `sort` of a TypedArray | wrong (TypeError) |
+| `JSON.parse` with a reviver | wrong (the reviver is ignored) |
+| `new Promise(executor)`; the `set` that `new Map(list)` calls | wrong (TypeError) |
+| `get` of a property descriptor | wrong (TypeError) |
+| `valueOf`, `toString`, `@@iterator`, `next` | wrong |
+| `bind`, `String.prototype.replace`, `toJSON` | named abort |
+
+## Cause
+
+Two decisions are written at each site for function values alone.
+
+- **"Is it callable?"** is `holds(value, ["function"])` or the intrinsic `js.value.is_function` at 17 sites. Both answer
+  `false` for a proxy, which is a kind of its own.
+- **"Call it"** goes to the program's closure dispatcher, whose last arm knows built-ins and else throws "Value is not
+  callable". Only a call written in the source is split into a proxy arm first (`expandInvocation`), and
+  `Function.prototype.call` and `Reflect.apply` each repeat that split.
+
+## Implementation Plan
+
+One answer for each decision, below the sites.
+
+- **Call.** The dispatcher's built-in arm accepts a proxy too and hands it to the realm's built-in caller
+  (`dynamic-builtin-call.ts`), whose first arm is the proxy's [[Call]] (`proxyCall`,
+  `dynamic-proxy-invocation.ts`). Every call that reaches the dispatcher runs the `apply` trap: a callback, a conversion
+  method, a trap that is a proxy, the target of a bound function. A program that holds `Proxy` therefore has the built-in
+  caller (`callsBuiltinsThroughValues`).
+- **Is callable.** `callable(instr, value)` beside `holds` in `dynamic-value-chains.ts`: the function test, and where the
+  value may be a proxy the new realm contract `js.object.proxy-callable`, which walks to the innermost target. All 17
+  sites ask it.
+- **What goes away.** The call half of `expandInvocation`, the proxy split in `Function.prototype.call`'s rung and in
+  `Reflect.apply`, and the two argument forms of `proxyInvoke`: its call and its construction become two functions over
+  one argument vector.
+- **Boundaries.** `src/runtime/wasmgc/values/proxy-realm-bodies.ts` (body), `native-realm-proxies.ts` (row),
+  `closure-method-body.ts` (dispatcher arm).
+
+**Left out:** `instanceof` a proxy (its `prototype` read and `@@hasInstance`, issue 8589), a proxy as the
+constructor of a species, `JSON.stringify` with a replacer (missing for every function).
+
+### Acceptance criteria
+
+- Each row of the table agrees with node, or is listed under Result with its reason.
+- A proxy whose target is not callable is a TypeError where a function is required and is ignored where a non-callable
+  is ignored (`then`, a reviver).
+- A program with neither `Proxy` nor `JSON.parse` compiles to the same bytes (`JSON.parse` now tests its reviver in the
+  IR, so the realm body no longer does).
+- No file that creates a Proxy loses a pass.
+- Quality: no site tests for a proxy to decide whether to call it.

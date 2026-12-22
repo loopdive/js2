@@ -26,7 +26,7 @@ const NAME = "Promise.prototype.finally";
 const finallyMethod: Algorithm = (b, { instr, receiver: promise, args }, result) => {
   const onFinally = operand(b, instr, args[0]);
   const object = holdsObject(b, instr, promise);
-  const callable = b.holds(instr, onFinally.value, ["function"]);
+  const callable = b.callable(instr, onFinally.value);
   const ctor = b.fresh();
   const invoke = (onFulfilled: IrValueId, onRejected: IrValueId, r: IrValueId): IrInstr[] =>
     invokeThen(b, instr, NAME, promise, [onFulfilled, onRejected], r);

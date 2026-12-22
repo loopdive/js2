@@ -45,17 +45,11 @@ export function split(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValu
       ...callbackCall(b, instr, "String.prototype.split", method, separator, [receiver, arg.value], r),
     ];
   };
-  const present: Arm = (r) =>
-    b.splitKinds(
-      instr,
-      method,
-      (k) => k === "function",
-      invoke,
-      () => (s) => typeErrorAnswer(b, instr, "Symbol.split is not callable", s),
-      r,
-      CARRIER,
-      b.admitted,
-    );
+  const callable = b.callable(instr, method);
+  const present: Arm = (r) => [
+    ...callable.instrs,
+    b.branch(callable.cond, invoke, (s) => typeErrorAnswer(b, instr, "Symbol.split is not callable", s), r, CARRIER),
+  ];
   return [
     ...b.splitKinds(
       instr,

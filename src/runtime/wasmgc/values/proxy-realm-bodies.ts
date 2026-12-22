@@ -33,6 +33,20 @@ export const buildIsProxyDefinition = (proxyTypeIdx: number): Definition => ({
   body: [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "ref.test", typeIdx: proxyTypeIdx }],
 });
 
+/**
+ * (#8602) Widens the i32 test on the stack by "or the externref `local` holds a proxy", where the realm holds proxies:
+ * a function's place takes a proxy too, whose [[Call]] the realm's built-in caller runs.
+ */
+export const orProxyTest = (local: number, proxyTypeIdx: number | undefined): Instr[] =>
+  proxyTypeIdx === undefined
+    ? []
+    : [
+        { op: "local.get", index: local },
+        { op: "any.convert_extern" },
+        { op: "ref.test", typeIdx: proxyTypeIdx },
+        { op: "i32.or" },
+      ];
+
 /** `(externref, externref) -> externref`: §10.5.14 ProxyCreate's new proxy of target param 0 and handler param 1. */
 export const buildProxyCreateDefinition = (proxyTypeIdx: number): Definition => ({
   locals: [],
@@ -48,4 +62,32 @@ export const buildProxyCreateDefinition = (proxyTypeIdx: number): Definition => 
 export const buildProxySlotDefinition = (proxyTypeIdx: number, field: keyof typeof PROXY_FIELD): Definition => ({
   locals: [],
   body: [...proxy(proxyTypeIdx), { op: "struct.get", typeIdx: proxyTypeIdx, fieldIdx: PROXY_FIELD[field] }],
+});
+
+/**
+ * (#8602) `(externref) -> i32`: IsCallable(param 0). `isFunction` answers for a value that is no proxy; a proxy has
+ * [[Call]] where its target has it (§10.5.14 step 7), so param 0 walks to the innermost target first.
+ */
+export const buildProxyCallableDefinition = (proxyTypeIdx: number, isFunction: readonly Instr[]): Definition => ({
+  locals: [],
+  body: [
+    {
+      op: "loop",
+      blockType: { kind: "empty" },
+      body: [
+        ...buildIsProxyDefinition(proxyTypeIdx).body,
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            ...buildProxySlotDefinition(proxyTypeIdx, "target").body,
+            { op: "local.set", index: 0 },
+            { op: "br", depth: 1 },
+          ],
+        },
+      ],
+    },
+    { op: "local.get", index: 0 },
+    ...isFunction,
+  ],
 });
