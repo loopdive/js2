@@ -16059,6 +16059,11 @@
       "layer": "wasm-model"
     },
     {
+      "path": "src/wasm/model/neutral-instructions.ts",
+      "state": "clean",
+      "layer": "wasm-model"
+    },
+    {
       "path": "src/wasm/model/module-records.ts",
       "state": "clean",
       "layer": "wasm-model"
@@ -16100,6 +16105,11 @@
     },
     {
       "path": "src/wasm/physical/module-reservations.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
+    },
+    {
+      "path": "src/wasm/physical/neutral-to-gc.ts",
       "state": "clean",
       "layer": "wasm-physical"
     },
@@ -19084,6 +19094,11 @@
     },
     {
       "path": "src/ir/program/dynamic-buffer.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-buffer-slice.ts",
       "state": "clean",
       "layer": "ir-program"
     },

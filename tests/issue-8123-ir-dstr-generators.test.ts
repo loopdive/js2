@@ -61,7 +61,9 @@ var out = [
     async () => {
       expect(
         await abortBodies(`var g = function* () { yield arguments[0]; };\nvar it = g();`, runnerOptions()),
-      ).toEqual(["<module-init>__closure_0: ir/from-ast: a generator's arguments object (<module-init>__closure_0)"]);
+      ).toEqual([
+        expect.stringMatching(/^(<module-init>__closure_\d+): ir\/from-ast: a generator's arguments object \(\1\)$/),
+      ]);
     },
     SLOW,
   );

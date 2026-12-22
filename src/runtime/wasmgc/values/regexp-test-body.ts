@@ -6,6 +6,7 @@
  */
 import { RE_FLAG_G, RE_FLAG_Y } from "../../contracts/regexp-bytecode.js";
 import type { FuncHandle, Instr, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import {
   RE_FIELD_CLASS_TABLE,
   RE_FIELD_FLAGS,
@@ -15,7 +16,12 @@ import {
 } from "./regexp-carrier-layouts.js";
 import { i32Const as int, localGet as get, localSet as set } from "./emit-idioms.js";
 import { regExpFlagSet } from "./regexp-shared-instrs.js";
-import { NATIVE_STR_FIELD_DATA, NATIVE_STR_FIELD_LEN, NATIVE_STR_FIELD_OFF, nativeStrField } from "./string-layouts.js";
+import {
+  NATIVE_STR_FIELD_DATA,
+  NATIVE_STR_FIELD_LEN,
+  NATIVE_STR_FIELD_OFF,
+  flatStringField,
+} from "./string-layouts.js";
 import { hasIndexedAlternativeProgram } from "./regexp-indexed-alternatives.js";
 import { andThen, eqz, sel } from "./regexp-pattern-compiler/dsl.js";
 
@@ -108,9 +114,11 @@ export function emitRegExpBuiltinExec(
     ...field(regexp, carrier, RE_FIELD_PROG),
     ...field(regexp, carrier, RE_FIELD_CLASS_TABLE),
     get(slots),
-    ...nativeStrField(subject, flatString, NATIVE_STR_FIELD_DATA),
-    ...nativeStrField(subject, flatString, NATIVE_STR_FIELD_OFF),
-    ...nativeStrField(subject, flatString, NATIVE_STR_FIELD_LEN),
+    ...neutralToGc([
+      ...flatStringField(subject, flatString, NATIVE_STR_FIELD_DATA),
+      ...flatStringField(subject, flatString, NATIVE_STR_FIELD_OFF),
+      ...flatStringField(subject, flatString, NATIVE_STR_FIELD_LEN),
+    ]),
     get(stateful),
     {
       op: "if",

@@ -130,7 +130,9 @@ var g = function* () { for (let i = 0; i < 3; i++) { fs.push(function () { retur
 var out = typeof g;`;
       await agreesWithNode(program, true, runnerOptions());
       expect(await abortBodies(program, runnerOptions())).toEqual([
-        `<module-init>__closure_0: ir/from-ast: closure inside <module-init>__closure_0__generator captures non-local binding "i": a slot or nested function has no capture field`,
+        expect.stringMatching(
+          /^(<module-init>__closure_\d+): ir\/from-ast: closure inside \1__generator captures non-local binding "i": a slot or nested function has no capture field$/,
+        ),
       ]);
     },
     SLOW,

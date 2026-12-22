@@ -689,8 +689,7 @@ export function lowerIrFunctionBody<S, Slot>(
     }
   }
 
-  // Effect-aware nested stackification is isolated so this backend driver
-  // only supplies the lexical schedule it already computed above.
+  // Reuses the lexical schedule and effects computed above.
   stackifyMovableNestedValues({
     crossBlock,
     needsLocal,
@@ -700,6 +699,7 @@ export function lowerIrFunctionBody<S, Slot>(
     definitionPoints: lexicalDefPoints,
     usePoints: lexicalUsePoints,
     instructionsByRegion: lexicalInstrsByRegion,
+    effects: instrEffects,
   });
   // --- local allocation ---------------------------------------------------
   // Stable order: scan blocks then instrs. Every `needsLocal` value gets one
