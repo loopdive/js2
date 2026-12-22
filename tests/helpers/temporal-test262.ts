@@ -19,14 +19,17 @@ function variants(source: string): string[] {
   return strictRerun === undefined ? [primary.source] : [primary.source, strictRerun.source];
 }
 
-/** The files below the directory of `type` that fail, by path, each with its error. */
-export function failingTemporalFiles(type: string): { count: number; failures: Record<string, string> } {
+/** The files that fail in the directory of `type`, by path, each with its error. */
+export function failingTemporalFiles(
+  type: string,
+  { recursive } = { recursive: true },
+): { count: number; failures: Record<string, string> } {
   const library = new Script(
     `(() => { "use strict"; ${linkedTemporalLibrary()}
     Object.defineProperty(globalThis, "Temporal", { value: Temporal, writable: true, configurable: true }); })()`,
   );
   const directory = new URL(`${type}/`, ROOT);
-  const files = (readdirSync(directory, { recursive: true }) as string[]).filter((path) => path.endsWith(".js")).sort();
+  const files = (readdirSync(directory, { recursive }) as string[]).filter((path) => path.endsWith(".js")).sort();
   const failures: Record<string, string> = {};
   for (const file of files) {
     for (const source of variants(readFileSync(new URL(file, directory), "utf8"))) {

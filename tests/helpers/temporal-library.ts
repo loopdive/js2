@@ -46,6 +46,7 @@ export const TEMPORAL_MODULES = [
   "instant",
   "plain-time",
   "plain-date",
+  "now",
   "index",
 ] as const;
 
