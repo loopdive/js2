@@ -280,3 +280,45 @@ merged with main `f1df84e337`:
   that calls `Math.sin` now aborts when it is called.
 - Ten of the eleven new test programs fail before the fix. The eleventh (an
   aliased `Math`, a computed key and `apply`) pins what already held.
+
+### After the third review (2026-12-22)
+
+The third review found that the ownership above did not hold for generator
+function expressions. The body of `var g = function* () { yield Math.cos(1) +
+Math.random(); }` is a function lifted out of the generator's closure, with no
+declaration of its own. Its refusal went to the terminal unit: the program was
+refused in top-level code, and the enclosing declaration got the abort body
+inside one. Main runs these programs.
+
+The fix is the plan's point "A lifted body's source function is its unit's
+parent". It covers every site that lifts a body:
+
+| site | recorded source function |
+|---|---|
+| closures: arrows, function expressions, object methods, accessors, function-local declarations with the dynamic contract (`lowerClosureExpressionWithSignature`) | the unit's own declaration (before this fix too) |
+| typed nested declarations (`lowerNestedFunctionDeclaration`) | the unit's own declaration (before too) |
+| the body of a generator expression, declaration or method (`lowerGeneratorClosureStart`) | the generator (before: the terminal unit) |
+| a callable's trampoline, a class's included (`emitSourceCallableObject`) | the function that makes the value (before: the terminal unit) |
+| the initializer's chunks, the realm's built-in caller, the shared ToPrimitive helpers | none: top-level code |
+
+A default parameter is lowered in its function's entry, and an async body
+refuses in its enclosing function; neither is lifted apart. The refusals raised
+while the lowered values are legalized had the same wrong owner and ask the
+same `sourceFunctionOf` now.
+
+- Programs: 766, each against node, on main `e5731fa4c2` and on the branch
+  merged with it: the 610 of the second and third reviews, the
+  55 of the first review, the 68 written for the second fix and 33 new ones
+  (generators and other bodies in every kind of maker). 549 agree on main; all
+  549 agree here, and 660 in total.
+- test262, Prepared path, `--target standalone`, the same 179 files (runs
+  `mathrev7` and `mathrev8`, 16:17-16:23 UTC, on the same merge): 156 pass, 13
+  compile_error, 10 fail, against 155 / 13 / 11 in `mathrev3` and `mathrev4`.
+  No pass is lost; `function/S13.2.2_A8_T2` fail -> pass comes with the merge
+  of main, since the fix alone on main `b7834ae670` (runs `mathrev5` and
+  `mathrev6`) gives the same 179 verdicts as before.
+- Of the 20 new tests, twelve fail before the fix (a generator expression made
+  by ten kinds of code, a generator body refused in the legalization, the abort
+  body's name). The other eight pin the bodies that already had an owner.
+- Not changed: a class generator method outside any function, like every other
+  body no function encloses, still refuses the program, on main too.
