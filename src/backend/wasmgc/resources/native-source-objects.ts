@@ -293,13 +293,16 @@ function heldObject(
     ? readBuiltinRealmGlobal(d, object.global)
     : [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
 }
+/** The types of the program's strings. */
+const stringLayout = (tx: PhysicalModuleReservations, kernel: NativeBuiltinFunctionReservations) =>
+  nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
 /** (#7561) The wrapper methods `wrapper-data` answers, in `WRAPPER_DATA` order, and V8's wrong-receiver message. */
 const WRAPPER_METHODS = ["valueOf", "toString"] as const;
 const wrapperMethodMessage = (kind: string, method: string) =>
   kind + ".prototype." + method + " requires that 'this' be a " + kind;
 /** (#7561) The realm's held wrapper kinds, with their representation (`SLOT`). */
 function wrapperKinds({ values, kernel, wrappers }: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
-  const anyStrTypeIdx = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx;
+  const anyStrTypeIdx = stringLayout(tx, kernel).anyStrTypeIdx;
   return {
     ...realmWrapperRepresentation(values, anyStrTypeIdx),
     kinds: wrappers ? realmWrapperKinds(tx, wrappers) : [],
@@ -310,7 +313,7 @@ function parseNumberBindings(
   { kernel, flatten }: NativeSourceObjectDependencies,
   tx: PhysicalModuleReservations,
 ): ParseNumberBindings {
-  const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
+  const layout = stringLayout(tx, kernel);
   const flat = flattenStringParam(layout.anyStrTypeIdx, flatten.flatten.handle);
   return {
     nativeStrTypeIdx: layout.nativeStrTypeIdx,
@@ -503,11 +506,7 @@ const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
 const stringAffixRow = (affix: StringAffix): Row => ({
   signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
   body: ({ kernel, flatten }, tx) =>
-    buildStringAffixDefinition(
-      nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-      flatten.flatten.handle,
-      affix,
-    ),
+    buildStringAffixDefinition(stringLayout(tx, kernel), flatten.flatten.handle, affix),
 });
 /** Adapt the realm's external carrier to the Unicode mapper's native string reference. */
 const stringCaseRow: Row = {
@@ -519,7 +518,7 @@ const stringCaseRow: Row = {
       { op: "value.to_object" },
       {
         op: "object.as",
-        type: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+        type: stringLayout(tx, kernel).anyStrTypeIdx,
       },
       { op: "call", funcIdx: fn! },
       { op: "value.from_object" },
@@ -530,7 +529,7 @@ const stringCaseRow: Row = {
 const STRING_INDEX_OF = {
   signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
   body: ({ kernel, flatten }, tx) => {
-    const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
+    const layout = stringLayout(tx, kernel);
     return buildStringIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
   },
 } as const satisfies Pick<OwnHelper, "signature" | "body">;
@@ -658,11 +657,7 @@ const ROWS = {
   "js.object.bigint-from-string": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten, bigints }, tx) =>
-      buildBigIntFromStringDefinition(
-        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-        flatten.flatten.handle,
-        bigIntCarriers(bigints),
-      ),
+      buildBigIntFromStringDefinition(stringLayout(tx, kernel), flatten.flatten.handle, bigIntCarriers(bigints)),
   },
   "js.object.is-bigint": { binds: ({ bigints }) => bigints.isBigInt },
   "js.object.bigint-from-number": {
@@ -675,17 +670,13 @@ const ROWS = {
       {
         name: "bigint-format-narrow",
         signature: { params: [I64, I32], results: [EXTERNREF] },
-        body: ({ kernel }, tx) =>
-          buildI64ToStringRadixDefinition(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
+        body: ({ kernel }, tx) => buildI64ToStringRadixDefinition(stringLayout(tx, kernel)),
       },
       {
         name: "bigint-format-wide",
         signature: { params: [ANYREF, I32], results: [EXTERNREF] },
         body: ({ kernel, bigints }, tx) =>
-          buildWideBigIntToStringRadixDefinition(
-            nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-            bigIntCarriers(bigints),
-          ),
+          buildWideBigIntToStringRadixDefinition(stringLayout(tx, kernel), bigIntCarriers(bigints)),
       },
     ],
     body: ({ bigints }, _tx, _helpers, [narrow, wide]) =>
@@ -832,11 +823,7 @@ const ROWS = {
   "js.object.string-char-code-at": {
     signature: { params: [EXTERNREF, I32], results: [F64] },
     body: ({ kernel, flatten }, tx) =>
-      buildStringCharCodeAtDefinition(
-        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-        flatten.flatten.handle,
-        true,
-      ),
+      buildStringCharCodeAtDefinition(stringLayout(tx, kernel), flatten.flatten.handle, true),
   },
   "js.object.string-index-of": STRING_INDEX_OF,
   "js.object.string-split": {
@@ -846,7 +833,7 @@ const ROWS = {
       if (!arrays?.indexKey || indexOf === undefined) fail("missing String split operands");
       return buildStringSplitDefinition(
         {
-          strings: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+          strings: stringLayout(tx, kernel),
           flatten: flatten.flatten.handle,
           createArray: arrays.create.handle,
           indexKey: arrays.indexKey.handle,
@@ -859,14 +846,14 @@ const ROWS = {
   "js.object.string-last-index-of": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
     body: ({ kernel, flatten }, tx) => {
-      const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
+      const layout = stringLayout(tx, kernel);
       return buildStringLastIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
     },
   },
   "js.object.string-substring": {
     signature: { params: [EXTERNREF, I32, I32], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) => {
-      const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
+      const layout = stringLayout(tx, kernel);
       return buildStringSubstringDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
     },
   },
@@ -874,19 +861,12 @@ const ROWS = {
   "js.object.string-ends-with": stringAffixRow("end"),
   "js.object.string-repeat": {
     signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
-    body: ({ kernel, flatten }, tx) =>
-      buildStringRepeatDefinition(
-        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-        flatten.flatten.handle,
-      ),
+    body: ({ kernel, flatten }, tx) => buildStringRepeatDefinition(stringLayout(tx, kernel), flatten.flatten.handle),
   },
   "js.object.string-primitive-index": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) => {
-      const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = nativeBuiltinFunctionRequestDependencies(
-        tx,
-        kernel.requests,
-      ).strings.layout;
+      const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = stringLayout(tx, kernel);
       const { undefinedGlobal } = nativeBuiltinFunctionOperands(tx, kernel);
       return buildStringPrimitiveIndexDefinition(
         {
@@ -904,11 +884,7 @@ const ROWS = {
   "js.object.string-to-lower": stringCaseRow,
   "js.object.string-trim": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel, flatten }, tx) =>
-      buildStringTrimDefinition(
-        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-        flatten.flatten.handle,
-      ),
+    body: ({ kernel, flatten }, tx) => buildStringTrimDefinition(stringLayout(tx, kernel), flatten.flatten.handle),
   },
   "js.object.json-parse": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
@@ -1056,7 +1032,7 @@ const ROWS = {
     literals: [": "],
     body: (dependencies, tx) => {
       const d = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
-      const strings = nativeBuiltinFunctionRequestDependencies(tx, dependencies.kernel.requests).strings.layout;
+      const strings = stringLayout(tx, dependencies.kernel);
       return buildErrorToStringDefinition({
         get: dependencies.kernel.functions.get.handle,
         undefinedGlobal: d.undefinedGlobal,
@@ -1235,8 +1211,7 @@ const ROWS = {
   },
   "js.object.number-format-exact": {
     signature: { params: [F64, I32, I32], results: [EXTERNREF] },
-    body: ({ kernel }, tx) =>
-      buildNumberExactDecimalBody(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
+    body: ({ kernel }, tx) => buildNumberExactDecimalBody(stringLayout(tx, kernel)),
   },
   "js.object.wrapper-data": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [EXTERNREF] },
@@ -1294,13 +1269,11 @@ const ROWS = {
   },
   "js.object.string-buffer": {
     signature: { params: [F64], results: [EXTERNREF] },
-    body: ({ kernel }, tx) =>
-      buildStringBuffer(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
+    body: ({ kernel }, tx) => buildStringBuffer(stringLayout(tx, kernel)),
   },
   "js.object.string-buffer-put": {
     signature: { params: [EXTERNREF, F64, F64], results: [] },
-    body: ({ kernel }, tx) =>
-      buildStringBufferPut(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
+    body: ({ kernel }, tx) => buildStringBufferPut(stringLayout(tx, kernel)),
   },
   "js.object.own-names": ownKeyListRow("js.object.own-names"),
   "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
@@ -1312,7 +1285,7 @@ const ROWS = {
         ...nativeBuiltinFunctionOperands(tx, kernel),
         ownKeys: kernel.functions.ownKeys.handle,
         ownDescriptor: kernel.functions.ownDescriptor.handle,
-        anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+        anyStrTypeIdx: stringLayout(tx, kernel).anyStrTypeIdx,
         ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
       }),
   },
