@@ -366,6 +366,7 @@ export const WRAPPER_CONVERSIONS = {
  * global names are the realm's constructors (`realmConstructorOf` derives the IR value's answer from it).
  */
 export const realmConstructorId = (name: string): RealmConstructor | undefined => REALM_CONSTRUCTORS.get(name);
+export const REGEXP_ID = realmConstructorId("RegExp")!.id;
 
 const REALM_CONSTRUCTORS_BY_ID: ReadonlyMap<string, RealmConstructor> = new Map(
   [...REALM_CONSTRUCTORS.values()].map((ctor) => [ctor.id, ctor]),
