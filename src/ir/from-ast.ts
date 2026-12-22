@@ -588,7 +588,7 @@ import {
   isGeneratorFunction,
   type IrGeneratorLoweringOptions,
 } from "./async/generator-selection.js";
-import { carryPatternLeaves } from "./async/frame-pattern-leaves.js";
+import { framePatternLeaves, type PatternLeaves } from "./async/frame-pattern-leaves.js";
 import * as generatorClosures from "./async/generator-closures.js";
 import type { FrameKind } from "./async/generator-closures.js";
 
@@ -4092,10 +4092,9 @@ function lowerBindingPattern(pattern: ts.BindingPattern, source: IrValueId, isCo
   }
   // (#7928) A dynamic source reads each element by an ordinary [[Get]], at any depth.
   if (cx.builder.typeOf(source).kind === "dynamic") {
-    const lower = (bind: LeafBinder): void => lowerDynamicPattern(pattern, source, bind, cx);
     const bind = localLeafBinder(isConst, cx);
-    if (cx.funcKind === "generator" && cx.resolver?.iteratesByProtocol?.()) carryPatternLeaves(cx, bind, lower);
-    else lower(bind);
+    const inFrame = cx.funcKind === "generator" && cx.resolver?.iteratesByProtocol?.();
+    lowerDynamicPattern(pattern, source, inFrame ? framePatternLeaves(cx, bind) : { bind }, cx);
     return;
   }
   if (ts.isObjectBindingPattern(pattern)) {
@@ -4108,12 +4107,14 @@ function lowerBindingPattern(pattern: ts.BindingPattern, source: IrValueId, isCo
 }
 
 /** (#7928) Bind `pattern`'s leaves through `bind` from the dynamic `source`. */
-function lowerDynamicPattern(pattern: ts.BindingPattern, source: IrValueId, bind: LeafBinder, cx: LowerCtx): void {
-  lowerDynamicBindingPattern(
-    pattern,
-    source,
-    dynamicPatternHost(cx, (leaf) => (value) => bind(leaf, value)),
-  );
+function lowerDynamicPattern(
+  pattern: ts.BindingPattern,
+  source: IrValueId,
+  { bind, iterated }: PatternLeaves,
+  cx: LowerCtx,
+): void {
+  const host = dynamicPatternHost<BindingLeaf>(cx, (leaf) => (value) => bind(leaf, value));
+  lowerDynamicBindingPattern(pattern, source, { ...host, iterated });
 }
 
 /** (#8113) Assign `pattern`'s targets from the dynamic `source`, each through its reference's PutValue. */
@@ -4171,7 +4172,7 @@ function patternLoweringHost<Read>(
   };
 }
 
-type LeafBinder = (leaf: BindingLeaf, value: IrValueId) => void;
+export type LeafBinder = (leaf: BindingLeaf, value: IrValueId) => void;
 
 /** A leaf binds as its declaration binds a name, a redeclaration demoting like one. */
 function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
@@ -4312,7 +4313,7 @@ function lowerDeclarationPattern(d: PatternDeclaration, isConst: boolean, cx: Lo
   // (#7106 S5) A module-init `var` pattern writes its leaves' module globals.
   if (cx.moduleBindings && listBindsModuleInitGlobals(bindingDeclarationList(d), moduleInitScriptVarModel(cx))) {
     if (literalPlan) lowerPatternPlan(literalPlan, patternLoweringHost(cx, readsNoSource, moduleLeafBinder(cx)));
-    else lowerDynamicPattern(pattern, lowerDynamicStoreOperand(d.initializer, cx), moduleLeafBinder(cx), cx);
+    else lowerDynamicPattern(pattern, lowerDynamicStoreOperand(d.initializer, cx), { bind: moduleLeafBinder(cx) }, cx);
     return;
   }
   // (#3142 Slice 2) Any other top-level destructuring in the module-init
@@ -12050,7 +12051,7 @@ function forOfHeadStore(stmt: ts.ForOfStatement, cx: LowerCtx): (value: IrValueI
   if (isVarDeclarationList(init))
     return ts.isIdentifier(head)
       ? (value, bodyCx) => assignmentTargetReference(head, bodyCx)(value)
-      : (value, bodyCx) => lowerDynamicPattern(head, value, varLeafBinder(bodyCx), bodyCx);
+      : (value, bodyCx) => lowerDynamicPattern(head, value, { bind: varLeafBinder(bodyCx) }, bodyCx);
   const names = ts.isIdentifier(head) ? [head] : [...patternLeaves(head)].map((leaf) => leaf.name);
   // A head name the iterable reads is in its TDZ there (§14.7.5.6 step 2), a ReferenceError this lowering does not
   // raise.

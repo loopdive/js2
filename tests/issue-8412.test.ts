@@ -72,3 +72,16 @@ agrees(
 for (var q of g([5])) print(q);
 (async function () { const [s, t] = ["x", "y"]; await 0; print(s + t); })();`,
 );
+
+// A nested pattern closes its own iterator, so the rest of the pattern around it runs behind a `try` too.
+agrees(
+  "a name of a nested pattern read later in the pattern around it",
+  `function* g(z, o) {
+  var [[a], b = a, f = function () { return a; }] = z; yield b; print(a + f());
+  var { q: [r], s = r, [r]: t } = o; yield s; print(r + t);
+  for (const [[k], [m = k], n = k + m] of [[[1], []], [[2], [3]]]) { yield n; print(k + m); }
+  try { throw z; } catch ([[c], d = c]) { yield d; print(c); }
+}
+for (var q of g([[4]], { q: ["k"], k: "v" })) print(q);
+(async function (z) { const [[a, ...c], b = a + c.length] = z; await 0; print(a + b); })([[4, 5]]);`,
+);
