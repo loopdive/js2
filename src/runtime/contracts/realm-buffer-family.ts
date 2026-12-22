@@ -4,6 +4,8 @@
  * the catalog (`native-realm-catalog.ts`), the IR and the backend share. Semantic data only.
  */
 
+import type { RealmMethod } from "../../shared/contracts/realm-method.js";
+
 /** The buffers, `ArrayBuffer` and `DataView`. */
 export const BUFFER_CONSTRUCTORS = Object.freeze(["ArrayBuffer", "DataView"] as const);
 export type BufferConstructor = (typeof BUFFER_CONSTRUCTORS)[number];
@@ -49,6 +51,15 @@ export const DATA_VIEW_ACCESSES = Object.freeze(
   ),
 ) as Readonly<Record<DataViewMethod, { readonly selector: number; readonly stores: boolean }>>;
 export const DATA_VIEW_METHODS = Object.freeze(Object.keys(DATA_VIEW_ACCESSES) as DataViewMethod[]);
+export const DATA_VIEW_METHOD_ROWS: readonly RealmMethod[] = DATA_VIEW_METHODS.map((name) => [
+  name,
+  name.startsWith("set") ? 2 : 1,
+  ["ToIndex", "ToNumber", "ToBoolean", name.startsWith("set") ? "SetViewValue" : "GetViewValue"],
+]);
+
+/** (#8168) §25.1.5.1: ArrayBuffer.isView reads only its argument's internal slots. */
+export const ARRAY_BUFFER_STATICS: readonly RealmMethod[] = [[ARRAY_BUFFER_IS_VIEW, 1, []]];
+
 /** The realm contracts the buffers' functions serve. Kept here for the IR and the backend, as the RegExp list is. */
 export const BUFFER_CONTRACTS = Object.freeze([
   "js.object.to-index",
@@ -57,6 +68,8 @@ export const BUFFER_CONTRACTS = Object.freeze([
   "js.object.data-view-length",
   "js.object.data-view-get",
   "js.object.data-view-set",
+  "js.object.buffer-slice-length",
+  "js.object.buffer-slice-copy",
   "js.object.detach-array-buffer",
 ] as const);
 export type BufferContract = (typeof BUFFER_CONTRACTS)[number];
@@ -127,7 +140,7 @@ export const bufferGetterId = (owner: BufferAccessorOwner, name: string) => `%ge
  * feature test `ArrayBuffer.prototype.resize` reads it.
  */
 export const BUFFER_UNMODELLED: Readonly<Record<BufferAccessorOwner, readonly string[]>> = {
-  ArrayBuffer: ["slice", "transfer", "transferToFixedLength", "detached", "maxByteLength", "resizable"],
+  ArrayBuffer: ["transfer", "transferToFixedLength", "detached", "maxByteLength", "resizable"],
   DataView: ["getBigInt64", "getBigUint64", "getFloat16", "setBigInt64", "setBigUint64", "setFloat16"],
   TypedArray: [],
 };
