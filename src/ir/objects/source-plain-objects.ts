@@ -468,7 +468,8 @@ export function programObjects(
   // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
   // read its @@iterator), needs String.prototype held, but makes no String object.
   if (iteratesString) realmFamilies.add("stringIterator");
-  holdLazyIterators(realmFamilies, memberNames);
+  const holdsIterators = iteratorKey || namesArrayIterationKind || holdsNamedIterators(realmFamilies, methodValues);
+  if (holdsIterators) holdLazyIterators(realmFamilies, memberNames);
   const mayHoldStringObjects = wrappers.has("String");
   if (callsStringMethods || iteratesString) {
     wrappers.add("String");
@@ -484,6 +485,7 @@ export function programObjects(
     ...(reflectLists ? { reflectLists: true as const } : {}),
     ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) ? { readsDescriptors: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
+    ...(holdsIterators ? { holdsIterators: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
@@ -505,9 +507,13 @@ export function programObjects(
   };
 }
 
+/** (#8358) Whether a generator, or `keys`, `values` or `entries` read as a value, may answer the source an iterator. */
+const holdsNamedIterators = (families: ReadonlySet<RealmFamily>, methodValues: ReadonlySet<string>): boolean =>
+  families.has("generator") || ITERATION_KINDS.some((kind) => methodValues.has(kind));
+
 /**
- * (#8371) A lazy iterator helper or Iterator.from makes an iterator over another; flatMap and from iterate an object,
- * which an array answers with an array iterator, and from a string too.
+ * (#8371) A lazy iterator helper or Iterator.from makes an iterator over one the source holds; flatMap and from iterate
+ * an object, which an array answers with an array iterator, and from a string too.
  */
 function holdLazyIterators(realmFamilies: Set<RealmFamily>, memberNames: ReadonlySet<string>): void {
   if (!realmFamilies.has("generator") && !holdsIteratorObjects(realmFamilies)) return;

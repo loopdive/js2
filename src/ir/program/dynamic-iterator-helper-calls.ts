@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8358) What every iterator helper of %IteratorPrototype% (§27.1.4) starts with, in the dynamic-value legalization: its
- * `this`, which must be an Object ({@link iteratorHelper}), the check of its callback ({@link withCallback}) and
+ * `this`, which must be an Object ({@link iteratorHelper}), the check of its callback ({@link overCallback}) and
  * GetIteratorDirect ({@link direct}). The helpers: `dynamic-iterator-helpers.ts`, `dynamic-lazy-iterators.ts`.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -51,7 +51,7 @@ export function direct(
  * A helper whose first argument is a callback, then {@link direct}: one that is not callable closes the iterator, whose
  * `next` is not read, and is the TypeError.
  */
-export const withCallback =
+export const overCallback =
   (
     consume: (
       b: ObjectStaticBuilders,

@@ -274,26 +274,12 @@ export function iteratorStep(
   ];
 }
 
-/** The Boolean slot `stopped` cleared, and `advance` into `proceed` while it is, else `false`. */
-function unlessStopped(
-  b: ObjectStaticBuilders,
-  stopped: number,
-  advance: Arm,
-  proceed: IrValueId,
-): readonly [start: IrInstr[], cond: IrInstr[]] {
-  const [clear, stops] = [b.fresh(), b.fresh()];
-  return [
-    [booleanConst(false, clear), writeSlot(stopped, clear)],
-    [readSlot(stopped, stops, BOOLEAN), b.branch(stops, (r) => [booleanConst(false, r)], advance, proceed, BOOLEAN)],
-  ];
-}
-
 /**
  * `step` of each value `record` yields (§7.4.10 IteratorStepValue in a loop): the loop ends where {@link iteratorStep}
  * does not proceed, else `step` runs on Get(answer, "value"). What `step` throws closes the iterator
  * ({@link closingOnThrow}); what the protocol's own steps throw does not. The count of values lives in the slot
- * `${what} index`. (#8358) `stopped`: a slot the loop clears first, and which ends it before the next value once `step`
- * sets it; the iterator is then the caller's to close.
+ * `${what} index`. (#8358) `stop`: a Boolean `step` defines; where it holds, that value is the loop's last and the
+ * iterator is closed.
  */
 export function forEachIteratorValue(
   b: ObjectStaticBuilders,
@@ -301,21 +287,16 @@ export function forEachIteratorValue(
   what: string,
   record: IteratorRecord,
   step: ValueStep,
-  stopped?: number,
+  stop?: IrValueId,
 ): IrInstr[] {
   const answerSlot = b.slot(`${what} iterator result`, { kind: "externref" });
   const countSlot = b.slot(`${what} index`, { kind: "f64" });
   const [zero, answer, proceed, current, value, index, following] = Array.from({ length: 7 }, b.fresh);
   const readValue = getNamed(b, current, "value", value);
-  const advance = (proceeds: IrValueId): IrInstr[] => [
-    ...iteratorStep(b, instr, what, record, answer, proceeds),
-    writeSlot(answerSlot, answer),
-  ];
-  const [start, cond] = stopped === undefined ? [[], advance(proceed)] : unlessStopped(b, stopped, advance, proceed);
-  return [
+  const advance: Arm = (r) => [...iteratorStep(b, instr, what, record, answer, r), writeSlot(answerSlot, answer)];
+  const loop = (cond: IrInstr[], steps: IrInstr[]): IrInstr[] => [
     numberConst(0, zero),
     writeSlot(countSlot, zero),
-    ...start,
     {
       kind: "while.loop",
       cond,
@@ -325,13 +306,29 @@ export function forEachIteratorValue(
         ...readValue.instrs,
         readValue.get,
         readSlot(countSlot, index),
-        closingOnThrow(b, what, closeIterator(b, instr, what, record.iterator, "throw"), step(value, index)),
+        closingOnThrow(b, what, closeIterator(b, instr, what, record.iterator, "throw"), steps),
         ...successor(b, index, following),
         writeSlot(countSlot, following),
       ],
       result: null,
       resultType: null,
     },
+  ];
+  if (stop === undefined) return loop(advance(proceed), step(value, index));
+  const stopSlot = b.slot(`${what} stopped`, { kind: "i32" });
+  const [clear, stopped, closes] = [b.fresh(), b.fresh(), b.fresh()];
+  return [
+    booleanConst(false, clear),
+    writeSlot(stopSlot, clear),
+    ...loop(
+      [
+        readSlot(stopSlot, stopped, BOOLEAN),
+        b.branch(stopped, (r) => [booleanConst(false, r)], advance, proceed, BOOLEAN),
+      ],
+      [...step(value, index), writeSlot(stopSlot, stop)],
+    ),
+    readSlot(stopSlot, closes, BOOLEAN),
+    statementIf(closes, closeIterator(b, instr, what, record.iterator, "normal")),
   ];
 }
 

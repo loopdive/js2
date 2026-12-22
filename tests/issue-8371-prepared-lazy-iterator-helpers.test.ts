@@ -2,9 +2,9 @@
 //
 // #8371 — the lazy helpers of %IteratorPrototype% (§27.1.4: map, filter, take, drop, flatMap), %IteratorHelperPrototype%
 // and Iterator.from agree with node on the Prepared path.
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { agreesWithNode } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 600_000;
 const setup = `var I = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())).constructor;
@@ -85,4 +85,21 @@ var w = I.from({ next: function () { return 5; }, return: function () { return 7
 var W = Object.getPrototypeOf(w); note(thrown(function () { W.next.call({}); })); note(I.from(g()) instanceof I);`,
     ],
   ])("%s", (_, body) => agreesWithNode(`${setup}${body}\nvar out = log.join(" ");`), SLOW);
+
+  // ES2025 refuses a finite limit over 2^53 - 1 (tc39/ecma262 step 7 of drop and take); node 25 does not yet.
+  it(
+    "take and drop refuse a finite limit that is no safe integer",
+    async () => {
+      const source = `${setup}
+[IP.take, IP.drop].forEach(function (helper) {
+  [Math.pow(2, 53), 1e300, -1, NaN].forEach(function (limit) {
+    try { helper.call(it(2, "p"), limit); note("made"); } catch (e) { note(e instanceof RangeError); }
+  });
+  [Math.pow(2, 53) - 1, Infinity, -0.5].forEach(function (limit) { helper.call(it(2, "q"), limit); });
+});
+if (log.join() !== "pr,true,pr,true,pr,true,pr,true,pr,true,pr,true,pr,true,pr,true") throw log.join();`;
+      expect(await runPrepared(source)).toBe("returned");
+    },
+    SLOW,
+  );
 });

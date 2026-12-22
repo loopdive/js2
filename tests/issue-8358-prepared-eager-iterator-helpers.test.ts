@@ -56,5 +56,33 @@ var out = [t.call(Object.create(IP)), t.call(Object.create(Object.create(IP))), 
   thrown(function () { IP.toArray.call(3); }), thrown(function () { IP.some.call(3, function () {}); }),
   thrown(function () { [].values().reduce(function () {}); })].join();`,
     ],
+    [
+      "a stopped search takes `return` as null, throwing or answering a non-object; a throwing callback wins over it",
+      `function over(end) { return { next: function () { return { done: false, value: 1 }; }, return: end }; }
+function yes() { return true; }
+var out = [null, function () { throw 8; }, function () { return 3; }, 4].map(function (end) {
+  return thrown(function () { log.push(IP.some.call(over(end), yes)); }) + "/" +
+    thrown(function () { IP.some.call(over(end), function () { throw 7; }); });
+}).join() + log;`,
+    ],
+    [
+      "a throwing or non-object step, and a throwing done or value, do not close the iterator",
+      `function over(step) { return { next: step, return: function () { log.push("return"); return {}; } }; }
+var out = [function () { throw 1; }, function () { return 2; }, function () { return { get done() { throw 3; } }; },
+  function () { return { done: false, get value() { throw 4; } }; }].map(function (step) {
+  return thrown(function () { IP.toArray.call(over(step)); }) + "/" +
+    thrown(function () { IP.find.call(over(step), function () {}); });
+}).join() + log.length;`,
+    ],
+    [
+      "the descriptors of the helpers and of %IteratorPrototype%'s accessors",
+      `function shape(o, k) {
+  var d = Object.getOwnPropertyDescriptor(o, k);
+  return [typeof d.value, typeof d.get, typeof d.set, d.writable, d.enumerable, d.configurable].join(":");
+}
+var out = ["every", "find", "forEach", "reduce", "some", "toArray"].map(function (k) {
+  return shape(IP, k) + IP[k].name + IP[k].length;
+}).join() + shape(IP, "constructor") + shape(IP, Symbol.toStringTag) + shape(IP.constructor, "prototype");`,
+    ],
   ])("%s", (_, body) => agreesWithNode(setup + body), SLOW);
 });

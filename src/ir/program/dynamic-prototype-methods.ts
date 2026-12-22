@@ -93,6 +93,7 @@ import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
   holdsFamily,
   holdsIteratorPrototype,
+  reachesIteratorPrototype,
   holdsRegExpExec,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -200,7 +201,7 @@ const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
 function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
   const ids = [
     ...NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held),
-    ...(holdsIteratorPrototype(program) ? ITERATOR_GETTER_IDS : []),
+    ...(reachesIteratorPrototype(program) ? ITERATOR_GETTER_IDS : []),
   ];
   return ids.length === 0 ? [] : [identityRung(ids, nativeGetter, {})];
 }
@@ -404,13 +405,13 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...heldIteratorNexts(program).map(([id, next]) => identityRung(id, next, { name: "next" })),
     // (#8358) %IteratorPrototype%'s helpers.
-    ...(holdsIteratorPrototype(program) ? iteratorHelperRungs(EAGER_HELPERS) : []),
+    ...(reachesIteratorPrototype(program) ? iteratorHelperRungs(EAGER_HELPERS) : []),
     // (#8371) The lazy ones and Iterator.from; the methods of what they make have no name, so only the realm's caller
     // holds their bodies.
     ...(holdsFamily(program, "lazyIterator")
       ? [
           ...iteratorHelperRungs(LAZY_HELPERS),
-          identityRung(realmMethodId("Iterator", "from"), iteratorFrom, { name: "from", thisless: true }),
+          identityRung(realmMethodId("Iterator", "from"), iteratorFrom, { name: "from" }),
           ...LAZY_ITERATOR_METHODS.flatMap((method) => [
             identityRung(lazyIteratorMethodId("helper", method), HELPER_METHODS[method], {}),
             identityRung(lazyIteratorMethodId("wrapper", method), WRAPPER_METHODS[method], {}),

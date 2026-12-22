@@ -18,7 +18,7 @@ import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { iterResult } from "./dynamic-generators.js";
 import { INDEX, VALUE, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { flattenable, recordIn, type LazyIteratorMethods } from "./dynamic-iterator-from.js";
-import { direct, visitor, withCallback, type Helper, type Visit } from "./dynamic-iterator-helper-calls.js";
+import { direct, visitor, overCallback, type Helper, type Visit } from "./dynamic-iterator-helper-calls.js";
 import { exhausted } from "./dynamic-iterator-objects.js";
 import { closeIterator, closingOnThrow, iteratorStep, type IteratorRecord } from "./dynamic-iterator-protocol.js";
 import { truncatedNumber } from "./dynamic-number-steps.js";
@@ -65,25 +65,26 @@ function helperObject(
   };
 }
 
-const overCallback = (name: LazyIteratorHelper): Helper =>
-  withCallback(
+const lazyOverCallback = (name: LazyIteratorHelper): Helper =>
+  overCallback(
     (b, { instr }, _visit, callback) =>
       (record) =>
         helperObject(b, instr, name, record, { callback }),
   );
 
 /**
- * `take` and `drop`: ToIntegerOrInfinity of the limit, where NaN and a negative one are the RangeError; what the
- * conversion throws and the RangeError both close the iterator, whose `next` is not read then.
+ * `take` and `drop`: ToIntegerOrInfinity of the limit, where NaN, a negative one and a finite one over 2^53 - 1 are the
+ * RangeError; what the conversion throws and the RangeError both close the iterator, whose `next` is not read then.
  */
-const overLimit =
+const lazyOverLimit =
   (name: LazyIteratorHelper): Helper =>
   (b, call) =>
   (r) => {
     const { instr, what, iterator } = call;
     const limit = operand(b, instr, call.args[0]);
     const slot = b.slot(`${what} limit`, INDEX);
-    const [converted, remaining, zero, valid] = Array.from({ length: 4 }, b.fresh);
+    const [converted, remaining, zero, most, unlimited] = Array.from({ length: 5 }, b.fresh);
+    const [positive, safe, infinite, bounded, valid] = Array.from({ length: 5 }, b.fresh);
     const close = closeIterator(b, instr, what, iterator, "throw");
     return [
       ...limit.instrs,
@@ -93,13 +94,19 @@ const overLimit =
       ]),
       readSlot(slot, remaining),
       numberConst(0, zero),
-      booleanOf("f64.le", zero, remaining, valid),
+      numberConst(Number.MAX_SAFE_INTEGER, most),
+      numberConst(Infinity, unlimited),
+      booleanOf("f64.le", zero, remaining, positive),
+      booleanOf("f64.le", remaining, most, safe),
+      booleanOf("f64.eq", remaining, unlimited, infinite),
+      booleanOf("i32.or", safe, infinite, bounded),
+      booleanOf("i32.and", positive, bounded, valid),
       b.branch(
         valid,
         direct(b, call, (record) => helperObject(b, instr, name, record, { remaining })),
         (s) => [
           ...closeIterator(b, instr, what, iterator, "throw"),
-          ...rangeErrorAnswer(b, instr, `${what} limit must be a non-negative number`, s),
+          ...rangeErrorAnswer(b, instr, `${what} limit is out of range`, s),
         ],
         r,
         CARRIER,
@@ -109,11 +116,11 @@ const overLimit =
 
 /** The lazy helpers of %IteratorPrototype%, each answering a helper object over its iterator. */
 export const LAZY_HELPERS: Readonly<Record<LazyIteratorHelper, Helper>> = {
-  map: overCallback("map"),
-  filter: overCallback("filter"),
-  take: overLimit("take"),
-  drop: overLimit("drop"),
-  flatMap: overCallback("flatMap"),
+  map: lazyOverCallback("map"),
+  filter: lazyOverCallback("filter"),
+  take: lazyOverLimit("take"),
+  drop: lazyOverLimit("drop"),
+  flatMap: lazyOverCallback("flatMap"),
 };
 
 /** One `next` of a helper object: what its helpers' steps share. */

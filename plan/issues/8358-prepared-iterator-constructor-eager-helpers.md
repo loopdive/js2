@@ -43,7 +43,7 @@ realm cannot call": the iterator helpers (and the Set methods, not part of this 
    whose throwing step closes the iterator, `closeIterator`). Shared steps are written once: `this` must be an Object,
    an argument that is not callable closes the iterator and throws, then GetIteratorDirect. `every`, `find` and `some`
    are one search parameterised by the answer that stops it. The loop gains an early stop.
-4. Rungs: one list in `heldBuiltinRungs`, gated by `holdsIteratorPrototype` and the names the source reads.
+4. Rungs: one list in `heldBuiltinRungs`, gated by `reachesIteratorPrototype` and the names the source reads.
 
 **Reuse / removed duplication:** no second iterator loop, no second close. **Not in scope:** the lazy helpers and
 `Iterator.from` (next issue, on this one), the global binding `Iterator`, Set methods.
@@ -65,3 +65,17 @@ into any"; 12 anonymous classes in a function; 10 `__proto__` keys in object lit
 
 Object.prototype.toString of an heir of %IteratorPrototype% still ends at the named abort in a program that also names
 `Symbol.toStringTag`, as before.
+
+## Review, 2026-12-22
+
+- `ITERATOR_PROTOTYPE_ACCESSOR_IDS` had moved from getter and setter per property to all getters first, which swapped two
+  of main's intrinsic selectors. Restored; main's 522 selectors are a prefix of this branch's again.
+- `reachesIteratorPrototype`: the helpers and the two getters are callable built-ins only where the source may hold an
+  iterator object (a generator, `keys` / `values` / `entries`, `Symbol.iterator`). `new Set([1, 2]).forEach(f)` held
+  Iterator.prototype.forEach by its name alone: 90,567 → 93,656 bytes before, 91,345 now.
+- **Size.** What remains is 780 to 900 bytes in each program that holds an iterator family, for %Iterator% and the two
+  getters: Set for-of 86,643 → 87,425, Map for-of 88,603 → 89,383, generator for-of 61,356 → 62,254. An array for-of
+  holds none of them.
+- The loop owns its stop flag (`forEachIteratorValue`'s `stop`) and the close after it.
+- **Gaps:** %Iterator% is not yet callable or constructible and has no global name (#8397); a callable Proxy as a callback
+  or as `next` is a TypeError, as for Array's callbacks on main (#8398).
