@@ -276,6 +276,52 @@ program, compiled from source.
 
 A type adds 39 to 87 kB and 4 to 9 s. Eight types come to about a minute of compile CPU (estimate).
 
+## The complete library as one image
+
+2026-12-22. Library: `claude/ir-8594-temporal-merged` at 8c0ccaf234, all eight types and `Temporal.Now`, 154,705 characters of
+JavaScript. Compiler: the two prototypes (`prototype-src.patch`, `prototype-on-three-prs.patch`), not current main. Sample: the
+4,603 files of `built-ins/Temporal`, sorted, every 45th: 103 files, 32 of them with `temporalHelpers.js`. Sloppy only. BigInt
+literals written as calls. Three processes at once.
+
+**One image for all types is enough.** No split by type.
+
+| Image | Build CPU | Peak memory | Bytes | Starts alone in |
+|---|---:|---:|---:|---:|
+| Library, operations of 12 files | 71 s | 2.5 GB | 2,727,110 | 34 ms |
+| Library and the three harness files, operations of the sample | 173 s | 3.9 GB | 4,172,919 | 53 to 215 ms |
+
+No body of an image aborts by name.
+
+| Linked | Pass | Compile, link and encode per file | Start |
+|---|---|---|---|
+| Library image, the 71 files without the helper | 61 | 3.2 s CPU in the median, 16.8 s at most | 122 ms, at most 942 ms |
+| Library and harness image, all 103 files | 86 | 2.0 s CPU in the median, 6.3 s at most | 180 ms, at most 1,067 ms |
+
+- A pass means: no error, and a trap put behind the last statement is reached. Of the 86, 70 got a copy with a wrong assertion;
+  67 compiled and all 67 fail.
+- From source one file without the helper takes 25 to 50 s CPU, one with it about 260 s (two measured).
+- The slowest files of the library image are those with `propertyHelper.js` or operations the image lacks.
+
+The 17 files that do not pass with the harness in the image:
+
+| First reason | Files | From source |
+|---|---:|---|
+| arithmetic on a BigInt operand refused | 3 | the same for the 2 tried |
+| `**` on an unknown value refused | 1 | the same |
+| `module binding arg has no exact typed storage` | 1 | the same |
+| a closure captures the loop variable `arg` without a capture field | 1 | the same |
+| ToNumber of a Symbol or BigInt, or BigInt of an unsuitable value, aborts instead of throwing | 3 | aborts too, the 3 tried |
+| a built-in called through a value has no arm | 3 | aborts too, the 1 tried |
+| `a dynamic value flows into any` | 2 | **passes** |
+| the string iterator is not in the image | 3 | **passes**, the 1 tried |
+
+Only the last two rows come from linking, both rules for step 4:
+
+- `Temporal` has no type in the prototype's consumer (`var Temporal;`). The consumer must see the declared type it has from source.
+- The generator has to put every realm operation into the image, not only those the library or a listed file calls.
+
+The reason for "a built-in called through a value" is read off the place of the abort, not traced to the built-in.
+
 ## Production plan
 
 Third version, 2026-12-22, after two reviews by a fresh agent (first version: not ready; second: step 1 ready after text
