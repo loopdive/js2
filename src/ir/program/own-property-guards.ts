@@ -147,10 +147,11 @@ function unheldSymbolKeyTests(
 }
 
 /**
- * (#7561) The run-time abort of an operation that reads stored own properties alone (a properties map, Object.keys,
- * (#7560) a read of its elements) where `object` is a String object that owns the virtual index `keyValue`, or any
- * where the operation has no one key; `then` otherwise, and wherever no String object can exist. `key` is the key's
- * constant, if any: one that is no index needs no test.
+ * (#7561) The run-time abort of an operation that reads stored own properties alone (a define, (#7560) a
+ * read of its elements as an array-like) where `object` is a String object that owns the virtual index `keyValue`, or
+ * any where the operation has no one key; `then` otherwise, and wherever no String object can exist. `key` is the
+ * key's constant, if any: one that is no index needs no test. (#8399) `indexed`: the answer in the abort's place, where
+ * an index property settles it (a properties map's). An own-key list is no such operation.
  */
 export function unlessStringObject(
   b: ChainBuilders,
@@ -160,24 +161,26 @@ export function unlessStringObject(
   key: string | undefined,
   then: Arm,
   keyValue?: IrValueId,
+  indexed: Arm = (r) => b.abort(instr, STRING_OBJECT_OWN, r),
 ): Arm {
   if (!program.objects.mayHoldStringObjects || (key !== undefined && !isArrayIndexKey(key))) return then;
   // Only a non-empty string has index properties (String.prototype's is "").
   return (r) => {
-    const indexed = b.fresh();
+    const owns = b.fresh();
     return [
       ...(keyValue === undefined
-        ? stringObjectHasIndices(b, instr, object, indexed)
-        : stringObjectOwnsIndex(b, instr, object, keyValue, indexed)),
-      b.branch(indexed, (s) => b.abort(instr, STRING_OBJECT_OWN, s), then, r, CARRIER),
+        ? stringObjectHasIndices(b, instr, object, owns)
+        : stringObjectOwnsIndex(b, instr, object, keyValue, owns)),
+      b.branch(owns, indexed, then, r, CARRIER),
     ];
   };
 }
 
 /**
- * (#7574, #7710, #8005) The own-key list `contract` of `object`, behind the abort where the realm may not hold every
- * key it lists: an enumerable list's behind {@link unlessStringObject} (every key a partial intrinsic lacks is a
- * non-enumerable built-in), any other's behind {@link unlessUnheldOwnKey}.
+ * (#7574, #7710, #8005) The own-key list `contract` of `object`, behind {@link unlessUnheldOwnKey}, the abort where
+ * the realm may not hold every key it lists; an enumerable list needs no guard (every key a partial intrinsic lacks is
+ * a non-enumerable built-in). (#8399) None guards against a String object: the realm that lists keys formats its
+ * virtual indices and reads their attribute.
  */
 export function ownKeyList(
   b: ChainBuilders,
@@ -187,6 +190,7 @@ export function ownKeyList(
   contract: OwnKeyListContract,
 ): Arm {
   const list: Arm = (r) => [realmCall(contract, [object], r)];
-  const guard = OWN_KEY_LISTS[contract].keys === "enumerable-strings" ? unlessStringObject : unlessUnheldOwnKey;
-  return guard(b, instr, program, object, undefined, list);
+  return OWN_KEY_LISTS[contract].keys === "enumerable-strings"
+    ? list
+    : unlessUnheldOwnKey(b, instr, program, object, undefined, list);
 }
