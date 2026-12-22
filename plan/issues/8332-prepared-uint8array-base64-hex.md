@@ -195,3 +195,14 @@ holds the six (81,765 bytes on main, 90,329 here, `.tmp/s6.js`), because that re
 
 Tests added: the whole-key queries without the names, a program that names only `toHex`, a Proxy as options (9
 programs in the file now).
+
+### Recheck (fresh context, 2026-12-22, head 0e2473ad7c against main 14342e0bf5)
+
+Points 1 to 3 hold, over about 65 programs. One more regression of the same cause, fixed: `Object.freeze` and
+`Object.seal` of `Uint8Array.prototype` (and `Object.seal(Uint8Array)`) ran on main and trapped here, because
+`js.object.set-integrity` walks every own key too. It joins `WHOLE_KEY_QUERIES`, with a test. Side effect:
+`Object.freeze(Math)`, which traps on main and still traps, grows from 50,795 to 73,185 bytes.
+
+"Byte-identical" holds for typed array programs without computed keys and whole-object operations. Otherwise a
+computed key read costs 447 to 470 bytes, `freeze`/`seal`/`isFrozen` or the own names of a resolved other object 281
+to 309 bytes, and `slice(1)` differs in one byte at the same size.

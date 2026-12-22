@@ -194,6 +194,22 @@ it(
 );
 
 it(
+  "Object.freeze and Object.seal walk every own key of Uint8Array and its prototype",
+  async () => {
+    await answers(
+      `var out = [Object.freeze(Uint8Array.prototype) === Uint8Array.prototype, Object.isFrozen(Uint8Array.prototype),
+  Object.seal(Uint8Array) === Uint8Array, Object.isSealed(Uint8Array), Object.isExtensible(Uint8Array)].join();`,
+      "true,true,true,true,false",
+    );
+    await answers(
+      `var out = ""; [Uint8Array.prototype, {}].forEach(function (o) { out += Object.isFrozen(Object.freeze(o)); });`,
+      "truetrue",
+    );
+  },
+  SLOW,
+);
+
+it(
   "a Proxy as the options argument answers each Get by its get trap, in order, and forwards where it has none",
   async () =>
     answers(

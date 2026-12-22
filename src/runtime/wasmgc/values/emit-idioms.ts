@@ -100,14 +100,16 @@ export function i32If(then: Instr[], otherwise: Instr[]): Instr {
   return { op: "if", blockType: { kind: "val", type: { kind: "i32" } }, then, else: otherwise };
 }
 
-/** (#8332) An i32 local's definition, and the small operations a scanning body repeats on an i32 local. */
+/** (#8332) An i32 local's definition. */
 export const i32Local = (name: string): LocalDef => ({ name, type: { kind: "i32" } });
+/** `local += by`. */
 export const increment = (local: number, by = 1): Instr[] => [
   localGet(local),
   i32Const(by),
   { op: "i32.add" },
   localSet(local),
 ];
+/** `local === value`, an i32 truth value. */
 export const equals = (local: number, value: number): Instr[] => [localGet(local), i32Const(value), { op: "i32.eq" }];
 /** The bits of the i32 local from `shift` up that `mask` keeps. */
 export const shifted = (local: number, shift: number, mask: number): Instr[] => [

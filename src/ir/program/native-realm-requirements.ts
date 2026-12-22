@@ -337,8 +337,12 @@ const OBJECT_PROTOTYPE: PinnedPrototype = {
   creates: (use) => intrinsicOf(use) === "%Object%",
   always: [],
 };
-/** (#8332) The contracts that answer every own key of an object, a non-enumerable method's too. */
-const WHOLE_KEY_QUERIES: ReadonlySet<string> = new Set(["js.object.own-names", "js.object.own-keys"]);
+/** (#8332) The contracts that walk every own key of an object, a non-enumerable method's too. */
+const WHOLE_KEY_QUERIES: ReadonlySet<string> = new Set([
+  "js.object.own-names",
+  "js.object.own-keys",
+  "js.object.set-integrity",
+]);
 /** Which callable properties (#8150 and accessor functions) a named read, computed descriptor or whole-key query can observe. */
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
