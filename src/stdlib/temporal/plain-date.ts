@@ -30,6 +30,7 @@ import {
 import type { Duration } from "./duration.js";
 import {
   type DurationRecord,
+  ZERO_DURATION,
   createDateDuration,
   negateDuration,
   toTemporalDurationRecord,
@@ -127,6 +128,7 @@ function differenceTemporalPlainDate(
   const { calendar } = date;
   if (calendar !== other.calendar) throw new RangeError("the calendars differ");
   const settings = getDifferenceSettings(operation, getOptionsObject(options), "date", "day");
+  if (compareISODate(date.isoDate, other.isoDate) === 0) return ZERO_DURATION;
   const difference = differenceISODateWithRounding(calendar, date.isoDate, other.isoDate, "day", settings);
   return operation === "since" ? negateDuration(difference) : difference;
 }
