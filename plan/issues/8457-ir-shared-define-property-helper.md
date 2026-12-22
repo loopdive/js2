@@ -28,10 +28,12 @@ Bytes for one more site, from unoptimized binaries with 11 and 51 sites, head 13
 | Site | Program without `Proxy` | Program with `Proxy` |
 | --- | --- | --- |
 | A literal-key field of a derived class | 270 | 1,177 |
+| A computed-key field of a derived class (head 27ce2c4dc0) | about 1,250 | 2,594 |
 | The same field before #8404 (the realm's define alone) | 126 | 126 |
 | `Object.defineProperty(t, "f", d)` in source | 193 | 1,098 |
 
-So both sites expand the same way, and one helper serves both.
+So both sites expand the same way, and one helper serves both. The first computed-key field in a program that uses `Proxy` adds about
+39 KB; that figure and the 2,594 are the reviewer's of #8356.
 
 ## Implementation Plan
 

@@ -4,10 +4,11 @@
 // instance initializer, which [[Construct]] runs before a base constructor's code and where `super(…)` returns in a
 // derived one, and its static initializer, which runs once every element exists and the class's binding holds it. Each
 // unit is strict and sees the class's scope with a `this`, nothing of the constructor's. A field is an own data
-// property made by [[DefineOwnProperty]], so no inherited setter runs. A private
-// name, an auto-accessor, a `super` or direct `eval` in an initializer and a static block stay refused at select. Each
-// compile takes seconds, so the sub-checks are batched.
+// property made by [[DefineOwnProperty]], so no inherited setter runs. An
+// auto-accessor, a `super` or direct `eval` in an initializer and a static block stay refused at select. Each compile
+// takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
+import { compile } from "../src/index.js";
 import { ts } from "../src/ts-api.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
@@ -158,6 +159,25 @@ if (out !== "5,x,own,false,false,0,w,z,q,v,0") throw new Error(out);`;
   SLOW,
 );
 
+it(
+  "runs no initializer of an erased field: instance, static, in a derived class, in a class nothing reads",
+  async () => {
+    const source = `var n = 0;
+function f() { n += 1; return 1; }
+class C { declare readonly x = 1; declare y = f(); }
+class S { static declare readonly y = "s"; }
+class M { static declare readonly y = f(); static z = 1; declare readonly x = 1; w = 2; constructor() {} }
+class B { x = 5; }
+class D extends B { declare readonly x = 1; }
+class U { declare readonly x = 1; static declare readonly y = f(); }
+var E = class { static declare readonly y = "s"; a = 1; };
+var out = [Object.keys(new C()).length, "y" in S, Object.keys(M), Object.keys(new M()), new D().x, "y" in E, n].join();
+if (out !== "0,false,z,w,5,false,0") throw new Error(out);`;
+    expect(await runPrepared(source, { ...runnerOptions(), fileName: "test.ts" })).toBe("returned");
+  },
+  SLOW,
+);
+
 it.each([
   ["an auto-accessor", "class C { accessor x = 1; }\nnew C();", "has an auto-accessor"],
   [
@@ -179,11 +199,8 @@ it.each([
 );
 
 it(
-  "compiles an unread class whose private fields and auto-accessors have no initializer",
-  async () =>
-    expect(await runPrepared("class C { #x; static #y; accessor z; static accessor w; }", runnerOptions())).toBe(
-      "returned",
-    ),
+  "compiles an unread class whose auto-accessors have no initializer",
+  async () => expect(await runPrepared("class C { accessor z; static accessor w; }", runnerOptions())).toBe("returned"),
   SLOW,
 );
 
@@ -213,4 +230,15 @@ it("gives a class's field initializers units of their own, which a source map pr
     })),
   });
   expect(projector.project((node.members[0] as ts.PropertyDeclaration).initializer!).kind).toBe("source");
+});
+
+it("gives an erased field's initializer a unit in the ordinary pipeline only, which compiles it", async () => {
+  const text = 'class C { static declare readonly y = "s"; }\nexport const has = () => ("y" in C ? 1 : 0);';
+  const { sourceFiles, entrySource, checker } = sourceInput({ "./entry.ts": text });
+  const kinds = (classInitializerUnits: boolean) =>
+    buildIrUnitInventory(sourceFiles, { entrySource, checker, classInitializerUnits }).allUnits.map(({ kind }) => kind);
+  expect(kinds(true)).not.toContain("class-static-field-initializer");
+  expect(kinds(false)).toContain("class-static-field-initializer");
+  const result = await compile(text, { fileName: "entry.ts", target: "standalone" });
+  expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
 });

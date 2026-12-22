@@ -17,6 +17,7 @@
  */
 import { ts } from "../../ts-api.js";
 import {
+  isPrivateMethod,
   isStaticElement,
   privateElements,
   type ClassPlacement,
@@ -125,6 +126,8 @@ export function privateReference(operand: ts.Expression, host: PrivateReferenceH
   const { builder } = host;
   const name = operand.name.text;
   const elements = referencedPrivateElements(operand.name);
+  const isField = elements.some(ts.isPropertyDeclaration);
+  const methods = elements.filter(isPrivateMethod);
   const base = host.operand(operand.expression);
   /** PrivateElementFind of the name on `base`, a TypeError without it. */
   const find = (): CollectionEntry => {
@@ -140,10 +143,10 @@ export function privateReference(operand: ts.Expression, host: PrivateReferenceH
     // §7.3.30 PrivateGet.
     read: () => {
       const { collection, index } = find();
-      if (elements.some(ts.isPropertyDeclaration)) return entryValue(builder, collection, index);
-      const method = elements.find(ts.isMethodDeclaration);
+      if (isField) return entryValue(builder, collection, index);
+      const method = methods.find(ts.isMethodDeclaration);
       if (method) return functionObject(method);
-      const getter = elements.find(ts.isGetAccessor);
+      const getter = methods.find(ts.isGetAccessor);
       if (getter) return callFunctionObject(builder, functionObject(getter), base, []);
       notDefined(`'${name}' was defined without a getter`);
       return builder.emitDynUndefined();
@@ -152,8 +155,8 @@ export function privateReference(operand: ts.Expression, host: PrivateReferenceH
     write: (value) => {
       const entry = find();
       const stored = builder.emitCoerceToExternref(value);
-      const setter = elements.find(ts.isSetAccessor);
-      if (elements.some(ts.isPropertyDeclaration)) putEntry(builder, entry, stored);
+      const setter = methods.find(ts.isSetAccessor);
+      if (isField) putEntry(builder, entry, stored);
       else if (setter) callFunctionObject(builder, functionObject(setter), base, [stored]);
       else notDefined(`Private member '${name}' is not writable`);
     },

@@ -389,7 +389,9 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       for (const member of statement.members) {
         const node = ts.isClassStaticBlockDeclaration(member)
           ? member
-          : ts.isPropertyDeclaration(member) && isStaticElement(member) && member.initializer
+          : ts.isPropertyDeclaration(member) &&
+              isStaticElement(member) &&
+              identityContext.unitIdByDeclaration.has(member)
             ? member.initializer
             : undefined;
         if (!node) continue;

@@ -9,11 +9,15 @@
  * is a binding under {@link CLASS_RECORD}, which a closure captures like any other (`collectFreeBindings`).
  */
 import { ts } from "../../ts-api.js";
-import { evaluatesFieldKeys, privateElements, runsInitializer } from "../../shared/class-syntax.js";
+import {
+  evaluatesFieldKeys,
+  isDerivedConstructor,
+  privateElements,
+  runsInitializer,
+} from "../../shared/class-syntax.js";
 import { refersToPrivateName } from "../../shared/private-names.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irDynamic } from "../nodes.js";
-import { isDerivedConstructor } from "./derived-constructors.js";
 
 /** The scope name of the record. No identifier, so no source name reads it. */
 export const CLASS_RECORD = "class.record";

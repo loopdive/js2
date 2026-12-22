@@ -17,6 +17,16 @@ export function isClassDefinition(node: ts.Node): node is ts.ClassLikeDeclaratio
 export const isStaticElement = (member: ts.ClassElement): boolean =>
   (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
 
+/** The expression of a class's `extends` clause, `null` included; none for a base class. */
+export function classHeritage(node: ts.ClassLikeDeclaration): ts.Expression | undefined {
+  return node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+}
+
+/** A derived class's explicit `constructor`, whose unit leads with the derived frame. */
+export function isDerivedConstructor(fn: ts.Node): fn is ts.ConstructorDeclaration {
+  return ts.isConstructorDeclaration(fn) && ts.isClassLike(fn.parent) && classHeritage(fn.parent) !== undefined;
+}
+
 /** Where a class element lives: on each instance, or on the class. */
 export type ClassPlacement = "instance" | "static";
 

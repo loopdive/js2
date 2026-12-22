@@ -45,7 +45,7 @@ at this refusal (census of 2026-12-22, head c699738e4d of #8336's branch).
 Review, 2026-12-22: `evaluatedFieldKey` (`shared/class-syntax.ts`) is the one question whether the definition evaluates a
 field's key, for making the record and for storing in it: it also answers for an auto-accessor without an initializer in
 a class nothing reads, and not for an erased TypeScript field. `defineElement` builds its attributes with
-`realm-record.ts`, and `runInitializer` lives with the parameters it passes (`class-initializers.ts`).
+`realm-record.ts`, and `runInitializer` lives with the parameters it passes (`class-initializer-units.ts`).
 
 Acceptance: the refused files pass where nothing else blocks, none is lost, a program without such a class keeps its
 bytes, and `tests/issue-8356-*.test.ts` agrees with Node on order, one conversion and one set of keys per evaluation.

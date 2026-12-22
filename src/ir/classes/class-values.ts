@@ -33,11 +33,18 @@ import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
 import { emitComputedElementKey, emitPropertyKey } from "../objects/element-key.js";
 import { emitRecord, setRecordSlot } from "../objects/realm-record.js";
-import { runInitializer } from "./class-initializers.js";
+import { runInitializer } from "./class-initializer-units.js";
 import { classRecordContract, holdsClassRecord } from "./class-record.js";
-import { classHeritage, derivedConstructorContract, isDerivedConstructor } from "./derived-constructors.js";
+import { derivedConstructorContract } from "./derived-constructors.js";
 import { emitPrivateCollections, privateMethodSlot } from "./private-elements.js";
-import { evaluatedFieldKey, evaluatedKey, isPrivateMethod, isStaticElement } from "../../shared/class-syntax.js";
+import {
+  classHeritage,
+  evaluatedFieldKey,
+  evaluatedKey,
+  isDerivedConstructor,
+  isPrivateMethod,
+  isStaticElement,
+} from "../../shared/class-syntax.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 const BOOLEAN = irVal({ kind: "i32", boolean: true });
@@ -136,9 +143,8 @@ export function emitClassValue(
   if (derived)
     b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!, homes.constructor!], DYNAMIC);
   for (const member of node.members) {
-    const fieldKey = evaluatedFieldKey(member);
-    if (fieldKey && record !== undefined)
-      setRecordSlot(b, record, fieldKeySlot(node, member), emitPropertyKey(cx, fieldKey));
+    const fieldKey = record !== undefined && evaluatedFieldKey(member);
+    if (fieldKey) setRecordSlot(b, record, fieldKeySlot(node, member), emitPropertyKey(cx, fieldKey));
     if (!isClassElement(member)) continue;
     const memberUnit = unitOf(member);
     const functionObject = (functionName?: IrValueId) =>
