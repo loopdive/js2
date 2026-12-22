@@ -105,7 +105,8 @@ export interface IrModuleInitPlan {
   /**
    * (#8143) Code may read a key of the startup Script's global object that neither `declaredProperties` nor
    * `createdProperties` names (the object escapes, or the source spells such a key): the realm describes the object's
-   * enumeration, so such a key is a proven own miss.
+   * enumeration, so such a key is a proven own miss. (#8414) Or it tests the presence of a declared function's or a
+   * realm global's name, which the enumeration answers.
    */
   readonly readsUndeclaredKeys?: true;
 }

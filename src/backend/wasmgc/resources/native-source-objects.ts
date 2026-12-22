@@ -1272,11 +1272,7 @@ const ROWS = {
   },
   "js.object.has-own": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
-    body: ({ layouts, kernel }) =>
-      buildSourceObjectHasOwnDefinition({
-        entryTypeIdx: layouts.propEntry.typeIndex,
-        findOwn: kernel.functions.findOwn.handle,
-      }),
+    body: ({ kernel }, tx) => buildSourceObjectHasOwnDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   // (#7692) Each key a realm literal, each held object read once the realm is initialized.
   "js.object.unheld": {
