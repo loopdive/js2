@@ -8,6 +8,8 @@ import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { constant, type Exports, I32, INPUT, instantiate, nullable, run } from "./helpers/neutral-programs.js";
 
+const LOOKS_LIKE_AN_ADDRESS = new Float64Array(new BigUint64Array([0x3ff00000_ffffffffn]).buffer)[0]!;
+
 /** Boxes with a number, a list of boxes, and an export for each way a new box can outlive the call that makes it. */
 function program(tx: PhysicalModuleReservations): void {
   const any: ValType = { kind: "anyref" };
@@ -20,45 +22,70 @@ function program(tx: PhysicalModuleReservations): void {
     tx.reserveType(name, { kind: "array", name, element, mutable: true }).typeIndex;
   const boxes = sequence("boxes", nullable(box));
   const numbers = sequence("numbers", I32);
+  const number = tx.reserveType("number", {
+    kind: "struct",
+    name: "number",
+    superTypeIdx: -1,
+    fields: [{ name: "value", type: { kind: "f64" }, mutable: false }],
+    role: "number",
+  }).typeIndex;
   const held = [box, boxes].map((type, index) =>
     tx.reserveGlobal(`held${index}`, `held${index}`, nullable(type), true),
   );
   const [first, list]: NeutralInstr[] = [0, 1].map((index) => ({ op: "global.get", index }));
   const setGlobal = (index: number): NeutralInstr => ({ op: "global.set", index });
-  const created: NeutralInstr[] = [INPUT, { op: "object.null" }, { op: "record.new", type: box }];
+  // As many numbers as the input says, none of them zero.
+  const spend: NeutralInstr[] = [constant(-1), INPUT, { op: "sequence.new", type: numbers }, { op: "drop" }];
+  const created: NeutralInstr[] = [...spend, INPUT, { op: "object.null" }, { op: "record.new", type: box }];
   const newList: NeutralInstr[] = [...created, { op: "sequence.new_fixed", type: boxes, length: 1 }];
   const numberIn = (reference: NeutralInstr[]): NeutralInstr[] => [
     ...reference,
     { op: "record.get", type: box, field: 0 },
   ];
+  const setNext: NeutralInstr = { op: "record.set", type: box, field: 1 };
   tx.reserveTag("tag", { params: [I32], results: [] }, { kind: "defined", name: "tag" });
   const bodies: [name: string, body: NeutralInstr[], result?: ValType][] = [
     ["start", [...created, setGlobal(0), ...newList, setGlobal(1)]],
-    // As many numbers as the input says, none of them zero.
-    ["spend", [constant(-1), INPUT, { op: "sequence.new", type: numbers }, { op: "drop" }]],
+    ["reserve", [INPUT, { op: "sequence.new_default", type: numbers }], nullable(numbers)],
+    ["spend", spend],
+    ["link two new boxes", [...created, ...created, setNext]],
+    [
+      "store a number whose low word is a high address",
+      [
+        ...spend,
+        first!,
+        { op: "f64.const", value: LOOKS_LIKE_AN_ADDRESS },
+        { op: "record.new", type: number },
+        setNext,
+      ],
+    ],
     [
       "fresh",
       [INPUT, { op: "sequence.new_default", type: numbers }, constant(5), { op: "sequence.get", type: numbers }],
       I32,
     ],
     ["global", [...created, setGlobal(0)]],
-    ["field", [first!, ...created, { op: "record.set", type: box, field: 1 }]],
+    ["field", [first!, ...created, setNext]],
     ["element", [list!, constant(0), ...created, { op: "sequence.set", type: boxes }]],
     ["filled", [list!, constant(0), ...created, constant(1), { op: "sequence.fill", type: boxes }]],
     [
       "copied",
       [list!, constant(0), ...newList, constant(0), constant(1), { op: "sequence.copy", to: boxes, from: boxes }],
     ],
-    ["result", created, nullable(box)],
+    ["address", created, nullable(box)],
+    ["value", created, any],
     ["thrown", [...created, setGlobal(0), constant(1), { op: "throw", tagIdx: 0 }]],
     ["readFirst", numberIn([first!]), I32],
     ["readNext", numberIn([first!, { op: "record.get", type: box, field: 1 }, { op: "object.as", type: box }]), I32],
     ["readList", numberIn([list!, constant(0), { op: "sequence.get", type: boxes }]), I32],
-    ["read", numberIn([INPUT]), I32],
+    ["read address", numberIn([INPUT]), I32],
+    ["read value", numberIn([INPUT, { op: "object.as", type: box }]), I32],
   ];
+  const parameter = (name: string): ValType =>
+    name === "read address" ? nullable(box) : name === "read value" ? any : I32;
   const functions = bodies.map(([name, , result]) =>
     tx.reserveFunction(name, name, {
-      params: [name === "read" ? nullable(box) : I32],
+      params: [parameter(name)],
       results: result ? [result] : [],
     }),
   );
@@ -69,13 +96,24 @@ function program(tx: PhysicalModuleReservations): void {
     tx.defineExport(`export ${name}`, name, functions[index]!);
   });
 }
-const start = (): Exports & { memory: WebAssembly.Memory } => {
-  const exports = run("linear", program);
-  exports.start!(1);
-  return exports as Exports & { memory: WebAssembly.Memory };
-};
 
-describe("#8513 the memory of a call", () => {
+describe.each([
+  ["at the start of the memory", 0],
+  ["across 2 GiB", 2 ** 31],
+  ["above 2 GiB", 2 ** 31 + 2 ** 20],
+])("#8513 the memory of a call %s", (_, address) => {
+  /** Old objects at the start of the memory, and calls that begin less than 100 bytes below `address`. */
+  const start = (): Exports & { memory: WebAssembly.Memory } => {
+    const exports = run("linear", program);
+    exports.start!(1);
+    for (let calls = 0; calls < 4; calls++) {
+      const numbers = Math.floor((address - ((exports.reserve!(0) as number) >>> 0) - 64) / 4);
+      if (numbers <= 0) return exports as Exports & { memory: WebAssembly.Memory };
+      exports.reserve!(Math.min(numbers, 2 ** 28 - 1)); // nothing touches them
+    }
+    throw new Error(`the calls do not reach ${address}`);
+  };
+
   it("is given back, also after a call whose memory had to stay", () => {
     const { spend, global, memory } = start();
     spend!(100_000);
@@ -86,6 +124,17 @@ describe("#8513 the memory of a call", () => {
     }
     expect(memory.buffer.byteLength).toBe(size);
   });
+
+  it.each(["link two new boxes", "store a number whose low word is a high address"])(
+    "is given back when it has to %s",
+    (name) => {
+      const exports = start();
+      exports[name]!(100_000);
+      const size = exports.memory.buffer.byteLength;
+      for (let i = 0; i < 100; i++) exports[name]!(100_000);
+      expect(exports.memory.buffer.byteLength).toBe(size);
+    },
+  );
 
   it("is zero when it is handed out again", () => {
     const { spend, fresh } = start();
@@ -102,17 +151,17 @@ describe("#8513 the memory of a call", () => {
     ["thrown", "readFirst"],
   ])("stays when the call ends with something new in a %s", (write, read) => {
     const exports = start();
-    if (write === "thrown") expect(() => exports.thrown!(7)).toThrow(WebAssembly.Exception);
-    else exports[write]!(7);
+    if (write === "thrown") expect(() => exports.thrown!(40)).toThrow(WebAssembly.Exception);
+    else exports[write]!(40);
     exports.spend!(1000);
-    expect(exports[read]!()).toBe(7);
+    expect(exports[read]!()).toBe(40);
   });
 
-  it("stays when the call returns something new", () => {
-    const { result, spend, read } = start();
-    const address = result!(7) as number;
-    spend!(1000);
-    expect(read!(address)).toBe(7);
+  it.each(["address", "value"])("stays when the call returns something new as its %s", (kind) => {
+    const exports = start();
+    const result = exports[kind]!(40) as number;
+    exports.spend!(1000);
+    expect(exports[`read ${kind}`]!(result)).toBe(40);
   });
 });
 
