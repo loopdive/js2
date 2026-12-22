@@ -12,9 +12,26 @@
  *   unit they spell; otherwise the `%` is copied. Hex digits match in either case.
  */
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
-import { counterLoopInstrs, i32Const, ifEmpty, localGet, localSet, localSlotTable } from "./emit-idioms.js";
+import {
+  counterLoopInstrs,
+  i32Const,
+  ifEmpty,
+  inRangeInstrs,
+  localGet,
+  localSet,
+  localSlotTable,
+} from "./emit-idioms.js";
 import { NATIVE_STR_FIELD_LEN, nativeStrField, nativeStringBoundsInstrs } from "./string-layouts.js";
-import { C_LC_A, C_LC_F, C_LC_Z, C_NINE, C_UC_A, C_UC_Z, C_ZERO, hexDigitCodeUnit } from "./string-number-grammar.js";
+import {
+  C_LC_A,
+  C_LC_Z,
+  C_NINE,
+  C_UC_A,
+  C_UC_Z,
+  C_ZERO,
+  hexDigitCodeUnit,
+  hexDigitValue,
+} from "./string-number-grammar.js";
 
 export interface EscapeBindings {
   readonly nativeStrTypeIdx: number;
@@ -46,17 +63,12 @@ const UNRESERVED: readonly (readonly [number, number] | number)[] = [
   0x2f /* / */,
 ];
 
-/** `lo <= value <= hi` as an i32 (`value` is emitted twice, so it must be a pure read). */
-function inRange(value: readonly Instr[], lo: number, hi: number): Instr[] {
-  return [...value, i32Const(lo), { op: "i32.ge_u" }, ...value, i32Const(hi), { op: "i32.le_u" }, { op: "i32.and" }];
-}
-
 /** The code unit in local `c` is in the unreserved set, as an i32. */
 function isUnreserved(c: number): Instr[] {
   const test = (member: (typeof UNRESERVED)[number]): Instr[] =>
     typeof member === "number"
       ? [localGet(c), i32Const(member), { op: "i32.eq" }]
-      : inRange([localGet(c)], member[0], member[1]);
+      : inRangeInstrs([localGet(c)], member[0], member[1]);
   return UNRESERVED.flatMap((member, index) => (index === 0 ? test(member) : [...test(member), { op: "i32.or" }]));
 }
 
@@ -169,23 +181,6 @@ export function buildUnescapeDefinition(bindings: EscapeBindings): EscapeDefinit
     done: { name: "done", type: I32 },
   });
   const digits = [at.d0, at.d1, at.d2, at.d3];
-  const lower: Instr[] = [localGet(at.ch), i32Const(0x20), { op: "i32.or" }];
-  /** The value of the hex digit `unit` leaves (0–15), or -1: `ch = unit; '0'..'9' ? ch - '0' : 'a'..'f' of `ch | 0x20` ? that - ('a' - 10) : -1`. */
-  const hexValue = (unit: readonly Instr[]): Instr[] => [
-    ...unit,
-    localSet(at.ch),
-    localGet(at.ch),
-    i32Const(C_ZERO),
-    { op: "i32.sub" },
-    ...lower,
-    i32Const(C_LC_A - 10),
-    { op: "i32.sub" },
-    i32Const(-1),
-    ...inRange(lower, C_LC_A, C_LC_F),
-    { op: "select" },
-    ...inRange([localGet(at.ch)], C_ZERO, C_NINE),
-    { op: "select" },
-  ];
   /** The string has `units` code units from `i` on. */
   const has = (units: number): Instr[] => [
     localGet(i),
@@ -201,7 +196,7 @@ export function buildUnescapeDefinition(bindings: EscapeBindings): EscapeDefinit
   const decode = (first: number, count: number, then: readonly Instr[]): Instr[] => {
     const used = digits.slice(0, count);
     return [
-      ...used.flatMap((digit, k) => [...hexValue(scan.unitAt(first + k)), localSet(digit)]),
+      ...used.flatMap((digit, k) => [...hexDigitValue(scan.unitAt(first + k), at.ch), localSet(digit)]),
       ...used.flatMap((digit, k) => [
         localGet(digit),
         i32Const(0),

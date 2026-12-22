@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { Instr } from "../../../wasm/model/instructions.js";
+import { inRangeInstrs } from "./emit-idioms.js";
 
 export const C_TAB = 9;
 export const C_LF = 10;
@@ -51,16 +52,6 @@ export const C_LC_Z = 122;
 export function isWsBody(cLocal: number): Instr[] {
   const get = (): Instr => ({ op: "local.get", index: cLocal });
   const eq = (code: number): Instr[] => [get(), { op: "i32.const", value: code }, { op: "i32.eq" }];
-  // c >= lo && c <= hi  (the contiguous Zs run U+2000..U+200A).
-  const inRange = (lo: number, hi: number): Instr[] => [
-    get(),
-    { op: "i32.const", value: lo },
-    { op: "i32.ge_u" },
-    get(),
-    { op: "i32.const", value: hi },
-    { op: "i32.le_u" },
-    { op: "i32.and" },
-  ];
   return [
     ...eq(C_SPACE),
     ...eq(C_TAB),
@@ -83,7 +74,8 @@ export function isWsBody(cLocal: number): Instr[] {
     { op: "i32.or" },
     ...eq(C_OGHAM_SP),
     { op: "i32.or" },
-    ...inRange(C_ENQUAD, C_HAIR_SP),
+    // c >= lo && c <= hi (the contiguous Zs run U+2000..U+200A).
+    ...inRangeInstrs([get()], C_ENQUAD, C_HAIR_SP),
     { op: "i32.or" },
     ...eq(C_NNBSP),
     { op: "i32.or" },
@@ -551,5 +543,30 @@ export function hexDigitCodeUnit(nibble: readonly Instr[]): Instr[] {
     { op: "i32.lt_u" },
     { op: "select" },
     { op: "i32.add" },
+  ];
+}
+
+/**
+ * (#8400) The value (0–15) of the hex digit `unit` leaves as a code unit, or -1 when it is none; `scratch` holds the
+ * code unit meanwhile. Two selects on the stack: `'0'..'9'` of the unit, else `'a'..'f'` of the unit with its case
+ * bit set. The decode-side counterpart of {@link hexDigitCodeUnit}: one classifier for every percent-decoding body
+ * (`escape-bodies.ts`, legacy `uri-encoding-native.ts`).
+ */
+export function hexDigitValue(unit: readonly Instr[], scratch: number): Instr[] {
+  const lower: Instr[] = [{ op: "local.get", index: scratch }, { op: "i32.const", value: 0x20 }, { op: "i32.or" }];
+  return [
+    ...unit,
+    { op: "local.set", index: scratch },
+    { op: "local.get", index: scratch },
+    { op: "i32.const", value: C_ZERO },
+    { op: "i32.sub" },
+    ...lower,
+    { op: "i32.const", value: C_LC_A - 10 },
+    { op: "i32.sub" },
+    { op: "i32.const", value: -1 },
+    ...inRangeInstrs(lower, C_LC_A, C_LC_F),
+    { op: "select" },
+    ...inRangeInstrs([{ op: "local.get", index: scratch }], C_ZERO, C_NINE),
+    { op: "select" },
   ];
 }

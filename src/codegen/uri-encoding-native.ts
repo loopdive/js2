@@ -30,7 +30,7 @@ import { addStringConstantGlobal, ensureExnTag } from "./registry/imports.js";
 import { emitWasiErrorConstructor } from "./registry/error-types.js";
 import { addFuncType } from "./registry/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3b) stable-regime minting
-import { hexDigitCodeUnit } from "../runtime/wasmgc/values/string-number-grammar.js";
+import { hexDigitCodeUnit, hexDigitValue } from "../runtime/wasmgc/values/string-number-grammar.js";
 
 /** Helper-name -> mask routed at the call site (calls.ts). */
 export const URI_ENCODE_MASK: Record<string, number> = {
@@ -579,58 +579,9 @@ export function emitNativeUriDecode(ctx: CodegenContext): void {
     set(L_N),
   ];
 
-  // hexVal(codeUnit): i32 — returns 0..15 for a hex digit, or -1 if not hex.
-  //   '0'..'9' (0x30-0x39) -> 0..9 ; 'A'..'F' (0x41-0x46) -> 10..15 ;
-  //   'a'..'f' (0x61-0x66) -> 10..15. Leaves the result on the stack.
-  // Consumes the code unit instrs once into L_HI (scratch), then branches.
-  const hexVal = (cuInstrs: Instr[]): Instr[] => [
-    ...cuInstrs,
-    set(L_HI),
-    // if 0x30..0x39 -> -0x30
-    get(L_HI),
-    c(0x30),
-    { op: "i32.ge_u" },
-    get(L_HI),
-    c(0x39),
-    { op: "i32.le_u" },
-    { op: "i32.and" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: i32 },
-      then: [get(L_HI), c(0x30), { op: "i32.sub" }],
-      else: [
-        // if 0x41..0x46 -> -0x37
-        get(L_HI),
-        c(0x41),
-        { op: "i32.ge_u" },
-        get(L_HI),
-        c(0x46),
-        { op: "i32.le_u" },
-        { op: "i32.and" },
-        {
-          op: "if",
-          blockType: { kind: "val", type: i32 },
-          then: [get(L_HI), c(0x37), { op: "i32.sub" }],
-          else: [
-            // if 0x61..0x66 -> -0x57 else -1
-            get(L_HI),
-            c(0x61),
-            { op: "i32.ge_u" },
-            get(L_HI),
-            c(0x66),
-            { op: "i32.le_u" },
-            { op: "i32.and" },
-            {
-              op: "if",
-              blockType: { kind: "val", type: i32 },
-              then: [get(L_HI), c(0x57), { op: "i32.sub" }],
-              else: [c(-1)],
-            },
-          ],
-        },
-      ],
-    },
-  ];
+  // hexVal(codeUnit): 0..15 for a hex digit ('0'..'9', 'A'..'F', 'a'..'f'), -1 otherwise, left on the stack. L_HI is
+  // its scratch; (#8400) the classifier is the runtime's, shared with `unescape`.
+  const hexVal = (cuInstrs: Instr[]): Instr[] => hexDigitValue(cuInstrs, L_HI);
 
   // parseByteAt(idx): read '%XX' starting at code-unit index `idx`; require
   // data[idx]=='%', and data[idx+1],data[idx+2] hex (idx+2 < len). Leaves the

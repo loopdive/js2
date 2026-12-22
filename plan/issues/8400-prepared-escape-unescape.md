@@ -58,7 +58,7 @@ natives. `escape` / `unescape` are the same shape with a string answer, so they 
 | layer | module | change |
 | --- | --- | --- |
 | runtime body | new `src/runtime/wasmgc/values/escape-bodies.ts` | `buildEscapeDefinition` / `buildUnescapeDefinition`: the pure `escape` (§B.2.1.1) / `unescape` (§B.2.1.2) bodies, moved out of `src/codegen/escape-native.ts`. Bindings `{ nativeStrTypeIdx, nativeStrDataTypeIdx, flatString }` as `parse-number-bodies.ts`; written with the runtime idioms (`emit-idioms.ts`: `localSlotTable`, `counterLoopInstrs`, `ifEmpty`; `string-layouts.ts`: `nativeStringBoundsInstrs`) instead of private copies |
-| runtime idiom | `src/runtime/wasmgc/values/string-number-grammar.ts` | `hexDigitCodeUnit(nibble)`: the one uppercase hex digit emitter; replaces the two instruction-identical copies (`escape-native.ts`'s module-level `hexDigit`, `uri-encoding-native.ts`'s inner closure) |
+| runtime idiom | `src/runtime/wasmgc/values/emit-idioms.ts`, `string-number-grammar.ts` | `inRangeInstrs(value, lo, hi)`: the one unsigned range test (`isWsBody`'s private copy folds into it, byte-identical). `hexDigitCodeUnit(nibble)`: the one uppercase hex digit emitter; replaces the two instruction-identical copies (`escape-native.ts`'s module-level `hexDigit`, `uri-encoding-native.ts`'s inner closure). `hexDigitValue(unit, scratch)`: its decode-side counterpart (0–15, or -1), the one classifier for `unescape` and for `__uri_decode`'s `hexVal` |
 | legacy native | `src/codegen/escape-native.ts` | keeps only the registration (`__escape` / `__unescape` in `ctx.funcMap`, as `parse-number-native.ts` does for the parse bodies): one parameterised emitter for both names, the legacy flatten prelude as its `flatString` |
 | contract | `src/ir/runtime/contracts/manifest.ts` | `js.object.escape`, `js.object.unescape` join `ORDINARY_OBJECT_RUNTIME_FEATURES` and the provider ids at the same index, beside `parse-float` |
 | contract | `src/ir/runtime/ordinary-object-callables.ts` | two `declaration` rows `(externref) -> externref`, beside the parse rows |
@@ -70,13 +70,14 @@ natives. `escape` / `unescape` are the same shape with a string answer, so they 
 | test | `tests/issue-8400-prepared-escape.test.ts` | `agreesWithNode` over the argument types, the unreserved set, `%XX` / `%uXXXX`, the malformed `unescape` forms, evaluation order, a program's own `escape`, the refusals by name |
 
 Reuse: #7697's conversion-plan machinery, `lowerRealmParseCall`'s arm, `flattenStringParam`, the realm's string
-layout, the runtime idioms. Duplicates removed: the second uppercase hex digit emitter (`uri-encoding-native.ts` keeps
-no copy), and the second implementation of the Annex B algorithms that a realm-only body would have been.
+layout, the runtime idioms. Duplicates removed: the second uppercase hex digit emitter and the second hex digit
+classifier (`uri-encoding-native.ts` keeps neither), a fourth private range test, and the second implementation of the
+Annex B algorithms that a realm-only body would have been.
 
 Not in scope: `escape` / `unescape` as values (`length.js`, `name.js`, `prop-desc.js`; the value form is the catalog's,
-as for `parseInt`); the URI functions; `uri-encoding-native.ts`'s decode-side `hexVal` (an if-chain, not the same
-shape as `unescape`'s select chain; unifying them would change `__uri_decode`'s bytes); the ordinary pipeline's typed
-arm (`ambient-global-function-call.ts`, unchanged, as in #7697).
+as for `parseInt`); the URI functions themselves (the encoder and decoder keep their UTF-8 transcoding; only their hex
+digit helpers are the shared ones); the ordinary pipeline's typed arm (`ambient-global-function-call.ts`, unchanged, as
+in #7697).
 
 ### Acceptance
 
@@ -88,10 +89,11 @@ arm (`ambient-global-function-call.ts`, unchanged, as in #7697).
    name.
 3. gc output byte-identical (`check:prepared-bytes` against the base checkout: identical, no proving program names
    `escape`; the legacy tests of #3064 / #4516 / #3063 / #5123 / #2500 pass). The legacy standalone `__escape` /
-   `__unescape` bodies change only by the shared bounds prelude's operand order.
+   `__unescape` bodies change only by the shared bounds prelude's operand order; `__uri_decode` (standalone only) by
+   the shared classifier's select chain in place of its if-chain.
 4. Code quality: one body module in the siblings' shape; the legacy emitter is registration only; one hex digit
-   emitter; one lowering arm and one plan hook for the four names (no `if (escape)` beside `if (parse)`); the only
-   budget grant is the two rows in `native-source-objects.ts`, dated above.
+   emitter and one hex digit classifier; one range test; one lowering arm and one plan hook for the four names (no
+   `if (escape)` beside `if (parse)`); the only budget grant is the two rows in `native-source-objects.ts`, dated above.
 
 ## Result (2026-12-22, branch `claude/inspiring-gates-0vbz2g-es5-escape` on main `14342e0bf5`)
 
@@ -125,3 +127,28 @@ the four directories named above):
 - `check:prepared-bytes`: all 805 proving programs identical to the base checkout (748 byte hashes, 57 refusals).
 - Gates against the fork point: LOC (the one grant above, `from-ast.ts` net zero), function budget, coercion sites,
   oracle ratchet, IR layering, import cycles, dead exports: OK.
+- Re-measured on the final head (`benchmarks/results/esc-after2-results-esc-after2.jsonl`, 2026-12-22, main
+  `8b0dc5bab9` merged, the review fixes below included): the same 122 rows status for status (Annex B: 25 pass,
+  8 `compile_error`, 2 `compile_timeout`; URI: 82 `compile_error`, 3 `fail`, 2 `compile_timeout`); pass → not-pass:
+  none. gc bytes of the 805 proving programs against main `c5609537b1`: identical (748 hashes, 29 refused, 28 threw);
+  the later main commit (#8367) touches no file of this branch. Gates with `LOC_GATE_BASE=c5609537b1`: OK (net
+  -240 LOC).
+
+### Review (2026-12-22, adversarial code-quality review of the diff against this plan, fresh context)
+
+Two findings confirmed and fixed on the branch:
+
+- The body module added a fourth private `inRange` (beside `isWsBody`'s, `regexp-vm-arms.ts`'s signed one and the
+  `string-case-body.ts` call). It is now `inRangeInstrs` in `emit-idioms.ts`; `isWsBody`'s instruction-identical copy
+  folds into it (gc bytes unchanged), the regexp one compares signed code points and stays.
+- The decode-side hex digit classifier was written twice: `unescape`'s select chain and `__uri_decode`'s `hexVal`
+  if-chain, the same predicate (0–15, or -1, of a code unit through a scratch local). It is now `hexDigitValue` in
+  `string-number-grammar.ts`, beside `hexDigitCodeUnit`, and both bodies call it; `__uri_decode` is standalone-only, so
+  no gc byte changes.
+
+Rebutted: `EscapeBindings` beside `ParseNumberBindings` (they differ in `flatString`'s contract: the parse bodies pass
+a scratch `anyref` local for their ToString arm; two shared type-index fields are not an abstraction); `hexDigitValue`
+beside `emitDigitValue` (a radix-36 digit classifier that leaves its local untouched for a non-digit: another
+predicate); the mixed range / single-unit `UNRESERVED` table (keeps the single-member `i32.eq`, so `__escape`'s
+instruction shape is the legacy one); the module-level `EXTERNREF` of `escape-native.ts` (the codegen modules'
+convention; no shared constant exists). Verdict after the two folds: the quality goal is met.
