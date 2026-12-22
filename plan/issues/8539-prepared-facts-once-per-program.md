@@ -57,3 +57,28 @@ No check is dropped. A pack is still authenticated as issued, and a copy is stil
 - A function that can still change is walked at every use.
 - Code quality: `nativeAsyncCallableValueTypes` has one caller under `src/ir/program/` and `src/backend/`, and no
   private map of its results is left.
+
+## Result
+
+2026-12-22, main `6609241946` against this branch, CPU seconds of a compile, fresh processes in turn, 5 runs each, load
+about 4 on 4 cores, self-checks off, module bytes equal in every row. The last two rows ran on a throwaway merge of main
+with PRs 8484, 8478 and 8518.
+
+| Program | Best before | Best after | Median before | Median after |
+| --- | --: | --: | --: | --: |
+| short test262 file with `assert.js`, `sta.js` | 4.1 | 3.9 | 4.5 | 4.3 |
+| the same with `propertyHelper.js` | 9.7 | 10.2 | 11.0 | 11.1 |
+| the first 950 lines of Acorn | 15.8 | 15.4 | 16.2 | 15.6 |
+| `TypedArray/prototype/reverse/name.js` | 33.6 | 31.8 | 35.3 | 32.2 |
+| the Temporal library with PlainTime | 14.3 | 14.3 | 15.4 | 15.3 |
+| `temporalHelpers.js` with `assert.js`, `sta.js` | 89.4 | 67.7 | 91.5 | 68.1 |
+
+Programs of up to 100,000 IR instructions show no difference beyond the noise. The timed build differed from the final
+code in one point: the two ABI modules now look the types up per function instead of per use.
+
+Bytes: the 805 proving programs of `scripts/prepared-byte-identity.mts` (748 modules, 29 refusals, 28 errors) are equal,
+with `JS2WASM_VALIDATE_PREPARED` on and off.
+
+**Tests changed.** Three tests of issue 3518 derived a second access pack for the same program and expected a refusal. A
+program now has one pack, so they take the pack of an equal program instead (encoded and decoded), which is still
+refused. In `issue-3518-native-object-get-owner` the refusal comes from an earlier check with another text.
