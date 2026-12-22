@@ -11,12 +11,7 @@ import {
   mergeCalendarFields,
   prepareCalendarFields,
 } from "./calendar-fields.js";
-import {
-  getTemporalCalendarIdentifierWithISODefault,
-  requireISOCalendar,
-  toAnnotatedCalendar,
-  toConstructorCalendar,
-} from "./calendar-id.js";
+import { requireISOCalendar, toConstructorCalendar } from "./calendar-id.js";
 import { constructors, createTemporalDate, createTemporalDuration, createTemporalYearMonth } from "./create.js";
 import type { Duration } from "./duration.js";
 import {
@@ -47,6 +42,7 @@ import {
 import type { PlainDate } from "./plain-date.js";
 import { type PlainDateSlots, plainYearMonthSlots } from "./slots.js";
 import { timeDurationSign, timeDurationWith24HourDays } from "./time-duration.js";
+import { type PartialDateType, toPartialDate } from "./to-partial-date.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalYearMonth]]). */
 function requirePlainYearMonth(value: object): PlainDateSlots {
@@ -62,25 +58,13 @@ function requireISOPlainYearMonth(value: object): ISODate {
   return isoDate;
 }
 
-/** ToTemporalYearMonth, up to the creation of the object. The options are read even where no overflow is possible. */
-function toTemporalYearMonth(item: unknown, options: unknown): PlainDateSlots {
-  if (!isObject(item)) {
-    if (typeof item !== "string") throw new TypeError("expected a year and month, an object or a string");
-    const { date, annotations } = parseTemporalYearMonthString(item);
-    const calendar = toAnnotatedCalendar(annotations.calendar);
-    getTemporalOverflowOption(getOptionsObject(options));
-    return { isoDate: calendarYearMonthFromFields(calendar, date, "constrain"), calendar };
-  }
-  const slots = plainYearMonthSlots.get(item);
-  if (slots !== undefined) {
-    getTemporalOverflowOption(getOptionsObject(options));
-    return slots;
-  }
-  const calendar = getTemporalCalendarIdentifierWithISODefault(item);
-  const fields = prepareCalendarFields(item, YEAR_MONTH_FIELDS);
-  const overflow = getTemporalOverflowOption(getOptionsObject(options));
-  return { isoDate: calendarYearMonthFromFields(calendar, fields, overflow), calendar };
-}
+/** The operations of ToTemporalYearMonth. */
+const YEAR_MONTH: PartialDateType = {
+  slots: plainYearMonthSlots,
+  fieldNames: YEAR_MONTH_FIELDS,
+  parse: parseTemporalYearMonthString,
+  fromFields: calendarYearMonthFromFields,
+};
 
 /** The first day of the month, with which the arithmetic works. No PlainDate has that of the earliest month. */
 function toFirstDay({ isoDate, calendar }: PlainDateSlots): ISODate {
@@ -133,13 +117,13 @@ export class PlainYearMonth {
   }
 
   static from(item: unknown, options: unknown = undefined): PlainYearMonth {
-    const { isoDate, calendar } = toTemporalYearMonth(item, options);
+    const { isoDate, calendar } = toPartialDate(YEAR_MONTH, item, options);
     return createTemporalYearMonth(isoDate, calendar);
   }
 
   static compare(one: unknown, two: unknown): number {
-    const oneDate = toTemporalYearMonth(one, undefined).isoDate;
-    return compareISODate(oneDate, toTemporalYearMonth(two, undefined).isoDate);
+    const oneDate = toPartialDate(YEAR_MONTH, one, undefined).isoDate;
+    return compareISODate(oneDate, toPartialDate(YEAR_MONTH, two, undefined).isoDate);
   }
 
   get calendarId(): string {
@@ -214,7 +198,7 @@ export class PlainYearMonth {
     const difference = differenceTemporalPlainYearMonth(
       "until",
       yearMonth,
-      toTemporalYearMonth(other, undefined),
+      toPartialDate(YEAR_MONTH, other, undefined),
       options,
     );
     return createTemporalDuration(difference);
@@ -225,7 +209,7 @@ export class PlainYearMonth {
     const difference = differenceTemporalPlainYearMonth(
       "since",
       yearMonth,
-      toTemporalYearMonth(other, undefined),
+      toPartialDate(YEAR_MONTH, other, undefined),
       options,
     );
     return createTemporalDuration(difference);
@@ -233,7 +217,7 @@ export class PlainYearMonth {
 
   equals(other: unknown): boolean {
     const yearMonth = requirePlainYearMonth(this);
-    const { isoDate, calendar } = toTemporalYearMonth(other, undefined);
+    const { isoDate, calendar } = toPartialDate(YEAR_MONTH, other, undefined);
     return compareISODate(yearMonth.isoDate, isoDate) === 0 && yearMonth.calendar === calendar;
   }
 

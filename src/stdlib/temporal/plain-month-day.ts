@@ -9,12 +9,7 @@ import {
   mergeCalendarFields,
   prepareCalendarFields,
 } from "./calendar-fields.js";
-import {
-  getTemporalCalendarIdentifierWithISODefault,
-  requireISOCalendar,
-  toAnnotatedCalendar,
-  toConstructorCalendar,
-} from "./calendar-id.js";
+import { requireISOCalendar, toConstructorCalendar } from "./calendar-id.js";
 import { constructors, createTemporalDate, createTemporalMonthDay } from "./create.js";
 import { type ISODate, compareISODate, isValidISODate, isoDateWithinLimits } from "./iso-calendar.js";
 import { createMonthCode, temporalMonthDayToString } from "./iso-format.js";
@@ -22,6 +17,7 @@ import { parseTemporalMonthDayString } from "./iso-parse.js";
 import { getOptionsObject, getTemporalOverflowOption, getTemporalShowCalendarNameOption } from "./options.js";
 import type { PlainDate } from "./plain-date.js";
 import { type PlainDateSlots, plainMonthDaySlots } from "./slots.js";
+import { type PartialDateType, toPartialDate } from "./to-partial-date.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalMonthDay]]). */
 function requirePlainMonthDay(value: object): PlainDateSlots {
@@ -37,25 +33,13 @@ function requireISOPlainMonthDay(value: object): ISODate {
   return isoDate;
 }
 
-/** ToTemporalMonthDay, up to the creation of the object. The options are read even where no overflow is possible. */
-function toTemporalMonthDay(item: unknown, options: unknown): PlainDateSlots {
-  if (!isObject(item)) {
-    if (typeof item !== "string") throw new TypeError("expected a month and day, an object or a string");
-    const { date, annotations } = parseTemporalMonthDayString(item);
-    const calendar = toAnnotatedCalendar(annotations.calendar);
-    getTemporalOverflowOption(getOptionsObject(options));
-    return { isoDate: calendarMonthDayFromFields(calendar, date, "constrain"), calendar };
-  }
-  const slots = plainMonthDaySlots.get(item);
-  if (slots !== undefined) {
-    getTemporalOverflowOption(getOptionsObject(options));
-    return slots;
-  }
-  const calendar = getTemporalCalendarIdentifierWithISODefault(item);
-  const fields = prepareCalendarFields(item, DATE_FIELDS);
-  const overflow = getTemporalOverflowOption(getOptionsObject(options));
-  return { isoDate: calendarMonthDayFromFields(calendar, fields, overflow), calendar };
-}
+/** The operations of ToTemporalMonthDay. */
+const MONTH_DAY: PartialDateType = {
+  slots: plainMonthDaySlots,
+  fieldNames: DATE_FIELDS,
+  parse: parseTemporalMonthDayString,
+  fromFields: calendarMonthDayFromFields,
+};
 
 export class PlainMonthDay {
   constructor(isoMonth: unknown, isoDay: unknown, calendar: unknown = undefined, referenceISOYear: unknown = 1972) {
@@ -70,7 +54,7 @@ export class PlainMonthDay {
   }
 
   static from(item: unknown, options: unknown = undefined): PlainMonthDay {
-    const { isoDate, calendar } = toTemporalMonthDay(item, options);
+    const { isoDate, calendar } = toPartialDate(MONTH_DAY, item, options);
     return createTemporalMonthDay(isoDate, calendar);
   }
 
@@ -100,7 +84,7 @@ export class PlainMonthDay {
 
   equals(other: unknown): boolean {
     const monthDay = requirePlainMonthDay(this);
-    const { isoDate, calendar } = toTemporalMonthDay(other, undefined);
+    const { isoDate, calendar } = toPartialDate(MONTH_DAY, other, undefined);
     return compareISODate(monthDay.isoDate, isoDate) === 0 && monthDay.calendar === calendar;
   }
 

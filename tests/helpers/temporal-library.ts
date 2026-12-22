@@ -33,6 +33,7 @@ export const TEMPORAL_MODULES = [
   "time-zone",
   "to-temporal-time",
   "calendar-fields",
+  "to-partial-date",
   "calendar-date",
   "duration-relative",
   "relative-to",

@@ -29,14 +29,15 @@ only when #8373 exists.
 ### What the test files need
 
 `test/built-ins/Temporal/PlainMonthDay` has 199 files (counted 2026-12-22). In the other directories, 5 files of
-PlainYearMonth and 14 of PlainDate fail in Node for want of this type (run of `failingTemporalFiles` on the head of
+PlainYearMonth, 13 of PlainDate and 3 of Duration fail in Node for want of this type (run of `failingTemporalFiles` on the head of
 #8535, by error text and name).
 
 ### Target structure
 
 | Module | Change |
 | --- | --- |
-| `plain-month-day.ts` | new: the class and `ToTemporalMonthDay` |
+| `plain-month-day.ts` | new: the class |
+| `to-partial-date.ts` | new: the steps that `ToTemporalMonthDay` and `ToTemporalYearMonth` share |
 | `calendar-fields.ts` | `CalendarMonthDayFromFields`, on the same `calendarDateToISO` as the other two |
 | `iso-parse.ts` | the goal TemporalMonthDayString. The two forms without a full date share the reading of the annotations |
 | `iso-format.ts` | `TemporalMonthDayToString`, beside the one for a year and month, with the same rule for the full date |
@@ -77,3 +78,11 @@ The failing file of PlainMonthDay, and that of PlainYearMonth, calls `Temporal.P
 
 The js-temporal polyfill 0.5.1 accepts a string with a day that its month never has, such as `02-30` or `04-31`, and
 takes the last day of the month. The specification makes it a syntax error (IsValidMonthDay), so it is a RangeError here.
+
+It also has arithmetic in the calendar gregory, where `with` is a RangeError here.
+
+### Review
+
+A review with fresh context found a wrong expectation in the test program (`with` in the calendar gregory), a copy of the
+conversion of PlainYearMonth, which is now shared, a needless condition in the reader of a time, and wrong counts in the
+plan. It found no error in the behaviour of the library.

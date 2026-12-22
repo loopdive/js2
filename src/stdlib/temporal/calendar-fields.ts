@@ -138,14 +138,9 @@ export function calendarYearMonthFromFields(calendar: string, fields: CalendarFi
 
 /** CalendarMonthDayFromFields: a date in the leap year 1972. A year in `fields` only decides whether the day exists. */
 export function calendarMonthDayFromFields(calendar: string, fields: CalendarFields, overflow: Overflow): ISODate {
-  const { monthCode } = fields;
-  const year = valueOr(fields.year, 1972);
-  const { month, day } = calendarDateToISO(
-    calendar,
-    { year, month: fields.month, monthCode, day: fields.day },
-    overflow,
-  );
-  return { year: 1972, month, day };
+  const { year, month, monthCode, day } = fields;
+  const date = calendarDateToISO(calendar, { year: valueOr(year, 1972), month, monthCode, day }, overflow);
+  return { year: 1972, month: date.month, day: date.day };
 }
 
 /** InterpretTemporalDateTimeFields. An absent part of the time is 0. */
