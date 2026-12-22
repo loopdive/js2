@@ -32,7 +32,7 @@ used that only for `%TypedArray%[@@hasInstance]`, as a hand-written special case
 
 ## Implementation Plan
 
-- `symbol-realm-bodies.ts`: `programSymbolOnPartialShape` becomes `knownSymbolMiss`, the one answer to "is this Symbol
+- `symbol-realm-bodies.ts`: `symbolStorageIsComplete` (main renamed it in PR 8347) stays the one answer to "is this Symbol
   known to be missing": as before for a program Symbol on a partial prototype, and for any Symbol on a function (a
   realm holds a species accessor wherever the program can name `Symbol.species`, `heldSymbolKeyedValues`).
 - Its two callers (the own-property find, and `js.object.key-path-unresolved`) ask it unchanged.

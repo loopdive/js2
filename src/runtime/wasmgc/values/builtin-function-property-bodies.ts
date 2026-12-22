@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { knownSymbolMiss } from "./symbol-realm-bodies.js";
+import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
 import {
@@ -36,9 +36,13 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
    */
   readonly partialObjectShapes: readonly {
     readonly singleton: number;
+    /** A well-known key proven absent initially. Live descriptors take precedence. */
+    readonly absentSymbolId?: number;
     readonly hiddenKeys: readonly Instr[][];
     readonly whole?: true;
   }[];
+  /** A key's array index as an i64, or -1. */
+  readonly arrayIndex: FuncHandle;
   readonly propertyStringType: number;
   readonly propertySymbolType: number;
   readonly provenOwnMisses: readonly { readonly singleton: number; readonly keys: readonly (readonly Instr[])[] }[];
@@ -320,12 +324,21 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
     {
       op: "if",
       blockType: empty,
-      then: keys.flatMap((key): Instr[] => [
+      // A realm builtin function has no initial indexed own properties. Its live bag has
+      // already missed, so an index continues on the actual prototype, even after deletion.
+      then: [
         get(1),
-        ...structuredClone(key),
-        call(d.sameValue),
+        call(d.arrayIndex),
+        { op: "i64.const", value: 0n },
+        { op: "i64.ge_s" },
         { op: "br_if", depth: 1 },
-      ]),
+        ...keys.flatMap((key): Instr[] => [
+          get(1),
+          ...structuredClone(key),
+          call(d.sameValue),
+          { op: "br_if", depth: 1 },
+        ]),
+      ],
     },
   ]);
   // A configurable, explicitly seeded Symbol is known absent after deletion.
@@ -365,7 +378,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       op: "block",
       blockType: empty,
       body: [
-        ...knownSymbolMiss(d, 0, 1),
+        ...symbolStorageIsComplete(d, 0, 1),
         { op: "br_if", depth: 0 },
         ...proven,
         ...created,

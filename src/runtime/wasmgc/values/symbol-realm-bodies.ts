@@ -290,12 +290,12 @@ export function buildSymbolKeyForDefinition(d: Registry): Definition {
 }
 
 /**
- * `[] -> [i32]`: whether the key in local `key` is a Symbol the identity-only object in local `owner` is known to lack
- * once its storage has missed it. A partial prototype may own a well-known Symbol the catalog omits, never one the
- * program made. (#8350) A constructor's Symbol keys are listed whole and seeded wherever the program can name them
- * (`heldSymbolKeyedValues`), so it lacks every other.
+ * `[] -> [i32]`: whether the storage of the identity-only object in local `owner`, which has missed the Symbol key in
+ * local `key`, holds every such key the object owns, so the miss is certain. A program-created Symbol is absent on every
+ * partial prototype, a well-known one only with a proof for that owner and key. (#8350) A constructor's Symbol keys are
+ * listed whole and seeded wherever the program can name them (`heldSymbolKeyedValues`), so it lacks every other.
  */
-export function knownSymbolMiss(
+export function symbolStorageIsComplete(
   d: Pick<
     BuiltinFunctionPropertyOperands,
     "propertySymbolType" | "partialObjectShapes" | "sameValue" | "objectTypeIdx"
@@ -307,6 +307,11 @@ export function knownSymbolMiss(
   const n = (value: number): Instr => ({ op: "i32.const", value });
   const symbol = d.propertySymbolType;
   const value: Instr[] = [get(key), { op: "any.convert_extern" }];
+  const symbolId = (): Instr[] => [
+    ...structuredClone(value),
+    { op: "ref.cast", typeIdx: symbol },
+    { op: "struct.get", typeIdx: symbol, fieldIdx: ID_FIELD },
+  ];
   return [
     ...value,
     { op: "ref.test", typeIdx: symbol },
@@ -314,9 +319,7 @@ export function knownSymbolMiss(
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
       then: [
-        ...structuredClone(value),
-        { op: "ref.cast", typeIdx: symbol },
-        { op: "struct.get", typeIdx: symbol, fieldIdx: ID_FIELD },
+        ...symbolId(),
         n(LAST_WELL_KNOWN_SYMBOL_ID),
         { op: "i32.gt_u" },
         n(0),
@@ -332,6 +335,20 @@ export function knownSymbolMiss(
         { op: "ref.test", typeIdx: d.objectTypeIdx },
         { op: "i32.eqz" },
         { op: "i32.or" },
+        ...d.partialObjectShapes.flatMap(({ singleton, absentSymbolId }): Instr[] =>
+          absentSymbolId !== undefined
+            ? [
+                get(owner),
+                { op: "global.get", index: singleton },
+                { op: "call", funcIdx: d.sameValue },
+                ...symbolId(),
+                n(absentSymbolId),
+                { op: "i32.eq" },
+                { op: "i32.and" },
+                { op: "i32.or" },
+              ]
+            : [],
+        ),
       ],
       else: [n(0)],
     },
