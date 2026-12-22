@@ -174,6 +174,6 @@ agrees(
 
 agrees(
   "`for await` in an async function declaration (#8330)",
-  `async function f(p) { var s = ""; for await (var x of p) s += x; return s; }
+  `async function f(p) { var s = ""; for await (var x of p) { print(tick + " " + x); s += x; } return s; }
 on("declaration", f([1, Promise.resolve(2)])); ticks(20);`,
 );
