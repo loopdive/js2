@@ -159,7 +159,6 @@ if (out !== "5,x,own,false,false,0,w,z,q,v,0") throw new Error(out);`;
 );
 
 it.each([
-  ["a private field", "class C { #x = 1; }\nnew C();", "has a private name"],
   ["an auto-accessor", "class C { accessor x = 1; }\nnew C();", "has an auto-accessor"],
   [
     "a super property in an initializer",

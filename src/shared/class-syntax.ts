@@ -28,9 +28,9 @@ export const isErasedField = (field: ts.PropertyDeclaration): boolean =>
   (ts.getCombinedModifierFlags(field) & (ts.ModifierFlags.Ambient | ts.ModifierFlags.Abstract)) !== 0;
 
 /**
- * (#8336) The fields a class defines, in order: at `placement`, what the initializer unit of that placement runs. A
- * private field or an auto-accessor without an initializer is none until it has a lowering: a class that uses one is
- * refused at select, and in a class nothing reads it defines nothing that can be observed.
+ * (#8336) The fields a class defines, in order: at `placement`, what the initializer unit of that placement runs. An
+ * auto-accessor without an initializer is none until it has a lowering: a class that uses one is refused at select, and
+ * in a class nothing reads it defines nothing that can be observed.
  */
 export function classFields(node: ts.ClassLikeDeclaration, placement?: ClassPlacement): ts.PropertyDeclaration[] {
   return node.members.filter(
@@ -38,8 +38,7 @@ export function classFields(node: ts.ClassLikeDeclaration, placement?: ClassPlac
       ts.isPropertyDeclaration(member) &&
       !isErasedField(member) &&
       (placement === undefined || isStaticElement(member) === (placement === "static")) &&
-      (member.initializer !== undefined ||
-        !(ts.isPrivateIdentifier(member.name) || ts.isAutoAccessorPropertyDeclaration(member))),
+      (member.initializer !== undefined || !ts.isAutoAccessorPropertyDeclaration(member)),
   );
 }
 
@@ -61,6 +60,20 @@ export const privateMethods = (
   node.members
     .filter(isPrivateMethod)
     .filter((member) => placement === undefined || isStaticElement(member) === (placement === "static"));
+
+/** (#8458) A private field: `#x`, `#x = 1`, static or not. */
+export type PrivateFieldDeclaration = ts.PropertyDeclaration & { readonly name: ts.PrivateIdentifier };
+
+export const isPrivateField = (field: ts.PropertyDeclaration): field is PrivateFieldDeclaration =>
+  ts.isPrivateIdentifier(field.name);
+
+export type PrivateElementDeclaration = PrivateMethodDeclaration | PrivateFieldDeclaration;
+
+/** The members of a class that declare a private name. */
+export const privateElements = (node: ts.ClassLikeDeclaration): readonly PrivateElementDeclaration[] => [
+  ...privateMethods(node),
+  ...classFields(node).filter(isPrivateField),
+];
 
 /**
  * (#8336) Whether a class has an initializer unit of `placement`: one that defines its fields and (#8385) adds its

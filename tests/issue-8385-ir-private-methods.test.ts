@@ -214,7 +214,6 @@ var c = new C(); var out = String([c.go(), c.mem(), c.idx(), c.chain()].join());
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
 it.each([
-  ["a private field beside a private method", "class C { #f = 1; #m() {} }\nnew C();", "has a private name"],
   ["an async private method", "class C { async #m() {} }\nnew C();", "has an async method"],
   [
     "a private name in a computed key",

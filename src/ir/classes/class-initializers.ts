@@ -25,6 +25,7 @@ import {
   classFields,
   classInitializerPlacement,
   evaluatedKey,
+  isPrivateField,
   privateMethods,
   type ClassPlacement,
 } from "../../shared/class-syntax.js";
@@ -41,7 +42,7 @@ import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { CLASS_RECORD, holdsClassRecord } from "./class-record.js";
 import { defineElement, fieldKeySlot, literalNameKey } from "./class-values.js";
 import { classHeritage, type FrameScope } from "./derived-constructors.js";
-import { addPrivateMethods } from "./private-elements.js";
+import { addPrivateField, addPrivateMethods } from "./private-elements.js";
 
 /** Which initializer unit a body is lowered for. */
 export interface ClassInitializer {
@@ -89,7 +90,7 @@ export function classInitializerParameters(initializer: ClassInitializer, builde
 
 /**
  * An initializer unit's body: (#8385) PrivateMethodOrAccessorAdd of its placement's private methods and accessors, then
- * DefineField of each of its fields, on the receiver, in order.
+ * DefineField of each of its fields, on the receiver, in order: (#8458) PrivateFieldAdd of a private one.
  */
 export function emitClassInitializer(
   b: IrFunctionBuilder,
@@ -109,6 +110,10 @@ export function emitClassInitializer(
     const value = initializer
       ? initializerValue(initializer, names ? elementKeyFunctionName(b, key) : undefined)
       : b.emitDynUndefined(JS_TAG_IDS.Undefined);
+    if (isPrivateField(field)) {
+      addPrivateField(b, scope, field, value);
+      continue;
+    }
     const property = key === undefined ? literalNameKey(b, name) : b.emitCoerceToExternref(key);
     const descriptor = { field: "value", value, enumerable: true } as const;
     defineElement(b, home, property, descriptor, homeKind);

@@ -184,7 +184,6 @@ if (r === 7) throw 1;
     ["an async generator method", "class C { async *g() {} }\nnew C();", "has an async method"],
     ["an async method", "class C { async m() {} }\nnew C();", "has an async method"],
     ["an auto-accessor", "class C { accessor x = 1; }\nnew C();", "has an auto-accessor"],
-    ["a private field", "class C { #x = 1; }\nnew C();", "has a private name"],
     [
       "a class inside a function",
       "function f() { class C { m() {} } return new C(); }\nf();",

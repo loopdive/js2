@@ -2,14 +2,14 @@
 /**
  * (#8356) A class's record: what one evaluation of a class keeps for the code of its members, in a realm record
  * (`realm-record.ts`). That is the key of each field whose key the definition evaluates (`class-initializers.ts`), and
- * (#8385) its private methods and their brands (`private-elements.ts`).
+ * (#8385) its private methods, their brands and (#8458) its private fields (`private-elements.ts`).
  *
  * `emitClassValue` makes it. The class's function object holds it for the initializer units; the function object of a
  * member whose unit reads it holds it too, and passes it as a leading parameter (`leadingClassRecord`). In the unit it
  * is a binding under {@link CLASS_RECORD}, which a closure captures like any other (`collectFreeBindings`).
  */
 import { ts } from "../../ts-api.js";
-import { evaluatesFieldKeys, privateMethods, runsInitializer } from "../../shared/class-syntax.js";
+import { evaluatesFieldKeys, privateElements, runsInitializer } from "../../shared/class-syntax.js";
 import { refersToPrivateName } from "../../shared/private-names.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irDynamic } from "../nodes.js";
@@ -19,7 +19,7 @@ import { isDerivedConstructor } from "./derived-constructors.js";
 export const CLASS_RECORD = "class.record";
 
 export const holdsClassRecord = (node: ts.ClassLikeDeclaration): boolean =>
-  evaluatesFieldKeys(node) || privateMethods(node).length > 0;
+  evaluatesFieldKeys(node) || privateElements(node).length > 0;
 
 /**
  * Whether the unit of the member `fn` takes its class's record, on the `lane` that makes class values: its code refers

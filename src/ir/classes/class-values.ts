@@ -36,7 +36,7 @@ import { emitRecord, setRecordSlot } from "../objects/realm-record.js";
 import { runInitializer } from "./class-initializers.js";
 import { classRecordContract, holdsClassRecord } from "./class-record.js";
 import { classHeritage, derivedConstructorContract, isDerivedConstructor } from "./derived-constructors.js";
-import { emitPrivateBrands, privateMethodSlot } from "./private-elements.js";
+import { emitPrivateCollections, privateMethodSlot } from "./private-elements.js";
 import { evaluatedFieldKey, evaluatedKey, isPrivateMethod, isStaticElement } from "../../shared/class-syntax.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
@@ -120,7 +120,7 @@ export function emitClassValue(
   const unit = unitOf(node);
   const record = holdsClassRecord(node) ? emitRecord(b) : undefined;
   const classValue = emitSourceCallableObject(cx, unit, name, { heritage, record });
-  if (record !== undefined) emitPrivateBrands(b, node, record);
+  if (record !== undefined) emitPrivateCollections(b, node, record);
   const elements = node.members.filter(isClassElement).filter((member) => !isPrivateMethod(member));
   // A value id of 0 is a value: the first one a module-init chunk makes.
   const derived = heritage !== undefined;

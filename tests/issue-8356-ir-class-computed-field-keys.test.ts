@@ -114,7 +114,11 @@ it.each([
     "class C { [(() => 'x')()] = 1; }\nnew C();",
     "has a computed key that makes a function",
   ],
-  ["a private field beside a computed key", "var k = 'x';\nclass C { [k] = 1; #p = 2; }\nnew C();", "a private name"],
+  [
+    "an auto-accessor beside a computed key",
+    "var k = 'x';\nclass C { [k] = 1; accessor p = 2; }\nnew C();",
+    "an auto-accessor",
+  ],
 ])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),

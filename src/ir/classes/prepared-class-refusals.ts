@@ -241,12 +241,11 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
 }
 
 /**
- * (#8336) A field the value path does not define (`class-initializers.ts`): a private name or an auto-accessor (their own
- * steps), a computed key that makes a function (as a method's, #8159), an initializer with a `super` property (the
- * home object) or a direct `eval`.
+ * (#8336) A field the value path does not define (`class-initializers.ts`): an auto-accessor (its own step), a
+ * computed key that makes a function (as a method's, #8159) or refers to a private name, an initializer with a `super`
+ * property (the home object) or a direct `eval`.
  */
 function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
-  if (ts.isPrivateIdentifier(field.name)) return "a private name";
   if (ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Accessor) return "an auto-accessor";
   if (evaluatedKey(field.name) && holds(field.name, ts.isFunctionLike)) return "a computed key that makes a function";
   if (evaluatedKey(field.name) && refersToPrivateName(field.name)) return "a private name in a computed key";

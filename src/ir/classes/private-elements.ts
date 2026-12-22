@@ -1,22 +1,31 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8385) A class's private methods and accessors (§6.2.10 PrivateElement; §15.7.14 steps 28 to 31).
+ * (#8385) A class's private methods and accessors and (#8458) its private fields (§6.2.10 PrivateElement; §15.7.14
+ * steps 28 to 31).
  *
- * Each evaluation of the class makes their function objects once and keeps them in the class's record
- * (`class-record.ts`). That an object has them is its membership of the brand of their placement, which the record
- * holds too: a realm collection with the storage of a WeakSet. The initializer unit of the placement adds the object
- * before it defines the fields; the class itself is the one member of the static brand.
+ * Which objects have a private element is kept in a realm collection with the storage of a WeakMap, in the class's
+ * record (`class-record.ts`), so each evaluation of the class has its own. A field's collection maps an object to the
+ * field's value. The methods and accessors of a placement come and go together, so one collection, the placement's
+ * brand, stands for all of them; their function objects are made once per evaluation and are in the record too. The
+ * initializer unit of the placement adds the object to the brand before it adds the fields, in order; the class itself
+ * is the one key of the static collections.
  *
- * Neither is a property of any object, and no program value reaches the record or a brand, so no property access,
- * `Reflect.ownKeys` or Proxy trap observes them, and a frozen object can still be given them.
+ * None is a property of any object, and no program value reaches the record or a collection, so no property access,
+ * `Reflect.ownKeys` or Proxy trap observes a private name, and a frozen object can still be given one.
  *
- * A brand has the realm collections' costs: a lookup is a linear scan, and a member lives as long as the class.
+ * They have the realm collections' costs: a lookup is a linear scan, and an entry lives as long as the class.
  */
 import { ts } from "../../ts-api.js";
-import { isStaticElement, privateMethods, type ClassPlacement } from "../../shared/class-syntax.js";
-import type { PrivateMethodDeclaration } from "../../shared/class-syntax.js";
-import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
-import { referencedPrivateMethods } from "../../shared/private-names.js";
+import {
+  isStaticElement,
+  privateElements,
+  type ClassPlacement,
+  type PrivateElementDeclaration,
+  type PrivateFieldDeclaration,
+  type PrivateMethodDeclaration,
+} from "../../shared/class-syntax.js";
+import { COLLECTION_ENTRY, KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
+import { referencedPrivateElements } from "../../shared/private-names.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import { callFunctionObject } from "../functions/function-object-lowering.js";
@@ -30,50 +39,74 @@ import { CLASS_RECORD } from "./class-record.js";
 import type { FrameScope } from "./derived-constructors.js";
 
 const NUMBER = irVal({ kind: "f64" });
-const BRAND_STORAGE = KEYED_COLLECTIONS.findIndex(({ name }) => name === "WeakSet");
+const STORAGE = KEYED_COLLECTIONS.findIndex(({ name }) => name === "WeakMap");
 
-/** The record slot of a placement's brand. A private method's slot has a `#`, and a field key's is a number. */
+/** The record slot of a placement's brand. A private name's slot has a `#`, and a field key's is a number. */
 const BRAND_SLOT: Readonly<Record<ClassPlacement, string>> = { instance: "brand", static: "static brand" };
 
 /** The record slot of a private method's or accessor's function object: a getter and a setter may share their name. */
 export const privateMethodSlot = (member: PrivateMethodDeclaration): string =>
   `${ts.isGetAccessor(member) ? "get " : ts.isSetAccessor(member) ? "set " : ""}${member.name.text}`;
 
-const placementOf = (member: ts.ClassElement): ClassPlacement => (isStaticElement(member) ? "static" : "instance");
+/** The record slot of the collection of the objects that have `element`. */
+const collectionSlot = (element: PrivateElementDeclaration): string =>
+  ts.isPropertyDeclaration(element) ? element.name.text : BRAND_SLOT[isStaticElement(element) ? "static" : "instance"];
 
-/** An empty brand in `record` for each placement in which `node` has private methods or accessors. */
-export function emitPrivateBrands(b: IrFunctionBuilder, node: ts.ClassLikeDeclaration, record: IrValueId): void {
-  for (const placement of new Set(privateMethods(node).map(placementOf))) {
-    const storage = b.emitConst({ kind: "i32", value: BRAND_STORAGE }, irVal({ kind: "i32" }));
-    const brand = b.emitCall(irIntrinsicFuncRef("js.object.create-collection"), [storage], irDynamic())!;
-    setRecordSlot(b, record, BRAND_SLOT[placement], brand);
+/** The empty collections of `node`'s private elements, in `record`. */
+export function emitPrivateCollections(b: IrFunctionBuilder, node: ts.ClassLikeDeclaration, record: IrValueId): void {
+  for (const slot of new Set(privateElements(node).map(collectionSlot))) {
+    const storage = b.emitConst({ kind: "i32", value: STORAGE }, irVal({ kind: "i32" }));
+    const collection = b.emitCall(irIntrinsicFuncRef("js.object.create-collection"), [storage], irDynamic())!;
+    setRecordSlot(b, record, slot, collection);
   }
 }
 
-/** The brand of `placement` and `value` as the collection intrinsics take them, and whether `value` is a member. */
-function brandMembership(b: IrFunctionBuilder, record: IrValueId, placement: ClassPlacement, value: IrValueId) {
-  const brand = b.emitCoerceToExternref(recordSlot(b, record, BRAND_SLOT[placement]));
-  const member = b.emitCoerceToExternref(value);
-  const index = b.emitCall(irIntrinsicFuncRef("js.object.collection-find"), [brand, member], NUMBER)!;
-  const present = b.emitBinary("f64.ge", index, b.emitConst({ kind: "f64", value: 0 }, NUMBER), irBool());
-  return { brand, member, index, present };
+/** The entry of `value` in the collection in `slot`: its position there, and whether there is one. */
+interface CollectionEntry {
+  readonly collection: IrValueId;
+  readonly object: IrValueId;
+  readonly index: IrValueId;
+  readonly present: IrValueId;
 }
 
-/**
- * PrivateMethodOrAccessorAdd (§7.3.29) of the private methods and accessors of `placement` to the receiver, in an
- * initializer unit's `scope`: a TypeError where it has them already, as when a base constructor returns it twice.
- */
-export function addPrivateMethods(b: IrFunctionBuilder, scope: FrameScope, placement: ClassPlacement): void {
-  const [record, receiver] = [CLASS_RECORD, "this"].map((name) => scope.get(name)!.value!);
-  const { brand, member, index, present } = brandMembership(b, record!, placement, receiver!);
-  emitThrowTypeErrorIf(
-    b,
-    present,
-    "Cannot initialize private methods of a class twice on the same object",
-    REALM_TYPE_ERROR,
-  );
-  b.emitCall(irIntrinsicFuncRef("js.object.collection-put"), [brand, index, member, member], null);
+function findEntry(b: IrFunctionBuilder, record: IrValueId, slot: string, value: IrValueId): CollectionEntry {
+  const collection = b.emitCoerceToExternref(recordSlot(b, record, slot));
+  const object = b.emitCoerceToExternref(value);
+  const index = b.emitCall(irIntrinsicFuncRef("js.object.collection-find"), [collection, object], NUMBER)!;
+  const present = b.emitBinary("f64.ge", index, b.emitConst({ kind: "f64", value: 0 }, NUMBER), irBool());
+  return { collection, object, index, present };
 }
+
+const entryValue = (b: IrFunctionBuilder, collection: IrValueId, index: IrValueId): IrValueId => {
+  const part = b.emitConst({ kind: "i32", value: COLLECTION_ENTRY.value }, irVal({ kind: "i32" }));
+  return b.emitCall(irIntrinsicFuncRef("js.object.collection-entry"), [collection, index, part], irDynamic())!;
+};
+
+const putEntry = (b: IrFunctionBuilder, { collection, object, index }: CollectionEntry, value: IrValueId) =>
+  b.emitCall(irIntrinsicFuncRef("js.object.collection-put"), [collection, index, object, value], null);
+
+/**
+ * The receiver of an initializer unit's `scope`, added to the collection in `slot` with `value` (the receiver itself
+ * for a brand): a TypeError where it is there already, as when a base constructor returns it twice.
+ */
+function addToCollection(b: IrFunctionBuilder, scope: FrameScope, slot: string, what: string, value?: IrValueId) {
+  const [record, receiver] = [CLASS_RECORD, "this"].map((name) => scope.get(name)!.value!);
+  const entry = findEntry(b, record!, slot, receiver!);
+  emitThrowTypeErrorIf(b, entry.present, `Cannot initialize ${what} twice on the same object`, REALM_TYPE_ERROR);
+  putEntry(b, entry, value === undefined ? entry.object : b.emitCoerceToExternref(value));
+}
+
+/** PrivateMethodOrAccessorAdd (§7.3.29) of the private methods and accessors of `placement`. */
+export const addPrivateMethods = (b: IrFunctionBuilder, scope: FrameScope, placement: ClassPlacement): void =>
+  addToCollection(b, scope, BRAND_SLOT[placement], "private methods of a class");
+
+/** PrivateFieldAdd (§7.3.28) of `field` with its initial `value`. */
+export const addPrivateField = (
+  b: IrFunctionBuilder,
+  scope: FrameScope,
+  field: PrivateFieldDeclaration,
+  value: IrValueId,
+): void => addToCollection(b, scope, collectionSlot(field), field.name.text, value);
 
 /** Where a private name is referred to: the scope that binds the class's record, and the shared reference forms. */
 export interface PrivateReferenceHost extends ReferenceFormHost {
@@ -91,31 +124,38 @@ export function privateReference(operand: ts.Expression, host: PrivateReferenceH
     return undefined;
   const { builder } = host;
   const name = operand.name.text;
-  const methods = referencedPrivateMethods(operand.name);
+  const elements = referencedPrivateElements(operand.name);
   const base = host.operand(operand.expression);
-  /** PrivateElementFind of the name on `base`, a TypeError without it, then the function object of its `kind`. */
-  const find = (kind: (member: ts.ClassElement) => boolean): IrValueId | undefined => {
-    const { present } = brandMembership(builder, record, placementOf(methods[0]!), base);
-    const absent = builder.emitUnary("i32.eqz", present, irBool());
+  /** PrivateElementFind of the name on `base`, a TypeError without it. */
+  const find = (): CollectionEntry => {
+    const entry = findEntry(builder, record, collectionSlot(elements[0]!), base);
+    const absent = builder.emitUnary("i32.eqz", entry.present, irBool());
     emitThrowTypeErrorIf(builder, absent, `Receiver does not have the private member ${name}`, REALM_TYPE_ERROR);
-    const member = methods.find(kind);
-    return member && recordSlot(builder, record, privateMethodSlot(member));
+    return entry;
   };
+  const functionObject = (member: PrivateMethodDeclaration) => recordSlot(builder, record, privateMethodSlot(member));
+  const notDefined = (message: string) => emitThrowTypeErrorAlways(builder, message, REALM_TYPE_ERROR);
   return {
     base,
     // §7.3.30 PrivateGet.
     read: () => {
-      if (ts.isMethodDeclaration(methods[0]!)) return find(ts.isMethodDeclaration)!;
-      const getter = find(ts.isGetAccessor);
-      if (getter !== undefined) return callFunctionObject(builder, getter, base, []);
-      emitThrowTypeErrorAlways(builder, `'${name}' was defined without a getter`, REALM_TYPE_ERROR);
+      const { collection, index } = find();
+      if (elements.some(ts.isPropertyDeclaration)) return entryValue(builder, collection, index);
+      const method = elements.find(ts.isMethodDeclaration);
+      if (method) return functionObject(method);
+      const getter = elements.find(ts.isGetAccessor);
+      if (getter) return callFunctionObject(builder, functionObject(getter), base, []);
+      notDefined(`'${name}' was defined without a getter`);
       return builder.emitDynUndefined();
     },
     // §7.3.31 PrivateSet.
     write: (value) => {
-      const setter = find(ts.isSetAccessor);
-      if (setter !== undefined) callFunctionObject(builder, setter, base, [builder.emitCoerceToExternref(value)]);
-      else emitThrowTypeErrorAlways(builder, `Private member '${name}' is not writable`, REALM_TYPE_ERROR);
+      const entry = find();
+      const stored = builder.emitCoerceToExternref(value);
+      const setter = elements.find(ts.isSetAccessor);
+      if (elements.some(ts.isPropertyDeclaration)) putEntry(builder, entry, stored);
+      else if (setter) callFunctionObject(builder, functionObject(setter), base, [stored]);
+      else notDefined(`Private member '${name}' is not writable`);
     },
   };
 }
@@ -127,8 +167,8 @@ function privateNameIn(name: ts.PrivateIdentifier, right: ts.Expression, host: P
   const message = `Cannot use 'in' operator to search for '${name.text}' in a non-object`;
   const isObject = builder.emitCall(irRuntimeFuncRef(IS_OBJECT_HELPER), [value], irBool())!;
   emitThrowTypeErrorIf(builder, builder.emitUnary("i32.eqz", isObject, irBool()), message, REALM_TYPE_ERROR);
-  const placement = placementOf(referencedPrivateMethods(name)[0]!);
-  return brandMembership(builder, scope.get(CLASS_RECORD)!.value!, placement, value).present;
+  const slot = collectionSlot(referencedPrivateElements(name)[0]!);
+  return findEntry(builder, scope.get(CLASS_RECORD)!.value!, slot, value).present;
 }
 
 /** `expr` as a form of a reference to a private name, in code that has its class's record; else `undefined`. */
