@@ -14699,7 +14699,8 @@ function addsAsObject(operand: ts.Expression, cx: LowerCtx): boolean {
 
 /**
  * (#3758) Emit `e` — the caller MUST have already verified
- * `isI32PureExprIR(e, cx.i32PureNames)` — as a genuine i32-typed IrValueId.
+ * `isI32PureExprIR(e, cx.i32PureNames)`, or (#8382) that `int32ExactRange`
+ * answers for it — as a genuine i32-typed IrValueId.
  * `+`/`-`/guarded-`*` compositions use REAL native `i32.add`/`i32.sub`/
  * `i32.mul` (added in `ir/nodes.ts`), which wrap modulo 2^32 exactly like
  * ECMA-262 ToInt32 — never `i32.trunc_sat_f64_s` as a substitute for
@@ -14710,7 +14711,9 @@ function addsAsObject(operand: ts.Expression, cx: LowerCtx): boolean {
  * regardless of ITS OWN operands) are lowered via the existing, UNCHANGED
  * general path and then narrowed via the cheap `i32.trunc_sat_f64_s`,
  * which is exact here because each leaf's value is independently proven
- * bounded, not inferred from composing other values.
+ * bounded, not inferred from composing other values. (#8382) A leaf held in
+ * the dynamic carrier (a `var` counter read after its loop) is that number
+ * boxed, so ToNumber reads it.
  */
 function emitI32PureExpr(e: ts.Expression, cx: LowerCtx): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== e)
@@ -14736,9 +14739,10 @@ function emitI32PureExpr(e: ts.Expression, cx: LowerCtx): IrValueId {
   // directly rather than widening to f64 and narrowing straight back.
   const provenCharRead = matchProvenCharRead(inner, cx.provenCharReads);
   if (provenCharRead !== null) return emitProvenCharReadI32(inner as ts.CallExpression, provenCharRead, cx);
-  const f64Value = lowerExpr(e, cx, irVal({ kind: "f64" }));
-  const valueType = asVal(typeOfValue(f64Value, cx));
-  if (valueType?.kind === "i32") return f64Value; // already i32 — no redundant narrowing
+  const value = lowerExpr(e, cx, irVal({ kind: "f64" }));
+  const type = typeOfValue(value, cx);
+  if (asVal(type)?.kind === "i32") return value; // already i32 — no redundant narrowing
+  const f64Value = type.kind === "dynamic" ? cx.builder.emitDynToNumber(value) : value;
   return cx.builder.emitUnary("i32.trunc_sat_f64_s", f64Value, irVal({ kind: "i32" }));
 }
 
