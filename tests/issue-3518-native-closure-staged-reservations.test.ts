@@ -33,7 +33,6 @@ import type { NativeResourceRecipe } from "../src/runtime/wasmgc/values/native-r
 
 function requests(cachedDelay = false): NativeClosureRequirements {
   return {
-    key: "staged:closures",
     startingClosureCounter: 4,
     referenceTypes: [],
     requests: [
@@ -61,7 +60,6 @@ function declaration(input: NativeClosureRequirements) {
     return type;
   };
   return declareNativeClosureResources({
-    key: input.key,
     startingClosureCounter: input.startingClosureCounter,
     requests: input.requests.map((request) =>
       request.kind === "metadata"

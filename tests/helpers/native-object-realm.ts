@@ -148,7 +148,6 @@ export function publicRealmClosures(f: ReturnType<typeof publicRealmFoundation>,
     return { source, carriers, closures: source.types.closures, closurePlan: source.types.closurePlan };
   }
   const closurePlan = declareNativeClosureResources({
-    key: f.realm.description.key + ":public-closures",
     startingClosureCounter: 0,
     requests: f.requests.requests,
     referenceTypeKeys: f.requests.referenceTypes.map((row) => row.key),

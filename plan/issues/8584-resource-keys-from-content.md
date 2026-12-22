@@ -52,7 +52,10 @@ distinguishes nothing in it.
 3. **Built-in metadata by the built-in** (same file): the request's `key`, which already is the identity in the cache there.
 4. **Capture structs by wrapper and lowered captures** (`resources/native-source-closures.ts`). Two logical shapes that lower
    to the same fields are one type and are reserved once.
-5. **The root is a type of its own**, reserved before the first wrapper: the same three fields, no parent, key `closure-root`.
+5. **Cells of mutable captures by their field, brand included** (`resources/native-ref-cells.ts`).
+6. **Constant arrays of regular expressions by their words** (`resources/native-regexp-literals.ts`). They had a counter, so
+   the first pattern of every program had the same key. Equal arrays share one slot.
+7. **The root is a type of its own**, reserved before the first wrapper: the same three fields, no parent, key `closure-root`.
    Every wrapper is its child, the first one too.
 
 Names of types keep their counter: they are for reading a dump and are not compared.
@@ -63,8 +66,11 @@ Not in this issue: a check that equal keys have equal content (digest). It has a
 **Acceptance**
 
 - A test compiles programs under different file names and with their functions in different order. Every key that two of them
-  share describes the same resource, wrappers with their lifted signature and brand included; the same signature, built-in
-  or capture struct has one key in all of them.
+  share describes the same type, signature or global, wrappers with their lifted signature and brand included; the same
+  signature, built-in or capture struct has one key in all of them. The programs of the test share one fact about the whole
+  program: whether the ordinary object has subtypes (generators, promises, buffers, `RegExp` objects). With another answer
+  `native-realm:objects:object` is an open type instead of a final one. #8374 settles such facts by lowering the consumer
+  with the image's facts, and its digest compares the type.
 - The bodies of functions change only by type indices. Size and speed: no measurable change.
 - The ordinary pipeline is byte-identical.
 - Quality: no new module, no second cache. Fields without a reader are removed.
@@ -80,9 +86,9 @@ Measured 2026-12-22, branch against main 1fe6d49b9, Prepared standalone path.
 | Size of the 169 modules | 23.5 MB | 22.1 MB (-6 %) |
 | Compile time of the 169 | 303 s | 301 s |
 | 13 example programs on the ordinary path | | byte-identical |
-| 61 test files that use these modules | 40 tests fail | the same 40 fail |
+| 61 test files that use these modules | 40 tests fail | 29 of these 40 fail, no other |
 
-The keys that still differ are string literals, the program's own units and bindings, and resources only some programs need.
+The keys that still differ are string and regular-expression literals, the program's own units and bindings, and resources only some programs need.
 The size falls because the file name was part of the name of every helper function in the name section.
 
 35 async test262 files were compared too, but the Prepared path refuses all of them before and after, so they show nothing.
@@ -91,3 +97,11 @@ Two tests built a second population of closures or vectors on one ledger. The le
 expect the refusal.
 
 A capture struct that two closure shapes share is new: two functions that each hold a function value had a struct each.
+
+Eleven tests in the changed files failed on main already and are repaired:
+
+- Six expected the ledger to notice an altered resource at the next query. Since #7354 (Perf4) it does so when a phase closes.
+  They now expect the refusal there, as nine other test files already do.
+- One found a gap: a failure that an accessor causes and swallows while a phase closes was overwritten by "sealed". The phase
+  now stays failed (`#closePhase` in `module-reservations.ts`).
+- Four expected the async frames to be the first gap of a list; main lists another gap before it.

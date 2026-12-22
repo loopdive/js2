@@ -444,7 +444,6 @@ function beginRealm(
   let population: Population | undefined;
   if (!requirements.source) {
     const closurePlan = declareNativeClosureResources({
-      key: key + ":closures",
       startingClosureCounter: 0,
       requests: requests.requests,
       referenceTypeKeys: requests.referenceTypes.map((row) => row.key),

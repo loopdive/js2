@@ -103,7 +103,6 @@ function prerequisites(requests = closureRequests(), settleMetadataRequestId = "
   );
   const vectors = reserveNativeVectorTypes(tx, vectorPlan);
   const closureRequirements: NativeClosureRequirements = {
-    key: "kernel:closures",
     startingClosureCounter: 0,
     requests,
     referenceTypes: [],
@@ -525,14 +524,13 @@ describe("reservation-only Promise pack controls; missing native dependencies re
         { kind: "signature", id: "delay", params: [], results: [], allocationMode: "host-one-shot" },
       ] as const;
       const closurePlan = declareNativeClosureResources({
-        key: "staged",
         startingClosureCounter: 0,
         requests,
         referenceTypeKeys: [],
       });
       const closures = reserveNativeClosureResourcesPrefix(
         tx,
-        { key: "staged", startingClosureCounter: 0, requests, referenceTypes: [] },
+        { startingClosureCounter: 0, requests, referenceTypes: [] },
         closurePlan,
         2,
       );

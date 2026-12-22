@@ -3,9 +3,14 @@
 // file is called and in whatever order they use things.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { CLOSURE_ROOT_KEY } from "../src/backend/wasmgc/resources/native-closures.js";
+import { CLOSURE_ROOT_KEY, declareNativeClosureResources } from "../src/backend/wasmgc/resources/native-closures.js";
+import type { NativeDeclaredValType } from "../src/runtime/wasmgc/values/native-resource-declaration-types.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
-import { PhysicalModuleReservations, type TypeReservation } from "../src/wasm/physical/module-reservations.js";
+import {
+  PhysicalModuleReservations,
+  type GlobalReservation,
+  type TypeReservation,
+} from "../src/wasm/physical/module-reservations.js";
 
 const FUNCTIONS = [
   "var one = function (a) { return a; }; one(1);",
@@ -14,12 +19,13 @@ const FUNCTIONS = [
   "var list = [3, 1].map(function (v) { return v * 2; }).join();",
 ];
 
-/** Every type and function a compile reserves, by key, with indices replaced by the keys they stand for. */
+/** Every type, function and global a compile reserves, by key, with type indices replaced by the keys they stand for. */
 async function ledger(fileName: string, source: string) {
   const types: TypeReservation[] = [];
   const functions: { key: string; signature: unknown }[] = [];
+  const globals: GlobalReservation[] = [];
   const lifted = new Map<string, unknown>();
-  const { reserveType, reserveFunction, internFunctionType } = PhysicalModuleReservations.prototype;
+  const { reserveType, reserveFunction, reserveGlobal, internFunctionType } = PhysicalModuleReservations.prototype;
   vi.spyOn(PhysicalModuleReservations.prototype, "reserveType").mockImplementation(function (this: never, ...args) {
     const token = reserveType.apply(this, args);
     types.push(token);
@@ -28,6 +34,11 @@ async function ledger(fileName: string, source: string) {
   vi.spyOn(PhysicalModuleReservations.prototype, "reserveFunction").mockImplementation(function (this: never, ...args) {
     functions.push({ key: args[0], signature: args[2] });
     return reserveFunction.apply(this, args);
+  });
+  vi.spyOn(PhysicalModuleReservations.prototype, "reserveGlobal").mockImplementation(function (this: never, ...args) {
+    const token = reserveGlobal.apply(this, args);
+    globals.push(token);
+    return token;
   });
   vi.spyOn(PhysicalModuleReservations.prototype, "internFunctionType").mockImplementation(function (
     this: never,
@@ -54,7 +65,13 @@ async function ledger(fileName: string, source: string) {
   const keyOf = new Map(types.map((token) => [token.typeIndex, token.key]));
   const text = (value: unknown): string =>
     JSON.stringify(value, (name, part) =>
-      name === "name" ? undefined : name === "typeIdx" || name === "superTypeIdx" ? (keyOf.get(part) ?? part) : part,
+      name === "name"
+        ? undefined
+        : typeof part === "bigint"
+          ? `${part}n`
+          : name === "typeIdx" || name === "superTypeIdx"
+            ? (keyOf.get(part) ?? part)
+            : part,
     );
   return new Map<string, string>([
     ...types.map((token): [string, string] => [
@@ -62,6 +79,7 @@ async function ledger(fileName: string, source: string) {
       text([token.object, lifted.get((token.object as { name?: string }).name ?? "")]),
     ]),
     ...functions.map((row): [string, string] => [row.key, text(row.signature)]),
+    ...globals.map((token): [string, string] => [token.key, text(token.object)]),
   ]);
 }
 const closureKeys = (keys: Iterable<string>) => [...keys].filter((key) => key.startsWith("closure-")).sort();
@@ -82,11 +100,51 @@ describe("#8584 resource keys from content", () => {
     for (const key of one.keys()) if (!key.startsWith("ir-binding:")) expect(key).not.toContain("one.js");
   });
 
+  it("gives two regular expressions two keys, whatever their position", async () => {
+    const letters = "if (!/a+/.test('caa')) throw new Error('letters');";
+    const classes = "if (/[xyz]b/.test('caa')) throw new Error('classes');";
+    const one = await ledger("one.js", letters);
+    const other = await ledger("other.js", classes);
+    const both = await ledger("both.js", `${classes}\n${letters}`);
+    const words = (keys: Iterable<string>) => [...keys].filter((key) => key.includes(":regexp:words:")).sort();
+    expect(words(one.keys()).length).toBeGreaterThan(0);
+    expect(words(other.keys())).not.toEqual(words(one.keys()));
+    expect(words(both.keys())).toEqual([...new Set([...words(one.keys()), ...words(other.keys())])].sort());
+    for (const single of [one, other])
+      for (const key of words(single.keys())) expect(both.get(key)).toBe(single.get(key));
+  });
+
   it("keeps the brand of a value in the key", async () => {
     const keys = closureKeys((await ledger("brand.js", FUNCTIONS[2]!)).keys());
     expect(keys.filter((key) => key.startsWith("closure-capture:") && key.includes('["boolean",true]'))).toHaveLength(
       1,
     );
+    const cells = [
+      ...(
+        await ledger("cell.js", "function flip(n) { let t = !n; return () => { t = !t; return t; }; } flip(true)();")
+      ).keys(),
+    ].filter((key) => key.startsWith("native-source-closures:ref-cell:"));
+    expect(cells).toEqual(['native-source-closures:ref-cell:[[["boolean",true],["kind","i32"]]]']);
+  });
+
+  it("keeps the brand of a parameter and a result in the wrapper's key", () => {
+    const wrapperKey = (type: NativeDeclaredValType) =>
+      declareNativeClosureResources({
+        startingClosureCounter: 0,
+        requests: [
+          {
+            kind: "signature",
+            id: "one",
+            allocationMode: "ordinary",
+            params: [type],
+            results: [type],
+            minimumArgumentCount: 1,
+          },
+        ],
+        referenceTypeKeys: [],
+      }).signatures[0]!.wrapperKey;
+    expect(wrapperKey({ kind: "i32", boolean: true })).not.toBe(wrapperKey({ kind: "i32" }));
+    expect(wrapperKey({ kind: "i32", boolean: true })).toBe(wrapperKey({ boolean: true, kind: "i32" }));
   });
 
   it("reserves one capture struct for two closure shapes that hold the same", async () => {

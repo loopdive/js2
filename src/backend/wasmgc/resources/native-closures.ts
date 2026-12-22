@@ -43,7 +43,6 @@ export interface NativeClosureMetadataRequest {
   readonly length: number;
 }
 export interface NativeClosureRequirements {
-  readonly key: string;
   readonly startingClosureCounter: number;
   /** Ordered, including interleaved metadata and later signature cache hits. */
   readonly requests: readonly (NativeClosureSignatureRequest | NativeClosureMetadataRequest)[];
@@ -55,14 +54,12 @@ export type NativeClosureDeclaredSignatureRequest = Omit<NativeClosureSignatureR
   readonly results: readonly NativeDeclaredValType[];
 };
 export interface NativeClosureDeclarationRequirements {
-  readonly key: string;
   readonly startingClosureCounter: number;
   readonly requests: readonly (NativeClosureDeclaredSignatureRequest | NativeClosureMetadataRequest)[];
   readonly referenceTypeKeys: readonly string[];
 }
 export interface NativeClosureDeclarationPlan extends NativeResourceRecipe {
   readonly requirements: NativeClosureDeclarationRequirements;
-  readonly rootKey: string;
   readonly signatures: readonly {
     readonly requestId: string;
     readonly wrapperKey: string;
@@ -86,12 +83,8 @@ export function declareNativeClosureResources(
 }
 function walkClosureDeclarations(requirements: NativeClosureDeclarationRequirements) {
   const stepEnds: number[] = [];
-  if (
-    !requirements.key ||
-    !Number.isSafeInteger(requirements.startingClosureCounter) ||
-    requirements.startingClosureCounter < 0
-  )
-    fail("invalid declaration key/counter");
+  if (!Number.isSafeInteger(requirements.startingClosureCounter) || requirements.startingClosureCounter < 0)
+    fail("invalid declaration counter");
   const declarations: NativeStringValueDeclaration[] = [],
     reservationSteps: NativeStringValueReservationStep[] = [];
   const signatures: { requestId: string; wrapperKey: string; liftedSignatureKey: string }[] = [];
@@ -225,7 +218,6 @@ function walkClosureDeclarations(requirements: NativeClosureDeclarationRequireme
   if (!Number.isSafeInteger(counter)) fail("closure counter overflow");
   const plan = {
     requirements,
-    rootKey: CLOSURE_ROOT_KEY,
     signatures,
     metadata,
     resultingClosureCounter: counter,
@@ -274,7 +266,6 @@ export function instantiateNativeClosureRequirements(
         },
   );
   const result = {
-    key: plan.requirements.key,
     startingClosureCounter: plan.requirements.startingClosureCounter,
     requests,
     referenceTypes,
@@ -291,7 +282,6 @@ function symbolicRequirements(requirements: NativeClosureRequirements): NativeCl
     return { kind: type.kind, typeKey: token.key };
   };
   return {
-    key: requirements.key,
     startingClosureCounter: requirements.startingClosureCounter,
     requests: requirements.requests.map((request) =>
       request.kind === "metadata"
@@ -409,7 +399,6 @@ function signatureKey(request: NativeClosureSignatureRequest): string {
 }
 function requestData(requirements: NativeClosureRequirements) {
   return {
-    key: requirements.key,
     startingClosureCounter: requirements.startingClosureCounter,
     requests: requirements.requests,
   };
@@ -417,11 +406,10 @@ function requestData(requirements: NativeClosureRequirements) {
 function validateRequests(tx: PhysicalModuleReservations, requirements: NativeClosureRequirements): void {
   if (
     tx.state !== "reserving" ||
-    !requirements.key ||
     !Number.isSafeInteger(requirements.startingClosureCounter) ||
     requirements.startingClosureCounter < 0
   )
-    fail("invalid reservation phase/key/counter");
+    fail("invalid reservation phase/counter");
   const external = new Map<number, TypeReservation>();
   for (const token of requirements.referenceTypes) {
     tx.assertTypeReservation(token);

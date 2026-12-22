@@ -24,7 +24,6 @@ import {
 import { preflightNativeResourceRecipe } from "../src/backend/wasmgc/resources/native-resource-declarations.js";
 
 const requirements = (): NativeClosureDeclarationRequirements => ({
-  key: "async:closures",
   startingClosureCounter: 3,
   referenceTypeKeys: ["external:object"],
   requests: [
@@ -84,9 +83,9 @@ describe("shared async declarations on existing reservation producers", () => {
       if (mutation === "foreign-token") Object.assign(physical, { referenceTypes: [fixture().external] });
       if (mutation === "descriptor") Object.assign(a.external.object, { name: "changed-external" });
       const before = structuredClone(a.module);
-      expect(() => resumeNativeClosureResources(a.tx, pack, 7)).toThrow(
-        mutation === "descriptor" ? /reservation|changed|mutat|type/i : "stale external type tokens",
-      );
+      // A changed descriptor is refused by the layout audit at the next phase boundary, not per query (#7354 Perf4).
+      if (mutation === "descriptor") expect(() => a.tx.freezeReservations()).toThrow("altered type descriptor");
+      else expect(() => resumeNativeClosureResources(a.tx, pack, 7)).toThrow("stale external type tokens");
       expect(a.module).toStrictEqual(before);
     },
   );
@@ -156,7 +155,8 @@ describe("shared async declarations on existing reservation producers", () => {
     const signature = a.module.types[a.pack.signatures[0]!.binding.liftedFuncTypeIndex];
     if (signature?.kind !== "func") throw new Error("fixture actual lifted signature");
     signature.params.push({ kind: "i32" });
-    expect(() => nativeClosureReservationInventory(a.tx, a.pack, a.plan)).toThrow();
+    // The layout audit runs at phase boundaries, not per query (#7354 Perf4).
+    expect(() => a.tx.freezeReservations()).toThrow("altered");
   });
   it("derives symbolic identities, aliases, indexed metadata names and all interning operations without a ledger", () => {
     const plan = declareNativeClosureResources(requirements());

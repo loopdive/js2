@@ -465,12 +465,7 @@ export function planNativeStringValuePhysical(
             ],
             reservationSteps: [{ phase: "resources" as const, kind: "reserve" as const, resourceKey: regexpWordsKey }],
           },
-          declareNativeRegExpLiteralResources(
-            regexpKey,
-            regexpWordsKey,
-            nativeStringTypeKeys(key).any,
-            regexpPrograms.length,
-          ),
+          declareNativeRegExpLiteralResources(regexpKey, regexpWordsKey, nativeStringTypeKeys(key).any, regexpPrograms),
         ]
       : []),
     ...(values || output || equality

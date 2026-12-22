@@ -26,7 +26,7 @@ import {
 } from "./native-vectors.js";
 import { requireNativeStringLiteralTypes, type NativeStringLiteralTypeReservations } from "./native-string-literals.js";
 import type { NativeDeclaredValType } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
-import { declaredTypesKey } from "./native-resource-declarations.js";
+import { declaredTypesKey, instantiateNativeDeclaredValType } from "./native-resource-declarations.js";
 import { requireNativeRefCells, resolveNativeRefCell, type NativeRefCellReservations } from "./native-ref-cells.js";
 import { nativeRefCellScalarInner } from "../../../ir/program/native-ref-cell-requirements.js";
 import type { AllocSiteId } from "../../../ir/core/nodes.js";
@@ -216,7 +216,6 @@ function signaturePlan(
   const combined = builtins ? [...requests, ...builtins.requests] : requests;
   const closurePlan = combined.length
     ? declareNativeClosureResources({
-        key: requirements.key,
         startingClosureCounter: 0,
         requests: combined,
         referenceTypeKeys: [...references.keys()],
@@ -229,7 +228,8 @@ export function nativeSourceClosureRootRef(closures: NativeClosureReservations |
   return { kind: "ref", typeIdx: (closures?.root ?? fail("missing source wrapper root")).typeIndex };
 }
 /**
- * The capture struct of every shape, in logical types: derived before any reservation, checked after. The key is what
+ * The capture struct of every shape, in declared types: derived before any reservation, checked after. A closure-typed
+ * capture is carried by the root (#8342), every other capture by its carrier owner. The key is what
  * the struct holds (#8584), so logical shapes with the same carriers share one struct, named after the first of them.
  */
 function shapePlan(
@@ -250,21 +250,20 @@ function shapePlan(
     const key = `closure-capture:${wrapper}:${declaredTypesKey(captures)}:${state}`;
     const name = names.get(key) ?? `${requirements.key}:${shape.id}`;
     names.set(key, name);
-    return { id: shape.id, key, name, captures: shape.captures };
+    return { id: shape.id, key, name, captures };
   });
 }
-/** (#8342) A closure-typed capture is carried by the issued root; every other capture by its carrier owner. */
 function captureCarriers(
   tx: PhysicalModuleReservations,
   carriers: NativeSourceClosureCarriers,
   closures: NativeClosureReservations | undefined,
   plan: ReturnType<typeof shapePlan>,
 ): Owner["shapeTypes"] {
+  const issued = [...carrierDeclarations(tx, carriers).issued, ...(closures ? [closures.root] : [])];
+  const types = new Map(issued.map((token) => [token.key, token]));
   return plan.map((row) => ({
     ...row,
-    captures: row.captures.map((type) =>
-      type.kind === "closure" ? nativeSourceClosureRootRef(closures) : carrierValue(tx, carriers, type),
-    ),
+    captures: row.captures.map((type) => instantiateNativeDeclaredValType(tx, type, types)),
   }));
 }
 
@@ -289,30 +288,25 @@ export function reserveNativeSourceClosureTypes(
     : undefined;
   const shapeTypes = captureCarriers(tx, carriers, closures, plan);
   const structs = new Map<string, TypeReservation>();
+  const captureStruct = ({ key, name, captures }: (typeof shapeTypes)[number], base: number): TypeReservation => {
+    const reserved = structs.get(key);
+    if (reserved) return reserved;
+    const fields = structuredClone([...captures]);
+    const type = tx.reserveType(
+      key,
+      realmState
+        ? createRealmSourceClosureType(name, base, fields, realmState.types.state.typeIndex)
+        : createClosureCaptureType(name, base, fields),
+    );
+    structs.set(key, type);
+    return type;
+  };
   const shapes = requirements.shapes.map((shape, index) => {
     const description = shapeTypes[index]!;
     const base = closures?.signatures.find((row) => row.id === shape.signatureId)?.binding;
     if (!base) fail("missing declared wrapper");
     const type =
-      description.captures.length || realmState
-        ? (structs.get(description.key) ??
-          tx.reserveType(
-            description.key,
-            realmState
-              ? createRealmSourceClosureType(
-                  description.name,
-                  base.type.typeIndex,
-                  structuredClone([...description.captures]),
-                  realmState.types.state.typeIndex,
-                )
-              : createClosureCaptureType(
-                  description.name,
-                  base.type.typeIndex,
-                  structuredClone([...description.captures]),
-                ),
-          ))
-        : base.type;
-    structs.set(description.key, type);
+      description.captures.length || realmState ? captureStruct(description, base.type.typeIndex) : base.type;
     const lowering: IrClosureLowering = Object.freeze({
       structTypeIdx: type.typeIndex,
       funcFieldIdx: 0,
