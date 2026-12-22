@@ -79,8 +79,8 @@ For every other user it is boxed where the expression is lowered, and the progra
 The list may miss a user: that costs a box (`vector-number-uses.ts`). A proof about such a value must not call it a typed
 number, though: the mixed conditional (`n > 9 ? "many" : n`) asks this rule for its arms.
 
-Every answer about an expression or a variable is given once per program and remembered. Asked anew for each operand, a
-sum of 200 elements took 30 s to compile.
+Whether a value may come out of a vector, and whether it is a number, is answered once per expression, variable and
+function and remembered. Asked anew for each operand, a sum of 200 elements took 30 s to compile.
 
 ### A literal the next loop fills
 
@@ -159,14 +159,20 @@ Thread CPU per call against the same function in V8 (Node 24.24.0, shared machin
 
 | Benchmark | Main `3a2742efed` | This change |
 | --- | --- | --- |
-| `mixed/matrix-multiply` | 91× | 1.7× |
-| `mixed/sieve` | 110× | 2.0 to 2.2× |
+| `mixed/matrix-multiply` | 91× | 1.6 to 1.7× |
+| `mixed/sieve` | 110× | 2.0 to 2.1× |
 
 - Acorn: 23 of 23 exact ASTs and 2 of 2 API cases. The module is byte-identical to main's: no array of it is proven.
-- Correctness: every program of the test file agrees with the JS engine. Generated programs that mix a vector's numbers
-  with strings, `null`, booleans and objects in locals, results and globals were compared with main and the JS engine: 570
-  on the final rule, no wrong result, and none that main compiles is refused. An earlier rule, which typed every place a
-  vector feeds, did refuse some; reviews found them.
+- Correctness: every program of the test file agrees with the JS engine. 4,088 small programs that mix a vector's numbers
+  with strings, `null`, booleans and objects in locals, results and globals were compared with the JS engine and with main
+  23f541439f. 3,014 are right, 110 more than on main, and none that main gets right is lost. 14 that main compiles and gets
+  wrong are refused now; 30 are wrong on both. An earlier rule, which typed every place a vector feeds, did refuse some;
+  reviews found them.
+- Compile time: 600 reads in one loop body take 2.2 s of CPU time, 22 s on main; a sum of 200 elements 2.5 s, 4.8 s on main.
+  400 reads in one expression take 7.5 s, 3.4 s on main: the time goes into the general lowering of nested checks.
+- Generated code reaches the depth of the compiler's stack earlier in two shapes. A chain of functions that each prove a
+  vector from the next one's result compiles up to about 200 functions, 400 on main. One sum of elements compiles up to
+  about 280 terms, 600 on main: its terms are typed now, and a sum of 600 number locals is refused on main too.
 - Test262: the 220 sampled files on the IR path have the same verdicts as on main.
 - Two expectations changed. `tests/issue-8049-…` compared slot types of a function that main replaces by an abort body
   (`d -= arr[0]` with a dynamic element); it now compiles, and the test asserts that too.
