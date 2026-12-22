@@ -2046,8 +2046,8 @@ export function lowerFunctionAstToIr(
       override,
       `param ${p.name.text} of ${name}`,
     );
-    // (#7926) A dynamic parameter's default is taken in the body's entry (`lowerEntryParameterBindings`).
-    if (p.questionToken || p.dotDotDotToken || (p.initializer && type.kind !== "dynamic")) {
+    // (#7926, #8383) A dynamic parameter's default and rest Array are the body's entry's (`takeEntry`).
+    if (p.questionToken || ((p.dotDotDotToken || p.initializer) && type.kind !== "dynamic")) {
       demoteToLegacy(
         "param-shape-rejected",
         `ir/from-ast: rest/default/optional param not in Phase 1 IR scope (${name})`,
@@ -2283,12 +2283,12 @@ export function lowerFunctionAstToIr(
   }
 
   // (#7106 S1e) The count is read at entry, before a nested call can replace it (legacy's prologue).
-  if (cx.argumentsFrame) cx.argumentsFrame.count ??= builder.emitDynArgumentsLength(fn.parameters.length);
+  const entryBindings = argumentObject.takeEntry(pendingBindings, parameterValues, cx.argumentsFrame, builder);
   // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry; (#7840) a class member's too.
   // (#8167) A derived constructor's `this` is its frame's record, not the receiver.
   if (options.ambientThisStrict !== undefined && !derivedFrame)
     bindEntryThis(scope, builder, options.ambientThisStrict);
-  lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
+  lowerEntryParameterBindings(entryBindings, cx, sourceScope, ({ parameter, ...bound }) => {
     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
   });
   // (#8124) A class method receives its function object; a declaration reads its module home.
@@ -4439,10 +4439,10 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
       `ir/from-ast: module-level closure binding '${name}' not in module-init Slice 2 scope (${cx.funcName})`,
     );
   }
-  // Slice 3 (#1169c): closure-literal initializer. Lifted to a
-  // top-level IR function and bound in scope as an IrType.closure
-  // value (so `lowerCall` dispatches via `closure.call`).
-  if (isConst && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer))) {
+  // Slice 3 (#1169c): a closure-literal initializer is lifted and bound as an IrType.closure value, so
+  // `lowerCall` dispatches via `closure.call`. (#8342) A module binding keeps its home instead, like a
+  // `var`: an SSA value is private to its `<module-init>` chunk, and another chunk reads the home.
+  if (isConst && !moduleBinding && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer))) {
     const value = lowerClosureExpression(d.initializer, cx);
     cx.scope.set(name, { kind: "local", value, type: cx.builder.typeOf(value) });
     return;
@@ -7715,8 +7715,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // resolution puts inner-scope names first.
   const binding = cx.scope.get(calleeName);
   if (binding?.kind === "local" && (binding.type.kind === "closure" || binding.type.kind === "callable")) {
-    // (#7354 C2) A direct closure call installs no receiver; where a closure may read one, the dispatcher's call does.
-    if (cx.resolver?.closuresBindReceivers?.() === true)
+    // (#7354 C2, #8383) A direct closure call installs no receiver and hands on no extras: the dispatcher's call does.
+    if (functionObjects.callsThroughDispatcher(expr, binding.type.signature, cx.resolver))
       return functionObjects.lowerBindingCall(expr, undefined, functionObjectLoweringHost(cx));
     return lowerClosureCall(binding.value, binding.type.signature, expr.arguments, cx, statementPosition);
   }
@@ -16747,7 +16747,7 @@ function liftClosureBody(
     (readsArgumentsEntry
       ? argumentObject.functionArgumentsFrame(expr, parameterValues, { ...cx, functionCodeStrict }, builder)
       : undefined);
-  if (argumentsFrame) argumentsFrame.count ??= builder.emitDynArgumentsLength(expr.parameters.length);
+  const entryBindings = argumentObject.takeEntry(pendingBindings, parameterValues, argumentsFrame, builder);
   // (#8135) A closure created in a `with` body runs in its records.
   const objectEnvironment = objectEnvironments.closureRecords(expr, new Map(scope), (name) => {
     const binding = scope.get(name);
@@ -16804,9 +16804,7 @@ function liftClosureBody(
     allocRegistry: cx.allocRegistry,
   };
 
-  lowerEntryParameterBindings(pendingBindings, innerCx, sourceScope, ({ parameter }) =>
-    storeMutableParameter(parameter),
-  );
+  lowerEntryParameterBindings(entryBindings, innerCx, sourceScope, ({ parameter }) => storeMutableParameter(parameter));
 
   for (const pending of pendingDestructures) {
     lowerBindingPattern(pending.pattern, pending.value, false, innerCx);
