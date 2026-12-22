@@ -2,8 +2,10 @@
 
 import { ts } from "../../ts-api.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
+import { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import {
   createsFunctionObjects,
+  nativeDynamicLane,
   programDynamicContracts,
   type DynamicSourceInput,
 } from "../dynamic/source-dynamic-contracts.js";
@@ -1521,6 +1523,9 @@ export function prepareIrProgramSources(
       identity,
       allocations,
       dynamicContracts,
+      objectCreate: nativeDynamicLane(input.policy)
+        ? prepareObjectCreateProof(input.checker, input.sourceFiles)
+        : undefined,
       signatures,
       bodyResults,
       globals,
