@@ -430,6 +430,8 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "unshift",
   "at",
   "splice",
+  "flat",
+  "flatMap",
   ...ITERATION_KINDS,
 ] as const;
 export const REGEXP_ID = "%RegExp%";
