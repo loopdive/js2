@@ -49,4 +49,15 @@ an explicit evaluated plan"). 50 test262 files over all editions stop there firs
 
 ## Result
 
-@@
+2026-12-22, census (`--harness real`):
+
+| Files | Before | After |
+|---|---|---|
+| The 50 files, on main `a51e8bc45d` | 50 compile errors | 4 pass, 39 fail, 7 compile errors |
+| The 50 files, over #8397 `01d23274e3` | 50 compile errors | 15 pass, 28 fail, 7 compile errors |
+| 514 passing files over all editions | 425 pass, 89 negative tests skipped | the same, 0 lost |
+
+Of the 35 left, 22 test the proposals `Iterator.prototype.includes`, `chunks` and `windows`, 4 need `super` in an object
+literal (#8309), and 9 stop at single causes.
+
+**Limits.** A TypedArray or a function as the prototype is a named abort at the link, not a wrong answer.
