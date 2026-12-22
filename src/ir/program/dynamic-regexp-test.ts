@@ -24,6 +24,7 @@ import { type Arm, I32, booleanConst, holdsObject } from "./dynamic-value-chains
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import { unlessProxy } from "./dynamic-proxy.js";
 import { proxyInvoke, whereCallableProxy } from "./dynamic-proxy-invocation.js";
+import { hasDefaultRegExpMatch, isRealmRegExp } from "./is-regexp.js";
 import { regexpSearchResult } from "./regexp-search-result.js";
 import { flagsString, globalMatch } from "./regexp-global-match.js";
 import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
@@ -152,38 +153,6 @@ function flagsAnswer(b: ObjectStaticBuilders, flags: IrValueId, expected: number
     { kind: "const", value: { kind: "i32", value: expected }, result: constant, resultType: I32 },
     { kind: "binary", op: "i32.eq", lhs: flags, rhs: constant, result: same, resultType: BOOLEAN },
   ];
-}
-
-/**
- * (#8056) IsRegExp(`value`) (§7.2.8) is `method`'s TypeError, else `plain`. Only an object can be one. Where the program
- * names Symbol, any object may hold its own @@match, which decides first: the abort. Otherwise {@link isRegExp} decides,
- * and without the RegExp family no object is one.
- */
-export function unlessIsRegExp(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  method: string,
-  value: IrValueId | undefined,
-  plain: Arm,
-): Arm {
-  if (value === undefined || objectKinds(b.kinds.kindsOf(value)).length === 0) return plain;
-  if (b.program.objects.namesSymbol)
-    return (r) => {
-      const object = holdsObject(b, instr, value);
-      const ownMatch = methodAbort(
-        b,
-        instr,
-        method,
-      )("with an object argument where the program may define its @@match");
-      return [...object.instrs, b.branch(object.cond, ownMatch, plain, r, CARRIER)];
-    };
-  if (!holdsFamily(b.program, "regexp")) return plain;
-  const regexp: Arm = (r) =>
-    typeErrorAnswer(b, instr, `First argument to ${method} must not be a regular expression`, r);
-  return (r) => {
-    const [branded, matches] = [b.fresh(), b.fresh()];
-    return [...isRegExp(b, instr, value, branded, matches), b.branch(matches, regexp, plain, r, CARRIER)];
-  };
 }
 
 /**
@@ -316,21 +285,6 @@ function execMatched(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, 
   ];
 }
 
-/** (#7699) Whether `value` has [[RegExpMatcher]], into `result`: an object the realm made a RegExp. */
-export function isRealmRegExp(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
-  const isObject = b.fresh();
-  return [
-    ...b.anyKind(instr, ["object"], value, isObject),
-    b.branch(
-      isObject,
-      (r) => [realmCall("js.object.is-regexp", [value], r)],
-      (r) => [booleanConst(false, r)],
-      result,
-      BOOLEAN,
-    ),
-  ];
-}
-
 /** RequireInternalSlot(R, [[RegExpMatcher]]): `branded` where `regexp` is a realm RegExp, else `otherwise`. */
 export function requireRegExp(
   b: ObjectStaticBuilders,
@@ -379,51 +333,6 @@ export function builtinExec<C extends MatchContract>(
     realmCall("js.object.get", [regexp, key, regexp], index),
     ...b.toNumber(instr, index, start),
     realmCall(contract, [regexp, subject, start, ...trailing], result),
-  ];
-}
-
-/**
- * IsRegExp(`value`) (§7.2.8) into `result` in the realm that cannot name Symbol.match, and whether `value` is a realm
- * RegExp into `branded`: the original @@match is present on a realm RegExp, on %RegExp.prototype% itself and on an
- * ordinary object inheriting it, which a program reaches without allocating a branded RegExp.
- */
-export function isRegExp(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  value: IrValueId,
-  branded: IrValueId,
-  result: IrValueId,
-): IrInstr[] {
-  const inherited = b.fresh();
-  return [
-    ...isRealmRegExp(b, instr, value, branded),
-    ...hasDefaultRegExpMatch(b, instr, value, inherited),
-    { kind: "binary", op: "i32.or", lhs: branded, rhs: inherited, result, resultType: BOOLEAN },
-  ];
-}
-
-/** Whether `pattern` is %RegExp.prototype% or an object inheriting it, into `result`. */
-function hasDefaultRegExpMatch(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  pattern: IrValueId,
-  result: IrValueId,
-): IrInstr[] {
-  const [object, prototype, same, inherited] = Array.from({ length: 4 }, b.fresh);
-  return [
-    ...b.anyKind(instr, ["object"], pattern, object),
-    b.branch(
-      object,
-      (r) => [
-        ...b.realmIntrinsic(REGEXP_PROTOTYPE_ID, prototype),
-        b.intrinsic(instr, "js.value.strict_eq", [pattern, prototype], same),
-        realmCall("js.object.inherits", [pattern, prototype], inherited),
-        { kind: "binary", op: "i32.or", lhs: same, rhs: inherited, result: r, resultType: BOOLEAN },
-      ],
-      (r) => [booleanConst(false, r)],
-      result,
-      BOOLEAN,
-    ),
   ];
 }
 

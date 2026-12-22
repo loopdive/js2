@@ -4,8 +4,7 @@ import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
-import { isRegExp } from "./dynamic-regexp-test.js";
-import { gap } from "./dynamic-value-gap.js";
+import { isRegExp } from "./is-regexp.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, STRING, booleanConst, carried } from "./dynamic-value-types.js";
@@ -65,10 +64,6 @@ export function dynamicRegExpConstruction(
   const construct: Arm = (r) => initialize(pattern, flags, r);
   if (pattern === undefined || !b.kinds.kindsOf(pattern).some((kind) => IS_OBJECT[kind]))
     return construct(instr.result!);
-  // The realm does not expose a dynamically replaceable @@match. If it can
-  // be named, decline the operation before branching on any run-time value.
-  if (b.program.objects.namesSymbol) gap("RegExp construction with a possible Symbol.match override");
-
   const get = (name: string, value: IrValueId) => {
     const property = getNamed(b, pattern, name, value);
     return [...property.instrs, property.get];
@@ -136,8 +131,12 @@ export function dynamicRegExpConstruction(
       b.branch(same, (s) => [carried(pattern, s)], allocate, r, CARRIER),
     ];
   };
+  // (#8410) A RegExp whose @@match a program made false is still copied by its slots.
+  const unmatched: Arm = b.program.objects.namesSymbol
+    ? (r) => [b.branch(branded, copy, construct, r, CARRIER)]
+    : construct;
   return [
     ...isRegExp(b, instr, pattern, branded, matches),
-    b.branch(matches, fromRegExp, construct, instr.result!, CARRIER),
+    b.branch(matches, fromRegExp, unmatched, instr.result!, CARRIER),
   ];
 }
