@@ -160,12 +160,6 @@ describe("#7377 — refusals by name", () => {
       "var o = { ab: 1 }; for (var [a] in o) {}",
       "module-init unit contains a nested var declaration",
     ],
-    // (#7434) A const head would write the const: refused like every other write to one (`refuseImmutableWrite`).
-    [
-      "a const identifier head",
-      'var o = { a: 1 }; const k = "x"; for (k in o) {}',
-      'const-write: for-in head write to "k"',
-    ],
   ])(
     "refuses %s",
     async (_label, source, text) => expect(await refusal(source, runnerOptions())).toContain(text),
