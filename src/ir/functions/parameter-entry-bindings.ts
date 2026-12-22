@@ -82,6 +82,18 @@ export function refuseParameterTdzReads(
   return direct;
 }
 
+/**
+ * (#8490) A write in the parameter list to a parameter without storage of its own: only a parameter the body writes and
+ * no closure shares has its slot while the list is bound.
+ */
+export function refuseParameterListWrite(target: ts.Identifier, funcName: string): void {
+  if (ts.findAncestor(target, (node) => (ts.isBlock(node) ? "quit" : ts.isParameter(node))))
+    demoteToLegacy(
+      "param-shape-rejected",
+      `ir/from-ast: a parameter list writes its parameter "${target.text}" (${funcName})`,
+    );
+}
+
 /** An object rest element at any depth (ES2018 CopyDataProperties), which `dynamic-binding-pattern.ts` refuses. */
 const holdsObjectRest = (name: ts.BindingName): boolean =>
   !ts.isIdentifier(name) &&

@@ -241,6 +241,7 @@ import {
   lowerDynamicDefault,
   bindsInEntry,
   type PendingParameterBinding,
+  refuseParameterListWrite,
   refuseParameterTdzReads,
   checkedParameterValue,
 } from "./functions/parameter-entry-bindings.js";
@@ -12920,8 +12921,9 @@ function boxForDynamicStorage(value: IrValueId, target: IrType, rhs: ts.Expressi
   return functionObjects.storedCarrierValue(value, rhs, functionObjectLoweringHost(cx));
 }
 
-/** A write to a binding the mutation pre-pass gave no slot: the pre-pass's broken promise. */
+/** A write to a binding the mutation pre-pass gave no slot: the pre-pass's broken promise, but in a parameter list. */
 function refuseNonSlotWrite(id: ts.Identifier, what: string, cx: LowerCtx): never {
+  refuseParameterListWrite(id, cx.funcName);
   // invariant (producer-promise): the mutation pre-pass promised a slot binding here — #4502.
   throw new Error(`ir/from-ast: ${what} "${id.text}" — mutation pre-pass should have detected it (${cx.funcName})`);
 }

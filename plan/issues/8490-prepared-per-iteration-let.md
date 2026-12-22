@@ -44,6 +44,11 @@ body's. A counter whose cell a function may write is not promoted to `i32`.
 A closure in the head (first part, condition, update) stays refused by name. 7 files of test262 have one that this
 rule concerns, six of them at the top level of the script.
 
+A write in a parameter list (`(a, b = (a = 7)) => a`) to a parameter without a slot threw out of the compile and took the
+whole file with it. The one place that raises this now refuses the function by name
+(`refuseParameterListWrite`). A parameter that has its slot while the list is bound, because the body writes it and no
+closure shares it, stays right as on main. For a class member the refusal is still the program's.
+
 Quality criterion: `lowerForStatement` does not grow by more than the two calls.
 
 ## Result
@@ -53,6 +58,9 @@ Measured on #8489's code against this change, 2026-12-22.
 - The 36-program table of #8489: 23 → 30 print as node does; the six left are refused by name.
 - The 143 test262 files with a written local that a closure shares: 9 → 13 pass, none is lost.
 - All 805 rows of `scripts/prepared-byte-identity.mts` keep their bytes; no row holds such a loop.
+- 389 small programs about closures, loops, parameters and keys: 120 → 164 print as node does, none lost.
+- 33 programs that write a parameter in its list: 17 threw out of the compile and are refused by name now; the ones that
+  printed as node still do.
 - 20 million iterations that each make a closure and call it: 929 ms with the head's `i`, 926 ms with a `const` of the
   body in its place. A loop without a closure is unchanged (75 ms, 79 ms before, same bytes).
 - With the pull request that lets a generator's frame hold a cell (#8348) merged in, nine generator programs that share a

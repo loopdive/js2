@@ -62,7 +62,9 @@ Quality criterion: the choice between slot, copy and cell is made in one functio
 - A closure in a parameter list over a parameter that somebody writes (`(a, b = () => a) => (a = 5, b())`): the cell is
   made at the body's entry, after the list. Refused as before, by the capture check, which stays for this reason.
 - A write to a parameter inside the list itself (`(a, b = (a = 7)) => …`) ends the compile with "assignment to non-slot
-  binding", on main too: the search for written names reads the body only.
+  binding", because the search for written names reads the body only. Main throws too, except where the body also writes
+  the parameter and a closure uses it: with an expression body main refuses that function by name, and this step throws.
+  No test262 file has that shape. #8490 refuses every such write by name.
 - A closure made before the declaration it reads, and a hoisted function declaration that reads a `let` of its function:
   both need a cell with an uninitialized state made at the block's entry (#8477).
 - A number that becomes a string (`let k = 1; k = "a"`): refused with and without a closure.
@@ -79,7 +81,9 @@ Measured on main b8631823f1 against this change, 2026-12-22.
   iteration and two have a closure in such a head (#8490), one reads a `let` before its declaration and two are hoisted
   functions (#8477), and one stores a second object into a `let`, which is refused without a closure too.
 - **A getter in a loop:** `for (let i = 0; i < 3; i++) os.push({ get v() { return i; } })` answered `3,3,3` for node's
-  `0,1,2`, silently. Here it is refused by name; #8490 makes it right.
+  `0,1,2`, silently. Here it is refused by name; #8490 makes it right. Main is right where the accessor is read in the round
+  that made it (three programs of the review, `012`, `3` and `0112`); this step refuses these too, and #8490 brings them
+  back. Both are released together.
 - test262 has 143 files with a written local that a closure shares (a scan of all 53,575 files with this rule). On the
   Prepared path 6 → 9 of them pass, none is lost. The others stop at something else: classes in blocks, `eval`, spread,
   a built-in as a value.

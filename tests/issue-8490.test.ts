@@ -60,6 +60,12 @@ agrees(
 );
 
 agrees(
+  "a method's key, which runs in the round and not in the method",
+  "let r = ''; for (let i = 0; i < 4; i++) { const o = { [i++]() { return 1; } }; r += Object.keys(o).join() + i + ';'; } return r;",
+  "const fs = []; for (let i = 0; i < 4; i++) { const o = { [i++]() { return 1; } }; fs.push(() => i); } return fs[0]() + ',' + fs[1]();",
+);
+
+agrees(
   "reads that a counted loop proves in bounds",
   "const a = [1, 2, 3]; let r = ''; for (let i = 0; i < 3; i++) { const g = () => { i = 10; }; g(); r += a[i]; } return r;",
   "const s = 'abc'; let r = ''; for (let i = 0; i < s.length; i++) { const g = () => { i++; }; g(); r += s.charCodeAt(i); } return r;",
@@ -70,6 +76,39 @@ it(
   () =>
     printsAsNode(`var fs = []; for (let i = 0; i < 3; i++) { fs.push(function () { return i; }); i++; } print(fs[0]() + "," + fs[1]());
 let n = 0; for (let i = 0; i < 3; i++) { const g = () => { n += i; }; g(); } print(n);`),
+  SLOW,
+);
+
+/** Compile a script whose functions may end at the run-time abort, and collect what each abort names. */
+const refusals = async (script: string): Promise<string[]> => {
+  const result = await compileAfterRpc(script, runnerOptions());
+  expect(result.success).toBe(true);
+  return (requiredPreparedAbortBodies(result) ?? []).map(({ detail }) => detail);
+};
+
+agrees(
+  "a parameter list that writes a parameter with a slot",
+  "const f = function (a, b = (a = 7)) { a++; return a + b; }; return f(1) + ',' + f(1, 2);",
+  "const f = function (a, b = { [(a = 7)]() { return 1; } }) { a++; return a + Object.keys(b).join(); }; return f(1);",
+);
+
+it.each([
+  ["with a block body", "function never(a, b = (a = 7)) { return a + b; }"],
+  [
+    "whose expression body shares it",
+    "function never() { const f = (a, b = (a = 7)) => (a++, () => a); return f(1); }",
+  ],
+  ["whose block body shares it", "function never(a, b = (a = 7)) { a++; return () => a + b; }"],
+  ["in a method's key", "function never(a, b = { [(a = 7)]() { return 1; } }) { return a; }"],
+  ["in a pattern's key", "function never(a, { [a++]: c }) { return a + c; }"],
+])(
+  "refuses a write in the parameter list of a function %s by name, and only that function",
+  async (_what, declaration) => {
+    expect(await refusals(declaration)).toContainEqual(
+      expect.stringContaining('a parameter list writes its parameter "a"'),
+    );
+    await printsAsNode(`${declaration} print("hello"); print("again");`);
+  },
   SLOW,
 );
 
@@ -84,10 +123,8 @@ it.each([
 ])(
   "refuses a closure in %s of the head by name",
   async (_where, body) => {
-    const result = await compileAfterRpc(functions([body]).replace(/print\((.*)\);$/, "$1;"), runnerOptions());
-    expect(result.success).toBe(true);
-    const details = (requiredPreparedAbortBodies(result) ?? []).map(({ detail }) => detail);
-    expect(details.some((detail) => detail.includes('captures non-local binding "i"'))).toBe(true);
+    const details = await refusals(functions([body]).replace(/print\((.*)\);$/, "$1;"));
+    expect(details).toContainEqual(expect.stringContaining('captures non-local binding "i"'));
   },
   SLOW,
 );
