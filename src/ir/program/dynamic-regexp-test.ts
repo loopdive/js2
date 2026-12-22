@@ -24,6 +24,7 @@ import { type Arm, I32, booleanConst, holdsObject } from "./dynamic-value-chains
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import { unlessProxy } from "./dynamic-proxy.js";
 import { proxyInvoke, whereCallableProxy } from "./dynamic-proxy-invocation.js";
+import { regExpCreate } from "./dynamic-regexp-construction.js";
 import { hasDefaultRegExpMatch, isRealmRegExp } from "./is-regexp.js";
 import { regexpSearchResult } from "./regexp-search-result.js";
 import { flagsString, globalMatch } from "./regexp-global-match.js";
@@ -415,31 +416,7 @@ export function regexpMatchOrSearch(
   if (!holdsRegExpExec(b.program.objects)) return unsupported(NO_EXEC_RESULT)(result);
   const [subject, reg] = [b.fresh(), b.fresh()];
   const match = matchOrSearch(b, instr, method, reg, subject);
-  const fresh: Arm = (r) => {
-    const [source, empty, sourceRef, flagsRef, made, outside] = Array.from({ length: 6 }, b.fresh);
-    return [
-      ...unlessUndefined(
-        b,
-        instr,
-        pattern,
-        { absent: (v) => [b.text("", v)], present: (x) => (v) => b.stringOf(instr, x, v) },
-        source,
-        STRING,
-      ),
-      carried(source, sourceRef),
-      b.text("", empty),
-      carried(empty, flagsRef),
-      realmCall("js.object.construct-regexp", [sourceRef, flagsRef], made),
-      { kind: "unary", op: "ref.is_null", rand: made, result: outside, resultType: BOOLEAN },
-      b.branch(
-        outside,
-        unsupported("with a pattern outside the run-time compiler"),
-        (v) => [carried(made, v)],
-        r,
-        CARRIER,
-      ),
-    ];
-  };
+  const fresh = regExpCreate(b, instr, pattern, "", unsupported("with a pattern outside the run-time compiler"));
   if (pattern === undefined) return [...argumentString(b, instr, receiver, subject), ...fresh(reg), ...match(result)];
   const defaultMatch = b.fresh();
   return [

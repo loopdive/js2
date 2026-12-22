@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8114, #8126) The realm's iterator objects: an array iterator (§23.1.5), a Map iterator (§24.1.5), a Set
- * iterator (§24.2.5) and (#8129) a String iterator (§22.1.5), each a `$RealmIterator` (`realm-iterator-bodies.ts`)
+ * iterator (§24.2.5), (#8129) a String iterator (§22.1.5) and (#8411) a RegExp String iterator (§22.2.9), each a `$RealmIterator` (`realm-iterator-bodies.ts`)
  * branded by its family.
  */
 import type { CollectionIterationKind } from "../../shared/contracts/keyed-collections.js";
@@ -49,6 +49,12 @@ export const ITERATOR_OBJECTS = {
     tag: "String Iterator",
     brand: "stringIterator",
     create: "js.object.create-string-iterator",
+  },
+  RegExpString: {
+    prototype: "RegExpStringIteratorPrototype",
+    tag: "RegExp String Iterator",
+    brand: "regexpStringIterator",
+    create: "js.object.create-regexp-string-iterator",
   },
 } as const satisfies Record<string, IteratorObjectFamily>;
 export type IteratorObjectKind = keyof typeof ITERATOR_OBJECTS;

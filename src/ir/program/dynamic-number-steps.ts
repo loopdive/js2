@@ -28,6 +28,22 @@ export function nonNegative(
   ];
 }
 
+/** ToLength(`value`) (§7.1.20) into the Number `result`: an integer from 0 to 2^53 - 1. */
+export function lengthNumber(
+  b: Pick<ObjectStaticBuilders, "fresh" | "branch" | "toNumber" | "intrinsic">,
+  instr: IrInstr,
+  value: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const [truncated, positive, limit] = Array.from({ length: 3 }, b.fresh);
+  return [
+    ...truncatedNumber(b, instr, value, truncated),
+    ...nonNegative(b, truncated, positive),
+    numberConst(Number.MAX_SAFE_INTEGER, limit),
+    b.intrinsic(instr, "math.min", [positive, limit], result),
+  ];
+}
+
 /**
  * ToNumber(`value`) truncated toward zero, into `result`. It is not ToIntegerOrInfinity (§7.1.5): NaN stays NaN and
  * -0 stays -0, because every caller clamps the result next ({@link nonNegative}, or {@link relativeIndex}) and that clamp

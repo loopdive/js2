@@ -236,7 +236,8 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * `arrayIterator`: %ArrayIteratorPrototype%'s, held where an array or TypedArray program names a method creating one.
  * (#8126) `collectionIterator`: %MapIteratorPrototype%'s and %SetIteratorPrototype%'s, held where a collection
  * program names one or iterates. (#8129) `stringIterator`: %StringIteratorPrototype%'s, held where a string may be
- * iterated.
+ * iterated. (#8411) `regexpStringIterator`: %RegExpStringIteratorPrototype%'s, held where a program with RegExps names
+ * `matchAll`.
  */
 export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "generator" | IteratorObjectFamily;
 /**
@@ -263,6 +264,7 @@ export const ITERATOR_OBJECT_FAMILIES = {
   Map: "collectionIterator",
   Set: "collectionIterator",
   String: "stringIterator",
+  RegExpString: "regexpStringIterator",
 } as const satisfies Record<IteratorObjectKind, string>;
 type IteratorObjectFamily = (typeof ITERATOR_OBJECT_FAMILIES)[IteratorObjectKind];
 /**

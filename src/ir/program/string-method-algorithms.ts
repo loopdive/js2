@@ -19,6 +19,7 @@ import { split } from "./dynamic-string-split.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { regexpMatchOrSearch } from "./dynamic-regexp-test.js";
+import { stringMatchAll } from "./regexp-match-all.js";
 import { unlessIsRegExp } from "./is-regexp.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -121,6 +122,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   endsWith: { rejectsRegExp: true, args: ["string", "bound"], native: "js.object.string-ends-with", answer: "boolean" },
   // §22.1.3.18 (`dynamic-string-repeat.ts`).
   repeat: { algorithm: repeat },
+  // (#8411) §22.1.3.14 (`regexp-match-all.ts`).
+  matchAll: { algorithm: stringMatchAll },
 };
 
 /** The String.prototype method `name` over `call`, into the carrier `result`. */

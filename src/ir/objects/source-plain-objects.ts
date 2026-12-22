@@ -415,7 +415,7 @@ export function programObjects(
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
-      namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
+      namesRegExpStringMethod ||= REGEXP_STRING_METHODS.has(node.text);
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
       if (VALUE_BUILTIN_NAMES.has(node.text) && !valueOfPresenceKeys?.has(node) && !isCalledOrDefinedMember(node)) {
         const families = familiesOfMethodValue(node.text);
@@ -472,10 +472,11 @@ export function programObjects(
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
   if (escapes || [...staticValues].some((name) => ownKeyListOf("Object", name))) realmFamilies.add("array");
-  // Both match and search construct a RegExp when the argument has no corresponding symbol method.
+  const symbolMethods = namesSymbol ? regexpSymbolMethods(sourceFiles) : undefined;
+  // `match`, `search` and `matchAll` construct a RegExp when the argument has no corresponding symbol method.
   if (namesRegExpStringMethod && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
-  // RegExpBuiltinExec creates an Array for a successful exec, match or search.
-  if (needsMatchArray && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");
+  if (holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts }))
+    reserveExecResults(realmFamilies, needsMatchArray, memberNames.has("matchAll") || !!symbolMethods?.has("matchAll"));
   reserveArrayWrappers(realmFamilies, wrappers, memberNames, methodValues);
   // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
   // read its @@iterator), needs String.prototype held, but makes no String object.
@@ -494,7 +495,7 @@ export function programObjects(
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(argumentLists ? { argumentLists: true as const } : {}),
     ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) ? { readsDescriptors: true as const } : {}),
-    ...(namesSymbol ? { regexpSymbolMethods: regexpSymbolMethods(sourceFiles) } : {}),
+    ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
@@ -517,6 +518,9 @@ export function programObjects(
   };
 }
 
+/** The String methods that construct a RegExp from an argument that is none. */
+const REGEXP_STRING_METHODS: ReadonlySet<string> = new Set([STRING_MATCH_METHOD, "search", "matchAll"]);
+
 /** (#8389) `ProgramObjects.regexpSymbolMethods` of a program that names `Symbol`. */
 function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet<string> {
   const names = new Set<string>(REGEXP_SYMBOL_METHODS.map(({ name }) => name));
@@ -530,6 +534,15 @@ function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet
   };
   sourceFiles.forEach(visit);
   return handedOn ? names : spelled;
+}
+
+/**
+ * RegExpBuiltinExec creates an Array for a successful exec, match or search; (#8411) both matchAll methods make a
+ * RegExp String iterator, which answers them.
+ */
+function reserveExecResults(realmFamilies: Set<RealmFamily>, needsMatchArray: boolean, matchesAll: boolean): void {
+  if (needsMatchArray || matchesAll) realmFamilies.add("array");
+  if (matchesAll) realmFamilies.add("regexpStringIterator");
 }
 
 function reserveArrayWrappers(

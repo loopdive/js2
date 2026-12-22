@@ -19063,6 +19063,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/regexp-match-all.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/regexp-string-iterator.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/is-regexp.ts",
       "state": "clean",
       "layer": "ir-program"

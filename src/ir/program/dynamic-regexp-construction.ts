@@ -12,7 +12,7 @@ import { BOOLEAN, CARRIER, STRING, booleanConst, carried } from "./dynamic-value
 /** RegExpInitialize's ToString of `value` into the carrier `result`: "" where it is absent or `undefined`. */
 function initializerString(
   b: ObjectStaticBuilders,
-  instr: RealmConstruction,
+  instr: IrInstr,
   value: IrValueId | undefined,
   result: IrValueId,
 ): IrInstr[] {
@@ -25,12 +25,37 @@ function initializerString(
   return [...unlessUndefined(b, instr, value, { absent, present }, text, STRING), carried(text, result)];
 }
 
-/** Construct a RegExp from evaluated arguments: the pattern's and the flags' strings, then the realm's object. */
-export function dynamicRegExpConstruction(
+/** RegExp(pattern, flags) or `new RegExp(pattern, flags)` from evaluated arguments; only the call may answer `pattern`. */
+export const dynamicRegExpConstruction = (
   b: ObjectStaticBuilders,
   instr: RealmConstruction,
   args: readonly IrValueId[],
-): IrInstr[] {
+): IrInstr[] => regExpOf(b, instr, args, instr.kind === "call")(instr.result!);
+
+/** (#8411) Construct(%RegExp%, « `pattern`, `flags` »), a built-in's own step. */
+export const constructRegExp = (b: ObjectStaticBuilders, instr: IrInstr, pattern: IrValueId, flags: IrValueId): Arm =>
+  regExpOf(b, instr, [pattern, flags], false);
+
+/**
+ * RegExpCreate(`pattern`, `flags`) (§22.2.3.1): RegExpInitialize with ToString of the pattern, "" where it is
+ * `undefined`, and no look at whether it is a RegExp. `outside` answers a pattern the run-time compiler refuses.
+ */
+export const regExpCreate =
+  (b: ObjectStaticBuilders, instr: IrInstr, pattern: IrValueId | undefined, flags: string, outside: Arm): Arm =>
+  (result) => {
+    const [flagText, sourceRef, flagsRef, made, refused] = Array.from({ length: 5 }, b.fresh);
+    return [
+      ...initializerString(b, instr, pattern, sourceRef),
+      b.text(flags, flagText),
+      carried(flagText, flagsRef),
+      realmCall("js.object.construct-regexp", [sourceRef, flagsRef], made),
+      { kind: "unary", op: "ref.is_null", rand: made, result: refused, resultType: BOOLEAN },
+      b.branch(refused, outside, (r) => [carried(made, r)], result, CARRIER),
+    ];
+  };
+
+/** The pattern's and the flags' strings, then the realm's object; `returnsPattern` as §22.2.4.1 step 2.b of a call. */
+function regExpOf(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValueId[], returnsPattern: boolean): Arm {
   const [pattern, flags] = args;
   const finish = (source: IrValueId, flagText: IrValueId, r: IrValueId): IrInstr[] => {
     const made = b.fresh();
@@ -62,8 +87,7 @@ export function dynamicRegExpConstruction(
     ];
   };
   const construct: Arm = (r) => initialize(pattern, flags, r);
-  if (pattern === undefined || !b.kinds.kindsOf(pattern).some((kind) => IS_OBJECT[kind]))
-    return construct(instr.result!);
+  if (pattern === undefined || !b.kinds.kindsOf(pattern).some((kind) => IS_OBJECT[kind])) return construct;
   const get = (name: string, value: IrValueId) => {
     const property = getNamed(b, pattern, name, value);
     return [...property.instrs, property.get];
@@ -108,7 +132,7 @@ export function dynamicRegExpConstruction(
   };
   const [branded, matches] = [b.fresh(), b.fresh()];
   const allocate: Arm = (r) => [b.branch(branded, copy, fromProperties, r, CARRIER)];
-  const returnPattern: Arm = (r) => {
+  const isOwnConstructor: Arm = (r) => {
     const [actual, intrinsic] = [b.fresh(), b.fresh()];
     return [
       ...get("constructor", actual),
@@ -117,14 +141,14 @@ export function dynamicRegExpConstruction(
     ];
   };
   const fromRegExp: Arm = (r) => {
-    if (instr.kind !== "call") return allocate(r);
+    if (!returnsPattern) return allocate(r);
     const same = b.fresh();
     return [
       ...unlessUndefined(
         b,
         instr,
         flags,
-        { absent: returnPattern, present: () => (s) => [booleanConst(false, s)] },
+        { absent: isOwnConstructor, present: () => (s) => [booleanConst(false, s)] },
         same,
         BOOLEAN,
       ),
@@ -135,8 +159,8 @@ export function dynamicRegExpConstruction(
   const unmatched: Arm = b.program.objects.namesSymbol
     ? (r) => [b.branch(branded, copy, construct, r, CARRIER)]
     : construct;
-  return [
+  return (r) => [
     ...isRegExp(b, instr, pattern, branded, matches),
-    b.branch(matches, fromRegExp, unmatched, instr.result!, CARRIER),
+    b.branch(matches, fromRegExp, unmatched, r, CARRIER),
   ];
 }
