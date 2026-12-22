@@ -74,7 +74,9 @@ in the files that use `Reflect.construct`, extend a built-in or test the buffers
 | the 58 of the problem | 0 pass | 20 pass |
 | 1,241 with `Reflect.construct`, a built-in heritage or the buffers | 694 pass | 718 pass, none lost |
 
-Two of the 24 gains in the second row were timeouts of the loaded machine on the base. What the 38 others wait for:
+Two of the 24 gains in the second row were timeouts of the loaded machine on the base. After the review's fixes 299
+of these files ran again, none lost; 10 of the 42 that had timed out before and after then passed, which counts for
+neither column. What the 38 others wait for:
 
 | Files | Reason |
 | --- | --- |
