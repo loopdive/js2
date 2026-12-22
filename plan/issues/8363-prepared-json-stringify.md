@@ -211,8 +211,21 @@ Six findings, each fixed on the branch:
   module-level siblings of `opened`, with comments that say what the spec
   distinguishes (a `null` element keeps an array's positions, a property is
   left out).
-- F6 (minor): the branch was 17 commits behind main; merged, and the LOC gate
-  re-run against the new main tip.
+- F6 (minor): the branch was behind main; merged at `cf1d8e8887`, and every
+  gate re-run against that tip.
+
+Runs on the merged head `c70a6544a4` (2026-12-22, Prepared path, standalone,
+QuickJS oracle, `COMPILER_POOL_SIZE=2`):
+
+| Set | Files | Pass | Fail | Compile error | Compile timeout | Result file |
+| --- | --- | --- | --- | --- | --- | --- |
+| The target files above (`test/harness` ES5 60, `JSON/stringify` 10 pass) | 164 | 70 | 50 | 44 | 0 | `r8363target-results-r8363target.jsonl` |
+| Neighbours of the shared chain: `Object.prototype.toString`, `Number.prototype` `toFixed`/`toExponential`/`toPrecision`/`toLocaleString`, `Array.prototype` `join`/`toString`, `Date.prototype.toJSON` | 140 | 84 | 26 | 30 | 0 | `r8363neigh-results-r8363neigh.jsonl` |
+
+Pass → non-pass: none, for the targets against the baseline above (35 → 70
+pass), for the neighbours against main `cf1d8e8887` (the 56 files that do not
+pass were re-run on main's sources and none passes there,
+`r8363neighnpbase-results-r8363neighnpbase.jsonl`).
 
 ## Not done
 
