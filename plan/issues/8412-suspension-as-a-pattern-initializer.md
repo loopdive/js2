@@ -1,10 +1,11 @@
 ---
 id: 8412
 title: "Prepared IR path: an array pattern declared in a generator's or async function's body throws an internal error"
-status: in-progress
+status: done
 assignee: ttraenkler/claude-async
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
@@ -46,4 +47,20 @@ without such a pattern keeps its bytes.
 
 ## Result
 
-(filled in with the PR)
+Measured 2026-12-22 with `prepared-census.mts --harness real` on frozen trees, base `f6e501ae14` (#8386), head the same
+tree with this change.
+
+| files | base pass | head pass | lost |
+|---|---|---|---|
+| all 142 files outside `for-await-of` that hold a generator or async function and declare an array pattern | 116 | 116 | 0 |
+| 150 of the 2,849 other sync generator files | 87 | 87 | 0 |
+| 150 of the 3,630 destructuring files without a generator | 90 | 90 | 0 |
+
+**It wins no test262 file by itself**: none of the 442 stops at this error. It is a compiler crash on common code, and it is
+in the way of the 736 `for-await-of` files with such a pattern (#8401) and of parameters bound inside a frame.
+
+**Bytes:** 336 of the 442 compile on both trees, 228 of them with a generator or an async function; every binary is the
+same. A generator with a declared array pattern whose names nothing reads later compiled before, and its bytes do change.
+
+The change needs nothing of #8386: main crashes on `var [x] = z; yield x` in a sync generator too. Only one of the tests
+uses an async generator.

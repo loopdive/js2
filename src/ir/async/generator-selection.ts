@@ -70,6 +70,12 @@ export const isSyncGeneratorFunction = (node: ts.Node): node is GeneratorFunctio
 export const isAsyncGeneratorFunction = (node: ts.Node): node is GeneratorFunction =>
   isGeneratorFunction(node) && hasAsyncModifier(node);
 
+/** The function a `yield*` at `node` delegates from, if `node` is one. */
+export const delegatingFunction = (node: ts.Node): ts.SignatureDeclaration | undefined =>
+  ts.isYieldExpression(node) && node.asteriskToken !== undefined
+    ? ts.findAncestor(node.parent, ts.isFunctionLike)
+    : undefined;
+
 /**
  * (#8124) A class generator method, (#8364) or a class async method: a unit of its own that leads with its function
  * object (`leadingFunctionObject`), since a class evaluation makes a new one each time, and whose frame's object
