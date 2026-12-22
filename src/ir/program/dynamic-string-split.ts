@@ -7,10 +7,12 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { methodAbort, ownProtocol, unlessRecompiling, unlessRegExpHeir } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
-import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import { holdsFamily, mayReplaceSymbolMethod, objectKinds } from "./dynamic-value-kinds.js";
+import { CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { isRealmRegExp } from "./is-regexp.js";
 import { bySymbolMethod } from "./string-symbol-protocol.js";
 
+const METHOD = "String.prototype.split";
 const UNLIMITED = 0xffffffff;
 
 export function split(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
@@ -71,8 +73,31 @@ function ordinarySplit(
   return [
     ...b.stringOf(instr, receiver, text),
     carried(text, subject),
+    ...(regexp ? checkedBeforeLimit(b, instr, separator!, limit) : []),
     ...splitLimit(b, instr, limit, count),
     ...(regexp ? regExpSplit(b, call, separator!, subject, count, plain, result) : plain(result)),
+  ];
+}
+
+/**
+ * @@split reads the RegExp before it converts the limit, whose code may undo a write: a RegExp whose protocol is not
+ * the realm's by then is the abort. {@link regExpSplit} checks it again.
+ */
+function checkedBeforeLimit(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  separator: IrValueId,
+  limit: IrValueId | undefined,
+): IrInstr[] {
+  if (limit === undefined || objectKinds(b.kinds.kindsOf(limit)).length === 0) return [];
+  const isRegExp = b.fresh();
+  const unsupported = methodAbort(b, instr, METHOD);
+  return [
+    ...isRealmRegExp(b, instr, separator, isRegExp),
+    statementIf(
+      isRegExp,
+      ownProtocol(b, separator, unsupported, (_, r) => [carried(separator, r)], b.fresh()),
+    ),
   ];
 }
 
@@ -91,7 +116,7 @@ function regExpSplit(
   plain: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const unsupported = methodAbort(b, instr, "String.prototype.split");
+  const unsupported = methodAbort(b, instr, METHOD);
   const protocol =
     (then: (flags: IrValueId, result: IrValueId) => IrInstr[]): Arm =>
     (r) =>
