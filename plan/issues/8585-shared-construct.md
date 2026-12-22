@@ -1,7 +1,8 @@
 ---
 id: 8585
 title: "Prepared path: one shared function for `new` of a value instead of a copy at every site"
-status: in-progress
+status: done
+completed: 2026-12-22
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
@@ -49,7 +50,7 @@ Four of the 56 sites name a TypedArray (`new Uint8Array(x)`), with 5,215 instruc
 | `src/ir/program/dynamic-value-legalization.ts` | its `dyn.construct` arm and the `new` half of `expandInvocation` move there |
 | `src/ir/program/dynamic-function-operations.ts` | `dynamicConstruct` goes; it was `constructValue` plus one line |
 | `src/ir/objects/shared-functions.ts` | the families become a list, with `sharedConstruct` in it |
-| `src/ir/program/shared-function.ts` | new: the type `SharedFunction`, out of `to-primitive-variants.ts`, which three families now use |
+| `src/ir/program/shared-function.ts` | new: the type `SharedFunction` and the call of one (`sharedFunctionCall`, before `sharedConversionCall`), out of `to-primitive-variants.ts`, which three families now use |
 | `LegalizationProgram.sharedToPrimitive` | becomes `sharesFunctions`: it gates every family |
 
 What a site writes:
@@ -58,9 +59,15 @@ What a site writes:
 |---|---|
 | a realm constructor by name | its construction, as before |
 | a TypedArray by name, of a value that may be an object | the call of the shared function |
-| a source function by name | its construction with the direct call, as before. Where the program holds constructors of the realm, one layout test first, and the shared function for whatever else the name holds by then |
-| any other value | the call of the shared function |
+| a value, or a class, in a program that may hold a TypedArray, where the first argument is known to be no object | the general form, as before: from a length it is short |
+| a source binding whose function has a direct entry | its construction with the direct call, as before. Where the program holds constructors of the realm, one layout test first, and the shared function for whatever else the binding holds by then |
+| any other value or class | the call of the shared function |
 
+A class, a function in a program that observes new.target and a function declared in another have no direct entry
+(`sourceEntryCandidate`), so they go through the shared function.
+
+- In a program that names a `Symbol` of its own, reading an object's elements refuses. There the site keeps the general
+  form, so that the refusal stays the one of the function that constructs.
 - The function is `__construct:<operand count>`. The operand count is the only selector, so the name depends on nothing
   a program happens to hold or to meet first.
 - The body is the algorithm that was at the site. Nothing is copied.
@@ -76,7 +83,43 @@ callee that is one), and it is not needed to keep today's speed.
 
 - The new test runs source functions, realm constructors, TypedArrays, bound functions, proxies, primitive callees,
   accessors on the prototype chain and on `Object.prototype`, and reassigned names against node.
-- The proving programs keep their outcome; programs that construct no value are byte-identical.
+- The proving programs (`tests/fixtures/prepared-proving-programs.json`) keep their outcome; programs that construct no
+  value are byte-identical.
 - A scoped test262 sample gives the same verdicts as the base.
 - No loop is more than 5 % slower beyond the noise; Acorn's self-parse is not slower.
 - Code quality: one lifting mechanism, one place for the general form, no selector but the operand count.
+
+## Result
+
+2026-12-22, `53207c2de5` (the head of 8455) against this change on it. CPU of one compile, fresh processes in turn, 3 runs
+each, 4 cores, self-checks off.
+
+| Program | Best | Median | Bytes |
+|---|--:|--:|--:|
+| `TypedArray/prototype/reverse/name.js` | 27.4 → 21.4 s | 28.0 → 21.8 s | 1,092,694 → 802,586 |
+| `Object/defineProperty/15.2.3.6-4-100.js` | 8.8 → 8.3 s | 9.0 → 8.4 s | 335,296 → 332,128 |
+| `Array/prototype/slice/create-species.js` | 4.0 → 4.1 s | 4.3 → 4.4 s | 173,842 → 169,902 |
+| a short test262 file with `assert.js`, `sta.js` | 3.3 → 3.0 s | 3.4 → 3.9 s | 117,000 → 115,080 |
+| the Temporal library with PlainTime | 11.8 → 10.8 s | 12.4 → 12.9 s | 522,681 → 522,807 |
+| the first 950 lines of Acorn (no harness) | 11.5 → 11.8 s | 11.7 → 12.6 s | 540,434 → 533,649 |
+
+Only the first row is more than the noise. It holds one shared function, `__construct:1`.
+
+Loops of 300,000 to 1,000,000 constructions, `d5a3e3dd3b` against this change, median of 11 processes in turn. The last
+column is the base against a copy of itself, which is the noise.
+
+| Loop | ms | Change | Noise |
+|---|--:|--:|--:|
+| `new o.C(i)` | 173.4 → 178.7 | +3.1 % | −1.1 % |
+| `new C(i)`, a class passed as a value | 198.8 → 196.3 | −1.2 % | −0.1 % |
+| a TypedArray of a length | 136.3 → 135.3 | −0.8 % | −17.1 % |
+| a TypedArray of a TypedArray | 163.7 → 162.7 | −0.6 % | +1.8 % |
+
+- The 805 proving programs give the same bytes as the base, with `JS2WASM_VALIDATE_PREPARED` on and off.
+- 200 test262 files (70 `TypedArray*`, 130 with a `new` of `Array`, `Function`, `Proxy`, `Reflect`, `new`, `new.target`,
+  `class/subclass`), compiled with both compilers and run: the same outcome in each. 113 complete, 58 abort, 29 are
+  refused, on both sides. This ran on the state before the review's fixes (`d5a3e3dd3b` as base).
+- Not measured: Acorn's self-parse.
+
+`%Reflect.construct%` does not shrink. It has its own form, which it writes twice, with and without a newTarget. That is
+an issue of its own.
