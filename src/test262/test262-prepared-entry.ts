@@ -530,6 +530,7 @@ function present(
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
         jsDocIsComment: profile.target === "standalone",
+        requireIsOrdinary: profile.target === "standalone",
         ...(options.platform ? { platform: options.platform } : {}),
       },
       options.projectResolutions,

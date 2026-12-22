@@ -12,6 +12,7 @@ import { getDefaultEnvironment } from "../env.js";
 import { DTS_ENTRY_DECLS_NAME } from "./dts-entrypoint-seeds.js";
 import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } from "./js-collection-inference.js";
 import { buildModuleDecls } from "./node-capability-map.js";
+import { bindRequireResultsAsVariables } from "./ordinary-require.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
 
@@ -462,6 +463,12 @@ export interface AnalyzeOptions {
    * Only consumed by `analyzeMultiSource`.
    */
   jsDocIsComment?: boolean;
+  /**
+   * (#8573) No CommonJS loader exists: a variable bound to `require("…")` is a variable, not an import alias.
+   *
+   * Only consumed by `analyzeMultiSource`.
+   */
+  requireIsOrdinary?: boolean;
 }
 
 /**
@@ -1164,7 +1171,8 @@ export function analyzeMultiSource(
     getSourceFile(name, languageVersion) {
       const userContent = normalizedFiles.get(name);
       if (userContent !== undefined) {
-        return ts.createSourceFile(name, userContent, languageVersion, true, multiFileScriptKind(name));
+        const source = ts.createSourceFile(name, userContent, languageVersion, true, multiFileScriptKind(name));
+        return analyzeOptions?.requireIsOrdinary ? bindRequireResultsAsVariables(source) : source;
       }
       const libSf = getLibSourceFile(name, languageVersion);
       if (libSf) return libSf;
