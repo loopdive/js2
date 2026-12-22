@@ -44,7 +44,7 @@ of `assert.throws`, which appends a space to it.
 
 **Not here:** the text of a source function (#8327, PR 8394, which edits the same arm; its "no text recorded" case is
 the place for this question then); `f.toString()` as a call; and constructors whose own properties the realm does not
-fully model (`Map`, `Object`, `Array`, …), where the lookup of `valueOf` aborts first, as on main.
+fully model (`Map`, `Object`, `Array`, …): they keep aborting, by name where the program can write Object.prototype.
 
 ### Acceptance criteria
 
@@ -53,7 +53,15 @@ fully model (`Map`, `Object`, `Array`, …), where the lookup of `valueOf` abort
 2. A source function still aborts by the same reason.
 3. One constant holds the NativeFunction text.
 
-## Result (2026-12-22, base main `94e3b03b71`, head on main `70086d3158`)
+## Result (2026-12-22)
 
-The three `getOrInsertComputed` files fail on the base at this abort and pass with the change
-(`scripts/ir-census/prepared-census.mts --harness real`).
+Base main `70086d3158`; the base run of the three test262 files is from main `94e3b03b71`.
+
+- The three `getOrInsertComputed` files fail on the base at this abort and pass with the change
+  (`scripts/ir-census/prepared-census.mts --harness real`).
+- Neighbouring tests (`issue-7354-{f1,f2,str2,o2}*`, 7557, 7671, 7574, 7777, 3540, 4265): four rows of
+  `issue-7574-object-value` expected the abort this change replaces and now assert the text. Four more rows of that file
+  failed on main already: main answers three of the programs as node does, and aborts the fourth at run time instead of
+  refusing it; they now say so. The three failures in 7354-o2b and 7557 are on main too and are not touched.
+- Programs that hold function values and convert a value to a string grow by about 250 bytes (16 programs compared: 7
+  unchanged, 9 larger). The ordinary standalone and WASI compiles of 11 programs are byte-identical.

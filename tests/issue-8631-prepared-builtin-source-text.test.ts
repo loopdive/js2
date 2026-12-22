@@ -4,7 +4,13 @@
 // (§20.2.3.5 step 3). Its name part is the implementation's choice, so the programs read the text around the name.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NATIVE_FUNCTION_SOURCE } from "../src/shared/contracts/native-function-source.js";
-import { abortsAtRunTime, agreesWithNode, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  runnerOptions,
+  runPrepared,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -34,7 +40,7 @@ describe("#8631 — the source text of a built-in function", () => {
        var out = "" + Math.max;`,
     ],
   ])("answers as node for %s", async (_name, body) => {
-    await agreesWithNode(FRAME + body, true, runnerOptions());
+    await agreesWithNode(FRAME + body, true, runnerOptions(), freshRealmOut);
   });
 
   it("is a NativeFunction without a name", async () => {
@@ -50,6 +56,11 @@ describe("#8631 — the source text of a built-in function", () => {
     ],
     ["where it names Reflect", `var r = Reflect; var out = "" + Error;`],
   ])("keeps the abort %s", async (_name, source) => {
-    await abortsAtRunTime(source, runnerOptions(), UNKNOWN_TEXT);
+    await abortsAtRunTime(source, runnerOptions(), UNKNOWN_TEXT, freshRealmOut);
+  });
+
+  it("names the abort of a constructor whose own properties the realm does not all know", async () => {
+    const reason = "ToPrimitive of a built-in function whose own properties the realm does not all know";
+    await abortsAtRunTime("Object.prototype.a = 1; var out = String(Map);", runnerOptions(), reason, freshRealmOut);
   });
 });
