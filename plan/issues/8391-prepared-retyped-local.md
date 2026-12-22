@@ -34,8 +34,10 @@ of another type was left refused. Of 14 one-function probes, 2 returned node's a
 
 - `src/ir/dynamic/source-dynamic-locals.ts`: one more fact per local, `retyped`, next to `slotlessRewritten`. No new
   resolver hook: from-ast already asks `localNeedsDynamicCarrier`.
-- `storeRetypes` in the same module decides it over the binding oracle's facts and the existing write enumeration
-  (`identifierWriteFact`, `identifierWriteTag`). A union answers by its parts: `c ? "a" : "b"` stores a string,
+- `storeRetypesPrimitive` in `src/ir/modules/heterogeneous-module-bindings.ts`, beside `assignmentWidens`, decides it
+  over the program's oracle and the existing write enumeration (`identifierWriteFact`, `identifierWriteTag`); the
+  provenance passes it in. That module already queries the oracle: asked from the locals' module, the question added
+  two `ir->checker` edges to the import-cycle ratchet. A union answers by its parts: `c ? "a" : "b"` stores a string,
   `c ? "one" : 2` may. `any` is no evidence, because the locals' fixpoint answers it.
 - `src/checker/oracle.ts`: `jsTagsOfFact`, beside `jsTagOfFact`. `staticJsTypeOf` keeps answering `mixed` for a
   union, because the frozen emitter relies on it.
