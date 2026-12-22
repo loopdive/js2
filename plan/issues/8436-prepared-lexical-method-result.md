@@ -60,7 +60,7 @@ dynamic value, like every method result. Its test passes unchanged.
 | 813 control files over all editions | 707 pass, 106 negative tests skipped | the same 707 binaries |
 | 51 expressions, each as initializer and as store | 40 of 102 as in node | 96, 39 of the 40 with the same bytes |
 | 88 files of #8433 | 0 pass | 10 pass |
-| 10 files with a method result in a top-level `const` | 0 pass | 0 pass, 9 at a later cause |
+| 10 files with a method result in a top-level `const` | 0 pass | 0 pass; 1 instead of 7 refused at the binding |
 | 53 tests of related files that fail on main | fail | the same 53 fail |
 
 **Limits, as before.** An annotated binding is a contract and stays refused. A later store of another kind (`let n = 0;
