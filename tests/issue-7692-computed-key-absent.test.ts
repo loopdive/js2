@@ -100,6 +100,11 @@ for (var i = 0; i < words.length; i++) kw(words[i]);
 function look(name) { var t = keywords[name]; if (t === undefined) return "-"; return t.label; }
 var out = look("with") + look("catch") + look("map") + look("constructor") + look("toString") + look("nope");`,
     ],
+    [
+      "a member the program spells, before a property of that name further on the chain",
+      `function put(o, k) { o[k] = 77; } function read(o, k) { return o[k]; }
+put(Object.prototype, "map"); var out = typeof read([], "map") + read({}, "map");`,
+    ],
     // OrdinaryDelete reads only the receiver's own property (§10.1.10.1): an inherited member left out is no matter.
     [
       "a delete of an inherited member's key the realm left out",
@@ -134,8 +139,8 @@ describe("#7692 — a run-time key naming a member the realm left out aborts", (
     // The realm left out Array.prototype's `map`, which answers before Object.prototype's property of that name.
     [
       "a read past a left-out member to a property the chain holds further on",
-      `function put(o, k) { o[k] = 77; } function read(o, k) { return o[k]; }
-put(Object.prototype, "map"); var out = typeof read([], "map");`,
+      `function put(o, k) { o[k] = 77; } function read(o, k) { return o[k]; } ${runTimeKey("k", "map")}
+put(Object.prototype, k); var out = typeof read([], k);`,
     ],
     ["a __proto__ read (an accessor)", `var d = {}; ${runTimeKey("k", "__proto__")} var out = typeof d[k];`],
     // On the built-in object itself the write would replace the left-out member, keeping its attributes, and the

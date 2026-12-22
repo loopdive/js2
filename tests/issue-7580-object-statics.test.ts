@@ -230,7 +230,14 @@ if (!Object.isFrozen(array)) throw 2;`;
   );
   it(
     "does not freeze a partially materialized realm intrinsic",
-    () => aborts('Object.freeze(Object); var out = "";'),
+    () => aborts('Object.freeze(Array.prototype); var out = "";'),
+    SLOW,
+  );
+  it(
+    "freezes the constructor Object",
+    () =>
+      agrees(`Object.freeze(Object);
+var out = String(Object.isFrozen(Object)) + String(Object.isExtensible(Object)) + typeof Object.keys;`),
     SLOW,
   );
   it(
@@ -274,11 +281,11 @@ var out = f(1, 2);`),
     SLOW,
   );
   it(
-    "ends at the run-time abort for sort of a frozen array",
+    "throws a TypeError for sort of a frozen array and leaves it as it was",
     () =>
-      aborts(`var a = Object.freeze([2, 1]);
+      agrees(`var a = Object.freeze([2, 1]);
 var out = "";
-try { a.sort(); } catch (e) { out = String(e instanceof TypeError); }`),
+try { a.sort(); } catch (e) { out = String(e instanceof TypeError) + a[0] + a[1]; }`),
     SLOW,
   );
 });
