@@ -43,7 +43,6 @@ import {
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
-  REALM_MATH_ALGORITHMS,
   GENERATOR_FUNCTION_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHOD_IDS,
@@ -539,14 +538,15 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     throws: ["%RangeError%"],
   },
   // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone, and (#8136) the rows held
-  // with it (%Intl%'s services with their getters).
+  // with it (%Intl%'s services with their getters). (#8402) Math holds its methods by use only: pinned by key, or
+  // named by a rung's identity test.
   ...REALM_OBJECT_ROWS.map(({ name, id }): HeldFamily => {
     const members = [...new Set([...familyIntrinsics([name]), ...rowsHeldWith(id)])];
     if (name === "Math")
       return {
         members,
         contracts: new Set(),
-        base: [MATH_ID, ...REALM_MATH_ALGORITHMS.map((method) => realmMethodId(name, method))],
+        base: [MATH_ID],
         pinned: (uses) =>
           usesSelector(uses, MATH_OWN_PROPERTIES_SELECTOR) ? pinDataMethods(uses)(MATH_ID, "static") : [],
       };

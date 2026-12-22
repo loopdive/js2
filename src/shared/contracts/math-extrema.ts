@@ -2,6 +2,8 @@
 
 export const MATH_EXTREMA_NAMES = Object.freeze(["min", "max"] as const);
 export type MathExtrema = (typeof MATH_EXTREMA_NAMES)[number];
+export const isMathExtrema = (name: string): name is MathExtrema =>
+  (MATH_EXTREMA_NAMES as readonly string[]).includes(name);
 
 /** The identity and the signed-zero/NaN-preserving step of the same ToNumber reduction. */
 export function mathExtremaPlan(name: MathExtrema) {
