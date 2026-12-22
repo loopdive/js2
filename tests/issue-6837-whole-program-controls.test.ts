@@ -27,7 +27,6 @@ import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
-import { gcModule } from "./helpers/gc-module.js";
 
 type Backend = "wasmgc" | "linear";
 const APPLICATION: Record<string, string> = {
@@ -371,7 +370,7 @@ function coreValues(program: PreparedIrProgram, backend: Backend, calls: readonl
   const emitted = emitAcceptedIrProgram(accepted);
   expect(emitted.emittedUnitIds).toEqual([...program.ir.functions.map((fn) => fn.unitId)]);
   expect(emitted.module.imports).toHaveLength(0);
-  const bytes = emitBinary(gcModule(emitted.module));
+  const bytes = emitBinary(emitted.module);
   expect(bytes.byteLength).toBeGreaterThan(8);
   expect(WebAssembly.validate(new Uint8Array(bytes))).toBe(true);
   const instance = new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(bytes)));

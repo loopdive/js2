@@ -14,7 +14,6 @@ import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prep
 import { preparedIrDataMismatch, type PreparedIrBackendOptions } from "../src/ir/prepared-program/program.js";
 import { acceptPreparedIrProgram, emitAcceptedIrProgram } from "../src/ir/prepared-program/program-consumer.js";
 import { emitBinary } from "../src/emit/binary.js";
-import { gcModule } from "./helpers/gc-module.js";
 
 // Manually supplied sites are builder DATA controls, not authentic frontend capture.
 type CapturedSite = Extract<IrSiteId, { readonly origin: IrSourceMapOrigin }>;
@@ -543,7 +542,7 @@ describe("unchanged default builder path and genuine no-map program controls", (
         if (accepted.kind !== "accepted") throw new Error(`actual consumer refused ${JSON.stringify(accepted)}`);
         const emitted = emitAcceptedIrProgram(accepted);
         expect(emitted.module.imports).toEqual([]);
-        const binary = emitBinary(gcModule(emitted.module));
+        const binary = emitBinary(emitted.module);
         const { instance } = await WebAssembly.instantiate(new Uint8Array(binary));
         const call = instance.exports.build;
         if (typeof call !== "function") throw new Error("genuine builder export absent");
