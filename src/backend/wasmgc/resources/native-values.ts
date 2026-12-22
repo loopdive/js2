@@ -26,9 +26,9 @@ import {
 import {
   buildBoxNumberBody,
   buildBoxNumberLocals,
-  buildUnboxNumberBody,
-  buildUnboxNumberOrBody,
+  buildUnboxNumberCarriersBody,
   buildUnboxNumberLocals,
+  buildUnboxOtherValueBody,
   buildTypeofNumberBody,
   type NativeNumberStringConversion,
 } from "../../../runtime/wasmgc/values/number-bodies.js";
@@ -291,11 +291,11 @@ export function fillNativeValueResources(
   });
   tx.fillFunction(reservations.functions.unboxNumber, {
     locals: [],
-    body: buildUnboxNumberOrBody(boxedNumber.typeIndex, reservations.functions.unboxNumberRest.handle),
+    body: buildUnboxNumberCarriersBody(boxedNumber.typeIndex, reservations.functions.unboxNumberRest.handle),
   });
   tx.fillFunction(reservations.functions.unboxNumberRest, {
     locals: buildUnboxNumberLocals(),
-    body: buildUnboxNumberBody(boxedNumber.typeIndex, boxedBoolean.typeIndex, conversion),
+    body: buildUnboxOtherValueBody(boxedBoolean.typeIndex, conversion),
   });
   tx.fillFunction(reservations.functions.isNumber, { locals: [], body: buildTypeofNumberBody(boxedNumber.typeIndex) });
   owner.filled = true;
