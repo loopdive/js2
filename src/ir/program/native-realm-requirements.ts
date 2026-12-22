@@ -13,15 +13,15 @@ import { bindsRealm } from "./startup.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
-  BUFFER_CONSTRUCTORS,
+  BUFFER_CREATION,
   BUFFER_CONTRACTS,
-  SHARED_BUFFER_CONSTRUCTORS,
+  SHARED_BUFFER_CREATION,
   SHARED_BUFFER_CONTRACTS,
-  SHARED_BUFFER_GETTER_IDS,
   TYPED_ARRAY_CONTRACTS,
-  BUFFER_GETTER_IDS,
   BUFFER_TRANSFER_CONTRACTS,
-  NAMED_BUFFER_GETTER_IDS,
+  NAMED_BUFFER_ACCESSORS,
+  bufferGetterIds,
+  type BufferAccessorOwner,
   TYPED_ARRAY_BASE_IDS,
   TYPED_ARRAY_ID,
   TYPED_ARRAY_PROTOTYPE_ID,
@@ -434,36 +434,35 @@ const PROMISE_HELD = [
   ...familyIntrinsics(["Promise"]),
   ...Object.values(PROMISE_ABSTRACT_FUNCTIONS).map(({ id }) => id),
 ];
-/** The constructors `names` with their prototypes and the prototypes' getters `getters`. */
-const bufferBase = (names: readonly string[], getters: readonly string[]): readonly string[] => [
-  ...names.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
-  ...getters,
-];
-/** (#7932) What a realm holding the buffers holds whatever the program reads. */
-const BUFFER_BASE = bufferBase(BUFFER_CONSTRUCTORS, BUFFER_GETTER_IDS);
 /**
- * (#7932) A family of buffers: its constructors and prototypes with the prototypes' getters; its methods, statics and
- * (#8571) the getters not in `base` as pinned. `creators`: each constructor with the contract that creates its
- * objects. ToIndex and a view past its buffer throw the realm's RangeError.
+ * (#7932) A family of buffers: its constructors and prototypes with the prototypes' getters, held whatever the program
+ * reads, with the family `brought`; its methods, statics and (#8571) named getters as pinned. `creation`: each
+ * constructor with the contract that creates its objects. ToIndex and a view past its buffer throw the realm's
+ * RangeError.
  */
-const bufferFamily = (
-  creators: Readonly<Record<string, string>>,
-  getters: readonly string[],
+function bufferFamily(
+  creation: Readonly<Partial<Record<BufferAccessorOwner, string>>>,
   contracts: readonly string[],
-  base: readonly string[],
-): HeldFamily => ({
-  members: [...familyIntrinsics(Object.keys(creators)), ...getters],
-  contracts: new Set(contracts),
-  base,
-  pinned: pinnedMembers(
-    Object.entries(creators).map(([name, contract]) => ({
-      name,
-      creates: (use) => use.feature === contract,
-      always: [],
-    })),
-  ),
-  throws: ["%RangeError%"],
-});
+  brought: readonly string[] = [],
+): HeldFamily {
+  const names = Object.keys(creation) as BufferAccessorOwner[];
+  const getters = bufferGetterIds(names);
+  const named = bufferGetterIds(names, NAMED_BUFFER_ACCESSORS);
+  return {
+    members: [...familyIntrinsics(names), ...getters, ...named],
+    contracts: new Set(contracts),
+    base: [...brought, ...names.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]), ...getters],
+    pinned: pinnedMembers(
+      Object.entries(creation).map(([name, contract]) => ({
+        name,
+        creates: (use) => use.feature === contract,
+        always: [],
+      })),
+    ),
+    throws: ["%RangeError%"],
+  };
+}
+const BUFFER_FAMILY = bufferFamily(BUFFER_CREATION, [...BUFFER_CONTRACTS, ...BUFFER_TRANSFER_CONTRACTS]);
 /**
  * (#8038) The generator family: the objects on every generator function's and generator object's chain, and
  * %GeneratorPrototype%'s methods.
@@ -566,19 +565,9 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       },
     ]),
   },
-  bufferFamily(
-    { ArrayBuffer: "js.object.create-array-buffer", DataView: "js.object.create-data-view" },
-    [...BUFFER_GETTER_IDS, ...NAMED_BUFFER_GETTER_IDS],
-    [...BUFFER_CONTRACTS, ...BUFFER_TRANSFER_CONTRACTS],
-    BUFFER_BASE,
-  ),
+  BUFFER_FAMILY,
   // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
-  bufferFamily(
-    { SharedArrayBuffer: "js.object.create-shared-array-buffer" },
-    SHARED_BUFFER_GETTER_IDS,
-    SHARED_BUFFER_CONTRACTS,
-    [...BUFFER_BASE, ...bufferBase(SHARED_BUFFER_CONSTRUCTORS, SHARED_BUFFER_GETTER_IDS)],
-  ),
+  bufferFamily(SHARED_BUFFER_CREATION, SHARED_BUFFER_CONTRACTS, BUFFER_FAMILY.base),
   // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone, and (#8136) the rows held
   // with it (%Intl%'s services with their getters).
   ...REALM_OBJECT_ROWS.map(({ name, id }): HeldFamily => {
@@ -612,7 +601,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   {
     members: TYPED_ARRAY_ROW_IDS,
     contracts: new Set(TYPED_ARRAY_CONTRACTS),
-    base: [...BUFFER_BASE, ...TYPED_ARRAY_BASE_IDS],
+    base: [...BUFFER_FAMILY.base, ...TYPED_ARRAY_BASE_IDS],
     // Uint8Array's own six also where a query of all its keys can reach their owner, whose row lists them.
     pinned: (uses) => {
       const methods = pinDataMethods(uses);
