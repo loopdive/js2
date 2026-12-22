@@ -5,21 +5,25 @@
  *
  * from-ast types a local from the value it is created with (or its syntactic annotation, never a JSDoc tag:
  * `syntacticAnnotation`) unless the resolver hook `localNeedsDynamicCarrier` widens it: a hoisted `var` (read before
- * it is written), a local stored into again whose first value has no typed slot on the lane, and a local a later
- * store of which may be the dynamic value as its function shows (provenance's `in-function` question). (#8049) That
- * covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+` concatenates, so the local must hold the
- * value itself, never its ToNumber); a ToNumeric compound (`-=`, `++`) stores a number and never widens. The join is
- * typed-or-dynamic only: a typed store of another type (`var n = 0; n = "s"`) is still refused by name, by from-ast,
- * and so is a dynamic store only the program shows (a script `var`'s dynamic home, a function's dynamic result),
- * which (#8378) widens in a program that holds BigInts.
+ * it is written), a local stored into again whose first value has no typed slot on the lane, a local created with a
+ * primitive and later stored a value that is known to be, or on some path is, of another type (`var n = 0; n = "s"`,
+ * `n = c ? "s" : 1`), and a local a later store of which may be the dynamic value as its function shows (provenance's
+ * `in-function` question). (#8049) That covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+`
+ * concatenates, so the local must hold the value itself, never its ToNumber); a ToNumeric compound (`-=`, `++`) stores
+ * a number and never widens a number. Still refused by name, by from-ast: a dynamic store only the program shows (a
+ * script `var`'s dynamic home, a function's dynamic result), which (#8378) widens in a program that holds BigInts, and a
+ * read the checker narrows to the local's own type of a local created with a value of several types
+ * (`let u = c ? "a" : 1; if (typeof u === "number") n = u`).
  *
  * The locals whose stores pass values among themselves are answered together (`solved`): a typed copy cycle
  * (`t = a + b; a = b; b = t`) stays typed, and one dynamic value anywhere in it widens all of it.
  */
+import { identifierWriteFact, identifierWriteTag, jsTagsOfFact, type TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
 import type { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
+import { HETEROGENEOUS_PRIMITIVE_SLOT_TAGS } from "../modules/heterogeneous-module-bindings.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
@@ -37,6 +41,7 @@ export interface SourceDynamicLocals {
  */
 export function sourceDynamicLocals(
   checker: ts.TypeChecker,
+  oracle: TypeOracle,
   dynamicCarrier: boolean,
   solved: ReturnType<typeof leastFixpointOfQuestions>,
   initialCarries: (initializer: ts.Expression) => boolean,
@@ -49,6 +54,7 @@ export function sourceDynamicLocals(
       : [];
   const widens = solved((declaration: ts.VariableDeclaration): boolean => {
     const stores = laterStores(declaration);
+    const { initializer } = declaration;
     return (
       dynamicCarrier &&
       (isHoistedVar(declaration, checker) ||
@@ -56,6 +62,8 @@ export function sourceDynamicLocals(
         (stores?.length !== 0 && slotlessInitializer(checker, declaration)) ||
         // (#8135) A declaration in a `with` body initializes through the object environment, on the carrier.
         isInWithBody(declaration) ||
+        // Created with a primitive, and a store may be of another known type.
+        (initializer !== undefined && stores?.some((write) => storeRetypes(oracle, initializer, write)) === true) ||
         (stores ?? []).some(storeCarries))
     );
   });
@@ -74,6 +82,20 @@ export function sourceDynamicLocals(
 function isLoopHead(declaration: ts.VariableDeclaration): boolean {
   const loop = declaration.parent.parent;
   return ts.isForInStatement(loop) || ts.isForOfStatement(loop);
+}
+
+/**
+ * (#8391) `initializer` is of one primitive type, and `write` stores a value known to be of another, on some path at
+ * least. A value of unknown type is no evidence: whether it is the dynamic value is `storeCarries`' question.
+ */
+function storeRetypes(oracle: TypeOracle, initializer: ts.Expression, write: IdentifierWrite): boolean {
+  const [initialTag, ...otherTags] = jsTagsOfFact(oracle.typeFactOf(initializer));
+  if (initialTag === undefined || otherTags.length > 0 || !HETEROGENEOUS_PRIMITIVE_SLOT_TAGS.has(initialTag))
+    return false;
+  const stored = identifierWriteFact(oracle, write);
+  const storedTags =
+    stored === undefined ? [identifierWriteTag(oracle, write, initialTag, false)] : [...jsTagsOfFact(stored)];
+  return storedTags.some((tag) => tag !== "mixed" && tag !== initialTag);
 }
 
 /**
