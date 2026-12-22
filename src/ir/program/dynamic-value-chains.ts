@@ -13,9 +13,9 @@ import type { IrType } from "../core/types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { gap } from "./dynamic-value-gap.js";
 import { ordinaryToPrimitive } from "./ordinary-to-primitive.js";
+import { sharedFunctionCall } from "./shared-function.js";
 import {
   NUMBER_FALLBACK_HELPER,
-  sharedConversionCall,
   toPrimitiveHelper,
   toPrimitiveVariant,
   toPrimitiveVariantOfHelper,
@@ -504,7 +504,7 @@ export function conversionBuilders(
   const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     if (namesUnheldSymbol(program.objects)) gap("ToPrimitive of an object in a program that names 'Symbol'");
     if (!program.sharesFunctions) return toPrimitiveBody(instr, value, variant, result);
-    return [sharedConversionCall(instr, toPrimitiveHelper(variant), value, result, CARRIER)];
+    return [sharedFunctionCall(instr, toPrimitiveHelper(variant), [value], result, CARRIER)];
   };
   const toStringArm = (
     instr: IrInstr,
@@ -629,7 +629,7 @@ export function conversionBuilders(
           return convert(r);
         // Keep the program-wide abort id and diagnostic owner at the first conversion site.
         if (converted.includes("bigint")) builders.abortSite(BIGINT_ABORT.toNumber, true);
-        return [sharedConversionCall(instr, NUMBER_FALLBACK_HELPER, value, r, F64)];
+        return [sharedFunctionCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)];
       };
       return [...anyKind(instr, primitives, value, cond), branch(cond, (r) => unbox(value, r), fallback, result, F64)];
     }

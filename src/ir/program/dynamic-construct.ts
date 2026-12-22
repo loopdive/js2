@@ -7,7 +7,6 @@
  * (`callsShared`). A site that reads a source binding whose function has a direct entry keeps that call.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import { taggedArity } from "../core/closure-invocation-callables.js";
 import { inCarrierForm } from "./dynamic-carrier-types.js";
 import { constructValue, whereSourceClosure, type Construct } from "./dynamic-function-operations.js";
@@ -19,7 +18,7 @@ import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue } from "./dynamic-typed-array.js";
 import { CARRIER, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, IS_OBJECT, namesUnheldSymbol } from "./dynamic-value-kinds.js";
-import type { SharedFunction } from "./shared-function.js";
+import { sharedFunctionCall, type SharedFunction } from "./shared-function.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
@@ -44,16 +43,8 @@ export function dynamicNew(b: ObjectStaticBuilders, instr: Construct, candidate:
   b.kinds.learn(result, b.functionOperations.objects);
   const ofSource = constructValue(b.functionOperations, instr, callee, args, candidate);
   if (!callsShared(b, args, mayBeTypedArray(b, callee))) return generalConstruct(b, instr, ofSource);
-  const shared: Arm = (r) => [
-    {
-      kind: "call",
-      target: irRuntimeFuncRef(CONSTRUCT_HELPER + args.length),
-      args: [callee, ...args],
-      result: r,
-      resultType: CARRIER,
-      ...(instr.site === undefined ? {} : { site: instr.site }),
-    },
-  ];
+  const symbol = CONSTRUCT_HELPER + args.length;
+  const shared: Arm = (r) => [sharedFunctionCall(instr, symbol, [callee, ...args], r, CARRIER)];
   if (candidate === undefined) return shared(result);
   if (!constructsBeyondSource(b, callee)) return ofSource(result);
   // The layout test takes any value, and spares the named function the tests of the realm's constructors.

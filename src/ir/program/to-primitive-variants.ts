@@ -5,9 +5,6 @@
  * that converts often. A site now calls the variant's helper symbol, and the program holds one function per variant
  * its sites call (`src/ir/objects/shared-functions.ts`), whose body the dynamic-value legalization writes as the algorithm.
  */
-import { irRuntimeFuncRef } from "../core/callable-bindings.js";
-import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { F64 } from "./dynamic-value-types.js";
 import type { SharedFunction } from "./shared-function.js";
@@ -58,6 +55,11 @@ export const NUMBER_FALLBACK_HELPER = "__ir_to_number_slow";
 export const ARRAY_TO_STRING_HELPER = "__ir_array_to_string";
 /** Locale conversion can re-enter itself through a nested array. */
 export const ARRAY_TO_LOCALE_STRING_HELPER = "__ir_array_to_locale_string";
+/**
+ * (#8363) §25.5.2.2 SerializeJSONProperty of a value under its key, with the serializer's stack of open containers
+ * (`dynamic-json-stringify.ts`): a nested array or object re-enters it.
+ */
+export const JSON_SERIALIZE_HELPER = "__ir_json_serialize";
 
 const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(variant), variant]));
 
@@ -65,24 +67,17 @@ const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(v
 export const toPrimitiveVariantOfHelper = (symbol: string): ToPrimitiveVariant | undefined =>
   VARIANT_OF_HELPER.get(symbol);
 
-/** The shared conversion a helper symbol names, if it names one. ToNumber's slow arms answer a Number. */
-export function sharedConversionFunction(symbol: string): SharedFunction | undefined {
-  const parameters = ["value"];
-  if (symbol === NUMBER_FALLBACK_HELPER) return { name: "__to_number_slow", parameters, result: F64 };
-  if (symbol === ARRAY_TO_LOCALE_STRING_HELPER) return { name: "__array_to_locale_string", parameters };
-  if (symbol === ARRAY_TO_STRING_HELPER) return { name: "__array_to_string", parameters };
-  const variant = VARIANT_OF_HELPER.get(symbol);
-  return variant && { name: toPrimitiveName(variant), parameters };
-}
+const VALUE: readonly string[] = ["value"];
+const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
+  [NUMBER_FALLBACK_HELPER, { name: "__to_number_slow", parameters: VALUE, result: F64 }],
+  [ARRAY_TO_LOCALE_STRING_HELPER, { name: "__array_to_locale_string", parameters: VALUE }],
+  [ARRAY_TO_STRING_HELPER, { name: "__array_to_string", parameters: VALUE }],
+  [JSON_SERIALIZE_HELPER, { name: "__json_serialize", parameters: ["value", "key", "stack"] }],
+  ...VARIANTS.map((variant): [string, SharedFunction] => [
+    toPrimitiveHelper(variant),
+    { name: toPrimitiveName(variant), parameters: VALUE },
+  ]),
+]);
 
-/** A conversion site's call of the shared helper `symbol` on `value`, into `result` of `resultType`. */
-export function sharedConversionCall(
-  instr: IrInstr,
-  symbol: string,
-  value: IrValueId,
-  result: IrValueId,
-  resultType: IrType,
-): IrInstr {
-  const site = instr.site === undefined ? {} : { site: instr.site };
-  return { kind: "call", target: irRuntimeFuncRef(symbol), args: [value], result, resultType, ...site };
-}
+/** The shared conversion a helper symbol names, if it names one. ToNumber's slow arms answer a Number. */
+export const sharedConversionFunction = (symbol: string): SharedFunction | undefined => SHARED_CONVERSIONS.get(symbol);
