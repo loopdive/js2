@@ -39,7 +39,7 @@ export function scriptVarProperties(
   const receiverSymbols = new Set<ts.Symbol>();
   const receiverProperties = new Map<string, boolean>();
   let blockVars: ReturnType<typeof blockVarProperties> | undefined;
-  let readsUndeclaredKeys = false;
+  let readsUnstoredKeys = false;
   if (!script.isDeclarationFile) {
     // (#8042) A global eval's var of the same name is the script var's property: it reads and writes its storage.
     const observed = new Set<string>(evalGlobalNames);
@@ -235,7 +235,7 @@ export function scriptVarProperties(
     // (#8143) Only an escaped global object or a spelled key nothing creates reads a key its storage may lack. (#8414)
     // A presence test of a function declaration's or a realm global's name reads one too: the storage has no such key.
     const declaredKeys = new Set(scriptGlobalDeclarationKeys(script));
-    readsUndeclaredKeys =
+    readsUnstoredKeys =
       globalEscapes ||
       [...spelled].some(
         (key) =>
@@ -300,7 +300,7 @@ export function scriptVarProperties(
      */
     declaredIn: (file: ts.SourceFile) =>
       file === script && scriptGoal
-        ? { declaredProperties: scriptGlobalDeclarationKeys(script), readsUndeclaredKeys }
+        ? { declaredProperties: scriptGlobalDeclarationKeys(script), readsUnstoredKeys }
         : undefined,
   };
 }
