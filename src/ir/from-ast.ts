@@ -149,9 +149,9 @@ import {
   objectTagCallReceiver,
   realmStringCall,
   realmToNumber,
-  type RealmStringFunctionName,
   tryLowerRealmStaticCall,
 } from "./realm/realm-static-call.js";
+import type { RealmStringFunctionName } from "../shared/contracts/realm-string-functions.js";
 import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee, mathParameters } from "./realm/math-method-table.js";
 import { lowerPreparedArrayLiteral } from "./arrays/prepared-array-literal.js";
 import { referencesNamed } from "./dynamic/dynamic-home-uses.js";
@@ -7456,7 +7456,7 @@ function lowerPreparedNumberCall(expr: ts.CallExpression, cx: LowerCtx, absent =
   return result;
 }
 
-/** A source-bound conversion plan's call: `Number`, `Boolean`, `isNaN`, (#7697) `parseInt`, `parseFloat`; else `null`. */
+/** The call of a source-bound conversion plan (`prepare-number-conversion.ts` names the functions); else `null`. */
 function lowerPreparedConversionCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId | null {
   if (cx.resolver?.preparedNumberCall?.(expr) === true) return lowerPreparedNumberCall(expr, cx);
   if (cx.resolver?.preparedBooleanCall?.(expr) === true)

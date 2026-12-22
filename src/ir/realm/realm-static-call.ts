@@ -40,6 +40,7 @@ import { STRING_FROM_CHAR_CODE, SYMBOL_STATICS } from "../../runtime/contracts/n
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { foldMathExtrema, mathExtremaPlan } from "../../shared/contracts/math-extrema.js";
+import type { RealmStringFunctionName } from "../../shared/contracts/realm-string-functions.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { objectStaticHelper } from "../program/dynamic-object-statics.js";
 import {
@@ -177,17 +178,16 @@ export function lowerRealmConversionCall(
 }
 
 /**
- * (#7697, #8400) The global functions of a string the realm serves, by the contract each calls: `parseInt` /
- * `parseFloat` (§19.2.5, §19.2.4) answer a number, Annex B's `escape` / `unescape` (§B.2.1) a string.
+ * (#7697, #8400) The contract each of the realm's global functions of a string (`shared/contracts/realm-string-
+ * functions.ts`) calls: `parseInt` / `parseFloat` (§19.2.5, §19.2.4) answer a number, Annex B's `escape` / `unescape`
+ * (§B.2.1) a string.
  */
 const REALM_STRING_FUNCTIONS = {
   parseInt: "js.object.parse-int",
   parseFloat: "js.object.parse-float",
   escape: "js.object.escape",
   unescape: "js.object.unescape",
-} as const satisfies Record<string, OrdinaryObjectRuntimeFeature>;
-
-export type RealmStringFunctionName = keyof typeof REALM_STRING_FUNCTIONS;
+} as const satisfies Record<RealmStringFunctionName, OrdinaryObjectRuntimeFeature>;
 
 /**
  * (#7697, #8400) A source-bound call of one of {@link REALM_STRING_FUNCTIONS} (`prepare-number-conversion.ts`): every

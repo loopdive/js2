@@ -74,9 +74,13 @@ function isUnreserved(c: number): Instr[] {
 
 /**
  * The scan both bodies share over param 0's code units: its frame after the parameter (the flat input, its data and
- * end, the cursor, the current code unit, the output buffer and its fill) and the instruction makers over it.
+ * end, the cursor, the current code unit, the output buffer and its fill, then the body's `extra` locals) and the
+ * instruction makers over it.
  */
-function stringScan({ nativeStrTypeIdx, nativeStrDataTypeIdx, flatString }: EscapeBindings) {
+function stringScan<E extends string>(
+  { nativeStrTypeIdx, nativeStrDataTypeIdx, flatString }: EscapeBindings,
+  extra: { readonly [P in E]: LocalDef },
+) {
   const dataRef: ValType = { kind: "ref", typeIdx: nativeStrDataTypeIdx };
   const { at, locals } = localSlotTable(1, {
     flat: { name: "flat", type: { kind: "ref", typeIdx: nativeStrTypeIdx } },
@@ -86,6 +90,7 @@ function stringScan({ nativeStrTypeIdx, nativeStrDataTypeIdx, flatString }: Esca
     c: { name: "c", type: I32 },
     out: { name: "out", type: dataRef },
     n: { name: "n", type: I32 },
+    ...extra,
   });
   /** `data[i + offset]`, pushed. */
   const unitAt = (offset: number): Instr[] => [
@@ -125,19 +130,19 @@ function stringScan({ nativeStrTypeIdx, nativeStrDataTypeIdx, flatString }: Esca
       localSet(at.n),
     ],
     /** The answer: `$NativeString(len = n, off = 0, data = out)` as `externref`. */
-    answer: [
+    answer: (): Instr[] => [
       localGet(at.n),
       i32Const(0),
       localGet(at.out),
       { op: "struct.new", typeIdx: nativeStrTypeIdx },
       { op: "extern.convert_any" },
-    ] as Instr[],
+    ],
   };
 }
 
 /** `escape(string)`: `(externref) -> externref`, §B.2.1.1. */
 export function buildEscapeDefinition(bindings: EscapeBindings): EscapeDefinition {
-  const scan = stringScan(bindings);
+  const scan = stringScan(bindings, {});
   const { c } = scan.at;
   /** The hex digit of `c`'s nibble `shift` bits up, as a code unit. */
   const hex = (shift: number): Instr[] =>
@@ -162,17 +167,15 @@ export function buildEscapeDefinition(bindings: EscapeBindings): EscapeDefinitio
           ifEmpty(percent([i32Const(LC_U)], hex(12), hex(8), hex(4), hex(0)), percent(hex(4), hex(0))),
         ]),
       ]),
-      ...scan.answer,
+      ...scan.answer(),
     ],
   };
 }
 
 /** `unescape(string)`: `(externref) -> externref`, §B.2.1.2. */
 export function buildUnescapeDefinition(bindings: EscapeBindings): EscapeDefinition {
-  const scan = stringScan(bindings);
-  const { c, i, end } = scan.at;
   // Beyond the frame: the code unit being classified, up to four digit values, and whether `%uXXXX` decoded.
-  const { at, locals } = localSlotTable(scan.locals.length + 1, {
+  const scan = stringScan(bindings, {
     ch: { name: "ch", type: I32 },
     d0: { name: "d0", type: I32 },
     d1: { name: "d1", type: I32 },
@@ -180,7 +183,8 @@ export function buildUnescapeDefinition(bindings: EscapeBindings): EscapeDefinit
     d3: { name: "d3", type: I32 },
     done: { name: "done", type: I32 },
   });
-  const digits = [at.d0, at.d1, at.d2, at.d3];
+  const { c, i, end, ch, done } = scan.at;
+  const digits = [scan.at.d0, scan.at.d1, scan.at.d2, scan.at.d3];
   /** The string has `units` code units from `i` on. */
   const has = (units: number): Instr[] => [
     localGet(i),
@@ -196,7 +200,7 @@ export function buildUnescapeDefinition(bindings: EscapeBindings): EscapeDefinit
   const decode = (first: number, count: number, then: readonly Instr[]): Instr[] => {
     const used = digits.slice(0, count);
     return [
-      ...used.flatMap((digit, k) => [...hexDigitValue(scan.unitAt(first + k), at.ch), localSet(digit)]),
+      ...used.flatMap((digit, k) => [...hexDigitValue(scan.unitAt(first + k), ch), localSet(digit)]),
       ...used.flatMap((digit, k) => [
         localGet(digit),
         i32Const(0),
@@ -219,7 +223,7 @@ export function buildUnescapeDefinition(bindings: EscapeBindings): EscapeDefinit
     ];
   };
   return {
-    locals: [...scan.locals, ...locals],
+    locals: scan.locals,
     body: [
       // The answer is never longer than the input.
       ...scan.prelude([]),
@@ -229,21 +233,21 @@ export function buildUnescapeDefinition(bindings: EscapeBindings): EscapeDefinit
         { op: "i32.eq" },
         ifEmpty([
           i32Const(0),
-          localSet(at.done),
+          localSet(done),
           ...has(6),
           ifEmpty([
             ...scan.unitAt(1),
             i32Const(LC_U),
             { op: "i32.eq" },
-            ifEmpty(decode(2, 4, [i32Const(1), localSet(at.done)])),
+            ifEmpty(decode(2, 4, [i32Const(1), localSet(done)])),
           ]),
-          localGet(at.done),
+          localGet(done),
           { op: "i32.eqz" },
           ifEmpty([...has(3), ifEmpty(decode(1, 2, []))]),
         ]),
         ...scan.put([localGet(c)]),
       ]),
-      ...scan.answer,
+      ...scan.answer(),
     ],
   };
 }

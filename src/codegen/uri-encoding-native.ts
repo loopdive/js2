@@ -544,7 +544,7 @@ export function emitNativeUriDecode(ctx: CodegenContext): void {
   const L_CP = 11; // reassembled code point
   const L_K = 12; // continuation loop index
   const L_CB = 13; // a continuation byte
-  const L_HI = 14; // scratch (hexVal high nibble)
+  const L_HI = 14; // scratch of the hex digit classifier (`hexDigitValue`)
   const L_OFF0 = 15; // flat.off (capacity base)
   const L_IDX = 16; // continuation-byte index (i + 3*k)
   const L_LO2 = 17; // scratch (parseByteAt low nibble) — never a parse target
@@ -579,16 +579,13 @@ export function emitNativeUriDecode(ctx: CodegenContext): void {
     set(L_N),
   ];
 
-  // hexVal(codeUnit): 0..15 for a hex digit ('0'..'9', 'A'..'F', 'a'..'f'), -1 otherwise, left on the stack. L_HI is
-  // its scratch; (#8400) the classifier is the runtime's, shared with `unescape`.
-  const hexVal = (cuInstrs: Instr[]): Instr[] => hexDigitValue(cuInstrs, L_HI);
-
   // parseByteAt(idx): read '%XX' starting at code-unit index `idx`; require
   // data[idx]=='%', and data[idx+1],data[idx+2] hex (idx+2 < len). Leaves the
-  // byte (0..255) on the stack; throws URIError otherwise. Uses L_HI internally
-  // (via hexVal) and a local stack temp — no persistent local needed besides L_HI.
-  // The byte = hi*16 + lo. We compute via: require '%', then hexVal(hi) in [0,15]
-  // and hexVal(lo) in [0,15]; throw if either is -1 or bounds fail.
+  // byte (0..255) on the stack; throws URIError otherwise. (#8400) The hex digit
+  // classifier (0..15, or -1) is the runtime's `hexDigitValue`, shared with
+  // `unescape`, with L_HI as its scratch. The byte = hi*16 + lo: require '%',
+  // then the digit of hi in [0,15] and of lo in [0,15]; throw if either is -1 or
+  // bounds fail.
   const dataAt = (idxInstrs: Instr[]): Instr[] => [
     get(L_DATA),
     ...idxInstrs,
@@ -608,8 +605,8 @@ export function emitNativeUriDecode(ctx: CodegenContext): void {
     c(37 /* '%' */),
     { op: "i32.ne" },
     { op: "if", blockType: { kind: "empty" }, then: [...throwURIError()] },
-    // hi = hexVal(data[idx+1]); if hi<0 throw
-    ...hexVal(dataAt([get(idxLocal), c(1), { op: "i32.add" }])),
+    // hi = hexDigitValue(data[idx+1]); if hi<0 throw
+    ...hexDigitValue(dataAt([get(idxLocal), c(1), { op: "i32.add" }]), L_HI),
     set(targetLocal),
     get(targetLocal),
     c(0),
@@ -620,10 +617,10 @@ export function emitNativeUriDecode(ctx: CodegenContext): void {
     c(4),
     { op: "i32.shl" },
     set(targetLocal),
-    // lo = hexVal(data[idx+2]); if lo<0 throw; byte |= lo
+    // lo = hexDigitValue(data[idx+2]); if lo<0 throw; byte |= lo
     // (L_LO2 is a dedicated scratch — never a parse target — so calling
     //  parseByteAt(idx, L_CB) for the continuation byte does not self-clobber.)
-    ...hexVal(dataAt([get(idxLocal), c(2), { op: "i32.add" }])),
+    ...hexDigitValue(dataAt([get(idxLocal), c(2), { op: "i32.add" }]), L_HI),
     set(L_LO2),
     get(L_LO2),
     c(0),

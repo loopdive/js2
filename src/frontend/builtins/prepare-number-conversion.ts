@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../typescript.js";
 import { isCurrentCompilerLibrarySourceFile } from "../../checker/index.js";
+import {
+  REALM_STRING_FUNCTION_NAMES,
+  type RealmStringFunctionName,
+} from "../../shared/contracts/realm-string-functions.js";
 
 /** (#7350) The realm keeps its own value under the callee's name (`pristineBuiltinGlobal`, `src/ir`). */
 type Pristine = (identifier: ts.Identifier) => boolean;
-/** (#7697, #8400) The realm's global functions of a string (`realm-static-call.ts`): ToString, then the function. */
-const STRING_FUNCTIONS = ["parseInt", "parseFloat", "escape", "unescape"] as const;
-type StringFunctionName = (typeof STRING_FUNCTIONS)[number];
-type ConversionName = "Number" | "String" | "Boolean" | "isNaN" | "isFinite" | StringFunctionName;
+type ConversionName = "Number" | "String" | "Boolean" | "isNaN" | "isFinite" | RealmStringFunctionName;
 
 /**
  * Source binding evidence for direct calls `Name(…)` of one ambient conversion function; the conversion's
@@ -110,9 +111,9 @@ export function prepareConversionResolvers(
 ) {
   const plan = (name: ConversionName) => ambientConversionCalls(checker, sourceFiles, declaration, name, pristine);
   const stringCall = plan("String");
-  const stringFunctionCalls = STRING_FUNCTIONS.map((name) => [name, plan(name)] as const);
+  const stringFunctionCalls = REALM_STRING_FUNCTION_NAMES.map((name) => [name, plan(name)] as const);
   return {
-    preparedStringFunctionCall: (call: ts.CallExpression): StringFunctionName | undefined =>
+    preparedStringFunctionCall: (call: ts.CallExpression): RealmStringFunctionName | undefined =>
       stringFunctionCalls.find(([, admits]) => admits(call))?.[0],
     preparedNumberCall: plan("Number"),
     preparedBooleanCall: plan("Boolean"),

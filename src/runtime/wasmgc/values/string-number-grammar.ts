@@ -529,15 +529,16 @@ export function emitDigitValue(L_C: number, L_DIG: number): Instr[] {
 }
 
 /**
- * (#8400) The uppercase hex digit of the nibble (0–15) that `nibble` leaves, as a code unit: `v + (v < 10 ? '0' :
- * 'A' - 10)`, on the stack alone (`nibble` is emitted twice, so it must be a pure read). One emitter for every
- * percent-encoding body: `escape-bodies.ts`, legacy `uri-encoding-native.ts`.
+ * (#8400) The hex digit of the nibble (0–15) that `nibble` leaves, as a code unit: `v + (v < 10 ? '0' : letters)`,
+ * with `letters` the code unit of the digit 10 (`'A'`, the percent-encoding bodies' default; `'a'`, JSON's), on the
+ * stack alone (`nibble` is emitted twice, so it must be a pure read). The runtime's one emitter: `escape-bodies.ts`,
+ * `json-bodies.ts`; legacy `uri-encoding-native.ts` calls it too.
  */
-export function hexDigitCodeUnit(nibble: readonly Instr[]): Instr[] {
+export function hexDigitCodeUnit(nibble: readonly Instr[], letters: number = C_UC_A): Instr[] {
   return [
     ...nibble,
     { op: "i32.const", value: C_ZERO },
-    { op: "i32.const", value: C_UC_A - 10 },
+    { op: "i32.const", value: letters - 10 },
     ...nibble,
     { op: "i32.const", value: 10 },
     { op: "i32.lt_u" },
@@ -549,8 +550,8 @@ export function hexDigitCodeUnit(nibble: readonly Instr[]): Instr[] {
 /**
  * (#8400) The value (0–15) of the hex digit `unit` leaves as a code unit, or -1 when it is none; `scratch` holds the
  * code unit meanwhile. Two selects on the stack: `'0'..'9'` of the unit, else `'a'..'f'` of the unit with its case
- * bit set. The decode-side counterpart of {@link hexDigitCodeUnit}: one classifier for every percent-decoding body
- * (`escape-bodies.ts`, legacy `uri-encoding-native.ts`).
+ * bit set. The decode-side counterpart of {@link hexDigitCodeUnit} and the runtime's one classifier: `escape-bodies.ts`,
+ * `json-parse-string.ts`; legacy `uri-encoding-native.ts` calls it too.
  */
 export function hexDigitValue(unit: readonly Instr[], scratch: number): Instr[] {
   const lower: Instr[] = [{ op: "local.get", index: scratch }, { op: "i32.const", value: 0x20 }, { op: "i32.or" }];
