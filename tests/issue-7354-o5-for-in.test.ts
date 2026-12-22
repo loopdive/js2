@@ -173,6 +173,12 @@ describe("#7377 — refusals by name", () => {
   );
 });
 
+it(
+  "stores the enumerated key in a mutable script binding",
+  () => agreesWithNode('var o = { a: 1 }; let k = ""; for (k in o) {} var out = k;', true, runnerOptions()),
+  SLOW,
+);
+
 describe("#7377 — function-local heads", () => {
   it(
     "shares each live key with the function var, a closure and a parameter",
@@ -201,21 +207,14 @@ describe("#7377 — function-local heads", () => {
 
 describe("#7377 — the script-var model", () => {
   /** Every `var` list of `source`, with each model's answer. */
-  interface Row {
-    text: string;
-    loopHead: boolean;
-    inWith: boolean;
-    answer: Record<ScriptVarModel, boolean>;
-  }
-  function answers(source: string): Row[] {
+  function answers(source: string): { text: string; loopHead: boolean; answer: Record<ScriptVarModel, boolean> }[] {
     const file = ts.createSourceFile("m.js", source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
-    const rows: Row[] = [];
+    const rows: { text: string; loopHead: boolean; answer: Record<ScriptVarModel, boolean> }[] = [];
     const visit = (node: ts.Node): void => {
       if (ts.isVariableDeclarationList(node))
         rows.push({
           text: node.getText(),
           loopHead: ts.isForInStatement(node.parent) || ts.isForOfStatement(node.parent),
-          inWith: ts.findAncestor(node, ts.isWithStatement) !== undefined,
           answer: {
             "statement-and-for-heads": isModuleInitVarList(node, "statement-and-for-heads"),
             "with-for-in-of-heads": isModuleInitVarList(node, "with-for-in-of-heads"),
@@ -236,25 +235,16 @@ describe("#7377 — the script-var model", () => {
     "try {} catch (s) { var s; for (var s in o) {} for (var s of o) {} }",
   ].join("\n");
 
-  it("answers alike on every list that is not a for-in or for-of head or in a with body", () => {
-    const rows = answers(SOURCE).filter((row) => !row.loopHead && !row.inWith);
-    expect(rows.length).toBeGreaterThanOrEqual(7);
-    for (const row of rows)
-      expect(row.answer["with-for-in-of-heads"], row.text).toBe(row.answer["statement-and-for-heads"]);
+  it("admits the non-loop var inside with only in the Prepared model", () => {
+    const rows = answers(SOURCE).filter((row) => !row.loopHead);
+    expect(rows.length).toBeGreaterThan(7);
+    const differences = rows.filter(
+      (row) => row.answer["with-for-in-of-heads"] !== row.answer["statement-and-for-heads"],
+    );
+    expect(differences.map((row) => [row.text, row.answer["with-for-in-of-heads"]])).toEqual([["var q", true]]);
   });
 
-  // (#8135) Only the Prepared producer lowers `with`, as an object Environment Record, so only its model owns a `var`
-  // of a with body.
-  it("admits a with body's var statement only under the Prepared model", () => {
-    const rows = answers(SOURCE).filter((row) => !row.loopHead && row.inWith);
-    expect(rows.map((row) => row.text)).toEqual(["var q"]);
-    for (const row of rows) {
-      expect(row.answer["statement-and-for-heads"], row.text).toBe(false);
-      expect(row.answer["with-for-in-of-heads"], row.text).toBe(true);
-    }
-  });
-
-  it("admits a for-in head only under the Prepared model, and only a plain script-level one (#8135: a with body's too); (#8115) any script-level for-of var head", () => {
+  it("admits a for-in head only under the Prepared model, and only a plain script-level one; (#8115) any script-level for-of var head", () => {
     const heads = answers(SOURCE).filter((row) => row.loopHead);
     for (const row of heads) expect(row.answer["statement-and-for-heads"], row.text).toBe(false);
     expect(heads.filter((row) => row.answer["with-for-in-of-heads"]).map((row) => row.text)).toEqual([
