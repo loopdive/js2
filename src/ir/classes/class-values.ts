@@ -176,13 +176,12 @@ function elementKey(
   member: ClassElementDeclaration,
 ): { readonly value: IrValueId; readonly functionName?: IrValueId } {
   const computed = evaluatedKey(member.name);
-  if (!computed) return { value: literalElementKey(cx.builder, member.name) };
+  if (!computed) return { value: literalNameKey(cx.builder, member.name) };
   return emitComputedElementKey(cx, computed, true);
 }
 
 /** The property key of a name that evaluates nothing ({@link evaluatedKey}): its text. */
-export const literalElementKey = (b: IrFunctionBuilder, name: ts.PropertyName) =>
-  text(b, propertyKeyFunctionName(name)!);
+export const literalNameKey = (b: IrFunctionBuilder, name: ts.PropertyName) => text(b, propertyKeyFunctionName(name)!);
 
 const text = (b: IrFunctionBuilder, value: string) => b.emitCoerceToExternref(b.emitStringConst(value));
 
