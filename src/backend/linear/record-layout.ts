@@ -184,8 +184,8 @@ export function store({ storage, offset }: FieldLayout): Instr[] {
 }
 
 /**
- * Traps unless `[start, start + count)` lies in the sequence. Null needs no test: its length is zero or lies outside of
- * memory.
+ * Traps unless `[start, start + count)` lies in the sequence. Null needs no test of its own: its length is zero, which
+ * only an empty range at zero passes, or lies outside of memory.
  */
 export function checkRange(sequence: number, start: number, count: number, layout: SequenceLayout): Instr[] {
   const wide = op("i64.extend_i32_u");

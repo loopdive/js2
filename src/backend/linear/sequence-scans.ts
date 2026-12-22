@@ -109,23 +109,39 @@ export class SequenceScans {
     ]);
   }
 
-  /** `[a, aStart, b, bStart, length, from, last] -> [the first place where the elements of b stand in a, or -1]`. */
-  search(type: number): number {
-    const layout = this.#characters(type);
-    const [a, aStart, b, bStart, length, place, last] = [0, 1, 2, 3, 4, 5, 6];
-    // `places` has a byte for each of the eight places in turn, zero where `b` cannot stand.
-    const [count, step, head, tail, needle, hit, places, first, final, hits] = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
-    const params = [I32, I32, I32, I32, I32, I32, I32];
-    const locals = [I32, I32, I32, I32, I32, I32, I64, V128, V128, V128];
-    const lengthLessOne = [get(length), i32(1), op("i32.sub")];
-    /** Give back the place `at` leaves if all of `b` stands there. */
-    const tryPlace = (at: Instr[]): Instr[] => [
-      ...character(head, [...at, tee(hit)]),
-      get(needle),
-      ...bytesOf([get(length)]),
-      call(this.#sameBytes()),
+  /** `[] -> []`: leave the function with `hit` if all of `b` stands there. Its first character does. */
+  #tryHit({ head, needle, length, hit }: Record<"head" | "needle" | "length" | "hit", number>): Instr[] {
+    const behindHit = (count: number): Instr[] => character(head, [get(hit), i32(count), op("i32.add")]);
+    return [
+      get(length),
+      i32(1),
+      op("i32.eq"),
       when(giveBack([get(hit)])),
+      // Most places fail at the second character, before the call.
+      ...behindHit(1),
+      loadCharacter,
+      ...character(needle, [i32(1)]),
+      loadCharacter,
+      op("i32.eq"),
+      when([
+        ...behindHit(2),
+        ...character(needle, [i32(2)]),
+        ...bytesOf([get(length), i32(2), op("i32.sub")]),
+        call(this.#sameBytes()),
+        when(giveBack([get(hit)])),
+      ]),
     ];
+  }
+
+  /**
+   * `[address of a, address of b, length, from, last] -> [place or -1]`, eight places at a time. The eight places
+   * before `from` are known to fail, because the last step may look at them again.
+   */
+  #searchInSteps(): number {
+    const [head, needle, length, place, last] = [0, 1, 2, 3, 4];
+    // `places` has a byte for each of the eight places in turn, zero where `b` cannot stand.
+    const [tail, hit, places, first, final, hits] = [5, 6, 7, 8, 9, 10];
+    const lastCharacter = [get(length), i32(1), op("i32.sub")];
     const eightPlaces = (base: number, wanted: number): Instr[] => [
       ...character(base, [get(place)]),
       loadVector,
@@ -133,19 +149,23 @@ export class SequenceScans {
       op("i16x8.eq"),
     ];
     const nextOfPlaces = [get(places), op("i64.ctz"), op("i32.wrap_i64"), i32(3), op("i32.shr_u")];
-    // The first character alone would stop at every common letter, so the last one has to agree, too.
-    const inSteps = (): Instr[] => [
+    const locals = [I32, I32, I64, V128, V128, V128];
+    return this.#sink.helper("__search_in_steps", [I32, I32, I32, I32, I32], [I32], locals, () => [
       get(last),
       i32(PLACES - 1),
       op("i32.sub"),
-      set(step),
+      set(last),
       get(needle),
       spreadCharacter,
       set(first),
-      ...character(needle, lengthLessOne),
+      ...character(needle, lastCharacter),
       spreadCharacter,
       set(final),
+      ...character(head, lastCharacter),
+      set(tail),
+      ...advance(place, 0, last),
       loop([
+        // The first character alone would stop at every common letter, so the last one has to agree, too.
         ...eightPlaces(head, first),
         ...eightPlaces(tail, final),
         op("v128.and"),
@@ -160,7 +180,11 @@ export class SequenceScans {
           get(places),
           op("i64.eqz"),
           leaveLoop,
-          ...tryPlace([get(place), ...nextOfPlaces, op("i32.add")]),
+          get(place),
+          ...nextOfPlaces,
+          op("i32.add"),
+          set(hit),
+          ...this.#tryHit({ head, needle, length, hit }),
           get(places),
           get(places),
           i64(1n),
@@ -169,15 +193,28 @@ export class SequenceScans {
           set(places),
         ]),
         get(place),
-        get(step),
+        get(last),
         op("i32.eq"),
         when(giveBack([i32(-1)])),
-        ...advance(place, PLACES, step),
+        ...advance(place, PLACES, last),
       ]),
-    ];
-    return this.#sink.helper(`__search_${type}`, params, [I32], locals, () => [
+      op("unreachable"),
+    ]);
+  }
+
+  /**
+   * `[a, aStart, b, bStart, length, from, last] -> [the first place where the elements of b stand in a, or -1]`. Many
+   * searches end within a few characters, so the first eight places are tried one by one, without the start of the
+   * steps, in a function small enough for the engine to inline.
+   */
+  search(type: number): number {
+    const layout = this.#characters(type);
+    const [a, aStart, b, bStart, length, hit, last] = [0, 1, 2, 3, 4, 5, 6];
+    const [count, stop, head, needle] = [7, 8, 9, 10];
+    const params = [I32, I32, I32, I32, I32, I32, I32];
+    return this.#sink.helper(`__search_${type}`, params, [I32], [I32, I32, I32, I32], () => [
       get(last),
-      get(place),
+      get(hit),
       op("i32.lt_s"),
       when(giveBack([i32(-1)])),
       ...checkRange(b, bStart, length, layout),
@@ -190,31 +227,31 @@ export class SequenceScans {
       set(needle),
       ...elementAddress(a, aStart, layout),
       set(head),
-      ...character(head, lengthLessOne),
-      set(tail),
-      get(last),
-      get(place),
-      op("i32.sub"),
-      i32(PLACES - 1),
-      op("i32.ge_s"),
-      when(inSteps()),
+      get(hit),
+      set(stop),
+      ...advance(stop, PLACES - 1, last),
       loop([
-        get(place),
-        get(last),
+        get(hit),
+        get(stop),
         op("i32.gt_s"),
         leaveLoop,
-        ...character(head, [get(place)]),
+        ...character(head, [get(hit)]),
         loadCharacter,
         get(needle),
         loadCharacter,
         op("i32.eq"),
-        when(tryPlace([get(place)])),
-        get(place),
+        when(this.#tryHit({ head, needle, length, hit })),
+        get(hit),
         i32(1),
         op("i32.add"),
-        set(place),
+        set(hit),
       ]),
-      i32(-1),
+      get(hit),
+      get(last),
+      op("i32.gt_s"),
+      when(giveBack([i32(-1)])),
+      ...[head, needle, length, hit, last].map(get),
+      call(this.#searchInSteps()),
     ]);
   }
 }

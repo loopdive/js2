@@ -19,7 +19,7 @@ goal: ir-full-coverage
 parent: 8379
 depends_on: [8493]
 related: [7985, 3899]
-# Also related: 8517 (one definition of white space), in the open docs PR.
+# Also related: 8517 (one list of white space characters), not in main yet.
 origin: "Project lead, 2026-12-22: SIMD on the linear backend"
 ---
 

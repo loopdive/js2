@@ -80,10 +80,14 @@ Copying already uses `memory.copy`. Filling is not in any profile above 0.5 %, s
 - The operation carries its own definition: `body`, neutral code that takes the operands from the stack and leaves the
   result. It is closed: no branch leaves it, and it does not return.
 - **WasmGC** puts the body in the place of the operation (`neutral-to-gc.ts`). So it stays one character at a time, in
-  the same function, without a call. A last operand that comes from the variable the body keeps it in stays there.
+  the same function, without a call. Operands that come from the variables the body keeps them in stay there.
 - **Linear memory** ignores the body and calls a helper that takes 16 bytes per step.
-- Program passes see an ordinary nested body and need no case of their own, but for `rewriteChildren`.
-- An element outside its sequence traps, at the latest where the scan reaches it.
+- Program passes see an ordinary nested body, and `rewriteChildren` knows it. Two WasmGC passes walk bodies on their own and
+  would not: `internal-gc-carriers.ts` would leave a scan's body as it is, and `receiver-layout.ts` would keep what it knows
+  of a variable across a scan that writes it. Neither meets one today, because scans are only in the string helpers. Both
+  need a case before a scan comes from the IR.
+- An element outside its sequence traps, at the latest where the scan reaches it. When there is nothing to read, a backend
+  may trap for a null sequence or a start outside, or not.
 - Characters of 16 bits only. Two NaN or two zeros would need a rule for numbers, and no user needs one yet.
 
 ### Modules
@@ -93,20 +97,23 @@ Copying already uses `memory.copy`. Filling is not in any profile above 0.5 %, s
 | `src/runtime/wasmgc/values/sequence-scans.ts` (new) | builds the two operations with their definitions |
 | `string-equality-body.ts`, `string-affix-body.ts` | their loops become `equal` |
 | `string-index-of-body.ts` | its two nested loops become `search` |
+| `string-last-index-of-body.ts` | its inner loop becomes `equal`, behind a test of the first character |
 | `src/backend/linear/sequence-scans.ts` (new) | the helpers, added at first use |
 | `src/backend/linear/module-sink.ts` | `helper(name, …)` writes a helper once. `heap.ts` kept a registry of its own before |
 | `src/backend/linear/object-lowering.ts` | one case: operands, call, result |
 | `src/optimize.ts` | wasm-opt leaves `__same_bytes` out of line, see below |
 
-Removed: three loops that compare or search character ranges, each written by hand.
+Removed: four loops that compare or search character ranges, each written by hand.
 
 `src/codegen-linear/simd.ts` was a template only: it knows strings of bytes at another address, and it reads the rest one
 byte at a time.
 
 ### `search`
 
-It compares the first and the last character of the needle at 8 places at once and looks closer only where both agree.
-Comparing the first alone would stop at every common letter.
+Many searches end within a few characters, so the first 8 places are tried one by one, in a function of its own that V8 can
+inline. Behind them it compares the first and the last character of the needle at 8 places at once and looks closer only
+where both agree. Comparing the first alone would stop at every common letter. Where the first character agrees, the second
+is compared before the call that compares the rest.
 
 ### Acceptance
 
@@ -123,7 +130,7 @@ Comparing the first alone would stop at every common letter.
 - `equal` instead of a scan that returns how many elements agree. Its only other user would have been the order of two
   strings (`string-compare-body.ts`), which no benchmark spends time in, and WasmGC would have grown by 61 bytes. So that
   loop stays as it is.
-- **wasm-opt.** In a program that only compares strings, `-O3` put the helper into string equality: 417 bytes became 597.
+- **wasm-opt.** In a program that only compares strings, `-O3` put the helper into string equality: 417 bytes became 579.
   V8 inlines no function above 500 bytes, and most comparisons end before the first character is read. `string/trim` took
   5 % longer. With `__same_bytes` out of line, equality has 386 bytes.
 
@@ -131,31 +138,40 @@ Comparing the first alone would stop at every common letter.
 
 2026-12-22, Node 25.9.0, Apple silicon, machine under load. Before is b5a93c32f6.
 
-**Correct.** Acorn: 23/23 files and 2/2 API cases on both backends. `tests/issue-8493-sequence-scans.test.ts`: 15 of 15.
+**Correct.** Acorn: 23/23 files and 2/2 API cases on both backends. `tests/issue-8493-sequence-scans.test.ts`: 17 of 17.
 
-**Size.** WasmGC gets smaller: Acorn 2,979,579 → 2,979,573 bytes, each of the 24 benchmarks by 3 to 15 bytes. Linear:
-Acorn 4,196,119 → 4,196,351 bytes.
+**Size.** WasmGC: each of the 24 benchmarks gets smaller by 3 to 15 bytes. Acorn grows by 12 bytes, 2,979,579 → 2,979,591,
+because it uses `lastIndexOf`, whose new form is 18 bytes longer and up to 40 % faster. Linear: Acorn 4,196,119 → 4,196,509
+bytes.
 
-**Benchmarks on linear memory**, time after / before. Thread CPU time, medians of 41 blocks in turns; the mean of two runs
+**Benchmarks on linear memory**, time after / before. Thread CPU time, medians of 31 blocks in turns; the mean of two runs
 with the modules in opposite order:
 
 | Program | as compiled | after wasm-opt -O3 |
 |---|---|---|
-| `mixed/text-search` | 0.80 | 0.79 |
-| `string/startsWith-endsWith` | 0.80 | 0.85 |
-| `string/includes` | 0.93 | 0.98 |
-| `string/replace` | 0.96 | 0.92 |
-| `string/indexOf` | 0.96 | 1.01 |
-| `string/split` | 0.97 | 0.95 |
-| the other nine of `string/` and `mixed/` | 0.97 to 1.02 | 0.94 to 1.02 |
+| `string/startsWith-endsWith` | 0.82 | 0.84 |
+| `mixed/text-search` | 0.86 | 0.83 |
+| `string/includes` | 0.86 | 0.90 |
+| `string/indexOf` | 0.94 | 0.92 |
+| `string/replace` | 0.97 | 0.93 |
+| the other ten of `string/` and `mixed/` | 0.97 to 1.03 | 0.96 to 1.03 |
+| `array/`, one run | 0.96 to 1.00 | |
 
-A module against a copy of itself gave 0.93 to 1.06 in single runs, so a difference of a few percent says nothing. The
-array benchmarks gave 0.96 to 1.00 in one run each. Acorn: no difference, 42.6 and 42.6 ms (means of two medians); it
-spends 2 % of its time in these functions.
+A module against a copy of itself gave 0.93 to 1.06 in single runs, so a difference of a few percent says nothing. Acorn: no
+difference, 41.0 ms before and 41.1 ms after (means of two medians); it spends 2 % of its time in these functions.
 
-**WasmGC**, the same way: 0.92 to 1.02 for all 24 benchmarks but `array/reduce`, which gave 0.76 in both orders. It
-compares strings only as property names. V8 probably inlines differently now; that is not verified. Acorn: 41.4 and
-41.7 ms.
+**WasmGC**, the same way: 0.92 to 1.02 for all 24 benchmarks but `array/reduce`, which gave 0.76 in both orders once and 0.99
+later, so that was the machine. Acorn: 40.2 ms before and 39.8 ms after.
+
+**`lastIndexOf`**, nanoseconds per call:
+
+| Text | WasmGC before | after | linear before | after |
+|---|---|---|---|---|
+| 288 characters, no hit | 459 | 273 | 456 | 247 |
+| 54 characters, `"node_modules"` | 67 | 60 | 85 | 55 |
+| the same, `"/"` | 41 | 39 | 48 | 41 |
+| the same, `"."` near the end | 27.8 | 28.5 | 31.5 | 32.5 |
+| 300 times `a`, `"aab"` | 926 | 869 | 914 | 648 |
 
 **Per scan** on linear memory, nanoseconds:
 
@@ -163,11 +179,25 @@ compares strings only as property names. V8 probably inlines differently now; th
 |---|---|---|---|---|---|---|---|---|
 | `equal`, one by one | 1.5 | 2.1 | 3.1 | 3.8 | 7.1 | 14.0 | 27.6 | 54.6 |
 | `equal`, in steps | 2.7 | 3.1 | 2.9 | 2.8 | 2.9 | 3.6 | 5.0 | 8.9 |
-| `search` without a hit, one by one | 4.7 | 5.3 | 6.1 | 6.6 | 10.2 | 16.8 | 29.7 | 67.3 |
-| `search` without a hit, in steps | 4.8 | 5.3 | 5.7 | 6.3 | 8.4 | 10.4 | 13.4 | 18.8 |
+| `search` without a hit, one by one | 4.1 | 4.6 | 5.2 | 5.9 | 9.0 | 15.3 | 28.0 | 59.0 |
+| `search` without a hit, in steps | 4.6 | 5.2 | 5.7 | 6.3 | 9.6 | 12.8 | 15.7 | 21.0 |
 
-**What is slower:** `equal` over one or two characters, by about 1 ns, and a search in a long text that hits within the
-first characters, by about 2 ns. No benchmark shows it.
+**Searches with a hit**, time after / before, `indexOf` and `split` on linear memory:
 
-**Not from this change:** `issue-3518-native-string-equality` (5 tests) and `issue-3518-bench-string-prepared-cutover`
-(2 tests) fail on main at b8631823f1 as well.
+| Hit | Ratio |
+|---|---|
+| within the first 7 characters | 0.98 to 1.03 |
+| after 8 characters | 1.20 |
+| after 12 | 1.13 |
+| after 16 | 1.03 |
+| after 24, after 32 | 0.95, 0.85 |
+| none, a word that is not in the text | 0.15 |
+| four letters of DNA, a needle of 6 | 0.29 |
+| `split(",")` with fields of one character | 1.11, after -O3 1.02 |
+
+**What is slower:** a hit between 8 and 16 characters away, by 5 to 7 ns per call, because it pays for the start of the
+steps and not much of their gain. `split` with very short fields, by 11 %. `equal` over one or two characters, by about 1 ns. No
+program in `benchmarks/suites` shows any of it.
+
+**Not from this change:** `issue-3518-native-string-equality` (5 tests), `issue-3518-bench-string-prepared-cutover` (2 tests)
+and `issue-3518-native-realm-requirements` (1 test) fail on main at b8631823f1 as well.
