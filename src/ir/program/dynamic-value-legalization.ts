@@ -77,7 +77,12 @@ import {
 } from "./dynamic-object-statics.js";
 import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
 import { sharedArrayToLocaleString, sharedArrayToString } from "./dynamic-array-join.js";
-import { ARRAY_TO_LOCALE_STRING_HELPER, ARRAY_TO_STRING_HELPER } from "./to-primitive-variants.js";
+import { dynamicJsonStringify, sharedJsonSerialize } from "./dynamic-json-stringify.js";
+import {
+  ARRAY_TO_LOCALE_STRING_HELPER,
+  ARRAY_TO_STRING_HELPER,
+  JSON_SERIALIZE_HELPER,
+} from "./to-primitive-variants.js";
 import {
   IR_DYN_FOR_OF_ARRAY,
   IR_DYN_ITERATOR_CLOSE,
@@ -106,9 +111,13 @@ import { constructTypedArrayThroughValue, typedArrayElementWrite } from "./dynam
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
 import { constructHeldThroughValue } from "./dynamic-held-constructors.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
+import { literalPrototypeAlgorithm } from "./dynamic-literal-prototype.js";
 import { classHeritageAlgorithm, derivedResult, superConstruct } from "./dynamic-class-heritage.js";
+import { argumentArrayCall } from "./dynamic-array-like.js";
 import {
+  ARGUMENT_ARRAY_HELPER,
   CLASS_HERITAGE_HELPER,
+  LITERAL_PROTOTYPE_HELPER,
   DERIVED_RESULT_HELPER,
   KEY_FUNCTION_NAME_HELPER,
   PROPERTY_KEY_HELPER,
@@ -166,7 +175,7 @@ function valueUses(
   fn: IrFunction,
   definitions: ReadonlyMap<IrValueId, IrInstr>,
   program: LegalizationProgram,
-  boxedNumber: (value: IrValueId) => IrValueId | undefined,
+  types: ReadonlyMap<IrValueId, IrType>,
 ) {
   const guardSourceEntries = program.objects.functions && program.observesNewTarget === false;
   let sourceEntries: Map<IrValueId, string | null> | undefined;
@@ -189,6 +198,16 @@ function valueUses(
       });
     collectTerminatorUses(block).forEach(countUse);
   }
+  const boxedNumber = (value: IrValueId): IrValueId | undefined => {
+    const box = definitions.get(value);
+    if (box?.kind !== "box" || box.toType.kind !== "dynamic") return undefined;
+    const type = types.get(box.value);
+    return type?.kind === "val" &&
+      type.val.kind === "f64" &&
+      carrierKindOf(box.value, types, definitions, box.toType.tag) === "number"
+      ? box.value
+      : undefined;
+  };
   // Only a profitability filter. Every probe checks the actual receiver,
   // index and descriptor again, including after callbacks and loop backedges.
   const loopIndex = (key: IrValueId): IrValueId | undefined => {
@@ -197,7 +216,7 @@ function valueUses(
     return read?.kind === "slot.read" && updatedSlots.has(read.slotIndex) ? value : undefined;
   };
   const indexOf = updatedSlots.size && holdsFamily(program, "array") ? loopIndex : undefined;
-  return { useCounts, sourceEntries, guardSourceEntries, indexOf };
+  return { useCounts, sourceEntries, guardSourceEntries, indexOf, boxedNumber };
 }
 
 /** The front end's helper calls whose algorithm one module writes with the legalization's builders, by symbol. */
@@ -218,11 +237,14 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
+  [LITERAL_PROTOTYPE_HELPER, literalPrototypeAlgorithm],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
   [SUPER_CONSTRUCT_HELPER, superConstruct],
   [DERIVED_RESULT_HELPER, derivedResult],
+  [ARGUMENT_ARRAY_HELPER, argumentArrayCall],
   [ARRAY_TO_STRING_HELPER, sharedArrayToString],
   [ARRAY_TO_LOCALE_STRING_HELPER, sharedArrayToLocaleString],
+  [JSON_SERIALIZE_HELPER, sharedJsonSerialize],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
 ]);
 
@@ -292,17 +314,8 @@ export function legalizeDynamicValues(
   const types = irValueTypes(fn);
   const definitions = valueDefinitions(fn);
   const admitted = admittedKinds(program);
-  const boxedNumber = (value: IrValueId): IrValueId | undefined => {
-    const box = definitions.get(value);
-    if (box?.kind !== "box" || box.toType.kind !== "dynamic") return undefined;
-    const type = types.get(box.value);
-    return type?.kind === "val" &&
-      type.val.kind === "f64" &&
-      carrierKindOf(box.value, types, definitions, box.toType.tag) === "number"
-      ? box.value
-      : undefined;
-  };
-  const { useCounts, sourceEntries, guardSourceEntries, indexOf } = valueUses(fn, definitions, program, boxedNumber);
+  const uses = valueUses(fn, definitions, program, types);
+  const { useCounts, sourceEntries, guardSourceEntries, indexOf, boxedNumber } = uses;
   const typeofs = typeofComparisons(fn, useCounts);
   const kinds = knownKinds(fn, types, definitions, admitted, typeofs.comparisons);
   const builders = chainBuilders(fn, allocations, kinds, admitted, abortSite);
@@ -461,6 +474,9 @@ export function legalizeDynamicValues(
       // (#7354 M1, B-tag) `Object.prototype.toString.call(v)`, which from-ast intercepts (`dynamic-object-tag.ts`).
       case "dyn.object_tag":
         return dynamicObjectTag(objectStatics, program, instr);
+      // (#8363) One-argument `JSON.stringify(v)`, which from-ast intercepts (`dynamic-json-stringify.ts`).
+      case "dyn.json_stringify":
+        return dynamicJsonStringify(objectStatics, instr);
       case "string.const":
         return typeofs.consumed.has(instr.result!) ? [] : [instr];
       case "dyn.undefined":

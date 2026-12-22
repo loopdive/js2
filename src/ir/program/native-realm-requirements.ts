@@ -25,6 +25,7 @@ import {
   DATE_PROTOTYPE_ID,
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
+  REGEXP_SPLIT_ID,
   REGEXP_GETTER_IDS,
   REGEXP_LEGACY_STATIC_IDS,
   SYMBOL_DESCRIPTION_GETTER_ID,
@@ -337,6 +338,12 @@ const OBJECT_PROTOTYPE: PinnedPrototype = {
   creates: (use) => intrinsicOf(use) === "%Object%",
   always: [],
 };
+/** (#8332) The contracts that walk every own key of an object, a non-enumerable method's too. */
+const WHOLE_KEY_QUERIES: ReadonlySet<string> = new Set([
+  "js.object.own-names",
+  "js.object.own-keys",
+  "js.object.set-integrity",
+]);
 /** Which callable properties (#8150 and accessor functions) a named read, computed descriptor or whole-key query can observe. */
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
@@ -351,7 +358,7 @@ function pinDataMethods(uses: readonly Use[]) {
         ? computed.length > 0
         : mode === "static" &&
           (computed.some(addresses) ||
-            uses.some((use) => use.feature === "js.object.own-names" && addresses(use)) ||
+            uses.some((use) => WHOLE_KEY_QUERIES.has(use.feature) && addresses(use)) ||
             (id === MATH_ID &&
               uses.some(
                 (use) => use.feature === "js.object.for-in-keys" || use.feature === "js.object.descriptors-define",
@@ -571,15 +578,19 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     throws: ["%SyntaxError%"],
   },
   // (#7978) The TypedArrays: %TypedArray%, the nine constructors and their prototypes come whole, with the buffers
-  // their views are on; (#8070) %TypedArray.prototype%'s methods and (#8098) %TypedArray%'s statics as the program
-  // reads them.
+  // their views are on; (#8070) %TypedArray.prototype%'s methods, (#8098) %TypedArray%'s statics and (#8332)
+  // Uint8Array's and its prototype's own functions as the program reads them.
   {
     members: TYPED_ARRAY_ROW_IDS,
     contracts: new Set(TYPED_ARRAY_CONTRACTS),
     base: [...BUFFER_BASE, ...TYPED_ARRAY_BASE_IDS],
+    // Uint8Array's own six also where a query of all its keys can reach their owner, whose row lists them.
     pinned: (uses) => {
       const methods = pinDataMethods(uses);
-      return [...methods(TYPED_ARRAY_ID, "computed"), ...methods(TYPED_ARRAY_PROTOTYPE_ID, "computed")];
+      return [
+        ...[TYPED_ARRAY_ID, TYPED_ARRAY_PROTOTYPE_ID].flatMap((id) => methods(id, "computed")),
+        ...["%Uint8Array%", "%Uint8Array.prototype%"].flatMap((id) => methods(id, "static")),
+      ];
     },
   },
   // (#7933) The keyed collections, as the wrapper families: each constructor the IR reads, alone; its prototype and
@@ -619,13 +630,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [ITERATOR_PROTOTYPE_ID, ...ITERATOR_PROTOTYPE_ACCESSOR_IDS, ...iteratorObjectIds(kind)],
     pinned: iteratorHelpers,
   })),
-  // (#8119) %IteratorPrototype%[@@iterator] and (#8129) String.prototype[@@iterator], each where the IR reads it
-  // (`iteratorMethodOf`'s test), as well as where the program reads @@iterator (`heldSymbolKeyedValues`).
-  ...[ITERATOR_PROTOTYPE_ITERATOR_ID, STRING_ITERATOR_ID].map((id) => ({
-    members: [id],
+  // The iterator and native getter identity tests read these functions directly, even when the
+  // corresponding owner is absent. A symbol property on a held owner also retains its value below.
+  {
+    members: [ITERATOR_PROTOTYPE_ITERATOR_ID, STRING_ITERATOR_ID, ...SPECIES_CONSTRUCTORS.map(speciesGetterId)],
     contracts: new Set<string>(),
-    base: [id],
-  })),
+    base: [],
+  },
   // (#8039) Proxy: the constructor and `revocable`, with the carrier its proxies are and the TypeErrors of its traps.
   {
     members: familyIntrinsics(["Proxy"]),
@@ -706,6 +717,7 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
  * `get [Symbol.species]`, (#8119) each default iterator (`DEFAULT_ITERATORS`).
  */
 const SYMBOL_KEYED_VALUES: readonly (readonly [symbol: number, owner: string, value: string])[] = [
+  [WELL_KNOWN_SYMBOL_IDS.split, REGEXP_PROTOTYPE_ID, REGEXP_SPLIT_ID],
   ...SPECIES_CONSTRUCTORS.map((name) => [WELL_KNOWN_SYMBOL_IDS.species, `%${name}%`, speciesGetterId(name)] as const),
   ...[...DEFAULT_ITERATORS].map(([owner, value]) => [WELL_KNOWN_SYMBOL_IDS.iterator, owner, value] as const),
 ];
