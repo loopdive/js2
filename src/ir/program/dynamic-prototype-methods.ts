@@ -99,6 +99,7 @@ import { arraySlice } from "./dynamic-array-slice.js";
 import { arrayFrom, arrayOf } from "./dynamic-array-from.js";
 import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin, arrayToLocaleString } from "./dynamic-array-join.js";
+import { jsonStringify } from "./dynamic-json-stringify.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
 import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
@@ -138,6 +139,7 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
     (b, call, r) => mathExtrema(b, call, name, r),
   ]),
   [realmMethodId("JSON", "parse"), jsonParse],
+  [realmMethodId("JSON", "stringify"), jsonStringify],
   ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
   ...Object.entries(REFLECT_ALGORITHMS).map(([name, algorithm]): [string, Algorithm] => [
     realmMethodId("Reflect", name),

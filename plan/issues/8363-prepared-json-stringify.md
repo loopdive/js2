@@ -1,0 +1,187 @@
+---
+id: 8363
+title: "Prepared JSON.stringify: a shared serializer over the dynamic carrier"
+status: done
+created: 2026-12-21
+updated: 2026-12-22
+completed: 2026-12-22
+priority: high
+horizon: s
+feasibility: medium
+reasoning_effort: high
+task_type: implementation
+area: ir
+goal: ir-full-coverage
+sprint: current
+related: [7354, 7771, 7777, 8142]
+assignee: "ttraenkler/claude-es5"
+# The realm's contract table (`ROWS`) is the one place a `js.object.*` row can
+# live; the json-quote row (eight lines and an import, 2026-12-21) delegates to
+# the shared quote body.
+loc-budget-allow:
+  - src/backend/wasmgc/resources/native-source-objects.ts
+---
+
+# Prepared JSON.stringify
+
+## Problem
+
+On the Prepared whole-program path (`TEST262_COMPILER_PATH=ir`, standalone)
+`JSON.stringify(v)` is lowered by from-ast to `dyn.json_stringify`, which the
+dynamic-value legalization has no arm for: the unit aborts with
+`dynamic operation dyn.json_stringify has no Prepared intrinsic`. The test262
+harness's `assert.js` reaches it from `formatIdentityFreeValue` (every
+`assert.sameValue` failure message of a string operand), so the five ES5
+harness self-tests `test/harness/assert-false.js`, `assert-notsamevalue-nan.js`,
+`assert-obj.js`, `assert-samevalue-objects.js` and `assert-samevalue-zeros.js`
+fail. `JSON.stringify` called through a value (`var s = JSON.stringify`) has no
+rung either. The legacy codec (`json-codec-native.ts`) walks legacy object
+layouts and is not reusable over the realm's objects; only its string quoting
+(`buildJsonQuoteStringDefinition`, `json-bodies.ts`) is layout-independent.
+
+## Implementation Plan
+
+Written before code; the target structure follows the shared-helper precedent
+of `Array.prototype.toString` (#8142, `dynamic-array-join.ts`) and the
+realm-object rung of `JSON.parse` (#7771).
+
+### Where the change lives
+
+| Concern | Module |
+| --- | --- |
+| The serializer algorithm (ES5 15.12.3 Str/JO/JA without replacer and gap) and its two entry points | new `src/ir/program/dynamic-json-stringify.ts` |
+| The shared helper symbol and its lifted function's name and parameters | `src/ir/program/to-primitive-variants.ts` (table entry) |
+| Lifting with more than one parameter | `src/ir/objects/to-primitive-helpers.ts` (pass the entry's `params`) |
+| The `dyn.json_stringify` arm and the helper's algorithm registration | `src/ir/program/dynamic-value-legalization.ts` |
+| The `JSON.stringify` rung (a call through a value) | `src/ir/program/dynamic-prototype-methods.ts` (`REALM_OBJECT_ALGORITHMS`) |
+| Shared-helper owner for a program that reads `JSON` | `src/ir/dynamic/source-dynamic-contracts.ts` (`toPrimitiveOwner`) |
+| The realm contract `js.object.json-quote` (`[externref] -> [externref]`) | `src/ir/runtime/contracts/manifest.ts`, `src/ir/runtime/ordinary-object-callables.ts` |
+| Its native row | `src/backend/wasmgc/resources/native-source-objects.ts`, one row delegating to a named-locals adapter of `buildJsonQuoteStringDefinition` in `src/runtime/wasmgc/values/json-bodies.ts` |
+| Regression test | `tests/issue-8363-prepared-json-stringify.test.ts` |
+
+### Algorithm
+
+One lifted function `__json_serialize(value, key, stack) -> carrier`
+(`JSON_SERIALIZE_HELPER`), whose body the legalization writes once per
+program, so nested containers recurse through an ordinary call:
+
+1. An object (`holdsObject`): Get `toJSON`; where callable, `value` becomes
+   `Call(toJSON, value, [key])` (`getNamed`, `callbackCall`).
+2. Where the program holds wrappers: a Number, String or Boolean object is its
+   primitive (`js.object.wrapper-data`, the `objectTagOf` pattern; ToNumber and
+   ToString through `b.toNumber`/`b.stringOf`).
+3. A kind chain over the value: `null` → `"null"`; boolean → its ToString;
+   string → `js.object.json-quote`; number → ToString where finite, else
+   `"null"`; bigint → the realm's TypeError; `undefined`, function and symbol →
+   `undefined`; object → cycle check against `stack` (a realm array; a hit is
+   the realm's TypeError), push, JA where the Array brand holds
+   (`arrayBrandOfKind`, tested at run time whatever families the program's
+   object model lists: a `split` answers a realm array the model does not),
+   else JO over `js.object.own-enumerable-names`, pop. The stack is written
+   through the ordinary define and `length` set, not the array tail fast paths,
+   which answer a miss without mutating once a program puts an index on
+   `Array.prototype`. JA and JO accumulate in a carrier slot
+   (`startText`/`appendText`, as `joinElements` does).
+
+Entry points: the rung answers the helper's carrier for a call whose replacer
+and space are `undefined` (a replacer or space is the run-time abort, the
+algorithms' convention for an unsupported form); the `dyn.json_stringify` arm
+(string result) answers `js.value.as_string` of the carrier and aborts at run
+time for an `undefined` result (the legacy codec answers `"null"` there, which
+is wrong and not reproduced).
+
+### What it reuses, what it removes
+
+- Reuses `buildJsonQuoteStringDefinition` unchanged for quoting (no second
+  quoting routine), `getNamed`/`callbackCall`/`typeErrorAnswer`,
+  `lengthOfArrayLike`/`getIndex`/`emptyArray`/`createDataElement`,
+  `ownKeyList`, `arrayBrandOfKind`, `indexLoop`, `startText`/`appendText`, and
+  the shared helper lifting of #7777/#8142.
+- Generalizes `sharedConversionFunction` from an if-chain into one table whose
+  entries carry the lifted function's parameter names, and
+  `sharedConversionCall` to an argument list (five existing call sites
+  updated); no second lifting mechanism.
+- Removes nothing: the legacy `dyn.json_stringify` lowering stays for the gc
+  lane (byte-identical output).
+
+### Acceptance criteria
+
+- Correctness: the five harness files pass on the Prepared path; no file of
+  `test/harness` or `test/built-ins/JSON/stringify` that passed on the baseline
+  run fails after; the regression test agrees with node on strings with escapes
+  and lone surrogates, numbers (-0, NaN, Infinity), nested arrays and objects,
+  omitted `undefined`/function members versus `null` elements, `toJSON` with
+  its key, wrappers, and the TypeError of a cycle.
+- Code quality: one new module for the algorithm, no duplicated quoting or
+  lifting, no arm that differs from its sibling only by a name, every function
+  under the func budget; `native-source-objects.ts` grows by one row and its
+  import (the grant above); the ordinary pipeline's output byte-identical
+  (probe programs compiled on the base and on the branch).
+
+### Measured baseline
+
+Scoped Prepared run (`TEST262_COMPILER_PATH=ir`, standalone, QuickJS oracle,
+`COMPILER_POOL_SIZE=2`) on this branch's base `ff5b260c18` (main,
+2026-12-21), `benchmarks/results/jsonbase-results-jsonbase.jsonl`:
+
+| Set | Files | Pass | Fail | Compile error | Compile timeout |
+| --- | --- | --- | --- | --- | --- |
+| The five harness targets | 5 | 0 | 5 | 0 | 0 |
+| `test/harness`, ES5 files | 98 | 33 | 13 | 22 | 30 |
+| `test/built-ins/JSON/stringify`, all files (none is ES5) | 66 | 2 | 35 | 25 | 4 |
+
+All five targets fail with `dynamic operation dyn.json_stringify has no
+Prepared intrinsic [in formatIdentityFreeValue()]`. The compile timeouts are
+load-dependent (the box ran ~6 lanes); the after run re-checks every
+pass → non-pass file alone.
+
+## Results
+
+Same scoped Prepared run on the final branch head (2026-12-22, one compiler
+worker, in batches the OOM killer let through; the rows merged into
+`benchmarks/results/jsonfinal-results-jsonfinal.jsonl`), against the baseline
+above:
+
+| Set | Files | Pass before → after | Fail | Compile error | Compile timeout |
+| --- | --- | --- | --- | --- | --- |
+| The five harness targets | 5 | 0 → **5** | 0 | 0 | 0 |
+| `test/harness`, ES5 files | 98 | 33 → **58** | 9 | 22 | 9 |
+| `test/built-ins/JSON/stringify`, all files | 66 | 2 → **10** | 40 | 16 | 0 |
+
+- Newly passing (33 files): the five targets, twelve `propertyhelper-*` and
+  seven `verifyProperty-*` harness self-tests and `proxytrapshelper-overrides.js`
+  (their failure messages quote a string through `JSON.stringify`), and eight
+  JSON.stringify files (`length`, `name`, `prop-desc`, `property-order`, the four
+  cycle TypeError files).
+- Pass → non-pass against the baseline: none. Two files that passed in an
+  earlier run of this branch (`verifyProperty-noproperty.js`,
+  `verifyProperty-restore-accessor.js`) hit the compile timeout in the final run
+  on a box at load ~25 and pass when run alone (`jsonre2`, `jsonre3` result
+  files); the nine remaining timeouts were timeouts or errors on the baseline
+  too.
+- `tests/issue-8363-prepared-json-stringify.test.ts` agrees with node on
+  strings with escapes and a lone surrogate, -0/NaN/Infinity, nested containers,
+  omitted members and `null` elements, quoted keys and key order, `toJSON` with
+  its key, wrappers, the cycle TypeError and a shared reference; the replacer
+  form and a one-argument call without a JSON text abort at run time with their
+  reasons.
+- Ordinary standalone pipeline unchanged: two probe programs compiled with the
+  CLI on the base worktree and on this branch are byte-identical (`.wasm`,
+  `.wat`, `.imports.js`).
+- Adversarial review (fresh-context review agent on the diff, high effort):
+  two findings, both confirmed by a failing case before the fix and covered by
+  the regression test since. (1) The stack of open containers was pushed and
+  popped through `js.object.try-array-push-one`/`try-array-pop`, whose fast
+  paths answer a miss without mutating once `Array.prototype` carries an index
+  property, so a cycle recursed until the Wasm stack overflowed instead of
+  throwing; the stack is now written through `createDataElement` and a set of
+  `length`. (2) The JA arm was written only for a program whose object model
+  lists the array family, which a `String.prototype.split` result does not join;
+  the Array brand is now tested at run time for every object. A second pass on
+  the fixed diff found nothing.
+
+Limit left for a follow-up: from-ast defers `JSON.stringify(v)` whose operand
+the checker types (a string literal, an array or object literal variable),
+so only a dynamic operand reaches the new arm; most `test/built-ins/JSON/stringify`
+files pass literal operands. Widening the from-ast admission touches the
+ordinary pipeline and needs its own issue.
