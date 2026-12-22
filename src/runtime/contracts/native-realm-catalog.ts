@@ -770,6 +770,17 @@ export const DEFAULT_ITERATORS: ReadonlyMap<string, string> = new Map([
   ["%String.prototype%", STRING_ITERATOR_ID],
 ]);
 /**
+ * (#8426) The well-known Symbols a partially materialized prototype does not own initially, by its id: a miss of one in
+ * its storage is certain. %RegExp.prototype% owns the five of its methods (§22.2.6), which a realm may leave out.
+ */
+export const ABSENT_SYMBOLS: ReadonlyMap<string, readonly number[]> = new Map([
+  [TYPED_ARRAY_PROTOTYPE_ID, [WELL_KNOWN_SYMBOL_IDS.toPrimitive]],
+  [
+    REGEXP_PROTOTYPE_ID,
+    Object.values(WELL_KNOWN_SYMBOL_IDS).filter((id) => !REGEXP_SYMBOL_METHODS.some(({ symbol }) => symbol === id)),
+  ],
+]);
+/**
  * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
  * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` (writable, configurable).
  */

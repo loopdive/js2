@@ -1,10 +1,11 @@
 ---
 id: 8426
 title: "A Symbol key that RegExp.prototype does not own"
-status: ready
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: medium
 feasibility: medium
 reasoning_effort: medium
@@ -12,8 +13,9 @@ task_type: implementation
 area: ir
 language_feature: Symbol.toPrimitive, RegExp.prototype
 goal: ir-full-coverage
-depends_on: [8424]
-related: [7807, 7839, 8411]
+depends_on: [8431]
+related: [7807, 7839, 8350, 8411]
+assignee: "ttraenkler/claude-lead"
 ---
 
 # #8426 -- A Symbol key that RegExp.prototype does not own
@@ -36,12 +38,25 @@ The catalog row of `%RegExp.prototype%` is `identityOnly`: a miss of an own key 
 `initialStringKeys` (#7807) makes the row complete for string keys; there is no such statement for Symbol keys. The row
 now lists all five Symbol keys of §22.2.6 (`match`, `matchAll`, `replace`, `search`, `split`), so it could be.
 
-## To settle in the plan
+## Implementation Plan
 
-- A Symbol-keyed method the program cannot reach is left out of the realm (`heldSymbolKeyedValues`). A read by a key
-  known only at run time must keep its abort for exactly those left out, or it would answer `undefined` for a method
-  that exists.
-- `js.object.key-path-unresolved` and the own-miss abort (`builtin-function-property-bodies.ts`) must agree on the
-  answer.
-- Programs without `Symbol`, or without a RegExp, keep their bytes.
-- The yield in test262 is not measured.
+The kernel already answers "is a miss of this Symbol certain?" in one place (`symbolStorageIsComplete`), with one
+well-known Symbol proven for one object: `@@toPrimitive` on `%TypedArray%.prototype`, written into the resource module.
+
+- `native-realm-catalog.ts`: the proofs become a table by object id, `ABSENT_SYMBOLS`, next to `DEFAULT_ITERATORS`.
+  `%RegExp.prototype%` lacks every well-known Symbol but the five of its methods. A method the realm leaves out
+  (`heldSymbolKeyedValues`) is not in the table, so a read of it keeps its abort.
+- `native-builtin-functions.ts`: the `%TypedArray%` special case goes, the table answers.
+- `js.object.key-path-unresolved` and the own-miss abort both ask `symbolStorageIsComplete` already: no change there.
+- `NativeBuiltinFunctionRequirements.symbolKeys`: the test is emitted only where a program can hold a Symbol, so a
+  program with a RegExp and no Symbol keeps its bytes.
+
+PR 8402 (#8350) states the same for constructors, whose Symbol keys the catalog lists whole. It touches the same
+function; the two clauses are independent.
+
+Criteria: the three programs above agree with node; no per-object special case is left in the kernel; programs without
+`Symbol`, or without a RegExp, keep their bytes; no file loses its pass.
+
+## Result
+
+RESULT
