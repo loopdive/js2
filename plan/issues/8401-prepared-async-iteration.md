@@ -74,10 +74,14 @@ construct keep their bytes; no lost pass on the 330-file guard.
 
 ## Result
 
-Measured 2026-12-22 with `prepared-census.mts --harness real` on frozen trees, base `f6e501ae14` (#8386), head this change on
-#8412 at `9c11043a22`: the fixed 300-file sample of the cluster goes from 131 to 225 passes, 0 lost; the guard of 330
-related passing files keeps 330. The whole cluster (3,396 files) was not run for this step. 14 fixed programs without
-either construct keep their bytes.
+Measured 2026-12-22 with `prepared-census.mts --harness real` on frozen trees, base `f6e501ae14` (#8386):
+
+- the fixed 300-file sample of the cluster goes from 131 to 225 passes, 0 lost (head: this change on #8412 at
+  `9c11043a22`);
+- the guard of 330 related passing files keeps 330, there and again on #8412's final `750c471afe`.
+
+The whole cluster (3,396 files) was not run for this step. 14 fixed programs and 4 async ones without either construct keep
+their bytes.
 
 The 75 sample files that still fail, by cause:
 
