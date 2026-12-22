@@ -1,23 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import {
-  arrayLikeReceiver,
-  copyPresent,
-  deleteOrThrow,
-  indexKey,
-  lengthOfArrayLike,
-  setLength,
-} from "./dynamic-array-like.js";
+import { arrayLikeReceiver, deleteOrThrow, indexKey, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
 import { setArguments } from "./dynamic-array-push.js";
 import { moveElement } from "./dynamic-array-shift.js";
-import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
+import { copyRange } from "./dynamic-array-slice.js";
 import { DOWN, callArguments, descending, indexLoop } from "./dynamic-index-loop.js";
 import { nonNegative, relativeIndex, truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { passedArgument, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, booleanOf, numberConst, statementIf } from "./dynamic-value-types.js";
+import { CARRIER, F64, booleanOf, difference, numberConst, statementIf, sum } from "./dynamic-value-types.js";
 
 const METHOD = "splice";
 /** The position of the first item among the arguments, after `start` and `deleteCount`. */
@@ -37,9 +29,10 @@ export function arraySplice(b: ObjectStaticBuilders, call: BuiltinCall, result: 
       const read = lengthOfArrayLike(b, instr, object, length);
       const given = callArguments(b, `${METHOD} item`, call, count, FIRST_ITEM);
       const replace = (removed: IrValueId): IrInstr[] => {
-        const firstItem = b.fresh();
+        const [firstItem, afterRemoved] = [b.fresh(), b.fresh()];
         return [
-          ...removeElements(b, instr, object, start, skip, removed, read.key),
+          sum(start, skip, afterRemoved),
+          ...copyRange(b, instr, METHOD, object, { from: start, to: afterRemoved, count: skip }, read.key, removed),
           ...moveTail(b, object, { start, skip, items, tail, length, end }),
           difference(start, two, firstItem),
           ...setArguments(b, METHOD, object, firstItem, given),
@@ -70,23 +63,6 @@ export function arraySplice(b: ObjectStaticBuilders, call: BuiltinCall, result: 
   const onString = `Array.prototype.${METHOD} on a String: it would write its String object, then fail to set its length`;
   return arrayLikeReceiver(b, call, METHOD, (r) => b.abort(instr, onString, r), splice, result);
 }
-
-const sum = (lhs: IrValueId, rhs: IrValueId, result: IrValueId): IrInstr => ({
-  kind: "binary",
-  op: "f64.add",
-  lhs,
-  rhs,
-  result,
-  resultType: F64,
-});
-const difference = (lhs: IrValueId, rhs: IrValueId, result: IrValueId): IrInstr => ({
-  kind: "binary",
-  op: "f64.sub",
-  lhs,
-  rhs,
-  result,
-  resultType: F64,
-});
 
 /**
  * Steps 6-7: how many elements from `start` on go. That is none without arguments, all with one, and else
@@ -122,29 +98,6 @@ function skipCount(
     ...first.instrs,
     ...second.instrs,
     b.branch(hasCount, requested, unrequested, skip, F64),
-  ];
-}
-
-/** Steps 9-13: the `skip` elements of `object` from `start` on, holes as holes, in the new array `removed`. */
-function removeElements(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  object: IrValueId,
-  start: IrValueId,
-  skip: IrValueId,
-  removed: IrValueId,
-  lengthKey: IrValueId,
-): IrInstr[] {
-  const [isArray, descriptor, end] = [b.fresh(), b.fresh(), b.fresh()];
-  return [
-    ...isArrayValue(b, instr, object, isArray),
-    arraySpeciesCreate(b, instr, object, isArray, skip, removed),
-    numberConst(FULL_DATA_DESCRIPTOR, descriptor),
-    sum(start, skip, end),
-    ...indexLoop(b, `${METHOD} removed index`, start, end, (index) =>
-      copyPresent(b, object, index, removed, { op: "f64.sub", by: start }, descriptor),
-    ),
-    ...setLength(b, instr, METHOD, removed, lengthKey, skip),
   ];
 }
 

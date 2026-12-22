@@ -13,7 +13,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { BOOLEAN, F64, booleanConst, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, F64, booleanConst, difference, numberConst } from "./dynamic-value-types.js";
 
 type Builders = Pick<ObjectStaticBuilders, "fresh" | "branch" | "slot">;
 /** The slot type of an index, and of a value an algorithm keeps across a loop's rounds. */
@@ -108,11 +108,7 @@ export const ascending = (first: IrValueId, end: IrValueId): Bounds => ({ instrs
 /** (#8100) The first index (`length - 1`) and the end (-1) of a count {@link DOWN} over `length` elements. */
 export function descending(b: Pick<Builders, "fresh">, length: IrValueId): Bounds {
   const [one, first, end] = [b.fresh(), b.fresh(), b.fresh()];
-  const instrs: IrInstr[] = [
-    numberConst(1, one),
-    { kind: "binary", op: "f64.sub", lhs: length, rhs: one, result: first, resultType: F64 },
-    numberConst(-1, end),
-  ];
+  const instrs: IrInstr[] = [numberConst(1, one), difference(length, one, first), numberConst(-1, end)];
   return { instrs, first, end };
 }
 

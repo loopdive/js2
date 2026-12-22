@@ -13,7 +13,7 @@ import {
 import { callArguments } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, carried, numberConst, sum } from "./dynamic-value-types.js";
 
 /** Where a method puts its arguments: the index of the first, and what makes room for them before. */
 interface Place {
@@ -32,11 +32,7 @@ export const setArguments = (
 ): IrInstr[] =>
   given.each((value, position) => {
     const [index, key] = [b.fresh(), b.fresh()];
-    return [
-      { kind: "binary", op: "f64.add", lhs: start, rhs: position, result: index, resultType: F64 },
-      ...indexKey(b, index, key),
-      ...setOrThrow(b, method, object, key, value),
-    ];
+    return [sum(start, position, index), ...indexKey(b, index, key), ...setOrThrow(b, method, object, key, value)];
   });
 
 /**
@@ -59,7 +55,7 @@ export const insertArguments =
         return [
           ...read.instrs,
           given.count,
-          { kind: "binary", op: "f64.add", lhs: length, rhs: count, result: end, resultType: F64 },
+          sum(length, count, end),
           numberConst(Number.MAX_SAFE_INTEGER, max),
           { kind: "binary", op: "f64.le", lhs: end, rhs: max, result: fits, resultType: BOOLEAN },
           b.branch(

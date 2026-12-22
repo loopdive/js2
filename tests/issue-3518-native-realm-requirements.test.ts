@@ -177,6 +177,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.some%",
       // (#8122) Array.prototype.sort
       "%Array.prototype.sort%",
+      "%Array.prototype.splice%",
       "%Array.prototype.toLocaleString%",
       "%Array.prototype.unshift%",
       "%Array.prototype.values%",

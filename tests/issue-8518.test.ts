@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
 
@@ -81,3 +81,28 @@ it("splice throws where a step fails, after the steps before it", async () => {
     out = out.join();
   `);
 }, 600_000);
+
+it.each([
+  [
+    "a String",
+    `try { Array.prototype.splice.call("abc", 0, 1); } catch (e) {}`,
+    "Array.prototype.splice on a String: it would write its String object, then fail to set its length",
+  ],
+  [
+    "a String object",
+    `try { Array.prototype.splice.call(new String("abc"), 0, 1); } catch (e) {}`,
+    "Array.prototype.splice on a String: it would write its String object, then fail to set its length",
+  ],
+  [
+    "a foreign species",
+    `var a = [1, 2], C = {}; C[Symbol.species] = function () {}; a.constructor = C; a.splice(0, 1);`,
+    "an object's @@species, which the realm does not honour",
+  ],
+  ["a Proxy", `Array.prototype.splice.call(new Proxy([1], {}), 0, 1);`, "call of a Proxy"],
+])(
+  "splice of %s aborts by name",
+  async (_receiver, source, reason) => {
+    await abortsAtRunTime(source, runnerOptions(), reason);
+  },
+  180000,
+);

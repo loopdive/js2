@@ -26,13 +26,13 @@ loc-budget-allow:
 
 ## Problem
 
-On main b7834ae670 the Prepared path has no `splice`: `a.splice(1, 1)` is refused ("dynamic operation js.closure.call:2
+On main 8e571d10f4 the Prepared path has no `splice`: `a.splice(1, 1)` is refused ("dynamic operation js.closure.call:2
 in a program that creates no function value"), or traps without a name in a program that holds a function.
 
 ## Implementation Plan
 
-- `dynamic-array-splice.ts` (§23.1.3.31), of steps that exist: the removed elements are slice's copy (`copyPresent` into
-  the array of `arraySpeciesCreate`), the elements behind them move with shift's `moveElement`, the items are Set by
+- `dynamic-array-splice.ts` (§23.1.3.31), of steps that exist: the removed elements are slice's copy (`copyRange`, which
+  both call), the elements behind them move with shift's `moveElement`, the items are Set by
   push's `setArguments`, which leaves `insertArguments` for this. The number of arguments decides about an absent
   `start` or `deleteCount` (`passedArgument`).
 - `callArguments` gets the position of the first argument it visits, since the items stand behind two others.
@@ -42,7 +42,7 @@ in a program that creates no function value"), or traps without a name in a prog
 
 ## Result
 
-Measured 2026-12-22 against main b7834ae670, so the figures hold #8512 as well.
+Measured 2026-12-22 against main 8e571d10f4, so the figures hold #8512 as well.
 
 - The three programs of `tests/issue-8518.test.ts`, some forty calls, agree with node.
 - 89 test262 files (the directory of `splice` and every other file that calls `.splice(`), real harness: 4 pass before,
@@ -67,4 +67,7 @@ element is quadratic; dense storage (#8409) is the cure here as for `shift`.
 ### Not covered
 
 - A species constructor other than Array aborts by name, as in `slice` and `concat`.
-- `splice` on a String aborts by name.
+  A species that is no constructor (`Symbol.species` set to 5) aborts too, where node throws a TypeError, and so does a
+  redefined `Array[Symbol.species]`.
+- `splice` on a String or a Proxy aborts by name.
+- `a.splice(1, 1, ...xs)` is refused at compile time, as every spread in a call through a value (#8316).
