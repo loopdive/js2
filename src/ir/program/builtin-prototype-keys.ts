@@ -13,6 +13,7 @@ import { INTL_ID, INTL_NAMESPACE } from "../../shared/contracts/intl-services.js
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import {
   HOST_ONLY_GLOBAL_NAMES,
+  LATER_EDITION_GLOBAL_NAMES,
   PROVIDED_GLOBAL_NAMES,
   STANDALONE_ABSENT_GLOBAL_NAMES,
   isProvidedGlobalName,
@@ -60,6 +61,7 @@ import {
   REGEXP_TEST_METHOD,
   FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
+  GLOBAL_OBJECT_ID,
   ARRAY_ITERATOR_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
@@ -561,14 +563,52 @@ const STANDALONE_GLOBAL_NAMES = [
 ].filter((name) => !isUnheldGlobalName(name) && !STANDALONE_ABSENT_GLOBAL_NAMES.has(name));
 
 /**
- * (#8045) The enumeration of the global object of a Script declaring `declared`; none where a declaration names one
- * of its globals, whose existing property the declaration binds without making it enumerable.
+ * (#8551) The built-ins a read of the global object by a computed name holds. Not a plain object whose members the
+ * realm holds only where the source names one (`console`).
  */
-export function globalObjectEnumeration(declared: readonly string[]): GlobalObjectEnumeration | undefined {
+export const HELD_GLOBAL_NAME_IDS: readonly string[] = [
+  ...REALM_CONSTRUCTORS.values(),
+  ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined),
+].map(({ id }) => id);
+
+/** (#8551) The global names {@link STANDALONE_GLOBAL_NAMES} leaves out: a later edition's, a host's. */
+const UNMODELLED_GLOBAL_NAMES = [
+  ...new Set([...PROVIDED_GLOBAL_NAMES, ...UNHELD_TYPED_ARRAY_CONSTRUCTORS, ...LATER_EDITION_GLOBAL_NAMES]),
+].filter((name) => !STANDALONE_GLOBAL_NAMES.includes(name));
+
+/**
+ * (#8045) The enumeration of the global object of a Script declaring `declared`; none where a declaration names one
+ * of its globals, whose existing property the declaration binds without making it enumerable. (#8551) `holdsNames`: its
+ * storage holds {@link GLOBAL_NAME_PROPERTIES}.
+ */
+export function globalObjectEnumeration(
+  declared: readonly string[],
+  holdsNames: boolean,
+): GlobalObjectEnumeration | undefined {
+  const unmodelled = holdsNames ? UNMODELLED_GLOBAL_NAMES.filter((name) => !declared.includes(name)) : undefined;
   return declared.some((name) => STANDALONE_GLOBAL_NAMES.includes(name))
     ? undefined
-    : { declared, hidden: STANDALONE_GLOBAL_NAMES };
+    : { declared, hidden: STANDALONE_GLOBAL_NAMES, ...(unmodelled && { unmodelled }) };
 }
+
+/**
+ * (#8551) The global object's properties holding the built-ins the realm serves, by name: its constructors, its plain
+ * objects and the global object itself (§19.1, §19.3, §19.4), but those of its catalog row.
+ */
+export const GLOBAL_NAME_PROPERTIES: readonly NativeRealmProperty[] = [
+  ...REALM_CONSTRUCTORS.values(),
+  ...REALM_OBJECT_ROWS,
+  { name: "globalThis", id: GLOBAL_OBJECT_ID },
+]
+  .filter(({ name }) => !realmStringKeys(GLOBAL_OBJECT_ID).has(name))
+  .map(({ name, id }) => ({
+    kind: "data",
+    key: { kind: "string", value: name },
+    value: { kind: "intrinsic", id },
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  }));
 
 /**
  * (#7586) Whether the realm's global object holds `name` only through its [[Prototype]]: a key of `Object.prototype`

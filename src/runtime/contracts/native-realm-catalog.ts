@@ -2046,7 +2046,10 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
   realmMethodId("ArrayBuffer.prototype", "slice"),
   REGEXP_SPLIT_ID,
+  // (#8551) The second global object selector: the program reads it by a key it does not spell.
+  GLOBAL_OBJECT_ID,
 ]);
+export const GLOBAL_NAMES_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf(GLOBAL_OBJECT_ID);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
 export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([...new Set(NATIVE_INTRINSIC_SELECTORS)]);

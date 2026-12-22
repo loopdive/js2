@@ -306,14 +306,19 @@ function validGlobalKeys(
  * (#8045) The global object's enumeration: valid declared Script keys holding every stored Script key, and distinct
  * hidden names apart from them and the created keys. A hidden name may be a stored catalog key.
  */
-function validGlobalEnumeration(object: NativeBuiltinObject, { declared, hidden }: GlobalObjectEnumeration) {
+function validGlobalEnumeration(
+  object: NativeBuiltinObject,
+  { declared, hidden, unmodelled = [] }: GlobalObjectEnumeration,
+) {
   const { scriptProperties = [], createdProperties = [] } = object;
-  const names = [...declared, ...hidden];
+  const names = [...declared, ...hidden, ...unmodelled];
   return (
-    validGlobalKeys(object, declared, []) &&
+    validGlobalKeys(object, declared.length ? declared : undefined, []) &&
     Array.isArray(hidden) &&
     new Set(names).size === names.length &&
-    hidden.every((name) => typeof name === "string" && name.length > 0 && !createdProperties.includes(name)) &&
+    [...hidden, ...unmodelled].every(
+      (name) => typeof name === "string" && name.length > 0 && !createdProperties.includes(name),
+    ) &&
     scriptProperties.every((name) => declared.includes(name))
   );
 }

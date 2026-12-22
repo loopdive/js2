@@ -118,7 +118,7 @@ import {
   scriptThisEscapes,
   readsAmbientThisGlobal,
 } from "../../shared/body-references-own-this.js";
-import { sourceRunsDynamicCode } from "../../shared/intrinsic-prototype-writes.js";
+import { sourceComputedGlobalReads, sourceRunsDynamicCode } from "../../shared/intrinsic-prototype-writes.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import {
   planSourceGoal,
@@ -509,6 +509,21 @@ export interface DynamicSourceInput {
 }
 
 /**
+ * (#8551) Whether a program reads the global object by a key it does not spell (`globalThis[name]`) and every property
+ * a Script's declarations give that object is known, so a key no standard or host names is a proven own miss.
+ */
+const readsGlobalNames = (
+  startupSources: readonly ts.SourceFile[],
+  sourceFiles: readonly ts.SourceFile[],
+  sourceGoal: SourceGoalPlan,
+  script: ReturnType<typeof scriptVarProperties> | undefined,
+  { isPristineGlobal }: RealmGlobals,
+): boolean =>
+  sourceFiles.some((file) => sourceComputedGlobalReads(file).some(isPristineGlobal)) &&
+  (startupSources.every((file) => sourceGoal(file) === "module") ||
+    script?.declaredIn(startupSources[0]!)?.declaredProperties !== undefined);
+
+/**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
  * the producer's: its checker, policy and the compiler's answer to the strictness of a piece of code. (#7363 A3)
  * `startupSources` are the sources startup runs, every one but the literal dynamic-code sources (#7487). The answers
@@ -604,7 +619,10 @@ export function programDynamicContracts(
     [...(literalCode.publishingEvalSources?.values() ?? [])].flatMap((names) => [...names]),
   );
   const propertyVars =
-    nativeDynamicLane(policy) && startupSources.length === 1 && (onlyEntryAndGlobalEval || scriptReceiverWrites)
+    nativeDynamicLane(policy) &&
+    startupSources.length === 1 &&
+    sourceGoal(startupSources[0]!) === "script" &&
+    (onlyEntryAndGlobalEval || scriptReceiverWrites)
       ? scriptVarProperties(
           checker,
           startupSources[0]!,
@@ -612,7 +630,6 @@ export function programDynamicContracts(
           (node) => topLevelThis(node) === "script",
           globals,
           scriptReceiverWrites,
-          sourceGoal(startupSources[0]!) === "script",
           evalGlobalNames,
         )
       : undefined;
@@ -634,6 +651,7 @@ export function programDynamicContracts(
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
+      globalNames: readsGlobalNames(startupSources, sourceFiles, sourceGoal, propertyVars, globals),
     },
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.

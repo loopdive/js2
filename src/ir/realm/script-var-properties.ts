@@ -24,7 +24,10 @@ import { moduleDeclares } from "../modules/module-declares.js";
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
 
-/** Connect var declarations to their property on the one fresh Script realm. */
+/**
+ * Connect var declarations to their property on the one fresh Script realm. (#8551) `script` has the script goal: a
+ * module's bindings are no properties of the global object.
+ */
 export function scriptVarProperties(
   checker: ts.TypeChecker,
   script: ts.SourceFile,
@@ -32,7 +35,6 @@ export function scriptVarProperties(
   isGlobalObject: (node: ts.Expression) => boolean,
   globals: RealmGlobals,
   scriptReceiverWrites: boolean,
-  scriptGoal: boolean,
   evalGlobalNames: ReadonlySet<string>,
 ) {
   const declarations = new Set<ts.VariableDeclaration>();
@@ -302,9 +304,7 @@ export function scriptVarProperties(
      * code may read a key of the global object that neither they nor the created keys name.
      */
     declaredIn: (file: ts.SourceFile) =>
-      file === script && scriptGoal
-        ? { declaredProperties: scriptGlobalDeclarationKeys(script), readsUndeclaredKeys }
-        : undefined,
+      file === script ? { declaredProperties: scriptGlobalDeclarationKeys(script), readsUndeclaredKeys } : undefined,
   };
 }
 

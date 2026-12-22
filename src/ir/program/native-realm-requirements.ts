@@ -8,7 +8,13 @@ import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
-import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./builtin-prototype-keys.js";
+import {
+  GLOBAL_NAME_PROPERTIES,
+  HELD_GLOBAL_NAME_IDS,
+  globalObjectEnumeration,
+  realmGlobalMayHold,
+  rowsHeldWith,
+} from "./builtin-prototype-keys.js";
 import { bindsRealm } from "./startup.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
@@ -31,6 +37,7 @@ import {
   SYMBOL_DESCRIPTION_GETTER_ID,
   SYMBOL_ID,
   DATE_TIME_METHODS,
+  GLOBAL_NAMES_SELECTOR,
   GLOBAL_OBJECT_ID,
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
@@ -557,8 +564,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
         members,
         contracts: new Set(),
         base: [MATH_ID, ...REALM_MATH_ALGORITHMS.map((method) => realmMethodId(name, method))],
-        pinned: (uses) =>
-          usesSelector(uses, MATH_OWN_PROPERTIES_SELECTOR) ? pinDataMethods(uses)(MATH_ID, "static") : [],
+        pinned: (uses) => (holdsMathProperties(uses) ? pinDataMethods(uses)(MATH_ID, "static") : []),
       };
     return { members, contracts: new Set(), base: members };
   }),
@@ -688,6 +694,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
  */
 function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): ReadonlySet<string> {
   const named = new Set(uses.map(intrinsicOf).filter((id): id is string => id !== undefined));
+  if (usesSelector(uses, GLOBAL_NAMES_SELECTOR)) for (const id of HELD_GLOBAL_NAME_IDS) named.add(id);
   // A named HasProperty use needs the actual root descriptor even if it never reads the method value.
   if (uses.some((use) => use.feature === "js.object.has-resolved")) {
     named.add(OBJECT_PROTOTYPE_ID);
@@ -746,10 +753,12 @@ const holdsValue =
  */
 export function heldCatalogRows(description: NativeRealmDescription): readonly NativeRealmIntrinsic[] {
   const values = heldValueIds(description);
-  const mathOwnProperties = usesSelector(description.objectUses, MATH_OWN_PROPERTIES_SELECTOR);
+  const mathOwnProperties = holdsMathProperties(description.objectUses);
   const mutableObject = usesSelector(description.objectUses, MUTABLE_OBJECT_SELECTOR);
   return heldRows(description).map((row) => {
     const properties = row.properties.filter(holdsValue(values));
+    if (row.id === GLOBAL_OBJECT_ID && description.globalEnumeration?.unmodelled)
+      return { ...row, properties: [...properties, ...GLOBAL_NAME_PROPERTIES.filter(holdsValue(values))] };
     if (row.id === "%Object%" && mutableObject) {
       const { fixed: _fixed, identityOnly, ...ordinary } = row;
       return { ...ordinary, ...(properties.length === row.properties.length ? {} : { identityOnly }), properties };
@@ -768,6 +777,9 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
     return row.heldWith === undefined || properties.length === row.properties.length ? row : { ...row, properties };
   });
 }
+/** Whether the program may read any own property of %Math%: it names one, or (#8551) reaches it by a computed name. */
+const holdsMathProperties = (uses: readonly Use[]): boolean =>
+  usesSelector(uses, MATH_OWN_PROPERTIES_SELECTOR) || usesSelector(uses, GLOBAL_NAMES_SELECTOR);
 const usesSelector = (uses: readonly Use[], selector: number): boolean =>
   uses.some((use) => use.feature === "js.object.intrinsic" && use.selector === selector);
 /** The catalog rows the realm `description` holds, each as far as a realm models it. */
@@ -893,12 +905,16 @@ function calculate(
   const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called" && bindsRealm(plan));
   const script = startupScripts.length === 1 ? startupScripts[0]! : undefined;
   // (#8143) Where a for-in walks it or code may read a key its declarations do not name, a key neither they nor the
-  // realm's globals name is an own miss.
+  // realm's globals name is an own miss. (#8551) A read by a computed name is emitted only where every declaration is known.
+  const readsNames = usesSelector(access.uses, GLOBAL_NAMES_SELECTOR);
+  const declared = script?.declaredProperties ?? (readsNames ? [] : undefined);
   const globalEnumeration =
-    script?.declaredProperties &&
+    declared &&
     held.has(GLOBAL_OBJECT_ID) &&
-    (script.readsUndeclaredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
-      ? globalObjectEnumeration(script.declaredProperties)
+    (readsNames ||
+      script?.readsUndeclaredKeys ||
+      access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
+      ? globalObjectEnumeration(declared, readsNames)
       : undefined;
   if (
     !selectedSource &&

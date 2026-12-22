@@ -45,12 +45,15 @@ import {
   BUILTIN_RUNG_NAMES,
   COLLECTION_DEFAULT_ITERATION,
   COLLECTION_ITERATOR_KINDS,
+  HELD_GLOBAL_NAME_IDS,
   HELD_OBJECT_STATICS,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
   NATIVE_STRING_METHOD_NAMES,
   WRAPPER_OF_PRIMITIVE,
+  REALM_OBJECT_ROWS,
   isFamilyPrimitive,
+  realmConstructorById,
   realmConstructorId,
   realmObjectOf,
   familiesOfMethodValue,
@@ -196,6 +199,7 @@ interface ProgramLane {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
+  readonly globalNames?: boolean;
 }
 
 /** (#8139) A `yield*` of a sync generator. */
@@ -232,6 +236,8 @@ function readsDescriptor(
  * object (the native lane's frames), so a sync generator holds its own family and the parent of its constructor,
  * %Function%. `lane.stringTyped`: (#8129) whether
  * the checker types a value as a string (a String object too), which a String iterator iterates.
+ * `lane.globalNames`: (#8551) the program reads the global object by a key it does not spell (`globalThis[name]`), so
+ * it reads each built-in a global names as a value.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
@@ -240,11 +246,11 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  { codeStrictness, generatorObjects = false, stringTyped = () => false }: ProgramLane = {},
+  { codeStrictness, generatorObjects = false, stringTyped = () => false, globalNames = false }: ProgramLane = {},
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
-  let namesSymbol = false;
+  let namesSymbol = globalNames;
   let iteratorKey = false;
   let delegatesYield = false;
   let derivedClasses = false;
@@ -261,19 +267,19 @@ export function programObjects(
   let namesRegExpStringMethod = false;
   let needsMatchArray = false;
   const realmObjects = new Set<RealmObject>();
-  let parsesJson = false;
-  let reflectLists = false;
-  let readsDescriptors = false;
-  let mathOwnProperties = false;
+  let parsesJson = globalNames;
+  let reflectLists = globalNames;
+  let readsDescriptors = globalNames;
+  let mathOwnProperties = globalNames;
   let foldsObjectStatic = false;
-  let readsObjectValue = false;
+  let readsObjectValue = globalNames;
   let withEnvironment = false;
   const memberNames = new Set<string>();
   let namesArrayIterationKind = false;
-  let namesIterableCollection = false;
+  let namesIterableCollection = globalNames;
   let iterates = false;
   let iteratesString = false;
-  let readsString = false;
+  let readsString = globalNames;
   let namesFromCharCode = false;
   let valueOfPresenceKeys: Set<ts.Node> | undefined;
   let callsStringMethods = false;
@@ -442,6 +448,7 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
+  if (globalNames) reserveGlobalNames(realmFamilies, wrappers, realmObjects, methodValues);
   if (mathOwnProperties) realmFamilies.add("math");
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
   if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists
@@ -516,6 +523,7 @@ export function programObjects(
     prototypeMethodNames,
     methodValues,
     globalObject,
+    ...(globalNames ? { globalNames: true as const } : {}),
     realmFamilies,
     mathOwnProperties,
     mutableObjectStatics: readsObjectValue && !foldsObjectStatic,
@@ -527,6 +535,24 @@ export function programObjects(
     createsFromPrototype,
     regexpUnbuiltMatchParts,
   };
+}
+
+/** (#8551) What a program holds that may read every built-in the global object names as a value. */
+function reserveGlobalNames(
+  realmFamilies: Set<RealmFamily>,
+  wrappers: Set<NativeWrapperConstructor>,
+  realmObjects: Set<RealmObject>,
+  methodValues: Set<string>,
+): void {
+  for (const id of HELD_GLOBAL_NAME_IDS) {
+    const family = realmConstructorById(id)?.family;
+    if (family) realmFamilies.add(family);
+  }
+  for (const object of REALM_OBJECT_ROWS) realmObjects.add(object);
+  for (const wrapper of Object.values(WRAPPER_OF_PRIMITIVE)) {
+    wrappers.add(wrapper);
+    methodValues.add(wrapper);
+  }
 }
 
 function reserveArrayWrappers(
