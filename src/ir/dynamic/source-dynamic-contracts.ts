@@ -193,7 +193,7 @@ const ITERATOR_INTERFACES: ReadonlySet<string> = new Set(["Iterator", "IteratorO
 /**
  * (#8371) Whether `member` may read a property of an iterator or of %Iterator%: not where `checker` finds it declared
  * by another type (an Array's `map`, `Array.from`, a property of the program's). Where the value is an iterator all the
- * same, its call is the built-in caller's named abort.
+ * same, its call aborts: by name where the program holds the built-in caller, else by a bare `unreachable`.
  */
 const mayReadIteratorMember =
   (checker: ts.TypeChecker) =>

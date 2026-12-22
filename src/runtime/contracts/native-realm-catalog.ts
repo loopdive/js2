@@ -1690,16 +1690,16 @@ function generatorRows(): NativeRealmIntrinsic[] {
     ),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
-/**
- * (#8114) §23.1.5.2: %ArrayIteratorPrototype%, whose own properties are `next` and its @@toStringTag, and the row of
- * `next`, each held on its own; (#8126) §24.1.5.2, §24.2.5.2: %MapIteratorPrototype% and %SetIteratorPrototype% alike;
- * (#8129) §22.1.5.1: %StringIteratorPrototype% alike; (#8371) the iterators made over another, with `return`.
- */
 interface IteratorObjectMethods {
   readonly names?: readonly string[];
   /** What a method requires of the objects it iterates over. */
   readonly iterates?: readonly string[];
 }
+/**
+ * (#8114) §23.1.5.2: %ArrayIteratorPrototype%, whose own properties are `next` and its @@toStringTag, and the row of
+ * `next`, each held on its own; (#8126) §24.1.5.2, §24.2.5.2: %MapIteratorPrototype% and %SetIteratorPrototype% alike;
+ * (#8129) §22.1.5.1: %StringIteratorPrototype% alike; (#8371) the iterators made over another, with `return`.
+ */
 function iteratorObjectRows(
   { prototype, tag }: { readonly prototype: string; readonly tag?: string },
   { names = ITERATOR_OBJECT_METHODS, iterates = [] }: IteratorObjectMethods = {},
