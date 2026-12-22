@@ -174,6 +174,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.some%",
       // (#8122) Array.prototype.sort
       "%Array.prototype.sort%",
+      "%Array.prototype.toLocaleString%",
       "%Array.prototype.values%",
       "%Date%",
       "%Date.UTC%",
@@ -226,6 +227,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%BigInt.prototype.toString%",
       "%BigInt.prototype.valueOf%",
       "%Symbol%",
+      "%Symbol.for%",
+      "%Symbol.keyFor%",
       "%Symbol.prototype.toString%",
       "%Symbol.prototype.valueOf%",
       "%get Symbol.prototype.description%",
@@ -301,6 +304,21 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakSet.prototype.delete%",
       "%WeakSet.prototype.has%",
       "%WeakSet.prototype.add%",
+      // (#8358, #8371) Iterator.prototype's helpers, Iterator.from and the two accessors' getters
+      "%IteratorPrototype.drop%",
+      "%IteratorPrototype.every%",
+      "%IteratorPrototype.filter%",
+      "%IteratorPrototype.find%",
+      "%IteratorPrototype.flatMap%",
+      "%IteratorPrototype.forEach%",
+      "%IteratorPrototype.map%",
+      "%IteratorPrototype.reduce%",
+      "%IteratorPrototype.some%",
+      "%IteratorPrototype.take%",
+      "%IteratorPrototype.toArray%",
+      "%Iterator.from%",
+      "%get IteratorPrototype.constructor%",
+      "%get IteratorPrototype.Symbol.toStringTag%",
       // (#8138) %GeneratorFunction%, held as an identity whose call refuses
       "%GeneratorFunction%",
       // (#8038) %GeneratorPrototype%'s methods, each a resume of the receiver's frame
@@ -315,11 +333,17 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%SetIteratorPrototype.next%",
       // (#8129) %StringIteratorPrototype%.next
       "%StringIteratorPrototype.next%",
+      // (#8371) the methods of the lazy helpers' objects and of Iterator.from's wrapper
+      "%IteratorHelperPrototype.next%",
+      "%IteratorHelperPrototype.return%",
+      "%WrapForValidIteratorPrototype.next%",
+      "%WrapForValidIteratorPrototype.return%",
       // (#8039) the Proxy constructor (`revocable` is a function object without an algorithm yet)
       "%Proxy%",
       // (#7932) the buffer family: the constructors, their prototypes' getters and DataView's accessors
       "%ArrayBuffer%",
       "%get ArrayBuffer.prototype.byteLength%",
+      "%ArrayBuffer.prototype.slice%",
       "%ArrayBuffer.isView%",
       "%DataView%",
       "%get DataView.prototype.buffer%",
@@ -347,6 +371,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get TypedArray.prototype.byteLength%",
       "%get TypedArray.prototype.byteOffset%",
       "%get TypedArray.prototype.length%",
+      "%get TypedArray.prototype.Symbol.toStringTag%",
       // (#8070) %TypedArray.prototype%'s methods, each validating its receiver
       "%TypedArray.prototype.at%",
       "%TypedArray.prototype.copyWithin%",

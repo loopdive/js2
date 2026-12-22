@@ -68,6 +68,8 @@ import {
   BUFFER_GETTER_IDS,
   BUFFER_UNMODELLED,
   DATA_VIEW_METHODS,
+  DATA_VIEW_METHOD_ROWS,
+  ARRAY_BUFFER_STATICS,
   ELEMENT_SIZE,
   TYPED_ARRAY_ELEMENTS,
   TYPED_ARRAY_ID,
@@ -575,6 +577,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
+  "ArrayBuffer.prototype": ["slice"],
   "DataView.prototype": DATA_VIEW_METHODS,
   ArrayBuffer: [ARRAY_BUFFER_IS_VIEW],
   TypedArray: TYPED_ARRAY_STATICS,
@@ -1762,8 +1765,6 @@ const typedArrayStatics: readonly Method[] = TYPED_ARRAY_STATICS.map((name) => [
   TYPED_ARRAY_STATIC_LENGTHS[name],
   ["IsConstructor", "TypedArrayCreate"],
 ]);
-/** (#8168) §25.1.5.1: ArrayBuffer.isView reads only its argument's internal slots. */
-const isView: readonly Method[] = [[ARRAY_BUFFER_IS_VIEW, 1, []]];
 /**
  * (#7978) §23.2.1-8: %TypedArray% (length 0, no global name; (#8098) its statics `from` and `of`; (#8108) its
  * @@species, `withSymbolKeys`) with its prototype's rows ((#8070) its methods' too), then each constructor (length 3,
@@ -1792,12 +1793,6 @@ const typedArrayRows = (): NativeRealmIntrinsic[] => [
     ].map((row) => ({ ...row, heldWith: row.id }));
   }),
 ];
-const dataViewMethods: readonly Method[] = DATA_VIEW_METHODS.map((name) => [
-  name,
-  name.startsWith("set") ? 2 : 1,
-  ["ToIndex", "ToNumber", "ToBoolean", name.startsWith("set") ? "SetViewValue" : "GetViewValue"],
-]);
-
 function catalog(): readonly NativeRealmIntrinsic[] {
   const rows = withSymbolKeys([
     {
@@ -1913,11 +1908,15 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...Object.values(ITERATOR_OBJECTS).flatMap((family) => iteratorObjectRows(family)),
     ...Object.values(LAZY_ITERATOR_OBJECTS).flatMap((family) => iteratorObjectRows(family, LAZY_ITERATOR_METHODS)),
     ...proxyRows(),
-    ...bufferRows("ArrayBuffer", { length: 1, requires: ["ToIndex", "AllocateArrayBuffer"], statics: isView }),
+    ...bufferRows(
+      "ArrayBuffer",
+      { length: 1, requires: ["ToIndex", "AllocateArrayBuffer"], statics: ARRAY_BUFFER_STATICS },
+      [["slice", 2, ["SpeciesConstructor", "ToNumber"]]],
+    ),
     ...bufferRows(
       "DataView",
       { length: 1, requires: ["RequireInternalSlot", "ToIndex", "OrdinaryCreateFromConstructor"] },
-      dataViewMethods,
+      DATA_VIEW_METHOD_ROWS,
     ),
     ...typedArrayRows(),
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
@@ -2026,6 +2025,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("ArrayBuffer", ARRAY_BUFFER_IS_VIEW),
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
+  realmMethodId("ArrayBuffer.prototype", "slice"),
   // (#8358) Appended, so no earlier selector moves.
   ITERATOR_ID,
   ...ITERATOR_STATIC_IDS,
