@@ -40,6 +40,7 @@ import {
   BIGINT_ID,
   SYMBOL_ID,
   SYMBOL_STATICS,
+  ERROR_IS_ERROR_ID,
   FUNCTION_PROTOTYPE_ID,
   BUILTIN_RUNG_NAMES,
   realmConstructorId,
@@ -59,6 +60,7 @@ import {
 } from "./builtin-prototype-keys.js";
 import {
   isArray,
+  isError,
   isView,
   jsonParse,
   mathFixed,
@@ -278,6 +280,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             }),
           ),
         ]
+      : []),
+    ...(holdsFamily(program, "error")
+      ? [identityRung(ERROR_IS_ERROR_ID, isError, { name: BUILTIN_RUNG_NAMES.errorIsError, thisless: true })]
       : []),
     ...(holdsFamily(program, "buffer")
       ? [
