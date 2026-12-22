@@ -414,10 +414,9 @@ export function newArray(
     readonly boxNumber: FuncHandle;
     readonly length: number;
     readonly entry: number;
-    readonly map: number;
   },
 ): NeutralInstr[] {
-  const { length, entry, map } = operands;
+  const { length, entry } = operands;
   return [
     ...operands.lengthKey,
     { op: "value.to_object" },
@@ -431,15 +430,17 @@ export function newArray(
     { op: "object.null", type: flags.noneHeap },
     { op: "record.new", type: d.entryTypeIdx },
     set(entry),
-    i32Const(FIRST_TABLE),
-    { op: "sequence.new_default", type: d.mapTypeIdx },
-    tee(map),
-    i32Const(nativeStringLiteralHash("length") & (FIRST_TABLE - 1)),
-    get(entry),
-    { op: "sequence.set", type: d.mapTypeIdx },
     ...operands.prototype,
     ...asOrdinaryObject(d.objectTypeIdx),
-    get(map),
+    // No `sequence.set`: the passes on property layouts let only the functions they know write a table.
+    ...Array.from(
+      { length: FIRST_TABLE },
+      (_, place): NeutralInstr =>
+        place === (nativeStringLiteralHash("length") & (FIRST_TABLE - 1))
+          ? get(entry)
+          : { op: "object.null", type: d.entryTypeIdx },
+    ),
+    { op: "sequence.new_fixed", type: d.mapTypeIdx, length: FIRST_TABLE },
     i32Const(1), // count
     i32Const(0), // tombstones
     i32Const(flags.arrayExotic),

@@ -113,15 +113,12 @@ function requireArrayLength(d: RealmArrayOperands, local: number): NeutralInstr[
  */
 export function buildArrayCreateDefinition(d: RealmArrayOperands): Definition {
   return {
-    locals: [
-      { name: "lengthEntry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
-      { name: "map", type: { kind: "ref_null", typeIdx: d.mapTypeIdx } },
-    ],
+    locals: [{ name: "lengthEntry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
     body: [
       ...requireArrayLength(d, 0),
       ...newArray(
         { ...d.dense, objectTypeIdx: d.objectTypeIdx, mapTypeIdx: d.mapTypeIdx },
-        { prototype: d.readPrototype, lengthKey: d.lengthKey, boxNumber: d.boxNumber, length: 0, entry: 1, map: 2 },
+        { prototype: d.readPrototype, lengthKey: d.lengthKey, boxNumber: d.boxNumber, length: 0, entry: 1 },
       ),
     ],
   };
