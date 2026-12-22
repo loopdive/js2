@@ -365,6 +365,9 @@ collected too, but only to refuse what the image does not hold. The prototype do
   (`Object.defineProperty(Temporal, name, ...)`), so a refusal would refuse the library itself. The image stores the
   predicate's answer. A consumer whose image may write reads the built-in and compares, which is right in every case and
   costs a little time.
+- **Two facts of the kind "present" are not free.** Found in the review of step 2 (#8606), by reading: with
+  `observesNewTarget` a `new` on a Proxy without a `construct` trap aborts, and with `catches` a throw the carrier has no kind
+  for and a read of `stack` are refused. Step 4 builds these cases before it sets both facts always.
 - **The record of facts is one closed type.** Each field says which kind it is, so a new fact does not compile
   until someone decides.
 
