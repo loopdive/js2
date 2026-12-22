@@ -79,6 +79,62 @@ compile plus instantiation in a fresh process, median of 7.
 Holding all 191 method names instead of the 30 is not possible today: 222 s CPU, 3.2 GB, 2,759,018 bytes, and V8 refuses
 the module (#8455).
 
+## Linking prototype
+
+Added base: branch `claude/ir-8337-spread-construct` at f02798f881. The image is the library with the realm. A consumer is
+compiled without the library source and linked: equal types, globals and functions become the image's, the rest is
+appended, and both share one runtime state.
+
+- Four small consumers (plain, strings, objects, collections) return, and their copies with the condition inverted throw.
+  The inverted copies are needed: the first linked programs reported success although the consumer never ran.
+- 1,706 of about 1,724 functions of a small consumer are the image's, byte for byte. That says nothing about the cost of
+  the consumer's own functions, see the next section.
+- 0.95 to 1.01 MB; start 43 to 95 ms, with one single reading of 244 ms on the busy machine that was not repeated.
+- Linking and encoding: 0.35 to 0.8 s CPU.
+- The consumer with `Proxy` and `BigInt(5)` aborts at `Number(value)` of a BigInt inside the library. It aborts at the same
+  place when compiled from source, so this is a gap of the compiler. The two parts still have to be tested apart.
+- No library-using test262 file has been linked yet.
+
+## CPU of the consumer alone
+
+The consumer declares the realm but builds none of its 1,700 bodies. CPU of the first compile in a fresh process, linking
+not included.
+
+| Consumer | Ordinary compile, no Temporal | Consumer, operations in place | Consumer, operations as calls |
+|---|---:|---:|---:|
+| small ("plain") | 1.5 s | 5.3 s | 3.2 s |
+| `PlainTime/length.js` with `propertyHelper.js` | 11.5 s | 209 s | 5.4 s |
+
+The compiler writes an operation on an unknown value out in place, once per kind of value the program may hold. An image
+needs the most general facts, so every operation of the consumer pays for every kind: `verifyProperty` alone has 283,000
+Wasm instructions. Fixing the facts to the most general answer therefore works only inside the image.
+
+Where the 609,744 IR instructions of `length.js` come from under the general facts (counted while planning):
+
+| Operation | Share | Sites |
+|---|---:|---:|
+| call through a value | 71.0 % | 41 |
+| `new` of a value | 14.3 % | 19 |
+| read of a named property | 8.5 % | 130 |
+| read of a computed key | 2.1 % | 15 |
+| everything else | 4.1 % | |
+
+"Operations as calls" is a throwaway extension of the lifting of #7777: a site calls one shared function per operation. In
+the third column the shared functions are declared only, since an image would hold them. The compile of `length.js` ended
+in a refusal of the presentation check after emission, so its time lacks that last step (0.8 to 1.4 s in the ordinary
+compile).
+
+The same lifting in ordinary programs, without an image (one series, load about 8, first compile in a fresh process):
+
+| Program | CPU in place | CPU lifted | Bytes in place | Bytes lifted |
+|---|---:|---:|---:|---:|
+| `PlainTime/length.js` (Temporal undefined) | 11.5 s | 10.7 s | 298,636 | 256,402 |
+| `Array/prototype/slice/create-species.js` | 6.1 s | 5.0 s | 151,159 | 142,387 |
+| `Map/prototype/forEach/iterates-values-added-after-foreach-begins.js` | 5.2 s | 3.9 s | 130,052 | 123,729 |
+| `Object/defineProperty/15.2.3.6-4-100.js` | 10.7 s | 8.1 s | 299,039 | 256,934 |
+
+The outcome of each program was the same in both forms.
+
 ## Corrections to earlier premises
 
 - The type list that was rebuilt for every instruction check cost about 2.8 of 14.2 s in a saved profile. PR 8398
