@@ -69,7 +69,10 @@ the inherited `constructor`, `instanceof` it and the tag were silently wrong for
 its own. `bind` now links the target's, where the program can hold such a function (`holdsOtherFunctionPrototypes`, the
 one place that says so): the three kinds, a derived class, an Error constructor (`TypeError.bind(null)`: %Error%), which a
 `catch` or a promise's rejection reaches too, and a TypedArray's (%TypedArray%). Other programs with `bind` keep their
-bytes; one with an ordinary function that names an Error constructor, catches or uses promises pays about 500 bytes. A Proxy as the target stays the run-time abort "call of a Proxy" it was, so its `getPrototypeOf` trap is not
+bytes. The link costs, measured on one small program each: +504 bytes with only ordinary functions where the program names
+an Error constructor (or reads a caught error, or uses promises), +394 with an async function, +594 with a generator, +219
+with a derived class. A narrower condition would leave `e.constructor.bind(null)` silently wrong.
+A Proxy as the target stays the run-time abort "call of a Proxy" it was, so its `getPrototypeOf` trap is not
 skipped silently.
 
 **What still stops.** 9 of the 18 files in `built-ins/AsyncFunction` read `.constructor` straight off a function literal, which
