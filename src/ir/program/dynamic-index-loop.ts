@@ -59,16 +59,16 @@ export const indexLoop = (
   direction: Direction = UP,
 ): IrInstr[] => count(b, b.slot(name, INDEX), start, end, direction, body);
 
-/** Visit each argument in a caller vector, passing the value and its index. */
+/** Visit each argument in a caller vector from the index `start` on, passing the value and its index. */
 export function forEachArgument(
   b: Builders,
   name: string,
   vector: IrValueId,
-  zero: IrValueId,
+  start: IrValueId,
   count: IrValueId,
   visit: (value: IrValueId, index: IrValueId) => IrInstr[],
 ): IrInstr[] {
-  return indexLoop(b, name, zero, count, (index) => {
+  return indexLoop(b, name, start, count, (index) => {
     const value = b.fresh();
     return [closureCall(IR_CLOSURE_ARGUMENT, [vector, index], value), ...visit(value, index)];
   });
@@ -76,20 +76,21 @@ export function forEachArgument(
 
 /**
  * The arguments of a built-in's call (`args`, or the caller's vector where the realm's built-in caller made it): their
- * `count` into the Number `count`, and `each`, the visit of every one with its index after the count.
+ * `count` into the Number `count`, and `each`, the visit of every one from the position `first` on with its index, after
+ * the count.
  */
-export function callArguments(b: Builders, name: string, call: BuiltinCall, count: IrValueId) {
+export function callArguments(b: Builders, name: string, call: BuiltinCall, count: IrValueId, first = 0) {
   const { args, argumentVector } = call;
   return {
     count: argumentCountOf(call, count),
     each: (visit: (value: IrValueId, index: IrValueId) => IrInstr[]): IrInstr[] => {
       if (argumentVector === undefined)
-        return args.flatMap((value, position) => {
+        return args.slice(first).flatMap((value, position) => {
           const index = b.fresh();
-          return [numberConst(position, index), ...visit(value, index)];
+          return [numberConst(first + position, index), ...visit(value, index)];
         });
-      const zero = b.fresh();
-      return [numberConst(0, zero), ...forEachArgument(b, name, argumentVector, zero, count, visit)];
+      const start = b.fresh();
+      return [numberConst(first, start), ...forEachArgument(b, name, argumentVector, start, count, visit)];
     },
   };
 }

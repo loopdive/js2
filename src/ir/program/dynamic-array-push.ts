@@ -22,6 +22,23 @@ interface Place {
 }
 type PlaceOf = (b: ObjectStaticBuilders, object: IrValueId, length: IrValueId, count: IrValueId) => Place;
 
+/** Sets each argument `given` visits on `object`, in order, at `start` plus its position in the call. */
+export const setArguments = (
+  b: ObjectStaticBuilders,
+  method: string,
+  object: IrValueId,
+  start: IrValueId,
+  given: ReturnType<typeof callArguments>,
+): IrInstr[] =>
+  given.each((value, position) => {
+    const [index, key] = [b.fresh(), b.fresh()];
+    return [
+      { kind: "binary", op: "f64.add", lhs: start, rhs: position, result: index, resultType: F64 },
+      ...indexKey(b, index, key),
+      ...setOrThrow(b, method, object, key, value),
+    ];
+  });
+
 /**
  * Array.prototype.push (§23.1.3.23), and (#8512) unshift: `method` Sets its arguments at the indices from `placeOf` on,
  * in order, then `length`, and answers the new length; a length past 2^53 - 1 is the TypeError before any Set. A call
@@ -38,18 +55,6 @@ export const insertArguments =
       (r: IrValueId): IrInstr[] => {
         const [length, count, end, max, fits] = Array.from({ length: 5 }, b.fresh);
         const read = lengthOfArrayLike(b, instr, object, length);
-        const setArguments = (): IrInstr[] => {
-          const place = placeOf(b, object, length, count);
-          const setAt = (value: IrValueId, position: IrValueId): IrInstr[] => {
-            const [index, key] = [b.fresh(), b.fresh()];
-            return [
-              { kind: "binary", op: "f64.add", lhs: place.start, rhs: position, result: index, resultType: F64 },
-              ...indexKey(b, index, key),
-              ...setOrThrow(b, method, object, key, value),
-            ];
-          };
-          return [...place.instrs, ...given.each(setAt)];
-        };
         const given = callArguments(b, `${method} index`, call, count);
         return [
           ...read.instrs,
@@ -59,11 +64,15 @@ export const insertArguments =
           { kind: "binary", op: "f64.le", lhs: end, rhs: max, result: fits, resultType: BOOLEAN },
           b.branch(
             fits,
-            (s) => [
-              ...setArguments(),
-              ...setLength(b, instr, method, object, read.key, end),
-              b.intrinsic(instr, "js.number.box", [end], s),
-            ],
+            (s) => {
+              const place = placeOf(b, object, length, count);
+              return [
+                ...place.instrs,
+                ...setArguments(b, method, object, place.start, given),
+                ...setLength(b, instr, method, object, read.key, end),
+                b.intrinsic(instr, "js.number.box", [end], s),
+              ];
+            },
             (s) => typeErrorAnswer(b, instr, `Array.prototype.${method} would make the length exceed 2^53 - 1`, s),
             r,
             CARRIER,

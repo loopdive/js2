@@ -21,7 +21,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BOOLEAN, F64, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /** Moves the element of `object` at the index `from` to `to`; a hole moves as the deletion of what `to` held. */
-function moveElement(
+export function moveElement(
   b: ObjectStaticBuilders,
   method: string,
   object: IrValueId,
