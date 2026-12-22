@@ -126,7 +126,7 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
         else scope.set(binding.name, { kind: "local", value: received.value, type: binding.type });
       });
       // A coroutine is no object a program reads: its frame starts from a null-prototype object, so that the frame's
-      // object is made without the read of `prototype` a generator function's is made with (§27.5.3.1).
+      // object is made without the read of `prototype` a generator function's is made with (§15.5.2).
       builder.emitGenStart(
         lowering.kind !== "generator"
           ? builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }))!
@@ -152,8 +152,8 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
 
 /**
  * Run `bind`, the parameter binding of `fn`'s entry. (#8421) No `await` can suspend it, so an async function's runs before
- * its coroutine starts, but its throw rejects the function's promise (§27.7.5.1) instead of leaving the call; a
- * generator's, sync or async, does leave it (§27.5.3.1, §27.6.3.1).
+ * its coroutine starts, but its throw rejects the function's promise (§15.8.4, §15.9.3) instead of leaving the call; a
+ * generator's, sync or async, does leave it (§15.5.2, §15.6.2).
  */
 export function bindFrameEntry(fn: ts.Node, builder: IrFunctionBuilder, bind: () => void): void {
   if (!asyncEntryCanThrow(fn)) {

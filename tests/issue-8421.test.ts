@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8421 — a throw of an async function's parameter binding rejects its promise (§27.7.5.1); a generator's leaves the
-// call. Each program prints as node does, a settled promise with the number of its microtask (`TICKS`).
+// #8421 — a throw of an async function's parameter binding rejects its promise (§15.8.4, §15.9.3); a generator's leaves the
+// call (§15.5.2, §15.6.2). Each program prints as node does, a settled promise with the number of its microtask (`TICKS`).
 import { afterEach, it, vi } from "vitest";
 import { TICKS, printsAsNode } from "./helpers/prepared-print-agreement.js";
 
@@ -20,6 +20,12 @@ on("earlier", (async function (g = 3, f = () => g) { await 0; return f() + g; })
 var t = async function (a = boom()) { print("body"); return a; }; on("throws", t()); on("passed", t(2));
 var w = async function (a = 1) { a += 1; await 0; return a; }; on("reassigned", w());
 print("sync"); ticks(6);`,
+);
+
+agrees(
+  "a default's closure over an earlier parameter outlives the binding that throws",
+  `${BOOM}var keep; var f = async (a, g = (keep = function () { return a; }), b = boom()) => a;
+on("throws", f(3)); print(keep()); ticks(4);`,
 );
 
 agrees(
