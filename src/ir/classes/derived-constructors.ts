@@ -2,9 +2,9 @@
 /**
  * (#8167) A derived class's [[Construct]] on the Prepared path (§10.2.2 with [[ConstructorKind]] derived): its
  * function object's trampoline (`function-declaration-values.ts`) holds the class's heritage, read once at its
- * definition (`class-values.ts`), as its one capture. The constructor's [[Prototype]] is linked to the same value
- * (`__ir_class_heritage`), and the realm makes no source closure's [[Prototype]] writable, so the capture is
- * GetSuperConstructor's answer (§13.3.7.2).
+ * definition (`class-values.ts`), as its first capture; the second is (#8356) the class's record, where it has one. The
+ * constructor's [[Prototype]] is linked to the heritage too (`__ir_class_heritage`), and the realm makes no source
+ * closure's [[Prototype]] writable, so the capture is GetSuperConstructor's answer (§13.3.7.2).
  *
  * `new` makes the new object from new.target's `prototype` before the trampoline runs (`dynamicConstruct`), the one
  * OrdinaryCreateFromConstructor the base of the chain would make; `super(…)` hands it to the parent as its `this`
@@ -30,8 +30,8 @@ import { throwRealmError } from "../functions/function-object-lowering.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { evaluatesFieldKeys } from "../../shared/class-syntax.js";
-import type { IrFuncRef } from "../core/value-references.js";
 import { emitRecord, recordSlot, setRecordSlot } from "../objects/realm-record.js";
+import { runInitializer } from "./class-initializers.js";
 import type { ClassValueResolver } from "./class-values.js";
 import { DERIVED_RESULT_HELPER, SUPER_CONSTRUCT_HELPER } from "../program/dynamic-realm-calls.js";
 
@@ -129,14 +129,6 @@ export function derivedSuperCall(
   }
   return value;
 }
-
-/** Run a class's initializer unit on `receiver`, with the class's record where it has one. */
-export const runInitializer = (
-  builder: IrFunctionBuilder,
-  unit: IrFuncRef,
-  receiver: IrValueId,
-  classRecord: IrValueId | undefined,
-) => builder.emitCall(unit, classRecord === undefined ? [receiver] : [receiver, classRecord], null);
 
 /**
  * The trampoline's [[Construct]] of a derived class with a `constructor`: its unit's `call` with the frame, then the

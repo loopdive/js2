@@ -92,7 +92,13 @@ nothing reads and that only declares `#x;` defines nothing observable and compil
 of them `language/identifiers/*-class*.js`) are such classes with a private field and one is with an auto-accessor, and
 counting those as fields would refuse them. The lowering of each kind removes its half of the exemption.
 
-Known gaps, each refused by name or with its own issue: a field defined on a Proxy (#8404); a block's, loop's or
+Second review, 2026-12-22: `isErasedField` (`shared/class-syntax.ts`) is the one answer that a TypeScript `declare` or
+`abstract` field defines nothing, evaluates no key and refuses nothing. An instance field of a derived class is defined
+by the whole `Object.defineProperty`, since the base constructor may return any object (#8404). `classInitializerOf`
+is the one step from a unit to its initializer, `leadingEnvironment` binds the unit's parameters with the other leading
+ones, and `makeUnitSynthetic` makes both synthetic functions.
+
+Known gaps, each refused by name or with its own issue: a member's read of a shadowed `NaN` (#8453); a block's, loop's or
 `catch`'s lexical binding read from an initializer of a class expression at the top level (a member's read of one is
 refused on main too; the closure form of #8421 is the remedy for both).
 
@@ -127,7 +133,7 @@ that passed there with `class` in its path and every 40th other passing file.
 
 What still blocks the 475: 170 an instance field's computed key (#8356), 45 a direct `eval` in an initializer, 27 a
 `const f = function () {}` read from another unit or module-init chunk (not class code: a plain function that reads one
-fails on main too), 8 a class inside a function (#7842), and single causes: a field defined on a Proxy (#8404), `super`
+fails on main too), 8 a class inside a function (#7842), and single causes: a field defined on a Proxy (#8404, fixed since), `super`
 or an indirect `eval` in an initializer, `in` over a module binding, a string element access after ASI.
 
 `tests/issue-7500-…` (1 case), `tests/issue-3522-super-accessor` (4), `tests/issue-3522-private-method-call-sites` (2)

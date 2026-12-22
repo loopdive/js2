@@ -16,7 +16,8 @@
  * path), the home is mutable and untagged, and a call of the name reads it: the call planner plans no direct call of a
  * reassigned declaration (`imported-functions.ts`).
  */
-import { defaultDerivedConstruction, derivedConstruction, runInitializer } from "../classes/derived-constructors.js";
+import { runInitializer } from "../classes/class-initializers.js";
+import { defaultDerivedConstruction, derivedConstruction } from "../classes/derived-constructors.js";
 import { readsAmbientThisGlobal } from "../../shared/body-references-own-this.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";

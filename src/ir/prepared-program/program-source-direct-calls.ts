@@ -16,8 +16,7 @@ import { irDynamic, type IrType } from "../core/types.js";
 import type { IrDirectCallSignature, IrDirectCallLoweringPlan } from "../ast-lowering-plans.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
-import { classInitializerCode } from "../classes/class-initializers.js";
-import { classInitializerPlacement } from "../../shared/class-syntax.js";
+import { classInitializerCode, classInitializerOf } from "../classes/class-initializers.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import {
   makeIrIdentityImportedFunctionResolver,
@@ -149,11 +148,10 @@ export function prepareSourceDirectCalls(
   }
   for (const unit of identity.inventory.terminalUnits) {
     const declaration = identity.declarationByUnitId.get(unit.id);
-    const placement = classInitializerPlacement(unit.kind);
-    if (placement) {
+    const initializer = classInitializerOf(identity, unit);
+    if (initializer) {
       diagnostic.active = unit.id;
-      const code = classInitializerCode({ node: declaration as ts.ClassLikeDeclaration, placement });
-      for (const initializer of code) visit(unit.id, initializer, true);
+      for (const code of classInitializerCode(initializer)) visit(unit.id, code, true);
       continue;
     }
     // (#7840) The call graph plans no call in a class member's body: every call by name there is planned here.

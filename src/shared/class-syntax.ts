@@ -21,6 +21,13 @@ export const isStaticElement = (member: ts.ClassElement): boolean =>
 export type ClassPlacement = "instance" | "static";
 
 /**
+ * (#8336) A field of a TypeScript class that JavaScript does not have: `declare` or `abstract`, which defines nothing
+ * and evaluates neither its key nor its initializer.
+ */
+export const isErasedField = (field: ts.PropertyDeclaration): boolean =>
+  (ts.getCombinedModifierFlags(field) & (ts.ModifierFlags.Ambient | ts.ModifierFlags.Abstract)) !== 0;
+
+/**
  * (#8336) The fields a class defines, in order: at `placement`, what the initializer unit of that placement runs. A
  * private field or an auto-accessor without an initializer is none until it has a lowering: a class that uses one is
  * refused at select, and in a class nothing reads it defines nothing that can be observed.
@@ -29,6 +36,7 @@ export function classFields(node: ts.ClassLikeDeclaration, placement?: ClassPlac
   return node.members.filter(
     (member): member is ts.PropertyDeclaration =>
       ts.isPropertyDeclaration(member) &&
+      !isErasedField(member) &&
       (placement === undefined || isStaticElement(member) === (placement === "static")) &&
       (member.initializer !== undefined ||
         !(ts.isPrivateIdentifier(member.name) || ts.isAutoAccessorPropertyDeclaration(member))),
@@ -47,9 +55,16 @@ export function evaluatedKey(name: ts.PropertyName): ts.Expression | undefined {
   return literal ? undefined : expression;
 }
 
-/** (#8356) Whether a class's definition evaluates the key of a field, which its record keeps for the initializers. */
+/**
+ * (#8356) The computed key a class's definition evaluates for a field, which its record keeps for the initializers: an
+ * auto-accessor's without an initializer too, which {@link classFields} leaves out.
+ */
+export const evaluatedFieldKey = (member: ts.ClassElement): ts.Expression | undefined =>
+  ts.isPropertyDeclaration(member) && !isErasedField(member) ? evaluatedKey(member.name) : undefined;
+
+/** (#8356) Whether a class's definition evaluates the key of a field, so its evaluation makes a record. */
 export const evaluatesFieldKeys = (node: ts.ClassLikeDeclaration): boolean =>
-  classFields(node).some((field) => evaluatedKey(field.name) !== undefined);
+  node.members.some((member) => evaluatedFieldKey(member) !== undefined);
 
 /** (#8336) The placement of a class's initializer unit; none for a unit of any other kind. */
 export function classInitializerPlacement(kind: IrUnitKind): ClassPlacement | undefined {

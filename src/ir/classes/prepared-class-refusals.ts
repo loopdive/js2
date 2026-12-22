@@ -27,8 +27,8 @@ import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-v
 import {
   classFields,
   evaluatedKey,
-  evaluatesFieldKeys,
   isClassDefinition,
+  isErasedField,
   isStaticElement,
 } from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
@@ -189,7 +189,7 @@ const unitsOnly = (
 ): ClassBindingReads | undefined =>
   node.members.some(isClassMemberDeclaration) ||
   classFields(node, "static").length > 0 ||
-  evaluatesFieldKeys(node) ||
+  classFields(node).some(({ name }) => evaluatedKey(name)) ||
   identity.classInitializersByDeclaration.has(node) ||
   classHeritage(node)
     ? { reads: [], written: false }
@@ -214,10 +214,10 @@ function misplaced(node: ts.ClassLikeDeclaration, identity: IrPlanningIdentityCo
   return "defined inside a function or class";
 }
 
-/** A member the value path does not define yet; a TypeScript signature or index signature defines nothing. */
+/** A member the value path does not define yet; a TypeScript signature, index signature or erased field defines nothing. */
 function memberRefusal(member: ts.ClassElement): string | undefined {
   if (ts.isSemicolonClassElement(member) || ts.isIndexSignatureDeclaration(member)) return undefined;
-  if (ts.isPropertyDeclaration(member)) return fieldRefusal(member);
+  if (ts.isPropertyDeclaration(member)) return isErasedField(member) ? undefined : fieldRefusal(member);
   if (ts.isClassStaticBlockDeclaration(member)) return "a static block";
   if (!ts.isMethodDeclaration(member) && !ts.isAccessor(member) && !ts.isConstructorDeclaration(member))
     return `a ${ts.SyntaxKind[member.kind]}`;

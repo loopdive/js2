@@ -5,7 +5,13 @@
 // field under that key: the class's record holds it (`realm-record.ts`), per evaluation of the class. Each compile
 // takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  refusal,
+  runnerOptions,
+  runPrepared,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -53,7 +59,54 @@ var N = class { [n] = 1; [-0] = 2; [o] = 3; [null] = 4; };
 var a = new N(), b = new N();
 var out = r.join() + "|" + Object.keys(a).join(".") + "|" + conversions + (b.o + b["3.5"] + b[0] + b["null"]);`,
   ],
+  [
+    // §7.3.32 DefineField step 7: CreateDataPropertyOrThrow(receiver), whatever object the base constructor returned.
+    "a computed key on the object a base constructor returns: a frozen one, a String object, a Proxy",
+    `var r = [], trap = [], k = "x", l = "length";
+class P { constructor(a) { return a; } }
+class F extends P { [k] = 1; }
+class L extends P { [l] = 9; }
+function attempt(f) { try { r.push(f()); } catch (e) { r.push(e.constructor.name); } }
+var s = new String("");
+attempt(() => new F({}).x);
+attempt(() => new F(Object.freeze({})).x);
+attempt(() => new F(s).x);
+attempt(() => new L(s).length);
+var p = new Proxy({}, { defineProperty(t, key, d) { trap.push(key, d.value); return Reflect.defineProperty(t, key, d); } });
+attempt(() => new F(p).x);
+var out = r.concat(trap).join();`,
+  ],
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
+
+it(
+  "aborts instead of overwriting a character of a String object under a computed key",
+  async () => {
+    const source = `var k = "0";
+class P { constructor(a) { return a; } }
+class D extends P { [k] = "q"; }
+try { new D(new String("ab")); } catch (e) {}`;
+    await abortsAtRunTime(
+      source,
+      runnerOptions(),
+      "an own-property operation on a String object with a key that may be an index",
+    );
+  },
+  SLOW,
+);
+
+it(
+  "evaluates the key of an auto-accessor without an initializer in a class nothing reads, and none of an erased field",
+  async () => {
+    // §15.7.14 step 27: every ClassElement is evaluated, and with it its ClassElementName; TypeScript erases `declare`.
+    const source = `var log = [];
+class C { static accessor [(log.push("static"), "x")]; accessor [(log.push("instance"), "y")]; }
+class D { [(log.push("field"), "a")] = 1; declare [(log.push("erased"), "b")]: number; }
+log.push(Object.keys(new D()));
+if (log.join() !== "static,instance,field,a") throw new Error(log.join());`;
+    expect(await runPrepared(source, { ...runnerOptions(), fileName: "test.ts" })).toBe("returned");
+  },
+  SLOW,
+);
 
 it.each([
   [
