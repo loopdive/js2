@@ -160,5 +160,38 @@ were missing from its pinned list (`%Array.prototype.toLocaleString%`, `%Symbol.
 `%get TypedArray.prototype.Symbol.toStringTag%`). They are added here next to their constructors, because the hook
 runs every changed root test.
 
-Test: `tests/issue-8332-prepared-uint8array-base64-hex.test.ts` (7 batched programs, expectations compared with
+Test: `tests/issue-8332-prepared-uint8array-base64-hex.test.ts` (9 batched programs, expectations compared with
 Bun 1.4.4).
+
+## Review (lane-builtins, 2026-12-22): REQUEST CHANGES, all addressed
+
+Measured with `.tmp/probe.mts` (strict Prepared path, standalone, no harness) on 2026-12-22, against a copy of
+main 14342e0bf5, the main merged into this branch.
+
+1. **Regression, fixed.** `Object.getOwnPropertyNames` and `Reflect.ownKeys` of `Uint8Array` or
+   `Uint8Array.prototype` trapped (`unmodelled:%Uint8Array.prototype%`) unless the program spelled all six names.
+   The two owners now pin their functions in `pinDataMethods`' `static` mode, which holds all of them where a query
+   of all keys can reach the owner. That mode knew `js.object.own-names` only; it now also knows
+   `js.object.own-keys` (`WHOLE_KEY_QUERIES`), which the other families in that mode gain too:
+   `Reflect.ownKeys(Object)` trapped on main and now answers.
+2. **Bytes, fixed.** The three text contracts are reserved only in a realm that holds one of the six functions
+   (`reserveNativeRealmBuffers`, `uint8ArrayText`). `var t = new Int8Array(2); t[0] = 1;` is 61,363 bytes on main
+   and 61,363 bytes here (65,026 before the fix).
+3. **Proxy as options, fixed.** The options argument is tested once (`optionsObject`, a Proxy is an Object) and each
+   option is read by `proxyGet` where the argument is a Proxy. A revoked Proxy takes the same route as `proxy.x`;
+   it has no test, because `Proxy.revocable` cannot be called on this path on main either (run-time abort).
+4. `HEX` is a form with a fixed alphabet and no option; an option carries its name once.
+5. One test of the argument and both Gets under it (`selected`): the TypeError still precedes the first Get, and the
+   order alphabet, then the second option, stays.
+6. `i32Local`, `i32If`, `increment`, `equals`, `shifted` moved to `emit-idioms.ts`; `realm-typed-array-keys.ts` and
+   `realm-string-split.ts` use them instead of their copies. Left alone: `regexp-named-captures.ts`' `increment`
+   (it adds an instruction sequence, not a constant, and belongs to the RegExp lane) and `unitAt` of
+   `realm-typed-array-keys.ts` (bound to that body's locals and string layout).
+7. `settledObject` builds its status String without the key helper; `toBase64`/`toHex` no longer name the decoding
+   operations in `requires`; no line over 120 columns; the test header says where Bun differs from the specification.
+
+Cost that remains: a program with a typed array and a whole-key query on a receiver the compiler cannot resolve
+holds the six (81,765 bytes on main, 90,329 here, `.tmp/s6.js`), because that receiver may be `Uint8Array.prototype`.
+
+Tests added: the whole-key queries without the names, a program that names only `toHex`, a Proxy as options (9
+programs in the file now).

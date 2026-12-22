@@ -5,11 +5,16 @@
  */
 import type { Instr } from "../../../wasm/model/instructions.js";
 import {
+  equals,
   i32Const as i32,
+  i32If,
+  i32Local,
+  increment,
   ifEmpty,
   localGet as get,
   localSet as set,
   localSlotTable,
+  shifted,
   whileLoopInstrs,
 } from "./emit-idioms.js";
 import { BUFFER_FIELD, carrierLocal, carrierOf, field, type Definition } from "./realm-buffer-bodies.js";
@@ -17,13 +22,8 @@ import {
   ALPHABET,
   PAD,
   alphabet,
-  equals,
-  i32If,
-  i32Local,
-  increment,
   nibbleChar,
   sextetChar,
-  shifted,
   type Uint8ArrayTextOperands,
 } from "./realm-uint8-array-alphabets.js";
 

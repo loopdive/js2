@@ -4,37 +4,19 @@
  * (`realm-uint8-array-decode.ts`, `realm-uint8-array-encode.ts`): base64's two alphabets and the hexadecimal digits,
  * each way, as one translation by runs of consecutive characters.
  */
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { Instr } from "../../../wasm/model/instructions.js";
 import { UINT8_ARRAY_TEXT_ALPHABETS, type Uint8ArrayTextAlphabet } from "../../contracts/realm-buffer-family.js";
-import { i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
+import { equals, i32Const as i32, i32If, localGet as get } from "./emit-idioms.js";
 import type { TypedArrayKeyOperands } from "./realm-typed-array-keys.js";
 
 /** What these bodies read: the buffer carrier, its bytes and the realm's strings. */
 export type Uint8ArrayTextOperands = Pick<TypedArrayKeyOperands, "bufferTypeIdx" | "bytesTypeIdx" | "strings">;
 
-const I32: ValType = { kind: "i32" };
-export const i32Local = (name: string): LocalDef => ({ name, type: I32 });
 export const code = (char: string): number => char.charCodeAt(0);
 export const alphabet = (name: Uint8ArrayTextAlphabet): number => UINT8_ARRAY_TEXT_ALPHABETS.indexOf(name);
 export const PAD = code("=");
 /** The parameters every body shares after its first: the alphabet's selector. */
 export const ALPHABET = 1;
-
-export const i32If = (then: Instr[], otherwise: Instr[]): Instr => ({
-  op: "if",
-  blockType: { kind: "val", type: I32 },
-  then,
-  else: otherwise,
-});
-export const increment = (local: number, by = 1): Instr[] => [get(local), i32(by), { op: "i32.add" }, set(local)];
-export const equals = (local: number, value: number): Instr[] => [get(local), i32(value), { op: "i32.eq" }];
-export const shifted = (local: number, shift: number, mask: number): Instr[] => [
-  get(local),
-  i32(shift),
-  { op: "i32.shr_u" },
-  i32(mask),
-  { op: "i32.and" },
-];
 
 /** A run of `count` consecutive values from `first`, each answered as itself plus `delta`. */
 type Run = readonly [first: string | number, count: number, delta: number];

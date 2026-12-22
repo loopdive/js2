@@ -13,11 +13,15 @@ import type { Instr } from "../../../wasm/model/instructions.js";
 import { LAST_CHUNK_HANDLINGS, type LastChunkHandling } from "../../contracts/realm-buffer-family.js";
 import {
   f64Const as f64,
+  equals,
   i32Const as i32,
+  i32Local,
+  increment,
   ifEmpty,
   localGet as get,
   localSet as set,
   localSlotTable,
+  shifted,
   whileLoopInstrs,
 } from "./emit-idioms.js";
 import { BUFFER_FIELD, carrierLocal, carrierOf, field, type Definition } from "./realm-buffer-bodies.js";
@@ -25,12 +29,8 @@ import {
   ALPHABET,
   PAD,
   alphabet,
-  equals,
-  i32Local,
-  increment,
   nibbleOf,
   sextetOf,
-  shifted,
   translated,
   type Uint8ArrayTextOperands,
 } from "./realm-uint8-array-alphabets.js";

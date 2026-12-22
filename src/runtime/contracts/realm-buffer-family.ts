@@ -101,7 +101,7 @@ export type LastChunkHandling = (typeof LAST_CHUNK_HANDLINGS)[number];
  * [[Bytes]] under a maximum length (-1 where its [[Error]] is a SyntaxError) and, writing them into a Uint8Array of
  * that maximum length, its [[Read]]; and the encoding of a Uint8Array's bytes.
  */
-const UINT8_ARRAY_TEXT_CONTRACTS = [
+export const UINT8_ARRAY_TEXT_CONTRACTS = [
   "js.object.uint8-array-decoded-length",
   "js.object.uint8-array-decode",
   "js.object.uint8-array-encode",
@@ -194,12 +194,10 @@ export const TYPED_ARRAY_BASE_IDS: readonly string[] = Object.freeze([
   ...["TypedArray", ...TYPED_ARRAY_CONSTRUCTORS].flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
   ...TYPED_ARRAY_GETTER_IDS,
 ]);
-/** The TypedArray rows that hold functions as data properties: a realm holds each function as the program reads it. */
-export const TYPED_ARRAY_FUNCTION_OWNERS: readonly string[] = Object.freeze([
-  TYPED_ARRAY_ID,
-  TYPED_ARRAY_PROTOTYPE_ID,
-  "%Uint8Array%",
-  "%Uint8Array.prototype%",
+/** (#8332) Uint8Array's own functions: a realm holds each as the program reads it, and their bodies with any of them. */
+export const UINT8_ARRAY_FUNCTION_IDS: readonly string[] = Object.freeze([
+  ...UINT8_ARRAY_STATICS.map((name) => `%Uint8Array.${name}%`),
+  ...UINT8_ARRAY_METHODS.map((name) => `%Uint8Array.prototype.${name}%`),
 ]);
 /**
  * Every row of the TypedArrays: the base, (#8070) %TypedArray.prototype%'s methods, (#8098) %TypedArray%'s statics and
@@ -209,6 +207,5 @@ export const TYPED_ARRAY_ROW_IDS: readonly string[] = Object.freeze([
   ...TYPED_ARRAY_BASE_IDS,
   ...TYPED_ARRAY_STATICS.map((name) => `%TypedArray.${name}%`),
   ...TYPED_ARRAY_METHODS.map((name) => `%TypedArray.prototype.${name}%`),
-  ...UINT8_ARRAY_STATICS.map((name) => `%Uint8Array.${name}%`),
-  ...UINT8_ARRAY_METHODS.map((name) => `%Uint8Array.prototype.${name}%`),
+  ...UINT8_ARRAY_FUNCTION_IDS,
 ]);

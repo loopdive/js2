@@ -16,6 +16,7 @@ import {
   BUFFER_ACCESSORS,
   BUFFER_CONTRACTS,
   TYPED_ARRAY_CONTRACTS,
+  UINT8_ARRAY_TEXT_CONTRACTS,
   TYPED_ARRAY_ELEMENTS,
   bufferGetterId,
   type BufferAccessorOwner,
@@ -164,7 +165,7 @@ interface TypedArrayFunctions {
 export interface NativeRealmBuffers {
   readonly carrier: TypeReservation;
   readonly bytes: TypeReservation;
-  /** The contracts the realm serves: the buffers', and the TypedArrays' where it holds them. */
+  /** The contracts the realm serves: the buffers', the TypedArrays' where it holds them, Uint8Array's text likewise. */
   readonly contracts: Readonly<Partial<Record<BufferFamilyContract, FunctionReservation>>>;
   /** The getters' functions by catalog id: the kernel's `algorithms`. */
   readonly algorithms: Readonly<Record<string, FunctionReservation>>;
@@ -175,7 +176,10 @@ export function reserveNativeRealmBuffers(
   tx: PhysicalModuleReservations,
   key: string,
   object: TypeReservation,
-  holdsTypedArrays: boolean,
+  {
+    typedArrays: holdsTypedArrays,
+    uint8ArrayText,
+  }: { readonly typedArrays: boolean; readonly uint8ArrayText: boolean },
 ): NativeRealmBuffers {
   const shape = object.object;
   if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== BUFFER_FIELD.data)
@@ -205,7 +209,10 @@ export function reserveNativeRealmBuffers(
       params: [...params],
       results: [...results],
     });
-  const contracts = [...BUFFER_CONTRACTS, ...(holdsTypedArrays ? TYPED_ARRAY_CONTRACTS : [])];
+  // (#8332) Only Uint8Array's own functions call the text contracts: a realm that holds none reserves none.
+  const reached = (name: TypedArrayContract): boolean =>
+    uint8ArrayText || !UINT8_ARRAY_TEXT_CONTRACTS.some((text) => text === name);
+  const contracts = [...BUFFER_CONTRACTS, ...(holdsTypedArrays ? TYPED_ARRAY_CONTRACTS.filter(reached) : [])];
   const owners: BufferAccessorOwner[] = [
     "ArrayBuffer",
     "DataView",
@@ -297,7 +304,8 @@ export function fillNativeRealmBuffers(
     },
     undecidedKey: typed.undecidedKey.handle,
   };
-  for (const name of TYPED_ARRAY_CONTRACTS) fill(buffers.contracts[name], TYPED_ARRAY_BODIES[name](typedOperands));
+  for (const name of TYPED_ARRAY_CONTRACTS)
+    if (buffers.contracts[name]) fill(buffers.contracts[name], TYPED_ARRAY_BODIES[name](typedOperands));
   fill(
     buffers.algorithms[bufferGetterId("TypedArray", "Symbol.toStringTag")],
     buildTypedArrayNameGetter(typedOperands),

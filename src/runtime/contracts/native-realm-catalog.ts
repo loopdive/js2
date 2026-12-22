@@ -1756,10 +1756,13 @@ const typedArrayStatics: readonly Method[] = TYPED_ARRAY_STATICS.map((name) => [
   ["IsConstructor", "TypedArrayCreate"],
 ]);
 /** (#8332) §23.3: the statics and the prototype methods only Uint8Array has, its bytes' base64 and hex forms. */
-const textForms = (lengths: Readonly<Record<string, number>>, requires: readonly string[]): readonly Method[] =>
-  Object.entries(lengths).map(([name, length]) => [name, length, requires]);
-const uint8ArrayStatics = textForms(UINT8_ARRAY_STATIC_LENGTHS, ["GetOptionsObject", "FromBase64", "FromHex"]);
-const uint8ArrayMethods = textForms(UINT8_ARRAY_METHOD_LENGTHS, ["ValidateUint8Array", "FromBase64", "FromHex"]);
+const textForms = (lengths: Readonly<Record<string, number>>, receiver: readonly string[]): readonly Method[] =>
+  Object.entries(lengths).map(([name, length]) => {
+    const decoding = name.startsWith("to") ? [] : [name.endsWith("Hex") ? "FromHex" : "FromBase64"];
+    return [name, length, [...receiver, ...(name.endsWith("Base64") ? ["GetOptionsObject"] : []), ...decoding]];
+  });
+const uint8ArrayStatics = textForms(UINT8_ARRAY_STATIC_LENGTHS, []);
+const uint8ArrayMethods = textForms(UINT8_ARRAY_METHOD_LENGTHS, ["ValidateUint8Array"]);
 /** (#8168) §25.1.5.1: ArrayBuffer.isView reads only its argument's internal slots. */
 const isView: readonly Method[] = [[ARRAY_BUFFER_IS_VIEW, 1, []]];
 /**

@@ -18,7 +18,8 @@ import {
   TYPED_ARRAY_CONTRACTS,
   BUFFER_GETTER_IDS,
   TYPED_ARRAY_BASE_IDS,
-  TYPED_ARRAY_FUNCTION_OWNERS,
+  TYPED_ARRAY_ID,
+  TYPED_ARRAY_PROTOTYPE_ID,
   TYPED_ARRAY_ROW_IDS,
   DATE_ID,
   DATE_PROTOTYPE_ID,
@@ -336,6 +337,8 @@ const OBJECT_PROTOTYPE: PinnedPrototype = {
   creates: (use) => intrinsicOf(use) === "%Object%",
   always: [],
 };
+/** (#8332) The contracts that answer every own key of an object, a non-enumerable method's too. */
+const WHOLE_KEY_QUERIES: ReadonlySet<string> = new Set(["js.object.own-names", "js.object.own-keys"]);
 /** Which callable properties (#8150 and accessor functions) a named read, computed descriptor or whole-key query can observe. */
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
@@ -350,7 +353,7 @@ function pinDataMethods(uses: readonly Use[]) {
         ? computed.length > 0
         : mode === "static" &&
           (computed.some(addresses) ||
-            uses.some((use) => use.feature === "js.object.own-names" && addresses(use)) ||
+            uses.some((use) => WHOLE_KEY_QUERIES.has(use.feature) && addresses(use)) ||
             (id === MATH_ID &&
               uses.some(
                 (use) => use.feature === "js.object.for-in-keys" || use.feature === "js.object.descriptors-define",
@@ -571,9 +574,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     members: TYPED_ARRAY_ROW_IDS,
     contracts: new Set(TYPED_ARRAY_CONTRACTS),
     base: [...BUFFER_BASE, ...TYPED_ARRAY_BASE_IDS],
+    // Uint8Array's own six also where a query of all its keys can reach their owner, whose row lists them.
     pinned: (uses) => {
       const methods = pinDataMethods(uses);
-      return TYPED_ARRAY_FUNCTION_OWNERS.flatMap((id) => methods(id, "computed"));
+      return [
+        ...[TYPED_ARRAY_ID, TYPED_ARRAY_PROTOTYPE_ID].flatMap((id) => methods(id, "computed")),
+        ...["%Uint8Array%", "%Uint8Array.prototype%"].flatMap((id) => methods(id, "static")),
+      ];
     },
   },
   // (#7933) The keyed collections, as the wrapper families: each constructor the IR reads, alone; its prototype and

@@ -3,7 +3,9 @@
 // #8332 — on the Prepared path a Uint8Array has its ES2026 text forms (§23.3): Uint8Array.fromBase64 and .fromHex, and
 // Uint8Array.prototype's setFromBase64, setFromHex, toBase64 and toHex. The expected strings are written out: this
 // repository's Node (22) has no such built-in to agree with. Each was compared once with Bun 1.4.4 (JavaScriptCore),
-// 2026-12-21, which detaches through `structuredClone`.
+// 2026-12-21, which detaches through `structuredClone`. Bun is not the authority where it differs from §23.3.3:
+// `new Uint8Array(3).setFromBase64("ZXhh$$$")` there throws the SyntaxError, where the specification stops at the
+// full target with { read: 4, written: 3 } before it reads the "$". No expected string here depends on that case.
 // Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, it, vi } from "vitest";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -172,6 +174,35 @@ var out = [describe(Uint8Array, "fromBase64"), describe(Uint8Array, "fromHex"),
       "fromBase641fromBase64true,fromHex1fromHextrue,setFromBase641setFromBase64true,setFromHex1setFromHextrue," +
         "toBase640toBase64true,toHex0toHextrue,BYTES_PER_ELEMENT+constructor+setFromBase64+setFromHex+toBase64+toHex," +
         "falsetrue,TTT",
+    ),
+  SLOW,
+);
+
+it(
+  "a program that spells none of the six names, or one, still lists every own key of Uint8Array and its prototype",
+  async () => {
+    await answers(
+      `var out = [Object.getOwnPropertyNames(Uint8Array.prototype).sort().join("+"),
+  Object.getOwnPropertyNames(Uint8Array).sort().join("+"), Reflect.ownKeys(Uint8Array.prototype).length,
+  Reflect.ownKeys(Uint8Array).length, Object.getOwnPropertyNames(Int8Array.prototype).sort().join("+")].join();`,
+      "BYTES_PER_ELEMENT+constructor+setFromBase64+setFromHex+toBase64+toHex," +
+        "BYTES_PER_ELEMENT+fromBase64+fromHex+length+name+prototype,6,6,BYTES_PER_ELEMENT+constructor",
+    );
+    await answers(`var out = new Uint8Array([171, 205]).toHex();`, "abcd");
+  },
+  SLOW,
+);
+
+it(
+  "a Proxy as the options argument answers each Get by its get trap, in order, and forwards where it has none",
+  async () =>
+    answers(
+      `var log = []; var bytes = new Uint8Array([251, 255]);
+var url = new Proxy({}, { get: function (target, key) { log.push(key); return key === "alphabet" ? "base64url" : undefined; } });
+var out = [bytes.toBase64(url), Uint8Array.fromBase64("-_8=", url).join("."),
+  new Uint8Array(2).setFromBase64("-_8=", url).written, bytes.toHex(url), log.join("+"),
+  bytes.toBase64(new Proxy({ omitPadding: 1 }, {})), bytes.toBase64(new Proxy(function () {}, {}))].join();`,
+      "-_8=,251.255,2,fbff,alphabet+omitPadding+alphabet+lastChunkHandling+alphabet+lastChunkHandling,+/8,+/8=",
     ),
   SLOW,
 );

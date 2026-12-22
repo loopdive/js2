@@ -37,7 +37,6 @@ import {
   callbackCall,
   dataObject,
   getNamed,
-  namedKey,
   operand,
   realmCall,
   typeErrorAnswer,
@@ -323,13 +322,14 @@ function settledObject(
   x: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  const state = namedKey(b, status);
+  const [text, value] = [b.fresh(), b.fresh()];
   return [
-    ...state.instrs,
+    b.text(status, text),
+    carried(text, value),
     ...dataObject(
       b,
       [
-        ["status", state.key],
+        ["status", value],
         [key, x],
       ],
       result,

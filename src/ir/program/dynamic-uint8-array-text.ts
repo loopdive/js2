@@ -7,14 +7,16 @@
  * This module writes the steps the program can observe, in the specification's order: ValidateUint8Array of the
  * receiver, the test that the argument is a String (never its ToString), GetOptionsObject and each option's Get and
  * test, the bounds test after them, and the SyntaxError after the bytes before it are written. The realm's bodies own
- * the loops over the code units and the bytes (`realm-uint8-array-decode.ts`, `realm-uint8-array-encode.ts`), where no code of the program runs. The
- * two forms differ only in their options ({@link TextForm}), so each built-in is written once for both.
+ * the loops over the code units and the bytes (`realm-uint8-array-decode.ts`, `realm-uint8-array-encode.ts`), where
+ * no code of the program runs. The two forms differ only in their options ({@link TextForm}), so each built-in is
+ * written once for both.
  */
 import {
   BASE64_ALPHABETS,
   LAST_CHUNK_HANDLINGS,
   UINT8_ARRAY_TEXT_ALPHABETS,
   type Uint8ArrayMethod,
+  type Uint8ArrayTextAlphabet,
   type Uint8ArrayStatic,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -27,28 +29,23 @@ import { incompatibleReceiver, requireReceiverBrand } from "./dynamic-builtin-me
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   dataObject,
-  getNamed,
+  namedKey,
   rangeErrorAnswer,
   realmCall,
   syntaxErrorAnswer,
   typeErrorAnswer,
   typeErrorThen,
 } from "./dynamic-realm-calls.js";
+import { proxyGet } from "./dynamic-proxy.js";
 import { allocated } from "./dynamic-typed-array-elements.js";
 import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
-import { isOrdinaryObject } from "./dynamic-value-kinds.js";
+import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
-/** The value an option selects, into `result`: read from the `options` argument, or the same in every call. */
-type Selection = (
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  options: IrValueId | undefined,
-  result: IrValueId,
-) => IrInstr[];
-/** What an option's value selects, into `result` of `type`, and what an option that is not read does. */
+/** An option: its name, the type of what its value selects, what it selects where it is not read, and `of` a value. */
 interface OptionValue {
+  readonly name: string;
   readonly type: IrType;
   readonly absent: (result: IrValueId) => IrInstr;
   readonly of: (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
@@ -63,10 +60,11 @@ const typeErrorSelection =
     typeErrorThen({ ...b, carrier: CARRIER }, message, b.unreadAnswer(instr, r, type));
 
 /**
- * An option whose value must be one of the Strings `values` (never its ToString): the position of the one it is, the
- * first for `undefined`, the TypeError for any other value.
+ * The option `name` whose value must be one of the Strings `values` (never its ToString): the position of the one it
+ * is, the first for `undefined`, the TypeError for any other value.
  */
 const oneOf = (name: string, values: readonly string[]): OptionValue => ({
+  name,
   type: I32,
   absent: (result) => i32Const(0, result),
   of: (b, instr, value, result) => {
@@ -93,80 +91,92 @@ const oneOf = (name: string, values: readonly string[]): OptionValue => ({
     );
   },
 });
-
-/** An option read by ToBoolean. */
-const TRUTHY: OptionValue = {
+const LAST_CHUNK_HANDLING = oneOf("lastChunkHandling", LAST_CHUNK_HANDLINGS);
+/** `omitPadding`, read by ToBoolean. */
+const OMIT_PADDING: OptionValue = {
+  name: "omitPadding",
   type: BOOLEAN,
   absent: (result) => booleanConst(false, result),
   of: (b, instr, value, result) => [b.intrinsic(instr, "js.value.to_boolean", [value], result)],
 };
 
 /**
- * GetOptionsObject (§23.3.1) of the `options` argument, then Get of its `name` and what the value selects: an absent
- * or `undefined` argument reads nothing and selects the first value, an object (a function too) is read, any other
- * value is the TypeError. Each option of a call tests the argument anew, so the TypeError precedes the first Get.
+ * One form of the text: its alphabet, an option the `options` argument selects or (hexadecimal, which reads no
+ * option) the one alphabet it has, and its size.
  */
-const option =
-  (name: string, selected: OptionValue): Selection =>
-  (b, instr, options, result) => {
-    if (options === undefined) return [selected.absent(result)];
-    const read: Arm = (r) => {
-      const value = b.fresh();
-      const get = getNamed(b, options, name, value);
-      return [...get.instrs, get.get, ...selected.of(b, instr, value, r)];
-    };
-    return b.kindChain(
-      instr,
-      options,
-      result,
-      (kind, r) => {
-        if (kind === "undefined") return [selected.absent(r)];
-        if (isOrdinaryObject(kind) || kind === "function") return read(r);
-        return typeErrorSelection(b, instr, "The options argument must be an object", selected.type)(r);
-      },
-      b.kinds.kindsOf(options),
-      selected.type,
-    );
-  };
-
-/** One form of the text: what selects its alphabet, the option of a decoding and of an encoding, and its size. */
 interface TextForm {
   readonly name: string;
-  readonly alphabet: Selection;
-  readonly lastChunkHandling: Selection;
-  readonly omitPadding: Selection;
+  readonly alphabet: OptionValue | Uint8ArrayTextAlphabet;
   /** The encoding writes `chars` characters for each `bytes` bytes, a last partial group's included. */
   readonly group: { readonly bytes: number; readonly chars: number };
 }
 const BASE64: TextForm = {
   name: "base64",
-  alphabet: option("alphabet", oneOf("alphabet", BASE64_ALPHABETS)),
-  lastChunkHandling: option("lastChunkHandling", oneOf("lastChunkHandling", LAST_CHUNK_HANDLINGS)),
-  omitPadding: option("omitPadding", TRUTHY),
+  alphabet: oneOf("alphabet", BASE64_ALPHABETS),
   group: { bytes: 3, chars: 4 },
 };
-/** FromHex and toHex read no option: the alphabet is theirs, and the other two are unused. */
-const HEX: TextForm = {
-  name: "hex",
-  alphabet: (_b, _instr, _options, result) => [i32Const(UINT8_ARRAY_TEXT_ALPHABETS.indexOf("hex"), result)],
-  lastChunkHandling: (_b, _instr, _options, result) => [i32Const(0, result)],
-  omitPadding: (_b, _instr, _options, result) => [booleanConst(false, result)],
-  group: { bytes: 1, chars: 2 },
-};
+const HEX: TextForm = { name: "hex", alphabet: "hex", group: { bytes: 1, chars: 2 } };
 
-/** The form's alphabet and `second` option of the `options` argument, in that order, then `then` of both. */
+/**
+ * GetOptionsObject (§23.3.1) of `options` into `present`: whether it is an Object, whose options are read (a function
+ * and a Proxy are); `undefined` reads none; any other value is the TypeError.
+ */
+function optionsObject(b: ObjectStaticBuilders, instr: IrInstr, options: IrValueId, present: IrValueId): IrInstr[] {
+  const invalid = typeErrorSelection(b, instr, "The options argument must be an object", BOOLEAN);
+  return b.answeringProxies.kindChain(
+    instr,
+    options,
+    present,
+    (kind, r) =>
+      kind === "undefined" ? [booleanConst(false, r)] : IS_OBJECT[kind] ? [booleanConst(true, r)] : invalid(r),
+    b.kinds.kindsOf(options),
+    BOOLEAN,
+  );
+}
+
+/** Get(`options`, the option's name) of the Object `options`, a Proxy's by its `get` trap, then what it selects. */
+function optionOf(b: ObjectStaticBuilders, instr: IrInstr, options: IrValueId, option: OptionValue): Arm {
+  const value = b.fresh();
+  const { key, instrs } = namedKey(b, option.name);
+  return (r) => [
+    ...instrs,
+    ...b.answeringProxies.splitKinds(
+      instr,
+      options,
+      (kind) => kind === "proxy",
+      (s) => proxyGet(b, instr, options, key, options, s),
+      () => (s) => [realmCall("js.object.get", [options, key, options], s)],
+      value,
+      CARRIER,
+    ),
+    ...option.of(b, instr, value, r),
+  ];
+}
+
+/**
+ * The form's alphabet and the option `second` of the `options` argument, in that order, then `then` of both: the
+ * argument is tested once, before the first Get.
+ */
 function selected(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   form: TextForm,
-  second: "lastChunkHandling" | "omitPadding",
+  second: OptionValue,
   options: IrValueId | undefined,
   then: (alphabet: IrValueId, option: IrValueId) => Arm,
 ): Arm {
-  const [alphabet, other] = [b.fresh(), b.fresh()];
+  const [alphabet, other, present] = [b.fresh(), b.fresh(), b.fresh()];
+  const { alphabet: first } = form;
+  if (typeof first === "string" || options === undefined) {
+    const fixed = typeof first === "string" ? UINT8_ARRAY_TEXT_ALPHABETS.indexOf(first) : 0;
+    return (r) => [i32Const(fixed, alphabet), second.absent(other), ...then(alphabet, other)(r)];
+  }
+  const read = (option: OptionValue, result: IrValueId): IrInstr =>
+    b.branch(present, optionOf(b, instr, options, option), (s) => [option.absent(s)], result, option.type);
   return (r) => [
-    ...form.alphabet(b, instr, options, alphabet),
-    ...form[second](b, instr, options, other),
+    ...optionsObject(b, instr, options, present),
+    read(first, alphabet),
+    read(second, other),
     ...then(alphabet, other)(r),
   ];
 }
@@ -238,7 +248,7 @@ function decoded(
   ];
 }
 
-/** The bytes of `source` written into the in-bounds Uint8Array `into`, as many as it holds; `read`: the code units read. */
+/** The bytes of `source` written into the in-bounds Uint8Array `into`, as many as it holds; `read`: the units read. */
 const writtenInto = (source: Source, into: IrValueId, read: IrValueId): IrInstr =>
   realmCall("js.object.uint8-array-decode", [...source, into], read);
 
@@ -262,7 +272,7 @@ const from =
         ];
       return (r) => [numberConst(Infinity, unbounded), ...decoded(b, instr, form, source, unbounded, [], filled)(r)];
     };
-    return whereString(b, instr, text, selected(b, instr, form, "lastChunkHandling", options, created))(result);
+    return whereString(b, instr, text, selected(b, instr, form, LAST_CHUNK_HANDLING, options, created))(result);
   };
 
 /**
@@ -305,7 +315,7 @@ const setFrom =
         ...decoded(b, instr, form, source, limit, write, record)(r),
       ];
     };
-    const decode = whereString(b, instr, text, selected(b, instr, form, "lastChunkHandling", options, written));
+    const decode = whereString(b, instr, text, selected(b, instr, form, LAST_CHUNK_HANDLING, options, written));
     return validateUint8Array(b, call, method, decode, result);
   };
 
@@ -336,7 +346,7 @@ const to =
           ),
         ];
       };
-    return validateUint8Array(b, call, method, selected(b, instr, form, "omitPadding", args[0], encoded), result);
+    return validateUint8Array(b, call, method, selected(b, instr, form, OMIT_PADDING, args[0], encoded), result);
   };
 
 /** Uint8Array's own statics and its prototype's own methods, each over a call the callee's identity answers. */
