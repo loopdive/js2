@@ -30,7 +30,6 @@ import {
 } from "./helpers/native-bigint-carrier-fixture.js";
 import {
   PRIMITIVE_WRAPPER_KINDS as kinds,
-  PRIMITIVE_WRAPPER_DATA_FIELD,
   type PrimitiveWrapperKind,
 } from "../src/runtime/wasmgc/values/primitive-wrapper-layouts.js";
 import {
@@ -38,6 +37,10 @@ import {
   reserveNativePrimitiveWrapperLayouts,
   requireNativePrimitiveWrapperLayouts,
 } from "../src/backend/wasmgc/resources/native-primitive-wrapper-layouts.js";
+import { OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
+
+/** The wrapper's payload follows the ordinary object's fields. */
+const WRAPPER_DATA_FIELD = OBJECT_FIELD.nextSeq + 1;
 
 const ext: ValType = { kind: "externref" },
   i32: ValType = { kind: "i32" };
@@ -144,7 +147,7 @@ function runtime(offset: boolean) {
         { op: "local.get", index: 0 },
         { op: "any.convert_extern" },
         { op: "ref.cast", typeIdx },
-        { op: "struct.get", typeIdx, fieldIdx: PRIMITIVE_WRAPPER_DATA_FIELD },
+        { op: "struct.get", typeIdx, fieldIdx: WRAPPER_DATA_FIELD },
         ...(cast.length ? [{ op: "extern.convert_any" } as Instr] : []),
       ],
     });
