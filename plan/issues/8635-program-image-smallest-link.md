@@ -67,7 +67,8 @@ of a signature without an arm and a realm part the image lacks are such keys. Th
   a mark `held`, without bodies. Positions, handles and type lookups then work unchanged, because they count array entries.
 - The cache of `internFunctionType` is seeded from the image's function types.
 - Reserving a held key returns the token of the prefix after a comparison of the descriptor. A difference is the error
-  `image holds another <key>`.
+  `image holds another <key>`. Names are not compared: some contain a number of the program, for example
+  `__regexp_prog_0`, and an image has no name section.
 - **A held token counts as completed, and a fill of it is dropped.** There are more than 200 fill calls in over 50 files, so
   this is decided in the ledger and not at the producers. Checks that compare bodies ask the ledger whether the token is held.
   What a fill returns besides the body moves to the reservation. Skipping whole packs to save time comes later, by measurement.
