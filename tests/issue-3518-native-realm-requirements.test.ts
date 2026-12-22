@@ -301,6 +301,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Map.prototype.forEach%",
       "%Map.prototype.values%",
       "%Map.prototype.get%",
+      // (#8331) getOrInsert and getOrInsertComputed, of Map and WeakMap
+      "%Map.prototype.getOrInsert%",
+      "%Map.prototype.getOrInsertComputed%",
       "%Map.prototype.set%",
       "%Map.prototype.keys%",
       "%get Map.prototype.size%",
@@ -317,6 +320,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakMap.prototype.delete%",
       "%WeakMap.prototype.has%",
       "%WeakMap.prototype.get%",
+      "%WeakMap.prototype.getOrInsert%",
+      "%WeakMap.prototype.getOrInsertComputed%",
       "%WeakMap.prototype.set%",
       "%WeakSet%",
       "%WeakSet.prototype.delete%",
