@@ -6,6 +6,7 @@ import {
   localSet as set,
   localTee as tee,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import type { Packed } from "./packed-arrays.js";
 import { findVacantPropertySlot } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
@@ -32,6 +33,7 @@ export const nil = (typeIdx: number): Instr => ({ op: "ref.null", typeIdx });
 export const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
 
 export interface RecordLayout extends NativeReceiverSlots {
+  readonly packed?: Packed;
   readonly tail: number;
   readonly shape: number;
   readonly emptyShape: number;
@@ -245,7 +247,22 @@ export function mapRead(d: RecordLayout, expand: number, base: number, table: nu
           op: "if",
           blockType: { kind: "val", type: nullable(d.propMap) },
           then: [get(base), { op: "ref.cast", typeIdx: d.record }, { op: "call", funcIdx: expand }],
-          else: [get(table)],
+          else: d.packed
+            ? [
+                get(base),
+                { op: "ref.test", typeIdx: d.packed.type },
+                {
+                  op: "if",
+                  blockType: { kind: "val", type: nullable(d.propMap) },
+                  then: [
+                    get(base),
+                    { op: "ref.cast", typeIdx: d.packed.type },
+                    { op: "call", funcIdx: d.packed.expand },
+                  ],
+                  else: [get(table)],
+                },
+              ]
+            : [get(table)],
         },
       ],
       else: [get(table)],

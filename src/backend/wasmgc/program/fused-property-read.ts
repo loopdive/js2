@@ -544,7 +544,12 @@ export function fusePropertyReads<M extends PhysicalModuleStorage & { invocation
     const proven = inlineHeat && new WeakMap<Instr, InlinedGuardSite>();
     const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat);
     const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
-    return specializeArrayMethodReads(outlineBuiltinArms(inlined, builtinIdentity), layout, helper);
+    return specializeArrayMethodReads(
+      outlineBuiltinArms(inlined, builtinIdentity),
+      layout,
+      helper,
+      result.compactFields?.layout.packed?.type,
+    );
   };
   if (!training) return inlineSites(withSlots);
   const profiled = profileOwnDataReads(

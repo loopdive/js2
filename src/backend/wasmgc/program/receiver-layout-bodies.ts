@@ -111,6 +111,7 @@ export interface NativeReceiverSlots {
     readonly delete: number;
     readonly pop?: number;
   };
+  readonly arrayProof?: { readonly frontier: number; readonly receiver: number; readonly links: readonly Instr[] };
   readonly arrayPush?: {
     readonly function: number;
     readonly indexKey: number;

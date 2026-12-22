@@ -84,6 +84,7 @@ function pushPrefix(
       return;
     const bail: Instr = { op: "br_if", depth: 1 };
     return {
+      receiver: receiver.index,
       start: i + 2,
       end: i + 2 + expected.length,
       length,
@@ -116,7 +117,7 @@ export function installArrayPushAbsence(
   slots: NativeReceiverSlots,
   retireParents: number,
   children: (op: Instr, rewrite: (ops: Instr[]) => Instr[]) => Instr,
-): void {
+): NativeReceiverSlots["arrayProof"] {
   const push = slots.arrayPush;
   if (!push || mod.imports.length) return;
   const bindings = [push.arrayPrototype, push.objectPrototype];
@@ -186,4 +187,5 @@ export function installArrayPushAbsence(
     children,
     bindings,
   );
+  return { frontier, links: plan.links, receiver: plan.receiver };
 }

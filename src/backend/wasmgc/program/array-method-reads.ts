@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "../../../runtime/wasmgc/values/builtin-function-layouts.js";
 import {
   i32Const as n,
@@ -26,6 +27,7 @@ export function specializeArrayMethodReads<M extends PhysicalModuleStorage>(
   mod: M,
   s: NativeReceiverSlots | undefined,
   fused: number,
+  packed?: number,
 ): M {
   const parent = s?.arrayPush?.arrayPrototype;
   if (!s || parent === undefined || !mod.globals[parent]) return mod;
@@ -85,12 +87,73 @@ export function specializeArrayMethodReads<M extends PhysicalModuleStorage>(
   const eqz: Instr = { op: "i32.eqz" };
   const field = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: s.object, fieldIdx });
   const object: Instr[] = [get(0), { op: "ref.cast", typeIdx: s.object }];
+  const chain: Instr[] = [
+    ...object,
+    field(OBJECT_FIELD.proto),
+    tee(at.parent),
+    { op: "ref.is_null" },
+    miss,
+    get(at.parent),
+    { op: "global.get", index: parent },
+    { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
+    { op: "ref.eq" },
+    eqz,
+    miss,
+    get(at.parent),
+    field(OBJECT_FIELD.flags),
+    n(BUILTIN_IDENTITY_ONLY_FLAG),
+    { op: "i32.and" },
+    miss,
+  ];
+  const result: Instr[] = [
+    get(at.parent),
+    field(OBJECT_FIELD.props),
+    tee(at.map),
+    { op: "ref.is_null" },
+    miss,
+    ...liveField(s, at, 1),
+    { op: "return" },
+  ];
+  // The only own keys before escape are length and numeric indices. Each
+  // selected method still requires the live prototype and a data descriptor.
+  const packedMethod: Instr[] =
+    packed === undefined
+      ? []
+      : [
+          {
+            op: "block",
+            blockType: { kind: "empty" },
+            body: [
+              get(0),
+              { op: "ref.test", typeIdx: packed },
+              eqz,
+              miss,
+              { op: "global.get", index: s.state },
+              n(BUILTIN_REALM_INITIALIZED),
+              { op: "i32.ne" },
+              miss,
+              ...object,
+              field(OBJECT_FIELD.props),
+              { op: "ref.is_null" },
+              eqz,
+              miss,
+              ...object,
+              field(OBJECT_FIELD.flags),
+              n(flags.arrayExotic),
+              { op: "i32.ne" },
+              miss,
+              ...chain,
+              ...result,
+            ],
+          },
+        ];
   functions.push({
     name: "__read_array_method",
     typeIdx: mod.functions[fused]!.typeIdx,
     exported: false,
     locals,
     body: [
+      ...packedMethod,
       {
         op: "block",
         blockType: { kind: "empty" },
@@ -102,22 +165,7 @@ export function specializeArrayMethodReads<M extends PhysicalModuleStorage>(
           { op: "i32.and" },
           eqz,
           miss,
-          ...object,
-          field(OBJECT_FIELD.proto),
-          tee(at.parent),
-          { op: "ref.is_null" },
-          miss,
-          get(at.parent),
-          { op: "global.get", index: parent },
-          { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
-          { op: "ref.eq" },
-          eqz,
-          miss,
-          get(at.parent),
-          field(OBJECT_FIELD.flags),
-          n(BUILTIN_IDENTITY_ONLY_FLAG),
-          { op: "i32.and" },
-          miss,
+          ...chain,
           // Never use a slot hint as absence evidence. The bounded probe
           // starts at the real hash, and bails on every uncertain collision.
           get(1),
@@ -133,13 +181,7 @@ export function specializeArrayMethodReads<M extends PhysicalModuleStorage>(
             { ...at, entry: at.cell },
             2,
           ),
-          get(at.parent),
-          field(OBJECT_FIELD.props),
-          tee(at.map),
-          { op: "ref.is_null" },
-          miss,
-          ...liveField(s, at, 1),
-          { op: "return" },
+          ...result,
         ],
       },
       get(0),

@@ -880,14 +880,74 @@ it("constructs an initialized record on a cached parent hit and runs the live su
   }
 }, 60_000);
 
-it("shares only a contiguous missing index range for the live Array.push prototype pair", async () => {
-  const body = `
+const arraySetup = `
     var wide = {};
     ${Array.from({ length: 132 }, (_, i) => `wide.k${i} = ${i};`).join("\n")}
     Entry.prototype.readLayout = function () {
       return this.label + this.amount + this.done + this.a + this.b + this.c + this.d + this.e + this.f + this.g;
     };
     note(createEntry(4).readLayout());
+`;
+
+it("preserves short arrays across overflow, aliases and reentrant prototype mutation", async () => {
+  const { captured } = await run(`
+    ${arraySetup}
+    var warm = [];
+    for (var j = 0; j < 8; ++j) warm.push(j);
+    var a = [], alias = a;
+    note(a.push(null)); note(a.push(void 0)); note(a.push(a)); note(a.push(4));
+    // No read may force a dictionary before this append crosses the inline boundary.
+    note(alias.push(5)); note(a[3]); note(a[4]); note(a.length);
+    keys(alias); note(alias[2] === alias); note(alias[0] === null); note(alias.hasOwnProperty("1"));
+
+    var short = [];
+    short.push(11); short.push(22);
+    var length = Object.getOwnPropertyDescriptor(short, "length");
+    note(length.value); note(length.writable); note(length.enumerable); note(length.configurable);
+    short.length = 1; note(short.hasOwnProperty("1")); note(short.push(99)); note(short[1]);
+
+    var b = [], calls = 0;
+    b.push(3);
+    Object.defineProperty(Array.prototype, "1", {
+      configurable: true, set: function(x) { calls++; this[0] = x; }
+    });
+    var result = b.push(37);
+    delete Array.prototype["1"];
+    note(calls); note(b[0]); note(result); note(b.hasOwnProperty("1")); note(b.length);
+
+    var c = [], original = Array.prototype.push;
+    c.push(7);
+    Object.defineProperty(Array.prototype, "push", {
+      configurable: true, get: function() { calls++; this[0] = 9; return original; }
+    });
+    var size = c.push(8);
+    Object.defineProperty(Array.prototype, "push", {configurable: true, writable: true, value: original});
+    note(size); note(c[0]); note(c[1]); note(calls);
+
+    var d = [];
+    d.push(21);
+    Object.defineProperty(d, "length", {writable: false});
+    try { d.push(1); } catch (e) { note(e instanceof TypeError); }
+    note(d.length); note(d[0]);
+  `);
+  const mod = structuredClone(captured);
+  const materialize = mod.functions.find((f) => f.name === "__materialize_packed");
+  const push = mod.functions.find((f) => f.name.endsWith("source-objects:js.object.try-array-push-one"));
+  const fast = push?.body[0];
+  if (!materialize || fast?.op !== "block") throw new Error("Missing packed array implementation");
+  const ret = fast.body.findIndex((op) => op.op === "return");
+  expect(ret).toBeGreaterThan(0);
+  fast.body.splice(ret, 0, ...counter(mod, "packedHits").increment);
+  materialize.body.unshift(...counter(mod, "expansions").increment);
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod))));
+  (exports.__module_init as () => void)();
+  expect((exports.packedHits as WebAssembly.Global).value).toBeGreaterThanOrEqual(6);
+  expect((exports.expansions as WebAssembly.Global).value).toBeGreaterThanOrEqual(5);
+}, 180_000);
+
+it("shares only a contiguous missing index range for the live Array.push prototype pair", async () => {
+  const body = `
+    ${arraySetup}
     var gap = new Array(6);
     note(gap.push(50));
     var a = [], b = [];
@@ -921,13 +981,19 @@ it("shares only a contiguous missing index range for the live Array.push prototy
   const frontier = mod.globals.findIndex(({ name }) => name === "arrayPushAbsentEnd");
   expect(frontier).toBeGreaterThanOrEqual(0);
   const push = mod.functions.find(({ name }) => name.endsWith("source-objects:js.object.try-array-push-one"));
-  const proof = push?.body[0];
+  const packed = push?.body[0];
+  const proof = push?.body[1];
+  if (packed?.op !== "block") throw new Error("Missing packed guard");
   if (proof?.op !== "block") throw new Error("Missing guarded ArrayPush");
   const guard = proof.body.findIndex((op) => op.op === "global.get" && op.index === frontier);
   const branch = proof.body[guard + 2];
   if (guard < 0 || branch?.op !== "if") throw new Error("Missing index-range guard");
   branch.then.unshift(...counter(mod, "pushProbes").increment);
-  branch.else = [...counter(mod, "pushProofHits").increment];
+  const hit = counter(mod, "pushProofHits").increment;
+  branch.else = [...hit];
+  const pos = packed.body.findIndex((op) => op.op === "return");
+  expect(pos).toBeGreaterThan(0);
+  packed.body.splice(pos, 0, ...hit);
   function runCounted() {
     const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
     const { exports } = new WebAssembly.Instance(wasm);
@@ -948,7 +1014,7 @@ it("shares only a contiguous missing index range for the live Array.push prototy
   const parent = proof.body[link];
   const cast = proof.body[link + 1];
   if (parent?.op !== "global.get" || cast?.op !== "ref.cast") throw new Error("Missing Array.prototype link");
-  proof.body.unshift(
+  push!.body.unshift(
     { op: "local.get", index: 1 },
     { op: "ref.test", typeIdx: I31_HEAP_TYPE },
     {

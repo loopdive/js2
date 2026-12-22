@@ -792,7 +792,10 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
         });
   }
   installSourceClosureCallProof(bodies.module, slots, object, retireParents);
-  if (retireParents !== undefined) installArrayPushAbsence(bodies.module, slots, retireParents, children);
+  if (retireParents !== undefined) {
+    const arrayProof = installArrayPushAbsence(bodies.module, slots, retireParents, children);
+    if (arrayProof) slots = { ...slots, arrayProof };
+  }
   return {
     module: bodies.module,
     slots,
