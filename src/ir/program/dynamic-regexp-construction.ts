@@ -25,7 +25,7 @@ function initializerString(
   return [...unlessUndefined(b, instr, value, { absent, present }, text, STRING), carried(text, result)];
 }
 
-/** RegExp(pattern, flags) or `new RegExp(pattern, flags)` from evaluated arguments; only the call may answer `pattern`. */
+/** RegExp(pattern, flags) or `new RegExp(pattern, flags)` of evaluated arguments; only the call may answer `pattern`. */
 export const dynamicRegExpConstruction = (
   b: ObjectStaticBuilders,
   instr: RealmConstruction,
@@ -36,6 +36,23 @@ export const dynamicRegExpConstruction = (
 export const constructRegExp = (b: ObjectStaticBuilders, instr: IrInstr, pattern: IrValueId, flags: IrValueId): Arm =>
   regExpOf(b, instr, [pattern, flags], false);
 
+/** `answer` of the realm's new RegExp of `slots`, else `outside`: the run-time compiler refuses the pattern. */
+const compiled =
+  (
+    b: ObjectStaticBuilders,
+    slots: readonly [source: IrValueId, flags: IrValueId],
+    outside: Arm,
+    answer: (made: IrValueId) => Arm,
+  ): Arm =>
+  (result) => {
+    const [made, refused] = [b.fresh(), b.fresh()];
+    return [
+      realmCall("js.object.construct-regexp", slots, made),
+      { kind: "unary", op: "ref.is_null", rand: made, result: refused, resultType: BOOLEAN },
+      b.branch(refused, outside, answer(made), result, CARRIER),
+    ];
+  };
+
 /**
  * RegExpCreate(`pattern`, `flags`) (§22.2.3.1): RegExpInitialize with ToString of the pattern, "" where it is
  * `undefined`, and no look at whether it is a RegExp. `outside` answers a pattern the run-time compiler refuses.
@@ -43,41 +60,34 @@ export const constructRegExp = (b: ObjectStaticBuilders, instr: IrInstr, pattern
 export const regExpCreate =
   (b: ObjectStaticBuilders, instr: IrInstr, pattern: IrValueId | undefined, flags: string, outside: Arm): Arm =>
   (result) => {
-    const [flagText, sourceRef, flagsRef, made, refused] = Array.from({ length: 5 }, b.fresh);
+    const [flagText, sourceRef, flagsRef] = Array.from({ length: 3 }, b.fresh);
     return [
       ...initializerString(b, instr, pattern, sourceRef),
       b.text(flags, flagText),
       carried(flagText, flagsRef),
-      realmCall("js.object.construct-regexp", [sourceRef, flagsRef], made),
-      { kind: "unary", op: "ref.is_null", rand: made, result: refused, resultType: BOOLEAN },
-      b.branch(refused, outside, (r) => [carried(made, r)], result, CARRIER),
+      ...compiled(b, [sourceRef, flagsRef], outside, (made) => (r) => [carried(made, r)])(result),
+    ];
+  };
+
+/** The realm's new RegExp, for whose flags it answers `undefined` where it builds no indices for their result. */
+const builtWithIndices =
+  (b: ObjectStaticBuilders, instr: IrInstr) =>
+  (made: IrValueId): Arm => {
+    const built: Arm = (r) => [carried(made, r)];
+    if (!holdsFamily(b.program, "regexp")) return built;
+    const unbuilt = b.fresh();
+    return (r) => [
+      ...b.anyKind(instr, ["undefined"], made, unbuilt),
+      b.branch(unbuilt, (s) => b.abort(instr, "RegExp whose exec result needs indices (d flag)", s), built, r, CARRIER),
     ];
   };
 
 /** The pattern's and the flags' strings, then the realm's object; `returnsPattern` as §22.2.4.1 step 2.b of a call. */
 function regExpOf(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValueId[], returnsPattern: boolean): Arm {
   const [pattern, flags] = args;
-  const finish = (source: IrValueId, flagText: IrValueId, r: IrValueId): IrInstr[] => {
-    const made = b.fresh();
-    const built: Arm = (r) => [carried(made, r)];
-    // The realm returns its undefined sentinel for an unsupported indices result.
-    const answered: Arm = holdsFamily(b.program, "regexp")
-      ? (r) => {
-          const unbuilt = b.fresh();
-          const reason = "RegExp whose exec result needs indices (d flag)";
-          return [
-            ...b.anyKind(instr, ["undefined"], made, unbuilt),
-            b.branch(unbuilt, (s) => b.abort(instr, reason, s), built, r, CARRIER),
-          ];
-        }
-      : built;
-    const outside = b.fresh();
-    return [
-      realmCall("js.object.construct-regexp", [source, flagText], made),
-      { kind: "unary", op: "ref.is_null", rand: made, result: outside, resultType: BOOLEAN },
-      b.branch(outside, (s) => b.abort(instr, "RegExp pattern outside the run-time compiler", s), answered, r, CARRIER),
-    ];
-  };
+  const outside: Arm = (r) => b.abort(instr, "RegExp pattern outside the run-time compiler", r);
+  const finish = (source: IrValueId, flagText: IrValueId, r: IrValueId): IrInstr[] =>
+    compiled(b, [source, flagText], outside, builtWithIndices(b, instr))(r);
   const initialize = (p: IrValueId | undefined, f: IrValueId | undefined, r: IrValueId): IrInstr[] => {
     const [source, flagText] = [b.fresh(), b.fresh()];
     return [
