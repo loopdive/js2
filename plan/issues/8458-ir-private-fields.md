@@ -1,10 +1,11 @@
 ---
 id: 8458
 title: "Prepared IR path: private fields, their values in the object's list of private elements"
-status: in-progress
+status: done
 assignee: ttraenkler/claude-es2022-class-elements
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 feasibility: hard
@@ -58,3 +59,39 @@ Refused by name as before: an auto-accessor, a static block, a private name in a
 Acceptance: the 582 files pass where nothing else blocks, no guard file is lost, a program without a private name
 keeps its bytes, and `tests/issue-8458-*.test.ts` agrees with Node. Code quality: one owner of the node's layout,
 no private-field branch outside the initializer unit and the private reference.
+
+## Results (2026-12-22, standalone, `prepared-program-required`)
+
+| Run | Before | With this step |
+| --- | --- | --- |
+| Files whose last blocker was a private field (793) | none, by the list's definition | 669 pass |
+| Guard, 554 files (194 skipped), main cf1d8e8887 | 360 pass | 360 pass, none lost |
+| `scripts/prepared-byte-identity.mts`, 805 rows, 2f5f7b7663 | | 805 identical |
+
+All three ran on the source of 3180b3d333 (2f5f7b7663, PR 8491, merged in). 46 of the 669 first ran past the 60 s
+limit on a loaded machine and passed when repeated with 300 s.
+
+Of the 124 that do not pass, the largest groups are a direct `eval` in a field initializer (43), a class inside a
+function, class or block (36; #8421), a logical assignment to a private name (9), and an escape of a newer Unicode
+version in a private name (8).
+
+**Receivers.** Of 52 kinds of object given to a class whose base returns its argument, 49 answer as Node: plain, frozen
+and sealed objects, functions, classes, built-ins, Proxies, wrappers, collections, buffers, iterators, promises. The
+other three (Symbol and BigInt objects, `WeakRef`) could not be made on this path.
+
+**Time**, CPU ms without the compile, best of three, private (public), on d169ffaeed:
+
+| Instances or calls | Construct | Construct and keep | Read | Write |
+| --- | --- | --- | --- | --- |
+| 1,000 | 0.2 (0.6) | 0.6 (1.0) | 0.1 (0.1) | 0.1 (0.2) |
+| 16,000 | 0.6 (4.6) | 6.0 (12.0) | 0.3 (0.4) | 0.3 (0.5) |
+| 100,000 | 3.2 (29.2) | 98.3 (171.9) | 2.0 (2.5) | 1.9 (2.4) |
+
+Construction is cheaper than a public field's; the likely reason, not measured, is that a private field needs no
+property definition.
+
+**Bytes** for one more (unoptimized), private (public): field of a base class 191 (128), of a derived class 192 (274),
+a read 30, a write 32. A program with private methods only grows by 22 bytes: the node has one more field.
+
+**Limits.** Refused by name: an auto-accessor, a static block, a private name in a computed key, a logical assignment
+to a private name. `o?.#x` is TypeScript's own error.
