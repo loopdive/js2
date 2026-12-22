@@ -55,6 +55,11 @@ describe("#8468 — a logical assignment", () => {
        print(a.name); print(b.name); print(c.name); print("[" + o.m.name + "]"); var d; d ??= function own() {}; print(d.name);`,
     ],
     [
+      "stores a function in a literal's property, which is called afterwards",
+      `var o = { f: null, g: null, h: function () { return 0; } }; o.f ??= function () { return 1; }; o.g ||= () => 2;
+       o.h &&= function (x) { return x; }; print(o.f() + o.g()); print(o.h(5)); var p = { f: null }; p.f ||= () => 2; print(p.f());`,
+    ],
+    [
       "reaches the record of a with statement and the arguments object",
       `var w = { a: 0 }; var b; with (w) { a ||= 3; b ??= 4; } print(w.a + ":" + b);
        function f(x) { x ||= 9; return arguments[0]; } print(f(0)); print(f(2));`,

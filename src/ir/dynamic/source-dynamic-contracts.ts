@@ -1097,6 +1097,17 @@ function landsInCarrier(
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
     return parent.right === value && storesRightOperand(parent.operatorToken.kind) && carries(parent.left);
+  // (#8316) A contextual call signature (e.g. Iterator.next) does not give
+  // an ordinary literal a typed field. Its own data property stores the
+  // source function object, and the call site still dispatches that value.
+  if (
+    ts.isPropertyAssignment(parent) &&
+    parent.initializer === value &&
+    (ts.isFunctionExpression(value) || ts.isArrowFunction(value)) &&
+    ts.isObjectLiteralExpression(parent.parent) &&
+    checker.getContextualType(value)?.getCallSignatures().length
+  )
+    return true;
   if (destructuredValue(value)) return true;
   if (ts.isReturnStatement(parent)) {
     const owner = ts.findAncestor(parent, ts.isFunctionLike);
