@@ -3365,6 +3365,11 @@
       "layer": "ir-core"
     },
     {
+      "path": "src/ir/core/frame-forms.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/core/intrinsic-vocabulary.ts",
       "state": "clean",
       "layer": "ir-core"
@@ -12960,6 +12965,11 @@
       "destination": "ir-core",
       "owner": "8123",
       "nextBoundary": "The generator start of a sync generator expression's closure (#8123): reads from-ast's scope binding type; clean once from-ast's scope types live in their own module."
+    },
+    {
+      "path": "src/ir/core/frame-held-values.ts",
+      "state": "clean",
+      "layer": "ir-core"
     },
     {
       "path": "src/ir/async/generator-selection.ts",
