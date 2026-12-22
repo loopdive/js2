@@ -111,3 +111,46 @@ V8, milliseconds of one `run`:
 | slice | 0.0144 | 6.96 (484×) | 5.81 (404×) |
 | sort-i32 | 0.500 | 54.3 (109×) | 37.3 (75×) |
 
+## Result
+
+2026-12-22, the same machine and command, nine rounds, load about 75, thread CPU time. All nine benchmarks are at most 3.2 times
+as long as V8 on both backends.
+
+| Benchmark | V8 | WasmGC before | WasmGC | linear before | linear | WasmGC -O3 | linear -O3 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| find | 0.295 | 49.9 | 0.366 (1.2×) | 22.5 | 0.378 (1.3×) | 0.308 | 0.334 |
+| forEach | 0.039 | 2.96 | 0.057 (1.5×) | 2.11 | 0.058 (1.5×) | 0.014 | 0.019 |
+| indexOf | 1.11 | 556 | 3.59 (3.2×) | 513 | 3.47 (3.1×) | 3.52 | 3.44 |
+| map-filter | 0.110 | 8.69 | 0.090 (0.8×) | 5.43 | 0.090 (0.8×) | 0.057 | 0.055 |
+| push-pop | 1.15 | 67.2 | 0.843 (0.7×) | 38.3 | 0.600 (0.5×) | 0.321 | 0.243 |
+| reduce | 1.08 | 95.8 | 0.842 (0.8×) | 41.3 | 0.590 (0.5×) | 0.309 | 0.204 |
+| reverse | 5.79 | 2370 | 4.64 (0.8×) | 1976 | 5.11 (0.9×) | 4.66 | 5.04 |
+| slice | 0.0123 | 6.89 | 0.019 (1.5×) | 5.96 | 0.015 (1.2×) | 0.015 | 0.011 |
+| sort-i32 | 0.543 | 58.0 | 0.684 (1.3×) | 37.3 | 0.675 (1.2×) | 0.663 | 0.646 |
+
+- Linear memory after ten runs: 16 to 17 MB for each benchmark (16 MB is the first growth), before up to 1232 MB (`reverse`) and
+  624 MB (`indexOf`).
+- The modules of `mixed/*`, `string/*` and Acorn are byte for byte those of before, on both backends. Acorn: 23/23 and 2/2.
+- 720 random functions (0 to 33 elements, one to three methods, with NaN, -0, infinities and every kind of index) answer what V8
+  does on both backends. All of their arrays are vectors.
+- `forEach` was between 3.5 and 5.6 times as long on WasmGC until the array got its full size at once: the plan for a counted
+  loop of pushes knew `i++`, not `i = i + 1` (`incrementedByOne` in `shared/binding-writes.ts`, now also asked by the string
+  builder).
+
+### What keeps the realm array
+
+Each of these gives today's result, and none is made worse:
+
+- `pop` on an array with a second name, for example `const b = a.reverse(); b.pop();`.
+- An element of the array read inside a callback (`a.map((x, i) => a[i + 1])`): the checker gives it the type `any`.
+- A comparison function that answers a Boolean (`(x, y) => x > y`).
+- A callback that is not a function literal at the call, uses `this` or `arguments`, contains `try`, `for-of` or a function of its
+  own, or writes its parameter.
+- An array filled with the result of a call (`a.push(Math.sin(i))`).
+
+### Found on the way, not part of this
+
+- With `Array[Symbol.species]` defined by the program, `a.slice(1)` on a realm array traps (`unreachable`) on both backends. The
+  same without this change.
+- The realm array has no `fill`, and refuses some programs that call `sort` after `pop`. The same without this change.
+- `const x = a.pop()` is a boxed value even where `x` is only compared with `undefined` and then used as a number.

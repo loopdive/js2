@@ -10,6 +10,7 @@
 import { describe, expect, it } from "vitest";
 import {
   identifierWritesOf,
+  incrementedByOne,
   isLexicalBindingWrite,
   varDeclaratorWrittenNames,
   type IdentifierWrite,
@@ -148,4 +149,20 @@ describe("isLexicalBindingWrite / varDeclaratorWrittenNames are projections of i
     expect(written(SHAPES[6]!)).toEqual(["z"]); // member targets, spread arguments and RHS elements are not writes
     expect(written(SHAPES[8]!)).toEqual(["x", "y", "x", "y", "x"]);
   });
+});
+
+describe("incrementedByOne — the name of a loop's counter", () => {
+  const nameIn = (source: string): string | undefined =>
+    incrementedByOne((parse(source).statements[0] as ts.ExpressionStatement).expression)?.text;
+
+  it.each(["i++", "++i", "i += 1", "i = i + 1"])("is found in %s", (source) => {
+    expect(nameIn(source)).toBe("i");
+  });
+
+  it.each(["i--", "--i", "-i", "i += 2", "i -= 1", "i = j + 1", "i = i + 2", "i = i - 1", "i = 1", "a.i++", "f(i)"])(
+    "is not found in %s",
+    (source) => {
+      expect(nameIn(source)).toBeUndefined();
+    },
+  );
 });

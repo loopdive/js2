@@ -170,6 +170,8 @@ interface ProgramLane {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
+  /** (#8537) The function's body takes the place of its call: the program creates no value for it. */
+  readonly isInPlace?: (fn: ts.Node) => boolean;
 }
 
 /** (#8139) A `yield*` of a sync generator. */
@@ -214,7 +216,7 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  { codeStrictness, generatorObjects = false, stringTyped = () => false }: ProgramLane = {},
+  { codeStrictness, generatorObjects = false, stringTyped = () => false, isInPlace = () => false }: ProgramLane = {},
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -352,9 +354,10 @@ export function programObjects(
       if (read?.member !== undefined && OBJECT_STATIC_NAMES.includes(read.member)) staticValues.add(read.member);
     }
     const objectStatic = ts.isCallExpression(node) ? nativeObjectStaticCall(node, () => true)?.name : undefined;
+    const isFunctionValue = (ts.isFunctionExpression(node) || ts.isArrowFunction(node)) && !isInPlace(node);
     present ||=
       ts.isObjectLiteralExpression(node) ||
-      ts.isFunctionExpression(node) ||
+      (isFunctionValue && ts.isFunctionExpression(node)) ||
       isFunctionLocalDeclaration(node) ||
       isClassDefinition(node) ||
       objectStatic !== undefined;
@@ -363,8 +366,7 @@ export function programObjects(
     createsFromPrototype ||= objectStatic === "create";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     functions ||=
-      ts.isFunctionExpression(node) ||
-      ts.isArrowFunction(node) ||
+      isFunctionValue ||
       ts.isAccessor(node) ||
       isObjectLiteralMethod(node) ||
       isFunctionLocalDeclaration(node) ||

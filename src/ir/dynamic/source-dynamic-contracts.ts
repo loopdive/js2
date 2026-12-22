@@ -618,6 +618,21 @@ export function programDynamicContracts(
           evalGlobalNames,
         )
       : undefined;
+  const provenance = sourceDynamicProvenance(
+    { checker, oracle: input.oracle, sourceFiles },
+    startupSources,
+    globals.isPristineGlobal,
+    nativeDynamicLane(policy),
+    input.inventoryOptions?.resolvedDependencies,
+    input.entrySource,
+    (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
+    (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
+    // (#8049) A closure's parameter holds the dynamic value under its all-dynamic signature.
+    (declaration, parameter) =>
+      ts.isFunctionDeclaration(declaration)
+        ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
+        : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
+  );
   const source = programObjects(
     sourceFiles,
     // (#8093) A `*default*` home holds an expression's value, no function object of the program's.
@@ -636,6 +651,7 @@ export function programDynamicContracts(
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
+      isInPlace: provenance.numberVectors.isInPlace,
     },
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
@@ -669,21 +685,6 @@ export function programDynamicContracts(
         mayHoldStringObjects: true,
       }
     : { ...source, functions };
-  const provenance = sourceDynamicProvenance(
-    { checker, oracle: input.oracle, sourceFiles },
-    startupSources,
-    globals.isPristineGlobal,
-    nativeDynamicLane(policy),
-    input.inventoryOptions?.resolvedDependencies,
-    input.entrySource,
-    (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
-    (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
-    // (#8049) A closure's parameter holds the dynamic value under its all-dynamic signature.
-    (declaration, parameter) =>
-      ts.isFunctionDeclaration(declaration)
-        ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
-        : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
-  );
   // Array.toString can call join, whose length and elements may themselves
   // require ToPrimitive. Break that cycle with a lifted call even for a
   // declaration-only entry. Other initializer-free programs still inline.
@@ -813,6 +814,7 @@ export function programDynamicContracts(
         },
         owners,
         converts,
+        provenance.numberVectors.isInPlace,
       ),
     legalizeDerived: (fn, owners) => {
       const retargeted = retargetNumberToString(fn);
@@ -949,7 +951,7 @@ function refuseImplicitDynamicFlows(
   aborted: RefusalOwners["aborted"],
   globals: RealmGlobals,
   converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
-  landingReturns: ReadonlySet<ts.SignatureDeclaration>,
+  landsReturn: (fn: ts.Node) => boolean,
 ): void {
   const any = checker.getAnyType();
   const visit = (node: ts.Node): void => {
@@ -970,7 +972,7 @@ function refuseImplicitDynamicFlows(
       if (
         contextual !== undefined &&
         contextual !== any &&
-        !landsInCarrier(node, checker, policy, carries, landingReturns)
+        !landsInCarrier(node, checker, policy, carries, landsReturn)
       )
         throw ownRefusal(
           new IrUnsupportedError(
@@ -1092,7 +1094,7 @@ function landsInCarrier(
   checker: ts.TypeChecker,
   policy: LanePolicy,
   carries: Carries,
-  landingReturns: ReadonlySet<ts.SignatureDeclaration>,
+  landsReturn: (fn: ts.Node) => boolean,
 ) {
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
@@ -1100,10 +1102,10 @@ function landsInCarrier(
   if (destructuredValue(value)) return true;
   if (ts.isReturnStatement(parent)) {
     const owner = ts.findAncestor(parent, ts.isFunctionLike);
-    return owner !== undefined && landingReturns.has(owner);
+    return owner !== undefined && landsReturn(owner);
   }
   // An arrow's concise body is its returned value.
-  if (ts.isArrowFunction(parent)) return landingReturns.has(parent);
+  if (ts.isArrowFunction(parent)) return landsReturn(parent);
   if (carrierArgument(value, checker, carries, policy)) return true;
   if (!ts.isCallExpression(parent) || parent.expression === value) return false;
   const access = parent.expression;
@@ -1139,6 +1141,7 @@ function legalizeSourceDynamicValues(
   program: LegalizationProgram,
   owners: RefusalOwners,
   converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
+  isInPlace: (fn: ts.Node) => boolean,
 ): readonly IrFunction[] {
   const roots = "kind" in declaration ? [declaration] : declaration;
   if (!nativeDynamicLane(policy)) return functions;
@@ -1159,12 +1162,14 @@ function legalizeSourceDynamicValues(
   legalized.forEach((fn) => refuseUnframedGenerator(fn, owners));
   if (program.catches) retargeted.forEach((fn) => ownedGap(fn, owners, () => refuseUnadmittedThrows(fn)));
   if (legalized.some((fn, index) => fn !== retargeted[index])) {
-    const landingReturns = new Set<ts.SignatureDeclaration>();
+    const landingReturns = new Set<ts.Node>();
     for (const fn of retargeted) {
       const owner = owners.declarationOf(fn.unitId);
       if (owner && ts.isFunctionLike(owner) && returnLands(checker, policy, fn, owner)) landingReturns.add(owner);
     }
-    refuseImplicitDynamicFlows(checker, policy, roots, carries, owners.aborted, globals, converts, landingReturns);
+    // (#8537) The method that a callback in place answers takes a number, or converts the value to its truth.
+    const landsReturn = (fn: ts.Node): boolean => landingReturns.has(fn) || isInPlace(fn);
+    refuseImplicitDynamicFlows(checker, policy, roots, carries, owners.aborted, globals, converts, landsReturn);
   }
   legalizeDynamicAllocations(legalized, allocations);
   return legalized;

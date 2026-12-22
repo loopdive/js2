@@ -3,9 +3,8 @@
 import type { TypeFact, TypeOracle } from "../../checker/oracle.js";
 import { isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { isDiscardedValue } from "../analysis/i32-slots.js";
 import type { ValType } from "../types.js";
-import { storedArguments, vectorMethodCall, vectorOfResult } from "./vector-methods.js";
+import { SEARCH_AND_PUSH_METHODS, type VectorMethodCall } from "./vector-methods.js";
 
 type ConcreteElementKind =
   | "number"
@@ -88,6 +87,16 @@ interface GroupEvidence {
  */
 export type ExactInt32Proof = (expression: ts.Expression) => boolean;
 
+/** (#8537) What a caller proves besides the escapes, of every vector it takes for one. */
+export interface ProvenVectorUses {
+  /** The method of a number vector that `node` calls. */
+  readonly methodOf: (node: ts.Node) => VectorMethodCall | undefined;
+  /** The body of the function literal is code of the function around it. */
+  readonly isInPlace: (fn: ts.Node) => boolean;
+}
+
+const NO_PROVEN_USES: ProvenVectorUses = { methodOf: () => undefined, isInPlace: () => false };
+
 /**
  * Function-local, path-insensitive evidence for empty array literals.
  *
@@ -154,22 +163,31 @@ export function inferEmptyArrayElementTypes(
   fn: FunctionWithBody,
   oracle?: Pick<TypeOracle, "typeFactOf" | "elementFactOf" | "contextualFactOf">,
   isExactInt32?: ExactInt32Proof,
+  { methodOf, isInPlace }: ProvenVectorUses = NO_PROVEN_USES,
 ): EmptyArrayElementInference {
   // (#3734) Absent proof ⇒ nothing narrows. Bound once so the two use sites
   // below need no non-null assertion.
   const proveInt32: ExactInt32Proof = isExactInt32 ?? (() => false);
-  const aliases = new AliasGraph();
+  const aliases = new AliasGraph(methodOf);
   const emptyLiterals: ts.ArrayLiteralExpression[] = [];
   const allArrays: ts.ArrayLiteralExpression[] = [];
+  const arrayCalls: ts.CallExpression[] = [];
   const localNames = new Set<string>();
 
+  const isNested = (node: ts.Node): boolean => node !== fn && isFunctionLikeBoundary(node) && !isInPlace(node);
+  /** (#8537) The call answers an array: a new one, or its receiver. */
+  const answersArray = (node: ts.Node): node is ts.CallExpression => {
+    const result = methodOf(node)?.method.result;
+    return result === "vector" || result === "receiver";
+  };
   const collectAliases = (node: ts.Node): void => {
-    if (node !== fn && isFunctionLikeBoundary(node)) return;
+    if (isNested(node)) return;
     if (ts.isArrayLiteralExpression(node)) {
       aliases.keyForArray(node);
       allArrays.push(node);
       if (node.elements.length === 0) emptyLiterals.push(node);
     }
+    if (answersArray(node)) arrayCalls.push(node);
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
       localNames.add(node.name.text);
       connectAliasAssignment(aliases.keyForName(node.name.text), node.initializer, aliases);
@@ -184,7 +202,11 @@ export function inferEmptyArrayElementTypes(
   };
   collectAliases(fn.body!);
 
-  const candidateRoots = new Set(emptyLiterals.map((literal) => aliases.root(aliases.keyForArray(literal))));
+  const candidateRoots = new Set(
+    [...emptyLiterals, ...arrayCalls].flatMap((array) =>
+      expressionAliasKeys(array, aliases).map((key) => aliases.root(key)),
+    ),
+  );
   const groups = new Map<string, GroupEvidence>();
   for (const root of candidateRoots) {
     groups.set(root, {
@@ -241,20 +263,20 @@ export function inferEmptyArrayElementTypes(
     }
     addFact(group, oracle?.contextualFactOf(literal));
   }
+  for (const call of arrayCalls) addFact(groupForExpression(call), oracle?.elementFactOf(call));
 
   const visitEvidence = (node: ts.Node, nested = false): void => {
-    const entersNested = node !== fn && isFunctionLikeBoundary(node);
-    const inNested = nested || entersNested;
+    const inNested = nested || isNested(node);
 
     if (ts.isIdentifier(node) && isValueIdentifier(node)) {
       const group = groups.get(aliases.root(aliases.keyForName(node.text)));
       if (group) {
         addFact(group, oracle?.elementFactOf(node));
-        if (inNested || !isSafeAliasUse(node)) group.escaped = true;
+        if (inNested || !isSafeAliasUse(node, methodOf)) group.escaped = true;
       }
-    } else if (ts.isArrayLiteralExpression(node) || (ts.isCallExpression(node) && vectorOfResult(node))) {
+    } else if (ts.isArrayLiteralExpression(node) || answersArray(node)) {
       const group = groupForExpression(node);
-      if (group && (inNested || !isSafeAliasUse(node))) group.escaped = true;
+      if (group && (inNested || !isSafeAliasUse(node, methodOf))) group.escaped = true;
     }
 
     if (!inNested && ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
@@ -300,13 +322,24 @@ export function inferEmptyArrayElementTypes(
       }
     }
 
-    const call = inNested ? undefined : vectorMethodCall(node);
-    const receiver = call && groupForExpression(call.receiver);
-    if (receiver) {
-      for (const argument of storedArguments(call)) {
-        addFact(receiver, oracle?.typeFactOf(argument), argument);
-        // (#3734) Every value a method stores is a store into the backing array.
-        if (receiver.int32Stores && !proveInt32(argument)) receiver.int32Stores = false;
+    if (
+      !inNested &&
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "push"
+    ) {
+      const group = groupForExpression(node.expression.expression);
+      if (group) {
+        for (const argument of node.arguments) {
+          if (ts.isSpreadElement(argument)) {
+            group.invalidJoin = true;
+            group.int32Stores = false;
+          } else {
+            addFact(group, oracle?.typeFactOf(argument), argument);
+            // (#3734) Every pushed value is a store into the backing array.
+            if (group.int32Stores && !proveInt32(argument)) group.int32Stores = false;
+          }
+        }
       }
     }
 
@@ -361,16 +394,19 @@ export function emptyArrayInferenceDiagnostic(result: EmptyArrayInferenceResult,
 
 class AliasGraph {
   private readonly parent = new Map<string, string>();
-  private readonly arrayKeys = new WeakMap<ts.ArrayLiteralExpression, string>();
+  private readonly arrayKeys = new WeakMap<ts.Expression, string>();
   private readonly knownNames = new Set<string>();
   private nextArray = 0;
+
+  constructor(readonly methodOf: ProvenVectorUses["methodOf"]) {}
 
   keyForName(name: string): string {
     this.knownNames.add(name);
     return this.ensure(`name:${name}`);
   }
 
-  keyForArray(array: ts.ArrayLiteralExpression): string {
+  /** The array a literal or a call makes. */
+  keyForArray(array: ts.ArrayLiteralExpression | ts.CallExpression): string {
     let key = this.arrayKeys.get(array);
     if (!key) {
       key = this.ensure(`array:${this.nextArray++}`);
@@ -415,9 +451,9 @@ function expressionAliasKeys(expression: ts.Expression, aliases: AliasGraph): st
   if (ts.isConditionalExpression(unwrapped)) {
     return [...expressionAliasKeys(unwrapped.whenTrue, aliases), ...expressionAliasKeys(unwrapped.whenFalse, aliases)];
   }
-  // A new vector of the same elements belongs to the group too: one element type fits both.
-  const source = vectorOfResult(unwrapped);
-  return source ? expressionAliasKeys(source, aliases) : [];
+  const called = aliases.methodOf(unwrapped);
+  if (called?.method.result === "receiver") return expressionAliasKeys(called.receiver, aliases);
+  return called?.method.result === "vector" ? [aliases.keyForArray(called.call)] : [];
 }
 
 function collectConcreteKinds(fact: TypeFact, out: Set<ConcreteElementKind>): void {
@@ -584,7 +620,7 @@ function isValueIdentifier(identifier: ts.Identifier): boolean {
   return (ts.isBindingElement(parent) && parent.name === identifier) || !isNonReferenceName(identifier);
 }
 
-function isSafeAliasUse(expression: ts.Expression): boolean {
+function isSafeAliasUse(expression: ts.Expression, methodOf: ProvenVectorUses["methodOf"]): boolean {
   let current: ts.Expression = expression;
   for (;;) {
     const parent = current.parent;
@@ -610,8 +646,17 @@ function isSafeAliasUse(expression: ts.Expression): boolean {
     }
     if (ts.isElementAccessExpression(parent) && parent.expression === current) return true;
     if (ts.isPropertyAccessExpression(parent) && parent.expression === current) {
-      return parent.name.text === "length" || vectorMethodCall(parent.parent)?.receiver === current;
+      if (parent.name.text === "length") return true;
+      // (#7108) indexOf / includes / join only READ the elements, so like
+      // `push` they neither escape the vector nor add element evidence.
+      const call = parent.parent;
+      return (
+        ts.isCallExpression(call) &&
+        call.expression === parent &&
+        (SEARCH_AND_PUSH_METHODS.has(parent.name.text) || methodOf(call) !== undefined)
+      );
     }
-    return isDiscardedValue(current);
+    // (#8537) A call for its effect alone: `a.reverse();`.
+    return ts.isExpressionStatement(parent) && ts.isCallExpression(current);
   }
 }

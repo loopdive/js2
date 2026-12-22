@@ -2,6 +2,7 @@
 /** The writes that can change what is known about the encoding of a variable's text, found in the source alone. */
 import { updatedIdentifier } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import type { InPlaceResolver } from "../functions/in-place-callback.js";
 
 interface PotentialStringEncodingWrite {
   readonly name: string;
@@ -9,12 +10,16 @@ interface PotentialStringEncodingWrite {
   readonly append: boolean;
 }
 
-/** Collect possible writes in evaluation order, excluding nested functions. */
-export function collectPotentialStringEncodingWrites(root: ts.Node): readonly PotentialStringEncodingWrite[] {
+/** Collect possible writes in evaluation order, excluding nested functions but (#8537) for those lowered in place. */
+export function collectPotentialStringEncodingWrites(
+  root: ts.Node,
+  resolver: InPlaceResolver | undefined,
+): readonly PotentialStringEncodingWrite[] {
   const writes: PotentialStringEncodingWrite[] = [];
 
   const visit = (node: ts.Node): void => {
-    if (node !== root && (ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node))) return;
+    const isDeferred = ts.isFunctionLike(node) && resolver?.numberVectors?.isInPlace(node) !== true;
+    if (node !== root && (isDeferred || ts.isClassStaticBlockDeclaration(node))) return;
 
     if (
       ts.isBinaryExpression(node) &&

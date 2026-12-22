@@ -59,16 +59,12 @@ export interface IrVecSearchJoinReceiver {
   readonly elementType: IrType;
 }
 
-/** What lowering a numeric argument of an array method takes. */
-export interface IrNumberArgumentHost {
+export interface IrVecSearchJoinHost {
   readonly builder: IrFunctionBuilder;
   readonly funcName: string;
-  lowerExpr(expression: ts.Expression, expected: IrType): IrValueId;
-}
-
-export interface IrVecSearchJoinHost extends IrNumberArgumentHost {
   /** Backend string carrier — the join accumulator's slot type. */
   readonly stringValType: ValType | undefined;
+  lowerExpr(expression: ts.Expression, expected: IrType): IrValueId;
 }
 
 type ElementKind = "f64" | "i32" | "string";
@@ -81,7 +77,7 @@ function elementKind(receiver: IrVecSearchJoinReceiver): ElementKind | null {
   return null;
 }
 
-function unsupported(detail: string, host: IrNumberArgumentHost): never {
+function unsupported(detail: string, host: IrVecSearchJoinHost): never {
   return demoteToLegacy("array-method-unsupported", `ir/from-ast: ${detail} (${host.funcName})`);
 }
 
@@ -181,7 +177,7 @@ function emitMatch(
  * Lower a numeric argument to f64 (an i32 converts exactly); the selector
  * proved its family.
  */
-export function lowerNumber(arg: ts.Expression, what: string, host: IrNumberArgumentHost): IrValueId {
+function lowerNumber(arg: ts.Expression, what: string, host: IrVecSearchJoinHost): IrValueId {
   const b = host.builder;
   const value = host.lowerExpr(arg, F64);
   const scalar = asVal(b.typeOf(value))?.kind;

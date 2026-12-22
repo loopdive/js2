@@ -1,69 +1,122 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8537) The methods of Array.prototype a vector has, and what each takes, answers and does to it. No other module
- * lists them: the element inference asks which uses keep an array in its function, the proof of number vectors which
- * calls a vector answers as JavaScript does.
+ * (#8537) The array methods a vector of numbers has, and what each does with its arguments and its elements. This table
+ * is the only place that names them for the proof of such vectors (`dynamic/source-number-vectors.ts`); their lowering
+ * (`vector-method-lowering.ts`) has one entry for each. A method that is not here keeps the realm array.
  */
-import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 
-/** A value the method stores as an element, a number it reads, or the separator of `join`. */
-export type VectorArgument = "stored" | "number" | "text";
-
 /**
- * What the call evaluates to. An `element` may be missing: it is `undefined` then. The `receiver` is the vector itself,
- * a `vector` a new one with elements of the receiver.
+ * How a method takes an argument, which decides whether a missing element may be one: it is `undefined` in JavaScript
+ * and NaN in a vector.
  */
-type VectorResult = "number" | "boolean" | "text" | "element" | "receiver" | "vector";
+export type VectorArgument =
+  /** ToNumber is all the method applies to it. */
+  | "converted"
+  /** It becomes an element. */
+  | "stored"
+  /** `undefined` means something else than NaN. */
+  | "exact"
+  /** A function literal whose body can take the place of its calls (`functions/in-place-callback.ts`). */
+  | VectorCallback;
 
-interface VectorMethod {
-  readonly takes: readonly VectorArgument[];
-  /** How many of the arguments a call must have. */
-  readonly needs: number;
-  readonly answers: VectorResult;
-  /** The vector may be shorter afterwards. */
-  readonly shrinks?: true;
-  /** A missing element is not skipped but read as `undefined`, which this method tells from NaN. */
-  readonly readsMissing?: true;
+export interface VectorCallback {
+  /** What the method hands the callback before the array itself, which none may name: `result` is what it answered. */
+  readonly parameters: readonly ("element" | "index" | "result")[];
+  readonly returns: VectorCallbackResult;
 }
 
-const SEARCH = { takes: ["number", "number"], needs: 1 } as const;
+/** What the method makes of the callback's answer: a number it keeps, the answer's truth, or nothing. */
+export type VectorCallbackResult = "number" | "truth" | "nothing";
 
-const VECTOR_METHODS: ReadonlyMap<string, VectorMethod> = new Map<string, VectorMethod>([
-  ["push", { takes: ["stored"], needs: 1, answers: "number" }],
-  ["pop", { takes: [], needs: 0, answers: "element", shrinks: true }],
-  ["indexOf", { ...SEARCH, answers: "number" }],
-  ["lastIndexOf", { ...SEARCH, answers: "number" }],
-  ["includes", { ...SEARCH, answers: "boolean", readsMissing: true }],
-  ["join", { takes: ["text"], needs: 0, answers: "text", readsMissing: true }],
-  ["slice", { takes: ["number", "number"], needs: 0, answers: "vector" }],
-  ["reverse", { takes: [], needs: 0, answers: "receiver" }],
-  ["fill", { takes: ["stored", "number", "number"], needs: 1, answers: "receiver" }],
+export type VectorResult =
+  | "number"
+  | "boolean"
+  /** An element, or `undefined` when there is none. */
+  | "element"
+  /** A new array. */
+  | "vector"
+  /** The array itself. */
+  | "receiver"
+  | "nothing";
+
+export interface VectorMethod {
+  readonly arguments: readonly VectorArgument[];
+  /** How many of the arguments a call must have. */
+  readonly required: number;
+  readonly result: VectorResult;
+  readonly effect: "reads" | "writes" | "shrinks";
+  /** The method treats a hole, or a stored `undefined`, as no number: the vector must have none. */
+  readonly gapless: boolean;
+}
+
+export type VectorMethods = ReadonlyMap<string, VectorMethod>;
+
+const PUSH: VectorMethod = { arguments: ["stored"], required: 1, result: "number", effect: "writes", gapless: false };
+const INDEX_OF: VectorMethod = {
+  arguments: ["exact", "converted"],
+  required: 1,
+  result: "number",
+  effect: "reads",
+  gapless: false,
+};
+const INCLUDES: VectorMethod = { ...INDEX_OF, result: "boolean", gapless: true };
+
+/** A method that hands its callback each element and reads the length once. */
+const visitor = (returns: VectorCallbackResult, result: VectorResult): VectorMethod => ({
+  arguments: [{ parameters: ["element", "index"], returns }],
+  required: 1,
+  result,
+  effect: "reads",
+  gapless: true,
+});
+const REDUCE: VectorMethod = {
+  ...visitor("number", "number"),
+  arguments: [{ parameters: ["result", "element", "index"], returns: "number" }, "exact"],
+};
+
+const SORT: VectorMethod = {
+  arguments: [{ parameters: ["element", "element"], returns: "number" }],
+  required: 0,
+  result: "receiver",
+  effect: "writes",
+  gapless: true,
+};
+
+export const NUMBER_VECTOR_METHODS: VectorMethods = new Map<string, VectorMethod>([
+  ["push", PUSH],
+  ["indexOf", INDEX_OF],
+  ["lastIndexOf", INDEX_OF],
+  ["includes", INCLUDES],
+  ["pop", { arguments: [], required: 0, result: "element", effect: "shrinks", gapless: true }],
+  ["slice", { arguments: ["converted", "exact"], required: 0, result: "vector", effect: "reads", gapless: false }],
+  ["reverse", { arguments: [], required: 0, result: "receiver", effect: "writes", gapless: false }],
+  [
+    "fill",
+    { arguments: ["stored", "converted", "exact"], required: 1, result: "receiver", effect: "writes", gapless: false },
+  ],
+  ["forEach", visitor("nothing", "nothing")],
+  ["map", visitor("number", "vector")],
+  ["filter", visitor("truth", "vector")],
+  ["find", visitor("truth", "element")],
+  ["some", visitor("truth", "boolean")],
+  ["every", visitor("truth", "boolean")],
+  ["reduce", REDUCE],
+  ["sort", SORT],
 ]);
 
-export interface VectorMethodCall extends VectorMethod {
+/** (#7108) The methods every lane lowers on a vector: `push`, and three that only read the elements. */
+export const SEARCH_AND_PUSH_METHODS: ReadonlySet<string> = new Set(["push", "indexOf", "includes", "join"]);
+
+export interface VectorMethodCall {
+  readonly call: ts.CallExpression;
   readonly receiver: ts.Expression;
-  readonly arguments: readonly ts.Expression[];
+  readonly method: VectorMethod;
 }
 
-/** `node` as a call of one of the methods, with arguments the method takes. The receiver may be anything. */
+/** `node` calls one of the methods by its name, on whatever receiver. */
 export function vectorMethodCall(node: ts.Node): VectorMethodCall | undefined {
-  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) || ts.isOptionalChain(node))
-    return undefined;
-  const { expression: callee, arguments: args } = node;
-  const method = VECTOR_METHODS.get(callee.name.text);
-  if (method === undefined || args.length < method.needs || args.length > method.takes.length) return undefined;
-  if (args.some(ts.isSpreadElement)) return undefined;
-  return { ...method, receiver: callee.expression, arguments: args };
-}
-
-/** The values the call stores as elements. */
-export function storedArguments(call: VectorMethodCall): readonly ts.Expression[] {
-  return call.arguments.filter((_, position) => call.takes[position] === "stored");
-}
-
-/** The vector whose elements `node` evaluates to a vector of, if it is a call that does. */
-export function vectorOfResult(node: ts.Expression): ts.Expression | undefined {
-  const call = vectorMethodCall(skipOuterExpressions(node));
-  return call?.answers === "vector" || call?.answers === "receiver" ? call.receiver : undefined;
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
+  const method = NUMBER_VECTOR_METHODS.get(node.expression.name.text);
+  return method && { call: node, receiver: node.expression.expression, method };
 }

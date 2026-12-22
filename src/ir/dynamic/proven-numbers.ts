@@ -8,7 +8,6 @@ import type { TypeOracle } from "../../checker/oracle.js";
 import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
-import { vectorMethodCall } from "../arrays/vector-methods.js";
 
 /** A function's own variable that no read sees before its initializer is stored. */
 export type InitializedLocal = ts.VariableDeclaration & {
@@ -28,6 +27,10 @@ export interface NumberSources {
   readonly isInitializedLocal: (declaration: ts.VariableDeclaration) => declaration is InitializedLocal;
   /** `vector` is one whose elements are numbers, or the open proof assumes it. */
   readonly holdsNumbers: (vector: ts.Expression) => boolean;
+  /** (#8537) `call` is a method of such a vector, and what it answers is a number for its user. */
+  readonly isNumberCall: (call: ts.CallExpression) => boolean;
+  /** (#8537) `name` is a parameter such a method hands a number. */
+  readonly isNumberParameter: (name: ts.Identifier) => boolean;
   /** The locals the open proof assumes to hold numbers, because it has begun to check their stores. */
   readonly assumedLocals: () => Set<ts.VariableDeclaration>;
 }
@@ -47,8 +50,9 @@ export function provenNumbers(sources: NumberSources): ProvenNumbers {
   const isNumber = (value: ts.Expression): boolean => {
     const node = skipOuterExpressions(value);
     if (oracle.typeFactOf(node).kind !== "number") return false;
-    const vector = vectorOfNumber(node);
-    if (vector !== undefined) return holdsNumbers(vector);
+    if (isMemberRead(node)) return holdsNumbers(node.expression);
+    if (ts.isCallExpression(node) && sources.isNumberCall(node)) return true;
+    if (ts.isIdentifier(node) && sources.isNumberParameter(node)) return true;
     if (ts.isConditionalExpression(node)) return isNumber(node.whenTrue) && isNumber(node.whenFalse);
     if (yieldsRight(node)) return isNumber(node.right);
     if (yieldsOperandOrSum(node)) return isNumber(node.left) && isNumber(node.right);
@@ -66,11 +70,7 @@ export function provenNumbers(sources: NumberSources): ProvenNumbers {
   return { isTypedNumber, isNumber, onlyHoldsNumbers };
 }
 
-/** The array `node` reads a number out of, if it is one of numbers: an element, its `length` or a method's answer. */
-export function vectorOfNumber(node: ts.Expression): ts.Expression | undefined {
-  const call = vectorMethodCall(node);
-  if (call) return call.answers === "number" ? call.receiver : undefined;
-  const isMember =
-    ts.isElementAccessExpression(node) || (ts.isPropertyAccessExpression(node) && node.name.text === "length");
-  return isMember ? node.expression : undefined;
+/** An element or the `length` of an array. */
+export function isMemberRead(node: ts.Expression): node is ts.ElementAccessExpression | ts.PropertyAccessExpression {
+  return ts.isElementAccessExpression(node) || (ts.isPropertyAccessExpression(node) && node.name.text === "length");
 }

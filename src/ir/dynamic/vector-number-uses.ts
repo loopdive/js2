@@ -23,6 +23,7 @@ import { enclosingFunction } from "../functions/function-declaration-values.js";
 import { everyReturn } from "../functions/function-returns.js";
 import { asVal, irDynamic, type IrValueId } from "../nodes.js";
 import type { SourceNumberVectors } from "./source-number-vectors.js";
+import { answeringFunction } from "./vector-method-calls.js";
 
 /** The resolver question about such a number. */
 export interface VectorNumberResolver {
@@ -143,6 +144,8 @@ function numberUsers({
     const user = value.parent;
     if (ts.isExpression(user) && skipOuterExpressions(user) !== user) return goesToNumber(user);
     if (isDiscardedValue(value) || isCondition(value) || ts.isPrefixUnaryExpression(user)) return true;
+    // (#8537) The method takes the answer for a number, or for its truth.
+    if (vectors.isInPlace(answeringFunction(value))) return true;
     if (ts.isVariableDeclaration(user)) return holdsNumbers(user);
     if (ts.isReturnStatement(user)) return returnsNumbers(enclosingFunction(user));
     if (ts.isConditionalExpression(user)) return isNumberGoingToNumber(user);
