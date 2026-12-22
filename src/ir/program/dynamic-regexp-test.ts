@@ -24,6 +24,7 @@ import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js
 import { regexpSearchResult } from "./regexp-search-result.js";
 import { globalMatch } from "./regexp-global-match.js";
 import { stringReplace } from "./dynamic-string-replace.js";
+import type { CarrierKind } from "./dynamic-value-kinds.js";
 import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
 import { REGEXP_GLOBAL_ANSWER } from "../../shared/contracts/regexp-global-answer.js";
 
@@ -32,7 +33,8 @@ type MatchContract = (typeof REGEXP_MATCH_CONTRACTS)[number];
 type TrailingOperands<C extends MatchContract> = C extends "js.object.regexp-replace"
   ? readonly [template: IrValueId]
   : readonly [];
-const OBJECT_KINDS = ["object", "function"] as const;
+/** What RegExpExec takes from a program's `exec`. */
+const EXEC_ANSWERS: readonly CarrierKind[] = ["null", "object", "function"];
 
 /** RegExp.prototype.test applies ToString before RegExpExec and reports whether it returned an object. */
 export function regexpTest(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
@@ -305,7 +307,7 @@ function programExec(
 ): IrInstr[] {
   const { instr } = call;
   if (!b.program.objects.functions) return b.abort(instr, "RegExpExec through an unsupported builtin", result);
-  const [value, valid] = [b.fresh(), b.fresh()];
+  const value = b.fresh();
   return [
     {
       kind: "call",
@@ -314,11 +316,12 @@ function programExec(
       result: value,
       resultType: CARRIER,
     },
-    ...b.anyKind(instr, ["null", ...OBJECT_KINDS], value, valid),
-    b.branch(
-      valid,
+    ...b.splitKinds(
+      instr,
+      value,
+      (kind) => EXEC_ANSWERS.includes(kind),
       (r) => answer(value, r),
-      (r) => typeErrorAnswer(b, call.instr, "RegExp exec method must return an object or null", r),
+      () => (r) => typeErrorAnswer(b, call.instr, "RegExp exec method must return an object or null", r),
       result,
       CARRIER,
     ),
