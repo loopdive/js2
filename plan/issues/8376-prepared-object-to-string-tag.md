@@ -55,7 +55,7 @@ deleted tag of `JSON`, `Math` or `Reflect`, and a tag set on `Function.prototype
 
 ## Result
 
-Measured on 2026-12-22 against main 8e571d10f4, comparing the compiled program's answer with node's: of 111 small
+Measured on 2026-12-22 against main 8e571d10f4, comparing the compiled program's answer with node's: of 110 small
 programs 90 agree (25 before) and none got worse; seven of them gave a wrong answer before without an abort. The
 test262 run before and after and the comparison of the JS-environment output are still open.
 
