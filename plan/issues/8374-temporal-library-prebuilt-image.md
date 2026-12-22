@@ -178,9 +178,12 @@ functions, 114 shared operations, 50 s CPU to build, starts alone in 23 ms.
 | refused before linking on this base | 13 | 12 load `temporalHelpers.js` (next section); `throws-if-time-is-invalid.js` spreads into `new` | the same refusal |
 
 - **No false pass:** all 41 copies with the last assertion changed fail. 22 throw; 19 trap in the code that writes the
-  assertion's message. Their outcome from source: being measured.
+  assertion's message. From source, 15 of these 19 throw and 4 trap. The image
+  is not the cause: `assert.sameValue(1, 2)` with `assert.js` alone traps on the ordinary path, because its formatter uses
+  `JSON.stringify` on an unknown value and becomes an aborting body. The library's text in front, which has a member
+  `toJSON`, happens to avoid that (checked with and without it).
 - **CPU per file:** compile 1.9 s (median), 3.2 s (most); linking 0.08 s and encoding 0.14 s on average; loading the image
-  about 1 s once per process. From source: 17 to 36 s.
+  about 1 s once per process. From source, all 41 files: 21 s (median), 17 to 39 s.
 - **`new Proxy(...)` with `Temporal`, and `BigInt(5)`:** the two programs of the gate trap linked and from source, at the same
   kind of place (`WeakMap.get(proxy)`, `Number(bigint)`). They say nothing about the image.
 
@@ -248,7 +251,7 @@ BigInt literals are written as calls in a copy.
 | Compile per file | 1.4 to 5.5 s CPU with three processes at once |
 | Link and encode | 0.3 to 0.8 s CPU |
 | Start | 0.1 to 1.5 s, most in files that use `new` with a spread list |
-| The same files from source | being measured |
+| The same files from source | 11 pass, `argument-convert.js` traps: the same verdicts. 122 to 211 s CPU each |
 
 What the harness needs from the image:
 
@@ -347,10 +350,22 @@ directly, whether a function needs `new.target`. The image cannot know its later
 - **The record of facts is one closed type.** Each field says which of the three kinds it is, so a new fact does not compile
   until someone decides.
 
-First check, programs that replace a built-in, linked, 2026-12-22 (the runs from source are not finished):
+First check, 13 programs that replace a built-in or add to a prototype (2026-12-22, main 999d893268 with the prototype):
 
-13 programs: 7 pass, 4 trap, 1 throws, 1 is refused by the compiler. Whether a failure comes from the image is open until the
-same programs have run from source.
+| Program | Linked | From source |
+|---|---|---|
+| `Math.abs`, `Math.trunc` and `Math.floor`, `slice` (own use, and use by the library), `join`, `Number.prototype.valueOf`, a value on `Object.prototype` | pass (7) | pass (7) |
+| `WeakMap.prototype.get` replaced, then `t.hour` | throws | throws: a gap of the library (#8375), it must keep the original |
+| `delete Math.floor`, then `"floor" in Math` | traps | traps |
+| `globalThis.Number = ...` | refused | refused |
+| `Number.isFinite` replaced (2) | traps | refused |
+| getter defined on `Object.prototype` | traps | passes |
+
+No program gave a different answer. In the last three rows linking is worse, and step 5 has to settle both causes:
+
+- A refusal must stay a refusal when the text is compiled as a consumer. It may not turn into an abort at run time.
+- The shared form of `Object.defineProperty` drops what the site knows and then aborts for `Object.prototype`. A shared
+  operation (#8509) must cover what the operation in place covers, or stay in place.
 
 ### A missing key
 
@@ -446,7 +461,7 @@ What B needs beyond A:
 | Only `programObjects` was compared | Accepted: section "Facts", step 2, programs that replace built-ins |
 | The generator may not bind built-ins | Accepted: the library does it |
 | Fallback from source cannot work in CI | Accepted: a refusal is the row's result |
-| Precondition not shown | Accepted: see the sample above |
+| Precondition not shown | Accepted: all 41 files and all 12 helper files have now run from source, with the same verdicts |
 | Gate changed without a reason | Accepted: gate kept for the median, limit explained |
 | Cache key lacks harness, order, names | Accepted |
 | Script semantics open | Accepted: second delivery |
