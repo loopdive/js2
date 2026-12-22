@@ -204,6 +204,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Math.max%",
       "%Math.min%",
       "%Math.pow%",
+      "%Math.atan2%",
       "%console.log%",
       "%console.warn%",
       "%console.error%",
@@ -403,6 +404,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get RegExp[@@species]%",
       "%get Set[@@species]%",
       "%get TypedArray[@@species]%",
+      "%AwaitFulfilledFunctions%",
+      "%AwaitRejectedFunctions%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

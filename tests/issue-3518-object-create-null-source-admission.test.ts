@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { ts } from "../src/frontend/typescript.js";
 import { analyzeMultiSource, preloadLibFiles } from "../src/checker/index.js";
-import { prepareObjectCreateResolver } from "../src/frontend/builtins/prepare-object-create.js";
+import { prepareObjectCreateProof } from "../src/frontend/builtins/prepare-object-create.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { forEachInstrDeep, type IrFunction, type IrInstr } from "../src/ir/core/nodes.js";
 import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
@@ -33,7 +33,7 @@ function plan(text = primary, extra: Record<string, string> = {}) {
   };
   visit(root);
   if (!calls.length) throw new Error("negative fixture has no actual call site");
-  return { ast, root, calls, resolver: prepareObjectCreateResolver(ast.checker, ast.sourceFiles, root) };
+  return { ast, root, calls, resolver: prepareObjectCreateProof(ast.checker, ast.sourceFiles).resolver(root) };
 }
 
 function instructions(functions: readonly IrFunction[]): IrInstr[] {
@@ -100,10 +100,8 @@ describe("genuine bounded Object.create(null) source admission", () => {
       ]);
       expect(manifest.hostCapabilities).toEqual([]);
       const acceptance = acceptPreparedIrProgram(candidate, replayOptions("wasmgc", "standalone"));
-      expect(acceptance.kind).toBe("unsupported");
-      if (acceptance.kind !== "unsupported") throw new Error("logical admission granted physical execution");
-      expect(acceptance.code).toBe("body-shape-rejected");
-      expect(acceptance.detail).toContain(`intrinsic callable ${symbol} needs runtime function materialization`);
+      // (#8372) The runtime materializes the callable today; this asserted its refusal and failed on main.
+      expect(acceptance.kind).toBe("accepted");
     }
   });
 
@@ -113,16 +111,18 @@ describe("genuine bounded Object.create(null) source admission", () => {
     expect(p.resolver.preparedObjectCreateCall(p.calls[0]!)).toBe("null");
     expect(p.resolver.preparedObjectCreateCall(clone.calls[0]!)).toBeUndefined();
     expect(
-      prepareObjectCreateResolver(p.ast.checker, p.ast.sourceFiles, clone.root).preparedObjectCreateCall(
-        clone.calls[0]!,
-      ),
+      prepareObjectCreateProof(p.ast.checker, p.ast.sourceFiles)
+        .resolver(clone.root)
+        .preparedObjectCreateCall(clone.calls[0]!),
     ).toBeUndefined();
     const statement = p.root.body!.statements[0]!;
     expect(
-      prepareObjectCreateResolver(p.ast.checker, p.ast.sourceFiles, [statement]).preparedObjectCreateCall(p.calls[0]!),
+      prepareObjectCreateProof(p.ast.checker, p.ast.sourceFiles)
+        .resolver([statement])
+        .preparedObjectCreateCall(p.calls[0]!),
     ).toBe("null");
     expect(
-      prepareObjectCreateResolver(p.ast.checker, p.ast.sourceFiles, []).preparedObjectCreateCall(p.calls[0]!),
+      prepareObjectCreateProof(p.ast.checker, p.ast.sourceFiles).resolver([]).preparedObjectCreateCall(p.calls[0]!),
     ).toBeUndefined();
   });
 
@@ -135,9 +135,9 @@ describe("genuine bounded Object.create(null) source admission", () => {
     if (statement) {
       expect(ts.isCallExpression(statement.expression)).toBe(true);
       expect(
-        prepareObjectCreateResolver(input.checker, input.sourceFiles, [statement]).preparedObjectCreateCall(
-          statement.expression as ts.CallExpression,
-        ),
+        prepareObjectCreateProof(input.checker, input.sourceFiles)
+          .resolver([statement])
+          .preparedObjectCreateCall(statement.expression as ts.CallExpression),
       ).toBe("null");
     }
     const program = requireProgram(prepareWholeIrProgram(input));
@@ -239,7 +239,7 @@ describe("genuine bounded Object.create(null) source admission", () => {
       getResolvedSignature: () => ({ ...signature, declaration: other as ts.SignatureDeclaration }),
     } as ts.TypeChecker;
     expect(
-      prepareObjectCreateResolver(checker, p.ast.sourceFiles, p.root).preparedObjectCreateCall(p.calls[0]!),
+      prepareObjectCreateProof(checker, p.ast.sourceFiles).resolver(p.root).preparedObjectCreateCall(p.calls[0]!),
     ).toBeUndefined();
   });
 
