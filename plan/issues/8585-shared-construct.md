@@ -96,14 +96,15 @@ each, 4 cores, self-checks off.
 
 | Program | Best | Median | Bytes |
 |---|--:|--:|--:|
-| `TypedArray/prototype/reverse/name.js` | 27.4 → 21.4 s | 28.0 → 21.8 s | 1,092,694 → 802,586 |
+| `TypedArray/prototype/reverse/name.js` | 27.4 → 21.4 s | 28.0 → 21.8 s | 1,092,694 → 799,982 |
 | `Object/defineProperty/15.2.3.6-4-100.js` | 8.8 → 8.3 s | 9.0 → 8.4 s | 335,296 → 332,128 |
 | `Array/prototype/slice/create-species.js` | 4.0 → 4.1 s | 4.3 → 4.4 s | 173,842 → 169,902 |
 | a short test262 file with `assert.js`, `sta.js` | 3.3 → 3.0 s | 3.4 → 3.9 s | 117,000 → 115,080 |
 | the Temporal library with PlainTime | 11.8 → 10.8 s | 12.4 → 12.9 s | 522,681 → 522,807 |
 | the first 950 lines of Acorn (no harness) | 11.5 → 11.8 s | 11.7 → 12.6 s | 540,434 → 533,649 |
 
-Only the first row is more than the noise. It holds one shared function, `__construct:1`.
+The first row was timed again with the final code, on a busier machine: best 34.4 → 22.9 s, median 35.2 → 25.5 s. Only
+this row is more than the noise. It holds one shared function, `__construct:1`.
 
 Loops of 300,000 to 1,000,000 constructions, `d5a3e3dd3b` against this change, median of 11 processes in turn. The last
 column is the base against a copy of itself, which is the noise.
@@ -119,8 +120,9 @@ column is the base against a copy of itself, which is the noise.
   constructs a value, so this shows that other programs do not change.
 - `new Proxy({ a: 1 }, {})` alone: 61,875 → 31,884 bytes, as the site loses its proxy test.
 - 200 test262 files (70 `TypedArray*`, 130 with a `new` of `Array`, `Function`, `Proxy`, `Reflect`, `new`, `new.target`,
-  `class/subclass`), compiled with both compilers and run: the same outcome in each. 113 complete, 58 abort, 29 are
-  refused, on both sides. This ran on the state before the review's fixes (`d5a3e3dd3b` as base).
+  `class/subclass`), compiled and run with the final code and with `d5a3e3dd3b`: 199 have the same outcome, of which 113
+  complete, 57 abort and 29 are refused. The other one, `TypedArray/prototype/sort/return-abrupt-from-this-out-of-bounds.js`,
+  aborts at `d5a3e3dd3b` and throws at `53207c2de5` with and without this change, so main brought it.
 - Not measured: Acorn's self-parse.
 
 `%Reflect.construct%` does not shrink. It has its own form, which it writes twice, with and without a newTarget. That is
