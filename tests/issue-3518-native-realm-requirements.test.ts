@@ -420,6 +420,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get RegExp[@@species]%",
       "%get Set[@@species]%",
       "%get TypedArray[@@species]%",
+      // (#8565) DisposableStack
+      "%DisposableStack%",
+      "%DisposableStack.prototype.adopt%",
+      "%DisposableStack.prototype.defer%",
+      "%DisposableStack.prototype.dispose%",
+      "%DisposableStack.prototype.move%",
+      "%DisposableStack.prototype.use%",
+      "%get DisposableStack.prototype.disposed%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);
