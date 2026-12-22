@@ -411,6 +411,7 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
           family === "symbol" ||
           family === "promise" ||
           family === "buffer" ||
+          family === "sharedBuffer" ||
           family === "typedArray"))
     )
       return true;
