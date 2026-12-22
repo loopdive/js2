@@ -2,9 +2,8 @@
 import type { NativeNumberDecimalFormatMethod } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { WRAPPER_DATA } from "./builtin-prototype-keys.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { rangeErrorAnswer, realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
+import { rangeErrorAnswer, realmCall, typeErrorThen, wrapperKindChain } from "./dynamic-realm-calls.js";
 import { I32 } from "./dynamic-value-chains.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
@@ -30,16 +29,15 @@ export function numberDecimalFormat(
   const failBrand = (r: IrValueId) =>
     typeErrorThen(realm, `Number.prototype.${method} requires that 'this' be a Number`, f64Constant(0, r));
   const readNumber = (r: IrValueId): IrInstr[] => [b.intrinsic(instr, "js.number.unbox", [receiver], r)];
-  const readWrapper = (r: IrValueId): IrInstr[] => {
-    const [unused, data] = [b.fresh(), b.fresh()];
-    const holdsNumber = b.holds(instr, data, ["number"]);
-    return [
-      { kind: "const", value: { kind: "null", ty: CARRIER }, result: unused, resultType: CARRIER },
-      ...b.selectorCall("js.object.wrapper-data", [receiver, unused], WRAPPER_DATA.slot, data),
-      ...holdsNumber.instrs,
-      b.branch(holdsNumber.cond, (s) => [b.intrinsic(instr, "js.number.unbox", [data], s)], failBrand, r, F64),
-    ];
-  };
+  const readWrapper = (r: IrValueId): IrInstr[] =>
+    wrapperKindChain(
+      b,
+      instr,
+      receiver,
+      (kind, data, s) => (kind === "number" ? [b.intrinsic(instr, "js.number.unbox", [data], s)] : failBrand(s)),
+      r,
+      F64,
+    );
   const holdsNumber = b.holds(instr, receiver, ["number"]);
   const number = b.fresh();
   // Join only the checked numeric payload. Coercion and formatting each

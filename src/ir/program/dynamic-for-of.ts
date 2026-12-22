@@ -55,7 +55,6 @@ import { primitiveBase } from "./dynamic-member-reads.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import {
-  IS_OBJECT,
   article,
   holdsFamily,
   holdsIteratorPrototype,
@@ -88,15 +87,20 @@ export function getIterator(
   result: IrValueId,
 ): IrInstr[] {
   const notIterable: Arm = (r) => typeErrorAnswer(b, instr, "object is not iterable", r);
-  return byIterableKind(b, instr, value, what, (kind) =>
-    iteratorMethodOf(b, instr, value, kind, what, iterated, notIterable),
+  return byIterableKind(
+    b,
+    instr,
+    value,
+    what,
+    (kind) => iteratorMethodOf(b, instr, value, kind, what, iterated, notIterable),
+    true,
   )(result);
 }
 
 /**
  * GetMethod(`value`, @@iterator)'s dispatch on the kind of `value` (§7.3.10), for `what`: `undefined` and `null` are
- * its TypeError, any other value is `iterate`'s, but for a String where the program holds no String iterators
- * (#8129): the run-time abort.
+ * its TypeError, an object (a function too) and (#8129) a String where the program holds String iterators are
+ * `iterate`'s, other primitives read through the wrapper prototype or root the program can reach.
  */
 export function byIterableKind(
   b: ObjectStaticBuilders,
@@ -104,12 +108,17 @@ export function byIterableKind(
   value: IrValueId,
   what: string,
   iterate: (kind: CarrierKind) => Arm,
+  requireIterator = false,
 ): Arm {
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     if (kind === "undefined" || kind === "null") return typeErrorAnswer(b, instr, `${kind} is not iterable`, r);
-    return kind === "string" && !holdsFamily(b.program, "stringIterator")
-      ? b.abort(instr, `${what} over ${article(kind)}`, r)
-      : iterate(kind)(r);
+    // Array.from also needs ToObject for its array-like fallback. Only a
+    // required iterator can take the primitive lookup without that fallback.
+    const iterates =
+      kind === "string"
+        ? holdsFamily(b.program, "stringIterator")
+        : requireIterator || isOrdinaryObject(kind) || kind === "function";
+    return iterates ? iterate(kind)(r) : b.abort(instr, `${what} over ${article(kind)}`, r);
   };
   return (r) => b.kindChain(instr, value, r, arm, b.kinds.kindsOf(value), CARRIER);
 }
@@ -252,6 +261,7 @@ function iterationByMethod(
   const brands = isOrdinaryObject(kind);
   const byRecord = (iterator: Arm): Arm => byProtocol(b, instr, what, iterated, () => recordOf(b, iterator));
   const fromMethod: Arm = (r) => iteratorFromMethod(b, instr, what, object, method, r);
+  if (!brands && kind !== "function" && kind !== "string") return byRecord(fromMethod);
   const created =
     (family: IteratorObjectKind, iteration: IterationKind): Arm =>
     (r) =>
@@ -322,8 +332,7 @@ function iterationByMethod(
  * family of the iterator. A walk through an identity-only object is the run-time abort for `what`, except (#8097) a
  * generator object's that reaches %GeneratorPrototype%, whose @@iterator is %IteratorPrototype%'s. `kind` is the object's: a function carries no realm
  * brand (`js.object.has-brand` reads an ordinary object's flags), so it is neither a TypedArray nor a generator object;
- * (#8129) a String's method is String.prototype's @@iterator, read with the String as the receiver. (#8586) Another
- * primitive has one only where the program defines it on what the primitive reads through, which is the abort.
+ * (#8129) a String's method is String.prototype's @@iterator, read with the String as the receiver.
  */
 export function iteratorMethodOf(
   b: ObjectStaticBuilders,
@@ -337,16 +346,13 @@ export function iteratorMethodOf(
   const key = b.fresh();
   const brands = isOrdinaryObject(kind);
   const byValue =
-    (
-      read: (value: IrValueId) => IrInstr[],
-      found: (value: IrValueId) => Arm = (value) => iterationByMethod(b, instr, object, kind, what, iterated, value),
-    ): Arm =>
+    (read: (value: IrValueId) => IrInstr[]): Arm =>
     (r) => {
       const [value, absent] = [b.fresh(), b.fresh()];
       return [
         ...read(value),
         ...b.anyKind(instr, ["undefined", "null"], value, absent),
-        b.branch(absent, arrayLike, found(value), r, CARRIER),
+        b.branch(absent, arrayLike, iterationByMethod(b, instr, object, kind, what, iterated, value), r, CARRIER),
       ];
     };
   const method = byValue((value) => wellKnownSymbolGet(b.memberAccess, instr, object, "iterator", key, value));
@@ -355,18 +361,16 @@ export function iteratorMethodOf(
     const unknown: Arm = (s) => b.abort(instr, `${what}: an object whose @@iterator the realm does not know`, s);
     return [...path.instrs, b.branch(path.unmodelled, unknown, method, r, CARRIER)];
   };
-  const inherited = (id: string, found?: (value: IrValueId) => Arm) =>
+  const inherited = (id: string) =>
     byValue((value) => {
       const prototype = b.fresh();
       return [...b.realmIntrinsic(id, prototype), realmCall("js.object.get", [prototype, key, object], value)];
-    }, found);
-  if (kind !== "string" && !IS_OBJECT[kind]) {
-    const base = primitiveBase(b.memberAccess, kind);
-    if (base === undefined) return arrayLike;
-    const called = (): Arm => (r) => b.abort(instr, `${what} over ${article(kind)} with an @@iterator`, r);
-    return (r) => [...wellKnownSymbol(b, "iterator", key), ...inherited(base, called)(r)];
-  }
+    });
   if (kind === "string") return (r) => [...wellKnownSymbol(b, "iterator", key), ...inherited(STRING_PROTOTYPE)(r)];
+  if (!brands && kind !== "function") {
+    const base = primitiveBase(b.memberAccess, kind);
+    return base === undefined ? arrayLike : (r) => [...wellKnownSymbol(b, "iterator", key), ...inherited(base)(r)];
+  }
   const reaches: Arm = (r) => {
     const walk = keyPathReaches(b, object, GENERATOR_PROTOTYPE_ID, key);
     return [...walk.instrs, b.branch(walk.precedes, inherited(ITERATOR_PROTOTYPE_ID), modelled, r, CARRIER)];
