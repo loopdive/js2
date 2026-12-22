@@ -647,7 +647,8 @@ const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
   KEYED_COLLECTIONS.filter((collection) => nativeCollectionMembers(collection).some(([member]) => member === name));
 /**
  * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
- * (#8358) with the iterator helpers every iterator inherits, (#8091) with the Promise statics, whose names (`all`, `resolve`) are as common; (#8154) Date.prototype's field methods.
+ * (#8358) with the iterator helpers every iterator inherits, (#8091) with the Promise statics, whose names (`all`,
+ * `resolve`) are as common; (#8154) Date.prototype's field methods.
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", [...GENERATOR_METHODS, ...EAGER_ITERATOR_HELPERS]],

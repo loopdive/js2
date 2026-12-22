@@ -43,7 +43,7 @@ function direct(b: ObjectStaticBuilders, { iterator }: HelperCall, consume: (rec
  * A helper whose first argument is a callback, then {@link direct}: one that is not callable closes the iterator, whose
  * `next` is not read, and is the TypeError.
  */
-const withCallback =
+const overCallback =
   (consume: (b: ObjectStaticBuilders, call: HelperCall, visit: Visit) => (record: IteratorRecord) => Arm): Helper =>
   (b, call) =>
   (r) => {
@@ -79,25 +79,25 @@ const search = (
   found: (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId) => Arm,
   missed: (b: ObjectStaticBuilders, instr: IrInstr) => Arm,
 ): Helper =>
-  withCallback((b, { instr, what }, visit) => (record) => (r) => {
-    const [stopped, answered] = [b.slot(`${what} stopped`, FLAG), b.slot(`${what} answer`, VALUE)];
-    const [absent, closes] = [b.fresh(), b.fresh()];
+  overCallback((b, { instr, what }, visit) => (record) => (r) => {
+    const answered = b.slot(`${what} answer`, VALUE);
+    const [absent, truth, falsy] = [b.fresh(), b.fresh(), b.fresh()];
+    const stop = stopsOn ? truth : falsy;
     const step = (value: IrValueId, count: IrValueId): IrInstr[] => {
-      const [answer, truth, stop, picked] = Array.from({ length: 4 }, b.fresh);
-      const stops = [...found(b, instr, value)(picked), writeSlot(answered, picked), writeSlot(stopped, stop)];
+      const [answer, picked] = [b.fresh(), b.fresh()];
       return [
         ...visit(value, count, answer),
         b.intrinsic(instr, "js.value.to_boolean", [answer], truth),
-        booleanConst(true, stop),
-        statementIf(truth, stopsOn ? stops : [], stopsOn ? [] : stops),
+        ...(stopsOn
+          ? []
+          : [{ kind: "unary", op: "i32.eqz", rand: truth, result: falsy, resultType: BOOLEAN } as const]),
+        statementIf(stop, [...found(b, instr, value)(picked), writeSlot(answered, picked)]),
       ];
     };
     return [
       ...missed(b, instr)(absent),
       writeSlot(answered, absent),
-      ...forEachIteratorValue(b, instr, what, record, step, stopped),
-      readSlot(stopped, closes, BOOLEAN),
-      statementIf(closes, closeIterator(b, instr, what, record.iterator, "normal")),
+      ...forEachIteratorValue(b, instr, what, record, step, stop),
       readSlot(answered, r, CARRIER),
     ];
   });
@@ -114,13 +114,13 @@ const undefinedAnswer =
   (b: ObjectStaticBuilders, instr: IrInstr): Arm =>
   (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
 
-const forEach = withCallback((b, { instr, what }, visit) => (record) => (r) => [
+const forEach = overCallback((b, { instr, what }, visit) => (record) => (r) => [
   ...forEachIteratorValue(b, instr, what, record, (value, count) => visit(value, count, b.fresh())),
   ...undefinedAnswer(b, instr)(r),
 ]);
 
 /** The accumulator starts as the initial value where the call passes one, else as the first value: none is the TypeError. */
-const reduce = withCallback((b, call, visit) => (record) => (r) => {
+const reduce = overCallback((b, call, visit) => (record) => (r) => {
   const { instr, what } = call;
   const [seeded, accumulator] = [b.slot(`${what} seeded`, FLAG), b.slot(`${what} accumulator`, VALUE)];
   const [passed, holds] = [b.fresh(), b.fresh()];

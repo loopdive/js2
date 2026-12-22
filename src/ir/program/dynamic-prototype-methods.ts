@@ -88,6 +88,7 @@ import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
   holdsFamily,
   holdsIteratorPrototype,
+  reachesIteratorPrototype,
   holdsRegExpExec,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -187,7 +188,7 @@ const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
 function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
   const ids = [
     ...NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held),
-    ...(holdsIteratorPrototype(program) ? ITERATOR_GETTER_IDS : []),
+    ...(reachesIteratorPrototype(program) ? ITERATOR_GETTER_IDS : []),
   ];
   return ids.length === 0 ? [] : [identityRung(ids, nativeGetter, {})];
 }
@@ -391,7 +392,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...heldIteratorNexts(program).map(([id, next]) => identityRung(id, next, { name: "next" })),
     // (#8358) %IteratorPrototype%'s helpers.
-    ...(holdsIteratorPrototype(program)
+    ...(reachesIteratorPrototype(program)
       ? EAGER_ITERATOR_HELPERS.map((name) =>
           identityRung(realmMethodId("IteratorPrototype", name), (b, call, r) => iteratorHelper(b, name, call, r), {
             name,

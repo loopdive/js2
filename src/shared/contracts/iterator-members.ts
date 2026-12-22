@@ -15,18 +15,11 @@ export const EAGER_ITERATOR_HELPERS = ["every", "find", "forEach", "reduce", "so
 export type EagerIteratorHelper = (typeof EAGER_ITERATOR_HELPERS)[number];
 /** (#8121) %IteratorPrototype%'s methods (§27.1.4.2-13); each takes one argument but `toArray`. */
 export const ITERATOR_HELPERS: readonly Member[] = [
-  "drop",
-  "every",
-  "filter",
-  "find",
-  "flatMap",
-  "forEach",
-  "map",
-  "reduce",
-  "some",
-  "take",
-  "toArray",
-].map((name): Member => [name, name === "toArray" ? 0 : 1, ["GetIteratorDirect"]]);
+  ...EAGER_ITERATOR_HELPERS,
+  ...["drop", "filter", "flatMap", "map", "take"],
+]
+  .sort()
+  .map((name): Member => [name, name === "toArray" ? 0 : 1, ["GetIteratorDirect"]]);
 
 /**
  * (#8121) %IteratorPrototype%'s accessor properties (§27.1.4.1, §27.1.4.14): the key, and how its functions' names
@@ -37,9 +30,9 @@ export const ITERATOR_PROTOTYPE_ACCESSORS = [
   ["Symbol.toStringTag", "[Symbol.toStringTag]"],
 ] as const;
 export const iteratorAccessorId = (kind: "get" | "set", name: string) => `%${kind} IteratorPrototype.${name}%`;
+/** The accessors' getters and setters, held with %IteratorPrototype%: a getter before its setter, as selectors number them. */
+export const ITERATOR_PROTOTYPE_ACCESSOR_IDS = ITERATOR_PROTOTYPE_ACCESSORS.flatMap(([name]) => [
+  iteratorAccessorId("get", name),
+  iteratorAccessorId("set", name),
+]);
 export const ITERATOR_GETTER_IDS = ITERATOR_PROTOTYPE_ACCESSORS.map(([name]) => iteratorAccessorId("get", name));
-/** The accessors' getters and setters, held with %IteratorPrototype%. */
-export const ITERATOR_PROTOTYPE_ACCESSOR_IDS = [
-  ...ITERATOR_GETTER_IDS,
-  ...ITERATOR_PROTOTYPE_ACCESSORS.map(([name]) => iteratorAccessorId("set", name)),
-];

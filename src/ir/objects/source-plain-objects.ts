@@ -481,6 +481,9 @@ export function programObjects(
     ...(reflectLists ? { reflectLists: true as const } : {}),
     ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) ? { readsDescriptors: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
+    ...(iteratorKey || namesArrayIterationKind || holdsNamedIterators(realmFamilies, methodValues)
+      ? { holdsIterators: true as const }
+      : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
@@ -501,6 +504,10 @@ export function programObjects(
     regexpUnbuiltMatchParts,
   };
 }
+
+/** (#8358) Whether a generator, or `keys`, `values` or `entries` read as a value, may answer the source an iterator. */
+const holdsNamedIterators = (families: ReadonlySet<RealmFamily>, methodValues: ReadonlySet<string>): boolean =>
+  families.has("generator") || ITERATION_KINDS.some((kind) => methodValues.has(kind));
 
 function reserveArrayWrappers(
   realmFamilies: Set<RealmFamily>,
