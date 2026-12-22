@@ -936,8 +936,9 @@ function receiverBindings(
  * wrote. The Prepared path has no checked unbox yet (a mismatch must convert or
  * throw, never pass), so the flow refuses by name. A store into a binding that
  * itself holds the dynamic value is no such flow, whatever the checker types
- * that binding (`landsInCarrier`). (#8450) `any` is every type with that flag: the checker has a second one for a
- * binding without an annotation that starts at `null` or nothing (`let x = null`). An operator that converts explicitly (`+v`,
+ * that binding (`landsInCarrier`). (#8450) `any` is every type with that flag: a `let`
+ * or `var` without an annotation that starts at `null`, `undefined` or nothing has the checker's evolving `any`, which
+ * is another object than `getAnyType()`. An operator that converts explicitly (`+v`,
  * `v * 2`, `v === w`) gives its operand no contextual type; the legalization
  * expresses it or refuses it by name.
  */

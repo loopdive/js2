@@ -48,4 +48,15 @@ Each such program agrees with node or is refused for another named cause; nothin
 
 ## Result
 
-RES
+Measured on main 6609241946 with and without the change, 2026-12-22, one job, the whole-assembly harness:
+
+- The 83 files: 0 → 10 pass, none lost. Before, 82 of them did not compile. The other 73 show their next blocker: 43
+  call `Function(…)` with dynamic code (the harness helper for resizable buffers), 23 stop where a built-in is called
+  that the realm lacks or cannot call (iterator helpers mostly), one has an optional call, and 6 throw because
+  `windows`, `chunks` or `ShadowRealm` code is missing. None continues with a wrong value.
+- With the async stack below it, 20 of the 21 `for await` and async generator files with this refusal pass.
+- 389 ordinary programs against node: 66 and 66, none changed. They hold no such binding.
+- 47 programs written for it, also about typed slots beside such a binding (numbers, strings, arrays, captured,
+  `const`): 13 → 40 agree with node, none lost. The other 7 are refused for another cause: a write to a `const`,
+  `??=`, `arguments` as an object, a captured binding, and a typed `let` or `const` of the script that takes the value.
+- The 805 rows of `scripts/prepared-byte-identity.mts` are unchanged.
