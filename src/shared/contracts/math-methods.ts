@@ -49,7 +49,10 @@ export const MATH_METHOD_LENGTHS: Readonly<Record<string, number>> = Object.free
 });
 
 /**
- * The Math functions a direct call leaves to the realm's function object where no numeric intrinsic answers it:
- * `pow`, where its plan declines, and (#8359) `sumPrecise`.
+ * The Math functions whose direct call the Prepared front end does not refuse when the realm's numeric plan gives no
+ * value, each for its own reason: `pow` has a second arm in the front end (the exponentiation operator's, which takes
+ * the operands the plan declines), and (#8359) `sumPrecise` has no numeric plan at all, because its argument is an
+ * iterable: its call goes through the realm's function object. A name joins only with such a reason, not because it
+ * is a Math function.
  */
 export const realmAnswersMathCall = (method: string): boolean => method === "pow" || method === MATH_SUM_PRECISE;

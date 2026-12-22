@@ -114,15 +114,19 @@ What still fails, and who has it:
 - `takes-iterable.js`: `Math.sumPrecise(1, 2)`. GetIterator of a Number is the run-time abort of the shared
   iteration (`byIterableKind`, `dynamic-for-of.ts`), where the specification asks for a TypeError; `for (v of 1)`
   stops the same way. The rest of the file (an array, a generator, an array with a replaced `@@iterator`, no
-  argument, `{}`) answers correctly when that one assertion is taken out of a copy. No owner yet: reported to the
-  lead.
+  argument, `{}`) answers correctly when that one assertion is taken out of a copy. Owner: #8408, which waits for the
+  open PR 8384: that PR makes the change in the shared iteration.
+- Outside test262, found by the review: `Math.sumPrecise("12")` is the run-time abort "over a string" in a program
+  that does not hold the String iterator family, where the specification throws a TypeError at the first value,
+  "1". The same shared iteration (`byIterableKind`), the same owner.
 
 Size (same date, programs compiled on the Prepared path with both source trees):
 
 - Four programs that use Math, generators, `for-of` and a Set but do not read `Math.sumPrecise` are byte-identical
   (same SHA-1), one of them with an object key spelled `sumPrecise`.
-- `typeof Math.sumPrecise` alone: 32,124 -> 39,289 bytes. Before, the function was a catalog row without an
-  algorithm; now a program that reads it holds the iteration and the three bodies.
+- A program that reads or names the function grows. `typeof Math.sumPrecise` alone: 32,124 -> 39,289 bytes;
+  `"sumPrecise" in Math` with `hasOwnProperty`: 36,328 -> 42,801 bytes (the review's measurement). Before, the
+  function was a catalog row without an algorithm; now such a program holds the iteration and the three bodies.
 - The ordinary pipeline (`--target` default, standalone and wasi; three programs, one calling `Math.sumPrecise`):
   byte-identical.
 
@@ -131,6 +135,10 @@ belief that partials are at least 53 binary places apart. They are not: values w
 partial each (1,019 values, 1,019 partials, measured with the JavaScript transcription), which would have trapped.
 The state is now a box whose array doubles when full, and the test sums two such ladders. The ladder test was not
 run against the fixed layout.
+
+Follow-up, for whichever of this PR and PR 8413 lands second: `sum-precise-bodies.ts` and
+`realm-uint8-array-alphabets.ts` each spell out small emit idioms (a local's increment, an `i32` local definition).
+They move to `emit-idioms.ts` once both are on main. Not done here, so the two PRs do not conflict.
 
 Tests: `tests/issue-8359-math-sum-precise.test.ts` (2 programs, 162 sums against an exact BigInt sum), and the
 pinned list in `tests/issue-3518-native-realm-requirements.test.ts` (the new row, and the four rows main lacks,
