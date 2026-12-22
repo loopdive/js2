@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { Reader } from "../../src/wasm/code-immediates.js";
-import { applyWasmBranchProfile, inspectWasmCode, type WasmBranchProfile } from "../../src/wasm/branch-hints.js";
+import { applyWasmBranchProfile, inspectWasmCode, type WasmBranchProfile } from "../../src/emit/branch-hints.js";
 import { loadRuntimeInput } from "./acorn-runtime-input.mjs";
 
 const sha = (data: Uint8Array | string) => createHash("sha256").update(data).digest("hex");

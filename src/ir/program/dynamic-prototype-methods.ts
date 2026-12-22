@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../shared/contracts/string-from-char-code.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";

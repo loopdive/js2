@@ -22,9 +22,9 @@ import {
   BINARYEN_PORTABLE_FEATURE_FLAGS,
 } from "./binaryen-features.js";
 import { mayContainUnsafeTryTable, reshapeUnsafeTryTables, restoreCustomSections } from "./optimize-try-table-shape.js";
-import type { WasmBranchContextProfile, WasmBranchProfile } from "./wasm/branch-hints.js";
+import type { WasmBranchContextProfile, WasmBranchProfile } from "./emit/branch-hints.js";
 
-export type { WasmBranchContextProfile, WasmBranchProfile } from "./wasm/branch-hints.js";
+export type { WasmBranchContextProfile, WasmBranchProfile } from "./emit/branch-hints.js";
 
 // Dynamic imports to avoid vite bundling node-only modules for the browser.
 // These are only used by optimizeWithSystemBinary which only runs in Node.js.
@@ -323,7 +323,7 @@ export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeO
   });
   if (!result.optimized) return warn("Wasm branch profile was not applied because no optimizer round succeeded.");
   try {
-    const { applyWasmBranchProfile, applyWasmBranchContexts } = await import("./wasm/branch-hints.js");
+    const { applyWasmBranchProfile, applyWasmBranchContexts } = await import("./emit/branch-hints.js");
     const hinted =
       contexts !== undefined
         ? applyWasmBranchContexts(result.binary, contexts)

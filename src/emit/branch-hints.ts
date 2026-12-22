@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { WasmEncoder } from "../emit/encoder.js";
-import { Reader, codeImmediates, type CodeImmediate } from "./code-immediates.js";
+import { WasmEncoder } from "./encoder.js";
+import { Reader, codeImmediates, type CodeImmediate } from "../wasm/code-immediates.js";
 
 const branchSection = "metadata.code.branch_hint";
 type Direction = 0 | 1 | null;

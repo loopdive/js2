@@ -9,10 +9,8 @@
  * protocol, `split`'s, and `concat`'s variadic arguments.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import {
-  STRING_FROM_CHAR_CODE,
-  type NativeStringPrototypeAlgorithm,
-} from "../../runtime/contracts/native-realm-catalog.js";
+import type { NativeStringPrototypeAlgorithm } from "../../runtime/contracts/native-realm-catalog.js";
+import { STRING_FROM_CHAR_CODE } from "../../shared/contracts/string-from-char-code.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { stringConcat } from "./dynamic-string-concat.js";

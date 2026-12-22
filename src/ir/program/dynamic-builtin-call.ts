@@ -7,7 +7,7 @@
  * algorithms a method call writes at its site); any other built-in is the run-time abort, as it was before the caller
  * existed. None of them has a [[Construct]] ({@link heldNonConstructors}).
  */
-import { STRING_FROM_CHAR_CODE_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { STRING_FROM_CHAR_CODE_ID } from "../../shared/contracts/string-from-char-code.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";

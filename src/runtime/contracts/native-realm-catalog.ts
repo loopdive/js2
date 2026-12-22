@@ -17,7 +17,8 @@ import {
   PROMISE_FAMILY,
 } from "../../shared/contracts/promise-members.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
-import type { RealmMethod as Method } from "../../shared/contracts/realm-method.js";
+import { realmMethodId, type RealmMethod as Method } from "../../shared/contracts/realm-method.js";
+import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../shared/contracts/string-from-char-code.js";
 import {
   INTL_NAMESPACE,
   INTL_SERVICES,
@@ -392,7 +393,7 @@ export const REALM_BRAND = {
   /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
   stringIterator: 0x8000000,
 } as const;
-export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
+export { realmMethodId, STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID };
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
 export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
 /** The catalog id of `next` of the iterator objects of `kind`. */
@@ -619,8 +620,6 @@ const functionMethods: readonly Method[] = [
   ["call", 1, ["IsCallable", "Call"]],
   ["toString", 0, ["HostHasSourceTextAvailable", "SourceText", "InitialName", "IsCallable"]],
 ];
-/** The catalog id of the member `name` of the intrinsic `parent` (`%Object.prototype.hasOwnProperty%`). */
-export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
 export const ARRAY_ITERATOR_NEXT_ID = iteratorNextId("Array");
 const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map((name) => realmMethodId("IteratorPrototype", name));
 export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
@@ -632,7 +631,6 @@ const regexpMethods: readonly Method[] = [
   ["toString", 0, ["ToString"]],
 ];
 
-export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
 /** The catalog id of the intrinsic the global `name` names (`%Math%`). */
 export const intrinsicId = (name: string) => `%${name}%`;
 function members(parent: string, rows: readonly Method[], legacy = false): NativeRealmIntrinsic[] {

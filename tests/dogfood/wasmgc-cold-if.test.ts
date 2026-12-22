@@ -7,7 +7,7 @@ import {
   inspectWasmCode,
   trainWasmBranchContexts,
   type WasmBranchProfile,
-} from "../../src/wasm/branch-hints.js";
+} from "../../src/emit/branch-hints.js";
 import { readFileSync } from "node:fs";
 import { emitBinary } from "../../src/emit/binary.js";
 import { createEmptyModule, type Instr } from "../../src/ir/types.js";

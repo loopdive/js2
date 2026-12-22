@@ -655,6 +655,20 @@ it("emits and reuses a compact class table only for a complete scanner bitmap pr
     expect(specialize(original, arity, modeName, constants)).toBe(original);
     expect(mod.globals).toHaveLength(typeIdx);
     constants.set(bitmap + words - 1, last);
+    // A changed leaf under a bitmap branch must invalidate the entire template.
+    const changed = structuredClone(original);
+    let modified = false;
+    walkInstructionDag(changed.body, (op) => {
+      if (op.op !== "if" || op.then.length !== 1 || op.else?.length !== 1) return;
+      const leaf = op.then[0];
+      if (leaf?.op === "local.get" && leaf.index >= bitmap && leaf.index < bitmap + words) {
+        op.then[0] = get(bitmap);
+        modified = true;
+      }
+    });
+    expect(modified).toBe(true);
+    expect(specialize(changed, arity, modeName, constants)).toBe(changed);
+    expect(mod.globals).toHaveLength(typeIdx);
     const optimized = specialize(original, arity, modeName, constants);
     expect(optimized).not.toBe(original);
     let loadCount = 0;

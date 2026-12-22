@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { matchBitmap } from "../../../runtime/wasmgc/values/advance-ascii-prefix-body.js";
 import { i32Const as n, localGet as get, localSet as set } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import {
@@ -14,6 +13,7 @@ import {
 } from "../../../shared/contracts/ascii-token-region.js";
 import { NATIVE_STR_FIELD_DATA, NATIVE_STR_FIELD_OFF } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { ASCII_WORD_ENTRY_BITMAP } from "../../../shared/contracts/ascii-word-entry.js";
+import { hasDataPrototype } from "../../../shared/contracts/settled-verdict.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
@@ -40,8 +40,26 @@ type Mode = keyof typeof groups;
 type WordBatch = { cursor: number; length: number; read: Instr[] };
 type Edit = { ops: Instr[]; start: number; count: number; bit?: number; batch?: WordBatch };
 
+// The templates are finite Wasm instruction trees, including nested bitmap
+// branches. Match every immediate and reject extra fields or accessors.
+function matchesTemplate(actual: unknown, pattern: unknown): boolean {
+  if (pattern === null || typeof pattern !== "object")
+    return typeof pattern !== "function" && Object.is(actual, pattern);
+  if (actual === null || typeof actual !== "object" || Array.isArray(actual) !== Array.isArray(pattern)) return false;
+  if (!hasDataPrototype(actual) || !hasDataPrototype(pattern)) return false;
+  const keys = Reflect.ownKeys(pattern);
+  if (Reflect.ownKeys(actual).length !== keys.length) return false;
+  for (const key of keys) {
+    const field = Object.getOwnPropertyDescriptor(actual, key);
+    const wanted = Object.getOwnPropertyDescriptor(pattern, key);
+    if (!field || !wanted || !("value" in field) || !("value" in wanted) || !matchesTemplate(field.value, wanted.value))
+      return false;
+  }
+  return true;
+}
+
 function startsWith(ops: Instr[], start: number, expected: Instr[]): boolean {
-  return start >= 0 && preparedIrDataMismatch(ops.slice(start, start + expected.length), expected) === undefined;
+  return start >= 0 && expected.every((pattern, i) => matchesTemplate(ops[start + i], pattern));
 }
 
 function asciiRange(character: number, depth: number): Instr[] {
@@ -141,21 +159,21 @@ function wordBatch(ops: Instr[], at: number, loop: Edit): WordBatch | undefined 
     loadData.fieldIdx !== NATIVE_STR_FIELD_DATA ||
     !startsWith(ops, at - 4, [
       set(data.index),
-      flat,
+      get(flat.index),
       { op: "struct.get", typeIdx: loadData.typeIdx, fieldIdx: NATIVE_STR_FIELD_OFF },
       set(offset.index),
     ]) ||
     loop.start !== 13 ||
     !startsWith(loop.ops, 0, [
-      cursor,
-      length,
+      get(cursor.index),
+      get(length.index),
       { op: "i32.ge_u" },
       { op: "br_if", depth: 1 },
-      data,
-      offset,
-      cursor,
+      get(data.index),
+      get(offset.index),
+      get(cursor.index),
       { op: "i32.add" },
-      load,
+      { op: "array.get_u", typeIdx: load.typeIdx },
     ]) ||
     save?.op !== "local.set" ||
     save.index !== cursor.index

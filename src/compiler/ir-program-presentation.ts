@@ -95,7 +95,7 @@ export interface PreparedProfileOptions {
   fieldOrderProfile?: import("../backend/wasmgc/program/profiled-field-order.js").FieldOrderProfile;
   /** Attach an offline Wasm branch profile after async optimization. Requires `optimize`.
    * Compilation does not train the profile or instantiate the module. */
-  wasmBranchProfile?: import("../wasm/branch-hints.js").WasmBranchProfile;
+  wasmBranchProfile?: import("../emit/branch-hints.js").WasmBranchProfile;
   /**
    * Enable the two-prototype absence cache for eligible Prepared standalone WasmGC records.
    * Enabled by default. Set to false to compile without the cache.

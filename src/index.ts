@@ -491,7 +491,7 @@ export type { TruthinessProfile, TruthinessProfiling } from "./backend/wasmgc/pr
 export type { CallTargetProfile } from "./backend/wasmgc/program/call-target-profile.js";
 export type { ColdRegionProfile } from "./backend/wasmgc/program/outline-cold-regions.js";
 export type { FieldOrderProfile } from "./backend/wasmgc/program/profiled-field-order.js";
-export type { WasmBranchProfile } from "./wasm/branch-hints.js";
+export type { WasmBranchProfile } from "./emit/branch-hints.js";
 
 /**
  * Options controlling a compile: target backend, string representation,

@@ -12642,6 +12642,11 @@
       "layer": "wasm-emit"
     },
     {
+      "path": "src/emit/branch-hints.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
       "path": "src/emit/c-header.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
@@ -16307,11 +16312,6 @@
       "layer": "frontend-ts"
     },
     {
-      "path": "src/wasm/branch-hints.ts",
-      "state": "unmigrated",
-      "layer": "wasm-emit"
-    },
-    {
       "path": "src/wasm/code-immediates.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
@@ -18772,6 +18772,11 @@
     },
     {
       "path": "src/shared/contracts/ir-counted-string-site-id.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/string-from-char-code.ts",
       "state": "clean",
       "layer": "foundation"
     },

@@ -9,7 +9,7 @@ import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { compile, compileMulti, type WasmBranchProfile } from "../src/index.js";
 import { optimizeBinaryAsync } from "../src/optimize.js";
-import { trainWasmBranchContexts } from "../src/wasm/branch-hints.js";
+import { trainWasmBranchContexts } from "../src/emit/branch-hints.js";
 
 const i32 = { kind: "i32" } as const;
 const literal = (value: number): Instr => ({ op: "i32.const", value });
