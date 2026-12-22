@@ -132,7 +132,7 @@ for (let i = 0; i < n; i += 500000000) {} // never ends for n = 3e9
 2. **Known bounds.** A bitwise operation is an int32 (`i < (n | 0)`, `i < n >> 1`). A `let` that is never written has the
    range of its initializer. The `length` of a name declared as a string counts as at most 2^30, since no JS engine has a
    longer one. So does that of an array in a function that starts as a literal and is only read and pushed to
-   (`isFilledArray`): no engine has memory for more elements. Any other `length` proves nothing: `a.length = 3e9` is
+   (`isFilledArray`), in a file that patches no prototype: no engine has memory for more elements. Any other `length` proves nothing: `a.length = 3e9` is
    allowed.
 3. **Unknown bounds** (ADR-0023 B). A counter without a proof is a Number. Where that costs time, the loop is emitted
    twice behind one check: with int32 counters if every bound is at most 2^30, and with Number counters otherwise.
@@ -168,6 +168,8 @@ for (let i = 0; i < n; i += 500000000) {} // never ends for n = 3e9
 
 - `a.length = 1000` on a shorter array, then `a[i]` in a loop up to `a.length`, throws on the ordinary and the legacy path.
   It did before: the read trusts `length` to be backed by elements. The Prepared path is right.
+- A `push` that one module puts on `Array.prototype` and that sets `length` past 2^30 by hand can still wrap the counter of
+  a loop over a local array in another module, as before: `isFilledArray` looks at one file.
 
 ## Acceptance criteria
 

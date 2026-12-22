@@ -104,6 +104,7 @@ function asyncStateVoidFunction(input: {
   };
 }
 
+/** The loop's start, bound and step are not looked at here: `exactSequentialShape` has compared them in the source. */
 function exactSequentialLoop(fn: IrFunction): { readonly loop: IrForLoop; readonly fetchUser: IrFuncRef } | null {
   if (
     fn.name !== "fetchAllSequential" ||

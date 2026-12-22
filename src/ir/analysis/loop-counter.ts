@@ -19,6 +19,7 @@ import {
   isStoreTarget,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { sourceMayPatchPrototype, sourceNamesReflectiveRoute } from "../../shared/intrinsic-prototype-writes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import {
@@ -125,7 +126,8 @@ const filledArrays = new WeakMap<ts.Node, boolean>();
 
 /**
  * Whether `name`, bound by `binding`, holds an array whose every element was written out or pushed: it starts as a
- * literal and is only read and pushed to. No engine has memory for 2^30 elements. Any other use may set its `length`.
+ * literal and is only read and pushed to. No engine has memory for 2^30 elements. Any other use may set its `length`,
+ * and so may a `push` or a getter the file puts on a prototype.
  */
 function isFilledArray(name: ts.Identifier, binding: ts.Node | undefined): boolean {
   if (!binding || !ts.isVariableDeclaration(binding) || !binding.initializer) return false;
@@ -135,10 +137,16 @@ function isFilledArray(name: ts.Identifier, binding: ts.Node | undefined): boole
     answer =
       ts.isArrayLiteralExpression(start) &&
       !start.elements.some(ts.isSpreadElement) &&
+      !mayPatchArrays(name.getSourceFile()) &&
       namesakesOf(name)?.every((use) => isNonReferenceName(use) || isReadOrPush(use)) === true;
     filledArrays.set(binding, answer);
   }
   return answer;
+}
+
+function mayPatchArrays(file: ts.SourceFile): boolean {
+  const mayPatch = sourceMayPatchPrototype(file, "Array") || sourceMayPatchPrototype(file, "Object");
+  return mayPatch || sourceNamesReflectiveRoute(file);
 }
 
 /** `a[i]` or `a.length` that is not stored to, or a call of `a.push`. The function `a[i]()` calls has `a` as `this`. */
