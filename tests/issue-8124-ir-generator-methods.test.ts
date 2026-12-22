@@ -81,14 +81,16 @@ var [x, y] = p.g(); out += x + y;`,
   it(
     "a body the frame cannot hold refuses by name: an object method's owner aborts, a class method's program refuses",
     async () => {
-      const program = `function outer() { var o = { *m(a) { var f = function () { return a; }; yield f(); } }; return 0; }
+      // (#8348) An inner closure is held; a computed string across a yield is not.
+      const body = `*m(a) { var s = typeof a; yield 1; yield s; }`;
+      const program = `function outer() { var o = { ${body} }; return 0; }
 var out = "ok";`;
       await agreesWithNode(program, true, runnerOptions());
       expect(await abortBodies(program, runnerOptions())).toEqual([
-        "outer: ir/from-ast: outer__closure_0__generator: its frame cannot hold value 4 of type closure",
+        "outer: ir/from-ast: outer__closure_0__generator: its frame cannot hold value 3 of type string",
       ]);
-      expect(await refusal(`class C { *m(a) { var f = function () { return a; }; yield f(); } }`)).toContain(
-        "C_m__generator: its frame cannot hold value 4 of type closure",
+      expect(await refusal(`class C { ${body} }`)).toContain(
+        "C_m__generator: its frame cannot hold value 3 of type string",
       );
     },
     SLOW,
