@@ -15,7 +15,7 @@ import {
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { indexPhysicalTypes, physicalTypeDefinition } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { inspectReceiverSites, literalLocals, savedReceiver } from "./receiver-helper-sites.js";
@@ -114,7 +114,7 @@ export function planReceiverWrites(
 ) {
   const setter = slots.records?.set;
   if (setter === undefined || mod.imports.length) return;
-  const sig = indexPhysicalTypes(mod.types).entries[mod.functions[setter]!.typeIdx]?.definition;
+  const sig = physicalTypeDefinition(mod.types, mod.functions[setter]!.typeIdx);
   if (
     sig?.kind !== "func" ||
     sig.params.length !== 4 ||
