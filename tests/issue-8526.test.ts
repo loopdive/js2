@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8526) A JS file that stores a function writing `this.x` under a Symbol where no container has a symbol, which TypeScript 5.9.3's checker crashes on.
+// (#8526) A JS file that stores a function writing `this.x` under a Symbol, in a container without a symbol of its own:
+// TypeScript 5.9.3's checker crashes on it.
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +14,21 @@ import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared
 
 const ITERATOR = `var o = { i: 0, next: function () { return { value: this.i, done: this.i++ >= 2 }; } };
 o[Symbol.iterator] = function () { this.i = 0; return this; };`;
+
+// The ordinary pipeline, first: `agreesWithNode` blocks it for the rest of the file.
+it("compiles a class's static block", async () => {
+  const source = `class C { static { const o = { i: 0 }; o[Symbol.iterator] = function () { this.i = 4; }; } }`;
+  expect((await compile(source, { fileName: "test.js", allowJs: true })).success).toBe(true);
+}, 600000);
+
+it("compiles a CommonJS file that writes the member before its first export", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "issue-8526-"));
+  const file = join(directory, "a.js");
+  writeFileSync(file, `${ITERATOR}\nexports.o = o;`);
+  const { success } = await compileFiles(file, { allowJs: true });
+  rmSync(directory, { recursive: true });
+  expect(success).toBe(true);
+}, 600000);
 
 it.each([
   ["an iterator that is its own object", `${ITERATOR} var out = ""; for (var v of o) out += v;`],
@@ -52,20 +68,6 @@ it.each([
   },
   600000,
 );
-
-it("compiles a class's static block", async () => {
-  const source = `class C { static { const o = { i: 0 }; o[Symbol.iterator] = function () { this.i = 4; }; } }`;
-  expect((await compile(source, { fileName: "test.js", allowJs: true })).success).toBe(true);
-}, 600000);
-
-it("compiles a CommonJS file that writes the member before its first export", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "issue-8526-"));
-  const file = join(directory, "a.js");
-  writeFileSync(file, `${ITERATOR}\nexports.o = o;`);
-  const { success } = await compileFiles(file, { allowJs: true });
-  rmSync(directory, { recursive: true });
-  expect(success).toBe(true);
-}, 600000);
 
 /** A program of `file` alone, whose checker is taken. */
 function checked(file: ts.SourceFile): void {
