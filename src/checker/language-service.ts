@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { untypeRetypedVariables } from "./js-retyped-variables.js";
+import { withRetypedVariables } from "./js-retyped-variables.js";
 import { ts } from "../ts-api.js";
 import type { AnalyzeOptions, MultiTypedAST, TypedAST } from "./index.js";
 import {
@@ -34,8 +34,8 @@ let nextServiceId = 0;
  * A filename or ScriptKind change deliberately disables that reuse.
  */
 class SourceSnapshot implements ts.IScriptSnapshot {
-  /** (#8525) The parsed file carries types its text does not, which an edited file must not inherit. */
-  reparseOnEdit = false;
+  /** (#8525) The parsed file carries types that follow from the whole program, which the next one must not inherit. */
+  retyped = false;
 
   constructor(
     private readonly text: string,
@@ -51,11 +51,7 @@ class SourceSnapshot implements ts.IScriptSnapshot {
   }
 
   getChangeRange(oldSnapshot: ts.IScriptSnapshot): ts.TextChangeRange | undefined {
-    if (
-      !(oldSnapshot instanceof SourceSnapshot) ||
-      oldSnapshot.reuseKey !== this.reuseKey ||
-      oldSnapshot.reparseOnEdit
-    ) {
+    if (!(oldSnapshot instanceof SourceSnapshot) || oldSnapshot.reuseKey !== this.reuseKey || oldSnapshot.retyped) {
       return undefined;
     }
 
@@ -125,21 +121,25 @@ function canonicalVirtualFileName(fileName: string): string {
 }
 
 /**
- * The service's program, with the retyped variables of its JavaScript files typed `any`. A new service must check them;
- * it gets the same parsed files, because the shared registry keeps them while either service lives.
+ * The service's program, with the retyped variables of its JavaScript files declared. A new service must check them; it
+ * gets the same parsed files, because the shared registry keeps them while either service lives.
  */
 function retypedProgramOf(
   service: ts.LanguageService,
   host: ts.LanguageServiceHost,
 ): { service: ts.LanguageService; program: ts.Program | undefined } {
-  const program = service.getProgram();
-  const retyped = program ? untypeRetypedVariables(program) : [];
-  if (retyped.length === 0) return { service, program };
-  for (const { fileName } of retyped) (host.getScriptSnapshot(fileName) as SourceSnapshot).reparseOnEdit = true;
-  const next = ts.createLanguageService(host, SHARED_DOCUMENT_REGISTRY);
-  const retypedProgram = next.getProgram();
-  service.dispose();
-  return { service: next, program: retypedProgram };
+  const first = service.getProgram();
+  if (!first) return { service, program: undefined };
+  let current = service;
+  const program = withRetypedVariables(first, (retyped) => {
+    for (const { fileName } of retyped) (host.getScriptSnapshot(fileName) as SourceSnapshot).retyped = true;
+    const next = ts.createLanguageService(host, SHARED_DOCUMENT_REGISTRY);
+    const rechecked = next.getProgram()!;
+    current.dispose();
+    current = next;
+    return rechecked;
+  });
+  return { service: current, program };
 }
 
 /**
@@ -405,7 +405,7 @@ export class IncrementalProjectLanguageService {
     for (const [name, text] of normalizedSources) {
       const scriptKind = multiFileScriptKind(name);
       const previous = this.documents.get(name);
-      if (previous && previous.text === text && previous.scriptKind === scriptKind) {
+      if (previous && previous.text === text && previous.scriptKind === scriptKind && !previous.snapshot.retyped) {
         nextDocuments.set(name, previous);
         continue;
       }

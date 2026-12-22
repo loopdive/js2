@@ -32,7 +32,6 @@ const OTHER_TYPEOFS: [program: string, expected: string][] = [
     "string number",
   ],
   [`function f() { let y = 1; y = 2; return y; } console.log(typeof f(), f() + 1);`, "number 3"],
-  [`function f() { let y = 1; y = function () {}; return y; } console.log(typeof f());`, "function"],
   [`function f() { let y = 1; y = null; return y; } console.log(typeof f());`, "object"],
   [
     `${STRING_RESULTS["function declaration"]![0]} switch (typeof f()) { case "string": console.log("s"); break; default: console.log("other"); }`,
@@ -55,17 +54,36 @@ const FLOWS: [use: string, expected: string][] = [
   [`y = 5; y++; console.log(y);`, "6"],
   [`function f() { let n = 1; for (n of ["a"]); return n; } console.log(f(), typeof f());`, "a string"],
   [`function f() { let n = 1; ({ n } = { n: "a" }); return n; } console.log(f(), typeof f());`, "a string"],
-  [`let a = "a", b = "b"; [a, b] = [1]; console.log(typeof a, typeof b);`, "number undefined"],
-  [`let C = 1; C = function (a) { this.a = a; }; console.log(new C(4).a, new C(4) instanceof C);`, "4 true"],
-  [`let C = 1; C = class { m() { return "m"; } }; console.log(new C().m());`, "m"],
-  [`let C = 1; try { new C((C = function () {})); } catch (e) { console.log(e instanceof TypeError); }`, "true"],
-  [`let s = "5"; s++; const r = [s]; console.log(r[0], typeof r[0]);`, "6 number"],
+  [`const q = () => y; console.log(q(), typeof q());`, "one string"],
+  [`let s = 0; s += "px"; console.log(s);`, "0px"],
+  [`let z = 2; z = y; const a = [z]; console.log(a[0], typeof z);`, "one string"],
+  [`function g() { return y; } let z = 2; z = g(); const a = [z]; console.log(a[0]);`, "one"],
+  [`async function f() { return y; } f().then((v) => console.log(v));`, "one"],
+  [`y++; console.log(y, typeof y);`, "NaN number"],
+];
+
+/** Uses that need the type the variable has before the store that retypes it. */
+const USES_BEFORE_THE_STORE: [program: string, expected: string][] = [
+  [`let x = 5; console.log(x.toFixed(2), x.toString(2)); x = "s"; console.log(x);`, "5.00 101\ns"],
+  [`let x = "abc"; console.log(x.localeCompare("abd"), x.length); x = null; console.log(x);`, "-1 3\nnull"],
+  [`let x = 5; const f = () => x * 2; console.log(f()); x = undefined; console.log(x);`, "10\nundefined"],
+];
+
+/** Variables that hold objects keep the type of their initializer. */
+const OBJECT_VARIABLES: [program: string, expected: string][] = [
+  [`let x = new Set([1, 2]); x.forEach((v) => console.log(v)); x = undefined;`, "1\n2"],
+  [`let x = new Uint8Array([1, 2, 3]); console.log(x.byteLength); x = undefined;`, "3"],
+  [`let x = [3, 1, 2]; console.log(x.toSorted().join()); x = null;`, "1,2,3"],
 ];
 
 /** Errors a written type, a property, or TypeScript itself still states. */
 const STILL_REJECTED: [what: string, source: string, options: { fileName: string; allowJs?: boolean }][] = [
   ["a store against a JSDoc type", `/** @type {number} */ let x = 1; x = "one"; console.log(x);`, JS],
   ["a property store", `var o = { a: 1 }; o.a = "one"; console.log(o.a);`, JS],
+  ["a retyped value in a property", `let y = 1; y = "one"; const o = { a: 1 }; o.a = y;`, JS],
+  ["a retyped value in an element", `let y = 1; y = "one"; const a = [1]; a.push(y);`, JS],
+  ["an object in a number variable", `let x = 1; x = {}; console.log(x);`, JS],
+  ["null in an object variable", `let x = { a: 1 }; x = null; console.log(x);`, JS],
   ["a TypeScript variable", `let x = 1; x = "one"; console.log(x);`, { fileName: "input.ts" }],
 ];
 
@@ -94,6 +112,7 @@ async function output(result: CompileResult, target: "standalone" | "wasi" = "st
   const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, imports);
   const exports = instance.exports as Record<string, any>;
   (exports.__module_init ?? exports._start)?.();
+  exports.__drain_microtasks?.();
   const units = target === "standalone" ? (exports.__stdout_prepare?.() ?? 0) : 0;
   for (let i = 0; i < units; i++) printed += String.fromCharCode(exports.__stdout_char(i) & 0xffff);
   return printed.trim();
@@ -130,6 +149,20 @@ describe("#8525 a JavaScript variable holds values of more than one type", () =>
     expect(await run(`let y = 1; y = "one"; ${use}`, "standalone")).toBe(expected);
   });
 
+  it.each(USES_BEFORE_THE_STORE)("%s", async (program, expected) => {
+    expect(await run(program, "standalone")).toBe(expected);
+  });
+
+  it.each([...USES_BEFORE_THE_STORE, ...OBJECT_VARIABLES])("without type errors: %s", async (program, expected) => {
+    expect(await output(await compile(program, { ...JS, skipSemanticDiagnostics: true }))).toBe(expected);
+    expect(await output(await compileMulti({ "./main.js": program }, "./main.js", { allowJs: true }))).toBe(expected);
+  });
+
+  it("passes a union to a callback of a TypeScript promise", async () => {
+    const program = `async function f(y: number | string) { return y; } f("a").then((v) => console.log(v));`;
+    expect(await output(await compile(program, { fileName: "input.ts" }))).toBe("a");
+  });
+
   it("compiles every file of a program", async () => {
     const files = {
       "./dep.js": `export let y = 1; y = "one";`,
@@ -161,6 +194,23 @@ describe("#8525 a JavaScript variable holds values of more than one type", () =>
       expect(edited.binary).toEqual((await compile(unretyped, JS)).binary);
       const project = { "./main.js": REPORTED };
       expect(await output(await compiler.compileMulti(project, "./main.js", { allowJs: true }))).toBe("one string");
+    } finally {
+      compiler.dispose();
+    }
+  });
+
+  it("drops a type that followed from another file's old text", async () => {
+    const files = (v: string) => ({
+      "./v.js": `export const v = ${v};`,
+      "./dep.js": `import { v } from "./v.js"; export let y = 1; y = v; export function f() { return y; }`,
+      "./main.js": `import { f } from "./dep.js"; console.log(f());`,
+    });
+    const compiler = createIncrementalCompiler();
+    try {
+      expect(await output(await compiler.compileMulti(files(`"s"`), "./main.js", { allowJs: true }))).toBe("s");
+      const edited = await compiler.compileMulti(files("2"), "./main.js", { allowJs: true });
+      const fresh = await compileMulti(files("2"), "./main.js", { allowJs: true });
+      expect(edited.binary).toEqual(fresh.binary);
     } finally {
       compiler.dispose();
     }

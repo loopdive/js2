@@ -331,10 +331,11 @@ Useful for stripping development-only branches at compile time.
 
 ## Frontend flags
 
-A JavaScript variable without a JSDoc type may hold values of several types:
-`var x = 1; x = "one";` compiles without a flag. A store that contradicts a
-property's or an element's inferred type (`o = { a: 1 }; o.a = "one"`) is still
-a type error.
+A JavaScript variable without a JSDoc type may hold primitive values of several
+types, `null` and `undefined` included: `var x = 1; x = "one";` compiles without
+a flag. Any other store that contradicts an inferred type is still a type error:
+in a property (`o = { a: 1 }; o.a = "one"`), or in a variable that holds an
+object (`o = null`).
 
 ### `--skip-semantic-diagnostics`
 

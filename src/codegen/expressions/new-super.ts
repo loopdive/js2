@@ -576,11 +576,11 @@ function resolvesToConstructableFunctionValue(ctx: CodegenContext, calleeExpr: t
     // wrapper shape). The checker offers no signature to discriminate, but the
     // driver is runtime-dispatched: a closure constructs, and a non-closure
     // value falls through the dispatcher's ladder — today's alternative is the
-    // dynamic chain's silent null, strictly worse. A var only when it is
-    // DECLARED `any` (#8525): one without a type keeps the evolving-binding routes.
-    const declaredDynamic =
-      ts.isParameter(decl) || (decl.type ?? ts.getJSDocType(decl))?.kind === ts.SyntaxKind.AnyKeyword;
-    return declaredDynamic && ts.isIdentifier(decl.name) && (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0;
+    // dynamic chain's silent null, strictly worse. Parameters only: an
+    // any-typed VAR keeps the existing evolving-binding routes.
+    return (
+      ts.isParameter(decl) && ts.isIdentifier(decl.name) && (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0
+    );
   }
   // Only a PLAIN constructable function gets the closure-construct bridge.
   // Generator (`function*` / `*m()`), async, and async-generator functions, plus

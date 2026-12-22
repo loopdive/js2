@@ -65,6 +65,7 @@ import {
   findSmallestNodeAtPosition,
   isBindingPatternFalsePositive,
   isArraySearchElementDiagnostic,
+  isJsCompoundStoreFalsePositive,
   isJsDefaultInferredParamFalsePositive,
 } from "./compiler/argument-diagnostics.js";
 import {
@@ -584,6 +585,7 @@ function isHardTypeScriptDiagnostic(diag: ts.Diagnostic, checker?: ts.TypeChecke
   if (diag.category !== 1 || !HARD_TS_DIAG_CODES.has(diag.code)) return false;
   if (checker && isBindingPatternFalsePositive(diag, checker)) return false;
   if (checker && isJsDefaultInferredParamFalsePositive(diag, checker)) return false;
+  if (checker && isJsCompoundStoreFalsePositive(diag, checker)) return false;
   if (checker && isGuardedNullablePrimitiveDiagnostic(diag, checker)) return false;
   if (isProxyHandlerTrapDiagnostic(diag)) return false;
   if (isInOperatorOperandDiagnostic(diag)) return false;
