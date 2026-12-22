@@ -2,8 +2,7 @@
 
 /**
  * (#8606) What the compiler assumes about the whole program because it has read every source. A library compiled on its
- * own (#8374) cannot read its consumer, so both are compiled with the same facts. The group a fact stands in says how:
- * a new fact is added to one of them.
+ * own (#8374) cannot read its consumer, so the two must agree on these facts. The group a fact stands in says how.
  */
 import { ts } from "../../ts-api.js";
 import { NATIVE_WRAPPER_CONSTRUCTORS } from "../../runtime/contracts/native-realm-catalog.js";
@@ -28,7 +27,7 @@ import {
 import type { CodeStrictness } from "../from-ast.js";
 import type { SourceGoalPlan, TopLevelThisPlan } from "../functions/this-binding.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
-import { programObjects } from "../objects/source-plain-objects.js";
+import { programObjects, type ProgramLane } from "../objects/source-plain-objects.js";
 import { callsBuiltinsThroughValues, type ProgramObjects } from "../program/dynamic-value-kinds.js";
 import {
   foldsBuiltinMember,
@@ -38,26 +37,38 @@ import {
 } from "../realm/builtin-global-binding.js";
 import type { RealmGlobals } from "../realm/realm-static-call.js";
 
-export interface ProgramFacts {
-  /** What the program's realm and objects hold. A consumer takes its library's. */
+interface ProgramFacts {
+  /**
+   * What the program's realm and objects hold: a consumer takes its library's. `ProgramObjects` also says what the
+   * sources do that the realm cannot serve (`regexpUnbuiltMatchParts`, a `Symbol` it does not hold): there a consumer
+   * answers for itself.
+   */
   readonly held: ProgramObjects;
-  /** What the code provides for because some source needs it: more code where set in vain, never another result. */
+  /**
+   * What the code provides for because some source needs it, so both set it. In vain it costs code, and `catches` and
+   * `observesNewTarget` also refuse or abort what is not built for that case.
+   */
   readonly costs: ProgramCosts;
-  /** What no source does, which code relies on. Each text answers for itself; a library's answer binds its consumer. */
+  /**
+   * What code relies on no source doing. Asked of each text alone; where the library may do it, its consumer may not
+   * rely on it either.
+   */
   readonly absent: ProgramAbsences & {
-    /** (#7363 A4) {@link receiverBindings}. */
+    /** (#7363 A4) True where it is not absent ({@link receiverBindings}). */
     readonly ambientThisMayBeGlobal: boolean;
   };
 }
 
 interface ProgramCosts {
-  /** (#7557) The realm's built-in caller exists. It is a function value the dispatcher calls, as a source closure is. */
+  /** (#7557) The realm's built-in caller exists. The dispatcher calls it as a source closure: it implies `held.functions`. */
   readonly builtinCaller: boolean;
   /** Some source reads a catch binding (`readsCatchPayload`). */
   readonly catches: boolean;
-  /** {@link receiverBindings}, as the next two. */
+  /** A class or a function that reads `new.target` ({@link receiverBindings}). */
   readonly observesNewTarget: boolean;
+  /** A function expression or class member binds its own `this`. */
   readonly closuresBindReceivers: boolean;
+  /** A function reads the argument count and extras of its entry. */
   readonly closuresReadArgumentsEntry: boolean;
 }
 
@@ -66,8 +77,6 @@ interface ProgramAbsences {
   /** (#7773, #7713) The identifier is the primordial `Symbol` ({@link programIsolatesSymbol}). */
   readonly isolatedSymbolBinding: (node: ts.Identifier) => boolean;
 }
-
-type ObjectsInput = Parameters<typeof programObjects>;
 
 /** The absences the script variables are planned from, before the rest of the facts. */
 export function programAbsences(
@@ -91,36 +100,59 @@ export function programAbsences(
   };
 }
 
-/** `strictnessWhere`: the strictness of a piece of code, by whether the program holds function values. */
+/**
+ * (#7260, #7354 C2) The strictness of a piece of code, and where function values bind `this` (`bindsThis`), that of a
+ * function that reads its own.
+ */
+export const boundCodeStrictness =
+  (
+    codeStrictness: ProgramLane["codeStrictness"],
+    bindsThis: boolean,
+    receiverFree: LiteralDynamicCodeSites["isolatedEvalOwners"],
+  ): CodeStrictness =>
+  (code) => {
+    const functionCodeStrict = codeStrictness?.(code);
+    return bindsThis &&
+      functionCodeStrict !== undefined &&
+      isReceiverBindingFunction(code) &&
+      !receiverFree?.has(code) &&
+      readsAmbientThisGlobal(code)
+      ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
+      : { functionCodeStrict };
+  };
+
 export function programFacts(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
   literalCode: LiteralDynamicCodeSites,
   absent: ProgramAbsences,
-  source: {
-    readonly functionObjects: boolean;
-    readonly holdsFunctionValues: boolean;
-    readonly topLevelThis: TopLevelThisPlan;
-    readonly resolvesScriptVar: ObjectsInput[5];
-    readonly strictnessWhere: (functions: boolean) => CodeStrictness;
-    readonly lane: ObjectsInput[6];
-  },
+  functionObjects: boolean,
+  holdsFunctionValues: boolean,
+  topLevelThis: TopLevelThisPlan,
+  resolvesScriptVar: ((node: ts.Identifier) => boolean) | undefined,
+  lane: ProgramLane,
 ): ProgramFacts {
   const spelled = programObjects(
     sourceFiles,
-    source.holdsFunctionValues,
+    holdsFunctionValues,
     absent.globals,
-    source.topLevelThis,
+    topLevelThis,
     absent.isolatedSymbolBinding,
-    source.resolvesScriptVar,
-    source.lane,
+    resolvesScriptVar,
+    lane,
   );
-  const builtinCaller = source.functionObjects && callsBuiltinsThroughValues(spelled);
+  const builtinCaller = functionObjects && callsBuiltinsThroughValues(spelled);
   const functions = spelled.functions || builtinCaller;
-  const { coercesReceiver, ambientThisMayBeGlobal, ...receivers } = receiverBindings(
+  const {
+    coercesReceiver,
+    ambientThisMayBeGlobal,
+    observesNewTarget,
+    closuresBindReceivers,
+    closuresReadArgumentsEntry,
+  } = receiverBindings(
     checker,
     sourceFiles,
-    source.strictnessWhere(functions),
+    boundCodeStrictness(lane.codeStrictness, functionObjects && functions, literalCode.isolatedEvalOwners),
     literalCode,
   );
   return {
@@ -135,7 +167,13 @@ export function programFacts(
           mayHoldStringObjects: true,
         }
       : { ...spelled, functions },
-    costs: { ...receivers, builtinCaller, catches: sourceFiles.some(readsCatchPayload) },
+    costs: {
+      builtinCaller,
+      catches: sourceFiles.some(readsCatchPayload),
+      observesNewTarget,
+      closuresBindReceivers,
+      closuresReadArgumentsEntry,
+    },
     absent: { ...absent, ambientThisMayBeGlobal },
   };
 }

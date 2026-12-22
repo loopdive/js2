@@ -67,7 +67,7 @@ import {
   referencesSuper,
 } from "../functions/function-body-shape.js";
 import { someReturnedValue } from "../functions/function-returns.js";
-import { programAbsences, programFacts } from "./source-program-facts.js";
+import { boundCodeStrictness, programAbsences, programFacts } from "./source-program-facts.js";
 import {
   sourceDynamicProvenance,
   sourceFunctionCallee,
@@ -97,7 +97,6 @@ import {
   NO_LITERAL_DYNAMIC_CODE,
   type LiteralDynamicCodeSites,
 } from "../eval/literal-dynamic-code.js";
-import { isReceiverBindingFunction, readsAmbientThisGlobal } from "../../shared/body-references-own-this.js";
 import { planSourceGoal, planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
 
 type Carries = SourceDynamicProvenance["carries"];
@@ -581,29 +580,14 @@ export function programDynamicContracts(
           evalGlobalNames,
         )
       : undefined;
-  const readBase =
-    propertyReadBase && nativeDynamicLane(policy)
-      ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }
-      : undefined;
-  const receiverFree = literalCode.isolatedEvalOwners;
-  const strictnessWhere =
-    (functions: boolean): CodeStrictness =>
-    (code) => {
-      const functionCodeStrict = input.codeStrictness?.(code);
-      return functionObjects &&
-        functions &&
-        functionCodeStrict !== undefined &&
-        isReceiverBindingFunction(code) &&
-        !receiverFree?.has(code) &&
-        readsAmbientThisGlobal(code)
-        ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
-        : { functionCodeStrict };
-    };
-  const facts = programFacts(checker, sourceFiles, literalCode, absent, {
+  const facts = programFacts(
+    checker,
+    sourceFiles,
+    literalCode,
+    absent,
     functionObjects,
-    holdsFunctionValues:
-      // (#8093) A `*default*` home holds an expression's value, no function object of the program's.
-      declarationValues.some((declaration) => !ts.isExportAssignment(declaration)) ||
+    // (#8093) A `*default*` home holds an expression's value, no function object of the program's.
+    declarationValues.some((declaration) => !ts.isExportAssignment(declaration)) ||
       blockFunctions.length > 0 ||
       (functionObjects &&
         (literalCode.functionSites.size > 0 ||
@@ -611,17 +595,24 @@ export function programDynamicContracts(
             file.statements.some(ts.isFunctionDeclaration),
           ))),
     topLevelThis,
-    resolvesScriptVar: propertyVars?.resolves,
-    strictnessWhere,
-    lane: {
+    propertyVars?.resolves,
+    {
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
     },
-  });
+  );
   const { held: objects, costs } = facts;
   const { builtinCaller } = costs;
-  const codeStrictness = strictnessWhere(objects.functions);
+  const readBase =
+    propertyReadBase && nativeDynamicLane(policy)
+      ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }
+      : undefined;
+  const codeStrictness = boundCodeStrictness(
+    input.codeStrictness,
+    functionObjects && objects.functions,
+    literalCode.isolatedEvalOwners,
+  );
   const provenance = sourceDynamicProvenance(
     input,
     startupSources,
