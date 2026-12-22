@@ -8,7 +8,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { createDataElement, emptyArray, getIndex, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { isArrayValue } from "./dynamic-array-species.js";
 import { INDEX, VALUE, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { forEachEqual, root, serialize, unwrapped } from "./dynamic-json-stringify.js";
+import { forEachEqual, literal, root, serialize, textOfKind, unwrapped } from "./dynamic-json-stringify.js";
 import type { Format } from "./dynamic-json-text.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { dataObject, operand, realmCall, wrapperKindChain } from "./dynamic-realm-calls.js";
@@ -27,20 +27,17 @@ const undefinedValue =
 /** Step 4.b.ii.4 of the element `value` of a replacer list: the name it gives, or `undefined`. */
 function listedName(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
   const none = undefinedValue(b, instr);
-  const text =
-    (kind: CarrierKind): Arm =>
-    (r) => {
-      const converted = b.fresh();
-      return [...b.stringOf(instr, value, converted, [kind]), carried(converted, r)];
-    };
   const isText = (kind: CarrierKind) => kind === "string" || kind === "number";
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (isText(kind)) return text(kind)(r);
-    if (!IS_OBJECT[kind] || b.program.objects.wrappers.size === 0) return none(r);
+    if (isText(kind)) return textOfKind(b, instr, value, kind)(r);
+    // A proxy wraps no primitive.
+    if (kind === "proxy" || !IS_OBJECT[kind] || b.program.objects.wrappers.size === 0) return none(r);
     // A Number object is converted by its ToString, not by the Number it wraps.
-    return wrapperKindChain(b, instr, value, (held, _data, s) => (isText(held) ? text(kind) : none)(s), r, CARRIER);
+    const ofData = (held: CarrierKind, _data: IrValueId, s: IrValueId) =>
+      (isText(held) ? textOfKind(b, instr, value, kind) : none)(s);
+    return wrapperKindChain(b, instr, value, ofData, r, CARRIER);
   };
-  return b.kindChain(instr, value, result, arm, b.admitted, CARRIER);
+  return b.answeringProxies.kindChain(instr, value, result, arm, b.admitted, CARRIER);
 }
 
 /** PropertyList of the array `replacer`: the names of its elements, each once, in the order they first stand. */
@@ -107,50 +104,46 @@ function readReplacer(b: ObjectStaticBuilders, instr: IrInstr, argument: IrValue
 /** Steps 5 to 8: the gap of the `space` argument, a string of at most ten units, into `result`. */
 function readSpace(b: ObjectStaticBuilders, instr: IrInstr, argument: IrValueId, result: IrValueId): IrInstr[] {
   const space = unwrapped(b, instr, argument);
-  /** The first `count` units of `text`; the realm clamps the count to its length. */
-  const start = (
-    text: IrValueId,
-    body: IrInstr[],
-    count: (p: ReturnType<typeof positions>) => IrValueId,
-    r: IrValueId,
-  ) => {
-    const p = positions(b.fresh, body);
-    const [from, to] = [p.constant(0), count(p)];
-    return [...body, realmCall("js.object.string-substring", [text, from, to], r)];
-  };
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (kind === "string") return start(space.value, [], (p) => p.constant(MAX_GAP), r);
-    const [text, carrier, number] = Array.from({ length: 3 }, b.fresh);
-    const constant = (value: string, held: IrValueId) => [b.text(value, text), carried(text, held)];
-    if (kind !== "number") return constant("", r);
-    const body = [
-      ...constant(" ".repeat(MAX_GAP), carrier),
+    if (kind !== "number" && kind !== "string") return literal(b, "", r);
+    const instrs: IrInstr[] = [];
+    const p = positions(b.fresh, instrs);
+    // The realm clamps the end to the length of the string it cuts.
+    const cut = (text: IrValueId, end: IrValueId): IrInstr[] => {
+      const start = p.constant(0);
+      return [...instrs, realmCall("js.object.string-substring", [text, start, end], r)];
+    };
+    if (kind === "string") return cut(space.value, p.constant(MAX_GAP));
+    const [spaces, number] = [b.fresh(), b.fresh()];
+    instrs.push(
+      ...literal(b, " ".repeat(MAX_GAP), spaces),
       b.intrinsic(instr, "js.number.unbox", [space.value], number),
-    ];
-    return start(carrier, body, (p) => p.integer(number), r);
+    );
+    return cut(spaces, p.integer(number));
   };
-  return [...space.instrs, ...b.kindChain(instr, space.value, result, arm, b.admitted, CARRIER)];
+  return [...space.instrs, ...b.answeringProxies.kindChain(instr, space.value, result, arm, b.admitted, CARRIER)];
 }
 
-/** The `JSON.stringify` rung: Str of the first argument under `""`, in a new holder where the call passes a format. */
+/**
+ * The `JSON.stringify` rung: Str of the first argument under `""`. A call through a function value passes three
+ * arguments whatever the source wrote, so it takes the format too.
+ */
 export function jsonStringify(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
   const value = operand(b, instr, args[0]);
   const { key, stack, instrs } = root(b);
-  if (args.length < 2)
-    return [...value.instrs, ...instrs, serialize(instr, value.value, key, value.value, { stack }, result)];
+  if (args.length < 2) return [...value.instrs, ...instrs, serialize(instr, value.value, key, { stack }, result)];
   const space = operand(b, instr, args[2]);
-  const [gap, empty, indent, holder] = Array.from({ length: 4 }, b.fresh);
+  const [gap, indent, holder] = Array.from({ length: 3 }, b.fresh);
   const { replacer, names, instrs: read } = readReplacer(b, instr, args[1]!);
-  const format: Format = { replacer, names, gap, indent };
+  const format: Format = { holder, replacer, names, gap, indent };
   return [
     ...value.instrs,
     ...space.instrs,
     ...read,
     ...readSpace(b, instr, space.value, gap),
-    b.text("", empty),
-    carried(empty, indent),
+    ...literal(b, "", indent),
     ...dataObject(b, [["", value.value]], holder),
     ...instrs,
-    serialize(instr, value.value, key, holder, { stack, format }, result),
+    serialize(instr, value.value, key, { stack, format }, result),
   ];
 }

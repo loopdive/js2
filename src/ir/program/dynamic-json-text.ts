@@ -13,6 +13,8 @@ import { stringLength } from "./string-positions.js";
 
 /** (#8628) What a call's replacer and space add to the state of the serializer. */
 export interface Format {
+  /** The object the value is a property of: ReplacerFunction's `this`. */
+  readonly holder: IrValueId;
   /** ReplacerFunction, or `undefined`. */
   readonly replacer: IrValueId;
   /** PropertyList, a realm array of names, or `undefined`. */
@@ -21,6 +23,20 @@ export interface Format {
   readonly gap: IrValueId;
   /** The indent of the container the value stands in. */
   readonly indent: IrValueId;
+}
+
+/** A format as the last operands of the shared function `JSON_FORMAT_HELPER`, and back. */
+type FormatOperands = readonly [IrValueId, IrValueId, IrValueId, IrValueId, IrValueId];
+export const formatOperands = ({ holder, replacer, names, gap, indent }: Format): FormatOperands => [
+  holder,
+  replacer,
+  names,
+  gap,
+  indent,
+];
+export function formatOf(operands: readonly IrValueId[]): Format {
+  const [holder, replacer, names, gap, indent] = operands as FormatOperands;
+  return { holder, replacer, names, gap, indent };
 }
 
 /** The state of the serializer (§25.5.2 step 11): the `stack` of open containers, and the format where the call has one. */
@@ -39,11 +55,13 @@ export interface Layout {
   readonly state: State;
 }
 
-/** The layout of a container in `state`: without a gap no line breaks (steps 9 and 10 of SerializeJSONObject). */
+/** The layout of the container `object`: without a gap no line breaks (steps 9 and 10 of SerializeJSONObject). */
 export function layout(
   b: ObjectStaticBuilders,
   instr: IrInstr,
-  { stack, format }: State & { readonly format: Format },
+  object: IrValueId,
+  stack: IrValueId,
+  format: Format,
 ): Layout {
   const { gap, indent } = format;
   const [gapText, indentText, innerText, length, zero, compact] = Array.from({ length: 6 }, b.fresh);
@@ -61,7 +79,7 @@ export function layout(
     member,
     close,
     colon,
-    state: { stack, format: { ...format, indent: inner } },
+    state: { stack, format: { ...format, holder: object, indent: inner } },
     instrs: [
       b.intrinsic(instr, "js.value.as_string", [gap], gapText),
       b.intrinsic(instr, "js.value.as_string", [indent], indentText),
@@ -87,7 +105,14 @@ export function accumulator(b: ObjectStaticBuilders, instr: IrInstr, lines: Layo
     const constant = b.fresh();
     return [b.text(text, constant), ...appendText(b, instr, output, constant)];
   };
+  /** `then` where a member precedes. */
+  const afterMember = (count: IrValueId, then: IrInstr[]): IrInstr[] => {
+    const [zero, some] = [b.fresh(), b.fresh()];
+    return [numberConst(0, zero), booleanOf("f64.lt", zero, count, some), statementIf(some, then)];
+  };
   return {
+    /** What separates a key from its value. */
+    colon: lines?.colon ?? ":",
     append,
     /** The string the carrier `value` holds, appended. */
     piece: (value: IrValueId): IrInstr[] => {
@@ -101,12 +126,10 @@ export function accumulator(b: ObjectStaticBuilders, instr: IrInstr, lines: Layo
     },
     /** `pieces` as the next member: after a `,` past the first. */
     member: (pieces: IrInstr[]): IrInstr[] => {
-      const [count, zero, nonfirst, one, next] = Array.from({ length: 5 }, b.fresh);
+      const [count, one, next] = Array.from({ length: 3 }, b.fresh);
       return [
         readSlot(members, count),
-        numberConst(0, zero),
-        booleanOf("f64.lt", zero, count, nonfirst),
-        statementIf(nonfirst, append(",")),
+        ...afterMember(count, append(",")),
         ...(lines === undefined ? [] : append(lines.member)),
         ...pieces,
         numberConst(1, one),
@@ -117,14 +140,8 @@ export function accumulator(b: ObjectStaticBuilders, instr: IrInstr, lines: Layo
     /** The text closed with `bracket`. */
     close: (bracket: string): IrInstr[] => {
       if (lines === undefined) return append(bracket);
-      const [count, zero, some] = Array.from({ length: 3 }, b.fresh);
-      return [
-        readSlot(members, count),
-        numberConst(0, zero),
-        booleanOf("f64.lt", zero, count, some),
-        statementIf(some, append(lines.close)),
-        ...append(bracket),
-      ];
+      const count = b.fresh();
+      return [readSlot(members, count), ...afterMember(count, append(lines.close)), ...append(bracket)];
     },
     /** The accumulated text, into `result`. */
     read: (result: IrValueId): IrInstr => readSlot(output, result, CARRIER),

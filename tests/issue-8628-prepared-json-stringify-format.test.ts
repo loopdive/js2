@@ -59,10 +59,12 @@ note("value", function () { var s = JSON.stringify; return s({ a: [1] }, null, 1
 note("map", function () { return [[1], [2]].map(JSON.stringify).join(); });
 `));
 
-  it("takes a proxy as either replacer", () =>
+  it("takes a proxy as either replacer, and ignores one as the space or in a list", () =>
     agrees(`
 note("fn", function () { return JSON.stringify({ a: 1 }, new Proxy(function (k, v) { return k ? v + 1 : v; }, {})); });
 note("list", function () { return JSON.stringify({ a: 1, b: { a: 3, b: 4 } }, new Proxy(["b"], {})); });
+note("space", function () { return JSON.stringify([1], null, new Proxy(new Number(3), {})); });
+note("element", function () { return JSON.stringify({ a: 1 }, [new Proxy({}, {}), new Proxy([], {}), new Proxy(function () {}, {}), "a"]); });
 note("trap", function () { var seen = []; JSON.stringify({}, new Proxy(["b"], { get: function (t, k) { seen.push(String(k)); return t[k]; } })); return seen; });
 `));
 });
