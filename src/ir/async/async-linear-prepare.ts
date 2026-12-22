@@ -32,7 +32,6 @@ import {
   type StateBodyEmitter,
   type SuspendCause,
 } from "./suspending-state-graph.js";
-import type { SuspensionMark } from "../../shared/contracts/frame-auxiliaries.js";
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type { IrDerivedUnitProvenance } from "../identity.js";
 import {
@@ -45,7 +44,6 @@ import {
   type IrConst,
   type IrFunction,
   type IrInstr,
-  type IrInstrGenYield,
   type IrSlotDef,
   type IrType,
   type IrValueId,
@@ -111,12 +109,6 @@ export const ASYNC_SUSPENSION: SuspensionProfile<"async-function"> = {
   },
 };
 
-/** (#8139, #8386) The mark of a `gen.yield` that is no plain yield. */
-function suspensionMark({ delegation, awaited }: Pick<IrInstrGenYield, "delegation" | "awaited">) {
-  const mark = delegation ? "delegated" : awaited ? "awaited" : undefined;
-  return mark ? { mark: mark as SuspensionMark } : {};
-}
-
 /**
  * A generator also resumes with the native standalone lane's `externref` dynamic carrier: the lane legalizes every
  * `dynamic` value to it before this producer runs (`program/dynamic-value-legalization.ts`).
@@ -127,7 +119,7 @@ export const GENERATOR_SUSPENSION: SuspensionProfile<"generator"> = {
     instr.kind === "gen.start"
       ? { cause: "start", functionObject: resolve(instr.operand) }
       : instr.kind === "gen.yield"
-        ? { cause: "yield", yielded: resolve(instr.operand), ...suspensionMark(instr) }
+        ? { cause: "yield", yielded: resolve(instr.operand), ...(instr.mark ? { mark: instr.mark } : {}) }
         : null,
   resumeCarrier: (type) => isResumeCarrier(type) || irTypeEquals(type, EXTERNREF),
   nativeFrameShapes: true,

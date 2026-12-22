@@ -47,6 +47,7 @@ import type {
   IrTerminatorReturn,
   IrValueId,
 } from "../nodes.js";
+import type { SuspensionMark } from "../../../shared/contracts/frame-auxiliaries.js";
 import type { IrFuncRef } from "../value-references.js";
 import type { IrType, irVal } from "../types.js";
 // `string-types.ts` sits BELOW the IR node layer (it is where the
@@ -723,13 +724,14 @@ export interface IrInstrGenStart extends IrInstrBase {
  * written to two slots: the value `next(v)`, `throw(e)` or `return(v)` sends to `receivedSlot`, and its `RESUME_MODE`
  * to `modeSlot` (an `i32`), so that a throw or a return is delivered to the inner iterator instead of the generator.
  *
- * (#8386) With `awaited`, an `await` of an async generator, whose frame also yields: the step says which it stopped at.
+ * `mark` is what the step reports where it stopped at no plain yield: `delegated` for that inner result object, (#8386)
+ * `awaited` for an `await` of an async generator, whose frame also yields.
  */
 export interface IrInstrGenYield extends IrInstrBase {
   readonly kind: "gen.yield";
   readonly operand: IrValueId;
   readonly delegation?: { readonly receivedSlot: number; readonly modeSlot: number };
-  readonly awaited?: true;
+  readonly mark?: SuspensionMark;
 }
 
 /**

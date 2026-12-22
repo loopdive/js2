@@ -80,7 +80,7 @@ export function delegateDynamic(
     proceed = builder.emitUnary("i32.eqz", done, i32);
   });
   const body = builder.collectBodyInstrs(() =>
-    builder.emitGenYield(readAnswer(), { delegation: { receivedSlot: received, modeSlot: mode } }),
+    builder.emitGenYield(readAnswer(), { delegation: { receivedSlot: received, modeSlot: mode }, mark: "delegated" }),
   );
   builder.emitWhileLoop({ cond, condValue: proceed!, body });
   const value = dynamicNamedPropertyRead(readAnswer(), "value", { builder });

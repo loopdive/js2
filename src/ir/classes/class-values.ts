@@ -59,8 +59,9 @@ export function isClassMemberDeclaration(node: ts.Node | undefined): node is Cla
  * (a constructor's object result replaces the new object, `dynamicConstruct`), else none: the trampoline answers
  * `undefined`. A setter has no result whatever it returns: its lowering discards the value ([[Set]] ignores it).
  * (#7844) A constructor that reads `new.target` leads with it (`newTargetContract`). (#8124) A generator method leads
- * with its function object and answers its generator object, (#8364) an async method its promise. (#8167) A derived class's constructor leads with its
- * frame and always answers its completion value, which its trampoline completes (`derived-constructors.ts`).
+ * with its function object and answers its generator object, (#8364) an async method its promise. (#8167) A derived
+ * class's constructor leads with its frame and always answers its completion value, which its trampoline completes
+ * (`derived-constructors.ts`).
  */
 export function classMemberContract(member: ClassMemberDeclaration, lane: boolean): IrDirectCallSignature {
   const framed = isClassFrameMethod(member);
