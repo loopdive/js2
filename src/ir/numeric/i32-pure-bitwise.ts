@@ -62,6 +62,13 @@
  * int32-range, hence a genuine bounded leaf in exactly the sense the header
  * above requires. Every OTHER call expression still returns false.
  */
+import {
+  identifierWritesOf,
+  isBindingSiteName,
+  isNonReferenceName,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
+import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { collectI32CoercedLocals } from "../analysis/i32-coerced-locals.js";
 import { detectI32LoopVar } from "../analysis/loop-shape.js";
@@ -88,27 +95,113 @@ const FUNCTION_SCOPE_KINDS = (node: ts.Node): boolean =>
  * (#8049) Minus every name of a local held in the dynamic carrier (`carrier`):
  * a read of it is the carrier, not an f64 a leaf narrows, whatever the proofs
  * say of its writes (a counter the body also stores a dynamic value into).
+ *
+ * (#8416) The consumers ask by name, so a name counts only where it means proven variables alone: every declaration of
+ * it in the function is one, every read of it is in the scope of one, no store changes a counter to anything but an
+ * int32 besides its loop's own step, and a local that copies another name counts only if that name does.
  */
 export function computeI32PureNames(
   fn: ts.FunctionLikeDeclaration,
   carrier: (declaration: ts.VariableDeclaration) => boolean = () => false,
 ): I32PureNames {
-  const names = new Set<string>(collectI32CoercedLocals(fn));
-  const carriers: string[] = [];
-  if (fn.body && ts.isBlock(fn.body)) {
-    const visit = (node: ts.Node): void => {
-      if (node !== fn && FUNCTION_SCOPE_KINDS(node)) return; // nested scope — independent
-      if (ts.isForStatement(node)) {
-        const info = detectI32LoopVar(node);
-        if (info) names.add(info.name);
+  if (!fn.body || !ts.isBlock(fn.body)) return new Set();
+  const coerced = collectI32CoercedLocals(fn);
+  const scopes = new Map<string, ts.Node[]>();
+  const proven = new Set<ts.Node>();
+  const steps = new Set<ts.Node>();
+  const refused = new Set<string>();
+  const copies: { readonly name: string; readonly source: string }[] = [];
+
+  const collect = (node: ts.Node): void => {
+    if (FUNCTION_SCOPE_KINDS(node)) return; // nested scope — independent
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      const loop = counterLoop(node);
+      const scope = loop ?? (coerced.has(node.name.text) ? coercedScope(node) : undefined);
+      if (scope && !carrier(node)) {
+        proven.add(node);
+        if (loop) steps.add(loop.incrementor!);
+        const { text } = node.name;
+        scopes.set(text, [...(scopes.get(text) ?? []), isHoisted(node) ? fn : scope]);
       }
-      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && carrier(node)) carriers.push(node.name.text);
-      forEachChild(node, visit);
-    };
-    forEachChild(fn.body, visit);
+    }
+    forEachChild(node, collect);
+  };
+  forEachChild(fn.body, collect);
+  if (scopes.size === 0) return new Set();
+
+  const check = (node: ts.Node, nested: boolean): void => {
+    const inNested = nested || FUNCTION_SCOPE_KINDS(node);
+    if (ts.isIdentifier(node) && !inNested) {
+      if (isBindingSiteName(node) ? !proven.has(node.parent) : !isNonReferenceName(node) && !isInScope(node))
+        refused.add(node.text);
+    }
+    if (ts.isVariableDeclaration(node) && proven.has(node)) copy(node.name as ts.Identifier, node.initializer);
+    else
+      for (const write of identifierWritesOf(node)) {
+        copy(write.target, write.kind === "value" ? write.expr : undefined);
+        // `collectI32CoercedLocals` has checked the stores into its own locals.
+        if (!coerced.has(write.target.text) && !steps.has(node) && !keepsInt32(node)) refused.add(write.target.text);
+      }
+    forEachChild(node, (child) => check(child, inNested));
+  };
+  const isInScope = (read: ts.Identifier): boolean =>
+    scopes.get(read.text)?.some((scope) => scope.pos <= read.pos && read.end <= scope.end) !== false;
+  const copy = ({ text: name }: ts.Identifier, value: ts.Expression | undefined): void => {
+    const source = value && copiedName(value);
+    if (source !== undefined) copies.push({ name, source });
+  };
+  for (const parameter of fn.parameters) check(parameter, false);
+  check(fn.body, false);
+
+  const names = new Set([...scopes.keys()].filter((name) => !refused.has(name)));
+  for (let size = -1; size !== names.size; ) {
+    size = names.size;
+    for (const { name, source } of copies) if (!names.has(source)) names.delete(name);
   }
-  for (const name of carriers) names.delete(name);
   return names;
+}
+
+/** The loop whose counter `declaration` is, if `detectI32LoopVar` accepts it. */
+function counterLoop({ parent: list }: ts.VariableDeclaration): ts.ForStatement | undefined {
+  const loop = list.parent;
+  return ts.isForStatement(loop) && loop.initializer === list && detectI32LoopVar(loop) !== null ? loop : undefined;
+}
+
+/** The block of a `let` or `const` statement: `collectI32CoercedLocals` answers for those only. */
+function coercedScope(declaration: ts.VariableDeclaration): ts.Node | undefined {
+  const statement = declaration.parent.parent;
+  return ts.isVariableStatement(statement) && !isHoisted(declaration) ? statement.parent : undefined;
+}
+
+function isHoisted({ parent: list }: ts.VariableDeclaration): boolean {
+  return ts.isVariableDeclarationList(list) && isVarDeclarationList(list);
+}
+
+/**
+ * The store leaves an int32 in a counter that stays inside int32: `++`, `--`, or an int32 literal assigned or added. A
+ * counter that leaves it wraps in its own i32 slot, whatever this answers.
+ */
+function keepsInt32(store: ts.Node): boolean {
+  if (ts.isPrefixUnaryExpression(store) || ts.isPostfixUnaryExpression(store)) return true;
+  if (!ts.isBinaryExpression(store)) return ts.isVariableDeclaration(store);
+  return (
+    COUNTER_STORES.has(store.operatorToken.kind) &&
+    ts.isNumericLiteral(peel(store.right)) &&
+    isI32PureExprIR(store.right, new Set())
+  );
+}
+
+const COUNTER_STORES: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.EqualsToken,
+  ts.SyntaxKind.PlusEqualsToken,
+  ts.SyntaxKind.MinusEqualsToken,
+]);
+
+/** The name whose value `value` is, perhaps after a unary operator. */
+function copiedName(value: ts.Expression): string | undefined {
+  const node = skipOuterExpressions(value);
+  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) return copiedName(node.operand);
+  return ts.isIdentifier(node) ? node.text : undefined;
 }
 
 function peel(e: ts.Expression): ts.Expression {
