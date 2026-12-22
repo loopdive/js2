@@ -59,3 +59,13 @@ Census (`prepared-census.mts --harness real --jobs 2`), 2026-12-22, on efac1622e
   another array.
 - A species that makes a Proxy aborts by name.
 - No official test262 runner run.
+
+### Review of 2026-12-22 (at 862f6014b7: not met)
+
+Two silent wrong answers of `"s".split(regexp)`, neither of which arose here. Both are fixed on the branch where they
+arose: a changed `RegExp[Symbol.species]` (#8395) and a limit whose conversion calls `compile` (#8423).
+
+- On this branch the species programs agree with node, and so does @@split with a limit that recompiles the RegExp.
+- `"s".split(regexp, object)` in a program that spells `compile` but cannot reach `Symbol.split` aborts by name.
+- The 50 KB are paid only where the program reads `Symbol.split` or `Symbol.species` or hands `Symbol` on. A program
+  that calls `Symbol("a")` and has an own property `split` is 108,434 bytes; the review measured 158,946 for one before.
