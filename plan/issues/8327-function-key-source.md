@@ -4,7 +4,7 @@ title: "Preserve JavaScript function source for computed function keys"
 status: done
 completed: 2026-12-21
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
@@ -74,8 +74,10 @@ Run: `TEST262_TARGET=standalone TEST262_CHUNK_INDEX=0 TEST262_CHUNK_TOTAL=1 TEST
 | base | 353 | 22 | 33 | 45 |
 | PR | 355 | 12 | 33 | 53 |
 | PR, the 8 new timeouts re-run alone | 360 | 15 | 33 | 45 |
+| PR merged with main c5609537b1 (2026-12-22, `fnsrc-after2`) | 328 | 12 | 33 | 80 |
+| PR merged with main c5609537b1, the 35 new timeouts re-run alone (`fnsrc-recheck2`, `fnsrc-recheck3`) | 360 | 15 | 33 | 45 |
 
-Transitions: the 7 targets fail → pass; 8 files pass/fail → compile_timeout under the box's load (load average above 20), each of which re-run alone with a 180 s compile timeout kept its base verdict (5 pass, 3 fail: the three `asyncHelpers-asyncTest-*` files fail on base too). No pass → non-pass.
+Transitions: the 7 targets fail → pass; 8 files pass/fail → compile_timeout under the box's load (load average above 20), each of which re-run alone with a 180 s compile timeout kept its base verdict (5 pass, 3 fail: the three `asyncHelpers-asyncTest-*` files fail on base too). No pass → non-pass. The run after the second merge of main (c5609537b1, load average 17 to 32 from other lanes) repeats the picture: the same 7 fail → pass, 35 files pass/fail → compile_timeout, each of which re-run alone (180 s compile timeout) kept its base verdict (32 pass, the 3 `asyncHelpers-asyncTest-*` fail). No pass → non-pass.
 
 **Binary size** (Prepared standalone path, `test.js` script options, bytes; probe sources in the review record of PR #8394):
 
@@ -84,5 +86,7 @@ Transitions: the 7 targets fail → pass; 8 files pass/fail → compile_timeout 
 | q36: test262 harness (assert, sta, propertyHelper, compareArray) + `var out = String(1)` | 298,015 | 334,033 | 298,015 |
 | p22: `delete o.a; String(f)` | 44,274 (abort) | 44,328 (abort) | 44,490 (returns `function(){}`) |
 | p47: `String(f.bind(null))` | 48,129 (abort) | 48,785 (abort) | 48,681 (abort) |
+
+Re-measured at the head merged with main c5609537b1 (2026-12-22, `.tmp/fnsrc-measure.mts`): q36 298,135 B, the same as main c5609537b1 measured in the same session (298,135 B; main 00ff8cef27: 298,015 B); p22 44,030 B returning `function(){}` (main c5609537b1: 43,751 B, abort); p47 48,681 B (abort, bound function; main c5609537b1: 48,129 B). q37 (q36's harness + `String(f)`) aborts with the deletion reason, as `propertyHelper.js` deletes under an unspelled key (`delete obj[name]`).
 
 q36 reads no function's text, so after the review its function objects carry none and its size is main's. p22 keeps the text it reads. p47's program still creates the source closure with its text (the bound function is converted, not the closure); the bag the realm reserves for it is the cost.
