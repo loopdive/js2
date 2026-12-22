@@ -7,7 +7,6 @@ import {
   localTee as tee,
   i32Const as n,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { HelperSites } from "./receiver-helper-sites.js";

@@ -12,6 +12,7 @@ import * as gcCodegen from "../src/codegen/index.js";
 import * as linearCodegen from "../src/codegen-linear/index.js";
 import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
 import { preparedIrProgramOwner, type PreparedIrBackendOptions } from "../src/ir/prepared-program/program.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 const scalar = "export function calculate(value: number): number { return value * 3 + 2; }";
 
@@ -72,7 +73,7 @@ describe("internal prepared-program driver (public cutover remains pending)", ()
       const result = runIrProgramDriver({ ...input(), policy }, { ...options(), ...policy });
       expect(result.kind).toBe("emitted");
       if (result.kind !== "emitted") throw new Error(result.failure.detail);
-      const instance = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(result.emission.module)));
+      const instance = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(gcModule(result.emission.module))));
       expect((instance.exports.calculate as CallableFunction)(7)).toBe(23);
       expect((instance.exports.calculate as CallableFunction)(11)).toBe(35);
       expect(result.emission.emittedUnitIds).toHaveLength(1);
@@ -116,7 +117,7 @@ describe("internal prepared-program driver (public cutover remains pending)", ()
     );
     expect(result.kind).toBe("emitted");
     if (result.kind !== "emitted") throw new Error(result.failure.detail);
-    const instance = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(result.emission.module)));
+    const instance = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(gcModule(result.emission.module))));
     expect((instance.exports.main as CallableFunction)()).toBe(42);
     expect(result.emission.emittedUnitIds).toHaveLength(2);
     expect(result.program.inventory.sources).toHaveLength(2);

@@ -13,6 +13,7 @@ import type { PreparedIrProgram } from "../src/ir/prepared-program/program.js";
 import type { NumberBoundaryPolicy } from "../src/runtime/contracts/provider-policy.js";
 import { buildImports } from "../src/runtime.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 const ENABLED = { box: "host", unbox: "unsupported" } as const;
 const DISABLED = { box: "unsupported", unbox: "unsupported" } as const;
@@ -79,7 +80,7 @@ async function instantiate(program: PreparedIrProgram, shared: boolean) {
     sharedTag = new WebAssembly.Tag({ parameters: ["externref"] });
     (wasmImports[tag.module] ??= {})[tag.name] = sharedTag;
   }
-  const { instance } = await WebAssembly.instantiate(emitBinary(emitted.module), wasmImports);
+  const { instance } = await WebAssembly.instantiate(emitBinary(gcModule(emitted.module)), wasmImports);
   imports.setInstance?.(instance);
   return { exports: instance.exports, sharedTag };
 }

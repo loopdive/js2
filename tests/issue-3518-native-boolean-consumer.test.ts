@@ -31,6 +31,7 @@ import {
   reserveNativeBooleanResources,
   fillNativeBooleanResources,
 } from "../src/backend/wasmgc/resources/native-booleans.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 // Exact first-run fixture retained: arbitrary-any ToNumber remains a full-goal gap.
 const ORIGINAL_NUMBER_READ_SOURCE = `export function box(value: boolean): any { return value; }
@@ -128,7 +129,7 @@ describe("actual native Boolean boundary through the public consumer", () => {
         });
         const emitted = emitAcceptedIrProgram(accepted);
         expect(emitted.module.imports).toEqual([]);
-        const module = new WebAssembly.Module(emitBinary(emitted.module) as BufferSource);
+        const module = new WebAssembly.Module(emitBinary(gcModule(emitted.module)) as BufferSource);
         expect(WebAssembly.Module.imports(module)).toEqual([]);
         const native = oracle();
         const observer = carrierObserver(program);
@@ -157,7 +158,7 @@ describe("actual native Boolean boundary through the public consumer", () => {
     expect(demands.intrinsics.filter((row) => row.instruction.id.startsWith("js.number."))).toEqual([]);
     expect(acceptedPhysicalSetupPlan(accepted).nativeStrings?.resources.mode).toBe("number-boundary");
     const emitted = emitAcceptedIrProgram(accepted);
-    const compiled = new WebAssembly.Module(emitBinary(emitted.module) as BufferSource);
+    const compiled = new WebAssembly.Module(emitBinary(gcModule(emitted.module)) as BufferSource);
     expect(WebAssembly.Module.imports(compiled)).toEqual([]);
     const box = new WebAssembly.Instance(compiled).exports.box as (value: boolean) => unknown;
     expect(box(true) === box(false)).toBe(false);

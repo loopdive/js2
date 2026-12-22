@@ -3,7 +3,6 @@
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { normalizedOwnRead, profileOwnDataReads } from "./inline-own-data-read.js";
 import { isLocalAccess, walkInstructionDag, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
-
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";

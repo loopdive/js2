@@ -28,6 +28,7 @@ import {
 import { irGlobalBindingKey } from "../src/ir/abi-bindings.js";
 import { irSourceGlobalBindingKey } from "../src/ir/core/binding-key-primitives.js";
 import { PreparedIrCandidateProgramBuilder } from "../src/ir/prepared-program/prepare.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 const root = resolve(import.meta.dirname, "..");
 const sourceId = createIrSourceId({ kind: "entry", order: 0, sourceKey: "entry.ts" });
@@ -429,7 +430,7 @@ describe("canonical program ABI seam", () => {
             const emitted = emitAcceptedIrProgram(accepted);
             assert.ok(calls.plan > 0 && calls.sealPlan > 0 && calls.bindFinalIndex > 0 && calls.finishBinding > 0);
             const emission = { ...calls };
-            const binary = emitBinary(emitted.module);
+            const binary = emitBinary(gcModule(emitted.module));
             assert.ok(binary.byteLength > 0);
             assert.equal(emitted.module.imports.length, 0);
             const { instance } = await WebAssembly.instantiate(binary);

@@ -32,11 +32,12 @@ export const emitGc = (program: NeutralModule): Uint8Array => emitBinary(gcProgr
 /** The exports of the program `build` writes into a ledger, for the backend that lowers it. */
 export function run(backend: Backend, build: (tx: PhysicalModuleReservations) => void): Exports {
   const module = createEmptyModule();
-  const tx = new PhysicalModuleReservations(module, backend === "linear" ? "neutral" : "gc");
+  const tx = new PhysicalModuleReservations(module, "neutral");
   build(tx);
   tx.seal();
   if (backend === "wasmgc") widenNonDefaultableTypes(module);
-  const lowered = backend === "linear" ? lowerToLinearMemory(neutralProgram(module)) : module;
+  const program = neutralProgram(module);
+  const lowered = backend === "linear" ? lowerToLinearMemory(program) : gcProgram(program);
   if (backend === "linear") lowered.exports.push({ name: "memory", desc: { kind: "memory", index: 0 } });
   return instantiate(emitBinary(lowered));
 }

@@ -32,9 +32,9 @@ node scripts/neutralize-runtime.mjs --merge
 node scripts/neutralize-runtime.mjs $(git diff --name-only --diff-filter=d MERGE_HEAD...HEAD -- src/backend/wasmgc src/runtime/wasmgc)
 ```
 
-The first call converts both sides and the base of every conflict in `src` and merges again, so only what both sides
-changed in substance stays a conflict: resolve those before the second call, which converts what merged without a
-conflict. The script names every GC instruction it left, and the type checker finds the rest. Most often that is an
+The first call takes every conflict in `src` that one side has already converted, converts both sides and the base, and
+merges again. So only what both sides changed in substance stays a conflict, and it names every conflict it left alone.
+Resolve those before the second call, which converts what merged without a conflict. The script names every GC instruction it left, and the type checker finds the rest. Most often that is an
 instruction a Prepared program never contains (`try`, `return_call_ref`). A cast needs a look: `ref.cast` and
 `ref.cast_null` are both `object.as`, told apart by `nullable`.
 

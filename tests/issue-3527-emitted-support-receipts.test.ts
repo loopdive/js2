@@ -14,6 +14,7 @@ import {
 } from "../src/ir/prepared-program/program-consumer.js";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 function emit(deferred = false) {
   const ast = analyzeMultiSource(
@@ -107,7 +108,7 @@ describe("#3527 emitted support receipts authenticate completed physical bodies"
     it(`partitions real source, three helpers per async owner, and startup (deferred=${deferred})`, () => {
       const result = emit(deferred);
       const before = requireReceipts(result);
-      expect(emitBinary(result.emitted.module).byteLength).toBeGreaterThan(8);
+      expect(emitBinary(gcModule(result.emitted.module)).byteLength).toBeGreaterThan(8);
       expect(requireReceipts(result)).toEqual(before);
     });
 

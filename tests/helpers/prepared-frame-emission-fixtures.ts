@@ -36,6 +36,7 @@ import { nativePreparedFrameKernel, type SyntheticFrameLayout } from "./native-p
 import { bumping, controlShape, counterShape, nativeGeneratorFrameKernel } from "./native-generator-frame-kernel.js";
 import { replayOptions } from "./ir-whole-program-replay.js";
 import { requireProgram, sourceInput } from "./typed-program-fixtures.js";
+import { gcModule } from "./gc-module.js";
 
 const ext = { kind: "externref" } as const;
 const num = { kind: "f64" } as const;
@@ -351,7 +352,7 @@ function nativeSourceFixture(source: keyof typeof frameSources): Uint8Array {
 function hostSourceFixture(source: keyof typeof frameSources): Uint8Array {
   const acceptance = acceptPreparedIrProgram(prepareFrameSource(frameSources[source], "host"), replayOptions("wasmgc"));
   if (acceptance.kind !== "accepted") throw new Error(`host frame source not accepted: ${acceptance.kind}`);
-  return emitBinary(emitAcceptedIrProgram(acceptance).module);
+  return emitBinary(gcModule(emitAcceptedIrProgram(acceptance).module));
 }
 
 /** Frame modules from real source programs, through the native kernel and the host consumer. */

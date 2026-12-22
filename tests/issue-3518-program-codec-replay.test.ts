@@ -53,6 +53,7 @@ import {
   replayProgram,
   type OracleCall,
 } from "./helpers/ir-whole-program-replay.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
@@ -507,7 +508,7 @@ describe("#3518 C — backend consumer (accept / one-argument emit)", () => {
     expect(main.targetBindingId).not.toBe(special.targetBindingId);
     const emitted = emitAcceptedIrProgram(acceptance);
     const { instance } = await WebAssembly.instantiate(
-      (await import("../src/emit/binary.js")).emitBinary(emitted.module),
+      (await import("../src/emit/binary.js")).emitBinary(gcModule(emitted.module)),
     );
     expect((instance.exports as { main: () => number }).main()).toBe(42);
   });
@@ -705,7 +706,7 @@ describe("#3518 C — A-produced programs from source", () => {
     // `Promise_*` providers, which the runtime no longer binds (the
     // host-semantic lane is retired); the codec and emission identity above is
     // what this lane still guarantees.
-    expect(emitBinary(emitted.module).byteLength).toBeGreaterThan(8);
+    expect(emitBinary(gcModule(emitted.module)).byteLength).toBeGreaterThan(8);
   });
 });
 

@@ -1,10 +1,11 @@
 ---
 id: 8446
 title: "The program passes read and write neutral object operations"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 complexity: L
@@ -17,7 +18,7 @@ es_edition: multi
 goal: ir-full-coverage
 parent: 8379
 depends_on: [8445]
-related: [7354, 8417, 8427, 8456]
+related: [7354, 8417, 8427, 8456, 8475, 8476]
 origin: "Step 9 of #8379: the optimizations of the whole program serve both backends"
 ---
 
@@ -67,6 +68,45 @@ in a scratch copy.
 
 ### Acceptance
 
-- WasmGC byte-identical: 805 proving programs, Acorn, the emit corpus of the direct backends.
+- WasmGC byte-identical: 805 proving programs, the emit corpus of the direct backends, and Acorn except for writes of
+  `null` (see the result).
 - The tests of the passes pass, and no pass names a GC instruction (checked by the same test that checks the runtime).
 - Code quality: one place resolves a Prepared program for WasmGC; no pass has two notations; the script stays one file.
+
+## Result (2026-12-22)
+
+A Prepared program stays neutral up to `lowerPreparedProgram` in `src/compiler.ts`, the one place that resolves it,
+behind the passes. The passes read and write neutral operations; 38 files changed.
+
+**Checks**
+
+- 805 proving programs, 45 emits of the direct backends and 40 string rows: WasmGC byte-identical.
+- Acorn on both backends: 23/23 files and 2/2 API cases.
+- Acorn's WasmGC module differs from the reference by 44 bytes, for one reason. `o.x = null` was a separate GC
+  instruction (`ref.null.eq`) that `receiver-writes.ts` did not know, so the write took the slow path. It is now
+  `object.null` like any other null, and takes the fast one. With null excluded again, the module is byte-identical.
+- The 49 test files that reach an emitted Prepared module: none fails that passes on main.
+
+**Other branches.** Merging the tip of the stack on PR 8393 (`5cd51cfce4`) conflicts in 49 source files. After
+`scripts/neutralize-runtime.mjs --merge`, 12 of them keep one to three conflicts, and three that were never converted
+keep theirs. The recipe is in `docs/architecture/neutral-object-operations.md`.
+
+**Review.** One adversarial review with fresh context. It found no wrong output of the compiler. All fixed here:
+
+- 149 tests in 14 files, and one helper that a script uses, wrote a binary from an emission without resolving it. They
+  go through `tests/helpers/gc-module.ts` now.
+- The checks of the physical module did not know neutral operations. Now one walk checks every index of both forms,
+  function values included; the second walk only refuses instructions of one backend. The validator's tests seed neutral
+  operations.
+- `--merge` converted conflicts in files that keep their GC instructions, and passed over conflicts without three sides
+  in silence. It takes a conflict only if one side is already converted, names the others, and restores the files when
+  it stops midway.
+- The arm for `try_table` in `number-regions.ts` had lost its purpose with `try`, which nested its handlers.
+- Stray blank lines between imports, and a test that no longer covered a protected body.
+
+Left alone: `tests/helpers/physical-completion-source-parity.mjs` and the emission in
+`tests/helpers/semantic-provider-source-receipts.mjs`. They compare checkouts of past commits for finished work, one is
+pinned by its hash, and no test reaches that part.
+
+Two findings are older than this change and would conflict with the open PRs on these files, so they are issues of their
+own: the ledger's GC form, which only tests use (#8475), and helpers repeated across passes (#8476).

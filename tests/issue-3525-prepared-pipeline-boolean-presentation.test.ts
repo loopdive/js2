@@ -17,6 +17,7 @@ import * as linearCodegen from "../src/codegen-linear/index.js";
 import { emitBinary } from "../src/emit/binary.js";
 import type { WasmModule, ExportSignature } from "../src/ir/types.js";
 import type { CompileOptions } from "../src/index.js";
+import { gcModule } from "./helpers/gc-module.js";
 const BACKENDS = ["wasmgc", "linear"] as const;
 type Backend = (typeof BACKENDS)[number];
 type Input = Parameters<typeof runPreparedIrPipelinePresentation>[0];
@@ -64,7 +65,7 @@ function physicalSnapshot(module: WasmModule) {
   return {
     module,
     state: structuredClone(physical),
-    bytes: emitBinary(module),
+    bytes: emitBinary(gcModule(module)),
     collections: {
       functions: module.functions,
       types: module.types,
