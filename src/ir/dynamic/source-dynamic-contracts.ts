@@ -683,12 +683,14 @@ export function programDynamicContracts(
         : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
   );
   // Array.toString can call join, whose length and elements may themselves
-  // require ToPrimitive. Break that cycle with a lifted call even for a
-  // declaration-only entry. (#8541) An object operation that may meet a proxy
-  // has no in-place form. Other initializer-free programs still inline.
+  // require ToPrimitive, (#8363) JSON.stringify's serializer re-enters itself,
+  // and (#8541) an object operation on a proxy has no in-place form: those lift
+  // even for a declaration-only entry. Other initializer-free programs inline.
   const toPrimitiveOwner =
     (input.entrySource && identity.moduleInitUnitIdBySourceFile.get(input.entrySource)) ??
-    (objects.realmFamilies.has("array") || objects.realmFamilies.has("proxy") ? conversionFallback : undefined);
+    ((["array", "proxy", "json"] as const).some((family) => objects.realmFamilies.has(family))
+      ? conversionFallback
+      : undefined);
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {
@@ -1003,7 +1005,7 @@ function inferredResult(checker: ts.TypeChecker, value: ts.Expression): ts.Type 
 
 /**
  * `node`'s value is its parent's (a parenthesis, a conditional's branch, a comma's result, since #7354 T an
- * operand of `||`/`&&`, which yields one of its operands): the parent's flow counts. A conditional's test has no
+ * operand of `||`/`&&`/`??`, which yields one of its operands): the parent's flow counts. A conditional's test has no
  * contextual type, so skipping it too loses no check.
  */
 function passedOn(node: ts.Expression): boolean {
@@ -1014,7 +1016,8 @@ function passedOn(node: ts.Expression): boolean {
   return (
     (operator === ts.SyntaxKind.CommaToken && parent.right === node) ||
     operator === ts.SyntaxKind.BarBarToken ||
-    operator === ts.SyntaxKind.AmpersandAmpersandToken
+    operator === ts.SyntaxKind.AmpersandAmpersandToken ||
+    operator === ts.SyntaxKind.QuestionQuestionToken
   );
 }
 
@@ -1097,6 +1100,17 @@ function landsInCarrier(
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
     return parent.right === value && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && carries(parent.left);
+  // (#8316) A contextual call signature (e.g. Iterator.next) does not give
+  // an ordinary literal a typed field. Its own data property stores the
+  // source function object, and the call site still dispatches that value.
+  if (
+    ts.isPropertyAssignment(parent) &&
+    parent.initializer === value &&
+    (ts.isFunctionExpression(value) || ts.isArrowFunction(value)) &&
+    ts.isObjectLiteralExpression(parent.parent) &&
+    checker.getContextualType(value)?.getCallSignatures().length
+  )
+    return true;
   if (destructuredValue(value)) return true;
   if (ts.isReturnStatement(parent)) {
     const owner = ts.findAncestor(parent, ts.isFunctionLike);
