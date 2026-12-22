@@ -65,7 +65,7 @@ through a variable, with `const a = [5];`:
 | --- | --- | --- | --- | --- |
 | `const x = a[7]; x === undefined` | true | **false** | true | true |
 | `let x = 0; x = a[9]; x === undefined` | true | **false** | true | true |
-| `const x = a[7]; typeof x === "undefined"` | true | **false** | **false** | not measured |
-| `const x = a[7]; x === x` | true | **false** | **false** | not measured |
+| `const x = a[7]; typeof x === "undefined"` | true | **false** | **false** | true |
+| `const x = a[7]; x === x` | true | **false** | **false** | true |
 
 The first two are right on the legacy path, so the IR path made them worse. With strings in `a` all is right.
