@@ -159,8 +159,12 @@ Thread CPU per call against the same function in V8 (Node 24.24.0, shared machin
 | `mixed/sieve` | 110× | 2.0 to 2.2× |
 
 - Acorn: 23 of 23 exact ASTs and 2 of 2 API cases. The module is byte-identical to main's: no array of it is proven.
-- Correctness: every program of the test file agrees with the JS engine. About 1,500 generated programs were compared with
-  main and the JS engine: no wrong result, and none that main compiles is refused.
+- Correctness: every program of the test file agrees with the JS engine. Generated programs that mix a vector's numbers
+  with strings, `null`, booleans and objects in locals, results and globals were compared with main and the JS engine: 570
+  on the final rule, no wrong result, and none that main compiles is refused. An earlier rule, which typed every place a
+  vector feeds, did refuse some; reviews found them.
 - Test262: the 220 sampled files on the IR path have the same verdicts as on main.
-- One expectation changed: `tests/issue-8049-…` compared slot types of a function that main replaces by an abort body
-  (`d -= arr[0]` with a dynamic element). It now compiles, and the test asserts that too.
+- Two expectations changed. `tests/issue-8049-…` compared slot types of a function that main replaces by an abort body
+  (`d -= arr[0]` with a dynamic element); it now compiles, and the test asserts that too.
+  `tests/issue-3518-vector-runtime-callable-admission.test.ts` asserted that no `f64` element store is admitted; it now
+  pins that declaration and its provider.
