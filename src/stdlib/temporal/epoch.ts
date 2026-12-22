@@ -40,18 +40,18 @@ function toBigInt(value: unknown): bigint {
 /** ToBigInt and IsValidEpochNanoseconds. The digits are split as text: the Prepared path has no BigInt arithmetic. */
 export function toEpochNanoseconds(value: unknown): EpochNanoseconds {
   const text = `${toBigInt(value)}`;
-  const sign = text.startsWith("-") ? -1 : 1;
-  const digits = sign < 0 ? text.slice(1) : text;
+  const direction = text.startsWith("-") ? -1 : 1;
+  const digits = direction < 0 ? text.slice(1) : text;
   return requireValidEpochNanoseconds({
-    seconds: sign * Number(digits.slice(0, -FRACTION_DIGITS)) + 0,
-    nanoseconds: sign * Number(digits.slice(-FRACTION_DIGITS)) + 0,
+    seconds: direction * Number(digits.slice(0, -FRACTION_DIGITS)) + 0,
+    nanoseconds: direction * Number(digits.slice(-FRACTION_DIGITS)) + 0,
   });
 }
 
 /** The BigInt of an exact time, joined as text for the same reason. */
 export function epochNanosecondsToBigInt(epoch: EpochNanoseconds): bigint {
-  const sign = epoch.seconds < 0 || epoch.nanoseconds < 0 ? "-" : "";
-  return BigInt(sign + abs(epoch.seconds) + toZeroPaddedDecimalString(abs(epoch.nanoseconds), FRACTION_DIGITS));
+  const prefix = epoch.seconds < 0 || epoch.nanoseconds < 0 ? "-" : "";
+  return BigInt(prefix + abs(epoch.seconds) + toZeroPaddedDecimalString(abs(epoch.nanoseconds), FRACTION_DIGITS));
 }
 
 /** The exact time `milliseconds` after the epoch. */

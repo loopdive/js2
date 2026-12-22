@@ -111,7 +111,7 @@ Correctness:
 - All 493 files but the three named above pass in Node.
 - The linked library compiles on the strict Prepared path with zero abort bodies.
 - A sample of the 493 files, every 12th, is compiled on the Prepared path, and each refusal is listed with its cause. The
-  run over all 493 comes with the image of #8374: at 24 to 40 s of compile CPU per file it would take hours.
+  run over all 493 comes with the image of #8374: at 17 to 26 s of compile CPU per passing file it would take hours.
 - A program with calls of every method gives the answers that the specification asks for, also when it is compiled.
 
 Quality:
@@ -133,7 +133,7 @@ fix" names a pull request that was not merged on that day. "Refused" means a com
 | a hoisted function that reads a class of the script | refused (#7842) | the class is a parameter, as `newTarget` in the specification | none |
 | a `const` function called from another function | throws a ReferenceError at run time | hoisted functions only | PR 8427 |
 | object spread in a function | refused | the fields are written out | none |
-| `Object.create(null)` that is then written to or returned | refused | `Object.create(null, descriptors)` | PR 8488 |
+| `Object.create(null)` that is then written to | refused | reads only | PR 8488 |
 | a function that returns a string literal or a number literal, `"auto" \| 1` | refused | numeric constants for `auto` and `minute` | none |
 
 The repros in a throwaway tree with PRs 8478, 8378, 8408, 8454 and 8427 show that the first three and the `const`
@@ -146,6 +146,13 @@ when the BigInt pull requests land. PR 8488 was not tried.
   express that order.
 - The library calls built-ins that a program can replace. After `WeakMap.prototype.get = () => …` a getter of `PlainTime`
   answers what that function returns; `Array.prototype.includes` and `some` are used the same way. See below.
+- `toBigInt`, the conversion of the first argument of `Temporal.ZonedDateTime`, traps for three kinds of input. Measured on
+  7fc6ff9a0c on 2026-12-22 with 22 inputs, of which 18 give the right answer and one, `Object(BigInt("1"))`, cannot be
+  created there:
+  - a `Date`: `date[Symbol.toPrimitive]` has no answer. Repro: `function tp(x) { return x[Symbol.toPrimitive]; }
+    tp(new Date(0));`. The specification throws a TypeError.
+  - a Symbol: `BigInt(Symbol())` traps where it must throw a TypeError.
+  - a function: `o[k]` with `k = "valueOf"` traps for a function. The specification throws a SyntaxError.
 - `Object.prototype.toString.call(value)` traps on an object with `Symbol.toStringTag` (#8376).
 
 ## What the mechanism of #8373 has to provide
@@ -156,15 +163,23 @@ when the BigInt pull requests land. PR 8488 was not tried.
 
 ## Results
 
-2026-12-22, on base 474d83a909. The library is the one of this pull request after its review.
+2026-12-22, at 7fc6ff9a0c: this branch with b9aad76f32, the head of #8337 of that day, merged in.
 
 | | Passes in Node, not compiled | Compiled on the Prepared path |
 | --- | --- | --- |
 | the 493 files of `built-ins/Temporal/PlainTime` | 490 | not run in full |
-| every 12th of them, 41 files | 41 | @SAMPLE@ |
-| 132 calls, 12 for each of ten methods and for the getters | reference | 132 equal (library of bcca5c4d89) |
+| every 12th of them, 41 files | 41 | 19 pass, 22 are refused |
+| the program of the issue test, 59 answers | reference | all equal |
+| 132 calls, 12 for each of ten methods and for the getters | reference | all equal, with the library of bcca5c4d89 on base 474d83a909 |
 
-@STOPS@
+None of the 22 refusals is in the library:
+
+- 20 files include `temporalHelpers.js`, which has a `??` on a dynamic value (PR 8478). Behind it waits a second refusal of
+  the same file, a `const` object literal that a closure reads by a computed key (#8492).
+- `prototype/since/leap-second.js` includes it too and is refused earlier: a top-level `let` that changes its type.
+- `from/options-wrong-type.js` contains a BigInt literal.
+
+The 19 files that pass need 16.8 to 25.9 s of compile CPU each. No body of the library aborts in them.
 
 Comparison with the polyfill in Node, about 1.2 million random calls: the differences are errors of the polyfill, which
 accepts strings that the grammar does not have, for example two spaces between date and time. A review with an

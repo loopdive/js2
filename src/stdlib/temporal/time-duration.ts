@@ -3,7 +3,7 @@
 // #8375 — time durations: up to 2^53 seconds in nanoseconds, which one number cannot hold. A duration is a pair of whole
 // seconds and nanoseconds within the second, both of the duration's sign.
 import type { DurationRecord } from "./duration-record.js";
-import { abs } from "./mathematical.js";
+import { abs, sign } from "./mathematical.js";
 import { type RoundingMode, roundNumberToIncrement } from "./rounding.js";
 import { NANOSECONDS_PER_DAY, SECONDS_PER_DAY, type TimeUnit, nanosecondsPerUnit } from "./units.js";
 
@@ -34,7 +34,7 @@ export function negateTimeDuration(duration: TimeDuration): TimeDuration {
 /** CompareTimeDuration, and CompareEpochNanoseconds for two exact times. */
 export function compareTimeDuration(one: TimeDuration, two: TimeDuration): number {
   const difference = addTimeDuration(one, negateTimeDuration(two));
-  return Math.sign(difference.seconds + difference.nanoseconds) + 0;
+  return sign(difference.seconds + difference.nanoseconds);
 }
 
 /**
@@ -93,8 +93,8 @@ export function roundTimeDurationToDays(duration: TimeDuration, increment: numbe
   const restSeconds = duration.seconds % SECONDS_PER_DAY;
   const days = (duration.seconds - restSeconds) / SECONDS_PER_DAY;
   const rest = restSeconds * 1e9 + duration.nanoseconds;
-  const part = (2 + Math.sign(abs(rest) - NANOSECONDS_PER_DAY / 2)) / 4;
-  return roundNumberToIncrement(days + Math.sign(rest) * part, increment, roundingMode);
+  const part = (2 + sign(abs(rest) - NANOSECONDS_PER_DAY / 2)) / 4;
+  return roundNumberToIncrement(days + sign(rest) * part, increment, roundingMode);
 }
 
 /**

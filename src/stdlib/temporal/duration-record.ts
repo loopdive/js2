@@ -3,7 +3,7 @@
 // #8375 — the ten components of a duration: reading and checking them, and
 // what follows from their signs.
 import { type PropertyBag, readField, toIntegerIfIntegral, valueOr } from "./abstract-ops.js";
-import { abs } from "./mathematical.js";
+import { abs, sign } from "./mathematical.js";
 import { timeDurationWith24HourDays } from "./time-duration.js";
 import { type TemporalUnit, UNITS_BY_MAGNITUDE } from "./units.js";
 
@@ -109,7 +109,7 @@ export function negateDuration(duration: DurationRecord): DurationRecord {
 /** DurationSign, for a valid duration. */
 export function durationSign(duration: DurationRecord): number {
   const component = durationComponents(duration).find((value) => value !== 0);
-  return component === undefined ? 0 : Math.sign(component);
+  return component === undefined ? 0 : sign(component);
 }
 
 /** DefaultTemporalLargestUnit. */

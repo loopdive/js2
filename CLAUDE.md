@@ -241,6 +241,21 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
   an issue, `node scripts/pre-dispatch-gate.mjs <id>` and claim it at dispatch
   time. Lanes: [plan/method/lane-partition.md](plan/method/lane-partition.md).
 
+## Test262 scope in every PR
+
+Include one `Test262-Editions:` line in every PR description, including when
+using a CLI that skips the template. Choose the standalone IR scope as follows.
+
+- `Test262-Editions: default` selects the earliest edition whose standalone IR
+  pass rate is below 100%. This advances as editions reach 100%.
+- `Test262-Editions: <=ES2015` requests all editions through ES2015 inclusive.
+- `Test262-Editions: ES5, ES2017` requests exactly those editions, skipping ES2015
+  and ES2016. Include the default edition explicitly if it is needed in a list.
+
+Use the default unless work on a later edition needs an explicit scope.
+Report actual runs separately. The declaration expresses intent. Until the
+queue reads it, verify the scope in the workflow run before claiming coverage.
+
 ## CI and the merge queue
 
 - **A green PR proves almost nothing: the merge queue is the only gate.** On a
