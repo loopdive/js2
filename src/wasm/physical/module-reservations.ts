@@ -12,6 +12,7 @@ import {
   type PhysicalDataSnapshot,
 } from "./data-snapshot.js";
 import type { FuncHandle, Instr, LocalDef, ValType } from "../model/instructions.js";
+import type { NeutralInstr } from "../model/neutral-instructions.js";
 import type {
   TypeDef,
   FieldDef,
@@ -26,6 +27,7 @@ import type {
   WasmExport,
 } from "../model/module-records.js";
 import { appendDefinedFunc, commitDefinedFuncOrdinal, mintDefinedFunc, STABLE_FUNC_BASE } from "./function-handles.js";
+import { neutralToGc } from "./neutral-to-gc.js";
 import { indexPhysicalTypes, runtimeTypeKeys } from "./type-layout.js";
 import {
   assertDeclaredFunctionReferences,
@@ -65,6 +67,10 @@ export type PhysicalResourceKey = string;
 export interface PhysicalFunctionSignature {
   readonly params: readonly ValType[];
   readonly results: readonly ValType[];
+}
+export interface PhysicalFunctionDefinition {
+  readonly locals: LocalDef[];
+  readonly body: Instr[] | NeutralInstr[];
 }
 export type PhysicalModuleState = "reserving" | "filling" | "sealed" | "failed";
 
@@ -874,12 +880,14 @@ export class PhysicalModuleReservations {
     });
   }
 
-  fillFunction(token: FunctionReservation, definition: { locals: LocalDef[]; body: Instr[] }): void {
+  /** A neutral body is resolved here; every other one stays the caller's own array. */
+  fillFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
-    this.#validateFunctionDefinition(definition);
-    token.object.locals = definition.locals;
-    token.object.body = definition.body;
-    this.#filledFunctions.set(token, { ...definition, snapshot: this.#captureFunction(token.object) });
+    const { locals, body } = this.#check(() => ({ locals: definition.locals, body: neutralToGc(definition.body) }));
+    this.#validateFunctionDefinition({ locals, body });
+    token.object.locals = locals;
+    token.object.body = body;
+    this.#filledFunctions.set(token, { locals, body, snapshot: this.#captureFunction(token.object) });
   }
 
   /**
@@ -913,12 +921,13 @@ export class PhysicalModuleReservations {
     }
   }
 
-  fillGlobal(token: GlobalReservation, initializer: Instr[]): void {
+  fillGlobal(token: GlobalReservation, written: Instr[] | NeutralInstr[]): void {
     this.#require("filling");
     this.#owned(token);
     if (token.kind !== "global") this.#fail("global fill requires a defined-global token");
     if (this.#filledGlobals.has(token)) this.#fail(`duplicate global fill ${token.key}`);
-    if (initializer.length === 0) this.#fail(`global initializer is empty ${token.key}`);
+    if (written.length === 0) this.#fail(`global initializer is empty ${token.key}`);
+    const initializer = this.#check(() => neutralToGc(written));
     this.#check(() => assertPhysicalInstructions(this.#module, initializer));
     token.object.init = initializer;
     this.#filledGlobals.set(token, { init: initializer, text: this.#snapshot(initializer) });

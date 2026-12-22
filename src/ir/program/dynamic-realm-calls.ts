@@ -259,6 +259,11 @@ export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
 export const CLASS_HERITAGE_HELPER = "__ir_class_heritage";
 export const SUPER_CONSTRUCT_HELPER = "__ir_super_construct";
 export const DERIVED_RESULT_HELPER = "__ir_derived_result";
+/**
+ * (#8383) The front end's helper symbol of a rest parameter's value (`arguments-object.ts`): a new Array of an
+ * argument vector's arguments from an index on (`dynamic-array-like.ts`).
+ */
+export const ARGUMENT_ARRAY_HELPER = "__ir_argument_array";
 
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;

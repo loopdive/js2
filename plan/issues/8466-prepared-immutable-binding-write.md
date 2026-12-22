@@ -64,15 +64,12 @@ Main census of 2026-12-21: 15 files name one of the two refusals.
 | Files | Before | After |
 |---|---|---|
 | 44 files: the 15 of the census of 2026-12-21, those that write a class's name, and all of `language/` that reassign a function's name or put to a `const` | 0 pass | 19 pass |
-| 813 control files over all editions, 106 of them negative tests | 707 compile | the same 707 binaries |
+| 813 control files over all editions, 106 of them negative tests | 707 compile | the same 707 binaries (measured on `f1df84e337` with PR 8427) |
 
 590 related tests: the same 46 fail as on main.
 
 The other 25 stop at another cause: async functions and async generators (14), a direct `eval` in the function (4), a class binding that the
 program really rewrites (4), object rest in a pattern (2), a second source (1).
-
-**Based on PR 8427.** A function declaration that reads a top-level `const` with a function in it gets a ReferenceError on main at
-all times; PR 8427 cures that, and the rows with such a `const` need it.
 
 **Limits.** `**=` on a `const` stays refused with the other dynamic `**` (#8473), `||=`, `&&=` and `??=` with the logical assignments
 the path does not have. `var` of the same name in a function expression's body stays a named abort.
