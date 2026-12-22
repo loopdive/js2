@@ -1,10 +1,11 @@
 ---
 id: 8594
 title: "Temporal library: Temporal.PlainDateTime"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 feasibility: medium
@@ -61,3 +62,19 @@ on the Prepared path.
 - Every file passes in Node, or is listed with its cause. Every difference from the polyfill is explained.
 - The program compiles with no abort body and answers as in Node.
 - No operation exists twice, no function is without a use, the class has the shape of its siblings, no size grant.
+
+## Result
+
+Measured on 2026-12-22 on the head of #8592 (db21c1d6) with this change. Node runs the library's source; only the last
+row is compiled.
+
+| What | Result |
+| --- | --- |
+| PlainDateTime files in Node, sloppy and strict | 772 of 773, before 114 |
+| PlainDate files in Node | 647 of 652, before 646 |
+| 220,000 random calls against the polyfill, `toZonedDateTime` by its exact time | no difference |
+| 150,000 random calls of `round`, `total` and `compare` of Duration, before and after | no difference |
+| Programs of the PlainDateTime and the PlainDate test on the Prepared path | no abort body, Node's answers |
+
+The failing file of PlainDateTime calls `Temporal.ZonedDateTime.from`. So does the last failing file of PlainTime,
+PlainYearMonth and PlainMonthDay. The five of PlainDate need methods of ZonedDateTime.
