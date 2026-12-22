@@ -15,7 +15,6 @@ import { mayReadDescriptorOperand, type RealmGlobals } from "./realm-static-call
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { moduleInitBindings } from "../modules/module-init-vars.js";
 import { BUILTIN_RUNG_NAMES, OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "../program/builtin-prototype-keys.js";
-import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { moduleDeclares } from "../modules/module-declares.js";
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
@@ -31,8 +30,6 @@ export function scriptVarProperties(
   scriptGoal: boolean,
   evalGlobalNames: ReadonlySet<string>,
 ) {
-  // (#8403) A name only the lib declares and the realm does not hold is unbound, as `unboundGlobal` reads it.
-  const libOnly = makeIrAmbientBindingPredicate(checker, "every-but-expando");
   const declarations = new Set<ts.VariableDeclaration>();
   const names = new Set<string>();
   // The conversion methods OrdinaryToPrimitive reads from the global object when a call coerces it.
@@ -113,7 +110,7 @@ export function scriptVarProperties(
           name.getSourceFile() === script &&
           // A block function's var binding exists before the write, though the checker has no symbol for it here.
           !annexBWritesScriptBinding(script, name.text) &&
-          ((checker.getSymbolAtLocation(name) ?? withBodyReferenceSymbol(name, checker)) === undefined || libOnly(name))
+          (checker.getSymbolAtLocation(name) ?? withBodyReferenceSymbol(name, checker)) === undefined
         )
           implicit.add(name.text);
       } else if (
@@ -251,7 +248,7 @@ export function scriptVarProperties(
     if (implicit.has(node.text)) {
       if (isNonReferenceName(node) || evalMayDeclareAround(node, NO_SITES)) return false;
       const symbol = checker.getSymbolAtLocation(node);
-      return symbol === undefined || receiverSymbols.has(symbol) || libOnly(node);
+      return symbol === undefined || receiverSymbols.has(symbol);
     }
     const expected = withReceiverSymbols.get(node.text);
     if (!expected || node.getSourceFile() !== script || isNonReferenceName(node)) return false;

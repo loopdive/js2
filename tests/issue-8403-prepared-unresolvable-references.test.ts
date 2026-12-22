@@ -4,10 +4,17 @@
 // throws the ReferenceError, a sloppy write (an assignment, a `for (p in o)` head) creates the property of the global
 // object, `delete` is the global object's [[Delete]] (`true` while the property is absent), `typeof` is "undefined", and
 // `new` of the global `undefined` throws the TypeError, as a call of it does in a program that creates a function value
-// (elsewhere the call is refused by name). A host's global the realm does not hold (`document`, `name`) is such a name,
-// read or written. Node's answers come from a fresh realm, which has no host's globals either.
-import { it } from "vitest";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+// (elsewhere the call is refused by name). A read of a host's global the realm does not hold (`document`) is such a
+// reference; a sloppy write creates only a name the checker resolves to nothing. Node's answers come from a fresh realm,
+// which has no host's globals either.
+import { expect, it } from "vitest";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  refusal,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
@@ -104,17 +111,61 @@ var out = "" + (delete dynamic) + typeof dynamic + (delete dynamic) + (delete lo
   SLOW,
 );
 
-// The lib types `name` and `length` as a browser's: the created property holds what the program writes.
-it(
-  "a sloppy write creates a name only the lib declares",
-  () =>
-    agrees(`var global = this;
-var out = typeof name;
-for (name in { a: 1 }) {}
-out += name + global.name;
-name = 5;
-out += (name + 1) + typeof name;
-length = "7";
-out += (length + 1) + (delete length) + typeof length;`),
+// The checker answers a source's `let closed` with the lib's declaration alone, so a name that looks lib-only may be the
+// source's own binding: a write of it reaches that binding and creates no property of the global object.
+it.each([
+  ["a var from a function", 'var name = "x"; function f() { name = "z"; } f(); var out = name;'],
+  ["a let from a function", 'let name = "x"; function f() { name = "z"; } f(); var out = name;'],
+  ["a var in a for-in head", 'var name = "x"; function f() { for (name in { k: 1 }) {} } f(); var out = name;'],
+  ["a boolean let", 'let closed = false; function f() { closed = true; } f(); var out = "" + closed;'],
+  ["a string let", 'let origin = "a"; function f() { origin = "b"; } f(); var out = origin;'],
+  ["a number let", 'let screenX = 1; function f() { screenX = 2; } f(); var out = "" + screenX;'],
+  [
+    "a let read beside its write",
+    'let length = 3; function f() { length = 4; return length + 1; } var out = "" + f() + length;',
+  ],
+  ["a var under typeof", 'var name = "x"; function f() { return typeof name; } name = 1; var out = f() + typeof name;'],
+])("a write reaches the source's own binding of a name the lib declares: %s", (_label, source) => agrees(source), SLOW);
+
+// Forms the path does not lower for such a name end by name or at the run-time abort, never with a wrong value.
+it.each([
+  [
+    "a var beside the global object",
+    'var g = this; var name = "x"; name = "y"; var out = g.name + name;',
+    'undeclared identifier "name"',
+  ],
+  [
+    "a var, the global object passed on",
+    'var name = "x"; function id(o) { return o; } id(this); name = "y"; var out = name;',
+    'undeclared identifier "name"',
+  ],
+  [
+    "a class",
+    'class Event { m() { return 4; } } var out = "" + new Event().m(); Event = 3; out += Event;',
+    'unknown class "Event"',
+  ],
+  [
+    "a let in a for-of head",
+    'let closed = "a"; function f() { for (closed of ["k"]) {} } f(); var out = closed;',
+    "initializer is dynamic",
+  ],
+  [
+    "a let in a for-in head",
+    'let closed = "a"; function f() { for (closed in { k: 1 }) {} } f(); var out = closed;',
+    "initializer is dynamic",
+  ],
+  ["a name nothing in the source declares", 'name = 5; var out = "" + name;', 'undeclared identifier "name"'],
+])(
+  "refuses a write of a name the lib declares: %s",
+  async (_label, source, reason) => expect(await refusal(source, runnerOptions())).toContain(reason),
+  SLOW,
+);
+
+it.each([
+  ["event", 'let event = { a: 1 }; function f() { event = { a: 2 }; } f(); var out = "" + event.a;'],
+  ["parent", 'let parent = null; function set(p) { parent = p; } set({ v: 1 }); var out = "" + parent.v;'],
+])(
+  "aborts at a write of an object to a let the lib types: %s",
+  async (_name, source) => void (await abortsAtRunTime(source, runnerOptions(), undefined, freshRealmOut)),
   SLOW,
 );

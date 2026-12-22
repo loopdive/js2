@@ -60,11 +60,12 @@ answer:
   pattern and for-of-head writes it already collects. The #7372 slice-3
   machinery (`readsScriptVarProperty`, `scriptPropertyMayBeAbsent`,
   `storeIdentifierWrite`'s `"script-property"` target, `forInHead`) then
-  needs no change. Two names of the collection follow the reads: a name an
-  Annex B block function binds as a script `var`
+  needs no change. A name an Annex B block function binds as a script `var`
   (`annexBWritesScriptBinding`) already has its binding, so no write creates
-  it; a name only the lib declares (`name`, `status`) is unbound for a write
-  as it is for a read. A block function's `var` is a property of the global
+  it. A write of a name the lib declares (`name`, `status`) creates none
+  either, as on main: for a source's own `let closed` the checker answers with
+  the lib's declaration alone, so that declaration does not prove the name
+  unbound. A block function's `var` is a property of the global
   object also in a script with a `with` statement.
 - **Module `src/ir/bindings/destructuring-pattern-shape.ts`**:
   `isForInHeadName`, next to `isAssignedByPatternOrForOfHead`; the collection
@@ -173,14 +174,13 @@ Two majors and four minors; each was reproduced first and all are fixed.
 | F3 the delete arm cited an eval's `var`, which never reaches it | comments and plan corrected; the reachable case (a name code may create) has a test |
 | F4 the for-in head test was inline, twice | `isForInHeadName` |
 | F5 `lowerCall` classified its callee twice | once |
-| F6 reads and writes of a lib-only name disagreed | writes follow the reads: `name = 5`, `for (name in o)` |
+| F6 reads and writes of a lib-only name disagreed | writes were made to follow the reads; wrong, and taken back after the second review below |
 
 Limits that remain, each refused or aborted by name as on main: a call of
 `undefined` in a program that creates no function value, and `(undefined)()`; a
 write or delete of a name an eval declares; a parenthesized for-in head; a write of
 a name the provided globals or `Object.prototype` hold (`Math`, `print`,
-`toString`); a read, or a strict write, of `name` or `length` while a sloppy
-write elsewhere may have created it and none has (a run-time abort).
+`toString`) or only the lib declares (`name`, `status`).
 
 Measured with those fixes (2026-12-22, local box):
 
@@ -203,3 +203,19 @@ Measured with those fixes (2026-12-22, local box):
   36, `issue-7354-h2-written-function-declarations` 2, `issue-7363-prepared-eval-refusal` 1,
   `issue-7372-nested-script-var` 2, `issue-7372-undeclared-globals` 1,
   `issue-8004-prepared-unbound-globals` 1).
+
+### Second review with fresh context (2026-12-22, head f9355fe2d3)
+
+Three majors, one cause: the rule aad0e1bde4 added for F6, that a sloppy write creates a name only the lib declares.
+`var name = "x"; function f() { name = "z"; } f();` silently kept `"x"` (eight programs main runs correctly), a script
+`var name` beside the global object made the compiler throw, and `let closed`, `class Event`, `let event` and
+`let parent` got wrong values where main refuses or aborts.
+
+The rule is removed from both places that asked it, not guarded. A `resolvesToSourceBinding` guard answers the reported
+programs, but a read decides the same fact in `unboundGlobal` from that walk **and** from every name the program
+declares or stores (`declarations`, `stores`, evals included), which the collection of writes does not have: the fact
+would be decided twice, by different evidence. The cost is that `name = 5` and `for (name in o)` with nothing declaring
+`name` refuse again, as on main. No cluster file needs them.
+
+This corrects two statements above and in the PR text: that no program main runs correctly was lost, and that no
+compiler throw was left. The 266 probe programs had no such name written from a function.
