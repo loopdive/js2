@@ -20,6 +20,8 @@ import {
   SHARED_BUFFER_GETTER_IDS,
   TYPED_ARRAY_CONTRACTS,
   BUFFER_GETTER_IDS,
+  BUFFER_TRANSFER_CONTRACTS,
+  NAMED_BUFFER_GETTER_IDS,
   TYPED_ARRAY_BASE_IDS,
   TYPED_ARRAY_ID,
   TYPED_ARRAY_PROTOTYPE_ID,
@@ -440,9 +442,9 @@ const bufferBase = (names: readonly string[], getters: readonly string[]): reado
 /** (#7932) What a realm holding the buffers holds whatever the program reads. */
 const BUFFER_BASE = bufferBase(BUFFER_CONSTRUCTORS, BUFFER_GETTER_IDS);
 /**
- * (#7932) A family of buffers: its constructors and prototypes with the prototypes' getters; its methods and statics as
- * pinned. `creators`: each constructor with the contract that creates its objects. ToIndex and a view past its buffer
- * throw the realm's RangeError.
+ * (#7932) A family of buffers: its constructors and prototypes with the prototypes' getters; its methods, statics and
+ * (#8571) the getters not in `base` as pinned. `creators`: each constructor with the contract that creates its
+ * objects. ToIndex and a view past its buffer throw the realm's RangeError.
  */
 const bufferFamily = (
   creators: Readonly<Record<string, string>>,
@@ -566,8 +568,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   bufferFamily(
     { ArrayBuffer: "js.object.create-array-buffer", DataView: "js.object.create-data-view" },
-    BUFFER_GETTER_IDS,
-    BUFFER_CONTRACTS,
+    [...BUFFER_GETTER_IDS, ...NAMED_BUFFER_GETTER_IDS],
+    [...BUFFER_CONTRACTS, ...BUFFER_TRANSFER_CONTRACTS],
     BUFFER_BASE,
   ),
   // (#8365) The shared buffers, with the buffers, whose carrier and views they use.

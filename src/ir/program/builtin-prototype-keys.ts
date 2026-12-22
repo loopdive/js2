@@ -32,8 +32,12 @@ import {
   BIGINT_PROTOTYPE_ID,
   BIGINT_PROTOTYPE_METHODS,
   ARRAY_BUFFER_IS_VIEW,
+  ARRAY_BUFFER_PROTOTYPE_ID,
   BUFFER_CONSTRUCTORS,
   BUFFER_GETTER_IDS,
+  BUFFER_TRANSFER_METHODS,
+  NAMED_BUFFER_ACCESSORS,
+  bufferGetterId,
   SHARED_BUFFER_CONSTRUCTORS,
   SHARED_BUFFER_GETTER_IDS,
   SHARED_ARRAY_BUFFER_PROTOTYPE_ID,
@@ -260,6 +264,9 @@ export const NATIVE_GETTER_IDS: readonly (readonly [RealmFamily, readonly string
   ["regexp", REGEXP_GETTER_IDS],
   ["symbol", [SYMBOL_DESCRIPTION_GETTER_ID]],
 ];
+/** (#8571) The getters of ArrayBuffer.prototype a realm holds only where the program names them, by name. */
+export const NAMED_BUFFER_GETTERS: readonly (readonly [name: string, id: string])[] =
+  NAMED_BUFFER_ACCESSORS.ArrayBuffer.map((name) => [name, bufferGetterId("ArrayBuffer", name)]);
 /**
  * (#8138) Whether a realm holds %GeneratorFunction%, by the families it `holds`: both the Function family (its
  * [[Prototype]], %Function%) and the generator family (its `prototype`, %GeneratorFunction.prototype%). The
@@ -437,7 +444,9 @@ export { TYPED_ARRAY_PROTOTYPE_ID };
 export { TYPED_ARRAY_ID } from "../../runtime/contracts/native-realm-catalog.js";
 export {
   DATA_VIEW_ACCESSES,
+  BUFFER_TRANSFER_METHODS,
   DETACHED_BUFFER_MESSAGE,
+  type BufferTransferMethod,
   type DataViewMethod,
 } from "../../runtime/contracts/native-realm-catalog.js";
 /** (#8070) %TypedArray.prototype%'s methods. */
@@ -499,15 +508,17 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
 
 /**
  * The families one of which a program must hold for an intrinsic to be in any chain: a collection's prototype,
- * (#7979) Reflect, (#8039) the Proxy constructor, (#8070) %TypedArray.prototype%, (#8365) %SharedArrayBuffer.prototype%.
+ * (#7979) Reflect, (#8039) the Proxy constructor, (#8070) %TypedArray.prototype%, (#8365) %SharedArrayBuffer.prototype%,
+ * (#8571) %ArrayBuffer.prototype%.
  */
-type GatedFamily = "collection" | "reflect" | "proxy" | "typedArray" | "intl" | "sharedBuffer";
+type GatedFamily = "collection" | "reflect" | "proxy" | "typedArray" | "intl" | "buffer" | "sharedBuffer";
 const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily[]] => [`%${name}.prototype%`, ["collection"]]),
   ...rowsHeldWith(INTL_ID).map((id): [string, GatedFamily[]] => [id, ["intl"]]),
   [intrinsicId("Reflect"), ["reflect"]],
   [intrinsicId("Proxy"), ["proxy"]],
   [TYPED_ARRAY_PROTOTYPE_ID, ["typedArray"]],
+  [ARRAY_BUFFER_PROTOTYPE_ID, ["buffer"]],
   [SHARED_ARRAY_BUFFER_PROTOTYPE_ID, ["sharedBuffer"]],
 ]);
 /**
@@ -663,7 +674,8 @@ const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
   KEYED_COLLECTIONS.filter((collection) => nativeCollectionMembers(collection).some(([member]) => member === name));
 /**
  * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
- * (#8091) with the Promise statics, whose names (`all`, `resolve`) are as common; (#8154) Date.prototype's field methods.
+ * (#8091) with the Promise statics, whose names (`all`, `resolve`) are as common; (#8154) Date.prototype's field methods;
+ * (#8571) ArrayBuffer.prototype's members held by name, its getters too, which a descriptor's `get` reads as values.
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", GENERATOR_METHODS],
@@ -672,6 +684,7 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["symbol", SYMBOL_STATICS],
   ["date", DATE_FIELD_METHODS],
   ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD]],
+  ["buffer", [...BUFFER_TRANSFER_METHODS, ...NAMED_BUFFER_ACCESSORS.ArrayBuffer]],
 ];
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain

@@ -416,6 +416,12 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%SharedArrayBuffer%",
       "%get SharedArrayBuffer.prototype.byteLength%",
       "%SharedArrayBuffer.prototype.slice%",
+      // (#8571) ArrayBuffer.prototype's transfers and the getters of a buffer's state
+      "%ArrayBuffer.prototype.transfer%",
+      "%ArrayBuffer.prototype.transferToFixedLength%",
+      "%get ArrayBuffer.prototype.detached%",
+      "%get ArrayBuffer.prototype.maxByteLength%",
+      "%get ArrayBuffer.prototype.resizable%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);
