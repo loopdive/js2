@@ -1,10 +1,10 @@
 ---
 id: 8366
-title: "umbrella: dependence analysis on the Prepared path, starting with runtime calls and repeated type tests"
+title: "umbrella: dependence analysis on the Prepared path: number loops first, then runtime calls"
 status: in-progress
 sprint: current
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 priority: high
 horizon: l
 feasibility: hard
@@ -28,6 +28,22 @@ Every `call` is both. A request on 2026-12-21 asked for a general dependence ana
 side effects and exceptions, control flow, and loop-carried dependences, then unrolling, SIMD and parallel lexing.
 This issue ranks those by measurement and holds the children.
 
+The goal is JavaScript in general, sped up by what only an ahead-of-time compiler can do; Acorn is one test case (user
+decision, 2026-12-21). Acorn alone would rank loops last: it has almost none over numbers.
+
+## Order and children
+
+| Step | Issue | State |
+| --- | --- | --- |
+| Arrays that provably hold only numbers become vectors | #8369, on #8416 (an int32 proof counts per variable) | done: `mixed/matrix-multiply` 91× to 1.7× V8's time, `mixed/sieve` 110× to 2.1× |
+| Element indexes in `i32`, checks a proof makes redundant dropped | #8382 | implemented: 0.8× and 1.4× |
+| Four iterations of an outer loop at once (unroll-and-jam), on a dependence proof | #8394 | implemented: `mixed/matrix-multiply` 0.56× |
+| Backing array and length of a vector held in locals | #8388 | measured: nothing in V8's optimizing tier, 1.2 to 1.4× in its baseline tier and in JavaScriptCore |
+| SIMD | with the linear-memory backend | waits for it, see below |
+| Threads for loops proven independent | no issue yet | after SIMD |
+| Lexer running ahead of the parser | #8367 | no-go, measured |
+| Effect class per runtime call, repeated type tests | no issue yet | see "Turning GVN on" |
+
 ## Measurement
 
 Main `3a2742efed`, 2026-12-21, pinned Acorn 8.16.0, required Prepared standalone path. Static counts are over the
@@ -37,7 +53,7 @@ optimized IR of Acorn as a Script (412 functions, 213,456 instructions).
 | --- | --- | --- |
 | `class.get`, `object.get`, `vec.get` | 0 | alias analysis over struct fields has nothing to act on in Acorn |
 | `call` | 39,465 | every property and type operation is one, and every one is a full barrier |
-| type-test and boxing work repeated in one scope | 10,062 | value numbering, no alias facts needed |
+| type tests, boxing and other pure work repeated in one scope | 10,062 | value numbering, no alias facts needed |
 | pure runtime calls repeated in one scope | 624 | needs an effect class per runtime call |
 | loops | 162 | 97 contain calls with unknown effects, 22 contain no write, 9 read character codes directly |
 
@@ -71,9 +87,10 @@ method copy, goes from 78 call sites to 0, and `__convert_read_number` from 602 
 | Control dependence: facts from a decided branch | build | repeated type tests |
 | Control dependence that decides nothing: equal arms | build | on almost every `this.x` read |
 | Calls between compiled functions, field and descriptor reuse | not here | `prepared-call-effects.ts` and `prepared-field-regions.ts` in the open #7682 work do this |
-| Loop-carried dependences, unrolling | not now | 22 of 162 loops are free of writes |
+| Loop-carried dependences, unrolling | build, for number loops | #8394; in Acorn only 22 of 162 loops are free of writes |
+| SIMD for number loops | on linear memory | WasmGC arrays have no vector load. Hand-written matrix kernels, times as fast as JS: 2.3 without SIMD, 2.5 with SIMD over an `f64` array, 3.4 over a `v128` array, 5.9 in linear memory |
 | SIMD in the tokenizer | no | WasmGC arrays have no vector load; #3673 round 34 measured scalar WasmGC at 0.015 ms and the best SIMD lane at 0.028 ms, with about 2.2 characters per token |
-| Lexer running ahead of the parser on a second thread | later, own issue | see "Token pipeline bound"; needs a flat token buffer, block-wise hand-off and recovery from wrong tokens |
+| Lexer running ahead of the parser on a second thread | no (#8367) | see "Token pipeline bound" |
 | Automatic coroutine splitting | no | adds no CPU parallelism by itself |
 
 ### Token pipeline bound
@@ -86,6 +103,8 @@ start, copying the source text and token values are not included. Lexer and pars
 `this.context`), so this is not something the compiler can derive from unchanged Acorn today.
 
 ## Implementation Plan
+
+For the runtime calls; each number-loop child has its own plan.
 
 | Module | Concern |
 | --- | --- |
