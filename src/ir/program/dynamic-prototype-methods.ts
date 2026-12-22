@@ -66,6 +66,7 @@ import {
   mathFixed,
   objectToLocaleString,
   mathExtrema,
+  mathSumPrecise,
   ownProperty,
   prototypeOf,
   type BuiltinCall,
@@ -85,6 +86,7 @@ import { consoleWrite } from "./dynamic-console.js";
 import { REFLECT_ALGORITHMS } from "./dynamic-reflect.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
+import { MATH_SUM_PRECISE } from "../../shared/contracts/math-methods.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
 import { proxyInvoke } from "./dynamic-proxy-invocation.js";
@@ -139,8 +141,8 @@ export interface BuiltinRung {
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /**
  * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow`, `Math.min`, `Math.max`,
- * (#7771) `JSON.parse` (`JSON.stringify` has a rung of its own), (#7709) the console's output methods and (#7979) the
- * native Reflect functions. A method without one has no rung: a call of it is the run-time abort.
+ * (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` (`JSON.stringify` has a rung of its own), (#7709) the console's output
+ * methods and (#7979) the native Reflect functions. A method without one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   ...(["pow", "log", "atan2"] as const).map((name): [string, Algorithm] => [
@@ -151,6 +153,7 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
     realmMethodId("Math", name),
     (b, call, r) => mathExtrema(b, call, name, r),
   ]),
+  [realmMethodId("Math", MATH_SUM_PRECISE), mathSumPrecise],
   [realmMethodId("JSON", "parse"), jsonParse],
   ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
   ...Object.entries(REFLECT_ALGORITHMS).map(([name, algorithm]): [string, Algorithm] => [
