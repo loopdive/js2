@@ -153,7 +153,10 @@
         "src/ir/analysis/backend-legality.ts",
         "src/ir/analysis/value-types.ts",
         "src/ir/analysis/slot-ssa.ts",
-        "src/ir/analysis/induction.ts"
+        "src/ir/analysis/induction.ts",
+        "src/ir/analysis/affine-index.ts",
+        "src/ir/analysis/counted-loop.ts",
+        "src/ir/analysis/loop-dependence.ts"
       ],
       "required": true,
       "entries": [
@@ -14490,6 +14493,14 @@
       "nextBoundary": "Counter narrowing still rewrites the mixed src/ir/nodes.ts aliases; move it to ir-passes once it reads only src/ir/core/nodes.ts."
     },
     {
+      "path": "src/ir/passes/unroll-and-jam.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Unroll-and-jam still rewrites the mixed src/ir/nodes.ts aliases; move it to ir-passes once it reads only src/ir/core/nodes.ts."
+    },
+    {
       "path": "src/ir/passes/gvn-core.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -19489,6 +19500,21 @@
     },
     {
       "path": "src/ir/analysis/induction.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/affine-index.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/counted-loop.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/loop-dependence.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
