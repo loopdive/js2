@@ -115,6 +115,20 @@ describe("#8584 resource keys from content", () => {
       for (const key of words(single.keys())) expect(both.get(key)).toBe(single.get(key));
   });
 
+  it("(#8640) gives the functions that take a literal's number one key per table, and the rest one key", async () => {
+    const letters = "var a = /a+/g; if (a.lastIndex !== 0) throw a;";
+    const one = await ledger("one.js", letters);
+    const same = await ledger("same.js", `var n = 1; ${letters}`);
+    const other = await ledger("other.js", letters.replace("/a+/g", "/a+/i"));
+    const numbered = (keys: Iterable<string>) => [...keys].filter((key) => key.includes(":regexp:matcher:")).sort();
+    const wrap = (keys: Iterable<string>) => [...keys].filter((key) => key.endsWith(":regexp:wrap"));
+    expect(numbered(one.keys())).toHaveLength(2);
+    expect(numbered(same.keys())).toEqual(numbered(one.keys()));
+    for (const key of numbered(other.keys())) expect(one.has(key)).toBe(false);
+    expect(wrap(one.keys())).toHaveLength(1);
+    expect(wrap(other.keys())).toEqual(wrap(one.keys()));
+  });
+
   it("keeps the brand of a value in the key", async () => {
     const keys = closureKeys((await ledger("brand.js", FUNCTIONS[2]!)).keys());
     expect(keys.filter((key) => key.startsWith("closure-capture:") && key.includes('["boolean",true]'))).toHaveLength(

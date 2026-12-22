@@ -55,9 +55,12 @@ const LAST_INDEX_DESCRIPTOR =
   DESCRIPTOR_WORD.configurableSpecified |
   DESCRIPTOR_WORD.hasValue;
 
+/** (#8640) `create` takes the number of a literal in the table of `createMatcher`, so it is another one per table. */
+const createKey = (key: string, createMatcher: string) => `${key}:create:${createMatcher}`;
+
 export function declareNativeRealmRegExpResources(
   key: string,
-  keys: { readonly object: string; readonly propMap: string; readonly matcher: string },
+  keys: { readonly object: string; readonly propMap: string; readonly matcher: string; readonly createMatcher: string },
   constructs: boolean,
 ): NativeResourceRecipe {
   const objectKey = key + ":object";
@@ -73,7 +76,14 @@ export function declareNativeRealmRegExpResources(
       }),
     },
     {
-      key: key + ":create",
+      key: key + ":wrap",
+      role: ["realm-regexp", "wrap"],
+      space: "function",
+      name: "__realm_regexp_wrap",
+      signature: { params: [{ kind: "ref", typeKey: keys.matcher }], results: [{ kind: "externref" }] },
+    },
+    {
+      key: createKey(key, keys.createMatcher),
       role: ["realm-regexp", "create"],
       space: "function",
       name: "__realm_regexp_create",
@@ -115,19 +125,21 @@ export function reserveNativeRealmRegExpResources(
     readonly object: TypeReservation;
     readonly propMap: TypeReservation;
     readonly matcher: TypeReservation;
+    readonly createMatcher: FunctionReservation;
     /** (#7699) Where the program constructs a RegExp from strings: the run-time pattern compiler. */
     readonly compiler?: NativeRegExpPatternCompiler;
   },
 ) {
-  const { object, propMap, matcher, compiler } = inputs;
+  const { object, propMap, matcher, createMatcher, compiler } = inputs;
   const recipe = declareNativeRealmRegExpResources(
     key,
-    { object: object.key, propMap: propMap.key, matcher: matcher.key },
+    { object: object.key, propMap: propMap.key, matcher: matcher.key, createMatcher: createMatcher.key },
     compiler !== undefined,
   );
   const records = executeNativeResourceRecipe(tx, recipe, new Map([object, propMap, matcher].map((t) => [t.key, t])));
   const carrier = requireNativeDeclaredReservation(records, key + ":object", "type");
-  const create = requireNativeDeclaredReservation(records, key + ":create", "function");
+  const wrap = requireNativeDeclaredReservation(records, key + ":wrap", "function");
+  const create = requireNativeDeclaredReservation(records, createKey(key, createMatcher.key), "function");
   const isRegExp = requireNativeDeclaredReservation(records, key + ":is-regexp", "function");
   const construction = compiler && {
     compiler,
@@ -137,45 +149,45 @@ export function reserveNativeRealmRegExpResources(
   function fill(dependencies: {
     readonly initialize: FunctionReservation;
     readonly prototype: GlobalReservation;
-    readonly createMatcher: FunctionReservation;
     readonly lastIndexKey: readonly Instr[];
     readonly boxNumber: FunctionReservation;
     readonly defineData: FunctionReservation;
     /** (#7699) What a construct body throws and answers: its SyntaxError's throw and its `undefined`. */
     readonly construction: NativeRealmRegExpConstruction;
   }) {
-    const { initialize, prototype, createMatcher, lastIndexKey, boxNumber, defineData } = dependencies;
-    /** The realm RegExp object over the matcher `matcher` leaves, its own `lastIndex` 0, through the local `local`. */
-    const realmObject = (matcher: readonly Instr[], local: number): Instr[] => [
-      { op: "call", funcIdx: initialize.handle },
-      { op: "global.get", index: tx.physicalIndex(prototype) },
-      ...asOrdinaryObject(object.typeIndex),
-      ...ordinaryObjectStorageFields(propMap.typeIndex, NATIVE_OBJECT_INITIAL_CAPACITY, REALM_BRAND.regexp),
-      ...matcher,
-      { op: "struct.new", typeIdx: carrier.typeIndex },
-      { op: "extern.convert_any" },
-      { op: "local.tee", index: local },
-      ...structuredClone(lastIndexKey),
-      { op: "f64.const", value: 0 },
-      { op: "call", funcIdx: boxNumber.handle },
-      { op: "f64.const", value: LAST_INDEX_DESCRIPTOR },
-      { op: "call", funcIdx: defineData.handle },
-      { op: "local.get", index: local },
-    ];
-    tx.fillFunction(create, {
+    const { initialize, prototype, lastIndexKey, boxNumber, defineData } = dependencies;
+    // A new realm RegExp object over the matcher, its own `lastIndex` 0.
+    tx.fillFunction(wrap, {
       locals: [{ name: "regexp", type: { kind: "externref" } }],
-      body: realmObject(
-        [
-          { op: "local.get", index: 0 },
-          { op: "call", funcIdx: createMatcher.handle },
-        ],
-        1,
-      ),
+      body: [
+        { op: "call", funcIdx: initialize.handle },
+        { op: "global.get", index: tx.physicalIndex(prototype) },
+        ...asOrdinaryObject(object.typeIndex),
+        ...ordinaryObjectStorageFields(propMap.typeIndex, NATIVE_OBJECT_INITIAL_CAPACITY, REALM_BRAND.regexp),
+        { op: "local.get", index: 0 },
+        { op: "struct.new", typeIdx: carrier.typeIndex },
+        { op: "extern.convert_any" },
+        { op: "local.tee", index: 1 },
+        ...structuredClone(lastIndexKey),
+        { op: "f64.const", value: 0 },
+        { op: "call", funcIdx: boxNumber.handle },
+        { op: "f64.const", value: LAST_INDEX_DESCRIPTOR },
+        { op: "call", funcIdx: defineData.handle },
+        { op: "local.get", index: 1 },
+      ],
+    });
+    tx.fillFunction(create, {
+      locals: [],
+      body: [
+        { op: "local.get", index: 0 },
+        { op: "call", funcIdx: createMatcher.handle },
+        { op: "call", funcIdx: wrap.handle },
+      ],
     });
     if (construction)
       tx.fillFunction(
         construction.construct,
-        constructBody(construction.compiler, dependencies.construction, carrier, realmObject),
+        constructBody(construction.compiler, dependencies.construction, carrier, wrap),
       );
     tx.fillFunction(isRegExp, {
       locals: [],
@@ -186,7 +198,7 @@ export function reserveNativeRealmRegExpResources(
       ],
     });
   }
-  return Object.freeze({ recipe, carrier, matcher, create, isRegExp, construct: construction?.construct, fill });
+  return Object.freeze({ recipe, carrier, matcher, wrap, create, isRegExp, construct: construction?.construct, fill });
 }
 
 export interface NativeRealmRegExpConstruction {
@@ -204,9 +216,14 @@ function constructBody(
   compiler: NativeRegExpPatternCompiler,
   d: NativeRealmRegExpConstruction,
   wrapper: TypeReservation,
-  realmObject: (matcher: readonly Instr[], local: number) => Instr[],
+  wrap: FunctionReservation,
 ): { locals: LocalDef[]; body: Instr[] } {
-  const [bits, pattern, matcher, regexp] = [2, 3, 4, 5];
+  const [bits, pattern, matcher] = [2, 3, 4];
+  const wrapped: Instr[] = [
+    { op: "local.get", index: matcher },
+    { op: "ref.as_non_null" },
+    { op: "call", funcIdx: wrap.handle },
+  ];
   const flat = (param: number): Instr[] => [
     { op: "local.get", index: param },
     { op: "any.convert_extern" },
@@ -239,7 +256,7 @@ function constructBody(
             { op: "ref.test", typeIdx: compiler.layout.anyStrTypeIdx },
             { op: "i32.eqz" },
           ],
-          realmObject([{ op: "local.get", index: matcher }, { op: "ref.as_non_null" }], regexp),
+          wrapped,
         ),
         { op: "local.get", index: matcher },
         { op: "struct.get", typeIdx: compiler.carrier.typeIndex, fieldIdx: REGEXP_ORIGINAL_SOURCE_FIELD },
@@ -254,7 +271,6 @@ function constructBody(
       { name: "bits", type: { kind: "i32" } },
       { name: "pattern", type: { kind: "ref", typeIdx: compiler.layout.nativeStrTypeIdx } },
       { name: "matcher", type: { kind: "ref_null", typeIdx: compiler.carrier.typeIndex } },
-      { name: "regexp", type: { kind: "externref" } },
     ],
     body: [
       ...sourcePattern,
@@ -275,7 +291,7 @@ function constructBody(
       { op: "call", funcIdx: compiler.driver.handle },
       { op: "local.tee", index: matcher },
       ...answerIf([{ op: "ref.is_null" }], [{ op: "ref.null.extern" }]),
-      ...realmObject([{ op: "local.get", index: matcher }, { op: "ref.as_non_null" }], regexp),
+      ...structuredClone(wrapped),
     ],
   };
 }
