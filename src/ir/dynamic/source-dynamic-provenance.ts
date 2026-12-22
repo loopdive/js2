@@ -27,7 +27,11 @@ import { ts } from "../../ts-api.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
 import { isAmbientThis } from "../functions/this-binding.js";
-import { preparedBindingRewritten, scriptVarWrites } from "../modules/module-binding-script-var.js";
+import {
+  preparedBindingRewritten,
+  preparedOtherWrites,
+  scriptVarWrites,
+} from "../modules/module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { heterogeneousAssignmentRetypesModuleBinding } from "../modules/heterogeneous-module-bindings.js";
 import { yieldsRight } from "../analysis/carrier-expression.js";
@@ -121,14 +125,19 @@ export function sourceDynamicProvenance(
         annexBWritesScriptBinding(declaration.getSourceFile(), declaration.name.text))
     )
       return true;
-    // The initializer of a `let` or `const` is none of the binding's writes.
-    const initial = moduleBindingLexicalFlags(declaration) !== 0 ? declaration.initializer : undefined;
-    return answeringOwnStores(
-      declaration,
-      () =>
-        (initial !== undefined && walk(initial, "may-carry")) ||
-        (scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true),
-    );
+    const mayStoreCarrier = (): boolean => {
+      if (moduleBindingLexicalFlags(declaration) === 0)
+        return scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true;
+      // The initializer of a `let` or `const` is none of its writes. `with` and direct `eval` refuse at their own site, so
+      // they do not cost a binding of numbers its typed global.
+      const { initializer, name } = declaration;
+      return (
+        (initializer !== undefined && walk(initializer, "may-carry")) ||
+        !ts.isIdentifier(name) ||
+        (preparedOtherWrites(checker, name)?.some((write) => storeCarries(write, "may-carry")) ?? true)
+      );
+    };
+    return answeringOwnStores(declaration, mayStoreCarrier);
   };
   const classify = irOwnedScriptVarHome(
     checker,

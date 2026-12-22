@@ -64,7 +64,13 @@ it("a binding that only holds numbers keeps an f64 global", async () => {
     const { wat } = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
     return wat?.match(/\(global \$n \(mut ([^)]+)/)?.[1];
   };
-  for (const store of ["let n = 0; n++;", "let n = 0; n = Math.floor(n / 2);", "let n = Number('3'); n += 1;"])
+  const directEval = `function never() { eval("0"); }`;
+  for (const store of [
+    "let n = 0; n++;",
+    "let n = 0; n = Math.floor(n / 2);",
+    "let n = Number('3'); n += 1;",
+    `let n = 0; n++; ${directEval}`,
+  ])
     expect(await storage(store)).toBe("f64");
   expect(await storage("let n = 'abc'.indexOf('c'); n++;")).toBe("anyref");
 }, 180_000);
