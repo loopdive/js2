@@ -78,3 +78,6 @@ places in two body modules.
 **With PR 8364 (#8288) on main, 2026-12-22.** Its proof for a deleted `Symbol.species` of a constructor is one case of the
 rule here, so the merge keeps that proof for the objects only and its test passes unchanged. The six files count for main
 now, not for this change.
+
+**With PR 8367 (#8291) on main, 2026-12-22.** It reads a collection's and a buffer's tag live as well. The merge gives its
+rule the shared `liveTag`, in place of a second copy of the same read.
