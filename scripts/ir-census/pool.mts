@@ -7,7 +7,7 @@
  * processes, one at a time each, over stdin; a child answers on fd 3 so that
  * compiler output on stdout cannot corrupt a row. A file that exceeds
  * `timeoutMs` is recorded as `timeout` and its child replaced; children are
- * also replaced every `RECYCLE_AFTER` files to bound memory.
+ * also replaced every `recycleAfter` files to bound memory.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
@@ -17,6 +17,9 @@ import type { Readable } from "node:stream";
 
 const RECYCLE_AFTER = 250;
 
+/** How a file was lost: it exceeded the time limit, or its child process died. */
+export type Loss = "timeout" | "exited";
+
 export interface PoolOptions {
   readonly files: string;
   readonly out: string;
@@ -25,7 +28,16 @@ export interface PoolOptions {
   /** The script a child runs, and its arguments; the child must call `childLoop`. */
   readonly child: readonly string[];
   readonly cwd: string;
+  /** Files one child serves before it is replaced. */
+  readonly recycleAfter?: number;
+  /** The row of a lost file. */
+  readonly lostRow?: (file: string, loss: Loss) => object;
 }
+
+const censusLostRow = (file: string, loss: Loss): object =>
+  loss === "timeout"
+    ? { file, status: "timeout", error: "census timeout" }
+    : { file, status: "threw", error: "child exited" };
 
 export function errorText(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).slice(0, 300);
@@ -44,7 +56,8 @@ export async function childLoop(measure: (file: string) => Promise<object>): Pro
   }
 }
 
-function doneFiles(out: string): Set<string> {
+/** The files `out` already has a row for. */
+export function doneFiles(out: string): Set<string> {
   if (!existsSync(out)) return new Set();
   const done = new Set<string>();
   for (const line of readFileSync(out, "utf8").split("\n")) {
@@ -55,6 +68,7 @@ function doneFiles(out: string): Set<string> {
 
 /** Parent side: run every file of `files` not yet in `out`. */
 export async function runPool(options: PoolOptions): Promise<void> {
+  const { recycleAfter = RECYCLE_AFTER, lostRow = censusLostRow } = options;
   const done = doneFiles(options.out);
   const queue = readFileSync(options.files, "utf8")
     .split("\n")
@@ -85,7 +99,7 @@ export async function runPool(options: PoolOptions): Promise<void> {
       child = undefined;
     };
     while (queue.length > 0) {
-      if (!child || served >= RECYCLE_AFTER) {
+      if (!child || served >= recycleAfter) {
         stop();
         child = spawn(process.execPath, [...process.execArgv, ...options.child], {
           cwd: options.cwd,
@@ -104,8 +118,7 @@ export async function runPool(options: PoolOptions): Promise<void> {
       const next = await Promise.race([rows!.next(), timeout]);
       clearTimeout(timer);
       if (next === "timeout" || next.done) {
-        const timedOut = next === "timeout";
-        record({ file, status: timedOut ? "timeout" : "threw", error: timedOut ? "census timeout" : "child exited" });
+        record(lostRow(file, next === "timeout" ? "timeout" : "exited"));
         stop();
         continue;
       }
