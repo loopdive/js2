@@ -42,7 +42,7 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
   const [heritage, prototype, classConstructor] = instr.args as readonly [IrValueId, IrValueId, IrValueId];
   const linked = (parent: IrValueId, constructorParent?: IrValueId) => (r: IrValueId) => [
     realmCall("js.object.set-prototype-link", [prototype, parent]),
-    ...(constructorParent
+    ...(constructorParent !== undefined
       ? [realmCall("js.object.link-constructor-heritage", [classConstructor, constructorParent])]
       : []),
     undefinedInto(f, instr)(r),
