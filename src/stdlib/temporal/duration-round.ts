@@ -22,6 +22,7 @@ import {
   getTemporalUnitValuedOption,
   getUnitOrOption,
   validateTemporalRoundingIncrement,
+  validateTemporalUnitValue,
 } from "./options.js";
 import { getTemporalRelativeToOption } from "./relative-to.js";
 import type { PlainDateSlots, PlainDateTimeSlots } from "./slots.js";
@@ -104,12 +105,6 @@ function midnightOf(relativeTo: PlainDateSlots): PlainDateTimeSlots {
   return { isoDate: relativeTo.isoDate, time: MIDNIGHT, calendar: relativeTo.calendar };
 }
 
-/** ValidateTemporalUnitValue with the unit group ~datetime~, which holds every unit but not ~auto~. */
-function rejectAutoUnit(value: TemporalUnit | "auto" | undefined): TemporalUnit | undefined {
-  if (value === "auto") throw new RangeError("auto is not a unit");
-  return value;
-}
-
 /** Temporal.Duration.prototype.round, up to the creation of the object, which checks the range. */
 export function roundDuration(duration: DurationRecord, roundTo: unknown): DurationRecord {
   const options = getOptionsUnlessUnit(roundTo);
@@ -117,7 +112,7 @@ export function roundDuration(duration: DurationRecord, roundTo: unknown): Durat
   const relativeTo = getTemporalRelativeToOption(options);
   const increment = getRoundingIncrementOption(options);
   const roundingMode = getRoundingModeOption(options, "halfExpand");
-  const smallestOption = rejectAutoUnit(getUnitOrOption(roundTo, options, "smallestUnit"));
+  const smallestOption = validateTemporalUnitValue(getUnitOrOption(roundTo, options, "smallestUnit"), "datetime");
   const smallestUnit = valueOr(smallestOption, "nanosecond");
   const existingLargestUnit = defaultTemporalLargestUnit(duration);
   if (largestOption === undefined && smallestOption === undefined) {
@@ -153,7 +148,7 @@ export function roundDuration(duration: DurationRecord, roundTo: unknown): Durat
 export function totalDuration(duration: DurationRecord, totalOf: unknown): number {
   const options = getOptionsUnlessUnit(totalOf);
   const relativeTo = getTemporalRelativeToOption(options);
-  const unit = rejectAutoUnit(getUnitOrOption(totalOf, options, "unit"));
+  const unit = validateTemporalUnitValue(getUnitOrOption(totalOf, options, "unit"), "datetime");
   if (unit === undefined) throw new RangeError("unit is required");
   if (relativeTo !== undefined) {
     return differencePlainDateTimeWithTotal(midnightOf(relativeTo), addToMidnight(relativeTo, duration), unit);

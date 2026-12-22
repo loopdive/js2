@@ -120,37 +120,41 @@ export function getTemporalUnitValuedOption(options: PropertyBag, key: string): 
   return value === undefined ? undefined : toTemporalUnitValue(value, key);
 }
 
-/** ValidateTemporalUnitValue with the unit group ~date~ or ~time~. */
-function validateUnitValue(
+type UnitGroup = "date" | "time" | "datetime";
+
+/** ValidateTemporalUnitValue. No unit group holds ~auto~. */
+export function validateTemporalUnitValue(
   value: TemporalUnit | "auto" | undefined,
-  unitGroup: "date" | "time",
+  unitGroup: UnitGroup,
 ): TemporalUnit | undefined {
   if (value === undefined) return undefined;
-  if (temporalUnitCategory(value) !== unitGroup) throw new RangeError(`${value} is not a ${unitGroup} unit`);
-  return value as TemporalUnit;
+  if (value === "auto" || (unitGroup !== "datetime" && temporalUnitCategory(value) !== unitGroup)) {
+    throw new RangeError(`${value} is not a ${unitGroup} unit`);
+  }
+  return value;
 }
 
 /** GetDifferenceSettings, with no disallowed unit and the smallest unit of the group as the fallback for smallestUnit. */
 export function getDifferenceSettings(
   operation: "since" | "until",
   options: PropertyBag,
-  unitGroup: "date" | "time",
+  unitGroup: UnitGroup,
   smallestLargestDefaultUnit: TemporalUnit,
 ): DifferenceSettings {
   const largestOption = getTemporalUnitValuedOption(options, "largestUnit");
   const roundingIncrement = getRoundingIncrementOption(options);
   const roundingMode = getRoundingModeOption(options, "trunc");
   const smallestOption = getTemporalUnitValuedOption(options, "smallestUnit");
-  const requestedLargest = largestOption === "auto" ? undefined : validateUnitValue(largestOption, unitGroup);
+  const requestedLargest = largestOption === "auto" ? undefined : validateTemporalUnitValue(largestOption, unitGroup);
   const smallestUnit = valueOr(
-    validateUnitValue(smallestOption, unitGroup),
+    validateTemporalUnitValue(smallestOption, unitGroup),
     unitGroup === "date" ? "day" : "nanosecond",
   );
   const largestUnit = valueOr(requestedLargest, largerOfTwoTemporalUnits(smallestLargestDefaultUnit, smallestUnit));
   if (largerOfTwoTemporalUnits(largestUnit, smallestUnit) !== largestUnit) {
     throw new RangeError("smallestUnit must not be larger than largestUnit");
   }
-  if (unitGroup === "time") {
+  if (temporalUnitCategory(smallestUnit) === "time") {
     const maximum = maximumTemporalDurationRoundingIncrement(smallestUnit as TimeUnit);
     validateTemporalRoundingIncrement(roundingIncrement, maximum, false);
   }
@@ -190,7 +194,7 @@ export function getTimeRoundSettings(roundTo: unknown): RoundSettings {
   const options = getOptionsUnlessUnit(roundTo);
   const roundingIncrement = getRoundingIncrementOption(options);
   const roundingMode = getRoundingModeOption(options, "halfExpand");
-  const smallestUnit = validateUnitValue(getUnitOrOption(roundTo, options, "smallestUnit"), "time");
+  const smallestUnit = validateTemporalUnitValue(getUnitOrOption(roundTo, options, "smallestUnit"), "time");
   if (smallestUnit === undefined) throw new RangeError("smallestUnit is required");
   return { smallestUnit: smallestUnit as TimeUnit, roundingMode, roundingIncrement };
 }
@@ -200,7 +204,7 @@ export function resolveSecondsStringPrecision(
   smallestOption: TemporalUnit | "auto" | undefined,
   fractionalDigitCount: SecondsPrecision,
 ): SecondsStringPrecision {
-  const smallestUnit = validateUnitValue(smallestOption, "time");
+  const smallestUnit = validateTemporalUnitValue(smallestOption, "time");
   if (smallestUnit === "hour") throw new RangeError("smallestUnit must not be hour");
   return toSecondsStringPrecisionRecord(smallestUnit as TimeUnit | undefined, fractionalDigitCount);
 }
