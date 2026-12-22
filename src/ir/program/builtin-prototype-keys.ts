@@ -29,6 +29,9 @@ import {
   type KeyedCollectionName,
 } from "../../shared/contracts/keyed-collections.js";
 import {
+  REGEXP_COMPILE_METHOD,
+  REGEXP_EXEC_METHOD,
+  REGEXP_TEST_METHOD,
   BIGINT_PROTOTYPE_ID,
   BIGINT_PROTOTYPE_METHODS,
   ARRAY_BUFFER_IS_VIEW,
@@ -318,6 +321,8 @@ export {
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   STRING_ITERATOR_ID,
   REGEXP_EXEC_ID,
+  REGEXP_COMPILE_ID,
+  REGEXP_COMPILE_METHOD,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
   REGEXP_TEST_METHOD,
@@ -648,7 +653,8 @@ const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
   KEYED_COLLECTIONS.filter((collection) => nativeCollectionMembers(collection).some(([member]) => member === name));
 /**
  * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
- * (#8091) with the Promise statics, whose names (`all`, `resolve`) are as common; (#8154) Date.prototype's field methods.
+ * (#8091) with the Promise statics, whose names (`all`, `resolve`) are as common; (#8154) Date.prototype's field methods;
+ * (#8423) RegExp.prototype's.
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", GENERATOR_METHODS],
@@ -656,6 +662,7 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
   ["symbol", SYMBOL_STATICS],
   ["date", DATE_FIELD_METHODS],
+  ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, REGEXP_COMPILE_METHOD]],
 ];
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain

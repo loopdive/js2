@@ -58,7 +58,7 @@ const LAST_INDEX_DESCRIPTOR =
 export function declareNativeRealmRegExpResources(
   key: string,
   keys: { readonly object: string; readonly propMap: string; readonly matcher: string },
-  constructs: boolean,
+  uses: { readonly constructs: boolean; readonly recompiles: boolean },
 ): NativeResourceRecipe {
   const objectKey = key + ":object";
   const declarations: NativeStringValueDeclaration[] = [
@@ -69,7 +69,7 @@ export function declareNativeRealmRegExpResources(
       shape: createOpenObjectSubtypeDeclaration("$RegExpObject", keys, {
         name: "[[RegExpMatcher]]",
         type: { kind: "ref", typeKey: keys.matcher },
-        mutable: false,
+        mutable: uses.recompiles,
       }),
     },
     {
@@ -86,7 +86,7 @@ export function declareNativeRealmRegExpResources(
       name: "__realm_is_regexp",
       signature: { params: [{ kind: "externref" }], results: [{ kind: "i32" }] },
     },
-    ...(constructs
+    ...(uses.constructs
       ? ([
           {
             key: key + ":construct",
@@ -117,13 +117,15 @@ export function reserveNativeRealmRegExpResources(
     readonly matcher: TypeReservation;
     /** (#7699) Where the program constructs a RegExp from strings: the run-time pattern compiler. */
     readonly compiler?: NativeRegExpPatternCompiler;
+    /** (#8423) Whether the program gives a RegExp another matcher ({@link adoptRegExpMatcher}). */
+    readonly recompiles: boolean;
   },
 ) {
-  const { object, propMap, matcher, compiler } = inputs;
+  const { object, propMap, matcher, compiler, recompiles } = inputs;
   const recipe = declareNativeRealmRegExpResources(
     key,
     { object: object.key, propMap: propMap.key, matcher: matcher.key },
-    compiler !== undefined,
+    { constructs: compiler !== undefined, recompiles },
   );
   const records = executeNativeResourceRecipe(tx, recipe, new Map([object, propMap, matcher].map((t) => [t.key, t])));
   const carrier = requireNativeDeclaredReservation(records, key + ":object", "type");
@@ -187,6 +189,25 @@ export function reserveNativeRealmRegExpResources(
     });
   }
   return Object.freeze({ recipe, carrier, matcher, create, isRegExp, construct: construction?.construct, fill });
+}
+
+/** (#8423) The body of `js.object.regexp-adopt-matcher` over the RegExp type `regexp`: its operands are realm RegExps. */
+export function adoptRegExpMatcher(regexp: number): { locals: LocalDef[]; body: Instr[] } {
+  const held = (index: number): Instr[] => [
+    { op: "local.get", index },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: regexp },
+  ];
+  return {
+    locals: [],
+    body: [
+      ...held(0),
+      ...held(1),
+      { op: "struct.get", typeIdx: regexp, fieldIdx: REALM_REGEXP_MATCHER_FIELD },
+      { op: "struct.set", typeIdx: regexp, fieldIdx: REALM_REGEXP_MATCHER_FIELD },
+      { op: "local.get", index: 0 },
+    ],
+  };
 }
 
 export interface NativeRealmRegExpConstruction {

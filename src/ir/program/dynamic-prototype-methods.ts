@@ -45,6 +45,8 @@ import {
   NATIVE_GETTER_IDS,
   GENERATOR_METHODS,
   REGEXP_EXEC_ID,
+  REGEXP_COMPILE_ID,
+  REGEXP_COMPILE_METHOD,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
   REGEXP_TEST_METHOD,
@@ -108,6 +110,7 @@ import { regexpSymbolSplit } from "./dynamic-regexp-split.js";
 import { regexpSymbolMatchAll } from "./regexp-match-all.js";
 import { regexpSymbolReplace } from "./regexp-symbol-replace.js";
 import { REGEXP_SYMBOL_METHODS, type RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
+import { regexpCompile } from "./regexp-compile.js";
 import { regexpExec, regexpSymbolMatchOrSearch, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
@@ -392,6 +395,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ...REGEXP_SYMBOL_METHODS.filter(({ name }) => mayReplaceSymbolMethod(objects, name)).map(({ name, id }) =>
             identityRung(id, REGEXP_SYMBOL_ALGORITHMS[name], {}),
           ),
+          identityRung(REGEXP_COMPILE_ID, regexpCompile, { name: REGEXP_COMPILE_METHOD }),
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
           ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
         ]

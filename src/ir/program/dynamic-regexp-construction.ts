@@ -54,47 +54,45 @@ export const regExpCreate =
     ];
   };
 
-/** The pattern's and the flags' strings, then the realm's object; `returnsPattern` as §22.2.4.1 step 2.b of a call. */
-function regExpOf(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValueId[], returnsPattern: boolean): Arm {
-  const [pattern, flags] = args;
-  const finish = (source: IrValueId, flagText: IrValueId, r: IrValueId): IrInstr[] => {
-    const made = b.fresh();
-    const built: Arm = (r) => [carried(made, r)];
-    // The realm returns its undefined sentinel for an unsupported indices result.
-    const answered: Arm = holdsFamily(b.program, "regexp")
-      ? (r) => {
-          const unbuilt = b.fresh();
-          const reason = "RegExp whose exec result needs indices (d flag)";
-          return [
-            ...b.anyKind(instr, ["undefined"], made, unbuilt),
-            b.branch(unbuilt, (s) => b.abort(instr, reason, s), built, r, CARRIER),
-          ];
-        }
-      : built;
-    const outside = b.fresh();
-    return [
-      realmCall("js.object.construct-regexp", [source, flagText], made),
-      { kind: "unary", op: "ref.is_null", rand: made, result: outside, resultType: BOOLEAN },
-      b.branch(outside, (s) => b.abort(instr, "RegExp pattern outside the run-time compiler", s), answered, r, CARRIER),
-    ];
-  };
-  const initialize = (p: IrValueId | undefined, f: IrValueId | undefined, r: IrValueId): IrInstr[] => {
+/** The realm's RegExp of `source`, a string or a RegExp whose slots it copies, and `flagText`, a string or `undefined`. */
+function realmRegExp(b: ObjectStaticBuilders, instr: IrInstr, source: IrValueId, flagText: IrValueId): Arm {
+  const [made, outside] = [b.fresh(), b.fresh()];
+  const built: Arm = (r) => [carried(made, r)];
+  // The realm returns its undefined sentinel for an unsupported indices result.
+  const answered: Arm = holdsFamily(b.program, "regexp")
+    ? (r) => {
+        const unbuilt = b.fresh();
+        const reason = "RegExp whose exec result needs indices (d flag)";
+        return [
+          ...b.anyKind(instr, ["undefined"], made, unbuilt),
+          b.branch(unbuilt, (s) => b.abort(instr, reason, s), built, r, CARRIER),
+        ];
+      }
+    : built;
+  return (r) => [
+    realmCall("js.object.construct-regexp", [source, flagText], made),
+    { kind: "unary", op: "ref.is_null", rand: made, result: outside, resultType: BOOLEAN },
+    b.branch(outside, (s) => b.abort(instr, "RegExp pattern outside the run-time compiler", s), answered, r, CARRIER),
+  ];
+}
+
+/** RegExpInitialize of a new RegExp: ToString of the pattern, then of the flags, "" for `undefined`. */
+export const initializeRegExp =
+  (b: ObjectStaticBuilders, instr: IrInstr, pattern: IrValueId | undefined, flags: IrValueId | undefined): Arm =>
+  (r) => {
     const [source, flagText] = [b.fresh(), b.fresh()];
     return [
-      ...initializerString(b, instr, p, source),
-      ...initializerString(b, instr, f, flagText),
-      ...finish(source, flagText, r),
+      ...initializerString(b, instr, pattern, source),
+      ...initializerString(b, instr, flags, flagText),
+      ...realmRegExp(b, instr, source, flagText)(r),
     ];
   };
-  const construct: Arm = (r) => initialize(pattern, flags, r);
-  if (pattern === undefined || !b.kinds.kindsOf(pattern).some((kind) => IS_OBJECT[kind])) return construct;
-  const get = (name: string, value: IrValueId) => {
-    const property = getNamed(b, pattern, name, value);
-    return [...property.instrs, property.get];
-  };
-  // Branded objects provide internal slots even if public source and flags are shadowed.
-  const copy: Arm = (r) => {
-    const flag = b.fresh();
+
+/** A new RegExp from the slots of the realm RegExp `pattern`, with its flags where `flags` is `undefined`. */
+export const copyRegExp =
+  (b: ObjectStaticBuilders, instr: IrInstr, pattern: IrValueId, flags: IrValueId | undefined): Arm =>
+  (r) => {
+    const flagText = b.fresh();
     return [
       ...unlessUndefined(
         b,
@@ -104,12 +102,24 @@ function regExpOf(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValu
           absent: (s) => [b.intrinsic(instr, "js.value.undefined", [], s)],
           present: (held) => (s) => initializerString(b, instr, held, s),
         },
-        flag,
+        flagText,
         CARRIER,
       ),
-      ...finish(pattern, flag, r),
+      ...realmRegExp(b, instr, pattern, flagText)(r),
     ];
   };
+
+/** RegExp(pattern, flags) over its argument values; `returnsPattern` as §22.2.4.1 step 2.b of a call. */
+function regExpOf(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValueId[], returnsPattern: boolean): Arm {
+  const [pattern, flags] = args;
+  const construct = initializeRegExp(b, instr, pattern, flags);
+  if (pattern === undefined || !b.kinds.kindsOf(pattern).some((kind) => IS_OBJECT[kind])) return construct;
+  const get = (name: string, value: IrValueId) => {
+    const property = getNamed(b, pattern, name, value);
+    return [...property.instrs, property.get];
+  };
+  // Branded objects provide internal slots even if public source and flags are shadowed.
+  const copy = copyRegExp(b, instr, pattern, flags);
   // An ordinary object inheriting @@match uses observable Get(source), Get(flags),
   // before either conversion. Explicit flags suppress the second property access.
   const fromProperties: Arm = (r) => {
@@ -127,7 +137,7 @@ function regExpOf(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValu
         options,
         CARRIER,
       ),
-      ...initialize(source, options, r),
+      ...initializeRegExp(b, instr, source, options)(r),
     ];
   };
   const [branded, matches] = [b.fresh(), b.fresh()];

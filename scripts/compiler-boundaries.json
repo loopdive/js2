@@ -19083,6 +19083,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/regexp-compile.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/get-substitution.ts",
       "state": "clean",
       "layer": "ir-program"

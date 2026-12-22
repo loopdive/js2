@@ -516,6 +516,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set([
       ...REGEXP_CREATING,
       "js.object.is-regexp",
+      "js.object.regexp-adopt-matcher",
       "js.object.regexp-global",
       ...REGEXP_MATCH_CONTRACTS,
     ]),

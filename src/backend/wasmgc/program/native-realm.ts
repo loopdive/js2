@@ -631,6 +631,7 @@ function reserveKernelResources(
         object: layouts.object,
         propMap: layouts.propMap,
         matcher: regexpLiterals.carrier,
+        recompiles: features.includes("js.object.regexp-adopt-matcher"),
         ...(regexpCompiler ? { compiler: regexpCompiler } : {}),
       })
     : undefined;

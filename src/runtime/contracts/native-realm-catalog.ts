@@ -435,6 +435,8 @@ export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
 export const REGEXP_TEST_METHOD = "test";
 export const REGEXP_EXEC_METHOD = "exec";
+/** (#8423) Annex B.2.4.1. */
+export const REGEXP_COMPILE_METHOD = "compile";
 /** (#7920) String.prototype.match: for a non-global RegExp its answer is `exec`'s match Array. */
 export const STRING_MATCH_METHOD = "match";
 /**
@@ -589,7 +591,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   Symbol: SYMBOL_STATICS,
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
-  "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
+  "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, REGEXP_COMPILE_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
   "ArrayBuffer.prototype": ["slice"],
   "DataView.prototype": DATA_VIEW_METHODS,
@@ -636,11 +638,13 @@ export const ARRAY_ITERATOR_NEXT_ID = iteratorNextId("Array");
 const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map((name) => realmMethodId("IteratorPrototype", name));
 export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
+export const REGEXP_COMPILE_ID = realmMethodId("RegExp.prototype", REGEXP_COMPILE_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
 const regexpMethods: readonly Method[] = [
   [REGEXP_EXEC_METHOD, 1, ["ToString", "RegExpBuiltinExec"]],
   [REGEXP_TEST_METHOD, 1, ["ToString", "RegExpExec"]],
   ["toString", 0, ["ToString"]],
+  [REGEXP_COMPILE_METHOD, 2, ["RegExpInitialize"]],
 ];
 
 export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
@@ -1523,9 +1527,9 @@ function regexpRows(): NativeRealmIntrinsic[] {
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
       ]),
       identityOnly: keys,
-      // (#7807) §22.2.6 and B.2.4 (`compile`): a string key outside this set is no own property, so a read of it
+      // (#7807) §22.2.6 and B.2.4: a string key outside this set is no own property, so a read of it
       // (`hasOwnProperty`) follows the real [[Prototype]] link to %Object.prototype%.
-      initialStringKeys: [...keys, "compile"],
+      initialStringKeys: keys,
       // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
       guarded: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
@@ -1979,6 +1983,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...NATIVE_REALM_CATALOG.intrinsics.flatMap(({ id, callable }) =>
     callable &&
     (id.startsWith("%Date.prototype.") || id.startsWith("%RegExp.prototype.")) &&
+    id !== REGEXP_COMPILE_ID && // appended below
     !originalValueIntrinsics.includes(id)
       ? [id]
       : [],
@@ -2037,6 +2042,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   regexpSymbolMethodId("matchAll"),
   iteratorPrototypeId("RegExpString"),
   iteratorNextId("RegExpString"),
+  // (#8423) Appended, so no earlier selector moves.
+  REGEXP_COMPILE_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
