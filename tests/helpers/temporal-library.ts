@@ -49,6 +49,7 @@ export const TEMPORAL_MODULES = [
   "plain-year-month",
   "plain-month-day",
   "plain-date",
+  "now",
   "index",
 ] as const;
 

@@ -3,6 +3,7 @@
 // #8375 — the namespace object Temporal, with the types that exist so far.
 import { Duration } from "./duration.js";
 import { Instant } from "./instant.js";
+import { nowFunctions } from "./now.js";
 import { PlainDate } from "./plain-date.js";
 import { PlainDateTime } from "./plain-date-time.js";
 import { PlainMonthDay } from "./plain-month-day.js";
@@ -15,11 +16,16 @@ function defineToStringTag(target: object, tag: string): void {
   Object.defineProperty(target, Symbol.toStringTag, { value: tag, configurable: true });
 }
 
+/** A property as the specification gives it to every function and object of a namespace: it is not enumerable. */
+function defineMember(target: object, name: string, value: unknown): void {
+  Object.defineProperty(target, name, { value, writable: true, configurable: true });
+}
+
 export const Temporal: object = {};
 
 function defineType(name: string, type: { readonly prototype: object }): void {
   defineToStringTag(type.prototype, `Temporal.${name}`);
-  Object.defineProperty(Temporal, name, { value: type, writable: true, configurable: true });
+  defineMember(Temporal, name, type);
 }
 
 defineToStringTag(Temporal, "Temporal");
@@ -31,3 +37,13 @@ defineType("PlainMonthDay", PlainMonthDay);
 defineType("PlainTime", PlainTime);
 defineType("PlainYearMonth", PlainYearMonth);
 defineType("ZonedDateTime", ZonedDateTime);
+
+const temporalNow: object = {};
+defineToStringTag(temporalNow, "Temporal.Now");
+defineMember(temporalNow, "timeZoneId", nowFunctions.timeZoneId);
+defineMember(temporalNow, "instant", nowFunctions.instant);
+defineMember(temporalNow, "plainDateTimeISO", nowFunctions.plainDateTimeISO);
+defineMember(temporalNow, "zonedDateTimeISO", nowFunctions.zonedDateTimeISO);
+defineMember(temporalNow, "plainDateISO", nowFunctions.plainDateISO);
+defineMember(temporalNow, "plainTimeISO", nowFunctions.plainTimeISO);
+defineMember(Temporal, "Now", temporalNow);

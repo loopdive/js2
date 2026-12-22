@@ -6,11 +6,9 @@ import { expect, it } from "vitest";
 import { failingTemporalFiles } from "./helpers/temporal-test262.js";
 
 it.skipIf(!existsSync(new URL("../test262/harness/assert.js", import.meta.url)))(
-  "passes every PlainDateTime file but the one that calls Temporal.Now",
+  "passes every PlainDateTime file",
   () => {
-    const { count, failures } = failingTemporalFiles("PlainDateTime");
-    expect(count).toBe(773);
-    expect(Object.keys(failures)).toEqual(["prototype/with/calendar-temporal-object-throws.js"]);
+    expect(failingTemporalFiles("PlainDateTime")).toEqual({ count: 773, failures: {} });
   },
   120_000,
 );
