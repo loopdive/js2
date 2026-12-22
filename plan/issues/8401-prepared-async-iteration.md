@@ -1,10 +1,11 @@
 ---
 id: 8401
 title: "Prepared IR path: `yield*` in async generators and `for await` over the async iteration protocol (§7.4.4, §14.7.5, §15.5.5, §27.1.4)"
-status: in-progress
+status: done
 assignee: ttraenkler/claude-async
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: l
 feasibility: hard
@@ -73,4 +74,27 @@ construct keep their bytes; no lost pass on the 330-file guard.
 
 ## Result
 
-(filled in with the PR)
+Measured 2026-12-22 with `prepared-census.mts --harness real` on frozen trees, base `f6e501ae14` (#8386):
+
+- the fixed 300-file sample of the cluster goes from 131 to 225 passes, 0 lost (head: this change on #8412 at
+  `9c11043a22`);
+- the guard of 330 related passing files keeps 330, there and again on #8412's final `750c471afe`.
+
+The whole cluster (3,396 files) was not run for this step. 14 fixed programs and 4 async ones without either construct keep
+their bytes.
+
+The 75 sample files that still fail, by cause:
+
+| files | cause |
+|---|---|
+| 41 | async function declarations as values (#8330, 40 of them `for await` files) |
+| 10 | object rest in a pattern |
+| 6 | array literals with a spread |
+| 5 | an abort without a named detail in a harness call |
+| 4 | the `arguments` object |
+| 3 | object literals with a spread |
+| 6 | one each: `class extends Promise`, a computed `__proto__`, `eval`, an assignment to a `const` of a pattern, an iterated string, an undeclared name |
+
+**Limits.** A string that only a parameter holds aborts as an iterable, as in a sync `for (… of …)`. `for await` in a function
+without a frame (#8330) is refused by name. Where `next` of a sync iterator throws, V8 calls `return` and §27.1.4.4 does
+not; the test pins the spec's lines.

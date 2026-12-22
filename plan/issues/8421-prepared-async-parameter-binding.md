@@ -1,10 +1,11 @@
 ---
 id: 8421
 title: "Prepared IR path: a throw of an async function's parameter binding rejects its promise (§27.7.5.1)"
-status: in-progress
+status: done
 assignee: ttraenkler/claude-async
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: medium
 horizon: s
 feasibility: medium
@@ -49,4 +50,8 @@ parameter keeps its bytes.
 
 ## Result
 
-(filled in with the PR)
+Measured 2026-12-22 with `prepared-census.mts --harness real` on frozen trees, base #8401's final code: of all 124
+non-negative files that hold an async function with a default or a pattern parameter (found by source text), 56 pass where
+none did, 0 lost. 48 of the 68 others are direct `eval` files; the rest stop at an `arguments.length` read on a function
+literal, `super` in a method, a static block or an async function declaration. The guard of 330 related passing files keeps
+330, measured together with #8368 on top. 14 fixed programs without such a parameter keep their bytes.

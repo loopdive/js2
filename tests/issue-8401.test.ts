@@ -49,7 +49,7 @@ on("step", sum(iterator("iterator", {}, function () { throw "bad step"; })));
 ticks(40);`,
 );
 
-// §27.1.6.2.1 rejects without a close where `next` itself throws; V8 calls `return`.
+// §27.1.4.2.1 rejects without a close where `next` itself throws; V8 calls `return`.
 it(
   "a `next` of a sync iterator that throws does not close it",
   async () => {
