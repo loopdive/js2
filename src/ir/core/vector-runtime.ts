@@ -29,6 +29,13 @@ export function irVecElemSetSymbol(elementType: IrType): string {
   return `${IR_VEC_ELEM_SET_PREFIX}${requireRuntimeElementKind(elementType, "vector element store")}`;
 }
 
+/** (#8537) What a helper does with a range of a vector's elements. */
+export type IrVectorRangeOperation = "slice" | "fill" | "reverse";
+
+export function irVecRangeSymbol(operation: IrVectorRangeOperation, elementType: IrType): string {
+  return `__ir_vec_${operation}_${requireRuntimeElementKind(elementType, `vector ${operation}`)}`;
+}
+
 /** Backend-neutral sized-vector provider identity. */
 export function irVecNewSizedSymbol(elementType: IrType): string {
   return `${IR_VEC_NEW_SIZED_PREFIX}${requireRuntimeElementKind(elementType, "sized vector allocation")}`;

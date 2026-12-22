@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8369) The native vectors' part of the Prepared provider census: each selected grow/store provider joins the one
- * helper the setup plan reserved for its element carrier, on the helper's completed support slot, and the vector
+ * (#8369) The native vectors' part of the Prepared provider census: each selected provider joins the one helper
+ * the setup plan reserved for it, on the helper's completed support slot, and the vector
  * layouts are the lane's own type slots.
  */
 
@@ -19,7 +19,7 @@ export function vectorCensus(
 ): SupportCensus | undefined {
   const { helpers } = emittedPhysicalSetupPlan(emission).vectors;
   const selected = providers.filter((row) => canonicalProvider(VECTOR_CALLABLE_RUNTIME_PROVIDERS, row));
-  const served = new Set<string>(helpers.map(({ element }) => VECTOR_CALLABLE_DECLARATIONS[element].feature));
+  const served = new Set<string>(helpers.map(({ callable }) => VECTOR_CALLABLE_DECLARATIONS[callable].feature));
   if (selected.length !== served.size || !selected.every((row) => served.has(row.feature))) return undefined;
   const rows: SupportCensus["rows"][number][] = [];
   for (const { bindingId } of helpers) {

@@ -7,6 +7,7 @@ export {
   irVectorRuntimeElementKind,
   irVecElemSetSymbol,
   irVecNewSizedSymbol,
+  irVecRangeSymbol,
   parseIrVectorRuntimeElement,
 } from "./core/vector-runtime.js";
-export type { IrVectorRuntimeElementKind } from "./core/vector-runtime.js";
+export type { IrVectorRangeOperation, IrVectorRuntimeElementKind } from "./core/vector-runtime.js";
