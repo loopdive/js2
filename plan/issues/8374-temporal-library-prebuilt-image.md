@@ -135,6 +135,160 @@ The same lifting in ordinary programs, without an image (one series, load about 
 
 The outcome of each program was the same in both forms.
 
+## Linked against the real library
+
+2026-12-22, 15:08 to 15:10Z, load about 8. Library: `linked-bcca5c4d89` of #8375 (1,188 lines, checked against Node by its
+author). Image with one function per built-in (#8455) and one per dynamic operation (#8509): 1,697,584 bytes, 2,128
+functions, 95 of them shared operations, 54 s CPU to build.
+
+| File | Verdict | Compile, link and encode, CPU | Start |
+|---|---|---:|---:|
+| `PlainTime/length.js` | passes | 5.7 s | 115 ms |
+| `PlainTime/name.js` | passes | 6.4 s | 85 ms |
+| `PlainTime/prop-desc.js` | passes | 6.1 s | 85 ms |
+| `PlainTime/compare/length.js` | passes | 6.2 s | 115 ms |
+| `PlainTime/builtin.js` | passes | 4.8 s | 86 ms |
+| `PlainTime/constructor.js` | passes | 4.8 s | 149 ms |
+| `PlainTime/prototype/hour/basic.js` | passes | 4.9 s | 167 ms |
+| `length.js` with the expected value changed | throws | 6.9 s | 256 ms |
+| `name.js` with the expected value changed | throws | 6.1 s | 284 ms |
+
+- Each passing file was run again with a trap at the end of its code, and the trap was reached.
+- Reading the stored image adds 0.4 to 0.7 s per process.
+- The same `length.js` with the library in front of it, 14:34 to 14:38Z: 23.6, 27.3 and 27.8 s compile CPU, 751,169 bytes, start 93 to
+  118 ms.
+- Peak memory while running: 64 to 166 MB; an empty Node process takes 42 MB.
+
+Before #8455's change the same `length.js` needed 5.5 s and 3.9 GB to start. The cause was one function, the realm's caller
+for built-ins, with 110,185 instructions and 12,999 locals. With everything compiled in advance the start code took 9 ms.
+The remaining 0.2 s of files that use `new` has the same cause on a smaller scale (18,700 instructions, 2,144 locals).
+
+Not shown yet: the 54 sampled files, a Proxy and a `BigInt(5)` consumer.
+
+## Files with `temporalHelpers.js`
+
+2,792 of the 6,632 scanned Temporal files (42 %) load this harness file, 12 of the 54 sampled ones among them. No file in the
+table above does.
+
+2026-12-22, about 16:15 to 16:25Z, on the heads of three open PRs merged together (b9aad76f32, 4573084712, 52d357d6d2):
+
+- Four things in it are refused on main: `??` (PR 8478), a captured `const` object literal (PR 8518), `super(...args)`
+  (PR 8484), and BigInt literals such as `7n`. No PR was found for the last one.
+- With the literals written as `BigInt("7")`, the harness files alone (`assert.js`, `sta.js`, `temporalHelpers.js`) compile from
+  source without the library: **28.4 s CPU, 603,809 bytes** (one run, load about 14).
+- That text is the same in every test. Compiled from source with each test it breaks the 10 s limit on its own, with or
+  without an image for the library.
+
+## Size of the library as it grows
+
+Measured by the author of the library on 2026-12-22, one run each, loaded machine, compiler 7fc6ff9a0c. Library plus one line of
+program, compiled from source.
+
+| Library up to | Bytes | Compile CPU | First start |
+|---|---:|---:|---:|
+| PlainTime (#8375, 7dea763bf9) | 532,004 | 13.9 s | 5.6 ms |
+| Instant (#8504, 3d6e948f40) | 578,039 | 18.8 s | 6.5 ms |
+| Duration (#8516, ee7a7d963c) | 616,885 | 22.5 s | 11.1 ms |
+| PlainDate (#8520) | 703,916 | 31.1 s | 12.6 ms |
+
+A type adds 39 to 87 kB and 4 to 9 s. Eight types come to about a minute of compile CPU (estimate).
+
+## Production plan
+
+To be read by a fresh reviewer before code. Precondition: the 54 files give the verdicts they give from source.
+Dependencies: #8455 and #8509 (the consumer calls shared functions), #8373 (`Temporal` as a provided global), #8375 (the
+library).
+
+### What an image is
+
+A compiled program with no consumer: the realm, the library, the shared operations and the reserved function shapes. It is
+stored as encoded Wasm sections and an index. The index maps a stable key to a function, type, global or tag.
+
+A consumer only appends. Its types, functions, globals and element entries come after the image's, so no index inside the
+image changes and the image's code is copied as bytes. The prototype decodes and encodes the whole module instead, which
+costs 0.8 to 1.2 s per file; copying should save most of that (not measured).
+
+### Who builds it, and when
+
+- One script, `scripts/build-program-image.mjs`, next to `prewarm-test262-harness-providers.mjs`.
+- CI builds it in the job that prepares the harness providers and hands it on with the same artifact. Its directory is
+  already keyed by the hash of the compiler bundle.
+- Locally it is built on first use, into the same cache directory.
+- The npm package contains the image, built by the release script. It is never committed.
+- Key: hash of the compiler bundle, the library source, the generator's reservations and the compile options that change
+  code. A different key is a miss, never a near match.
+- Cost: about 1 min CPU per key. Stored by the prototype it takes 17.9 MB, 1.1 MB compressed; the Wasm alone is 1.7 MB,
+  0.5 MB compressed.
+
+### The generator
+
+It compiles the library as a source of its own, with its own scope, so that its 137 top-level names do not meet the
+consumer's. It then reserves what a consumer may need:
+
+- every shared operation. #8509 defines them as a closed list, so the generator walks that list. The prototype collected
+  them from sample files, which cannot be complete.
+- every function shape and dispatcher up to 15 parameters and 15 arguments. A scan of 6,632 Temporal files with their
+  harness files found at most 14 of each; 2,792 of them load `temporalHelpers.js`, which has a function with 14 parameters.
+- the realm with every value the consumers may name, minus what does not fit (today 30 of 191 method names; #8455 should
+  lift that limit).
+
+The library reads built-ins such as `String.prototype.slice` through the realm. A consumer that replaces them would change
+Temporal. The generator therefore binds them when the image is initialized. Owner of that change: #8375.
+
+### Linking rules
+
+The four special cases of the prototype, each replaced by a rule:
+
+| Special case in the prototype | Rule |
+|---|---|
+| The consumer's own `var Temporal` is the image's | A provided global (#8373) is a reference to an export of the image. The consumer owns no storage for it. |
+| Two functions of the image have one name (`__str_equals`) | Functions, globals and types are matched by the key they were reserved under. Names are for debugging only. |
+| A check that the image's dispatcher knows the consumer's function shapes | Shapes are keys as well. An unreserved shape is a missing key. |
+| Functions the consumer declares but never calls | Only what the consumer's emitted code refers to is looked up. |
+
+One rule outside the linker: a function that is only declared has no body in the IR, so no pass can copy a placeholder into
+the consumer. The prototype had bodies that abort, and the inliner copied one.
+
+### A missing key is a refusal
+
+- The linker answers with a named refusal: `image lacks <key>`. It never substitutes and never guesses.
+- Before that, the consumer's facts are compared with the image's (`programObjects`: held families, method names, facts that
+  take something away). A fact outside is the refusal `image does not hold <fact>`.
+- The driver then compiles the program from source with the library in front. That is slow but correct.
+- The test run reports how many files were refused, by key. A growing number fails the check, so that a gap does not hide
+  as a slow file.
+
+### What the runner needs
+
+- The worker reads the image once per process and passes it as a compile option. The first file of a process pays about
+  0.5 s.
+- A retry in a fresh process costs up to about 8 s CPU on the loaded development machine, with loading the compiler. That
+  leaves about 2 s to the limit of 10 s. A CI runner has to be measured before the runner change is merged.
+- Files that do not use `Temporal` do not touch the image.
+
+### Steps, one PR each
+
+1. Reservation keys as the identity of functions, globals and types, and declared functions without a body.
+2. The image as compile input and output, append-only linking, the refusals. Tested with a small library in `tests/`.
+3. The generator and the CI artifact.
+4. The driver and the test runner use it for `Temporal`.
+
+### Acceptance
+
+- Correctness: the PlainTime files give the same verdicts linked and from source. Copies with a changed expected value fail.
+  A consumer cannot observe what the image holds beyond the ordinary realm (own keys, `in`, `typeof`). A consumer that
+  needs a missing key is refused by name.
+- Cost: at most 8 s CPU per file in a fresh process on a CI runner, start at most 250 ms.
+- Quality: no list of names in the linker; the generator walks the lists of #8509 and has none of its own.
+
+### Open
+
+- `Temporal` is in `STANDALONE_ABSENT_GLOBAL_NAMES` (`provided-global-name.ts`). With PR 8480 `"Temporal" in globalThis` and
+  `Object.hasOwn(globalThis, "Temporal")` answer false until #8373 removes the name there.
+- Regular expression literals of a consumer: the matcher table needs slots a consumer fills. 2,793 of the scanned files
+  have one, nearly all through `temporalHelpers.js`.
+- The script's own global properties belong to the consumer's initialization and need the same treatment.
+
 ## Corrections to earlier premises
 
 - The type list that was rebuilt for every instruction check cost about 2.8 of 14.2 s in a saved profile. PR 8398
