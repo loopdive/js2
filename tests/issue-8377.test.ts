@@ -163,3 +163,15 @@ describe("#8377 — a bitwise operator nested in another one computes on BigInts
     ],
   ]);
 });
+
+describe("#8377 — review of 8469: ToPrimitive's hint", () => {
+  accepted([
+    [
+      "every operator asks an object beside a BigInt with hint number",
+      "var hints = '';\nvar o = { [Symbol.toPrimitive]: function (h) { hints += h + ' '; return 5n; } };\n" +
+        "if (o / 2n !== 2n || 7n % o !== 2n || o ** 2n !== 25n || o << 1n !== 10n || (o & 4n) !== 4n) throw 1;\n" +
+        "if (hints !== 'number number number number number ') throw 1;",
+      ["o ** 2n !== 25n", "o ** 2n !== 24n"],
+    ],
+  ]);
+});

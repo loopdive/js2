@@ -175,3 +175,8 @@ source of one would be a BigInt typed array, whose constructors this path does n
 
 After this fix (2026-12-22, census as above, both lists): 336 BigInt files 144 pass, 640-file list 402 pass and 238
 skipped, none lost. Bytes against dd1f30375b: all 99 files without a BigInt and all 60 with one are identical.
+
+### Review of PR 8469 (2026-12-22, at 94521f010d): ToPrimitive's hint
+
+#8349's hint fix is merged in. The helpers of this branch (`binary` over the whole operator table, `unary`) asked with
+hint "default" too and now ask with "number".
