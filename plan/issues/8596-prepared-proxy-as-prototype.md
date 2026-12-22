@@ -15,8 +15,8 @@ area: ir
 goal: ir-full-coverage
 parent: 7354
 assignee: ttraenkler/session-g
-depends_on: [8559]
-related: [8039, 8211, 8541, 8559, 8574]
+depends_on: [8064, 8559]
+related: [8039, 8211, 8398, 8541, 8574]
 ---
 
 # IR path: an object created with a proxy as its prototype
@@ -36,8 +36,8 @@ An object whose prototype is a proxy is a value of the proxy kind. The realm's c
 **link**: such an object holds its own properties in `[[ProxyTarget]]` (an ordinary object without a prototype), a
 handler without traps, and its prototype in the link. A real proxy's link is null.
 
-- Every site already tests for the proxy kind, and one that does not answer it aborts by name. No realm body reaches
-  the object through a link of its own.
+- An IR site that does not answer the proxy kind aborts by name, and no realm body reaches the object through a link of
+  its own. The realm bodies that ask "is this an object?" took a proxy for none; #8064, a predecessor, has them abort.
 - Without traps, the walk of `dynamic-proxy.ts` forwards to the own properties: right as it stands for
   [[GetOwnProperty]], [[DefineOwnProperty]], [[Delete]], [[OwnPropertyKeys]], [[IsExtensible]] and
   [[PreventExtensions]].
@@ -62,8 +62,19 @@ test262, Prepared path, standalone, the 322 files of `Proxy`, `Reflect`, `Object
 that name a proxy: 176 pass on #8541 and #8559 (heads `c4a9f293`, `fdb0f41a`), 185 with this (`1373eb27`), none lost. One
 gain, `Proxy/revocable/length`, was a timeout on the base; the other 8 are of `Proxy/{get,has,set}`.
 
-Of the 20 files with a proxy as a prototype, 8 pass. The rest: 4 set the prototype of an existing array to a proxy (#8211), 3 of `Proxy/has` need #8574 or a member of RegExp.prototype the realm leaves out, 3 stop for a reason that
-is not the prototype, and 2 run into the 10 s compile limit.
+Of the 20 files with a proxy as a prototype, 8 pass. The rest: 4 set the prototype of an existing array to a proxy
+(#8211), 3 of `Proxy/has` need #8574 or a member of RegExp.prototype the realm leaves out, 3 stop for a reason that is
+not the prototype, and 2 run into the 10 s compile limit.
 
-What such an object does not do yet stops, as for any proxy: `instanceof`, `Object.prototype` methods on it, conversion
-to a string, `for`-`in`, `Object.freeze`, `Object.keys`.
+What such an object `C` does not do yet stops, as for any proxy:
+
+- a write to an own property that is not configurable, or after `Object.preventExtensions(C)`
+- `C` as a constructor's or generator function's `prototype`, `class extends`, `instanceof`
+- `Object.prototype` methods on it, `Object(C)`, `Object.hasOwn`, `Object.keys`, `Object.getOwnPropertyNames`,
+  `Reflect.ownKeys`, `Object.freeze`, `Object.defineProperties(C, …)`
+- `C` as the list of `apply`, as a key of a Map, Set, WeakMap or WeakSet (#8578), and its conversion to a primitive
+- a trapping proxy over `C`
+- without a site name: `JSON.stringify`, `for`-`in`, `Promise.resolve`, and the bodies of #8064
+
+Review (2026-12-22, head `1373eb27`): the goal was not met, as five realm sites took such an object for no object
+(#8064 has them abort). Two allocation bodies became one, and the list above is complete for what the review tried.

@@ -5,7 +5,6 @@
  */
 import {
   buildIsProxyDefinition,
-  buildCreateLinkedDefinition,
   buildProxyCreateDefinition,
   buildProxySlotDefinition,
   createProxyCarrierType,
@@ -41,7 +40,7 @@ export const PROXY_ROWS = {
   },
   "js.object.proxy-create": {
     signature: { params: [EXT, EXT], results: [EXT] },
-    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxyCreateDefinition(carrier(d, tx)),
+    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxyCreateDefinition(carrier(d, tx), false),
   },
   "js.object.proxy-target": {
     signature: { params: [EXT], results: [EXT] },
@@ -53,7 +52,7 @@ export const PROXY_ROWS = {
   },
   "js.object.create-linked": {
     signature: { params: [EXT, EXT, EXT], results: [EXT] },
-    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildCreateLinkedDefinition(carrier(d, tx)),
+    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxyCreateDefinition(carrier(d, tx), true),
   },
   "js.object.proxy-link": {
     signature: { params: [EXT], results: [EXT] },
