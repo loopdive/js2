@@ -897,11 +897,11 @@ function calculate(
   const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called" && bindsRealm(plan));
   const script = startupScripts.length === 1 ? startupScripts[0]! : undefined;
   // (#8143) Where a for-in walks it or code may read a key its declarations do not name, a key neither they nor the
-  // realm's globals name is an own miss.
+  // realm's globals name is an own miss, and (#8414) one they name is an own property.
   const globalEnumeration =
     script?.declaredProperties &&
     held.has(GLOBAL_OBJECT_ID) &&
-    (script.readsUndeclaredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
+    (script.readsUnstoredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
       ? globalObjectEnumeration(script.declaredProperties)
       : undefined;
   if (
