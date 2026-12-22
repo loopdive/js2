@@ -15,7 +15,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentString, holdsLiteral } from "./string-operands.js";
-import { realmCall, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
+import { getNamed, realmCall, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import { holdsFamily, holdsRegExpExec, objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
@@ -23,7 +23,7 @@ import { type Arm, I32, booleanConst, holdsObject } from "./dynamic-value-chains
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import { regexpSearchResult } from "./regexp-search-result.js";
 import { flagsString, globalMatch } from "./regexp-global-match.js";
-import { everyMatch, firstMatch, functionReplace } from "./regexp-function-replace.js";
+import { functionReplace } from "./regexp-function-replace.js";
 import { stringReplace } from "./dynamic-string-replace.js";
 import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
 import { REGEXP_GLOBAL_ANSWER } from "../../shared/contracts/regexp-global-answer.js";
@@ -80,7 +80,8 @@ export function regexpExec(b: ObjectStaticBuilders, call: BuiltinCall, result: I
  * ToNumber(lastIndex). (#8347) A function replacement collects the realm exec's results (every match from 0, or the
  * one from `lastIndex`) and calls the function for each (`regexp-function-replace.ts`) through the dispatcher's
  * argument list; it needs the realm's `exec`, which a program whose RegExp literals may need indices withholds, and
- * is tested for only in a program whose `replace` calls may pass one. (#7931) Any other search value is a string search
+ * the list's reader, which only a program whose `replace` calls may pass a function installs (`argumentLists`):
+ * elsewhere a function replacement is the abort. (#7931) Any other search value is a string search
  * (`dynamic-string-replace.ts`), except in a program that names Symbol (any object may hold its own @@replace) and
  * for %RegExp.prototype% or an heir of it, whose @@replace is the realm's. A RegExp with an own property besides
  * `lastIndex` is the run-time abort.
@@ -113,22 +114,19 @@ export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result
   ];
   const exec: Arm = (r) => builtinExec(b, instr, search, subject, "js.object.regexp-exec", [], r);
   const functional = (replaceValue: IrValueId): Arm => {
+    if (!b.program.objects.argumentLists) return unsupported("with a function replacement");
     if (!holdsRegExpExec(b.program.objects))
       return unsupported("with a function replacement, in a program whose RegExp literals may need indices");
-    const results = everyMatch(b, instr, search, subject, exec);
-    return (r) => {
-      const collected = b.fresh();
-      return [
-        ...ownProtocol(b, search, unsupported, byGlobal(b, results, firstMatch(b, instr, exec)), collected),
-        ...functionReplace(b, instr, replaceValue, subject, collected, r),
-      ];
-    };
+    const gated =
+      (global: Arm, nonGlobal: Arm): Arm =>
+      (r) =>
+        ownProtocol(b, search, unsupported, byGlobal(b, global, nonGlobal), r);
+    return (r) => functionReplace(b, instr, search, subject, exec, replaceValue, gated, r);
   };
   const strings: Arm = (r) => {
     const conversion = argumentString(b, instr, receiver, subject);
-    // (#8347) Only a program whose `replace` calls may pass a function tests for one (`argumentLists`, the fact that
-    // installs the list's reader): the kinds of a carried string literal cannot rule it out.
-    if (replacement === undefined || !b.program.objects.argumentLists) return [...conversion, ...replaced(r)];
+    if (replacement === undefined) return [...conversion, ...replaced(r)];
+    // The kinds of a carried string literal cannot rule a function out: the arm it takes is the program's.
     const callable = b.holds(instr, replacement, ["function"]);
     return [
       ...conversion,
@@ -412,11 +410,11 @@ function builtinExec<C extends MatchContract>(
   trailing: TrailingOperands<C>,
   result: IrValueId,
 ): IrInstr[] {
-  const [name, key, index, start] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  const [index, start] = [b.fresh(), b.fresh()];
+  const last = getNamed(b, regexp, "lastIndex", index);
   return [
-    b.text("lastIndex", name),
-    carried(name, key),
-    realmCall("js.object.get", [regexp, key, regexp], index),
+    ...last.instrs,
+    last.get,
     ...b.toNumber(instr, index, start),
     realmCall(contract, [regexp, subject, start, ...trailing], result),
   ];

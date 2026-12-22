@@ -246,6 +246,7 @@ export function programObjects(
   const realmObjects = new Set<RealmObject>();
   let parsesJson = false;
   let argumentLists = false;
+  let replacesWithFunction = false;
   let readsDescriptors = false;
   let mathOwnProperties = false;
   let foldsObjectStatic = false;
@@ -404,8 +405,7 @@ export function programObjects(
             : undefined;
     if (memberRead !== undefined && member !== undefined) {
       memberNames.add(member);
-      // (#8347) A RegExp replace's function replacement takes the captures as an argument list.
-      argumentLists ||= member === "replace" && mayReplaceWithFunction(memberRead);
+      replacesWithFunction ||= member === "replace" && mayReplaceWithFunction(memberRead);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||=
         ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(memberRead.expression);
@@ -475,6 +475,9 @@ export function programObjects(
   if (namesRegExpStringMethod && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
   // RegExpBuiltinExec creates an Array for a successful exec, match or search.
   if (needsMatchArray && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");
+  // (#8347) A RegExp replace's function replacement takes the captures as an argument list; without the RegExp family
+  // no search value is a RegExp.
+  if (replacesWithFunction && realmFamilies.has("regexp")) argumentLists = true;
   reserveArrayWrappers(realmFamilies, wrappers, memberNames, methodValues);
   // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
   // read its @@iterator), needs String.prototype held, but makes no String object.
