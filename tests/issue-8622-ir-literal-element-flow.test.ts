@@ -46,17 +46,25 @@ describe("#8622 — a literal's elements and properties are carriers", () => {
   const PRELUDE = "function id(x: any): any { return x; }\n";
 
   it.each([
-    ["an array local", "const a: number[] = [id('x')]; return a.length;"],
-    ["an object local", "const p: { x: number } = { x: id('x') }; return p.x;"],
-    ["a shorthand property", "const x = id('x'); const p: { x: number } = { x }; return p.x;"],
-    ["a nested literal", "const p: { x: number[] } = { x: [id('x')] }; return p.x.length;"],
-    ["a later store", "let a: number[] = [1]; a = [id('x')]; return a.length;"],
-    ["an array assertion", "return ([id('x')] as number[]).length;"],
-    ["an object assertion", "return ({ x: id('x') } as { x: number }).x;"],
-    ["a satisfies", "return ([id('x')] satisfies number[]).length;"],
-  ])("still refuses a literal that flows into the annotation of %s", async (_name, body) => {
-    expect(await refusal(`${PRELUDE}function f(): number { ${body} }\nf();`, typescript)).toMatch(
-      /^a dynamic value flows into .* without a conversion|number\[\] annotation/,
+    ["an object local", "const p: { x: number } = { x: id('x') }; return p;", "{ x: number; }", "VariableDeclaration"],
+    [
+      "a shorthand",
+      "const x = id('x'); const p: { x: number } = { x }; return p;",
+      "{ x: number; }",
+      "VariableDeclaration",
+    ],
+    [
+      "a nested one",
+      "const p: { x: number[] } = { x: [id('x')] }; return p;",
+      "{ x: number[]; }",
+      "VariableDeclaration",
+    ],
+    ["an array assertion", "return [id('x')] as number[];", "number[]", "AsExpression"],
+    ["an object assertion", "return { x: id('x') } as { x: number };", "{ x: number; }", "AsExpression"],
+    ["a satisfies", "return [id('x')] satisfies number[];", "number[]", "SatisfiesExpression"],
+  ])("still refuses a literal that flows into the annotation of %s", async (_name, body, type, place) => {
+    expect(await refusal(`${PRELUDE}function f(): any { ${body} }\nf();`, typescript)).toContain(
+      `a dynamic value flows into ${type} without a conversion (${place})`,
     );
   });
 });

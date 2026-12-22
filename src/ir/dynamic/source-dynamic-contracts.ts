@@ -53,7 +53,7 @@ import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
 import { realmObjectOf } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
-import { isTypedByAssignmentPattern } from "../bindings/destructuring-pattern-shape.js";
+import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
 import {
   unboundProgramGlobal,
   type UnboundGlobalName,
@@ -932,9 +932,8 @@ function receiverBindings(
  * value that may be dynamic (`carries`: a checker `any`, or since #7354 H a
  * value read from a dynamic home) whose contextual type is not `any` (an
  * argument for a typed parameter, the value returned from a typed result, the
- * initializer or assigned value of a typed binding, a property or element of a
- * typed literal) would cross into that type with no conversion the source
- * wrote. The Prepared path has no checked unbox yet (a mismatch must convert or
+ * initializer or assigned value of a typed binding) would cross into that type
+ * with no conversion the source wrote. The Prepared path has no checked unbox yet (a mismatch must convert or
  * throw, never pass), so the flow refuses by name. A store into a binding that
  * itself holds the dynamic value is no such flow, whatever the checker types
  * that binding (`landsInCarrier`). An operator that converts explicitly (`+v`,
@@ -962,7 +961,7 @@ function refuseImplicitDynamicFlows(
       converted ||
       ((ts.isCallExpression(e) || ts.isNewExpression(e)) && converts(e)) ||
       realmBuiltinOperand(e, globals) ||
-      isTypedByAssignmentPattern(e);
+      isAssignmentPatternPart(e);
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {
       const contextual = checker.getContextualType(node) ?? inferredResult(checker, node);
       if (
