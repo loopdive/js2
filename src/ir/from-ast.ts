@@ -7517,7 +7517,7 @@ function readsDynamicModuleCallee(
   const inHome = (callee: ts.Identifier) => cx.resolver?.resolveModuleBinding?.(callee)?.type.kind === "dynamic";
   return (
     (binding === undefined || (lane && binding.kind === "moduleGlobal")) &&
-    !cx.directCalls?.has(call) &&
+    (!cx.directCalls?.has(call) || (lane && call.arguments.some(ts.isSpreadElement))) &&
     (lane ? inHome(name) : isStatementDynamicModuleCall(call, inHome))
   );
 }
@@ -7668,18 +7668,18 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
       return functionObjects.lowerBindingCall(expr, undefined, functionObjectLoweringHost(cx));
     return lowerClosureCall(binding.value, binding.type.signature, expr.arguments, cx, statementPosition);
   }
-  // (#7354 F2) A call of another arity is the dispatcher's (through the home below), which pads and drops arguments.
+  const lane = functionObjects.onPreparedDynamicLane(cx.resolver);
   const staticValue =
     binding?.kind === "moduleGlobal" && binding.functionValue?.in === cx.builder && binding.functionValue;
-  if (staticValue && expr.arguments.length === staticValue.signature.params.length)
+  if (
+    staticValue &&
+    expr.arguments.length === staticValue.signature.params.length &&
+    !(lane && expr.arguments.some(ts.isSpreadElement))
+  )
     return lowerClosureCall(staticValue.value, staticValue.signature, expr.arguments, cx, statementPosition);
   if (binding?.kind === "nestedFunc") return lowerNestedFuncCall(binding, expr.arguments, cx);
   // (#7106 S1g, propertyHelper; #7272) propertyHelper's certified aliases:
-  // every operand as a carrier, then the lane's native provider — never the
-  // generic bound or dynamic call. The uncurried predicates take
-  // `dyn.own_property`; the stored statics make the object-runtime call an
-  // `Object` static's row makes (`emitObjectRuntimeCall`, #7338).
-  const lane = functionObjects.onPreparedDynamicLane(cx.resolver);
+  // use the native provider with carrier operands for uncurried predicates and stored Object statics (#7338).
   const alias = lane ? undefined : certifiedAliasCall(expr, (name) => cx.scope.has(name));
   if (alias !== undefined && cx.resolver?.stringIsExternref?.() !== true) {
     const carriers = expr.arguments.map((argument) => lowerCarrierOperand(argument, alias.method, cx));

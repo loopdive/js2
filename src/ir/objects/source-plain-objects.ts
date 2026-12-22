@@ -354,6 +354,11 @@ export function programObjects(
       read?.object?.family === "json" &&
       (read.member === undefined || read.member === "parse") &&
       !ts.isTypeOfExpression(outermostParenthesized(node).parent);
+    // (#8316) Spread uses the iterator protocol and the caller's list reader on a private array.
+    const spreadCall = ts.isCallExpression(node) && node.arguments.some(ts.isSpreadElement);
+    if (spreadCall) realmFamilies.add("array");
+    iteratorKey ||= spreadCall;
+    reflectLists ||= spreadCall;
     // (#7979) Reflect.apply and Reflect.construct read their argument list through the built-in caller; a Reflect read
     // as a value may reach either.
     argumentLists ||=
