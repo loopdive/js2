@@ -16332,6 +16332,21 @@
       "layer": "wasm-emit"
     },
     {
+      "path": "src/wasm/cold-arm-flow.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/wasm/cold-arm-types.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/wasm/cold-arms.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
       "path": "src/wasm/model/instructions.ts",
       "state": "clean",
       "layer": "wasm-model"
