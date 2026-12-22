@@ -171,6 +171,16 @@ const UNUSUAL: Cases = {
     const a = [1, 2, 3, 4, 5]; Object.defineProperty(a, 2, { configurable: false });
     return [tried(function () { a.length = 1; }), after(a)];`,
   "delete of the length": `const a = [1]; return [tried(function () { return delete a.length; }), a];`,
+  "indexes at the end of the numbers of an array and beyond, with no element": `
+    const answers = [];
+    for (const a of [[], new Array(3)]) {
+      for (const i of [0, 4294967294, 4294967295, 4294967296, 9007199254740991]) {
+        answers.push(delete a[i], i in a, a[i]);
+      }
+      for (const i of [4294967295, 4294967296, 9007199254740991]) { a[i] = i; answers.push(a[i], delete a[i], i in a); }
+      answers.push(after(a));
+    }
+    return answers;`,
   "delete of what is not there": `
     const a = [1, 2]; return [delete a[2], delete a[9], delete a.x, delete a["01"], delete a[-1], after(a)];`,
   "a write to a frozen one": `

@@ -102,15 +102,16 @@ function denseIndexOperation(
     ],
     create: () => [...beforeEnd([...store, { op: "return" }]), ...atEnd([...append, { op: "return" }])],
     // The last element goes and leaves the length. Deleting any other makes a hole, which is the general way's.
-    delete: () => [
-      get(index),
-      i32Const(1),
-      { op: "i32.add" },
-      get(at.array),
-      denseArrayField(d, "size"),
-      { op: "i32.eq" },
-      ifEmpty([...dropLastElement(d, at, index), ...answer(1)]),
-    ],
+    delete: () =>
+      beforeEnd([
+        get(index),
+        i32Const(1),
+        { op: "i32.add" },
+        get(at.array),
+        denseArrayField(d, "size"),
+        { op: "i32.eq" },
+        ifEmpty([...dropLastElement(d, at, index), ...answer(1)]),
+      ]),
   };
   return {
     locals: [...locals, { name: "index", type: { kind: "i32" } }],
