@@ -38,7 +38,7 @@ import {
 } from "../../shared/contracts/realm-species.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "./well-known-symbols.js";
-import { REGEXP_SYMBOL_METHODS, type RegExpSymbolMethod } from "./regexp-symbol-methods.js";
+import { REGEXP_SYMBOL_METHODS, regexpSymbolMethodId, type RegExpSymbolMethod } from "./regexp-symbol-methods.js";
 import {
   COLLECTION_DEFAULT_ITERATION,
   COLLECTION_ITERATOR_KINDS,
@@ -2022,7 +2022,13 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("ArrayBuffer", ARRAY_BUFFER_IS_VIEW),
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
-  ...REGEXP_SYMBOL_METHODS.map(({ id }) => id),
+  // (#8234) Appended, so no earlier selector moves.
+  regexpSymbolMethodId("split"),
+  // (#8389) Appended, so no earlier selector moves.
+  regexpSymbolMethodId("match"),
+  regexpSymbolMethodId("search"),
+  // (#8395) Appended, so no earlier selector moves.
+  regexpSymbolMethodId("replace"),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

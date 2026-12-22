@@ -58,6 +58,7 @@ import {
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
+import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/intrinsic-prototype-writes.js";
 import {
   OBJECT_STATIC_NAMES,
@@ -493,6 +494,7 @@ export function programObjects(
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(argumentLists ? { argumentLists: true as const } : {}),
     ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) ? { readsDescriptors: true as const } : {}),
+    ...(namesSymbol ? { regexpSymbolMethods: regexpSymbolMethods(sourceFiles) } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
@@ -513,6 +515,21 @@ export function programObjects(
     createsFromPrototype,
     regexpUnbuiltMatchParts,
   };
+}
+
+/** (#8389) `ProgramObjects.regexpSymbolMethods` of a program that names `Symbol`. */
+function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet<string> {
+  const names = new Set<string>(REGEXP_SYMBOL_METHODS.map(({ name }) => name));
+  const spelled = new Set<string>();
+  let handedOn = false;
+  const visit = (node: ts.Node): void => {
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && names.has(node.text)) spelled.add(node.text);
+    handedOn ||=
+      ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node) && !isInertIntrinsicUse(node);
+    ts.forEachChild(node, visit);
+  };
+  sourceFiles.forEach(visit);
+  return handedOn ? names : spelled;
 }
 
 function reserveArrayWrappers(

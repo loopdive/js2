@@ -19058,6 +19058,21 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/regexp-symbol-replace.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/get-substitution.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/string-symbol-protocol.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/regexp-search-result.ts",
       "state": "clean",
       "layer": "ir-program"

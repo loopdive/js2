@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { agreesWithNode, runnerOptions, freshRealmOut } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions, freshRealmOut } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
 
@@ -64,5 +64,41 @@ it("advances lastIndex past an empty match of a program's own global exec", asyn
     } };
     var all = RegExp.prototype[Symbol.match].call(global, "abc");
     var out = [all.length, all[0], all[1] === "", global.lastIndex, calls].join("|");
+  `);
+}, 180000);
+
+it("calls a Proxy of a function that is the RegExp's exec, and no Proxy of anything else", async () => {
+  await agrees(`
+    var own = new Proxy(function (s) { return { index: 40, 0: this.source + s }; }, {});
+    var trapped = new Proxy(function () {}, { apply: function (f, self, args) { return { index: args.length, 0: "t" }; } });
+    var none = new Proxy(function () { return null; }, {});
+    var re = /b/;
+    re.exec = own;
+    var first = [re[Symbol.search]("ab"), re[Symbol.match]("ab")[0]].join();
+    re.exec = trapped;
+    var second = [re[Symbol.search]("ab"), re[Symbol.match]("ab")[0], re.test("x")].join();
+    re.exec = none;
+    var third = [re[Symbol.search]("ab"), re.test("ab")].join();
+    re.exec = new Proxy({}, {});
+    var out = [first, second, third, re[Symbol.search]("ab"), re.test("ab")].join("|");
+  `);
+}, 180000);
+
+it("aborts by name where a RegExp or an exec result is itself a Proxy", async () => {
+  await abortsAtRunTime(
+    `RegExp.prototype[Symbol.search].call(new Proxy({ exec: function () { return null; } }, {}), "ab");`,
+    runnerOptions(),
+    "RegExp.prototype[Symbol.search] on a Proxy",
+  );
+  await abortsAtRunTime(
+    `var re = /b/; re.exec = function () { return new Proxy({ index: 4 }, {}); }; re[Symbol.search]("ab");`,
+    runnerOptions(),
+    "RegExpExec with a Proxy as its result",
+  );
+}, 180000);
+
+it("answers the methods through an escaped Symbol, whose names the source does not spell", async () => {
+  await agrees(`
+    var S = Symbol, out = /b/[S["sea" + "rch"]]("ab") + "|" + /b/[S["mat" + "ch"]]("ab")[0];
   `);
 }, 180000);

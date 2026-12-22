@@ -78,4 +78,21 @@ search with a `$` template.
 
 ## Result
 
-RESULT
+Census on the Prepared path, real harness, 2026-12-22, 222 files (Symbol.replace, named groups, String `replace` and
+`replaceAll`, Symbol.split). Base: 3e9bc2ace1, that is main 14342e0bf5 with #8389 before its review fixes and #8347.
+
+| Set | Base | This change |
+| --- | --- | --- |
+| `built-ins/RegExp/prototype/Symbol.replace/` (70 files) | 0 | 68 |
+| all 222 files | 79 | 155 |
+| passed before, fails now | | 0 |
+
+- The two open Symbol.replace files stop elsewhere: `coerce-global.js` at printing an Array, `poisoned-stdlib.js` at a
+  closure's capture of a loop variable.
+- Bytes, six programs against the same base: `split`, `exec`, `test`, `match`, `search` and template `replace` without
+  Symbol, and one that names only Symbol.iterator, are identical. A function replacement and programs that hand on
+  Symbol differ.
+- A Proxy as the RegExp aborts by name; the handling of one as `exec` or its result is #8389's.
+- Named aborts that stay: a string replacement for a RegExp with a property of its own in a program without Symbol, and
+  a string search with a `$` template.
+

@@ -1,10 +1,11 @@
 ---
 id: 8389
 title: "Expose RegExp.prototype[Symbol.match] and [Symbol.search] as realm methods"
-status: in-review
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 feasibility: medium
 reasoning_effort: medium
@@ -70,4 +71,26 @@ read @@match of the argument); @@matchAll and @@replace are the next issues.
 
 ## Result
 
-See the PR body for the measured numbers.
+Census (`scripts/ir-census/prepared-census.mts --harness real`), 2026-12-22, on the head of this branch after the
+review fixes. The before column is main 7604be9a0b with PRs #8403 and #8415 for the first row and the official IR run
+of main 16b7a835 (2026-12-21) for the second.
+
+| Set | Before | After |
+| --- | --- | --- |
+| `Symbol.match/` and `Symbol.search/` (76 files) | 0 | 75 |
+| RegExp and String files that passed and name `Symbol` or include a harness file (154) | 154 | 154, none lost |
+
+Left: `Symbol.match/g-match-empty-coerce-lastindex-err.js`, refused by the front end ("a dynamic value flows into
+() => number without a conversion").
+
+### Review findings and answers
+
+1. **A callable Proxy as `exec` was ignored** (the built-in `exec` ran; also in `test`, from before this issue).
+   RegExpExec now calls it by its [[Call]] (`whereCallableProxy`, `proxyInvoke`). A receiver or an exec result that is
+   itself a Proxy is a named abort: the reads after it are the realm's ordinary ones.
+2. **Doc comment** of `identityRung` is back at its function.
+3. **Rungs only where a value may be the method:** `ProgramObjects.regexpSymbolMethods` holds the names the source
+   spells, all of them where `Symbol` is handed on. A program with `Symbol("a")` and a RegExp has no such rung.
+4. **One receiver step** (`onObjectReceiver`) for `test`, @@match and @@search.
+5. **Selectors** are listed one by one at the end of `NATIVE_INTRINSIC_SELECTORS`, so a new table row moves none.
+6. Header comment, declaration order and this section.
