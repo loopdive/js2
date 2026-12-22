@@ -6,8 +6,9 @@
  *
  * An initializer is a method of its own: its scope is the class's, with a `this` and nothing of the constructor's, and
  * it is strict as all class code. So a unit is lowered from no source function ({@link makeClassInitializerSynthetic})
- * and takes the object it defines the fields of as `this`, then the property key of each field whose key the class
- * definition evaluated.
+ * and takes the object it defines the fields of as `this`. (#8356) A field's computed key is evaluated and converted
+ * once, by the class's definition, which keeps it in the class's record (`emitClassValue`); the units of such a class
+ * take that record too.
  *
  * - The static unit runs at the end of the class's definition (§15.7.14 step 31, `class-values.ts`).
  * - The instance unit is InitializeInstanceElements (§7.3.34). A base class's [[Construct]] runs it before the
@@ -19,14 +20,15 @@
  * (CreateDataPropertyOrThrow): no setter of the prototype chain runs.
  */
 import { ts } from "../../ts-api.js";
-import { classFields, type ClassPlacement } from "../../shared/class-syntax.js";
+import { classFields, evaluatedKey, evaluatesFieldKeys, type ClassPlacement } from "../../shared/class-syntax.js";
 import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js";
 import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 import { elementKeyFunctionName } from "../objects/element-key.js";
+import { recordSlot } from "../objects/realm-record.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import { defineElement, evaluatedKey, literalElementKey } from "./class-values.js";
+import { defineElement, fieldKeySlot, literalElementKey } from "./class-values.js";
 import type { FrameScope } from "./derived-constructors.js";
 
 /** Which initializer unit a body is lowered for. */
@@ -35,12 +37,16 @@ export interface ClassInitializer {
   readonly placement: ClassPlacement;
 }
 
-const evaluatedFields = ({ node, placement }: ClassInitializer) =>
-  classFields(node, placement).filter((field) => evaluatedKey(field.name));
+/** The scope names of an initializer unit's parameters: the receiver, and the class's record where it has one. */
+const parameterNames = ({ node }: ClassInitializer): readonly string[] =>
+  evaluatesFieldKeys(node) ? ["this", CLASS_RECORD] : ["this"];
 
-/** An initializer unit's contract: the receiver and each evaluated key, and no result. */
+/** No identifier, so no source name reads it. */
+const CLASS_RECORD = "class.record";
+
+/** An initializer unit's contract: its parameters, and no result. */
 export function classInitializerContract(initializer: ClassInitializer): IrDirectCallSignature {
-  return { params: [irDynamic(), ...evaluatedFields(initializer).map(() => irDynamic())], returnType: null };
+  return { params: parameterNames(initializer).map(() => irDynamic()), returnType: null };
 }
 
 /** The source code an initializer unit runs. */
@@ -59,13 +65,9 @@ export const makeClassInitializerSynthetic = (name: string): ts.FunctionDeclarat
     ts.factory.createBlock([]),
   );
 
-/** The scope name of an evaluated key's parameter: no identifier, so no source name reads it. */
-const keyName = (index: number) => `key.${index}`;
-
 /** The scope entries of an initializer unit's parameters ({@link classInitializerContract}), which its scope starts with. */
 export function classInitializerParameters(initializer: ClassInitializer, builder: IrFunctionBuilder) {
-  const names = ["this", ...evaluatedFields(initializer).map((_, index) => keyName(index))];
-  return names.map((name) => {
+  return parameterNames(initializer).map((name) => {
     const value = builder.addParam(name, irDynamic());
     return [name, { kind: "local" as const, value, type: irDynamic() }] as const;
   });
@@ -80,9 +82,9 @@ export function emitClassInitializer(
   initializerValue: (initializer: ts.Expression, functionName: IrValueId | undefined) => IrValueId,
 ): void {
   const home = b.emitCoerceToExternref(scope.get("this")!.value!);
-  let evaluated = 0;
-  for (const { name, initializer } of classFields(node, placement)) {
-    const key = evaluatedKey(name) && scope.get(keyName(evaluated++))!.value!;
+  for (const field of classFields(node, placement)) {
+    const { name, initializer } = field;
+    const key = evaluatedKey(name) && recordSlot(b, scope.get(CLASS_RECORD)!.value!, fieldKeySlot(field));
     const names = key !== undefined && initializer && isAnonymousFunctionDefinition(initializer);
     const value = initializer
       ? initializerValue(initializer, names ? elementKeyFunctionName(b, key) : undefined)

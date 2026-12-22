@@ -32,8 +32,14 @@ import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
 import { emitComputedElementKey, emitPropertyKey } from "../objects/element-key.js";
-import { classHeritage, derivedConstructorContract, isDerivedConstructor } from "./derived-constructors.js";
-import { isStaticElement } from "../../shared/class-syntax.js";
+import { emitRecord, setRecordSlot } from "../objects/realm-record.js";
+import {
+  classHeritage,
+  derivedConstructorContract,
+  isDerivedConstructor,
+  runInitializer,
+} from "./derived-constructors.js";
+import { evaluatedKey, evaluatesFieldKeys, isStaticElement } from "../../shared/class-syntax.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 const EXTERNAL = irVal({ kind: "externref" });
@@ -98,9 +104,10 @@ export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHo
  * derived constructor's `super` reads) and the checks and links of its heritage (`__ir_class_heritage`): its
  * `prototype`'s and its constructor's [[Prototype]]; then each method and accessor in source order, on its
  * `prototype` or, when static, on the constructor itself (§15.7.14 steps 8, 13 and 29, ClassElementEvaluation of each
- * element). (#8336) A static field's key is evaluated in that order too, and the static initializer unit defines the
- * fields after every element (step 31), once `initializeBinding` has initialized the class's name binding, which an
- * initializer may read (step 27).
+ * element). (#8356) A field's computed key is evaluated in that order too and kept in the class's record, a fresh one
+ * for each evaluation of the class, which its function object holds for the constructions. (#8336) The static
+ * initializer unit defines the static fields after every element (step 31), once `initializeBinding` has initialized
+ * the class's name binding, which an initializer may read (step 27).
  */
 export function emitClassValue(
   cx: ClassValueHost,
@@ -113,12 +120,9 @@ export function emitClassValue(
   const heritageExpression = classHeritage(node);
   const heritage = heritageExpression && cx.lowerDynamic(heritageExpression);
   const unit = unitOf(node);
-  const classValue = emitSourceCallableObject(cx, unit, name, heritage);
-  const elements = node.members.filter((member): member is ClassElementDeclaration | ts.PropertyDeclaration =>
-    ts.isPropertyDeclaration(member)
-      ? isStaticElement(member)
-      : isClassMemberDeclaration(member) && !ts.isConstructorDeclaration(member),
-  );
+  const record = evaluatesFieldKeys(node) ? emitRecord(b) : undefined;
+  const classValue = emitSourceCallableObject(cx, unit, name, { heritage, record });
+  const elements = node.members.filter(isClassElement);
   // A value id of 0 is a value: the first one a module-init chunk makes.
   const derived = heritage !== undefined;
   const homes = {
@@ -132,13 +136,12 @@ export function emitClassValue(
   };
   if (derived)
     b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!, homes.constructor!], DYNAMIC);
-  const fieldKeys: IrValueId[] = [];
-  for (const member of elements) {
+  for (const member of node.members) {
     if (ts.isPropertyDeclaration(member)) {
       const computed = evaluatedKey(member.name);
-      if (computed) fieldKeys.push(emitPropertyKey(cx, computed));
-      continue;
+      if (computed) setRecordSlot(b, record!, fieldKeySlot(member), emitPropertyKey(cx, computed));
     }
+    if (!isClassElement(member)) continue;
     const home = homes[isStaticElement(member) ? "constructor" : "prototype"]!;
     const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
     const key = elementKey(cx, member);
@@ -146,23 +149,17 @@ export function emitClassValue(
     defineElement(b, home, key.value, { field, value: callable, enumerable: false });
   }
   initializeBinding?.(classValue);
-  if (unit.initializers?.static) b.emitCall(unit.initializers.static, [classValue, ...fieldKeys], null);
+  if (unit.initializers?.static) runInitializer(b, unit.initializers.static, classValue, record);
   return classValue;
 }
 
+/** The slot of a class's record that holds `field`'s key: the field's position among the class's elements. */
+export const fieldKeySlot = (field: ts.PropertyDeclaration): string => String(field.parent.members.indexOf(field));
+
 type ClassElementDeclaration = Exclude<ClassMemberDeclaration, ts.ConstructorDeclaration>;
 
-/**
- * The expression a computed key evaluates; none for a key that evaluates nothing: a name, or a computed string or
- * numeric literal. Syntactic on purpose: `[('x')]` and `[-1]` are evaluated as any other expression.
- */
-export function evaluatedKey(name: ts.PropertyName): ts.Expression | undefined {
-  if (!ts.isComputedPropertyName(name)) return undefined;
-  const { expression } = name;
-  const literal =
-    ts.isStringLiteral(expression) || ts.isNumericLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression);
-  return literal ? undefined : expression;
-}
+const isClassElement = (member: ts.ClassElement): member is ClassElementDeclaration =>
+  isClassMemberDeclaration(member) && !ts.isConstructorDeclaration(member);
 
 /**
  * An element's property key, as the realm's define takes it, and (#8159) for a computed key the key's part of the name

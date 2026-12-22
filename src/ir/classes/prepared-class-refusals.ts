@@ -3,8 +3,7 @@
  * The select-stage refusals of a class on the Prepared whole-program path: what its value path (`class-values.ts`)
  * does not take yet, refused by name before any body is lowered, so no unit is claimed and then withdrawn.
  *
- * - (#7488) A definition that runs code the value path does not (an `extends` clause, a decorator, a field's computed
- *   key; (#8159) a method's or an accessor's it evaluates) or (#7500) an exported class.
+ * - (#7488) A definition that runs code the value path does not (a decorator) or (#7500) an exported class.
  * - (#7840) A class takes part in the value path when it has member units, a read of its binding, or is an expression.
  *   Such a class is refused when it is not a top-level declaration or a top-level or self-contained expression in a program's
  *   only source (#7842), off the standalone native lane, or for a member the path does not make yet: (#8336) a field
@@ -23,20 +22,21 @@ import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { isMetaPropertyName, isNewTargetMeta } from "../../shared/new-target-reads.js";
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
-import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
-import { evaluatedKey, isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
-import { classFields, isClassDefinition, isStaticElement } from "../../shared/class-syntax.js";
+import { classDefinitionExpressions } from "./class-definition-expressions.js";
+import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
+import {
+  classFields,
+  evaluatedKey,
+  evaluatesFieldKeys,
+  isClassDefinition,
+  isStaticElement,
+} from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
 import { selfContainedClass } from "./class-accessor-safety.js";
 import { classHeritage, isDerivedConstructor } from "./derived-constructors.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
-
-const EVALUATED = {
-  decorator: "a decorator",
-  "computed-key": "a computed key",
-} as const;
 
 export interface ClassRefusal {
   readonly code: IrUnsupportedCode;
@@ -49,20 +49,6 @@ export interface LocatedClassRefusal {
   readonly refusal: ClassRefusal;
 }
 
-type EvaluatingExpression = ClassDefinitionExpression & { readonly kind: keyof typeof EVALUATED };
-
-/**
- * An expression the definition runs that no lowering takes: (#8159) the class's value evaluates the computed key of a
- * method or an accessor (`class-values.ts`) and (#8336) of a static field, not one of an instance field, and (#8167)
- * its heritage, which `heritageRefusal` rules on.
- */
-function runsCode(entry: ClassDefinitionExpression): entry is EvaluatingExpression {
-  if (entry.kind === "implements" || entry.kind === "extends") return false;
-  if (entry.kind !== "computed-key") return true;
-  const evaluated = isClassMemberDeclaration(entry.member) || isStaticElement(entry.member);
-  return evaluatedKey(entry.name) !== undefined && !evaluated;
-}
-
 const className = (node: ts.ClassLikeDeclaration) =>
   node.name?.text ?? (ts.isClassDeclaration(node) ? "<anonymous default class>" : "<anonymous class>");
 
@@ -72,14 +58,13 @@ const exported = (name: string): ClassRefusal => ({
   detail: `class ${name} is exported, and the Prepared path has no class value to export`,
 });
 
-/** (#7488, #7500) A class whose definition runs code, or an exported class declaration. */
+/** (#7488, #7500) A class with a decorator, which its definition would run, or an exported class declaration. */
 export function classDefinitionRefusal(node: ts.ClassLikeDeclaration): ClassRefusal | undefined {
   const name = className(node);
-  const entry = classDefinitionExpressions(node).find(runsCode);
-  if (entry)
+  if (classDefinitionExpressions(node).some(({ kind }) => kind === "decorator"))
     return {
       code: "class-definition-evaluation",
-      detail: `class ${name} evaluates ${EVALUATED[entry.kind]} at its definition, which no Prepared body lowers`,
+      detail: `class ${name} evaluates a decorator at its definition, which no Prepared body lowers`,
     };
   // `export class C` aliases the export to the class's constructor callable, which no Prepared producer plans.
   if (
@@ -195,8 +180,8 @@ function bindingReads(
 }
 
 /**
- * A class nothing reads takes part where its units are lowered or its definition runs code: (#8336) a static field
- * does, in a nested class too, whose fields have no unit; an instance field runs under `new` alone.
+ * A class nothing reads takes part where its units are lowered or its definition runs code: (#8336) a static field and
+ * (#8356) an instance field's computed key do, in a nested class too, whose fields have no unit.
  */
 const unitsOnly = (
   identity: IrPlanningIdentityContext,
@@ -204,6 +189,7 @@ const unitsOnly = (
 ): ClassBindingReads | undefined =>
   node.members.some(isClassMemberDeclaration) ||
   classFields(node, "static").length > 0 ||
+  evaluatesFieldKeys(node) ||
   identity.classInitializersByDeclaration.has(node) ||
   classHeritage(node)
     ? { reads: [], written: false }

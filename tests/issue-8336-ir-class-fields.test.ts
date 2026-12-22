@@ -4,7 +4,7 @@
 // instance initializer, which [[Construct]] runs before a base constructor's code and where `super(…)` returns in a
 // derived one, and its static initializer, which runs once every element exists and the class's binding holds it. Each
 // unit is strict and sees the class's scope with a `this`, nothing of the constructor's. A field is an own data
-// property made by [[DefineOwnProperty]], so no inherited setter runs. An instance field's computed key, a private
+// property made by [[DefineOwnProperty]], so no inherited setter runs. A private
 // name, an auto-accessor, a `super` or direct `eval` in an initializer and a static block stay refused at select. Each
 // compile takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
@@ -100,7 +100,6 @@ var out = r.join();`,
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
 it.each([
-  ["an instance field's computed key", "var k = 'x';\nclass C { [k] = 1; }\nnew C();", "evaluates a computed key"],
   ["a private field", "class C { #x = 1; }\nnew C();", "has a private name"],
   ["an auto-accessor", "class C { accessor x = 1; }\nnew C();", "has an auto-accessor"],
   [

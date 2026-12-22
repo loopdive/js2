@@ -16,7 +16,7 @@
  * path), the home is mutable and untagged, and a call of the name reads it: the call planner plans no direct call of a
  * reassigned declaration (`imported-functions.ts`).
  */
-import { defaultDerivedConstruction, derivedConstruction } from "../classes/derived-constructors.js";
+import { defaultDerivedConstruction, derivedConstruction, runInitializer } from "../classes/derived-constructors.js";
 import { readsAmbientThisGlobal } from "../../shared/body-references-own-this.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
@@ -470,21 +470,27 @@ export function emitFunctionDeclarationValues(
   for (const value of values) cx.builder.emitGlobalSet(value.home.globalRef, emitSourceCallableObject(cx, value));
 }
 
+/** What a class's function object captures: (#8167) a derived class's heritage and (#8356) the class's record. */
+interface ClassCaptures {
+  readonly heritage?: IrValueId;
+  readonly record?: IrValueId;
+}
+
 /**
  * A fresh function object of the callable, as a dynamic value: a closure of its trampoline, made a function object
  * (`emitFunctionObjectInit`, named `name` when given). (#7487) A literal `Function` site makes one per evaluation;
- * (#7840) a class definition one for its constructor and one per method. (#8167) A derived class's holds its
- * `heritage` as its one capture.
+ * (#7840) a class definition one for its constructor and one per method, the first with what its constructions read.
  */
 export function emitSourceCallableObject(
   cx: FunctionValueHost,
   unit: SourceCallableUnit,
   name?: FunctionObjectName,
-  heritage?: IrValueId,
+  held: ClassCaptures = {},
 ): IrValueId {
   const signature: IrClosureSignature = { params: unit.contract.params, returnType: DYNAMIC };
-  const captures = heritage === undefined ? [] : [heritage];
-  const trampoline = liftTrampoline(cx, unit, signature, heritage !== undefined);
+  const slots = (["heritage", "record"] as const).filter((slot) => held[slot] !== undefined);
+  const captures = slots.map((slot) => held[slot]!);
+  const trampoline = liftTrampoline(cx, unit, signature, slots);
   const closure = cx.builder.emitClosureNew(
     trampoline,
     signature,
@@ -518,7 +524,7 @@ function liftTrampoline(
   cx: FunctionValueHost,
   value: SourceCallableUnit,
   signature: IrClosureSignature,
-  derived: boolean,
+  slots: readonly (keyof ClassCaptures)[],
 ) {
   const { declaration, contract } = value;
   const parameters = contract.params.map((type, index) => [`a${index}`, type] as const);
@@ -526,10 +532,12 @@ function liftTrampoline(
     const newTarget =
       ts.isClassLike(declaration) || contract.leadingNewTarget ? takeNewTarget(builder, self!) : undefined;
     if (ts.isClassLike(declaration)) throwUnlessConstructed(builder, newTarget!, declaration);
-    const heritage = derived ? builder.emitClosureCap(self!, 0, DYNAMIC) : undefined;
+    const { heritage, record }: ClassCaptures = Object.fromEntries(
+      slots.map((slot, index) => [slot, builder.emitClosureCap(self!, index, DYNAMIC)]),
+    );
     const initializer = value.initializers?.instance;
-    const initialize = (instance: IrValueId) => initializer && builder.emitCall(initializer, [instance], null);
-    if (initializer && !derived) initialize(builder.emitDynCurrentThis(true));
+    const initialize = (instance: IrValueId) => initializer && runInitializer(builder, initializer, instance, record);
+    if (initializer && heritage === undefined) initialize(builder.emitDynCurrentThis(true));
     if (!value.unit) {
       if (heritage === undefined) return [builder.emitDynUndefined()];
       const instance = defaultDerivedConstruction(builder, heritage);
@@ -539,7 +547,7 @@ function liftTrampoline(
     const target = irUnitFuncRef({ unitId: value.unit.id, name: value.unit.name });
     const call = (leading: readonly IrValueId[]) =>
       intoCarrier(builder, builder.emitCall(target, [...leading, ...args], contract.returnType), contract.returnType);
-    if (heritage !== undefined) return [derivedConstruction(builder, heritage, call)];
+    if (heritage !== undefined) return [derivedConstruction(builder, heritage, record, call)];
     const leading = contract.leadingNewTarget
       ? [newTarget!]
       : contract.leadingFunctionObject
@@ -547,7 +555,15 @@ function liftTrampoline(
         : [];
     return [call(leading)];
   };
-  return liftFunction(cx, `${value.label}__value`, parameters, [DYNAMIC], fill, signature, derived ? [DYNAMIC] : []);
+  return liftFunction(
+    cx,
+    `${value.label}__value`,
+    parameters,
+    [DYNAMIC],
+    fill,
+    signature,
+    slots.map(() => DYNAMIC),
+  );
 }
 
 /**

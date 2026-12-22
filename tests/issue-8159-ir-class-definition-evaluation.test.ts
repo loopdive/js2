@@ -82,7 +82,6 @@ var out = c.m([1, 2, 3]) + "|" + c.m([]) + "|" + C.s({ p: [4, 5] }) + "|" + c.w 
 it.each([
   ["a key reading the class's binding", "class C { [C]() {} }\nnew C();", "is read before its definition may have run"],
   ["a key making a function", "class C { [(() => 'm')()]() {} }\nnew C();", "has a computed key that makes a function"],
-  ["a computed field key", "class C { [Math.random()] = 1; }", "evaluates a computed key"],
   [
     "an object rest element",
     "class C { m([{ ...a }]) { return a; } }\nnew C().m([{}]);",

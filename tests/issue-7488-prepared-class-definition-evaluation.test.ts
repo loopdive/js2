@@ -22,9 +22,6 @@ const refusal = async (source: string, unlowerableBodies: "abort" | "refuse", fi
 describe("#7488 — Prepared path refuses a top-level class definition that runs code", () => {
   // Each program's answer depends on code the class definition runs; on main each compiled and gave a wrong answer.
   it.each([
-    ["an instance field's computed key", "var n = 0; class C { [(n = 1, 'x')]; } if (n !== 1) throw 0;"],
-    // Syntactic literal-key exemption: `[-1]` evaluates nothing but is not a literal key, so it is refused.
-    ["a negated numeric key", "class C { [-1]; }"],
     ["a decorator", "var n = 0; function d() { n = 1; return () => {}; } @d() class C {} if (n !== 1) throw 0;"],
   ])("%s", async (_label, source) => {
     for (const policy of ["abort", "refuse"] as const)
@@ -38,8 +35,8 @@ describe("#7488 — Prepared path refuses a top-level class definition that runs
   });
 
   it("names the class and what it evaluates", async () => {
-    const result = await compile("class C { [-1]; }", options(), undefined, "refuse");
-    expect(result.errors[0]?.message).toContain("class C evaluates a computed key at its definition");
+    const result = await compile("function d() {} @d class C {}", options(), undefined, "refuse");
+    expect(result.errors[0]?.message).toContain("class C evaluates a decorator at its definition");
   });
 
   // (#8159, #8167) The class value now evaluates a method's computed key and a heritage: the code runs.
@@ -51,6 +48,9 @@ describe("#7488 — Prepared path refuses a top-level class definition that runs
     ["an extends sequence to Object", "var n = 0; class C extends (n = 7, Object) {} if (n !== 7) throw 0;"],
     ["an extends sequence to null", "var n = 0; class C extends (n = 7, null) {} if (n !== 7) throw 0;"],
     ["a method's computed key", "var n = 0; class C { [(n = 1, 'x')]() {} } if (n !== 1) throw 0;"],
+    // (#8356) Of an instance field too, in a class nothing reads and constructs.
+    ["an instance field's computed key", "var n = 0; class C { [(n = 1, 'x')]; } if (n !== 1) throw 0;"],
+    ["a negated numeric key", "class C { [-1]; } if (!('-1' in new C())) throw 0;"],
   ])("runs %s", { timeout: 120_000 }, async (_label, source) => {
     expect(await runPrepared(source, options())).toBe("returned");
   });
