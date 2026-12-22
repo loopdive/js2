@@ -8,7 +8,8 @@ import { describe, expect, it } from "vitest";
 import type { RoundingMode } from "../src/stdlib/temporal/rounding.js";
 import { roundTimeDuration, timeDurationFromComponents } from "../src/stdlib/temporal/time-duration.js";
 import type { TimeUnit } from "../src/stdlib/temporal/units.js";
-import { abortBodies, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { ZonedDateTime } from "../src/stdlib/temporal/zoned-date-time.js";
+import { abortBodies, agreesWithNode, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { linkedTemporalLibrary, TEMPORAL_MODULES } from "./helpers/temporal-library.js";
 
 const SLOW = 240_000;
@@ -72,6 +73,11 @@ describe("time durations are exact beyond 2^53 nanoseconds", () => {
   });
 });
 
+it("takes no Date as an exact time", () => {
+  // Not in the program below: the Prepared path traps on the read of `date[Symbol.toPrimitive]`.
+  expect(() => new ZonedDateTime(new Date(0), "UTC")).toThrow(TypeError);
+});
+
 /** One program: the library makes each compile expensive. */
 const PROGRAM = `${linkedTemporalLibrary()}
 var r = [];
@@ -94,16 +100,40 @@ r.push(gap.hours, gap.minutes, gap.seconds, noon.since("23:59:59").hours, gap in
 r.push(noon.round("hour"), noon.round({ smallestUnit: "minutes", roundingIncrement: 15, roundingMode: "floor" }));
 r.push(attempt(() => noon.round({ smallestUnit: "minute", roundingIncrement: 7 })), attempt(() => noon.round()));
 r.push(noon.toString({ fractionalSecondDigits: 4 }), noon.toString({ smallestUnit: "minute", roundingMode: "ceil" }));
+// half-even parity, the mode of since, ceil below zero, the order of reads, the tag
+r.push(new Time(0, 0, 0, 1, 500).round({ smallestUnit: "millisecond", roundingMode: "halfEven" }));
+r.push(new Time(0, 0, 0, 2, 500).round({ smallestUnit: "millisecond", roundingMode: "halfEven" }));
+r.push(noon.since("12:00", { smallestUnit: "hour", roundingMode: "ceil" }).hours);
+r.push(noon.until("11:00", { smallestUnit: "hour", roundingMode: "ceil" }).hours);
+var log = [];
+Time.from({ get microsecond() { log.push("microsecond"); return 1; }, get hour() { log.push("hour"); return 1; } });
+r.push(log.join("+"), noon[Symbol.toStringTag]);
 // conversion from the other types that have a time
 r.push(Time.from(new Temporal.PlainDateTime(2000, 5, 2, 12, 30)));
 r.push(Time.from(new Temporal.ZonedDateTime(BigInt("-13849764999999999"), "UTC")));
 r.push(Time.from(new Temporal.ZonedDateTime(BigInt("3661001001001"), "-00:02")));
 r.push(attempt(() => new Temporal.ZonedDateTime(1, "UTC")), attempt(() => new Temporal.PlainDateTime(2023, 2, 29)));
+for (var epoch of [{ valueOf() { return 1; } }, { valueOf() { return "60000000000"; } }, { [Symbol.toPrimitive](hint) { return hint === "number"; } },
+  {}, new Number(5)])
+  r.push(attempt(() => Time.from(new Temporal.ZonedDateTime(epoch, "UTC"))));
 var out = r.join();`;
 
-describe("with the library in front, on the Prepared path", () => {
+/** Not taken from the library: the js-temporal polyfill 0.5.1 gives the same, but accepts a Number as an exact time. */
+const ANSWER =
+  "12,34,56,987,654,321,12:34:56.987654321,RangeError,RangeError,TypeError,23:03:00,RangeError,-1,0," +
+  "true,TypeError,true,12:34:00,12:34:56.789,12:34:59,RangeError,RangeError,RangeError,RangeError," +
+  "RangeError,RangeError,12:34:00,23:59:59.123456789,12:34:56,00:34:57.087654321,23:34:56.987653999," +
+  "12:05:56.987654321,0,685,3,-11,true,13:00:00,12:30:00,RangeError,TypeError,12:34:56.9876,12:35," +
+  "00:00:00.002,00:00:00.002,1,-1,hour+microsecond,Temporal.PlainTime,12:30:00,16:50:35.000000001," +
+  "00:59:01.001001001,TypeError,RangeError,TypeError,00:01:00,00:00:00.000000001,SyntaxError,TypeError";
+
+describe("with the library in front", () => {
+  it("answers as the specification says, in node", () => {
+    expect(nodeOut(PROGRAM)).toBe(ANSWER);
+  });
+
   it(
-    "compiles every body",
+    "compiles every body on the Prepared path",
     async () => {
       expect(await abortBodies(PROGRAM, runnerOptions())).toEqual([]);
     },
@@ -111,8 +141,9 @@ describe("with the library in front, on the Prepared path", () => {
   );
 
   it(
-    "agrees with node",
+    "agrees with node on the Prepared path",
     async () => {
+      // No second compile with a wrong answer, which would take more than a minute: a failing program was seen to fail.
       await agreesWithNode(PROGRAM, false, runnerOptions());
     },
     SLOW,

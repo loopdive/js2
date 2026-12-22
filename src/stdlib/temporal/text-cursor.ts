@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8375 — the reading position of the string parsers. A `take` function moves the position only past what it accepts; a
-// parser that fails half-way starts again with a new cursor.
+// #8375 — the reading position of the string parsers. A `take` function that does not find its text may leave the
+// position moved, so a parser that wants to try something else starts again with a new cursor.
 export interface TextCursor {
   readonly text: string;
   position: number;

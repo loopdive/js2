@@ -2,6 +2,8 @@
 //
 // #8375 — the namespace object Temporal, with the types that exist so far.
 import { Duration } from "./duration.js";
+import { Instant } from "./instant.js";
+import { PlainDate } from "./plain-date.js";
 import { PlainDateTime } from "./plain-date-time.js";
 import { PlainTime } from "./plain-time.js";
 import { ZonedDateTime } from "./zoned-date-time.js";
@@ -20,6 +22,8 @@ function defineType(name: string, type: { readonly prototype: object }): void {
 
 defineToStringTag(Temporal, "Temporal");
 defineType("Duration", Duration);
+defineType("Instant", Instant);
+defineType("PlainDate", PlainDate);
 defineType("PlainDateTime", PlainDateTime);
 defineType("PlainTime", PlainTime);
 defineType("ZonedDateTime", ZonedDateTime);

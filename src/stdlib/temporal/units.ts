@@ -6,7 +6,7 @@ export type DateUnit = "year" | "month" | "week" | "day";
 export type TimeUnit = "hour" | "minute" | "second" | "millisecond" | "microsecond" | "nanosecond";
 export type TemporalUnit = DateUnit | TimeUnit;
 
-const UNITS_BY_MAGNITUDE = [
+export const UNITS_BY_MAGNITUDE: readonly TemporalUnit[] = [
   "year",
   "month",
   "week",
@@ -24,15 +24,24 @@ export function largerOfTwoTemporalUnits(one: TemporalUnit, two: TemporalUnit): 
   return UNITS_BY_MAGNITUDE.indexOf(one) < UNITS_BY_MAGNITUDE.indexOf(two) ? one : two;
 }
 
+/** IsCalendarUnit: whether the length depends on the calendar. */
+export function isCalendarUnit(unit: TemporalUnit): boolean {
+  return unit === "year" || unit === "month" || unit === "week";
+}
+
 /** The "Category" column for a value that names a unit, and undefined for any other string. */
 export function temporalUnitCategory(value: string): "date" | "time" | undefined {
-  const index = UNITS_BY_MAGNITUDE.indexOf(value);
+  const index = UNITS_BY_MAGNITUDE.indexOf(value as TemporalUnit);
   if (index < 0) return undefined;
   return index < 4 ? "date" : "time";
 }
 
+export const SECONDS_PER_DAY = 86400;
+export const NANOSECONDS_PER_DAY = 8.64e13;
+
 /** The "Length in nanoseconds" column. */
-export function nanosecondsPerUnit(unit: TimeUnit): number {
+export function nanosecondsPerUnit(unit: TimeUnit | "day"): number {
+  if (unit === "day") return NANOSECONDS_PER_DAY;
   if (unit === "hour") return 3.6e12;
   if (unit === "minute") return 6e10;
   if (unit === "second") return 1e9;

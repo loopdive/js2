@@ -1,11 +1,32 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8375 — Temporal.Duration as far as Temporal.PlainTime takes and returns it: the constructor, `from` and the
-// component getters. The other methods come with the Duration step of #8341.
+// #8516 — Temporal.Duration.
 import { isObject, toIntegerIfIntegral } from "./abstract-ops.js";
 import { parseTemporalDurationString } from "./duration-parse.js";
-import { type DurationRecord, isValidDuration, toDurationRecord } from "./duration-record.js";
+import { temporalDurationFromInternal } from "./duration-balance.js";
+import { temporalDurationToString } from "./duration-format.js";
+import {
+  type DurationRecord,
+  ZERO_DURATION,
+  defaultTemporalLargestUnit,
+  durationSign,
+  negateDuration,
+  requireValidDuration,
+  toDurationRecord,
+} from "./duration-record.js";
+import { addDurations, compareDurations, roundDuration, totalDuration } from "./duration-round.js";
+import { AUTO_PRECISION, MINUTE_PRECISION } from "./iso-format.js";
+import {
+  getOptionsObject,
+  getRoundingModeOption,
+  getTemporalFractionalSecondDigitsOption,
+  getTemporalUnitValuedOption,
+  resolveSecondsStringPrecision,
+} from "./options.js";
+import type { RoundingMode } from "./rounding.js";
 import { durationSlots } from "./slots.js";
+import { roundTimeDuration, timeDurationFromComponents } from "./time-duration.js";
+import { type TimeUnit, largerOfTwoTemporalUnits } from "./units.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalDuration]]). */
 function requireDuration(value: object): DurationRecord {
@@ -16,17 +37,19 @@ function requireDuration(value: object): DurationRecord {
 
 /** ToTemporalDuration, up to the creation of the object. The result is a valid duration. */
 export function toTemporalDurationRecord(item: unknown): DurationRecord {
-  let duration: DurationRecord;
   if (isObject(item)) {
     const slots = durationSlots.get(item);
-    if (slots !== undefined) return slots;
-    duration = toDurationRecord(item);
-  } else {
-    if (typeof item !== "string") throw new TypeError("expected a duration, an object or a string");
-    duration = parseTemporalDurationString(item);
+    return slots === undefined ? requireValidDuration(toDurationRecord(item, ZERO_DURATION)) : slots;
   }
-  if (!isValidDuration(duration)) throw new RangeError("duration is out of range or has mixed signs");
-  return duration;
+  if (typeof item !== "string") throw new TypeError("expected a duration, an object or a string");
+  return requireValidDuration(parseTemporalDurationString(item));
+}
+
+/** The steps of Temporal.Duration.prototype.toString that follow the options, when they ask for rounding. */
+function roundToPrecision(duration: DurationRecord, increment: number, unit: TimeUnit, mode: RoundingMode) {
+  const time = roundTimeDuration(timeDurationFromComponents(duration), increment, unit, mode);
+  const largestUnit = largerOfTwoTemporalUnits(defaultTemporalLargestUnit(duration), "second");
+  return requireValidDuration(temporalDurationFromInternal(duration, time, largestUnit));
 }
 
 /** CreateTemporalDuration. `newTarget` is a parameter because the Prepared path refuses a hoisted read of a class (#7842). */
@@ -70,12 +93,16 @@ export class Duration {
       microseconds: toIntegerIfIntegral(microseconds),
       nanoseconds: toIntegerIfIntegral(nanoseconds),
     };
-    if (!isValidDuration(duration)) throw new RangeError("duration is out of range or has mixed signs");
-    durationSlots.set(this, duration);
+    durationSlots.set(this, requireValidDuration(duration));
   }
 
   static from(item: unknown): Duration {
     return createTemporalDuration(Duration, toTemporalDurationRecord(item));
+  }
+
+  static compare(one: unknown, two: unknown, options: unknown = undefined): number {
+    const oneDuration = toTemporalDurationRecord(one);
+    return compareDurations(oneDuration, toTemporalDurationRecord(two), getOptionsObject(options));
   }
 
   get years(): number {
@@ -116,5 +143,70 @@ export class Duration {
 
   get nanoseconds(): number {
     return requireDuration(this).nanoseconds;
+  }
+
+  get sign(): number {
+    return durationSign(requireDuration(this));
+  }
+
+  get blank(): boolean {
+    return durationSign(requireDuration(this)) === 0;
+  }
+
+  with(temporalDurationLike: unknown): Duration {
+    const duration = requireDuration(this);
+    if (!isObject(temporalDurationLike)) throw new TypeError("expected an object with duration properties");
+    return createTemporalDuration(Duration, toDurationRecord(temporalDurationLike, duration));
+  }
+
+  negated(): Duration {
+    return createTemporalDuration(Duration, negateDuration(requireDuration(this)));
+  }
+
+  abs(): Duration {
+    const duration = requireDuration(this);
+    return createTemporalDuration(Duration, durationSign(duration) < 0 ? negateDuration(duration) : duration);
+  }
+
+  add(other: unknown): Duration {
+    const duration = requireDuration(this);
+    return createTemporalDuration(Duration, addDurations(duration, toTemporalDurationRecord(other)));
+  }
+
+  subtract(other: unknown): Duration {
+    const duration = requireDuration(this);
+    return createTemporalDuration(Duration, addDurations(duration, negateDuration(toTemporalDurationRecord(other))));
+  }
+
+  round(roundTo: unknown): Duration {
+    return createTemporalDuration(Duration, roundDuration(requireDuration(this), roundTo));
+  }
+
+  total(totalOf: unknown): number {
+    return totalDuration(requireDuration(this), totalOf);
+  }
+
+  toString(options: unknown = undefined): string {
+    const duration = requireDuration(this);
+    const resolved = getOptionsObject(options);
+    const digits = getTemporalFractionalSecondDigitsOption(resolved);
+    const roundingMode = getRoundingModeOption(resolved, "trunc");
+    const smallestOption = getTemporalUnitValuedOption(resolved, "smallestUnit");
+    const { precision, unit, increment } = resolveSecondsStringPrecision(smallestOption, digits);
+    if (precision === MINUTE_PRECISION) throw new RangeError("smallestUnit must not be minute");
+    if (unit === "nanosecond" && increment === 1) return temporalDurationToString(duration, precision);
+    return temporalDurationToString(roundToPrecision(duration, increment, unit, roundingMode), precision);
+  }
+
+  toJSON(): string {
+    return temporalDurationToString(requireDuration(this), AUTO_PRECISION);
+  }
+
+  toLocaleString(): string {
+    return temporalDurationToString(requireDuration(this), AUTO_PRECISION);
+  }
+
+  valueOf(): never {
+    throw new TypeError("use compare() to compare Temporal.Duration");
   }
 }

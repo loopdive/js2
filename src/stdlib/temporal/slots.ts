@@ -7,10 +7,13 @@ import type { EpochNanoseconds } from "./epoch.js";
 import type { ISODate } from "./iso-calendar.js";
 import type { TimeRecord } from "./time-record.js";
 
-export interface PlainDateTimeSlots {
+export interface PlainDateSlots {
   readonly isoDate: ISODate;
-  readonly time: TimeRecord;
   readonly calendar: string;
+}
+
+export interface PlainDateTimeSlots extends PlainDateSlots {
+  readonly time: TimeRecord;
 }
 
 export interface ZonedDateTimeSlots {
@@ -20,6 +23,8 @@ export interface ZonedDateTimeSlots {
 }
 
 export const durationSlots = new WeakMap<object, DurationRecord>();
+export const instantSlots = new WeakMap<object, EpochNanoseconds>();
+export const plainDateSlots = new WeakMap<object, PlainDateSlots>();
 export const plainTimeSlots = new WeakMap<object, TimeRecord>();
 export const plainDateTimeSlots = new WeakMap<object, PlainDateTimeSlots>();
 export const zonedDateTimeSlots = new WeakMap<object, ZonedDateTimeSlots>();

@@ -1,0 +1,118 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #8520 — PrepareCalendarFields and what it feeds: the fields of a property bag, and the date that they name.
+// The fields are read in alphabetical order, which a program can observe.
+import {
+  type PropertyBag,
+  toIntegerWithTruncation,
+  toPositiveIntegerWithTruncation,
+  toPrimitive,
+} from "./abstract-ops.js";
+import { requireISOCalendar } from "./calendar-id.js";
+import { type ISODate, regulateISODate, requireISODateWithinLimits } from "./iso-calendar.js";
+import { parseDateTimeUTCOffset } from "./iso-time-parse.js";
+import type { Overflow } from "./options.js";
+import { isDigitCode } from "./text-cursor.js";
+import { toTemporalTimeZoneIdentifier } from "./time-zone.js";
+
+/** A Calendar Fields Record. An absent field is undefined. */
+export interface CalendarFields {
+  readonly day?: number;
+  readonly month?: number;
+  readonly monthCode?: string;
+  readonly year?: number;
+  readonly timeZone?: string;
+}
+
+export const DATE_FIELDS = ["day", "month", "monthCode", "year"];
+
+export const ZONED_DATE_TIME_FIELDS = [
+  "day",
+  "hour",
+  "microsecond",
+  "millisecond",
+  "minute",
+  "month",
+  "monthCode",
+  "nanosecond",
+  "offset",
+  "second",
+  "timeZone",
+  "year",
+];
+
+/** ToPrimitive with hint string, and the TypeError for any other type. */
+function requireString(value: unknown, name: string): string {
+  const text = toPrimitive(value, "string");
+  if (typeof text !== "string") throw new TypeError(`${name} must be a string`);
+  return text;
+}
+
+/** ToMonthCode. A code is "M", two digits and, for a leap month, "L". */
+function toMonthCode(value: unknown): string {
+  const code = requireString(value, "monthCode");
+  const isLeap = code.length === 4 && code.endsWith("L");
+  const hasDigits = isDigitCode(code.charCodeAt(1)) && isDigitCode(code.charCodeAt(2));
+  if (!code.startsWith("M") || !hasDigits || !(isLeap || code.length === 3) || code === "M00") {
+    throw new RangeError(`${code} is not a month code`);
+  }
+  return code;
+}
+
+/** The conversion that the table of the Calendar Fields Record names for a field. An offset becomes nanoseconds. */
+function convertField(name: string, value: unknown): number | string {
+  if (name === "monthCode") return toMonthCode(value);
+  if (name === "offset") return parseDateTimeUTCOffset(requireString(value, name));
+  if (name === "timeZone") return toTemporalTimeZoneIdentifier(value);
+  if (name === "day" || name === "month") return toPositiveIntegerWithTruncation(value);
+  return toIntegerWithTruncation(value);
+}
+
+/** PrepareCalendarFields. `names` is in alphabetical order. */
+export function prepareCalendarFields(bag: PropertyBag, names: readonly string[]): CalendarFields {
+  const fields: Record<string, number | string> = {};
+  for (const name of names) {
+    const value = bag[name];
+    if (value !== undefined) fields[name] = convertField(name, value);
+  }
+  return fields;
+}
+
+/** PrepareCalendarFields with ~partial~ and CalendarMergeFields: `month` and `monthCode` replace the month together. */
+export function mergeCalendarFields(
+  fields: CalendarFields,
+  bag: PropertyBag,
+  names: readonly string[],
+): CalendarFields {
+  const merged = prepareCalendarFields(bag, names) as Record<string, unknown>;
+  if (Object.keys(merged).length === 0) throw new TypeError("expected an object with at least one of its properties");
+  const hasMonth = merged.month !== undefined || merged.monthCode !== undefined;
+  for (const name of names) {
+    if (merged[name] === undefined && !(name === "month" && hasMonth)) {
+      merged[name] = (fields as Record<string, unknown>)[name];
+    }
+  }
+  return merged;
+}
+
+/** The month that CalendarResolveFields finds in `month` and `monthCode`. */
+function resolveMonth(fields: CalendarFields): number {
+  const { month, monthCode } = fields;
+  if (monthCode === undefined) {
+    if (month === undefined) throw new TypeError("month or monthCode is required");
+    return month;
+  }
+  const number = Number(monthCode.slice(1, 3));
+  if (monthCode.length > 3 || number > 12) throw new RangeError(`the calendar iso8601 has no month ${monthCode}`);
+  if (month !== undefined && month !== number) throw new RangeError("month and monthCode differ");
+  return number;
+}
+
+/** CalendarDateFromFields. */
+export function calendarDateFromFields(calendar: string, fields: CalendarFields, overflow: Overflow): ISODate {
+  requireISOCalendar(calendar);
+  const { day, year } = fields;
+  if (year === undefined) throw new TypeError("year is required");
+  if (day === undefined) throw new TypeError("day is required");
+  return requireISODateWithinLimits(regulateISODate({ year, month: resolveMonth(fields), day }, overflow));
+}

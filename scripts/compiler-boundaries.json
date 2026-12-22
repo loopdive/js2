@@ -2323,6 +2323,14 @@
       "nextBoundary": "Frontend emit helper for the realm's own-data-property define (object literal members, eval globals, array rest); separate the realm contract binding from the pure IR call when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/ir/dynamic/iteration-array.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8316",
+      "nextBoundary": "Separate realm array creation and own-property definition from the IR builder that collects values for rest and spread."
+    },
+    {
       "path": "src/ir/dynamic/dynamic-iteration.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16001,7 +16009,39 @@
       "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
     },
     {
+      "path": "src/stdlib/temporal/calendar-date.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/calendar-fields.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
       "path": "src/stdlib/temporal/calendar-id.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/duration-balance.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/duration-format.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -16018,6 +16058,22 @@
     },
     {
       "path": "src/stdlib/temporal/duration-record.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/duration-relative.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/duration-round.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -16049,6 +16105,22 @@
       "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
     },
     {
+      "path": "src/stdlib/temporal/instant.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/iso-annotations.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
       "path": "src/stdlib/temporal/iso-calendar.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16073,6 +16145,14 @@
       "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
     },
     {
+      "path": "src/stdlib/temporal/iso-time-parse.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
       "path": "src/stdlib/temporal/mathematical.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16089,6 +16169,14 @@
       "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
     },
     {
+      "path": "src/stdlib/temporal/plain-date.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
       "path": "src/stdlib/temporal/plain-date-time.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16098,6 +16186,14 @@
     },
     {
       "path": "src/stdlib/temporal/plain-time.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/relative-to.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -19375,7 +19471,6 @@
       "layer": "foundation"
     },
     {
-      "path": "src/shared/contracts/regexp-unicode-ranges.ts",
       "path": "src/shared/contracts/math-extrema.ts",
       "state": "clean",
       "layer": "foundation"

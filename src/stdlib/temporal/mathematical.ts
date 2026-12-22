@@ -9,6 +9,12 @@ export function abs(x: number): number {
   return x < 0 ? -x : x;
 }
 
+/** The sign as -1, 0 or 1, never -0. It stands for Math.sign, which the Prepared path cannot call. */
+export function sign(x: number): number {
+  if (x === 0) return 0;
+  return x < 0 ? -1 : 1;
+}
+
 /** truncate, for a finite number. */
 export function truncate(x: number): number {
   return x - (x % 1);

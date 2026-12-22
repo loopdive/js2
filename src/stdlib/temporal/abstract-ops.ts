@@ -2,7 +2,7 @@
 //
 // #8375 — conversions of a language value that every Temporal type shares.
 import { abs, truncate } from "./mathematical.js";
-import { plainDateTimeSlots, plainTimeSlots, zonedDateTimeSlots } from "./slots.js";
+import { plainDateSlots, plainDateTimeSlots, plainTimeSlots, zonedDateTimeSlots } from "./slots.js";
 
 /** An object whose properties the specification reads by name. */
 export type PropertyBag = Readonly<Record<string, unknown>>;
@@ -14,6 +14,25 @@ export function isObject(value: unknown): value is PropertyBag {
 /** `value`, or `fallback` where it is undefined. The Prepared path refuses `??` on a dynamic operand. */
 export function valueOr<T>(value: T | undefined, fallback: T): T {
   return value === undefined ? fallback : value;
+}
+
+/** ToPrimitive. */
+export function toPrimitive(input: unknown, preferredType: "number" | "string"): unknown {
+  if (!isObject(input)) return input;
+  const exotic = (input as { [Symbol.toPrimitive]?: unknown })[Symbol.toPrimitive];
+  if (exotic !== undefined && exotic !== null) {
+    if (typeof exotic !== "function") throw new TypeError("Symbol.toPrimitive is not a function");
+    const result = exotic.call(input, preferredType);
+    if (!isObject(result)) return result;
+    throw new TypeError("Symbol.toPrimitive returned an object");
+  }
+  for (const name of preferredType === "string" ? ["toString", "valueOf"] : ["valueOf", "toString"]) {
+    const method = input[name];
+    if (typeof method !== "function") continue;
+    const result = method.call(input);
+    if (!isObject(result)) return result;
+  }
+  throw new TypeError("cannot convert an object to a primitive value");
 }
 
 /** ToNumber, which `+` is, so that a Symbol and a BigInt throw; then a RangeError unless the number is finite. */
@@ -28,6 +47,13 @@ export function toIntegerWithTruncation(argument: unknown): number {
   return truncate(toFiniteNumber(argument)) + 0;
 }
 
+/** ToPositiveIntegerWithTruncation. */
+export function toPositiveIntegerWithTruncation(argument: unknown): number {
+  const integer = toIntegerWithTruncation(argument);
+  if (integer <= 0) throw new RangeError("expected a positive number");
+  return integer;
+}
+
 /** ToIntegerIfIntegral. */
 export function toIntegerIfIntegral(argument: unknown): number {
   const number = toFiniteNumber(argument);
@@ -35,9 +61,16 @@ export function toIntegerIfIntegral(argument: unknown): number {
   return number + 0;
 }
 
+/** The property `name` of `bag` through `convert`, or undefined where it is absent. */
+export function readField(bag: PropertyBag, name: string, convert: (value: unknown) => number): number | undefined {
+  const value = bag[name];
+  return value === undefined ? undefined : convert(value);
+}
+
 /** IsPartialTemporalObject. */
 export function isPartialTemporalObject(value: unknown): value is PropertyBag {
   if (!isObject(value)) return false;
-  if (plainTimeSlots.has(value) || plainDateTimeSlots.has(value) || zonedDateTimeSlots.has(value)) return false;
+  if (plainDateSlots.has(value) || plainTimeSlots.has(value)) return false;
+  if (plainDateTimeSlots.has(value) || zonedDateTimeSlots.has(value)) return false;
   return value.calendar === undefined && value.timeZone === undefined;
 }

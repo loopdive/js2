@@ -2,8 +2,14 @@
 //
 // #8375 — exact times: nanoseconds since the epoch, up to 8.64e21 in magnitude. They are held as a time duration (whole
 // seconds and nanoseconds within the second), and BigInt occurs only in this module.
-import { abs } from "./mathematical.js";
-import type { TimeDuration } from "./time-duration.js";
+import { toPrimitive } from "./abstract-ops.js";
+import { type ISODate, isoDateToEpochDays } from "./iso-calendar.js";
+import { toZeroPaddedDecimalString } from "./iso-format.js";
+import { abs, floor, modulo } from "./mathematical.js";
+import { type RoundingMode, roundNumberToIncrement } from "./rounding.js";
+import { type TimeDuration, addTimeDuration, createTimeDuration, negateTimeDuration } from "./time-duration.js";
+import { type TimeRecord, nanosecondsSinceMidnight } from "./time-record.js";
+import { NANOSECONDS_PER_DAY, SECONDS_PER_DAY, type TimeUnit, nanosecondsPerUnit } from "./units.js";
 
 export type EpochNanoseconds = TimeDuration;
 
@@ -16,27 +22,86 @@ function isValidEpochNanoseconds(epoch: EpochNanoseconds): boolean {
   return seconds < MAXIMUM_EPOCH_SECONDS || (seconds === MAXIMUM_EPOCH_SECONDS && epoch.nanoseconds === 0);
 }
 
+function requireValidEpochNanoseconds(epoch: EpochNanoseconds): EpochNanoseconds {
+  if (!isValidEpochNanoseconds(epoch)) throw new RangeError("epoch nanoseconds are out of range");
+  return epoch;
+}
+
 /** The digits of a nanosecond count that are below one second. */
 const FRACTION_DIGITS = 9;
 
-/**
- * ToBigInt. The function BigInt differs from it only where a Number is reached: a Number itself throws here, but an
- * object that converts to a Number is accepted, because the Prepared path does not compile BigInt.asIntN yet.
- */
+/** ToBigInt. The function BigInt accepts a Number too. */
 function toBigInt(value: unknown): bigint {
-  if (typeof value === "number") throw new TypeError("cannot convert a number to a BigInt");
-  return BigInt(value as bigint);
+  const primitive = toPrimitive(value, "number");
+  if (typeof primitive === "number") throw new TypeError("cannot convert a number to a BigInt");
+  return BigInt(primitive as bigint);
 }
 
 /** ToBigInt and IsValidEpochNanoseconds. The digits are split as text: the Prepared path has no BigInt arithmetic. */
 export function toEpochNanoseconds(value: unknown): EpochNanoseconds {
   const text = `${toBigInt(value)}`;
-  const sign = text.startsWith("-") ? -1 : 1;
-  const digits = sign < 0 ? text.slice(1) : text;
-  const epoch = {
-    seconds: sign * Number(digits.slice(0, -FRACTION_DIGITS)) + 0,
-    nanoseconds: sign * Number(digits.slice(-FRACTION_DIGITS)) + 0,
-  };
-  if (!isValidEpochNanoseconds(epoch)) throw new RangeError("epoch nanoseconds are out of range");
-  return epoch;
+  const direction = text.startsWith("-") ? -1 : 1;
+  const digits = direction < 0 ? text.slice(1) : text;
+  return requireValidEpochNanoseconds({
+    seconds: direction * Number(digits.slice(0, -FRACTION_DIGITS)) + 0,
+    nanoseconds: direction * Number(digits.slice(-FRACTION_DIGITS)) + 0,
+  });
+}
+
+/** The BigInt of an exact time, joined as text for the same reason. */
+export function epochNanosecondsToBigInt(epoch: EpochNanoseconds): bigint {
+  const prefix = epoch.seconds < 0 || epoch.nanoseconds < 0 ? "-" : "";
+  return BigInt(prefix + abs(epoch.seconds) + toZeroPaddedDecimalString(abs(epoch.nanoseconds), FRACTION_DIGITS));
+}
+
+/** The exact time `milliseconds` after the epoch. */
+export function epochMillisecondsToNanoseconds(milliseconds: number): EpochNanoseconds {
+  const rest = milliseconds % 1e3;
+  return requireValidEpochNanoseconds({ seconds: (milliseconds - rest) / 1e3, nanoseconds: rest * 1e6 });
+}
+
+/** The [[EpochMilliseconds]] of an exact time: the milliseconds are rounded down. */
+export function epochNanosecondsToMilliseconds(epoch: EpochNanoseconds): number {
+  return epoch.seconds * 1e3 + floor(epoch.nanoseconds / 1e6) + 0;
+}
+
+/** GetUTCEpochNanoseconds. The result can be up to a day out of range. */
+export function getUTCEpochNanoseconds(date: ISODate, time: TimeRecord): EpochNanoseconds {
+  return createTimeDuration(isoDateToEpochDays(date) * SECONDS_PER_DAY, nanosecondsSinceMidnight(time));
+}
+
+/** The valid exact time of a wall-clock time that is `offsetNanoseconds` ahead of UTC. */
+export function getOffsetEpochNanoseconds(
+  date: ISODate,
+  time: TimeRecord,
+  offsetNanoseconds: number,
+): EpochNanoseconds {
+  const local = getUTCEpochNanoseconds(date, time);
+  return requireValidEpochNanoseconds(createTimeDuration(local.seconds, local.nanoseconds - offsetNanoseconds));
+}
+
+/** AddInstant. */
+export function addInstant(epoch: EpochNanoseconds, duration: TimeDuration): EpochNanoseconds {
+  return requireValidEpochNanoseconds(addTimeDuration(epoch, duration));
+}
+
+/** TimeDurationFromEpochNanosecondsDifference. */
+export function timeDurationFromEpochDifference(one: EpochNanoseconds, two: EpochNanoseconds): TimeDuration {
+  return addTimeDuration(one, negateTimeDuration(two));
+}
+
+/**
+ * RoundTemporalInstant. Only the part within a block of two days is rounded, as if positive. The increment divides a day,
+ * so it goes into the block an even number of times, and "half-even" sees the parity of the whole quotient.
+ */
+export function roundTemporalInstant(
+  epoch: EpochNanoseconds,
+  increment: number,
+  unit: TimeUnit,
+  roundingMode: RoundingMode,
+): EpochNanoseconds {
+  const inBlock = (epoch.seconds % (2 * SECONDS_PER_DAY)) * 1e9 + epoch.nanoseconds;
+  const quantity = modulo(inBlock, 2 * NANOSECONDS_PER_DAY);
+  const rounded = roundNumberToIncrement(quantity, increment * nanosecondsPerUnit(unit), roundingMode);
+  return createTimeDuration(epoch.seconds, epoch.nanoseconds + (rounded - quantity));
 }

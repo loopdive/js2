@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — the nine rounding modes and rounding to an increment.
-import { abs } from "./mathematical.js";
+import { abs, sign } from "./mathematical.js";
 export type RoundingMode =
   | "ceil"
   | "floor"
@@ -13,7 +13,7 @@ export type RoundingMode =
   | "halfTrunc"
   | "halfEven";
 
-type UnsignedRoundingMode = "zero" | "infinity" | "half-zero" | "half-infinity" | "half-even";
+export type UnsignedRoundingMode = "zero" | "infinity" | "half-zero" | "half-infinity" | "half-even";
 
 /** NegateRoundingMode. */
 export function negateRoundingMode(roundingMode: RoundingMode): RoundingMode {
@@ -25,7 +25,7 @@ export function negateRoundingMode(roundingMode: RoundingMode): RoundingMode {
 }
 
 /** GetUnsignedRoundingMode. */
-function getUnsignedRoundingMode(roundingMode: RoundingMode, isNegative: boolean): UnsignedRoundingMode {
+export function getUnsignedRoundingMode(roundingMode: RoundingMode, isNegative: boolean): UnsignedRoundingMode {
   if (roundingMode === "ceil") return isNegative ? "zero" : "infinity";
   if (roundingMode === "floor") return isNegative ? "infinity" : "zero";
   if (roundingMode === "expand") return "infinity";
@@ -38,24 +38,23 @@ function getUnsignedRoundingMode(roundingMode: RoundingMode, isNegative: boolean
 }
 
 /**
- * ApplyUnsignedRoundingMode for a value between the multiples r1 = `quotient` × increment and r2 = r1 + increment:
- * whether it rounds to r2. The value is given by its distance `remainder` from r1, so no division loses a digit.
+ * ApplyUnsignedRoundingMode for a value strictly between r1 and r2: whether it rounds to r2. `half` is the sign of its
+ * distance from their midpoint, and `isOdd` says whether r1 is an odd multiple of the increment.
  */
-function roundsToUpperMultiple(remainder: number, increment: number, quotient: number, mode: UnsignedRoundingMode) {
-  if (remainder === 0 || mode === "zero") return false;
-  if (mode === "infinity") return true;
-  const upperDistance = increment - remainder;
-  if (remainder !== upperDistance) return remainder > upperDistance;
-  if (mode === "half-even") return quotient % 2 === 1;
-  return mode === "half-infinity";
+export function roundsToUpper(half: number, isOdd: boolean, mode: UnsignedRoundingMode): boolean {
+  if (mode === "zero" || mode === "infinity") return mode === "infinity";
+  if (half !== 0) return half > 0;
+  return mode === "half-even" ? isOdd : mode === "half-infinity";
 }
 
 /** RoundNumberToIncrement, exact for a safe integer `x`. */
 export function roundNumberToIncrement(x: number, increment: number, roundingMode: RoundingMode): number {
   const magnitude = abs(x);
   const remainder = magnitude % increment;
+  if (remainder === 0) return x;
   const lower = magnitude - remainder;
-  const mode = getUnsignedRoundingMode(roundingMode, x < 0);
-  const rounded = roundsToUpperMultiple(remainder, increment, lower / increment, mode) ? lower + increment : lower;
+  const half = sign(remainder - (increment - remainder));
+  const isUp = roundsToUpper(half, (lower / increment) % 2 === 1, getUnsignedRoundingMode(roundingMode, x < 0));
+  const rounded = isUp ? lower + increment : lower;
   return x < 0 ? -rounded : rounded;
 }
