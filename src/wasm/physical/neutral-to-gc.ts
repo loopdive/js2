@@ -1,9 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8379) The WasmGC form of a neutral body: each object operation is one GC instruction, in place.
+// (#8379) The WasmGC form of a neutral body: each object operation is one GC instruction, in place. A scan is its
+// definition: no GC instruction reads several elements of an array.
 
 import type { Instr } from "../model/instructions.js";
-import { ANY_OBJECT, COMPARABLE_OBJECT, type LoweredInstr, type NeutralInstr } from "../model/neutral-instructions.js";
+import {
+  ANY_OBJECT,
+  COMPARABLE_OBJECT,
+  type LoweredInstr,
+  type NeutralInstr,
+  type SequenceScan,
+} from "../model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import type { WithBodies } from "./neutral-program.js";
 
@@ -31,17 +38,27 @@ export const gcFragment = (code: readonly Instr[]): NeutralInstr[] => code as Ne
 function list(body: readonly LoweredInstr[], written: Written): Instr[] {
   const known = written.lists.get(body);
   if (known) return known;
-  const instructions = body.map((instr) => {
+  const instructions: Instr[] = [];
+  for (const instr of body) {
+    if (instr.op === "sequence.scan") {
+      const [keep, ...definition] = list(instr.body, written);
+      const last = instructions.at(-1);
+      // The last operand may come from the variable the definition keeps it in.
+      if (last?.op === "local.get" && keep?.op === "local.set" && last.index === keep.index) instructions.pop();
+      else instructions.push(keep!);
+      instructions.push(...definition);
+      continue;
+    }
     const gc = written.instructions.get(instr) ?? instruction(instr, written);
     written.instructions.set(instr, gc);
-    return gc;
-  });
+    instructions.push(gc);
+  }
   const result = instructions.every((instr, index) => instr === body[index]) ? (body as Instr[]) : instructions;
   written.lists.set(body, result);
   return result;
 }
 
-function instruction(instr: LoweredInstr, written: Written): Instr {
+function instruction(instr: Exclude<LoweredInstr, SequenceScan>, written: Written): Instr {
   switch (instr.op) {
     case "block":
     case "loop":

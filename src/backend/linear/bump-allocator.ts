@@ -15,7 +15,7 @@ const SPARE_PAGES = 256;
 /** `__alloc: [payload bytes] -> [payload address]`, aligned to eight. The memory is zero. Static data ends at `firstFree`. */
 export function addBumpAllocator(sink: ModuleSink, firstFree: number): number {
   const top = sink.addGlobal({ name: "__heap_top", type: I32, mutable: true, init: [i32(firstFree)] });
-  return sink.addFunction("__alloc", { kind: "func", params: [I32], results: [I32] }, [I32], body(top));
+  return sink.helper("__alloc", [I32], [I32], [I32], () => body(top));
 }
 
 /** A payload must stay below 2 GiB, so that rounding its size up cannot overflow. */

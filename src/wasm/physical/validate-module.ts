@@ -202,6 +202,7 @@ function assertObjectOperation(module: PhysicalModuleStorage<unknown>, instr: Lo
     case "sequence.get_unsigned":
     case "sequence.set":
     case "sequence.fill":
+    case "sequence.scan":
       declared(instr.type, "array");
       break;
     case "sequence.copy":

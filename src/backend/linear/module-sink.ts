@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
-import type { FuncTypeDef, GlobalDef } from "../../wasm/model/module-records.js";
+import type { GlobalDef } from "../../wasm/model/module-records.js";
 
-/** What the linear backend appends to the program it lowers. Each call returns the new index. */
+/** What the linear backend appends to the program it lowers. Each call returns an index. */
 export interface ModuleSink {
-  addFunction(name: string, type: FuncTypeDef, locals: ValType[], body: Instr[]): number;
+  /** The function of that name, written when it is asked for the first time. */
+  helper(name: string, params: ValType[], results: ValType[], locals: ValType[], body: () => Instr[]): number;
   addGlobal(global: GlobalDef): number;
 }

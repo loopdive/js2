@@ -136,6 +136,11 @@ export function flatStringField(local: number, flatType: number, field: number):
   ];
 }
 
+/** `[] -> [data, start]`: where the code units of the flat string in `local` begin, as a scan takes them. */
+export function flatStringStart(local: number, flatType: number): NeutralInstr[] {
+  return [NATIVE_STR_FIELD_DATA, NATIVE_STR_FIELD_OFF].flatMap((field) => flatStringField(local, flatType, field));
+}
+
 /** `data = flat.data; start = flat.off; end = flat.off + flat.len`: the code units of the flat string in `flat`. */
 export function nativeStringBoundsInstrs(
   nativeStrTypeIdx: number,

@@ -16553,6 +16553,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/sequence-scans.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-affix-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -20152,6 +20157,11 @@
     },
     {
       "path": "src/backend/linear/record-layout.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/sequence-scans.ts",
       "state": "clean",
       "layer": "backend-linear"
     },

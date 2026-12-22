@@ -48,6 +48,26 @@ export type NestedInstr =
   | Conditional<NeutralInstr>
   | TryTable<NeutralInstr>;
 
+/**
+ * (#8493) A loop over two sequences of one type that only reads them, for a backend that can look at several elements at
+ * once. The elements are integers.
+ *
+ * - `equal`: `[a, aStart, b, bStart, count] -> [i32]`, whether the `count` elements are the same.
+ * - `search`: `[a, aStart, b, bStart, length, from, last] -> [i32]`, the first place between `from` and `last`, both
+ *   included and counted from `aStart`, where the `length` elements of `b` stand; -1 when there is none. `length` is at
+ *   least one and `from` at least zero.
+ *
+ * Every element the operands name lies in its sequence; otherwise the scan traps, at the latest where it reads one
+ * outside. `body` defines the result, from the same operands. No branch leaves it, and nothing reads its variables
+ * behind it.
+ */
+export interface SequenceScan {
+  op: "sequence.scan";
+  scan: "equal" | "search";
+  type: TypeHandle;
+  body: NeutralInstr[];
+}
+
 /** Type handles of objects no program declares: any object, an object `object.same` compares, a 31-bit integer. */
 export const ANY_OBJECT = -18;
 export const COMPARABLE_OBJECT = -19;
@@ -68,6 +88,7 @@ export type ObjectOperation =
   | { op: "sequence.length" }
   | { op: "sequence.copy"; to: TypeHandle; from: TypeHandle }
   | { op: "sequence.fill"; type: TypeHandle }
+  | SequenceScan
   /** Without a type: the absent object of a field that can hold any object. */
   | { op: "object.null"; type?: TypeHandle }
   | { op: "object.is_null" }

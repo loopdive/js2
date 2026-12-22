@@ -18,6 +18,7 @@ import type { Heap } from "./heap.js";
 import type { Fact, Known, LocalFacts } from "./local-facts.js";
 import type { Operand, OperandStack, Proof } from "./operand-stack.js";
 import { type Layouts, load, store } from "./record-layout.js";
+import type { SequenceScans } from "./sequence-scans.js";
 import type { TypeTests } from "./type-tests.js";
 import { boxAddress, boxInteger, isNull, PRIMITIVES, unboxAddress, unboxInteger } from "./value-code.js";
 
@@ -26,6 +27,7 @@ export interface ObjectModule {
   readonly types: DeclaredTypes;
   readonly layouts: Layouts;
   readonly heap: Heap;
+  readonly scans: SequenceScans;
   readonly tests: TypeTests;
   readonly functions: FunctionTable;
 }
@@ -166,6 +168,15 @@ export class ObjectLowering {
         this.#unboxBelow(stack);
         stack.emit([call(heap.fill(instr.type))]);
         break;
+      case "sequence.scan": {
+        const numbers = instr.scan === "search" ? [I32, I32, I32, I32] : [I32, I32];
+        for (const type of numbers) this.popAs(stack, type);
+        this.#unboxBelow(stack);
+        this.popAs(stack, I32);
+        this.#unboxBelow(stack);
+        this.#produce(stack, [call(this.#module.scans[instr.scan](instr.type))], I32);
+        break;
+      }
       case "object.null":
         this.#null(instr.type === undefined ? OBJECT : { kind: "ref_null", typeIdx: instr.type }, stack);
         break;

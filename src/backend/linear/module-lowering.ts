@@ -19,6 +19,7 @@ import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
 import type { ModuleSink } from "./module-sink.js";
 import { Layouts } from "./record-layout.js";
+import { SequenceScans } from "./sequence-scans.js";
 import { type Constant, StaticImage } from "./static-image.js";
 import { TypeTests } from "./type-tests.js";
 
@@ -49,6 +50,7 @@ class ModuleLowering implements FunctionModule, ModuleSink {
   readonly functions: FunctionTable;
   readonly tests: TypeTests;
   readonly heap: Heap;
+  readonly scans: SequenceScans;
   readonly #output: Pick<PhysicalModuleStorage, "types" | "functions" | "globals"> = {
     types: [],
     functions: [],
@@ -58,6 +60,7 @@ class ModuleLowering implements FunctionModule, ModuleSink {
   readonly #signatures = new Map<string, number>();
   readonly #globals: readonly LoweredGlobal[];
   readonly #added: WasmFunction[] = [];
+  readonly #helpers = new Map<string, number>();
 
   constructor(program: PhysicalModuleStorage<NeutralInstr>) {
     this.#program = program;
@@ -68,6 +71,7 @@ class ModuleLowering implements FunctionModule, ModuleSink {
     this.#image = new StaticImage(this.types, this.layouts, this.functions);
     this.#globals = this.#lowerGlobals();
     this.heap = new Heap(this, this.types, this.layouts, this.#image.end);
+    this.scans = new SequenceScans(this, this.layouts);
   }
 
   lower(): Partial<PhysicalModuleStorage> {
@@ -106,8 +110,14 @@ class ModuleLowering implements FunctionModule, ModuleSink {
     const declared = locals.map((type, index) => ({ name: `l${index}`, type }));
     return { name, typeIdx: this.signature(signature), locals: declared, body, exported: false };
   }
-  addFunction(name: string, type: FuncTypeDef, locals: ValType[], body: WasmFunction["body"]): number {
-    return this.#program.functions.length + this.#added.push(this.#function(name, type, locals, body)) - 1;
+  helper(name: string, params: ValType[], results: ValType[], locals: ValType[], body: () => Instr[]): number {
+    let index = this.#helpers.get(name);
+    if (index === undefined) {
+      const fn = this.#function(name, { kind: "func", params, results }, locals, body());
+      index = this.#program.functions.length + this.#added.push(fn) - 1;
+      this.#helpers.set(name, index);
+    }
+    return index;
   }
   addGlobal(global: PhysicalModuleStorage["globals"][number]): number {
     return this.#output.globals.push(global) - 1;

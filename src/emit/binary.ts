@@ -1468,6 +1468,9 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
     case "i32.clz":
       enc.byte(OP.i32_clz);
       break;
+    case "i64.ctz":
+      enc.byte(OP.i64_ctz);
+      break;
     case "i32.trunc_sat_f64_s":
       enc.byte(OP.misc_prefix);
       enc.byte(OP.i32_trunc_sat_f64_s);
@@ -2016,6 +2019,10 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
     case "i8x16.min_u":
       enc.byte(OP.simd_prefix);
       enc.u32(SIMD.i8x16_min_u);
+      break;
+    case "i8x16.narrow_i16x8_s":
+      enc.byte(OP.simd_prefix);
+      enc.u32(SIMD.i8x16_narrow_i16x8_s);
       break;
     case "i8x16.max_u":
       enc.byte(OP.simd_prefix);

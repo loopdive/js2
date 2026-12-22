@@ -104,6 +104,7 @@ export function rewriteChildren(
     case "block":
     case "loop":
     case "try_table":
+    case "sequence.scan":
       return { ...op, body: rewrite(op.body) };
     case "if":
       return { ...op, then: rewrite(op.then), ...(op.else && { else: rewrite(op.else) }) };
