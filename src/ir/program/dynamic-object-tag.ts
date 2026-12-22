@@ -147,9 +147,10 @@ function objectTag(
       });
   // (#7933) §24.1.3.13 and its siblings, (#7932) §25.1.6.7 and §25.3.4.25, (#8040) §27.2.5.5, (#8136) ECMA-402
   // §10.3.2 and its siblings: a collection, buffer, Promise or Intl service prototype's own @@toStringTag.
+  const symbols = b.admitted.includes("symbol");
   const prototypeTagged = [
-    ...(holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
-    ...(holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
+    ...(!symbols && holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
+    ...(!symbols && holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
     ...(holdsFamily(program, "promise") ? ["Promise"] : []),
     ...(holdsFamily(program, "intl") ? INTL_SERVICES.map(({ name }) => intlServicePath(name)) : []),
   ];
@@ -177,26 +178,17 @@ function objectTag(
       ? (r) => unlessSymbolProtocol(b, instr, value, "toStringTag", answer, r, STRING, (s) => [b.text("", s)])
       : answer;
   const ordinary = unlessTagged((r) => ownTag(b, program, instr, value, r));
-  // The actual @@toStringTag can be shadowed, replaced or deleted. Read it
-  // once with the original receiver. A TypedArray's builtinTag is Object.
+  // §20.1.3.6. A collection or buffer tag is a configurable property, not
+  // a brand. Get it once on the receiver, including after deletion or shadowing.
   const liveTag: Arm = (r) => {
-    const [branded, key, tag, string, text] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+    const [key, tag, string, text] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
     return [
-      ...b.selectorCall("js.object.has-brand", [value], REALM_BRAND.typedArray, branded),
+      ...wellKnownSymbol(b, "toStringTag", key),
+      ...readSymbolProperty(b, instr, value, key, ["string"], tag, string),
       b.branch(
-        branded,
-        (s) => [
-          ...wellKnownSymbol(b, "toStringTag", key),
-          ...readSymbolProperty(b, instr, value, key, ["string"], tag, string),
-          b.branch(
-            string,
-            (t) => [b.intrinsic(instr, "js.value.as_string", [tag], text), ...b.framed("[object ", text, "]", t)],
-            (t) => [b.text("[object Object]", t)],
-            s,
-            STRING,
-          ),
-        ],
-        ordinary,
+        string,
+        (t) => [b.intrinsic(instr, "js.value.as_string", [tag], text), ...b.framed("[object ", text, "]", t)],
+        (t) => ownTag(b, program, instr, value, t),
         r,
         STRING,
       ),
@@ -221,7 +213,10 @@ function objectTag(
           b.branch(same, answer, heir, r),
         ];
       },
-    holdsFamily(program, "typedArray") && b.admitted.includes("symbol") ? liveTag : ordinary,
+    symbols &&
+      (holdsFamily(program, "buffer") || holdsFamily(program, "collection") || holdsFamily(program, "typedArray"))
+      ? liveTag
+      : ordinary,
   )(result);
 }
 
@@ -245,7 +240,7 @@ function ownTag(
     (s) => [b.text(`[object ${BRAND_TAG[brand]}]`, s)],
   ]);
   // (#7978) §23.2.3.38: %TypedArray.prototype%'s @@toStringTag getter answers a TypedArray's [[TypedArrayName]].
-  if (holdsFamily(program, "typedArray"))
+  if (!b.admitted.includes("symbol") && holdsFamily(program, "typedArray"))
     tagged.push([
       REALM_BRAND.typedArray,
       (s) => {
