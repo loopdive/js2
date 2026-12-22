@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../../ts-api.js";
+import { isLeafModule } from "./module-init-vars.js";
 
 /**
  * (#8093) Export resolution over the program's own modules (§16.2.1.6.3 ResolveExport), the one answer the call graph,
@@ -39,6 +40,12 @@ export interface ModuleExports {
    * code that ran after `module`'s imports.
    */
   mayRunBeforeItsImports(module: ts.SourceFile): boolean;
+  /**
+   * `module`'s initializer runs before any other module's code that reads its bindings: it is on no import cycle and
+   * no module on one imports it, directly or not, so its own prologue may create them. A module that imports nothing
+   * counts too: the reads of it that could run early refuse (`prepared-import-refusals.ts`).
+   */
+  initializesBeforeItsReaders(module: ts.SourceFile): boolean;
 }
 
 export function symbolAt(checker: ts.TypeChecker, node: ts.Node): ts.Symbol | undefined {
@@ -49,7 +56,12 @@ export function symbolAt(checker: ts.TypeChecker, node: ts.Node): ts.Symbol | un
   }
 }
 
-export function createModuleExports(checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[]): ModuleExports {
+/** `resolvedDependencies`: the import edges the driver resolved on disk, which the checker may not know. */
+export function createModuleExports(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  resolvedDependencies?: ResolvedDependencies,
+): ModuleExports {
   const programSources = new Set(sourceFiles);
   const moduleOf = (specifier: ts.Expression | undefined): ts.SourceFile | undefined => {
     const moduleSymbol = specifier && symbolAt(checker, specifier);
@@ -67,6 +79,8 @@ export function createModuleExports(checker: ts.TypeChecker, sourceFiles: readon
     return resolution;
   };
   let early: ReadonlySet<ts.SourceFile> | undefined;
+  const mayRunBeforeItsImports = (module: ts.SourceFile): boolean =>
+    (early ??= modulesRunnableBeforeTheirImports(sourceFiles, moduleOf, resolvedDependencies)).has(module);
   return {
     moduleOf,
     resolve,
@@ -81,10 +95,9 @@ export function createModuleExports(checker: ts.TypeChecker, sourceFiles: readon
       const module = moduleOf(declaration.moduleSpecifier);
       return module && resolve(module, importedName(binding));
     },
-    mayRunBeforeItsImports(module) {
-      early ??= modulesRunnableBeforeTheirImports(sourceFiles, moduleOf);
-      return early.has(module);
-    },
+    mayRunBeforeItsImports,
+    initializesBeforeItsReaders: (module) =>
+      ts.isExternalModule(module) && (isLeafModule(module, resolvedDependencies) || !mayRunBeforeItsImports(module)),
   };
 }
 
@@ -92,6 +105,7 @@ function importedName(binding: ts.ImportClause | ts.ImportSpecifier): string {
   return ts.isImportClause(binding) ? "default" : (binding.propertyName ?? binding.name).text;
 }
 
+type ResolvedDependencies = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
 type ModuleOf = (specifier: ts.Expression | undefined) => ts.SourceFile | undefined;
 
 /**
@@ -101,17 +115,18 @@ type ModuleOf = (specifier: ts.Expression | undefined) => ts.SourceFile | undefi
 function modulesRunnableBeforeTheirImports(
   sourceFiles: readonly ts.SourceFile[],
   moduleOf: ModuleOf,
+  resolvedDependencies: ResolvedDependencies | undefined,
 ): ReadonlySet<ts.SourceFile> {
   const imports = new Map(
-    sourceFiles.map((source) => [
-      source,
-      source.statements.flatMap((statement) => {
-        const imported =
-          (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
-          moduleOf(statement.moduleSpecifier);
-        return imported && imported !== source ? [imported] : [];
-      }),
-    ]),
+    sourceFiles.map((source) => {
+      const imported = source.statements.map((statement) =>
+        ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)
+          ? moduleOf(statement.moduleSpecifier)
+          : undefined,
+      );
+      const edges = [...imported, ...(resolvedDependencies?.get(source) ?? [])];
+      return [source, edges.filter((edge) => edge !== undefined && edge !== source) as ts.SourceFile[]];
+    }),
   );
   const reachable = (from: ts.SourceFile): Set<ts.SourceFile> => {
     const seen = new Set<ts.SourceFile>();

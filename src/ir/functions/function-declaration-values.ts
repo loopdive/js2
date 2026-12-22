@@ -21,7 +21,6 @@ import { readsAmbientThisGlobal } from "../../shared/body-references-own-this.js
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
-import { isLeafModule } from "../modules/module-init-vars.js";
 import { isModuleInitDefaultExport } from "../modules/module-init.js";
 import { withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
@@ -146,7 +145,6 @@ export function declarationsReadAsValues(
   checker: ts.TypeChecker,
   startupSources: readonly ts.SourceFile[],
   sourceFiles: readonly ts.SourceFile[],
-  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
   moduleExports: ModuleExports,
   supportsModuleHome: (declaration: ts.FunctionDeclaration) => boolean,
   exportedAsValue: (declaration: ts.FunctionDeclaration) => boolean,
@@ -160,9 +158,7 @@ export function declarationsReadAsValues(
     materializesStableArguments(declaration, true) &&
     supportsModuleHome(declaration) &&
     !hasSecondDeclaration(checker, declaration);
-  const owners = multiple
-    ? startupSources.filter((source) => isLeafModule(source, resolvedDependencies))
-    : startupSources;
+  const owners = multiple ? startupSources.filter(moduleExports.initializesBeforeItsReaders) : startupSources;
   if (owners.length === 0) return [];
   const read = new Set<ts.Declaration>();
   const called = new Set<ts.Declaration>();

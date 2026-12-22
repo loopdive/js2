@@ -29,7 +29,7 @@
  * so a common core would either change legacy's answer or inherit its zero.
  */
 import type { BindingLeaf } from "../bindings/binding-pattern-plan.js";
-import { isBareFunctionVar, isLeafModule, moduleBindingLexicalFlags } from "./module-init-vars.js";
+import { isBareFunctionVar, moduleBindingLexicalFlags } from "./module-init-vars.js";
 import { GLOBAL_CONSTANTS } from "../../shared/ambient-intrinsics.js";
 import { withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
@@ -44,6 +44,7 @@ import {
 } from "./module-bindings.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { moduleDeclares } from "./module-declares.js";
+import type { ModuleExports } from "./module-export-resolution.js";
 
 /**
  * The `scriptVarHome` and (#7831) `lexicalHome` resolver options of a pipeline whose IR owns every top-level
@@ -66,25 +67,23 @@ import { moduleDeclares } from "./module-declares.js";
 export function irOwnedScriptVarHome(
   checker: ts.TypeChecker,
   startupSources: readonly ts.SourceFile[],
-  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
+  { initializesBeforeItsReaders }: Pick<ModuleExports, "initializesBeforeItsReaders">,
   storesDynamic?: (declaration: ts.VariableDeclaration) => boolean,
   entrySource?: ts.SourceFile,
 ): (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined {
   const soleSource = startupSources.length === 1 ? startupSources[0] : undefined;
-  const internalSources =
-    storesDynamic && entrySource && startupSources.length > 1 && entryExportsOnlyLocalBindings(checker, entrySource)
-      ? new Set(startupSources.filter((source) => source !== entrySource))
-      : undefined;
-  // (#7715) A leaf's initializer runs before any importer can call back into it. Internal importers read the same
-  // source-owned slot, including for exported bindings. A public forwarding boundary still uses the existing ABI.
+  const presentsExports =
+    storesDynamic !== undefined && entrySource !== undefined && entryExportsOnlyLocalBindings(checker, entrySource);
+  // (#7715, #8569) Such a module's initializer runs before any importer can call back into it. Importers read the same
+  // source-owned slot, and the entry presents its own exports. A public forwarding boundary still uses the existing ABI.
   const ownsStartup = (declaration: NamedVariableDeclaration | BindingLeaf): boolean => {
     const source = declaration.getSourceFile();
     const binding = checker.getSymbolAtLocation(declaration.name);
     return (
       source === soleSource ||
-      (isLeafModule(source, resolvedDependencies) &&
+      (initializesBeforeItsReaders(source) &&
         binding !== undefined &&
-        (internalSources?.has(source) || !sourceModuleExportsSymbol(source, binding, checker)))
+        (presentsExports || !sourceModuleExportsSymbol(source, binding, checker)))
     );
   };
   return (declaration) => {
