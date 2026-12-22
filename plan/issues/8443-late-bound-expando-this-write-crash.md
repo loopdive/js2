@@ -30,6 +30,16 @@ Measured 2026-12-22 on main 999d893268. TypeScript alone crashes as well: `getTy
 keywords of the two lines, without js2wasm, throws the same error in 5.9.3. The late-bound symbol has no parent, as in
 #7806 and #7824.
 
+The write may also sit in a function nested in the assigned one (2026-12-22, on #8431's branch):
+
+```js
+var c = {};
+c[Symbol.iterator] = function () { return { m: function () { this.x = 1; } }; };
+```
+
+A species function whose result writes `this.lastIndex` in its `exec` has this shape. Defined by `Object.defineProperty`
+instead, it compiles and agrees with node.
+
 These do not crash: a function that only reads `this`, a string key instead of the Symbol, a function declaration as
 the holder (`function C() {} C[Symbol.iterator] = ...`), and a function declaration assigned by its name.
 
