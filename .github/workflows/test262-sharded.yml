@@ -308,7 +308,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
         with:
-          fetch-depth: 1
+          # PR preflight compares the synthetic merge with its first parent.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - name: Skip explicit base-ancestry check (handled by simulated merge / queue)
         run: |
           # See ci.yml for full reasoning. The simulated PR-merge HEAD and the
@@ -361,6 +362,13 @@ jobs:
           echo "--- lint (last 50 lines) ---"; tail -50 "$tmp_lint"
           if [ "$tc_rc" -ne 0 ]; then echo "::error::typecheck failed (rc=$tc_rc)"; exit "$tc_rc"; fi
           if [ "$lint_rc" -ne 0 ]; then echo "::error::lint failed (rc=$lint_rc)"; exit "$lint_rc"; fi
+
+      - name: Check compiler boundaries before enqueue
+        if: github.event_name == 'pull_request'
+        run: node --max-old-space-size=2048 scripts/check-compiler-boundaries.mjs --mode inventory --base HEAD^1 > compiler-boundaries-report.json
+      - name: Check import cycles before enqueue
+        if: github.event_name == 'pull_request'
+        run: pnpm run check:import-cycles
 
   changes:
     # merge_group has no native `paths:` filter (unlike pull_request/push

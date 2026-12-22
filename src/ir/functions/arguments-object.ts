@@ -13,6 +13,7 @@ import {
   ownArgumentsObjectUse,
   materializesStableArguments,
   mappedArgumentNames,
+  rebindsStableArguments,
 } from "../analysis/ast-scope.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
@@ -27,6 +28,7 @@ import {
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
+import { declareDynamicSlot, type SlotContext } from "./closure-captures.js";
 
 /**
  * (#7926) §10.2.11 steps 18-22: only sloppy code with a simple parameter list maps its arguments object onto its
@@ -64,17 +66,21 @@ export interface ArgumentsFrame {
 /**
  * Install the invocation's own ordinary arguments object before evaluating the function body, from its arguments as a
  * vector: (#7929) the first `count` formals' incoming values, then the extras, taken before the count consumes them.
- * `callee` reads the invocation's function object: a closure's own, or (#8151) a top-level declaration's home.
+ * `callee` reads the invocation's function object: a closure's own, or (#8151) a top-level declaration's home. (#8269)
+ * A body that rebinds the name gets the object in a slot marked as its `var`, which a `var` declaration names. No
+ * function can capture it: a nested function has its own `arguments`, and an arrow naming it keeps the entry from
+ * building the object (`mappedArgumentNames`).
  */
 export function entryArgumentsObject(
   owner: ts.SignatureDeclaration,
   strict: boolean | undefined,
   callee: () => IrValueId,
   incoming: readonly IrValueId[],
-  builder: IrFunctionBuilder,
+  cx: SlotContext,
   scope: Map<string, ScopeBinding>,
 ): ArgumentsFrame | undefined {
   if (strict === undefined || !materializesStableArguments(owner, true)) return;
+  const { builder } = cx;
   requireDynamicIncoming(incoming, builder);
   const calleeValue = builder.emitCoerceToExternref(callee());
   const extras = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], irVal({ kind: "externref" }))!;
@@ -86,7 +92,11 @@ export function entryArgumentsObject(
     [argv, calleeValue, strictValue],
     irDynamic(),
   )!;
-  scope.set("arguments", { kind: "local", value, type: irDynamic() });
+  if (rebindsStableArguments(owner)) {
+    const binding = declareDynamicSlot("arguments", owner.body, cx);
+    builder.emitSlotWrite(binding.slotIndex, value);
+    scope.set("arguments", binding);
+  } else scope.set("arguments", { kind: "local", value, type: irDynamic() });
   const mapped = mappedArgumentNames(owner);
   if (strict || !mapped || !mapped.size) return { count, object: { owner, value } };
   const parameters = new Set<string>();
@@ -203,7 +213,8 @@ export function declarationArgumentsFrame(
 ): ArgumentsFrame | undefined {
   const home = options.ownFunctionObject;
   const read = home && (() => builder.emitGlobalGet(home.globalRef, home.type));
-  const object = read && entryArgumentsObject(fn, options.functionCodeStrict, read, incoming, builder, scope);
+  const cx = { builder, resolver: options.resolver, funcName };
+  const object = read && entryArgumentsObject(fn, options.functionCodeStrict, read, incoming, cx, scope);
   if (object) return object;
   refuseArgumentsObjectUse(fn, options.unselected, funcName);
   return functionArgumentsFrame(fn, incoming, options, builder);

@@ -447,6 +447,8 @@ const FUNCTION_FAMILY: HeldFamily = {
   members: ["%Function%", FUNCTION_PROTOTYPE_ID],
   contracts: new Set(),
   base: ["%Function%"],
+  // %GeneratorFunction% needs its parent even when reached only through a prototype.
+  implied: ownsGenerator,
 };
 const HELD_FAMILIES: readonly HeldFamily[] = [
   // The Error family: the realm's own errors (`Error`, `TypeError`) and `Error.prototype.toString` come with any use,
