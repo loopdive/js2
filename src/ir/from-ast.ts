@@ -589,6 +589,7 @@ import {
   isGeneratorFunction,
   type IrGeneratorLoweringOptions,
 } from "./async/generator-selection.js";
+import { carryPatternLeaves } from "./async/frame-pattern-leaves.js";
 import * as generatorClosures from "./async/generator-closures.js";
 import type { FrameKind } from "./async/generator-closures.js";
 
@@ -4092,7 +4093,10 @@ function lowerBindingPattern(pattern: ts.BindingPattern, source: IrValueId, isCo
   }
   // (#7928) A dynamic source reads each element by an ordinary [[Get]], at any depth.
   if (cx.builder.typeOf(source).kind === "dynamic") {
-    lowerDynamicPattern(pattern, source, localLeafBinder(isConst, cx), cx);
+    const lower = (bind: LeafBinder): void => lowerDynamicPattern(pattern, source, bind, cx);
+    const bind = localLeafBinder(isConst, cx);
+    if (cx.funcKind === "generator" && cx.resolver?.iteratesByProtocol?.()) carryPatternLeaves(cx, bind, lower);
+    else lower(bind);
     return;
   }
   if (ts.isObjectBindingPattern(pattern)) {
@@ -4644,9 +4648,7 @@ function bindLocalName(
   //
   // Logical string, dynamic, and vector values use resolver-selected
   // backend storage while identifier reads retain their logical IR type.
-  // (#8412) So does a name an array pattern binds in a generator's frame: its value is defined in the `try` that closes
-  // the pattern's iterator, and the code after it runs in another state.
-  if ((!isConst && cx.mutatedLets.has(name)) || (cx.funcKind === "generator" && isArrayPatternLeaf(declaration))) {
+  if (!isConst && cx.mutatedLets.has(name)) {
     const representation = resolveMutableLocalRepresentation(inferred, widenDynamic, cx);
     if (representation) {
       const slotIndex = cx.builder.declareSlot(
@@ -4680,13 +4682,6 @@ function bindLocalName(
     );
   }
   cx.scope.set(name, { kind: "local", value, type: inferred, ...(stringEncoding ? { stringEncoding } : {}) });
-}
-
-/** Whether `declaration` is a leaf of an array pattern, at any depth. */
-function isArrayPatternLeaf(declaration: ts.VariableDeclaration | ts.BindingElement): boolean {
-  if (!ts.isBindingElement(declaration)) return false;
-  const pattern = declaration.parent;
-  return ts.isArrayBindingPattern(pattern) || isArrayPatternLeaf(pattern.parent as typeof declaration);
 }
 
 /**

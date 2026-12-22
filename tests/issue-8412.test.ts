@@ -37,3 +37,38 @@ it[Symbol.iterator] = function () { return { next: function () { return { value:
 function* g() { var [a] = it; print("a" + a); yield a; var [b, c] = it; print("no"); }
 var i = g(); print(i.next().value); try { i.next(); } catch (e) { print(e); }`,
 );
+
+agrees(
+  "a function made inside or after the pattern captures its names, before and after a suspension",
+  `function* g(z, xs) {
+  var [k, h = function () { return k; }, c = h()] = z; print(k + c);
+  xs.forEach(function (x) { print(x + k); }); yield k; xs.forEach(function (x) { print(x + k + h()); });
+  for (const [n, v] of new Map([["a", [1]], ["b", [2]]])) { v.forEach(function (x) { print(n + x); }); yield n; }
+  try { throw z; } catch ([m]) { xs.forEach(function (x) { print(x + m); }); yield m; }
+}
+for (var q of g([4], [5, 6])) print(q);
+(async function (z) { const [a, ...r] = z; await 0; [1].forEach(function (x) { print(x + a + r.length); }); })([7, 8]);`,
+);
+
+agrees(
+  "each iteration of a loop has names of its own",
+  `function* g(z) {
+  var fs = [];
+  for (const v of z) { let [a] = v; fs.push(function () { return a; }); yield a; }
+  for (const v of z) { let [a] = [v]; fs.push(function () { return a.length; }); yield v.length; }
+  print(fs.map(function (f) { return f(); }).join());
+}
+for (var q of g([[1], [2]])) print(q);`,
+);
+
+// A pattern over a literal binds its values without an iterator, so nothing carries its names.
+agrees(
+  "a literal initializer: strings, defaults, nested patterns and captured names",
+  `function* g(xs) {
+  var [s, t] = ["x", "y"]; print(s + t); yield 1; const [u, v] = ["m", "n"]; yield u; print(v);
+  var [a = "d", b = 2] = [undefined]; yield a + b; var [c, { d }] = [1, { d: "q" }]; yield c; print(d);
+  var { e: [f] } = { e: ["w"] }; yield f; var [i, j] = [xs.length, xs.length + 1]; xs.forEach(function (x) { print(x + i + j + c); });
+}
+for (var q of g([5])) print(q);
+(async function () { const [s, t] = ["x", "y"]; await 0; print(s + t); })();`,
+);

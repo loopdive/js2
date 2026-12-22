@@ -16,8 +16,7 @@ language_feature: generators
 goal: ir-full-coverage
 sprint: current
 related: [8038, 8109, 8333, 8386, 8401]
-# 2026-12-22 (#8412): from-ast.ts holds `bindLocalName`, the one place that chooses a name's storage; the rule is one more
-# case of its slot arm.
+# 2026-12-22 (#8412): `lowerBindingPattern` in from-ast.ts, the one entry of a binding pattern, asks the new module.
 loc-budget-allow:
   - src/ir/from-ast.ts
 ---
@@ -38,12 +37,19 @@ another state, and the state graph has an edge into it past the handler, on whic
 
 ## Implementation Plan
 
-In a generator's frame a name that a leaf of an array pattern binds takes the slot a reassigned `let` takes; a slot is
-kept by the frame. One more case in `bindLocalName`, no new storage. Object patterns have no `try` and stay as they are,
-as do functions without a frame.
+`carryPatternLeaves` (`src/ir/async/frame-pattern-leaves.ts`) wraps the one arm of `lowerBindingPattern` that runs such a
+`try`: a pattern over a dynamic value, in a generator's frame, in a program that iterates by the protocol. Each leaf binds
+as it did, so a default inside the pattern reads and captures it as a value. A leaf under an array pattern
+(`underArrayPattern`, beside the other questions about a pattern) is also written to a slot inside the `try`, and past the
+pattern its name is bound to that slot's value, read once. A plain value is what a closure can capture, and what each
+iteration of a loop has anew.
 
-**Acceptance.** `tests/issue-8412.test.ts` prints as node. No lost pass on the sample; a generator that compiled before
-without such a pattern keeps its bytes.
+**Rejected:** giving each such name the slot of a reassigned `let` in `bindLocalName` (the first version of this change).
+That arm cannot tell a literal pattern, which has no `try`, from an iterated one, and a closure cannot capture a slot: 12
+programs that ran before aborted (found by the review).
+
+**Acceptance.** `tests/issue-8412.test.ts` prints as node, the review's 12 programs among its shapes. No lost pass on the
+sample. A program that compiled before keeps its bytes unless it binds such a pattern and never reads the name after it.
 
 ## Result
 
@@ -57,11 +63,15 @@ tree with this change.
 | 150 of the 3,630 destructuring files without a generator | 90 | 90 | 0 |
 
 **It wins no test262 file by itself**: none of the 442 stops at this error. It is a compiler crash on common code, and it is
-in the way of the 736 `for-await-of` files with such a pattern (#8401) and of parameters bound inside a frame.
+in the way of the 736 `for-await-of` files with such a pattern (#8401).
 
-**Bytes:** 336 of the 442 compile on both trees, 228 of them with a generator or an async function; every binary is the
-same. Four small generators that declare an array pattern and compiled before, its names read inside a loop or not at all, are
-the same too.
+**Bytes:** 336 of the 442 files compile on both trees, 228 of them with a generator or an async function; every binary is
+the same. What does change: a program that compiled before because it never reads such a name after its pattern
+(`var [x] = z; yield 1`) grows by the one read, 21 bytes there.
 
-The change needs nothing of #8386: main crashes on `var [x] = z; yield x` in a sync generator too. Only one of the tests
-uses an async generator.
+**What still stops, each by a named refusal and as before:** a name read before its declaration, redeclared or shadowed; a
+pattern in a `for (… in …)` head; a captured name that is also reassigned; a closure held over a suspension; `await` of a
+value the checker types as a union with `PromiseLike`.
+
+The change needs nothing of #8386: main crashes on `var [x] = z; yield x` in a sync generator too. The fix was not built on
+main.
