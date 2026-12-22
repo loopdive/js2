@@ -39,7 +39,7 @@ const PROGRAMS: Readonly<Record<string, string>> = {
 describe("#8644 Object.getOwnPropertySymbols on the Prepared path", () => {
   for (const [name, source] of Object.entries(PROGRAMS)) {
     it(`agrees with node: ${name}`, async () => {
-      await agreesWithNode(PRELUDE + source, runnerOptions());
+      await agreesWithNode(PRELUDE + source, true, runnerOptions());
     });
   }
 
