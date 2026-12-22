@@ -298,6 +298,8 @@ export interface ProgramObjects {
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
+  /** (#8423) The source spells `compile`: a conversion that runs program code may give a RegExp another matcher. */
+  readonly recompilesRegExp?: true;
   /** The source literals for which exec cannot yet materialize all requested match properties. */
   readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
 }

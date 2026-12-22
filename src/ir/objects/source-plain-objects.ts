@@ -63,6 +63,7 @@ import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/int
 import {
   OBJECT_STATIC_NAMES,
   isNativeNumberDecimalFormatMethod,
+  REGEXP_COMPILE_METHOD,
   REGEXP_EXEC_METHOD,
   STRING_MATCH_METHOD,
   STRING_FROM_CHAR_CODE,
@@ -243,6 +244,7 @@ export function programObjects(
   let createsFromPrototype = false;
   const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
   let namesRegExpStringMethod = false;
+  let recompilesRegExp = false;
   let needsMatchArray = false;
   const realmObjects = new Set<RealmObject>();
   let parsesJson = false;
@@ -409,6 +411,7 @@ export function programObjects(
         prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
       namesRegExpStringMethod ||= REGEXP_STRING_METHODS.has(node.text);
+      recompilesRegExp ||= node.text === REGEXP_COMPILE_METHOD;
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
       if (VALUE_BUILTIN_NAMES.has(node.text) && !valueOfPresenceKeys?.has(node) && !isCalledOrDefinedMember(node)) {
         const families = familiesOfMethodValue(node.text);
@@ -489,6 +492,7 @@ export function programObjects(
     ...(argumentLists ? { argumentLists: true as const } : {}),
     ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) ? { readsDescriptors: true as const } : {}),
     ...(symbolMethods === undefined ? {} : { regexpSymbolMethods: symbolMethods }),
+    ...(recompilesRegExp ? { recompilesRegExp: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),

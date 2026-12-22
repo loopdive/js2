@@ -136,6 +136,19 @@ export const ownProtocol = (
   result: IrValueId,
 ): IrInstr[] => byProtocol(b, regexp, unsupported("on a RegExp with an own property besides lastIndex"), then, result);
 
+/**
+ * (#8423) `then`, else the abort where a program that calls `compile` converts the object `value`: the conversion comes
+ * between a RegExp's protocol check and the read of its matcher, which the program's code may have changed.
+ */
+export const unlessRecompiling =
+  (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId | undefined, unsupported: Unsupported, then: Arm): Arm =>
+  (r) => {
+    if (value === undefined || !b.program.objects.recompilesRegExp) return then(r);
+    const object = holdsObject(b, instr, value);
+    const refused = unsupported("converting an object in a program that calls RegExp.prototype.compile");
+    return [...object.instrs, b.branch(object.cond, refused, then, r, CARRIER)];
+  };
+
 /** The continuation of {@link ownProtocol} that takes `global` or `nonGlobal` by the realm's answer for the flag. */
 export function byGlobal(b: ObjectStaticBuilders, global: Arm, nonGlobal: Arm) {
   return (flags: IrValueId, result: IrValueId): IrInstr[] => {
@@ -316,7 +329,7 @@ function builtinTest(b: ObjectStaticBuilders, call: BuiltinCall, subject: IrValu
 
 /**
  * RegExpBuiltinExec past the brand and ToString: [[Get]] and ToNumber of `regexp`'s `lastIndex` (the realm
- * completes ToLength), then the realm's match `contract` of `subject` from it.
+ * completes ToLength), then the realm's match `contract` of `subject` from it. `admit` may refuse the `lastIndex` read.
  */
 export function builtinExec<C extends MatchContract>(
   b: ObjectStaticBuilders,
@@ -326,15 +339,15 @@ export function builtinExec<C extends MatchContract>(
   contract: C,
   trailing: TrailingOperands<C>,
   result: IrValueId,
+  admit: (index: IrValueId, then: Arm) => Arm = (_, then) => then,
 ): IrInstr[] {
   const [index, start] = [b.fresh(), b.fresh()];
   const last = getNamed(b, regexp, "lastIndex", index);
-  return [
-    ...last.instrs,
-    last.get,
+  const match: Arm = (r) => [
     ...b.toNumber(instr, index, start),
-    realmCall(contract, [regexp, subject, start, ...trailing], result),
+    realmCall(contract, [regexp, subject, start, ...trailing], r),
   ];
+  return [...last.instrs, last.get, ...admit(index, match)(result)];
 }
 
 /**

@@ -5,7 +5,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { methodAbort, ownProtocol, unlessRegExpHeir } from "./dynamic-regexp-test.js";
+import { methodAbort, ownProtocol, unlessRecompiling, unlessRegExpHeir } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
@@ -72,7 +72,7 @@ function ordinarySplit(
     ...b.stringOf(instr, receiver, text),
     carried(text, subject),
     ...splitLimit(b, instr, limit, count),
-    ...(regexp ? regExpSplit(b, instr, separator!, subject, count, plain, result) : plain(result)),
+    ...(regexp ? regExpSplit(b, call, separator!, subject, count, plain, result) : plain(result)),
   ];
 }
 
@@ -84,7 +84,7 @@ function ordinarySplit(
  */
 function regExpSplit(
   b: ObjectStaticBuilders,
-  instr: IrInstr,
+  { instr, args: [, limit] }: BuiltinCall,
   separator: IrValueId,
   subject: IrValueId,
   count: IrValueId,
@@ -96,7 +96,8 @@ function regExpSplit(
     (then: (flags: IrValueId, result: IrValueId) => IrInstr[]): Arm =>
     (r) =>
       ownProtocol(b, separator, unsupported, then, r);
-  const branded = protocol((_, s) => [realmCall("js.object.regexp-split", [subject, separator, count], s)]);
+  const native: Arm = (r) => [realmCall("js.object.regexp-split", [subject, separator, count], r)];
+  const branded = protocol((_, r) => unlessRecompiling(b, instr, limit, unsupported, native)(r));
   // (#8150) %RegExp.prototype% splits on its empty pattern while no write has changed it.
   const intrinsic = identityTest(
     b,
