@@ -42,6 +42,8 @@ export interface FunctionLocals {
 const JS_VALUE: ValType = { kind: "externref" };
 const OBJECT: ValType = { kind: "anyref" };
 const reference = (typeIdx: number): ValType => ({ kind: "ref", typeIdx });
+/** Whether a declared type says that its values are never null. */
+export const isNeverNull = (type: ValType): boolean => type.kind === "ref" || type.kind === "ref_extern";
 const nonNull = (type: ValType): ValType => (type.kind === "ref_null" ? { ...type, kind: "ref" } : type);
 
 export class ObjectLowering {
@@ -59,10 +61,15 @@ export class ObjectLowering {
     return this.#types.carrier(type).kind as CoreKind;
   }
 
-  /** Give the operand the carrier `type` has, directly behind its producer. */
+  /**
+   * Give the operand the carrier `type` has, directly behind its producer. A type that has no null is a promise the
+   * later reads rely on, so an operand that may be null does not pass for one.
+   */
   convert(operand: Operand, type: ValType): void {
     const from = operand.type;
     operand.known = this.known(operand);
+    if (isNeverNull(type) && !operand.known.nonNull)
+      throw new Error(`linear backend: a value that may be null is used as ${JSON.stringify(type)}`);
     if (this.#types.isValue(type) && !this.#types.isValue(from) && (from.kind === "ref" || from.kind === "ref_null")) {
       const nullable = operand.known.nonNull ? undefined : { scratch: this.#locals.scratch("i32") };
       operand.behind.push(...boxAddress(this.#types.tag(from.typeIdx), nullable));
@@ -78,7 +85,7 @@ export class ObjectLowering {
 
   /** What the declared type of an operand and the facts about it say. */
   known({ type, known }: Operand): Known {
-    const nonNull = known.nonNull || type.kind === "ref" || type.kind === "ref_extern";
+    const nonNull = known.nonNull || isNeverNull(type);
     const declared = type.kind === "ref" || type.kind === "ref_null" ? type.typeIdx : undefined;
     return { nonNull, type: known.type ?? declared };
   }

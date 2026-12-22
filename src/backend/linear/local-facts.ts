@@ -30,15 +30,24 @@ export interface Outcome {
 /** The facts at one point; `undefined` where control does not get. */
 export type State = ReadonlyMap<number, Known> | undefined;
 
+/** Where control does not get, everything holds. */
+const UNREACHABLE: Known = { nonNull: true };
+
 export class LocalFacts {
+  readonly #neverNull: (local: number) => boolean;
   #state: Map<number, Known> | undefined = new Map();
   readonly #versions = new Map<number, number>();
+
+  /** `neverNull` names the variables whose declared type has no null. */
+  constructor(neverNull: (local: number) => boolean) {
+    this.#neverNull = neverNull;
+  }
 
   read(local: number): Read {
     return { local, version: this.#versions.get(local) ?? 0 };
   }
   known(local: number): Known {
-    return this.#state?.get(local) ?? {};
+    return this.#state ? (this.#state.get(local) ?? {}) : UNREACHABLE;
   }
   assign(local: number, known: Known): void {
     this.#versions.set(local, (this.#versions.get(local) ?? 0) + 1);
@@ -72,10 +81,12 @@ export class LocalFacts {
       });
     }
   }
-  /** Control may come back here after `body`, or leave it anywhere. */
+  /** Control may come back here after `body`, or leave it anywhere. A variable that is never null stays set. */
   forgetAssigned(body: readonly NeutralInstr[]): void {
     walkInstructionDag(body as Instr[], (instr) => {
-      if (instr.op === "local.set" || instr.op === "local.tee") this.#state?.delete(instr.index);
+      if (instr.op !== "local.set" && instr.op !== "local.tee") return;
+      const nonNull = this.known(instr.index).nonNull && this.#neverNull(instr.index);
+      this.#state?.set(instr.index, { nonNull });
     });
   }
 }

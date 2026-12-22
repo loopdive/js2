@@ -48,11 +48,12 @@ the physical plan refuses allocations and exceptions on linear.
   (`JS_FLOAT64_TAG_ADDEND`, `JS_TAG_BOOL`). Creating, reading and testing them needs no memory.
 - `undefined` stays one static record, whose `JSValue` has the tag `JS_TAG_UNDEFINED`.
 - A double that came from foreign bits (`f64.reinterpret_i64`, `f64.promote_f32`) could look like a tagged value when it
-  is a NaN. The backend makes it the canonical NaN there. JavaScript cannot see the difference.
+  is a NaN. The backend makes it the canonical NaN there, and does the same with a NaN that a host passes to an exported
+  function. JavaScript cannot see the difference.
 
 ### Static data
 
-Initializers may read an earlier global, box a small integer and create a sequence by length.
+An initializer may create a sequence by its length.
 
 ### Not in this issue
 
@@ -68,7 +69,7 @@ QuickJS placement of objects, functions and arrays; speed; reclaiming memory. Th
 
 ## Result (2026-12-22)
 
-- Acorn's corpus on linear memory: 23/23 files and 2/2 API cases, Acorn's source unchanged. The module has 3,883,799
+- Acorn's corpus on linear memory: 23/23 files and 2/2 API cases, Acorn's source unchanged. The module has 3,884,065
   bytes, no import, and only function types.
 - The 805 proving programs, compiled for both backends by `scripts/prepared-backend-parity.mts`: 764 behave the same,
   and both backends refuse the other 41 with the same message.
@@ -87,12 +88,35 @@ objects do not have QuickJS placement yet. Both are steps 9 and 10 of #8379.
 ### Tests
 
 Tests that pinned "linear refuses the native runtime" now pin that it uses the same one. The presentation tests still
-asked for the `host` target, which left main with #8110; with `standalone` 35 WasmGC rows that were marked as known
-failures (#8116) pass again, and their marks are gone.
+asked for the `host` target, which left main with #8110. With `standalone` 30 WasmGC rows that were marked as known
+failures (#8116) pass again. Five more, in the Boolean presentation test, are refused before the presentation; they now
+state that refusal instead of the later one they expected.
 
 ### Known limits
 
 - An exported function hands a dynamic value out as the raw 64-bit `JSValue`. A host needs an adapter to read it; WasmGC
   hands out an `externref`.
-- A host that passes a NaN with a payload of its own to an `f64` parameter could forge a tagged value. The backend makes
-  NaNs canonical where the program creates them from bits, not at the parameters of exported functions.
+- Memory is never freed. When it cannot grow any more, the program traps without a message.
+- A local declared without null but read before it is set reads as address zero; WasmGC traps.
+  #8445 makes the backend refuse it.
+- The parity script sees numbers, traps and that an exception was thrown, not what an object, a string or a thrown value
+  holds. 320 of the 764 equal programs end with an exception. The review compared the thrown values: all agree.
+
+### Review (2026-12-22)
+
+One adversarial review with fresh context at 656179dabc. Verdict: fix first. It ran about 200 programs of its own and 810
+random ones and found none that computes something else on linear memory.
+
+| Finding | Answer |
+|---|---|
+| Scripts with a literal `eval`, or with a dead binding that cannot compile, were still refused on linear: the front door asked for the output target | Fixed: it asks `preparedBackendTarget`; six rows in the test |
+| A value that may be null passed for a type without null, so a later read did not trap | Fixed: the backend refuses it. Two runtime bodies did it (`bigint-format-wide`, `scan-ascii-word`) and declare their buffer correctly now |
+| A NaN of the host could become a tagged value | Fixed; without it `typeof` a boxed parameter answers something else than `number` |
+| `f64.promote_f32` and static initializers were not tested | `promote_f32` has a test; the three initializer cases no program needs are gone |
+| Two changed conditions in `legality.ts` had no effect | Reverted |
+| The parity helper hides what a thrown value is, and its compile step was written twice | One helper; the limit is stated above |
+| The issue said 35 rows pass again | 30; corrected above |
+| `NeutralEmitter.backend` is still named `wasmgc` | Says why at the field. The name is asked in `lower-generic.ts`, which #8447 is splitting; renaming it follows that |
+
+Not from this change: `for (var i = 1000000000; i < 5000000000; i += 1000000000)` wraps at 32 bits and never ends, on both
+backends.

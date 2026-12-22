@@ -30,7 +30,6 @@ export class StaticImage {
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
   readonly #functions: FunctionTable;
-  readonly #globals: Constant[] = [];
   #view = new DataView(new ArrayBuffer(1 << 16));
   #end = FIRST_ADDRESS;
 
@@ -51,11 +50,9 @@ export class StaticImage {
     ];
   }
 
-  /** The value the next global starts with, in the carrier of `type`. Its initializer can read the globals before it. */
+  /** The value a global starts with, in the carrier of `type`. */
   global(initializer: readonly NeutralInstr[], type: ValType): Constant {
-    const value: Constant = { type, value: this.#convert(this.#evaluate(initializer), type) };
-    this.#globals.push(value);
-    return value;
+    return { type, value: this.#convert(this.#evaluate(initializer), type) };
   }
 
   #evaluate(initializer: readonly NeutralInstr[]): Constant {
@@ -68,9 +65,6 @@ export class StaticImage {
         case "f32.const":
         case "f64.const":
           stack.push({ type: { kind: instr.op.slice(0, 3) as "i32" | "i64" | "f32" | "f64" }, value: instr.value });
-          break;
-        case "global.get":
-          stack.push(this.#globals[instr.index]!);
           break;
         case "object.null":
           stack.push(
@@ -88,20 +82,12 @@ export class StaticImage {
           stack.push({ type: { kind: "ref", typeIdx }, value: slot });
           break;
         }
-        case "integer.box":
-          stack.push({ type: { kind: "anyref" }, value: jsValue(JS_TAG.INT, take(1)[0]!.value as number) });
-          break;
         case "value.to_object":
         case "value.from_object":
           break;
         case "record.new":
           stack.push(this.#record(instr.type, take(this.#types.record(instr.type).fields.length)));
           break;
-        case "sequence.new": {
-          const [value, length] = take(2);
-          stack.push(this.#sequence(instr.type, Array(length!.value as number).fill(value)));
-          break;
-        }
         case "sequence.new_default": {
           const zero = this.#null(this.#types.sequence(instr.type).element);
           stack.push(this.#sequence(instr.type, Array(take(1)[0]!.value as number).fill(zero)));

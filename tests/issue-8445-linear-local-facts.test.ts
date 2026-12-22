@@ -14,7 +14,7 @@ interface Program {
   /** `[i32] -> []`, throws unless the operand is zero. */
   readonly throwIf: number;
 }
-const [X, Y] = [1, 2];
+const [X, Y, HELD] = [1, 2, 3];
 const get = (index: number): NeutralInstr => ({ op: "local.get", index });
 const set = (index: number): NeutralInstr => ({ op: "local.set", index });
 const block = (...body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: EMPTY, body });
@@ -26,7 +26,10 @@ const when = (then: NeutralInstr[], otherwise?: NeutralInstr[]): NeutralInstr =>
   ...(otherwise && { else: otherwise }),
 });
 
-/** Two unrelated record types and one exported function `f: [i32] -> [i32]` with two locals for any object. */
+/**
+ * Two unrelated record types and one exported function `f: [i32] -> [i32]` with two locals for any object and `HELD` for
+ * a left record that is never null.
+ */
 function build(body: (program: Program) => NeutralInstr[]): (tx: PhysicalModuleReservations) => void {
   return (tx) => {
     const record = (name: string): number =>
@@ -45,7 +48,10 @@ function build(body: (program: Program) => NeutralInstr[]): (tx: PhysicalModuleR
     tx.fillFunction(throwIf, { locals: [], body: [INPUT, when([{ op: "throw", tagIdx: 0 }])] });
     const any: ValType = { kind: "anyref" };
     tx.fillFunction(f, {
-      locals: ["x", "y"].map((name) => ({ name, type: any })),
+      locals: [
+        ...["x", "y"].map((name) => ({ name, type: any })),
+        { name: "held", type: { kind: "ref", typeIdx: left } },
+      ],
       body: body({ left, right, throwIf: throwIf.handle }),
     });
   };
@@ -63,6 +69,8 @@ const readLeft = ({ left }: Program, index = X): NeutralInstr[] => [
   { op: "object.as", type: left },
   { op: "record.get", type: left, field: 0 },
 ];
+
+const readHeld = ({ left }: Program): NeutralInstr[] => [get(HELD), { op: "record.get", type: left, field: 0 }];
 
 /** Each program would answer something else, or not trap, if a fact outlived the point it holds at. */
 const FACTS_END: Record<string, (program: Program) => NeutralInstr[]> = {
@@ -197,7 +205,39 @@ describe("#8445 a proven fact is not tested again", () => {
       (p) => [...readLeft(p), { op: "drop" }, loop(...readLeft(p), { op: "br_if", depth: 0 }), constant(0)],
       { tests: 1, traps: 1 },
     ],
+    [
+      "a variable without null that a loop assigns",
+      (p) => [
+        ...newLeft(p),
+        set(HELD),
+        loop(...readHeld(p), { op: "drop" }, ...newLeft(p), set(HELD), INPUT, { op: "br_if", depth: 0 }),
+        ...readHeld(p),
+      ],
+      { tests: 0, traps: 0 },
+    ],
   ])("%s", (_name, body, expected) => {
     expect(emitted(body)).toEqual(expected);
+  });
+});
+
+// WasmGC traps where such a variable is read; the backend finds it when it compiles.
+describe("#8445 a variable without null is set before it is read", () => {
+  it.each<[string, (program: Program) => NeutralInstr[]]>([
+    ["never set", readHeld],
+    ["set in one arm", (p) => [INPUT, when([...newLeft(p), set(HELD)]), ...readHeld(p)]],
+    [
+      "set behind what may throw",
+      (p) => [
+        block({
+          op: "try_table",
+          blockType: EMPTY,
+          body: [INPUT, { op: "call", funcIdx: p.throwIf }, ...newLeft(p), set(HELD)],
+          catches: [{ kind: "catch_all", depth: 0 }],
+        }),
+        ...readHeld(p),
+      ],
+    ],
+  ])("%s", (_name, body) => {
+    expect(() => emitted(body)).toThrow("read before it is set");
   });
 });

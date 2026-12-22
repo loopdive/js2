@@ -91,12 +91,12 @@ export function supportsIrBackendTargetCapability(
     // (#3793) Fnctor array methods and retained function-object method wrappers
     // through legacy's closed dispatcher.
     case "native-function-methods":
-      return profile.target === "standalone";
+      return profile.backend === "wasmgc" && profile.target === "standalone";
     case "standalone-wrapper-instanceof":
       // The IR producer consumes the fast lane's native `$AnyValue` object
       // payload as anyref. Non-fast standalone carries dynamic values as
       // externref and needs an explicit extern→any conversion node first.
-      return profile.target === "standalone" && profile.fast === true;
+      return profile.backend === "wasmgc" && profile.target === "standalone" && profile.fast === true;
     case "primitive-wrapper-to-primitive":
       // #4208 S4 / #7106 — a fresh wrapper operand crosses the wrapper object's
       // externref through the canonical `__to_primitive` runtime boundary,

@@ -39,6 +39,8 @@ compare, a load and a number compare, and V8 does not know that they always answ
 - `object-lowering.ts` asks the facts before it emits a test, a cast or a null check, and adds what a passed one proves.
 - `operand-stack.ts`: an operand knows the variable it was read from, and what follows from it as a condition.
 - No new pass and no second walk: the lowering already visits every instruction in order with declared types.
+- A variable declared without null has none only once it is set. The facts know that, so the backend refuses a program
+  that reads one too early; WasmGC traps there.
 - Only the linear backend changes. V8 does this for WasmGC, so WasmGC would gain nothing.
 
 ### Acceptance
@@ -50,7 +52,7 @@ compare, a load and a number compare, and V8 does not know that they always answ
 ## Result (2026-12-22)
 
 - Acorn: 23/23 files, 2/2 API cases. Proving programs: 764 the same, 41 refused by both, 0 different.
-- The module shrinks from 3,883,799 to 3,827,744 bytes, trap sites from 5,748 to 3,693.
+- The module shrinks from 3,884,065 to 3,828,010 bytes, trap sites from 5,748 to 3,693.
 - WasmGC output cannot change: only `src/backend/linear/` is touched.
 
 Acorn parsing itself, thread CPU in ms (median / minimum of 11 blocks after 20 warm-ups, one run, load 28 to 41):

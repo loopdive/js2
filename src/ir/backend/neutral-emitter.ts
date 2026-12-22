@@ -46,6 +46,7 @@ import type {
 } from "./handles.js";
 
 export class NeutralEmitter implements BackendEmitter {
+  /** The dialect of the bodies it writes, which both backends take (#8427); the name is WasmGC's from before there was one. */
   readonly backend = "wasmgc" as const;
   constructor(private readonly stringRuntime?: IrLowerResolver) {}
 

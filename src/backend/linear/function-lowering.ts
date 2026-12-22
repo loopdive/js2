@@ -13,12 +13,13 @@ import { LocalFacts, outcomeOf, type State } from "./local-facts.js";
 import {
   type CoreKind,
   type FunctionLocals,
+  isNeverNull,
   ObjectLowering,
   type ObjectModule,
   type StoredObjectOperation,
 } from "./object-lowering.js";
 import { OperandStack, type Proof } from "./operand-stack.js";
-import { canonicalNan } from "./value-code.js";
+import { canonicalNan, hostNumber } from "./value-code.js";
 
 export interface LoweredGlobal {
   readonly type: ValType;
@@ -40,6 +41,8 @@ export interface NeutralBody {
   readonly signature: FuncTypeDef;
   readonly locals: readonly LocalDef[];
   readonly body: readonly NeutralInstr[];
+  /** A host can call it. */
+  readonly exported: boolean;
 }
 
 interface Label {
@@ -62,7 +65,7 @@ class FunctionLowering implements FunctionLocals {
   /** The declared type of every parameter and local. */
   readonly #locals: ValType[];
   readonly #scratches = new Map<string, number>();
-  readonly facts = new LocalFacts();
+  readonly facts: LocalFacts;
   readonly #objects: ObjectLowering;
   /** The innermost label last. */
   readonly #labels: Label[];
@@ -71,6 +74,8 @@ class FunctionLowering implements FunctionLocals {
     this.#module = module;
     this.#fn = fn;
     this.#locals = [...fn.signature.params, ...fn.locals.map((local) => local.type)];
+    this.facts = new LocalFacts((local) => isNeverNull(this.#locals[local]!));
+    fn.signature.params.forEach((type, index) => this.facts.assign(index, { nonNull: isNeverNull(type) }));
     this.#labels = [{ types: fn.signature.results, states: [] }];
     this.#objects = new ObjectLowering(module, this);
   }
@@ -87,16 +92,19 @@ class FunctionLowering implements FunctionLocals {
 
   lower(): { locals: ValType[]; body: Instr[] } {
     const { types } = this.#module;
-    const { signature, locals } = this.#fn;
+    const { signature, locals, exported } = this.#fn;
     const parameters = signature.params.length;
     const body = this.#sequence(this.#fn.body, signature.results);
     // A nullable reference starts as null, and the null `JSValue` is not zero.
     const nulls = locals.flatMap(({ type }, index) =>
       types.isValue(type) && type.kind !== "ref" ? [i64(JS_NULL), set(parameters + index)] : [],
     );
+    const numbers = signature.params.flatMap(({ kind }, index) =>
+      exported && kind === "f64" ? hostNumber(index) : [],
+    );
     return {
       locals: this.#locals.slice(parameters).map((type) => types.carrier(type)),
-      body: [...nulls, ...body],
+      body: [...numbers, ...nulls, ...body],
     };
   }
 
@@ -203,10 +211,15 @@ class FunctionLowering implements FunctionLocals {
         stack.emit([instr]);
         stack.push({ kind: instr.op.slice(0, 3) as CoreKind });
         return true;
-      case "local.get":
+      case "local.get": {
+        const type = this.#locals[instr.index]!;
+        const proof = this.#proof(instr.index);
+        if (isNeverNull(type) && !proof.known.nonNull)
+          throw new Error(`linear backend: local ${instr.index} is never null and read before it is set`);
         stack.emit([instr]);
-        stack.push(this.#locals[instr.index]!, this.#proof(instr.index));
+        stack.push(type, proof);
         return true;
+      }
       case "local.set":
       case "local.tee": {
         const type = this.#locals[instr.index]!;
@@ -254,7 +267,7 @@ class FunctionLowering implements FunctionLocals {
     }
   }
 
-  #proof(local: number): Proof {
+  #proof(local: number): Required<Pick<Proof, "of" | "known">> {
     return { of: this.facts.read(local), known: this.facts.known(local) };
   }
 
