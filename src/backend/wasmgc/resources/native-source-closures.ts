@@ -163,7 +163,7 @@ function carrierValue(tx: PhysicalModuleReservations, carriers: NativeSourceClos
   if (!value) fail(`${type.kind} needs its actual native carrier owner`);
   return structuredClone(value);
 }
-function physicalPlan(
+function signaturePlan(
   tx: PhysicalModuleReservations,
   requirements: NativeSourceClosureRequirements,
   carriers: NativeSourceClosureCarriers,
@@ -211,13 +211,34 @@ function physicalPlan(
         referenceTypeKeys: [...references.keys()],
       })
     : undefined;
-  const shapeTypes = requirements.shapes.map((shape) => ({
+  return { closurePlan, references };
+}
+/** The type of every closure value: the source wrapper root the signature population issues. */
+export function nativeSourceClosureRootRef(closures: NativeClosureReservations | undefined): ValType {
+  return { kind: "ref", typeIdx: (closures?.root ?? fail("missing source wrapper root")).typeIndex };
+}
+/** The capture struct of every shape, in logical types: derived before any reservation, checked after. */
+function shapePlan(requirements: NativeSourceClosureRequirements) {
+  return requirements.shapes.map((shape) => ({
     id: shape.id,
     key: `${requirements.key}:capture:${shape.id}`,
     name: `${requirements.key}:${shape.id}`,
-    captures: shape.captures.map((type) => carrierValue(tx, carriers, type)),
+    captures: shape.captures,
   }));
-  return { closurePlan, references, shapeTypes };
+}
+/** (#8342) A closure-typed capture is carried by the issued root; every other capture by its carrier owner. */
+function captureCarriers(
+  tx: PhysicalModuleReservations,
+  carriers: NativeSourceClosureCarriers,
+  closures: NativeClosureReservations | undefined,
+  plan: ReturnType<typeof shapePlan>,
+): Owner["shapeTypes"] {
+  return plan.map((row) => ({
+    ...row,
+    captures: row.captures.map((type) =>
+      type.kind === "closure" ? nativeSourceClosureRootRef(closures) : carrierValue(tx, carriers, type),
+    ),
+  }));
 }
 
 /** Only types are allocated here. Unit functions remain the consumer's single slot population. */
@@ -229,15 +250,17 @@ export function reserveNativeSourceClosureTypes(
 ): NativeSourceClosureTypes {
   authenticateCarriers(tx, carriers, requirements);
   const realmState = realmStateCarrier(tx, carriers);
-  const { closurePlan, references, shapeTypes } = physicalPlan(tx, requirements, carriers, builtins);
-  // Check the complete connected allocation before consuming any wrapper/capture prefix.
+  const { closurePlan, references } = signaturePlan(tx, requirements, carriers, builtins);
+  const plan = shapePlan(requirements);
+  // Check the complete connected allocation's keys before consuming any wrapper/capture prefix.
   tx.assertReservationKeysAvailable([
     ...(closurePlan?.declarations.map((row) => row.key) ?? []),
-    ...shapeTypes.filter((row) => row.captures.length || realmState).map((row) => row.key),
+    ...plan.filter((row) => row.captures.length || realmState).map((row) => row.key),
   ]);
   const closures = closurePlan
     ? reserveNativeClosureResources(tx, instantiateNativeClosureRequirements(tx, closurePlan, references), closurePlan)
     : undefined;
+  const shapeTypes = captureCarriers(tx, carriers, closures, plan);
   const shapes = requirements.shapes.map((shape, index) => {
     const description = shapeTypes[index]!;
     const base = closures?.signatures.find((row) => row.id === shape.signatureId)?.binding;
@@ -326,13 +349,17 @@ export function requireNativeSourceClosureTypes(
   )
     fail("changed physical carrier identities");
   authenticateCarriers(tx, owner.carriers, expectedRequirements);
-  const fresh = physicalPlan(tx, expectedRequirements, owner.carriers, owner.builtins);
+  const fresh = signaturePlan(tx, expectedRequirements, owner.carriers, owner.builtins);
   same(fresh.closurePlan, pack.closurePlan, "changed source signature plan");
   if (fresh.closurePlan) {
     if (!pack.closures || !pack.closurePlan) fail("missing source wrapper population");
     nativeClosureReservationInventory(tx, pack.closures, pack.closurePlan);
   } else if (pack.closures !== undefined) fail("unexpected source wrapper population");
-  same(fresh.shapeTypes, owner.shapeTypes, "changed capture plan");
+  same(
+    captureCarriers(tx, owner.carriers, pack.closures, shapePlan(expectedRequirements)),
+    owner.shapeTypes,
+    "changed capture plan",
+  );
   for (const [index, row] of pack.shapes.entries()) {
     const shape = expectedRequirements.shapes[index]!,
       description = owner.shapeTypes[index]!;
