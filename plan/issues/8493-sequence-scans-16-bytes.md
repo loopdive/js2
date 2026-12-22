@@ -110,8 +110,8 @@ byte at a time.
 
 ### `search`
 
-Many searches end within a few characters, so the first 8 places are tried one by one, in a function of its own that V8 can
-inline. Behind them it compares the first and the last character of the needle at 8 places at once and looks closer only
+Many searches end within a few characters, so the first 8 places are tried one by one, in a function of its own. V8 can
+inline that one as compiled; `-O3` puts both back into `indexOf`, with the same times. Behind them it compares the first and the last character of the needle at 8 places at once and looks closer only
 where both agree. Comparing the first alone would stop at every common letter. Where the first character agrees, the second
 is compared before the call that compares the rest.
 
@@ -138,7 +138,7 @@ is compared before the call that compares the rest.
 
 2026-12-22, Node 25.9.0, Apple silicon, machine under load. Before is b5a93c32f6.
 
-**Correct.** Acorn: 23/23 files and 2/2 API cases on both backends. `tests/issue-8493-sequence-scans.test.ts`: 17 of 17.
+**Correct.** Acorn: 23/23 files and 2/2 API cases on both backends. `tests/issue-8493-sequence-scans.test.ts`: 23 of 23.
 
 **Size.** WasmGC: each of the 24 benchmarks gets smaller by 3 to 15 bytes. Acorn grows by 12 bytes, 2,979,579 → 2,979,591,
 because it uses `lastIndexOf`, whose new form is 18 bytes longer and up to 40 % faster. Linear: Acorn 4,196,119 → 4,196,509
