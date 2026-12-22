@@ -511,6 +511,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.own-descriptor",
   "js.object.own-names",
   "js.object.own-enumerable-names",
+  "js.object.own-symbols",
   "js.object.own-keys",
   "js.object.call-getter",
   "js.object.is-extensible",
@@ -612,17 +613,18 @@ export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATU
 /**
  * (#7574, #7710, #8005) The realm's own-key lists, each a fresh realm array of an object's own keys, by the contract
  * that makes it: the built-in that calls it and the keys it lists, every string key (GetOwnPropertyKeys), the
- * enumerable ones (EnumerableOwnProperties, key) or every key, Symbols included ([[OwnPropertyKeys]]).
+ * enumerable ones (EnumerableOwnProperties, key), (#8644) every Symbol key or every key, Symbols included ([[OwnPropertyKeys]]).
  */
 export const OWN_KEY_LISTS = Object.freeze({
   "js.object.own-names": { owner: "Object", method: "getOwnPropertyNames", keys: "strings" },
   "js.object.own-enumerable-names": { owner: "Object", method: "keys", keys: "enumerable-strings" },
+  "js.object.own-symbols": { owner: "Object", method: "getOwnPropertySymbols", keys: "symbols" },
   "js.object.own-keys": { owner: "Reflect", method: "ownKeys", keys: "all" },
 } as const satisfies Readonly<
   Partial<
     Record<
       OrdinaryObjectRuntimeFeature,
-      { owner: "Object" | "Reflect"; method: string; keys: "strings" | "enumerable-strings" | "all" }
+      { owner: "Object" | "Reflect"; method: string; keys: "strings" | "enumerable-strings" | "symbols" | "all" }
     >
   >
 >);
@@ -707,6 +709,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.own-descriptor",
   "native.js.object.own-names",
   "native.js.object.own-enumerable-names",
+  "native.js.object.own-symbols",
   "native.js.object.own-keys",
   "native.js.object.call-getter",
   "native.js.object.is-extensible",
