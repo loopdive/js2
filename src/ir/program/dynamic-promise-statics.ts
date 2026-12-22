@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8091) The statics of %Promise% (§27.2.4): `resolve`, `reject` and the combinators `all`, `allSettled`, (#8096)
- * `any` and `race`, each over NewPromiseCapability of its `this` (`dynamic-promise-capability.ts`), and the [[Call]] of
- * the combinators' element functions.
+ * (#8091) The statics of %Promise% (§27.2.4): `resolve`, `reject`, (#8420) `try` and the combinators `all`,
+ * `allSettled`, (#8096) `any` and `race`, each over NewPromiseCapability of its `this`
+ * (`dynamic-promise-capability.ts`), and the [[Call]] of the combinators' element functions.
  *
  * A combinator iterates its argument by `forEachIterated` (a default iterator's indices or, #8097, a program
  * iterator's protocol). GetPromiseResolve, GetIterator and every step run inside one IR `try` whose catch rejects the
@@ -36,6 +36,7 @@ import {
   argumentOf,
   attempt,
   callbackCall,
+  callSpliced,
   getNamed,
   operand,
   realmCall,
@@ -124,6 +125,49 @@ const reject: Algorithm = (b, { instr, receiver, args }, result) => {
     ...reason.instrs,
     ...newPromiseCapability(b, instr, receiver, capability),
     ...settledCapability(b, instr, capability, "reject", reason.value, result),
+  ];
+};
+
+/**
+ * (#8420) §27.2.4.8 Promise.try(callback, ...args): C's capability, resolved with what Call(callback, undefined, args)
+ * returns or rejected with what it throws, its TypeError for a value that is not callable included.
+ */
+const tryCall: Algorithm = (b, { instr, receiver, args, argumentVector }, result) => {
+  const callback = operand(b, instr, args[0]);
+  const [capability, absent, value] = [b.fresh(), b.fresh(), b.fresh()];
+  const callable = b.holds(instr, callback.value, ["function"]);
+  const call: Arm = (r) => {
+    if (argumentVector === undefined)
+      return callbackCall(b, instr, "Promise.try", callback.value, absent, args.slice(1), r);
+    const none = b.fresh();
+    return [
+      { kind: "const", value: { kind: "null", ty: CARRIER }, result: none, resultType: CARRIER },
+      ...callSpliced(b, callback.value, absent, argumentVector, 1, none, r),
+    ];
+  };
+  const promise = capabilityOf(b, capability, "promise");
+  return [
+    ...callback.instrs,
+    ...newPromiseCapability(b, instr, receiver, capability),
+    attempt(
+      b,
+      "Promise.try error",
+      [
+        b.intrinsic(instr, "js.value.undefined", [], absent),
+        ...callable.instrs,
+        b.branch(
+          callable.cond,
+          call,
+          (r) => typeErrorAnswer(b, instr, "Promise.try callback is not a function", r),
+          value,
+          CARRIER,
+        ),
+        ...callCapability(b, instr, capability, "resolve", value),
+      ],
+      (error) => callCapability(b, instr, capability, "reject", error),
+    ),
+    ...promise.instrs,
+    carried(promise.value, result),
   ];
 };
 
@@ -383,6 +427,7 @@ const STATIC_ALGORITHMS: Readonly<Record<Static, Algorithm>> = {
   race: combinator("race"),
   reject,
   resolve,
+  try: tryCall,
 };
 
 /** The statics' algorithms and the element functions'. */
