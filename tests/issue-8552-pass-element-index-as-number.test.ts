@@ -34,7 +34,7 @@ agrees(
   `${SHOW}function attempt(run) {
   try { return show(run()); } catch (error) { return error instanceof TypeError ? "TypeError" : "thrown " + String(error); }
 }
-var numbers = [0, 15, 16, 2147483648, 4294967294, 4294967295, 4294967296, 9007199254740991, 9007199254740992, -0, 1.5, -1, NaN, Infinity];
+var numbers = [0, 15, 16, 2147483648, 4294967294, 4294967295, 4294967296, 9007199254740991, 9007199254740992, 576460752303423488, -0, 1.5, -1, NaN, Infinity];
 var texts = ["0", "15", "16", "4294967295", "9007199254740991", "01", "1.0", "-0"];
 var trace = "";
 var kinds = {
@@ -115,7 +115,7 @@ log("string object write", function () { "use strict"; var s = new String("abc")
 log("string object delete", function () { "use strict"; var s = new String("abc"); return delete s[0]; });
 log("primitives", function () { Object.prototype[7] = "seven"; var r = [first("abc"), third("abc"), third("ab"), first(5), first(true), read("abc", 1), read("abc", 3), read("abc", 7)].join(); delete Object.prototype[7]; return r; });
 log("arguments", function () { function f(a, b) { arguments[0] = "w"; b = "v"; arguments[2] = "u"; return [a, arguments[1], arguments[2], arguments[3], 0 in arguments, 3 in arguments, arguments.length, delete arguments[0], arguments[0], a].join(); } return f(1, 2); });
-log("typed", function () { var t = same(new Uint8Array(3)); t[0] = 257; t[1] = "5"; t[2] = converted("value", 9); t[3] = converted("past", 9); t["1"] += 1; t["-0"] = 4; t["1.0"] = 6; var i = 1; t[i] = "8"; t[i] += "1"; t[4294967296] = "4"; write(t, 0, converted("computed", 7)); write(t, 4294967296, converted("far", 7)); write(t, -1, converted("negative", 7)); write(t, 1.5, converted("half", 7)); return [t[0], t[1], t[2], t[3], 1 in t, 3 in t, t["1.0"]].join(); });`,
+log("typed", function () { var t = same(new Uint8Array(3)); t[0] = 257; t[1] = "5"; t[2] = converted("value", 9); t[3] = converted("past", 9); t["1"] += 1; t["-0"] = 4; t["1.0"] = 6; var i = 1; t[i] = "8"; t[i] += "1"; t[4294967296] = "4"; write(t, 0, converted("computed", 7)); write(t, 4294967296, converted("far", 7)); write(t, -1, converted("negative", 7)); write(t, 1.5, converted("half", 7)); i = 9007199254740991; t[i] = "5"; return [t[0], t[1], t[2], t[3], 1 in t, 3 in t, t["1.0"]].join(); });`,
 );
 
 agrees(
@@ -125,6 +125,7 @@ log("typed absent delete", function () { "use strict"; var t = new Uint8Array(1)
 log("frozen", function () { "use strict"; var a = Object.freeze([1]); a[0] = 2; return a; });
 log("frozen delete", function () { "use strict"; var a = Object.freeze([1]), i = 0; return delete a[i]; });
 log("frozen sloppy", function () { var a = Object.freeze([1]), i = 0; a[i] = 2; a[1] = 3; return [a.join(), delete a[i]].join(); });
+log("apply", function () { var list = Object.create({ get 1() { trace += "g"; return "one"; } }); list.length = 3; list[0] = "zero"; function join(x, y, z) { return [x, y, z, arguments.length].join("|"); } return join.apply(null, list) + join.apply(null, [1, , 3]) + Reflect.apply(join, null, list); });
 log("fixed length", function () { "use strict"; var a = [1]; Object.defineProperty(a, "length", { writable: false }); var i = 1; a[i] = 2; return a; });
 log("getter only", function () { "use strict"; var o = { get 0() { return "g"; } }, i = 0; o[i] = 1; return o; });
 log("inherited setter", function () { var p = { set 3(v) { trace += " set" + v + (this === o); }, get 3() { return "got"; } }, o = Object.create(p), i = 3; o[3] = "a"; o[i] = "b"; o[i] += "c"; return [o[3], list(o), 3 in o, i in o].join(); });

@@ -77,11 +77,13 @@ an array algorithm.
 - `scripts/prepared-backend-parity.mts`: 805 programs, 764 behave the same, 41 refused by both, 0 different, as before.
 - Acorn: 23/23 files and 2/2 API cases on both backends.
 
-Two answers changed, both to what JavaScript answers:
+Three answers changed, all to what JavaScript answers:
 
 - `k in a` with a missing index was a run-time abort. An index never names a built-in member, so the answer is `false`.
 - A TypedArray made from an iterable wrote its list of values with Set, so a setter on Array.prototype was called. It
   defines them now.
+- A write of a value that may be no Number (`t[9007199254740991] = "5"`) to a TypedArray was a run-time abort at an index
+  with more than 15 digits. It is ignored now, as an index behind the end is.
 
 **Size** (bytes, without `wasm-opt`)
 
@@ -138,5 +140,5 @@ and `mixed/sieve` on WasmGC each in a process of its own)
   receiver.
 - A primitive's element that is not its own (`"abc"[7]`): the primitive is the receiver, so the index operation does not fit.
 - A missing `arguments[i]` asks Object.prototype by the text.
-- An element of a TypedArray at an index with more than 15 digits is a run-time abort, as before: its general operation gets
-  the text.
+- An element of a TypedArray at an index with more than 15 digits: the general operation gets the text, so a read and a
+  write of a Number are a run-time abort, as before.

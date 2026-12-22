@@ -34,23 +34,39 @@ export const deleteIndex = (object: IrValueId, index: IrValueId, deleted: IrValu
 /** What names a property: its key, or the integer index it is an element at. */
 export type PropertyName = { readonly key: IrValueId } | { readonly index: IrValueId };
 
+/** Get(`object`, `name`) with the `this` value `receiver`, which an element's Get takes to be `object`, into `value`. */
+export const getBy = (object: IrValueId, name: PropertyName, receiver: IrValueId, value: IrValueId): IrInstr =>
+  "index" in name
+    ? getIndex(object, name.index, value)
+    : realmCall("js.object.get", [object, name.key, receiver], value);
+
 /** HasProperty(`object`, `name`) into the Boolean `has`. */
-export const hasNamed = (object: IrValueId, name: PropertyName, has: IrValueId): IrInstr =>
+export const hasBy = (object: IrValueId, name: PropertyName, has: IrValueId): IrInstr =>
   "index" in name ? hasIndex(object, name.index, has) : realmCall("js.object.has", [object, name.key], has);
 
 /** Set(`object`, `name`, `value`) into the Boolean `ok`. */
-export const setNamed = (object: IrValueId, name: PropertyName, value: IrValueId, ok: IrValueId): IrInstr =>
+export const setBy = (object: IrValueId, name: PropertyName, value: IrValueId, ok: IrValueId): IrInstr =>
   "index" in name
     ? setIndex(object, name.index, value, ok)
     : realmCall("js.object.set", [object, name.key, value, object], ok);
 
 /** The [[Delete]] of `object` at `name` into the Boolean `deleted`. */
-export const deleteNamed = (object: IrValueId, name: PropertyName, deleted: IrValueId): IrInstr =>
+export const deleteBy = (object: IrValueId, name: PropertyName, deleted: IrValueId): IrInstr =>
   "index" in name
     ? deleteIndex(object, name.index, deleted)
     : realmCall("js.object.delete", [object, name.key], deleted);
 
-/** The integer index the constant key `name` is the text of, if it is one's. */
+/** The integer index the constant key `name` is the text of, written as a Number, if it is one's. */
+export function constantIndex(
+  b: Pick<MemberAccessBuilders, "fresh">,
+  name: string,
+): { readonly index: IrValueId; readonly instrs: IrInstr[] } | undefined {
+  const position = integerIndexOf(name);
+  if (position === undefined) return undefined;
+  const index = b.fresh();
+  return { index, instrs: [numberConst(position, index)] };
+}
+
 export function integerIndexOf(name: string): number | undefined {
   const index = Number(name);
   return Number.isSafeInteger(index) && index >= 0 && String(index) === name ? index : undefined;

@@ -31,7 +31,7 @@ import {
   type Conversion,
 } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
-import { hasIndex, integerIndexOf, whereIndex } from "./dynamic-index-operations.js";
+import { constantIndex, hasIndex, whereIndex } from "./dynamic-index-operations.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
 import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
 import {
@@ -239,11 +239,8 @@ function ordinaryHasProperty(
   known: string | undefined,
   result: IrValueId,
 ): IrInstr[] {
-  const position = known === undefined ? undefined : integerIndexOf(known);
-  if (position !== undefined) {
-    const index = b.fresh();
-    return [numberConst(position, index), hasIndex(receiver, index, result)];
-  }
+  const constant = known === undefined ? undefined : constantIndex(b, known);
+  if (constant) return [...constant.instrs, hasIndex(receiver, constant.index, result)];
   const byKey: Arm = (r) => hasByKey(b, instr, receiver, operand, known, r);
   if (known !== undefined) return byKey(result);
   const element =

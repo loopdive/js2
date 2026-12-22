@@ -50,12 +50,16 @@ export function dynamicArrayLiteral(instr: Extract<IrInstr, { kind: "call" }>): 
 }
 
 /** ArrayCreate, then each of `values` created at its index (§23.1.1.1 step 7), into `result`. */
-export function arrayOfValues(b: Pick<ChainBuilders, "fresh">, values: readonly IrValueId[], result: IrValueId) {
+export function arrayOfValues(
+  b: Pick<ChainBuilders, "fresh">,
+  values: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr[] {
   const length = b.fresh();
   return [
     numberConst(values.length, length),
     realmCall("js.object.create-array", [length], result),
-    ...values.flatMap((value, position): IrInstr[] => {
+    ...values.flatMap((value, position) => {
       const index = b.fresh();
       return [numberConst(position, index), createIndex(result, index, value)];
     }),
