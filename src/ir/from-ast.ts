@@ -78,7 +78,6 @@ import { bindLexicalForInKey, forInDeclaration, type ForInHead } from "./binding
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
-  updatedIdentifier,
   isCommaExpression,
   isLexicalBindingWrite,
   isNonReferenceName,
@@ -427,6 +426,7 @@ import {
   type LatticeParamFacts,
 } from "./numeric/lattice-param-facts.js";
 import { tryEmitUnrolledReduction } from "./control-flow/reduction-unroll.js";
+import { collectPotentialStringEncodingWrites } from "./strings/string-encoding-writes.js";
 import { demoteToLegacy, IrInvariantError, IrUnsupportedError, refuseUnselected } from "./outcomes.js";
 import { refuseBigIntDynamicOperand } from "./dynamic/bigint-operand-refusal.js"; // (#7525)
 import {
@@ -3466,70 +3466,6 @@ function joinedStringEncodingScope(
   const joined = new Map(base);
   joinScopeStringEncodingFacts(joined, predecessors);
   return joined;
-}
-
-type PotentialStringEncodingWrite = {
-  readonly name: string;
-  readonly rhs?: ts.Expression;
-  readonly append: boolean;
-};
-
-/** Collect possible writes in evaluation order, excluding nested functions. */
-function collectPotentialStringEncodingWrites(root: ts.Node): readonly PotentialStringEncodingWrite[] {
-  const writes: PotentialStringEncodingWrite[] = [];
-
-  const visit = (node: ts.Node): void => {
-    if (node !== root && (ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node))) return;
-
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-    ) {
-      // Assignment-expression side effects in the RHS happen before the outer
-      // identifier write, so record them first for the abstract transfer.
-      visit(node.right);
-      if (ts.isIdentifier(node.left)) {
-        const op = node.operatorToken.kind;
-        writes.push({
-          name: node.left.text,
-          ...(op === ts.SyntaxKind.EqualsToken || op === ts.SyntaxKind.PlusEqualsToken ? { rhs: node.right } : {}),
-          append: op === ts.SyntaxKind.PlusEqualsToken,
-        });
-      } else {
-        visit(node.left);
-      }
-      return;
-    }
-
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      visit(node.initializer);
-      writes.push({ name: node.name.text, rhs: node.initializer, append: false });
-      return;
-    }
-
-    const updated =
-      ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node) ? updatedIdentifier(node) : undefined;
-    if (updated) {
-      writes.push({ name: updated.text, append: false });
-      return;
-    }
-
-    // `for (outerBinding of iterable)` performs a write on every iteration.
-    // The element encoding is not represented by this syntax-level summary,
-    // so kill any matching outer string fact conservatively.
-    if (ts.isForOfStatement(node) && ts.isIdentifier(node.initializer)) {
-      visit(node.expression);
-      writes.push({ name: node.initializer.text, append: false });
-      visit(node.statement);
-      return;
-    }
-
-    ts.forEachChild(node, visit);
-  };
-
-  visit(root);
-  return writes;
 }
 
 /**

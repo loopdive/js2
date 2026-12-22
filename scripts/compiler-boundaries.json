@@ -18213,6 +18213,14 @@
       "nextBoundary": "Keep the guarded prefix planner and symbolic IR emission separate from native cursor construction as the frontend proof boundary migrates."
     },
     {
+      "path": "src/ir/strings/string-encoding-writes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8537",
+      "nextBoundary": "Syntactic census of the writes that change a text's encoding (#8537), split off from-ast.ts; moves with the encoding facts under frontend/ts."
+    },
+    {
       "path": "src/ir/analysis/ascii-prefix-loop.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
