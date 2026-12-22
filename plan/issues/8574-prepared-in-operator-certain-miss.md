@@ -1,10 +1,11 @@
 ---
 id: 8574
 title: "IR path: `in` and Reflect.has answer a miss by the same proof as a member read"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: easy
@@ -46,3 +47,15 @@ out would answer this key on this chain. Two ES2016 files stop here: `reverse/le
 - Correctness: the cases in `tests/issue-8250-computed-property-presence.test.ts` agree with node; a key that names a
   left-out member still aborts; no test262 file that uses `in` or `Reflect.has` is lost.
 - Quality: one proof of absence for reads and presence tests; `src/` gets smaller.
+
+## Result (2026-12-22)
+
+test262, Prepared path, standalone, the 281 files outside Temporal and TypedArray that use `in` (not a for-in head) or
+`Reflect.has`; base main `151b6e55`, head this branch before the merge of main: 93 to 116 pass, none lost. Gained: 17 of
+`Array/prototype/sort/precise-*`, `reverse/get_if_present_with_delete`, 4 of `statements/class/definition`,
+`Proxy/has/trap-is-undefined`.
+
+`src/` is 78 lines shorter. The two ES2016 files need #8559 and an ordinary object whose prototype is a proxy as well.
+
+Two expectations changed because the answer is node's now: `"get" in {}` in a program with a Map (this issue), and
+`new Set("ab")` in the same file, which already answered on the base (#8129).
