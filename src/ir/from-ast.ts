@@ -10871,10 +10871,10 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
   //    is inferred from the lowered value.
   const iterableV = lowerExpr(stmt.expression, cx, irVal({ kind: "externref" }));
   const iterableT = cx.builder.typeOf(iterableV);
-  // (#7839, #7953, #8113) A dynamic value iterates as the realm array it must be; its head is any declaration or
-  // assignment target. (#8129) A string iterates as one, on the carrier, by the realm's String iterator.
+  // Raw references also need synchronous GetIterator, including its TypeError for non-iterables.
+  const rawReference = !stmt.awaitModifier && isRawExternrefReceiver(iterableT, cx);
   if (
-    (iterableT.kind === "dynamic" || iterableT.kind === "string") &&
+    (iterableT.kind === "dynamic" || iterableT.kind === "string" || rawReference) &&
     functionObjects.onPreparedDynamicLane(cx.resolver)
   ) {
     const host = functionObjectLoweringHost(cx);
