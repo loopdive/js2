@@ -4,7 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { RANDOM_PROGRAMS } from "./helpers/array-actions.js";
-import { CASE_PROGRAMS } from "./helpers/array-cases.js";
+import { CASE_PROGRAMS, WAYS } from "./helpers/array-cases.js";
 import {
   answer,
   type ArrayProgram,
@@ -27,10 +27,12 @@ describe.each(["standalone", "linear"] as const)("#8536 arrays compiled for %s",
       program = await arrayProgram(source, ["run"], target);
     }, COMPILE_LIMIT);
     it.each(names.map((name, n) => [name, n] as const))("%s", (_name, n) => {
-      const call = { name: "run", n, m: 0 };
-      const compiled = program.compiled();
-      const actual = answer(compiled, call);
-      expect(actual, program.unsupported(compiled)).toBe(answer(program.expected(), call));
+      for (let m = 0; m < WAYS; m++) {
+        const call = { name: "run", n, m };
+        const compiled = program.compiled();
+        const actual = answer(compiled, call);
+        expect(actual, `way ${m} ${program.unsupported(compiled)}`).toBe(answer(program.expected(), call));
+      }
     });
   });
 

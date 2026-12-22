@@ -7,15 +7,25 @@ import { BY_IN, BY_OWN } from "./array-program.js";
 /** The name of a case and the body of a function that returns what to compare. */
 type Cases = Readonly<Record<string, string>>;
 
+/** The number of ways `after` goes on: what it does first meets the array just as the case left it. */
+export const WAYS = 4;
+
 /** What every case may call. `after` puts the array through every common operation. */
 const HELPERS = `
-  const held = { text: "", n: undefined };
+  const held = { text: "", n: undefined, way: 0 };
   function after(a) {
     held.text = show(a);
     const add = function (work) { held.text = held.text + "\\n" + tried(work); };
+    add(function () {
+      if (held.way === 1) return a.pop();
+      if (held.way === 2) a.length = a.length - 1;
+      if (held.way === 3) a[a.length] = 5;
+      return a;
+    });
+    add(function () { return a.push(30); });
     add(function () { return [a[0], a[1], a[2], a[a.length], a.length]; });
     add(function () { a[1] = 20; return a; });
-    add(function () { return a.push(30, 31); });
+    add(function () { return a.push(31, 32); });
     add(function () { return a.pop(); });
     add(function () { a[a.length] = 40; return a; });
     add(function () { return [a.indexOf(20), a.includes(undefined), a.lastIndexOf(40)]; });
@@ -517,14 +527,15 @@ const BORROWED: Cases = {
     Object(a) === a, a.valueOf() === a];`,
 };
 
-/** The program of `cases` and their names: `run` answers the case of a number. */
+/** The program of `cases` and their names: `run` answers the case of a number, `after` going on in the given way. */
 const program = (cases: Cases, helpers = "", isIn = BY_IN) => ({
   names: Object.keys(cases),
   source: `${isIn}${HELPERS}${helpers}
 ${Object.values(cases)
   .map((body, index) => `  function case${index}() { ${body} }`)
   .join("\n")}
-  function run(n) {
+  function run(n, way) {
+    held.way = way;
     shown.text = tried(function () {
       switch (n) {
 ${Object.keys(cases)
