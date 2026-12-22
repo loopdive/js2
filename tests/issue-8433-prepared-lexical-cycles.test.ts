@@ -25,7 +25,11 @@ describe("numbers stored among top-level bindings stay typed", () => {
       "[a ** 2, b << 1, twice() & 7]",
     ],
     ["an update's old value", "let n = 2; const m = n++; const k = n--;", "[2 ** m, m | k, n ^ 1]"],
-    ["a literal's length", 'let n = "abcdef".length; const w = ("ab").length;', "[n ** 2, n >> 1, w | 4]"],
+    [
+      "a literal's length",
+      'let n = "abcdef".length; const w = ("ab").length; function add(s) { var k = 0; k = "abc".length; return k + s; }',
+      "[n ** 2, n >> 1, w | 4, add(1)]",
+    ],
     ["a swap of `var`s", "var a = 1, b = 2; a = b; b = a;", "[a ** 2, a | b]"],
   ])(
     "%s",
