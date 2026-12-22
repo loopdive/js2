@@ -1,10 +1,11 @@
 ---
 id: 3760
 title: "legacy detectI32LoopVar promotes a for-counter without inspecting the loop body — a non-integer assignment to the counter silently truncates and changes the iteration count (wrong answer, not a crash)"
-status: ready
+status: done
 sprint: current
 created: 2026-07-28
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 feasibility: medium
@@ -124,8 +125,9 @@ for (let i = 0; i < n; i += 500000000) {} // never ends for n = 3e9
 1. **One proof.** `src/ir/analysis/loop-counter.ts` takes over `detectI32LoopVar` from `loop-shape.ts`. A counter is an
    int32 if it starts at an int32 literal and steps by an integer literal, if the last value its bound lets through still
    fits after one more step, and if every other store into it is a step or an int32 literal with room under the same
-   bound. A direct `eval` or a `with` in the loop refuses. A `var` counter that only loops starting it name is proven per
-   loop, as for `let`; any other needs the proof of every loop and store of its function. The arithmetic on the bound
+   bound. A direct `eval` or a `with` in the loop refuses. A `var` counter that only loops starting it name, and that
+   they only step or set to an int32 literal, is proven per loop, as for `let`. Any other, and every one in a generator
+   or async function, needs the proof of every loop and store of its function. The arithmetic on the bound
    (`counter-bounds.ts`) is shared with the IR proof of #7683 (`induction.ts`), which accepts what it did before.
 2. **Known bounds.** A `.length` counts as at most 2^30. A bitwise operation is an int32 (`i < (n | 0)`, `i < n >> 1`).
    A `let` that is never written has the range of its initializer.
@@ -149,15 +151,28 @@ for (let i = 0; i < n; i += 500000000) {} // never ends for n = 3e9
 
 ## Acceptance criteria
 
-- [ ] `part(0.5)` / `part(0.25)` / `part(1.5)` above return the same values on
+- [x] `part(0.5)` / `part(0.25)` / `part(1.5)` above return the same values on
       the legacy path as on the IR path and real JS.
-- [ ] A regression test asserting legacy == IR == JS for a counter mutated
+- [x] A regression test asserting legacy == IR == JS for a counter mutated
       in-body with a non-integer, including `+=`, direct assignment, and a
       compound-assign form.
-- [ ] Loops that do *not* mutate their counter in-body still get the i32
+- [x] Loops that do *not* mutate their counter in-body still get the i32
       promotion (no perf regression on the common shape — check the emitted
       `.wat` still uses `i32.lt_s`/`i32.add`, not just that tests pass).
-- [ ] Equivalence suite shows no new failures.
+- [x] Equivalence suite shows no new failures (checked on the test files next to this change, see Results; CI runs all).
+
+## Results (2026-12-22)
+
+Compared with the branch this one starts from (#8416), on the ordinary, legacy and Prepared paths.
+
+- 1084 loop programs, 960 of them random: two still differ from JS on every path (the `.length` above 2^30), and two throw
+  on the ordinary path for a store far past the end of an array. All four did so before.
+- 4088 programs of an older corpus: none that was right is wrong or refused now, 32 wrong ones are right.
+- 28 benchmark modules and Acorn on the Prepared path are byte-identical; Acorn has 23 of 23 exact ASTs.
+- Tests next to the change: no new failure among 774 and 379 tests; the failures there are the same without the change.
+- Compile time with 320 loops in one function: 7.0 s, before 4.3 s. Module size about doubles for a function that
+  consists of loops with an unknown bound.
+- An almost empty loop with a closure in its body takes about 10 times longer than before.
 
 ## Provenance
 

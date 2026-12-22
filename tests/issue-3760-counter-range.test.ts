@@ -91,6 +91,24 @@ describe("#3760 the range of a for counter", () => {
       4,
     ],
     [
+      "a string that a body stores into a var counter",
+      `function f(a: number[]): number { let s = 0; for (var i = 0; i < a.length; i++) { if (a[i] === 2) { (i as any) = "3"; s += typeof (i as any) === "string" ? 100 : 1; break; } s++; } return s; }
+       export function run(): number { return f([1, 2, 3]); }`,
+      101,
+    ],
+    [
+      "a var counter in the frame of a generator",
+      `function* g(n: number): Generator<number> { yield 1; let s = 0; for (var i = 0; i < 4; i++) s += i; for (var j = 0; j < n; j++) yield j; yield s; }
+       export function run(): number { let s = 0; for (const x of g(3)) s = s * 7 + x; return s; }`,
+      2470,
+    ],
+    [
+      "a var counter that its body declares again",
+      `function f(n: number): number { let s = 0; for (var i = 0; i < n; i++) { if (i > 5) { var i: number; } s += i; } return s; }
+       export function run(): number { return f(3); }`,
+      3,
+    ],
+    [
       "one strings array per tagged template",
       `const tag = (s: TemplateStringsArray): any => s;
        function f(n: number): any { let r: any; for (let i = 0; i < n; i++) { r = tag\`a\`; if (i >= 1) break; } return r; }

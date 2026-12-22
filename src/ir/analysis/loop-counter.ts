@@ -321,13 +321,15 @@ function storesInVarScope(scope: ts.Node, name: string): boolean {
 const confinedNames = new WeakMap<ts.Node, Map<string, boolean>>();
 
 /**
- * Whether the counter of `stmt` is a function's `var` that only loops starting it name, none of them inside another:
- * then no value of it leaves a loop, and each loop may keep it in a local of its own, as for `let`.
+ * Whether the counter of `stmt` is a function's `var` that only loops starting it name, none of them inside another, and
+ * that those loops leave an integer: then no value of it leaves a loop, and each loop may keep it in a number local of
+ * its own, as for `let`. A generator or async function keeps the one local its frame saves.
  */
 export function isConfinedVarCounter(stmt: ts.ForStatement): boolean {
   const name = isVarHead(stmt) ? counterStart(stmt.initializer)?.name : undefined;
   const scope = varScopeOf(stmt);
-  if (name === undefined || !isFunctionScopeBoundary(scope)) return false;
+  if (name === undefined || !isFunctionScopeBoundary(scope) || suspends(scope as ts.FunctionLikeDeclaration))
+    return false;
   const answers = confinedNames.get(scope) ?? new Map<string, boolean>();
   confinedNames.set(scope, answers);
   let answer = answers.get(name);
@@ -339,14 +341,26 @@ function isVarHead({ initializer }: ts.ForStatement): boolean {
   return !!initializer && ts.isVariableDeclarationList(initializer) && isVarDeclarationList(initializer);
 }
 
+function suspends({ asteriskToken, modifiers }: ts.FunctionLikeDeclaration): boolean {
+  return !!asteriskToken || !!modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword);
+}
+
 function isNamedInItsLoopsOnly(scope: ts.Node, name: string): boolean {
+  const startsCounter = (node: ts.Node): node is ts.ForStatement =>
+    ts.isForStatement(node) && isVarHead(node) && counterStart(node.initializer)?.name === name;
+  const isRedeclared = ({ parent }: ts.Identifier): boolean =>
+    ts.isVariableDeclaration(parent) &&
+    ts.isVariableDeclarationList(parent.parent) &&
+    isVarDeclarationList(parent.parent) &&
+    !startsCounter(parent.parent.parent);
   const visit = (node: ts.Node, loops: number): boolean => {
     if (ts.isIdentifier(node) && node.text === name) {
       const isMember = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
-      return isMember || loops === 1 || (loops === 0 && bindsBelow(node, scope));
+      return isMember || (loops === 1 && !isRedeclared(node)) || (loops === 0 && bindsBelow(node, scope));
     }
     if (node !== scope && isFunctionScopeBoundary(node)) loops = 2; // a closure may outlive the loop
-    const starts = ts.isForStatement(node) && isVarHead(node) && counterStart(node.initializer)?.name === name;
+    const starts = startsCounter(node);
+    if (starts && !(node.incrementor && counterStep(node.incrementor, name) && storesInLoop(node, name))) return false;
     return forEachChild(node, (child) => (visit(child, starts ? loops + 1 : loops) ? undefined : true)) !== true;
   };
   return !hasDynamicScope(scope) && visit(scope, 0);
