@@ -20,7 +20,7 @@ related: [7352, 7933, 8038, 8114, 8126, 8129, 8365]
 ## Problem
 
 A brand says which internal slots an object has (`js.object.has-brand`). Each is one bit of the object's flags word. On
-`507b37c4b4` (2026-12-22) four bits are free and nine open changes want one. The bits stand in two tables, `REALM_BRAND`
+`507b37c4b4` (2026-12-22) three bits are free and the open PRs want nine. The bits stand in two tables, `REALM_BRAND`
 and `COLLECTION_BRAND`, and an open PR adds a third. Nothing compares them:
 
 - `generatorFunction` and `Map` are both `0x100000`. No answer is wrong today, as the first is only on a function's bag
@@ -46,14 +46,14 @@ Bits 22 to 24 stay free. Of the 127 numbers, 119 do.
 | `src/shared/contracts/realm-brands.ts` (new) | the table `REALM_BRAND` of all brands; the types that keep a union to bits (`anyBrand`) |
 | `src/runtime/contracts/native-realm-catalog.ts` | loses the table and passes it on, so that open PRs that import it from there still compile |
 | `src/shared/contracts/keyed-collections.ts` | loses `COLLECTION_BRAND` |
-| `src/runtime/wasmgc/values/ordinary-object-descriptor-common.ts` | `testBrand`, the one inline test of a flags word; the inline tests of the buffers, the collections' `size` and the generator functions use it |
+| `src/runtime/wasmgc/values/ordinary-object-descriptor-common.ts` | `testBrand`, the one inline test of a brand, and `markBrand`, which gives one to an object that exists; every test and mark written out by hand uses them |
 | `src/runtime/wasmgc/values/realm-family-bodies.ts` | `js.object.has-brand` tests a number as well as bits |
 | `src/ir/program/dynamic-realm-calls.ts` | `hasBrand`, the one call of `js.object.has-brand`; the six calls written out by hand use it |
 
-- **Setting:** the flags word of a new object is its brand, or the brand is added with `or`. Both hold for a number, as
-  the field is empty before.
+- **Setting:** the flags word of a new object is its brand (`nativeObjectHeader`), or `markBrand` adds it with `or`. Both
+  hold for a number, as the field is empty before.
 - **A union of numbers** does not type-check: `a | b` is a plain `number`, which no brand parameter takes, and
-  `anyBrand` takes bits only.
+  `anyBrand` takes bits only. A bit among the number's, or a number that does not fit, throws when the table is loaded.
 - **No second flags word.** It would cost four bytes in every object, and the ordinary pipeline shares the object's
   layout, so its output would change.
 
@@ -61,9 +61,10 @@ Acceptance:
 
 - A test compares all brands, and the other flags of the word, with each other: no two are equal or share a bit, but for
   numbers, which differ.
-- The ordinary pipeline is byte-identical. A program on the Prepared path that tests no brand is too.
+- The ordinary pipeline is byte-identical. A program on the Prepared path that neither creates nor tests an object
+  with a moved brand, and does not hold `js.object.has-brand`, is too.
 - Bytes and compile time of three programs before and after; loops over brand tests are not slower beyond the noise.
-- Code quality: one table, one inline test, one call; a caller does not know which kind a brand is.
+- Code quality: one table, one inline test, one mark, one call; a caller does not know which kind a brand is.
 
 ## Numbers for the open changes
 

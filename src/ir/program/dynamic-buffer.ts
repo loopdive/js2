@@ -9,12 +9,11 @@
  * length or a value, ToBoolean of `littleEndian`); the realm's bodies own every step on the internal slots, the
  * RangeErrors included (`realm-buffer-bodies.ts`).
  */
-import { anyBrand, type RealmBrand } from "../../shared/contracts/realm-brands.js";
+import { REALM_BRAND, anyBrand, type RealmBrand } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   BUFFER_CREATION,
   DATA_VIEW_ACCESSES,
-  REALM_BRAND,
   SHARED_BUFFER_CREATION,
   type DataViewMethod,
   type RealmConstructor,

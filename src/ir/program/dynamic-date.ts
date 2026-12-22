@@ -18,10 +18,10 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   argumentCount,
   closureCall,
+  hasBrand,
   realmCall,
   typeErrorAnswer,
   type RealmConstruction,
-  hasBrand,
 } from "./dynamic-realm-calls.js";
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, numberConst } from "./dynamic-value-types.js";

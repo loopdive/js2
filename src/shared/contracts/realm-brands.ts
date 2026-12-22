@@ -16,8 +16,17 @@ const NUMBER_SHIFT = 25;
 /** The bits of the flags word that hold the number of a numbered brand, or 0. */
 export const BRAND_NUMBER_BITS = -1 << NUMBER_SHIFT;
 
-const bit = (index: number): BrandBit => (1 << index) as BrandBit;
-const numbered = (number: number): NumberedBrand => (number << NUMBER_SHIFT) as NumberedBrand;
+const LOWEST_BIT = 11;
+const LARGEST_NUMBER = 127;
+// A bit among the number's, or a number that does not fit, would be tested as another brand and never fail to compile.
+const inRange = (value: number, from: number, to: number): number => {
+  if (value < from || value > to)
+    throw new RangeError(`A realm brand's bit or number is ${value}, not ${from} to ${to}`);
+  return value;
+};
+export const bit = (index: number): BrandBit => (1 << inRange(index, LOWEST_BIT, NUMBER_SHIFT - 1)) as BrandBit;
+export const numbered = (number: number): NumberedBrand =>
+  (inRange(number, 1, LARGEST_NUMBER) << NUMBER_SHIFT) as NumberedBrand;
 
 export const REALM_BRAND = {
   /** (#7354 G1) [[ErrorData]]. */
@@ -51,7 +60,7 @@ export const REALM_BRAND = {
   Set: numbered(6),
   WeakMap: numbered(7),
   WeakSet: numbered(8),
-} as const;
+} as const satisfies Readonly<Record<string, RealmBrand>>;
 
 /** The brand an object has where it has any of `brands`. Only bits can be tested together. */
 export const anyBrand = (...brands: readonly BrandBit[]): BrandBit =>

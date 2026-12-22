@@ -9,13 +9,14 @@
  * `message` when one was given (§20.5.1.1 step 3), and the [[ErrorData]] bit of the object's flags, which only
  * `Object.prototype.toString` reads (§20.1.3.6 step 9).
  */
-import { BRAND_NUMBER_BITS } from "../../../shared/contracts/realm-brands.js";
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   asOrdinaryObject,
   clearObjectFlag,
+  brandNumber,
+  markBrand,
   markObjectFlag,
   objectFlags,
 } from "./ordinary-object-descriptor-common.js";
@@ -156,7 +157,7 @@ export function realmFamilyAllocation(d: RealmFamilyOperands): Instr[] {
     return [
       ...created,
       { op: "global.set", index: object.global },
-      ...(object.array ? markObjectFlag(d.objectTypeIdx, [global(object.global)], flags.arrayExotic) : []),
+      ...(object.array ? markBrand(d.objectTypeIdx, [global(object.global)], flags.arrayExotic) : []),
       ...(unresolved ? clearObjectFlag(d.objectTypeIdx, [global(object.global)], flags.nullPrototype) : []),
     ];
   });
@@ -284,7 +285,7 @@ export function buildErrorCreateDefinition(d: ErrorCreateOperands): { locals: Lo
           ],
         },
       ]),
-      ...markObjectFlag(d.objectTypeIdx, [{ op: "local.get", index: error }], flags.errorData),
+      ...markBrand(d.objectTypeIdx, [{ op: "local.get", index: error }], flags.errorData),
       { op: "local.get", index: 0 },
       { op: "ref.is_null" },
       {
@@ -312,19 +313,14 @@ export function buildErrorCreateDefinition(d: ErrorCreateOperands): { locals: Lo
 export function buildHasBrandDefinition(d: { readonly objectTypeIdx: number }): { locals: LocalDef[]; body: Instr[] } {
   const brand: Instr = { op: "local.get", index: 1 };
   const flags = objectFlags(d.objectTypeIdx, [{ op: "local.get", index: 0 }]);
-  const numberOf = (word: readonly Instr[]): Instr[] => [
-    ...word,
-    { op: "i32.const", value: BRAND_NUMBER_BITS },
-    { op: "i32.and" },
-  ];
   return {
     locals: [],
     body: [
-      ...numberOf([brand]),
+      ...brandNumber([brand]),
       {
         op: "if",
         blockType: { kind: "val", type: { kind: "i32" } },
-        then: [...numberOf(flags), brand, { op: "i32.eq" }],
+        then: [...brandNumber(flags), brand, { op: "i32.eq" }],
         else: [...structuredClone(flags), brand, { op: "i32.and" }, { op: "i32.const", value: 0 }, { op: "i32.ne" }],
       },
     ],

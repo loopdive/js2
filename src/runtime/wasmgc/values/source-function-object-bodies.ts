@@ -6,7 +6,7 @@
  * source function as for a builtin one.
  */
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING, markBrand } from "./ordinary-object-descriptor-common.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import { KIND_GENERATOR, KIND_PROTOTYPE_WRITABLE } from "../../../shared/contracts/function-constructor-kind.js";
@@ -14,7 +14,6 @@ import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import {
   buildFunctionLengthNameSeed,
   isConstructorBit,
-  markBagFlag,
   markNotConstructor,
   readBuiltinRealmGlobal,
 } from "./builtin-function-bodies.js";
@@ -156,7 +155,7 @@ function generatorOr(
       op: "if",
       blockType: { kind: "empty" },
       then: [
-        ...markBagFlag(kernel, [get(bag)], REALM_BRAND.generatorFunction),
+        ...markBrand(kernel.objectTypeIdx, [get(bag)], REALM_BRAND.generatorFunction),
         ...readBuiltinRealmGlobal(kernel, d.generatorPrototype),
         { op: "any.convert_extern" },
         { op: "ref.cast", typeIdx: kernel.objectTypeIdx },

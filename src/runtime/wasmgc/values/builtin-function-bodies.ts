@@ -16,6 +16,7 @@ import {
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   asOrdinaryObject,
+  markObjectFlag,
   testBrand,
 } from "./ordinary-object-descriptor-common.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
@@ -324,23 +325,7 @@ export function markNotConstructor(
   kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
   bag: readonly Instr[],
 ): Instr[] {
-  return markBagFlag(kernel, bag, NOT_CONSTRUCTOR);
-}
-
-/** Sets the bit `flag` of the bag that `bag` leaves (read twice, as {@link markNotConstructor}'s). */
-export function markBagFlag(
-  kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
-  bag: readonly Instr[],
-  flag: number,
-): Instr[] {
-  return [
-    ...bagObject(kernel, structuredClone(bag)),
-    ...bagObject(kernel, structuredClone(bag)),
-    flagsOf(kernel),
-    { op: "i32.const", value: flag },
-    { op: "i32.or" },
-    { op: "struct.set", typeIdx: kernel.objectTypeIdx, fieldIdx: OBJECT_FLAGS_FIELD },
-  ];
+  return markObjectFlag(kernel.objectTypeIdx, bag, NOT_CONSTRUCTOR);
 }
 
 /** (#7354 O2) IsConstructor of the function whose bag `bag` leaves: its not-a-constructor bit is clear. */
