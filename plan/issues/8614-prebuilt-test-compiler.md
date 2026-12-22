@@ -1,10 +1,11 @@
 ---
 id: 8614
 title: "test infra: load the compiler prebuilt in the vitest suites instead of transforming it in every run"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
