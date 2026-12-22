@@ -7,6 +7,11 @@ import {
   collectionSizeGetterId,
   type KeyedCollection,
 } from "../../shared/contracts/keyed-collections.js";
+import {
+  DISPOSABLE_STACK_FAMILY,
+  DISPOSABLE_STACK_METHODS,
+  DISPOSABLE_STACK_PROTOTYPE,
+} from "../../shared/contracts/disposable-stacks.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { MATH_METHOD_LENGTHS } from "../../shared/contracts/math-methods.js";
@@ -102,7 +107,8 @@ export type NativeRealmPropertyKey =
         | "Symbol.toStringTag"
         | "Symbol.species"
         | "Symbol.iterator"
-        | "Symbol.split";
+        | "Symbol.split"
+        | "Symbol.dispose";
     };
 export type NativeRealmPropertyValue =
   | { readonly kind: "undefined" }
@@ -390,6 +396,8 @@ export const REALM_BRAND = {
   setIterator: 0x4000000,
   /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
   stringIterator: 0x8000000,
+  /** (#8565) A DisposableStack's [[DisposableState]] and [[DisposeCapability]] (`realm-disposable-bodies.ts`). */
+  disposableStack: 0x20000000,
 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
@@ -595,6 +603,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   StringIteratorPrototype: ITERATOR_OBJECT_METHODS,
   Promise: NATIVE_PROMISE_STATICS,
   "Promise.prototype": NATIVE_PROMISE_METHODS,
+  [DISPOSABLE_STACK_PROTOTYPE]: DISPOSABLE_STACK_METHODS,
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
 const objectMethods: readonly Method[] = [
@@ -757,16 +766,24 @@ export const DEFAULT_ITERATORS: ReadonlyMap<string, string> = new Map([
   ]),
   ["%String.prototype%", STRING_ITERATOR_ID],
 ]);
+/** (#8565) The owners of an `@@dispose`, each with the function it holds: the function object of `dispose`. */
+const DISPOSERS: ReadonlyMap<string, string> = new Map([
+  [intrinsicId(DISPOSABLE_STACK_PROTOTYPE), realmMethodId(DISPOSABLE_STACK_PROTOTYPE, "dispose")],
+]);
 /**
  * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
- * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` (writable, configurable).
+ * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` and (#8565) a disposer's owner's
+ * `@@dispose` (writable, configurable).
  */
 function withSymbolKeys(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntrinsic[] {
   return rows.map((row) => {
-    const [getter, iterator] = [SPECIES_ROWS.get(row.id), DEFAULT_ITERATORS.get(row.id)];
+    const [getter, iterator, disposer] = [SPECIES_ROWS, DEFAULT_ITERATORS, DISPOSERS].map((owners) =>
+      owners.get(row.id),
+    );
     const own = [
       ...(getter === undefined ? [] : [symbolKeyed(accessor("", getter), "Symbol.species")]),
       ...(iterator === undefined ? [] : [symbolKeyed(reference("", iterator), "Symbol.iterator")]),
+      ...(disposer === undefined ? [] : [symbolKeyed(reference("", disposer), "Symbol.dispose")]),
     ];
     return own.length === 0 ? row : { ...row, properties: [...row.properties, ...own] };
   });
@@ -1356,7 +1373,7 @@ function dateRows(): NativeRealmIntrinsic[] {
 }
 /** A family's rows (`dateRows`' shape): an identity-only constructor, a tagged prototype, their members, `getters`. */
 function familyRows(
-  name: "BigInt" | "Symbol" | "Promise" | `Intl.${IntlServiceName}`,
+  name: "BigInt" | "Symbol" | "Promise" | "DisposableStack" | `Intl.${IntlServiceName}`,
   length: number,
   requires: readonly string[],
   statics: readonly Method[],
@@ -1429,6 +1446,8 @@ function promiseRows(): NativeRealmIntrinsic[] {
   }));
   return [{ ...ctor!, identityOnly: [...ctor!.identityOnly!, ...NATIVE_PROMISE_STATICS] }, ...rows, ...abstract];
 }
+/** (#8565) DisposableStack and its prototype. */
+const disposableStackRows = (): NativeRealmIntrinsic[] => familyRows(...DISPOSABLE_STACK_FAMILY);
 /** (#7732) §21.2.1-3: BigInt (length 1) and %BigInt.prototype%. */
 const bigintRows = (): NativeRealmIntrinsic[] =>
   familyRows(
@@ -1930,6 +1949,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
     // (#8136) Last, so no earlier row moves.
     ...intlRows(),
+    ...disposableStackRows(),
   ]);
   return rows.map((row) => ({
     ...row,
@@ -2039,6 +2059,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("Error", ERROR_IS_ERROR),
   // (#8459) Appended, so no earlier selector moves.
   "%SuppressedError%",
+  // (#8565) Appended, so no earlier selector moves.
+  ...disposableStackRows().map(({ id }) => id),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

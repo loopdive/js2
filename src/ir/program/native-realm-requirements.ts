@@ -4,6 +4,7 @@ import {
   SIZED_COLLECTIONS,
   collectionSizeGetterId,
 } from "../../shared/contracts/keyed-collections.js";
+import { DISPOSABLE_STACK, DISPOSED_GETTER_ID } from "../../shared/contracts/disposable-stacks.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
@@ -431,6 +432,8 @@ const PROMISE_HELD = [
   ...familyIntrinsics(["Promise"]),
   ...Object.values(PROMISE_ABSTRACT_FUNCTIONS).map(({ id }) => id),
 ];
+/** (#8565) The DisposableStack family with its getter. */
+const DISPOSABLE_STACK_IDS = [...familyIntrinsics([DISPOSABLE_STACK]), DISPOSED_GETTER_ID];
 /** (#7932) What a realm holding the buffers holds whatever the program reads. */
 const BUFFER_BASE = [
   ...BUFFER_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
@@ -667,6 +670,19 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.take-jobs",
     ]),
     base: PROMISE_HELD,
+    throws: ["%TypeError%"],
+  },
+  // (#8565) DisposableStack, held whole: a resource may be another stack, whose `dispose` the realm reads and calls.
+  {
+    members: DISPOSABLE_STACK_IDS,
+    contracts: new Set([
+      "js.object.create-disposable-stack",
+      "js.object.disposable-stack-disposed",
+      "js.object.disposable-stack-resources",
+      "js.object.disposable-stack-push",
+      "js.object.disposable-stack-take",
+    ]),
+    base: DISPOSABLE_STACK_IDS,
     throws: ["%TypeError%"],
   },
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as

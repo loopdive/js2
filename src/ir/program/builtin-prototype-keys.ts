@@ -21,6 +21,12 @@ import {
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
 import {
+  DISPOSABLE_STACK,
+  DISPOSABLE_STACK_METHODS,
+  DISPOSABLE_STACK_PROTOTYPE,
+  DISPOSED_GETTER_ID,
+} from "../../shared/contracts/disposable-stacks.js";
+import {
   KEYED_COLLECTIONS,
   SIZED_COLLECTIONS,
   collectionSizeGetterId,
@@ -202,6 +208,7 @@ interface RealmFamilyNames {
   readonly symbol: "Symbol";
   readonly proxy: "Proxy";
   readonly promise: "Promise";
+  readonly disposableStack: typeof DISPOSABLE_STACK;
 }
 /**
  * (#7709) A realm plain object, read off its catalog row: its global name and catalog id, the family a program holds it
@@ -256,6 +263,7 @@ export const NATIVE_GETTER_IDS: readonly (readonly [RealmFamily, readonly string
   ["typedArray", TYPED_ARRAY_GETTER_IDS],
   ["regexp", REGEXP_GETTER_IDS],
   ["symbol", [SYMBOL_DESCRIPTION_GETTER_ID]],
+  ["disposableStack", [DISPOSED_GETTER_ID]],
 ];
 /**
  * (#8138) Whether a realm holds %GeneratorFunction%, by the families it `holds`: both the Function family (its
@@ -305,6 +313,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("symbol", ["Symbol"]),
   ...constructors("proxy", ["Proxy"]),
   ...constructors("promise", ["Promise"]),
+  ...constructors("disposableStack", [DISPOSABLE_STACK]),
 ]);
 
 /** (#7352) The catalog id of `Array.isArray`, a static the realm holds as a function value. */
@@ -495,15 +504,16 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
 
 /**
  * The families one of which a program must hold for an intrinsic to be in any chain: a collection's prototype,
- * (#7979) Reflect, (#8039) the Proxy constructor, (#8070) %TypedArray.prototype%.
+ * (#7979) Reflect, (#8039) the Proxy constructor, (#8070) %TypedArray.prototype%, (#8565) a DisposableStack's prototype.
  */
-type GatedFamily = "collection" | "reflect" | "proxy" | "typedArray" | "intl";
+type GatedFamily = "collection" | "reflect" | "proxy" | "typedArray" | "intl" | "disposableStack";
 const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily[]] => [`%${name}.prototype%`, ["collection"]]),
   ...rowsHeldWith(INTL_ID).map((id): [string, GatedFamily[]] => [id, ["intl"]]),
   [intrinsicId("Reflect"), ["reflect"]],
   [intrinsicId("Proxy"), ["proxy"]],
   [TYPED_ARRAY_PROTOTYPE_ID, ["typedArray"]],
+  [intrinsicId(DISPOSABLE_STACK_PROTOTYPE), ["disposableStack"]],
 ]);
 /**
  * (#8119) The intrinsics a realm holds whole wherever they are in a chain, whose keys a miss is therefore certain of:
@@ -666,6 +676,7 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["symbol", SYMBOL_STATICS],
   ["date", DATE_FIELD_METHODS],
   ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD]],
+  ["disposableStack", DISPOSABLE_STACK_METHODS],
 ];
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain

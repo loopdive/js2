@@ -469,6 +469,8 @@ export function programObjects(
     functions = true;
     present = true;
   }
+  // (#8565) A stack's disposal calls each resource's method through the dispatcher, the realm's own included.
+  if (realmFamilies.has("disposableStack")) functions = true;
   // (#8249) A with call resolves the callee as a value. Object.prototype.constructor
   // can also yield Object without an explicit escape of the global identifier.
   if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))

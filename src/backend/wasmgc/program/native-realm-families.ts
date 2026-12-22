@@ -20,14 +20,15 @@ import type {
 import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
 import type { NativeRealmPropertyKey } from "../../../runtime/contracts/native-realm-catalog.js";
 /**
- * The symbol keys the kernel seeds, by catalog key: (#8108) a species constructor's `@@species` and (#8119) a default
- * iterator's owner's `@@iterator` beside `@@toStringTag`.
+ * The symbol keys the kernel seeds, by catalog key: (#8108) a species constructor's `@@species`, (#8119) a default
+ * iterator's owner's `@@iterator` and (#8565) a DisposableStack's `@@dispose` beside `@@toStringTag`.
  */
 const SEEDED_SYMBOLS: Partial<Record<string, number>> = {
   "Symbol.toStringTag": WELL_KNOWN_SYMBOL_IDS.toStringTag,
   "Symbol.species": WELL_KNOWN_SYMBOL_IDS.species,
   "Symbol.iterator": WELL_KNOWN_SYMBOL_IDS.iterator,
   "Symbol.split": WELL_KNOWN_SYMBOL_IDS.split,
+  "Symbol.dispose": WELL_KNOWN_SYMBOL_IDS.dispose,
 };
 const realmStorageKey = (key: NativeRealmPropertyKey) =>
   key.kind === "string" ? key.value : SEEDED_SYMBOLS[key.value];
