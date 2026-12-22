@@ -42,24 +42,26 @@ export function compareISODateTime(one: ISODateTime, two: ISODateTime): number {
   return compareISODate(one.isoDate, two.isoDate) || compareTimeRecord(one.time, two.time);
 }
 
-/** The RangeError for a date and time for which ISODateTimeWithinLimits is false. */
-export function requireISODateTimeWithinLimits({ isoDate, time }: ISODateTime): void {
+/** `dateTime`, or the RangeError where ISODateTimeWithinLimits is false. */
+export function requireISODateTimeWithinLimits<T extends ISODateTime>(dateTime: T): T {
+  const { isoDate, time } = dateTime;
   if (!isoDateTimeWithinLimits(isoDate, time)) throw new RangeError("date and time are out of range");
+  return dateTime;
 }
 
 /** The date and time `duration` after `start`. Days have 24 hours, and those that the time makes count with the days. */
 export function addDurationToISODateTime(
-  calendar: string,
-  start: ISODateTime,
+  start: PlainDateTimeSlots,
   duration: DurationRecord,
   overflow: Overflow,
-): ISODateTime {
+): PlainDateTimeSlots {
+  const { calendar } = start;
   const timeDuration = timeDurationWith24HourDays(duration);
   const nanoseconds = addToNanosecondsOfDay(start.time, timeDuration);
   const days = truncate(timeDuration.seconds / SECONDS_PER_DAY) + floor(nanoseconds / NANOSECONDS_PER_DAY);
   const dateDuration = createDateDuration(duration.years, duration.months, duration.weeks, days);
   const isoDate = calendarDateAdd(calendar, start.isoDate, dateDuration, overflow);
-  return { isoDate, time: balanceTime(nanoseconds) };
+  return { isoDate, time: balanceTime(nanoseconds), calendar };
 }
 
 /** RoundISODateTime: a time that is rounded up to midnight belongs to the next day. */

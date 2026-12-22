@@ -33,13 +33,17 @@ r.push(DateTime.compare(leap, late), DateTime.compare(late, "2030-11-05T01:02:03
 r.push(leap.until(late).toString(), leap.since(late).toString(), late.since(leap, { largestUnit: "years" }).toString(), leap.until(late, { largestUnit: "month", smallestUnit: "hour", roundingIncrement: 6, roundingMode: "halfExpand" }).toString(), leap.until(late, { smallestUnit: "year", roundingMode: "ceil" }).toString());
 r.push(leap.since(late, { largestUnit: "hour" }).toString(), leap.until(leap).toString(), leap.until("2024-03-01T01:00", { largestUnit: "week", smallestUnit: "second" }).toString(), attempt(() => leap.until(late, { smallestUnit: "hour", roundingIncrement: 24 })), attempt(() => leap.until(gregorian)));
 r.push(leap.round("day").toString(), leap.round({ smallestUnit: "minute", roundingIncrement: 15, roundingMode: "floor" }).toString(), new DateTime(2024, 2, 29, 23, 59).round("hour").toString(), attempt(() => leap.round({ smallestUnit: "month" })), attempt(() => leap.round({ smallestUnit: "day", roundingIncrement: 2 })), attempt(() => leap.round()), attempt(() => new DateTime(275760, 9, 13, 23).round("day")));
+r.push(new DateTime(2024, 1, 31).until("2024-02-29T12:00", { smallestUnit: "month" }).toString());
 // conversions
 r.push(leap.toPlainDate().toString(), leap.toPlainTime().toString(), leap.toZonedDateTime("+01:00").timeZoneId, leap.toZonedDateTime("utc", { disambiguation: "reject" }).timeZoneId, attempt(() => leap.toZonedDateTime("UTC", { disambiguation: "x" })), attempt(() => leap.toZonedDateTime()), attempt(() => new DateTime(-271821, 4, 19, 1).toZonedDateTime("UTC")));
 // the other types that share a changed module
 r.push(new Temporal.PlainDate(2024, 2, 29).toPlainDateTime("10:00").toString(), new Temporal.PlainDate(2024, 2, 29).toPlainDateTime().toString(), Temporal.Duration.from("P1M1DT30H").round({ largestUnit: "month", smallestUnit: "day", relativeTo: "2024-02-28" }).toString(), Temporal.Duration.from("PT36H").total({ unit: "day", relativeTo: "2024-02-28" }), new Temporal.PlainTime(23).add("PT2H").toString());
 var out = r.join();`;
 
-/** Not taken from the library: the js-temporal polyfill 0.5.1 gives the same. */
+/**
+ * Not taken from the library: the js-temporal polyfill 0.5.1 gives the same, but for the last difference, from January 31 to
+ * the noon of February 29. The specification moves the rounding window on to P1M there, and the polyfill answers PT0S.
+ */
 const ANSWER =
   "2024-02-29T12:34:56.987654321,2030-11-05T01:02:03,2024-01-01T00:00:00,RangeError,RangeError,TypeError," +
   "RangeError,-271821-04-19T00:00:00.000000001,+275760-09-13T23:59:59.999999999,RangeError,2023-02-28T23:07:00," +
@@ -54,7 +58,7 @@ const ANSWER =
   "2024-02-29T03:00:00,2024-02-29T12:34:56.987654321[u-ca=gregory],RangeError,-1,0,1,true,false,false," +
   "TypeError,P2440DT12H27M6.012345679S,-P2440DT12H27M6.012345679S,P6Y8M4DT12H27M6.012345679S,P80M6DT12H,P7Y," +
   "-PT58572H27M6.012345679S,PT0S,PT12H25M3S,RangeError,RangeError,2024-03-01T00:00:00,2024-02-29T12:30:00," +
-  "2024-03-01T00:00:00,RangeError,RangeError,TypeError,RangeError,2024-02-29,12:34:56.987654321,+01:00,UTC," +
+  "2024-03-01T00:00:00,RangeError,RangeError,TypeError,RangeError,P1M,2024-02-29,12:34:56.987654321,+01:00,UTC," +
   "RangeError,TypeError,RangeError,2024-02-29T10:00:00,2024-02-29T00:00:00,P1M2D,1.5,01:00:00";
 
 describe("with the library in front", () => {

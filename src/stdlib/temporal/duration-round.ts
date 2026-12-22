@@ -95,9 +95,7 @@ function midnightOf(relativeTo: PlainDateSlots): PlainDateTimeSlots {
 
 /** The date and time `duration` after midnight of `relativeTo`. */
 function addToMidnight(relativeTo: PlainDateSlots, duration: DurationRecord): PlainDateTimeSlots {
-  const { calendar } = relativeTo;
-  const { isoDate, time } = addDurationToISODateTime(calendar, midnightOf(relativeTo), duration, "constrain");
-  return { isoDate, time, calendar };
+  return addDurationToISODateTime(midnightOf(relativeTo), duration, "constrain");
 }
 
 /** Temporal.Duration.prototype.round, up to the creation of the object, which checks the range. */

@@ -290,6 +290,7 @@ export class PlainDate {
   toZonedDateTime(item: unknown): ZonedDateTime {
     const { isoDate, calendar } = requirePlainDate(this);
     const { timeZone, plainTime } = readZonedArgument(item);
+    // Without a time, the specification takes the start of the day, which is midnight in every zone here.
     const time = toTimeRecordOrMidnight(plainTime);
     const epochNanoseconds = getEpochNanosecondsFor(timeZone, isoDate, time);
     return createTemporalZonedDateTime({ epochNanoseconds, timeZone, calendar });

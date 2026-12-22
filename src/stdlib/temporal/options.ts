@@ -21,7 +21,6 @@ import {
 } from "./units.js";
 
 export type Overflow = "constrain" | "reject";
-export type Disambiguation = "compatible" | "earlier" | "later" | "reject";
 export type OffsetOption = "prefer" | "use" | "ignore" | "reject";
 
 export interface DifferenceSettings {
@@ -69,10 +68,9 @@ export function getTemporalOverflowOption(options: PropertyBag): Overflow {
   return getOption(options, "overflow", ["constrain", "reject"], "constrain") as Overflow;
 }
 
-/** GetTemporalDisambiguationOption. */
-export function getTemporalDisambiguationOption(options: PropertyBag): Disambiguation {
-  const values = ["compatible", "earlier", "later", "reject"];
-  return getOption(options, "disambiguation", values, "compatible") as Disambiguation;
+/** GetTemporalDisambiguationOption, only as a check: with UTC and fixed offsets no wall-clock time is ambiguous. */
+export function checkTemporalDisambiguationOption(options: PropertyBag): void {
+  getOption(options, "disambiguation", ["compatible", "earlier", "later", "reject"], "compatible");
 }
 
 /** GetRoundingModeOption. */

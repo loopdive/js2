@@ -39,7 +39,6 @@ import {
   isoWeekOfYear,
 } from "./iso-calendar.js";
 import {
-  type ISODateTime,
   addDurationToISODateTime,
   compareISODateTime,
   getDateTimeSlots,
@@ -49,11 +48,11 @@ import {
 import { AUTO_PRECISION, createMonthCode, temporalDateTimeToString } from "./iso-format.js";
 import { parseTemporalDateTimeString } from "./iso-parse.js";
 import {
+  checkTemporalDisambiguationOption,
   getDateTimeRoundSettings,
   getDifferenceSettings,
   getOptionsObject,
   getRoundingModeOption,
-  getTemporalDisambiguationOption,
   getTemporalFractionalSecondDigitsOption,
   getTemporalOverflowOption,
   getTemporalShowCalendarNameOption,
@@ -82,38 +81,35 @@ function requireISODateOf(value: object): ISODate {
   return isoDate;
 }
 
-/** ToTemporalDateTime, before the check of the limits. The options are read even where no overflow is possible. */
-function readTemporalDateTime(item: unknown, options: unknown): PlainDateTimeSlots {
+/** ToTemporalDateTime, up to the creation of the object. The options are read even where no overflow is possible. */
+function toTemporalDateTime(item: unknown, options: unknown): PlainDateTimeSlots {
   if (!isObject(item)) {
     if (typeof item !== "string") throw new TypeError("expected a date and time, an object or a string");
     const { date, time, annotations } = parseTemporalDateTimeString(item, false);
     const calendar = toAnnotatedCalendar(annotations.calendar);
     getTemporalOverflowOption(getOptionsObject(options));
-    return { isoDate: date, time: valueOr(time, MIDNIGHT), calendar };
+    return requireISODateTimeWithinLimits({ isoDate: date, time: valueOr(time, MIDNIGHT), calendar });
   }
   const slots = getDateTimeSlots(item);
   if (slots !== undefined) {
     getTemporalOverflowOption(getOptionsObject(options));
-    return slots;
+    return requireISODateTimeWithinLimits(slots);
   }
   const calendar = getTemporalCalendarIdentifierWithISODefault(item);
   const fields = prepareCalendarFields(item, DATE_TIME_FIELDS);
   const overflow = getTemporalOverflowOption(getOptionsObject(options));
   const { isoDate, time } = interpretTemporalDateTimeFields(calendar, fields, overflow);
-  return { isoDate, time, calendar };
-}
-
-/** ToTemporalDateTime, up to the creation of the object. */
-function toTemporalDateTime(item: unknown, options: unknown): PlainDateTimeSlots {
-  const dateTime = readTemporalDateTime(item, options);
-  requireISODateTimeWithinLimits(dateTime);
-  return dateTime;
+  return requireISODateTimeWithinLimits({ isoDate, time, calendar });
 }
 
 /** AddDurationToDateTime, up to the creation of the date and time. */
-function addDurationToDateTime(dateTime: PlainDateTimeSlots, duration: DurationRecord, options: unknown): ISODateTime {
+function addDurationToDateTime(
+  dateTime: PlainDateTimeSlots,
+  duration: DurationRecord,
+  options: unknown,
+): PlainDateTimeSlots {
   const overflow = getTemporalOverflowOption(getOptionsObject(options));
-  return addDurationToISODateTime(dateTime.calendar, dateTime, duration, overflow);
+  return addDurationToISODateTime(dateTime, duration, overflow);
 }
 
 /** DifferenceTemporalPlainDateTime, up to the creation of the duration. */
@@ -269,15 +265,15 @@ export class PlainDateTime {
   add(temporalDurationLike: unknown, options: unknown = undefined): PlainDateTime {
     const dateTime = requirePlainDateTime(this);
     const duration = toTemporalDurationRecord(temporalDurationLike);
-    const { isoDate, time } = addDurationToDateTime(dateTime, duration, options);
-    return createTemporalDateTime(isoDate, time, dateTime.calendar);
+    const { isoDate, time, calendar } = addDurationToDateTime(dateTime, duration, options);
+    return createTemporalDateTime(isoDate, time, calendar);
   }
 
   subtract(temporalDurationLike: unknown, options: unknown = undefined): PlainDateTime {
     const dateTime = requirePlainDateTime(this);
     const duration = negateDuration(toTemporalDurationRecord(temporalDurationLike));
-    const { isoDate, time } = addDurationToDateTime(dateTime, duration, options);
-    return createTemporalDateTime(isoDate, time, dateTime.calendar);
+    const { isoDate, time, calendar } = addDurationToDateTime(dateTime, duration, options);
+    return createTemporalDateTime(isoDate, time, calendar);
   }
 
   with(temporalDateTimeLike: unknown, options: unknown = undefined): PlainDateTime {
@@ -352,7 +348,7 @@ export class PlainDateTime {
   toZonedDateTime(temporalTimeZoneLike: unknown, options: unknown = undefined): ZonedDateTime {
     const { isoDate, time, calendar } = requirePlainDateTime(this);
     const timeZone = toTemporalTimeZoneIdentifier(temporalTimeZoneLike);
-    getTemporalDisambiguationOption(getOptionsObject(options));
+    checkTemporalDisambiguationOption(getOptionsObject(options));
     const epochNanoseconds = getEpochNanosecondsFor(timeZone, isoDate, time);
     return createTemporalZonedDateTime({ epochNanoseconds, timeZone, calendar });
   }
@@ -365,8 +361,7 @@ export class PlainDateTime {
     const roundingMode = getRoundingModeOption(resolved, "trunc");
     const smallestOption = getTemporalUnitValuedOption(resolved, "smallestUnit");
     const { precision, unit, increment } = resolveSecondsStringPrecision(smallestOption, digits);
-    const rounded = roundISODateTime(isoDate, time, increment, unit, roundingMode);
-    requireISODateTimeWithinLimits(rounded);
+    const rounded = requireISODateTimeWithinLimits(roundISODateTime(isoDate, time, increment, unit, roundingMode));
     return temporalDateTimeToString(rounded, calendar, precision, showCalendar);
   }
 

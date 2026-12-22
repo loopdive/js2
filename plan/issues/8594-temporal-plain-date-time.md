@@ -44,7 +44,7 @@ for this type.
 | `to-temporal-time.ts` | `ToTimeRecordOrMidnight`, which `plain-date.ts` has twice in its place |
 | `calendar-fields.ts` | the list of the field names of a date with a time |
 | `iso-format.ts` | `ISODateTimeToString` with the calendar annotation |
-| `options.ts` | `GetTemporalDisambiguationOption` |
+| `options.ts` | `GetTemporalDisambiguationOption`, only as a check |
 
 Reused as they are: `interpretTemporalDateTimeFields`, `mergeCalendarFields`, `getDateTimeRoundSettings`,
 `roundISODateTime`, `differencePlainDateTimeWithRounding`, `temporalDurationFromInternal`.
@@ -72,9 +72,22 @@ row is compiled.
 | --- | --- |
 | PlainDateTime files in Node, sloppy and strict | 772 of 773, before 114 |
 | PlainDate files in Node | 647 of 652, before 646 |
-| 220,000 random calls against the polyfill, `toZonedDateTime` by its exact time | no difference |
+| 220,000 random calls against the polyfill, `toZonedDateTime` by its exact time | no difference, but see below |
 | 150,000 random calls of `round`, `total` and `compare` of Duration, before and after | no difference |
 | Programs of the PlainDateTime and the PlainDate test on the Prepared path | no abort body, Node's answers |
 
 The failing file of PlainDateTime calls `Temporal.ZonedDateTime.from`. So does the last failing file of PlainTime,
 PlainYearMonth and PlainMonthDay. The five of PlainDate need methods of ZonedDateTime.
+
+### Where the polyfill differs
+
+`since` and `until` with a `smallestUnit` of months or years, from a day that the last month lacks: 2024-01-31 until
+2024-02-29T12:00 in months is `P1M` here and `PT0S` in the polyfill. #8520 explains the cause for PlainDate. The random
+calls hit it too rarely to show it; calls weighted to the ends of months do.
+
+### Review
+
+A review with fresh context found no wrong behaviour. It found this unexplained difference, a parameter that repeated
+what its record holds, and a conversion in two functions; all are fixed. `ToTemporalDate` and `ToTemporalDateTime` keep
+their own steps: unlike the two partial dates, they differ in what a string and an object with slots give, and a shared
+form would need a function for each of these steps.
