@@ -258,7 +258,7 @@ function reconcileViews(
   selections: ReadonlyMap<number, NativeStringOutputUse>,
 ): void {
   const byCoordinate = new Map(
-    demands.occurrences.map((_, index) => [
+    [...selections.keys()].map((index) => [
       coordinate(demands, index, demands.buffers[demands.occurrences[index]!.bufferIndex]!.view),
       index,
     ]),

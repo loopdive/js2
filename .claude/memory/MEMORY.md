@@ -2,6 +2,8 @@
 
 ## CRITICAL RULES (check every time)
 
+- **Every PR declares its Test262 scope** (2026-12-21). Use `Test262-Editions: default` for the earliest edition below 100% standalone IR pass rate, or specify an inclusive bound or exact list. [Examples and reporting](../../CLAUDE.md#test262-scope-in-every-pr).
+
 - **STANDALONE ONLY — the JS-host lane is being sunset (project-lead, 2026-10-10)**: all new work targets `--target standalone` (WasmGC) and the Linear/WASI backend. No new JS-host IR paths or host imports; existing host code stays until a reviewed retirement — [standalone-only](project_standalone_only_js_host_sunset.md)
 - **A DETECTOR MUST BE ABLE TO SAY "I DON'T KNOW"** — ask any gate/verifier: *what does it do when it CANNOT SEE?* If that equals "sees nothing wrong", it is unsound.
 - **READ THE RECORD, NOT THE REPORT** — trust state, never a tool's output. Verify by effect — [budget-grant-family](reference_budget_grant_from_another_issue_fails_in_ci.md)
