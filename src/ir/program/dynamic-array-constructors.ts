@@ -15,15 +15,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { defineIndex } from "./dynamic-array-like.js";
-import { forEachArgument } from "./dynamic-index-loop.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import {
-  argumentCount,
-  realmCall,
-  type RealmConstruction,
-  type RealmConstructionBuilders,
-} from "./dynamic-realm-calls.js";
+import { realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
 import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
@@ -63,20 +55,6 @@ export function arrayOfValues(b: ChainBuilders, values: readonly IrValueId[], re
     return [[b.text(String(index), text), carried(text, key)], key];
   };
   return [numberConst(values.length, length), ...arrayOf(b, length, values, constantKey, result)];
-}
-
-/** CreateArrayFromList (§7.3.18) of the argument vector `vector`, into `result`. */
-export function arrayOfArguments(b: ObjectStaticBuilders, vector: IrValueId, result: IrValueId): IrInstr[] {
-  const [count, zero, descriptor] = [b.fresh(), b.fresh(), b.fresh()];
-  return [
-    argumentCount(vector, count),
-    numberConst(0, zero),
-    numberConst(FULL_DATA_DESCRIPTOR, descriptor),
-    realmCall("js.object.create-array", [count], result),
-    ...forEachArgument(b, "argument list index", vector, zero, count, (value, index) =>
-      defineIndex(b, result, index, value, descriptor),
-    ),
-  ];
 }
 
 /** The instructions that write the key of the value at `index`, and the key. */
