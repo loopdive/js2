@@ -10,8 +10,8 @@ afterEach(() => vi.restoreAllMocks());
 
 const CALLS = "var fs = { f: one, g: two }; var out = ''; for (var k in fs) out += fs[k](1);";
 
-/** The type tests in the body of the one-argument dispatcher. */
-async function typeTests(source: string): Promise<number> {
+/** The closure calls in the body of the one-argument dispatcher, one per arm. */
+async function arms(source: string): Promise<number> {
   const result = await compile(source, {
     fileName: "test.js",
     allowJs: true,
@@ -25,17 +25,24 @@ async function typeTests(source: string): Promise<number> {
   if (!result.success) throw new Error(result.errors.map((error) => error.message).join("; "));
   const start = result.wat.indexOf("(func $__call_fn_method_1");
   expect(start).toBeGreaterThan(0);
-  return result.wat.slice(start, result.wat.indexOf("\n  (func", start + 1)).split("ref.test").length - 1;
+  return result.wat.slice(start, result.wat.indexOf("\n  (func", start + 1)).split("call_ref").length - 1;
 }
 
-it("has as many arms for closures that capture as for closures that do not", async () => {
+it("has one arm per signature, whatever the closures capture", async () => {
   const plain = "function one(x) { return x; } function two(x) { return 'b' + x; }";
   const capturing = `function a(p) { return function (x) { return p + x; }; }
     function b(p, q) { return function (x) { return p + q + x; }; } var one = a('a'), two = b('b', 'c');`;
-  expect(await typeTests(`${capturing} ${CALLS}`)).toBe(await typeTests(`${plain} ${CALLS}`));
+  const twoArities = capturing.replace(
+    "return function (x) { return p + q + x; }",
+    "return function () { return p + q; }",
+  );
+  expect(await arms(`${plain} ${CALLS}`)).toBe(1);
+  expect(await arms(`${capturing} ${CALLS}`)).toBe(1);
+  expect(await arms(`${twoArities} ${CALLS}`)).toBe(2);
 });
 
-it("calls each closure with its own captures, receiver and result kind", () =>
+// The two below hold without #8646 too: they guard what an arm must keep apart.
+it("calls each closure with its own captures, receiver and argument count", () =>
   agreesWithNode(`
     function num(a) { return function (x) { return a; }; }
     function bool(a) { return function (x) { return a > 1; }; }
@@ -45,7 +52,7 @@ it("calls each closure with its own captures, receiver and result kind", () =>
     var out = "";
     for (var k in o) if (k !== "z") out += typeof o[k](2) + String(o[k](2)) + ";";`));
 
-it("runs a Promise's own resolve function called through a value next to a closure of its signature", () =>
+it("calls a built-in next to a source closure of the same length", () =>
   agreesWithNode(`
     var h = {}, got = [];
     new Promise(function (resolve) { h.r = resolve; });
