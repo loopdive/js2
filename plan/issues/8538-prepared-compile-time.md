@@ -24,7 +24,7 @@ children. Each cure is an issue and a PR of its own, and leaves the module bytes
 ## Benchmarks
 
 2026-12-22, main `6609241946`, Node 22.24.0, 4 cores, fresh processes, self-checks off
-(`JS2WASM_VALIDATE_PREPARED` unset), `target: "standalone"`, `prepared-program-required`. One run each.
+(`JS2WASM_VALIDATE_PREPARED` unset), `target: "standalone"`, `prepared-program-required`. One run each, c three.
 "Instructions" counts IR instructions over both views of the program (the program and its runtime projection).
 
 | Key | Program | CPU s | Module bytes | Instructions |
@@ -69,11 +69,27 @@ Seconds from one `--cpu-prof` run each, with everything a function calls include
 | 6 | `hostUnicodeClassRanges`, for a `\p{…}` pattern | 0 | 0 | 1.0 | 0 | 0 | 0.9 | 0 | precomputed ranges | 0 (b, e: 1 s) |
 | | garbage collection, in all of the above | 0.5 | 1.2 | 1.7 | 1.8 | 5.3 | 7.4 | 13.7 | falls with 1 to 4 | |
 
+## The state with shared functions
+
+The prototype of 8509 and 8455 (`plan/probes/8374-image/` on `claude/ir-8374-prototype`, `ad08373a4b`) turns c into
+604,675 bytes. On the same day and merge, one run each: 21.0 s with the prototype alone, 16.8 s with children 1 and 2 on
+top, same bytes. The registry restored per accessor alone was 2.6 s there, so the causes in this table stay worth curing
+when the output is small.
+
+| Cause in c with the prototype and children 1 and 2 (16.6 s of profile) | Seconds |
+| --- | --: |
+| front end up to the typed program (`prepareIrProgramSources`) | 1.5 |
+| `prepareTypedIrProgram` | 2.7 |
+| acceptance (`acceptPreparedIrProgram`) | 3.5 |
+| emission (`emitAcceptedIrProgram`) | 3.0 |
+| `assertPreparedIrProgram`, in the rows above | 1.1 |
+| garbage collection, in all rows | 2.2 |
+
 ## Is 8 s for the helper file reachable?
 
 Not by cures in the compiler alone. After child 1 the file takes about 50 s of profile time. The estimates for 2 to 5 add
 up to 12 to 17 s, which leaves about 35 s. At 700,000 instructions, 8 s would allow 8 µs per instruction, a tenth of
-today. The file reaches 8 s only with a smaller IR (8455, 8509) or as part of a precompiled image (8374).
+today. The file comes near 8 s only with a smaller IR (8455, 8509), or as part of a precompiled image (8374).
 
 ## Implementation Plan
 
@@ -81,9 +97,10 @@ Children in the order of the table, one PR each. Each states the module it chang
 shows equal module bytes on the proving programs. No cache without an owner and a lifetime: a fact that is kept goes
 through `settledChecks` (`src/shared/contracts/settled-verdict.ts`).
 
-- [ ] 1: #8539, facts of a prepared function and program once per immutable input
+- [x] 1: #8539, facts of a prepared function and program once per immutable input
 - [ ] 2: emission checks that repeat a proof
 - [ ] 3: second full copies
-- [ ] 4: demand collections and hygiene
+- [ ] 4: demand collections and hygiene; here also `irValueTypes` (`src/ir/analysis/value-types.ts`), a near copy of
+  `nativeAsyncCallableValueTypes` that skips the async state bodies, and its private map in `nativeStringsReachCarrier`
 - [ ] 5: `runtimeCensus`
 - [ ] 6: Unicode class ranges

@@ -459,9 +459,9 @@ export function deriveNativeObjectAccessRequirements(
   projection: PreparedIrProgramRuntimeProjection,
 ): NativeObjectAccessRequirements {
   const demands = collectNativeStringValueDemands(program, projection);
-  return packs.check(demands, () => issue(demands));
+  return packs.check(demands, () => issueRequirements(demands));
 }
-function issue(demands: NativeStringValueDemands): NativeObjectAccessRequirements {
+function issueRequirements(demands: NativeStringValueDemands): NativeObjectAccessRequirements {
   const { program } = demands,
     data = calculate(demands);
   const anchor = program.inventory.sources.find((source) => source.kind === "entry");

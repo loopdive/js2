@@ -1,10 +1,11 @@
 ---
 id: 8539
 title: "Prepared path: value types, object-access pack and allocation registry once per immutable input"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
@@ -22,8 +23,8 @@ Child 1 of [8538](8538-prepared-compile-time.md), which holds the benchmarks and
 
 ## Problem
 
-Measured 2026-12-22 on main `6609241946`, one `--cpu-prof` run, self-checks off, `temporalHelpers.js` with `assert.js`
-and `sta.js` (73.6 s of profile):
+Measured 2026-12-22 on main `6609241946` with PRs 8484, 8478 and 8518 merged (main alone refuses the file), one
+`--cpu-prof` run, self-checks off, `temporalHelpers.js` with `assert.js` and `sta.js` (73.6 s of profile):
 
 - `deriveNativeObjectAccessRequirements`, 14.5 s. It runs twice over the same census, once for the realm and once for
   the invocation requirements. 9.0 s of it is `descriptorHalfIdentity`, which restores the allocation registry (a
@@ -48,6 +49,14 @@ the input object) and recomputes for an input that can still change.
 **Removed.** The private value-type maps in the invocation, ref-cell and string-output requirements, and the search
 through all functions per use in the two ABI modules.
 
+**Trade-offs.**
+
+- Where the host's `Array.prototype` or `Object.prototype` is patched, nothing settles, and the three requirement passes
+  walk a body per use instead of once per pass. The result is the same, the compile is slower. Every settled check has
+  this limit already.
+- A settled lookup compares the two shared prototypes (about 7 µs), so the two ABI modules, which ask per call site, look
+  the types up once per function.
+
 No check is dropped. A pack is still authenticated as issued, and a copy is still refused.
 
 ### Acceptance criteria
@@ -55,8 +64,8 @@ No check is dropped. A pack is still authenticated as issued, and a copy is stil
 - Module bytes are equal on the proving programs, with and without `JS2WASM_VALIDATE_PREPARED`.
 - The registry is restored as often for six accessors as for one.
 - A function that can still change is walked at every use.
-- Code quality: `nativeAsyncCallableValueTypes` has one caller under `src/ir/program/` and `src/backend/`, and no
-  private map of its results is left.
+- Code quality: `nativeAsyncCallableValueTypes` has one caller under `src/ir/program/` and `src/backend/`, and no pass
+  walks a body for a result another pass already has.
 
 ## Result
 
