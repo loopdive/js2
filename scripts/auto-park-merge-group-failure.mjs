@@ -228,6 +228,22 @@ function isForwardingStep(name) {
   return typeof name === "string" && FORWARDING_STEPS.some((re) => re.test(name.trim()));
 }
 
+// A cancelled speculative build can inherit a predecessor's failure. Only
+// attribute it once that base landed and the PR still has the tested head.
+function attributableCancellation(details, parents, base, head, comparison) {
+  return (
+    parents.length === 2 &&
+    parents[0] === base &&
+    parents[1] === head &&
+    ["identical", "ahead"].includes(comparison) &&
+    details.some(
+      (d) =>
+        !d.runnerKilled &&
+        d.failedSteps.some((step) => !isForwardingStep(step) && !isDerivativeAggregateStep(step) && !isInfraStep(step)),
+    )
+  );
+}
+
 export function classifyRun(jobs) {
   const failed = (jobs || []).filter((j) => j && j.conclusion === "failure");
   const failedJobs = failed.map((j) => j.name);
@@ -938,6 +954,17 @@ function selfCheck() {
     "#7551: annotations carry the shutdown marker and the regression list",
   );
 
+  const verdict = classifyRun([
+    { name: "ir", conclusion: "failure", steps: [{ name: "Compiler inventory", conclusion: "failure" }] },
+  ]).failedDetails;
+  const eligible = (details, comparison = "identical", head = "b") =>
+    attributableCancellation(details, ["a", "b"], "a", head, comparison);
+  eq(eligible(verdict), true, "cancelled after genuine failure");
+  eq(eligible(verdict, "diverged"), false, "unmerged predecessor");
+  eq(eligible(verdict, "ahead", "new"), false, "superseded head");
+  eq(eligible([]), false, "plain cancellation");
+  eq(eligible([{ failedSteps: ["Every quality lane succeeded"] }]), false, "aggregate alone");
+
   if (failures) {
     console.error(`\n${failures} self-check(s) failed`);
     process.exit(1);
@@ -997,6 +1024,18 @@ if (isMain()) {
     console.log(
       `auto-park: run ${runId} (PR #${prNumber}) failed ONLY in setup/infra steps — verdict never ran, NOT parking. See ${runUrl}`,
     );
+    process.exit(0);
+  }
+  if (runJson.conclusion === "cancelled") {
+    const base = baseShaFromQueueBranch(runJson.head_branch);
+    if (!base) throw new Error("Missing queue base");
+    const api = (path, filter) => gh(["api", "repos/" + REPO + "/" + path, "--jq", filter]).trim();
+    const parents = JSON.parse(api("commits/" + runJson.head_sha, "[.parents[].sha]"));
+    const comparison = api("compare/" + base + "...main", ".status");
+    const head = api("pulls/" + prNumber, 'select(.state == "open") | .head.sha');
+    if (attributableCancellation(failedDetails, parents, base, head, comparison)) {
+      await park(prNumber, failedDetails, runUrl);
+    } else console.log("auto-park: cancellation lacks an attributable current failure, skipping.");
     process.exit(0);
   }
   // #3914 — park EVERY PR in the failed group, not just the ref-named one. A
