@@ -107,3 +107,11 @@ count.
 catch (now the named abort again); the `length` conversion still decided for functions alone (fixed); a second callable test
 in `dynamic-prototype-methods.ts` (now `callable`); `proxyConstruct` too long (split). Kept: `typeof` walks to the
 innermost target itself, because it needs that target's kind and not only whether it is callable.
+
+**Second review (Session O, 2026-12-22, 244 programs against node).** One new wrong answer, fixed: `bind` did not ask its
+target's [[GetPrototypeOf]] (§10.4.1.3 step 1), so a proxy's trap never ran and the bound function of a derived class had
+the wrong [[Prototype]]. `bind` now asks first and links a function. A trap that answers `null` or an object that is no
+function is a named abort: the realm links a function to a function only. The bound function of a generator function still
+has %Function.prototype%, as before. In a program with `Proxy` or a derived class `bind` grows by 1,769 bytes; without
+either it is the same. A proxy as the newTarget of an ordinary constructor (`Reflect.construct` in a `construct` trap) is
+a TypeError on the base too: issue 8645.

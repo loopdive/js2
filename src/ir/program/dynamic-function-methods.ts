@@ -16,11 +16,18 @@ import {
   IR_CLOSURE_BIND,
 } from "../core/closure-invocation-callables.js";
 import type { BuiltinCall, Call } from "./builtin-method-algorithms.js";
-import { functionPrototypeMethodId, type FunctionPrototypeMethod } from "./builtin-prototype-keys.js";
+import {
+  FUNCTION_PROTOTYPE_ID,
+  GENERATOR_FUNCTION_PROTOTYPE_ID,
+  functionPrototypeMethodId,
+  type FunctionPrototypeMethod,
+} from "./builtin-prototype-keys.js";
 import {
   bindsFunctions,
   boundFunctionTest,
+  builtinMethodChain,
   functionMethodTest,
+  identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import { byProxy, objectStatic, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -41,6 +48,7 @@ import { nonNegative } from "./dynamic-number-steps.js";
 import {
   IS_OBJECT,
   MEMBER_ACCESS_ARM,
+  holdsFamily,
   objectKinds,
   type CarrierKind,
   type LegalizationProgram,
@@ -195,24 +203,64 @@ function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId):
 }
 
 /**
- * §20.2.3.2 Function.prototype.bind(thisArg, ...args): BoundFunctionCreate of `this` with the call's arguments, whose
- * own `length` (steps 4–6) and `name` (steps 7–9) the realm seeds ({@link seedBoundFunction}; a bound function has
+ * §20.2.3.2 Function.prototype.bind(thisArg, ...args): BoundFunctionCreate of `this` with the call's arguments, which
+ * takes the target's [[Prototype]] first ({@link targetPrototype}), whose own `length` (steps 4–6) and `name` (steps 7–9) the realm seeds ({@link seedBoundFunction}; a bound function has
  * no [[Construct]] of its own here).
  */
 function bind(b: ObjectStaticBuilders, call: CallerCall, result: IrValueId): IrInstr[] {
   const { argumentVector: vector } = call;
   const create: Arm = (r) => {
     const [bound, length, name, nameValue] = Array.from({ length: 4 }, b.fresh);
+    const prototype = targetPrototype(b, call);
     return [
+      ...prototype.instrs,
       closureCall(IR_CLOSURE_BIND, [call.receiver, vector], bound),
       ...boundLength(b, call, vector, length),
       ...boundName(b, call, name),
       carried(name, nameValue),
       ...seedBoundFunction(b, bound, nameValue, length),
-      carried(bound, r),
+      ...prototype.linked(bound)(r),
     ];
   };
   return whereCallable(b, call, create, result);
+}
+
+/**
+ * (#8602) §10.4.1.3 step 1: the [[GetPrototypeOf]] of `bind`'s target, and `linked`, the bound function with it. Only a
+ * proxy and a derived class may answer another than %Function.prototype%, which every fresh function has. The realm
+ * links a function to a function; any other prototype is the run-time abort, but for a generator function's, whose
+ * bound function keeps %Function.prototype%.
+ */
+function targetPrototype(
+  b: ObjectStaticBuilders,
+  { instr, receiver }: CallerCall,
+): { readonly instrs: IrInstr[]; readonly linked: (bound: IrValueId) => Arm } {
+  const derived = b.program.objects.derivedClasses === true;
+  const answered =
+    (bound: IrValueId): Arm =>
+    (r) => [carried(bound, r)];
+  if (!derived && !b.admitted.includes("proxy")) return { instrs: [], linked: answered };
+  const prototype = b.fresh();
+  const implicit = [
+    FUNCTION_PROTOTYPE_ID,
+    ...(holdsFamily(b.program, "generator") ? [GENERATOR_FUNCTION_PROTOTYPE_ID] : []),
+  ];
+  const other =
+    (bound: IrValueId) =>
+    (kind: CarrierKind, r: IrValueId): IrInstr[] =>
+      derived && kind === "function"
+        ? [realmCall("js.object.link-constructor-heritage", [bound, prototype]), carried(bound, r)]
+        : b.abort(instr, "bind of a function whose [[Prototype]] is not Function.prototype", r);
+  return {
+    instrs: objectStatic(b, instr, "getPrototypeOf", [receiver], prototype),
+    linked: (bound) =>
+      builtinMethodChain(
+        b,
+        implicit.map((id) => () => identityTest(b, instr, id, prototype, answered(bound))),
+        (r) => b.answeringProxies.kindChain(instr, prototype, r, other(bound), b.kinds.kindsOf(prototype), CARRIER),
+        CARRIER,
+      ),
+  };
 }
 
 /**

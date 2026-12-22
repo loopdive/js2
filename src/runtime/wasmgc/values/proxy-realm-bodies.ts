@@ -66,7 +66,8 @@ export const buildProxySlotDefinition = (proxyTypeIdx: number, field: keyof type
 
 /**
  * (#8602) `(externref) -> i32`: IsCallable(param 0). `isFunction` answers for a value that is no proxy; a proxy has
- * [[Call]] where its target has it (§10.5.14 step 7), so param 0 walks to the innermost target first.
+ * [[Call]] where its target has it (§10.5.14 step 7), so param 0 walks to the innermost target first. The realm's own
+ * functions (ToPropertyDescriptor) ask it, which cannot call the program's walk (`proxyBase`).
  */
 export const buildProxyCallableDefinition = (proxyTypeIdx: number, isFunction: readonly Instr[]): Definition => ({
   locals: [],
