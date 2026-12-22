@@ -58,6 +58,7 @@ import {
 import { lowerArrayTailRead } from "./arrays/array-tail-lowering.js";
 import { carrierOperand } from "./functions/function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
+import { vectorNumberForUser, type VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
 import { expressionIsDefinitelyBoolean } from "./numeric/definitely-boolean-expression.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
@@ -1000,6 +1001,7 @@ export interface IrFromAstResolver
   ensureNativeMapStorageType?(): IrType | undefined;
   /** Shared binding inference, settled before the initializer is lowered. */
   localNeedsDynamicCarrier?(declaration: ts.VariableDeclaration): boolean;
+  vectorNumberStaysDynamic?: VectorNumberResolver["vectorNumberStaysDynamic"];
   /**
    * The backend's plan for a `String.prototype` call (`string-method-surface.ts`),
    * the helper picked for the receiver's proven encoding. `null`: the backend
@@ -5045,9 +5047,9 @@ function lowerAwaitExpression(expr: ts.AwaitExpression, cx: LowerCtx, hint: IrTy
 function lowerExpr(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerExpr(expr, cx, hint));
-  if (cx.logicalVectorTypes === undefined) return lowerExprUnchecked(expr, cx, hint);
+  const value = vectorNumberForUser(lowerExprUnchecked(expr, cx, hint), expr, cx);
+  if (cx.logicalVectorTypes === undefined) return value;
   const fact = cx.logicalVectorTypes.get(expr);
-  const value = lowerExprUnchecked(expr, cx, hint);
   const actual = cx.builder.typeOf(value);
   if (fact !== undefined || actual.kind === "vec") {
     if (!fact || !irTypeEquals(actual, fact))

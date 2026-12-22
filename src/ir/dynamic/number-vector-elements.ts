@@ -11,7 +11,7 @@ import type { EmptyArrayInferenceResult } from "../arrays/array-element-inferenc
 import { type LocalArray, leastLengthBefore } from "../arrays/array-length-proof.js";
 import { countedLoopProvesElementRead } from "../control-flow/fixed-literal-loop-proof.js";
 
-/** The literals and names that may hold one array, as the inference groups them. */
+/** The literals and names that may hold one array, as the inference groups them: by the text of a name. */
 export type VectorGroup = EmptyArrayInferenceResult;
 
 export interface VectorGroups {
@@ -42,13 +42,19 @@ export function vectorElements({ oracle, groupOf, bodyOf }: VectorGroups): Vecto
     const range = staticIntegerRange({ oracle }, element.argumentExpression);
     return range !== undefined && range.min >= 0 ? range.max : Infinity;
   };
-  /** Every name of the group is initialized once, by another one or by the literal. */
+  /** The declaration that allocates the vector. Every name of one is initialized once, by another name or the literal. */
+  const allocationOf = (vector: ts.Expression): ts.VariableDeclaration => {
+    const declaration = oracle.variableDeclarationOf(skipOuterExpressions(vector))!;
+    const value = skipOuterExpressions(declaration.initializer!);
+    return ts.isIdentifier(value) ? allocationOf(value) : declaration;
+  };
   const arrayOf = (vector: ts.Expression): LocalArray => {
-    const allocation = oracle.variableDeclarationOf(skipOuterExpressions(vector))!;
-    const value = skipOuterExpressions(allocation.initializer!);
-    if (ts.isIdentifier(value)) return arrayOf(value);
-    const group = groupOf(value);
-    return { allocation, isReceiver: (expression) => groupOf(expression) === group };
+    const group = groupOf(vector);
+    const allocation = allocationOf(vector);
+    // Two blocks may each declare the name for an array of their own: the inference groups by the name's text.
+    const isReceiver = (expression: ts.Expression): boolean =>
+      groupOf(expression) === group && allocationOf(expression) === allocation;
+    return { allocation, isReceiver };
   };
   const isBelowLength = (element: ts.ElementAccessExpression, distance: number): boolean =>
     countedLoopProvesElementRead(element) ||

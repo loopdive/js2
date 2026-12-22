@@ -35,7 +35,7 @@ import {
 } from "../modules/module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { heterogeneousAssignmentRetypesModuleBinding } from "../modules/heterogeneous-module-bindings.js";
-import { yieldsRight } from "../analysis/carrier-expression.js";
+import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
 import { isModuleInitGlobalDeclaration } from "../modules/module-init-vars.js";
 import type {
@@ -46,7 +46,7 @@ import type {
 import { realmConstantRead } from "../realm/realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
 import { sourceNumberVectors, type SourceNumberVectors } from "./source-number-vectors.js";
-import { vectorFedPlaces } from "./vector-fed-places.js";
+import { vectorNumberStaysDynamic } from "./vector-number-uses.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
@@ -68,22 +68,18 @@ export interface SourceDynamicProvenance {
   readonly bindingHomes: Required<Pick<IrModuleBindingResolverOptions, "scriptVarHome" | "lexicalHome">>;
   /** The value of `expression` may be the dynamic value. */
   readonly carries: Carries;
-  /** (#8369) A number vector feeds the function's result, which is not always a number (`vector-fed-places.ts`). */
-  readonly mixesResult: (declaration: ts.FunctionDeclaration) => boolean;
   /** (#7354 L0b, #7687) The resolver's `localNeedsDynamicCarrier` (`source-dynamic-locals.ts`). */
   readonly localNeedsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
   /** (#8369) The program's number vectors: the empty array literals the realm does not own. */
   readonly numberVectors: SourceNumberVectors;
+  /** (#8369) The resolver's question about a number out of one (`vector-number-uses.ts`). */
+  readonly vectorNumberStaysDynamic: (expression: ts.Expression) => boolean;
 }
-
-/** What the result contract of a function asks of the values it returns. */
-export type ReturnedValues = Pick<SourceDynamicProvenance, "carries" | "mixesResult">;
 
 /**
  * The provenance of a program of `sourceFiles`, over its `startupSources` (see `irOwnedScriptVarHome`); `pristine` is
  * the program's `pristineBuiltinGlobal`, over every source. Without a `dynamicCarrier` on the lane no `var` gets the dynamic
- * home. `resultIsDynamic` is the unannotated-result contract, which asks `carries` of each returned value and
- * `mixesResult` of them all;
+ * home. `resultIsDynamic` is the unannotated-result contract, which asks `carries` of each returned value;
  * `parameterIsDynamic` the parameter contract.
  */
 export function sourceDynamicProvenance(
@@ -98,7 +94,7 @@ export function sourceDynamicProvenance(
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
   entrySource: ts.SourceFile | undefined,
   readsScriptVarProperty: ((node: ts.Identifier) => boolean) | undefined,
-  resultIsDynamic: (declaration: ts.FunctionDeclaration, returned: ReturnedValues) => boolean,
+  resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
   parameterIsDynamic: (declaration: ts.SignatureDeclaration, parameter: ts.ParameterDeclaration) => boolean,
 ): SourceDynamicProvenance {
   const typeOracle = oracle ?? checkerOracleOf(checker);
@@ -158,11 +154,9 @@ export function sourceDynamicProvenance(
     once(homes, declaration, "dynamic", () => classify(declaration));
   const locals = sourceDynamicLocals(
     checker,
-    typeOracle,
     dynamicCarrier,
     (initializer) => walk(initializer, "in-function"),
     (write) => storeCarries(write, "in-function"),
-    (declaration) => vectorFed.mixesLocal(declaration),
   );
   // from-ast is the authority on a local's first value: an unannotated local it does not widen holds the dynamic
   // value exactly when that value may be it; one without an initializer (a catch binding too) starts as `undefined`.
@@ -204,7 +198,7 @@ export function sourceDynamicProvenance(
   const callCarries = (call: ts.CallExpression): boolean => {
     const callee = sourceFunctionCallee(checker, call);
     if (callee === undefined) return true;
-    return once(results, callee, true, () => resultIsDynamic(callee, { carries, mixesResult: vectorFed.mixesResult }));
+    return once(results, callee, true, () => resultIsDynamic(callee, carries));
   };
   // (#8049) What the dispatcher answers, as far as a function shows: a member of a receiver that may be the dynamic
   // value, and the result of any method call but a typed receiver's, which a built-in method answers through the
@@ -227,7 +221,10 @@ export function sourceDynamicProvenance(
         syntacticAnnotation(declaration) !== undefined)
     );
   };
-  const walk = (expression: ts.Expression, question: Question): boolean => {
+  const walk = (expression: ts.Expression, question: Question): boolean =>
+    staysDynamic(expression) || valueCarries(expression, question);
+  /** The value may be the dynamic value for a user that takes a number out of a number vector typed. */
+  const valueCarries = (expression: ts.Expression, question: Question): boolean => {
     const node = skipOuterExpressions(expression);
     // (#7806) TypeScript 5.9.3 throws typing a late-bound expando function on a Script global
     // (`pp[Symbol.iterator] = function …`) or its assignment, so neither is asked: an `=` or `,` evaluates to its right
@@ -238,7 +235,8 @@ export function sourceDynamicProvenance(
     if (!isFunctionOrClassExpression(node) && checker.getTypeAtLocation(node) === any) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
-    if (ts.isBinaryExpression(node)) return binaryCarries(node, question);
+    if (ts.isBinaryExpression(node))
+      return yieldsOperandOrSum(node) && (walk(node.left, question) || walk(node.right, question));
     // (#7350 B3a) A constant a realm constructor holds (`Number.MAX_VALUE`) is folded to its number.
     if (ts.isPropertyAccessExpression(node) && realmConstantRead(node, pristine) !== undefined) return false;
     if (question === "in-function") return isRealmValue(node) || dispatcherResult(node);
@@ -259,23 +257,6 @@ export function sourceDynamicProvenance(
         return true;
     }
   };
-  const binaryCarries = (node: ts.BinaryExpression, question: Question): boolean => {
-    switch (node.operatorToken.kind) {
-      // The value is one of the operands (`||`, `&&`, `??` and their assignments) or a dynamic `+` of them.
-      case ts.SyntaxKind.BarBarToken:
-      case ts.SyntaxKind.AmpersandAmpersandToken:
-      case ts.SyntaxKind.QuestionQuestionToken:
-      case ts.SyntaxKind.BarBarEqualsToken:
-      case ts.SyntaxKind.AmpersandAmpersandEqualsToken:
-      case ts.SyntaxKind.QuestionQuestionEqualsToken:
-      case ts.SyntaxKind.PlusToken:
-      case ts.SyntaxKind.PlusEqualsToken:
-        return walk(node.left, question) || walk(node.right, question);
-      default:
-        // Every other binary operator answers a number, a BigInt or a Boolean.
-        return false;
-    }
-  };
   const carries: Carries = (expression) => walk(expression, "may-carry");
   const otherWrites = (name: ts.Identifier): readonly IdentifierWrite[] | undefined => {
     const writes = preparedOtherWrites(checker, name);
@@ -287,20 +268,27 @@ export function sourceDynamicProvenance(
           sourceFiles,
           oracle: typeOracle,
           // A vector's answer is memoised, so it must not rest on what is assumed of one `var`'s own stores.
-          carries: (expression) => answeringOwnStores(undefined, () => carries(expression)),
+          carries: (expression) => answeringOwnStores(undefined, () => valueCarries(expression, "may-carry")),
           otherWrites,
           isHoisted: (declaration) => isHoistedVar(declaration, checker),
         }
       : undefined,
   );
-  const vectorFed = vectorFedPlaces(typeOracle, numberVectors, otherWrites, (call) =>
-    sourceFunctionCallee(checker, call),
-  );
+  const staysDynamic = vectorNumberStaysDynamic({
+    oracle: typeOracle,
+    vectors: numberVectors,
+    otherWrites,
+    calleeOf: (call) => sourceFunctionCallee(checker, call),
+    parameterIsDynamic,
+    isTypedGlobal: (declaration) =>
+      isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads") && bindingHome(declaration) !== "dynamic",
+    isPristineGlobal: pristine,
+  });
   return {
     bindingHomes: { scriptVarHome: bindingHome, lexicalHome: bindingHome },
     carries,
-    mixesResult: vectorFed.mixesResult,
     numberVectors,
+    vectorNumberStaysDynamic: staysDynamic,
     localNeedsDynamicCarrier: (declaration) =>
       !isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads") && locals.storage(declaration).carrier,
   };
