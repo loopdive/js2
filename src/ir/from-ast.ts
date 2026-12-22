@@ -72,7 +72,7 @@ import {
   type StringMethodResult,
 } from "./strings/string-method-surface.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
-import { bindLexicalForInKey, forInDeclaration, type LexicalForInHead } from "./bindings/for-in-lexical.js";
+import { bindLexicalForInKey, forInDeclaration, type ForInHead } from "./bindings/for-in-lexical.js";
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
@@ -10896,10 +10896,10 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
   //    is inferred from the lowered value.
   const iterableV = lowerExpr(stmt.expression, cx, irVal({ kind: "externref" }));
   const iterableT = cx.builder.typeOf(iterableV);
-  // (#7839, #7953, #8113) A dynamic value iterates as the realm array it must be; its head is any declaration or
-  // assignment target. (#8129) A string iterates as one, on the carrier, by the realm's String iterator.
+  // Raw references also need synchronous GetIterator, including its TypeError for non-iterables.
+  const rawReference = !stmt.awaitModifier && isRawExternrefReceiver(iterableT, cx);
   if (
-    (iterableT.kind === "dynamic" || iterableT.kind === "string") &&
+    (iterableT.kind === "dynamic" || iterableT.kind === "string" || rawReference) &&
     functionObjects.onPreparedDynamicLane(cx.resolver)
   ) {
     const host = functionObjectLoweringHost(cx);
@@ -11096,13 +11096,12 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   });
 }
 
-/**
- * The for-in receiver on the dynamic carrier. (#7377) Without a selector (the Prepared producer) it may have a
- * concrete type, a typed script var's number for one: a boxed primitive reaches the key snapshot, which aborts.
- */
+/** Prepared receivers include raw references from compound expressions. */
 function forInReceiver(expression: ts.Expression, cx: LowerCtx): IrValueId {
   const value = lowerExpr(expression, cx, irDynamic());
   const type = cx.builder.typeOf(value);
+  if (functionObjects.onPreparedDynamicLane(cx.resolver) && isRawExternrefReceiver(type, cx))
+    return boxDynamicStoreOperand(value, expression, cx);
   const boxed = type.kind === "dynamic" ? value : boxConcreteToDynamic(value, type, expression, cx);
   if (boxed !== null && cx.builder.typeOf(boxed).kind === "dynamic") return boxed;
   throw new IrUnsupportedError(
@@ -11112,22 +11111,16 @@ function forInReceiver(expression: ts.Expression, cx: LowerCtx): IrValueId {
   );
 }
 
-/**
- * (#7377) A Prepared head writes its script binding or an existing writable local. A function's `var` declaration
- * must have joined function-entry hoisting. The ordinary selector can still issue a loop-private slot. (#8135) A
- * `var` or name head the active `with` records resolve writes through them (`throughRecords`).
- */
-function forInHead(
-  stmt: ts.ForInStatement,
-  cx: LowerCtx,
-): {
-  readonly name: ts.Identifier;
-  readonly target: IdentifierWriteTarget | undefined;
-  readonly lexical?: LexicalForInHead;
-  readonly throughRecords?: true;
-} {
+/** A Prepared var uses script or hoisted storage. A with record takes precedence. */
+function forInHead(stmt: ts.ForInStatement, cx: LowerCtx): ForInHead<IdentifierWriteTarget> {
   const init = stmt.initializer;
   const headName = ts.isVariableDeclarationList(init) ? init.declarations[0]?.name : init;
+  if (
+    ts.isVariableDeclarationList(init) &&
+    init.declarations[0]?.initializer &&
+    (cx.moduleBindings || cx.objectEnvironment)
+  )
+    demoteToLegacy("body-shape-rejected", "for-in initializer requires a hoisted function var");
   if (
     cx.objectEnvironment &&
     headName &&
@@ -11148,8 +11141,11 @@ function forInHead(
         hoisting.isHoistedVar(declaration, cx.checker) &&
         binding &&
         hoisting.isDynamicForInBinding(binding)
-      )
+      ) {
+        // Annex B initializes a function var before the receiver, even on an empty enumeration.
+        if (declaration.initializer) lowerIdentifierAssignment(name, declaration.initializer, cx);
         return { name, target: { kind: "scope", binding } };
+      }
       throw new IrUnsupportedError(
         "body-shape-rejected",
         "build",

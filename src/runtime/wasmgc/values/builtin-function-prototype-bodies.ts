@@ -220,7 +220,10 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
                     op: "if",
                     blockType: empty,
                     then: [
-                      ...derivedConstructorPrototype(d.derivedConstructorBag, [get(bag), { op: "any.convert_extern" }]),
+                      ...derivedConstructorPrototype(d.derivedConstructorBag, d.firstSlot, [
+                        get(bag),
+                        { op: "any.convert_extern" },
+                      ]),
                       set(cursor),
                       { op: "br", depth: 3 },
                     ],
