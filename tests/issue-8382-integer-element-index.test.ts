@@ -58,8 +58,8 @@ const UNPROVEN: Record<string, string> = {
 describe("#8382 integer element index", () => {
   it.each(Object.entries({ ...PROVEN, ...UNPROVEN }))("computes what JS computes for %s", async (_, body) => {
     // One program asserts a type, which the JS engine does not read.
-    const js = ts.transpile(`(() => { ${body} })()`, { target: ts.ScriptTarget.ESNext });
-    expect((await build(body)).value).toBe((0, eval)(js));
+    const js = ts.transpile(`function run() { ${body} }`, { target: ts.ScriptTarget.ESNext });
+    expect((await build(body)).value).toBe(new Function(`${js} return run();`)());
   });
 
   it.each([
