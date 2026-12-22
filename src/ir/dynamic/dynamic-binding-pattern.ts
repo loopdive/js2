@@ -7,14 +7,12 @@
 // it runs the iteration's steps (`dynamic-iteration.ts`), which close the iterator. (#8113) An assignment pattern
 // (§13.15.5) runs the same walk over its own shape (`destructuring-pattern-shape.ts`). from-ast owns the leaves'
 // references and stores and the lowering of an initializer or a computed key.
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../../shared/contracts/dynamic-for-of-helper.js";
 import { ts } from "../../ts-api.js";
 import type { BindingLeaf } from "../bindings/binding-pattern-plan.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import { irRuntimeFuncRef } from "../callable-bindings.js";
-import { emitDefineDataProperty } from "../objects/define-data-property.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import {
   type AssignmentPattern,
   assignmentPatternShape,
@@ -193,17 +191,11 @@ function arrayRest(steps: PatternSteps, from: number, builder: IrFunctionBuilder
     condValue = steps.step(position);
   });
   const body = builder.collectBodyInstrs(() => {
-    const key = builder.emitDynToString(builder.emitBox(builder.emitSlotRead(count), irDynamic(JS_TAG_IDS.NumberF64)));
-    // Keep the index string and its conversion in one generator helper. Only the
-    // external reference needs to survive the iterator value read.
-    const keyRef = builder.emitCoerceToExternref(key);
-    const value = steps.value(position);
-    emitDefineDataProperty(
-      builder,
-      builder.emitCoerceToExternref(rest),
-      keyRef,
-      builder.emitCoerceToExternref(value),
-      FULL_DATA_DESCRIPTOR,
+    const value = builder.emitCoerceToExternref(steps.value(position));
+    builder.emitCall(
+      irIntrinsicFuncRef("js.object.create-index"),
+      [builder.emitCoerceToExternref(rest), builder.emitSlotRead(count), value],
+      null,
     );
   });
   const update = builder.collectBodyInstrs(() => {

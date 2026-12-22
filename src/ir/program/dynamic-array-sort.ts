@@ -11,17 +11,16 @@ import {
   appendAt,
   deleteOrThrow,
   emptyArray,
-  getIndex,
-  indexKey,
   presentElement,
   setOrThrow,
   STRING_ELEMENTS,
   type ElementsOf,
 } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { INDEX, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { mergeSort, type SortAfter } from "./dynamic-merge-sort.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { callbackCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { i32Const } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 
@@ -99,23 +98,15 @@ function sortElements(
   const listed = b.slot(`${METHOD} item count`, INDEX);
   const append = (value: IrValueId): IrInstr[] => appendAt(b, listed, list, value);
   const collect = (index: IrValueId): IrInstr[] => {
-    const key = b.fresh();
-    if (order.skipsHoles) return [...indexKey(b, index, key), ...presentElement(b, object, key, append)];
+    if (order.skipsHoles) return presentElement(b, object, index, append);
     const value = b.fresh();
-    return [...getIndex(b, object, index, value), ...append(value)];
+    return [getIndex(object, index, value), ...append(value)];
   };
   const writeBack = (index: IrValueId): IrInstr[] => {
-    const [key, value] = [b.fresh(), b.fresh()];
-    return [
-      ...indexKey(b, index, key),
-      ...getIndex(b, sorted, index, value),
-      ...setOrThrow(b, METHOD, object, key, value),
-    ];
+    const value = b.fresh();
+    return [getIndex(sorted, index, value), ...setOrThrow(b, METHOD, object, index, value)];
   };
-  const removeHole = (index: IrValueId): IrInstr[] => {
-    const key = b.fresh();
-    return [...indexKey(b, index, key), ...deleteOrThrow(b, METHOD, object, key)];
-  };
+  const removeHole = (index: IrValueId): IrInstr[] => deleteOrThrow(b, METHOD, object, index);
   return [
     ...emptyArray(b, list),
     numberConst(0, zero),

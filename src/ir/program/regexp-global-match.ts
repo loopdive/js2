@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, typeError } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { indexKey } from "./dynamic-array-like.js";
+import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { positions, stringLength } from "./string-positions.js";
 import { holdsLiteral } from "./string-operands.js";
@@ -88,7 +87,6 @@ export function globalMatch(
     keyText,
     last,
     array,
-    word,
     one,
     match,
     missing,
@@ -99,13 +97,11 @@ export function globalMatch(
     length,
     empty,
     index,
-    key,
     next,
     size,
     any,
-  ] = Array.from({ length: 21 }, b.fresh);
+  ] = Array.from({ length: 19 }, b.fresh);
   const slot = b.slot("global match count", { kind: "f64" });
-  const first = getNamed(b, match, "0", element);
   return [
     ...body,
     { kind: "binary", op: "i32.or", lhs: u, rhs: v, result: unicode, resultType: BOOLEAN },
@@ -115,7 +111,6 @@ export function globalMatch(
     carried(keyText, last),
     ...setLastIndex(b, regexp, last, boxed),
     realmCall("js.object.create-array", [zero], array),
-    numberConst(FULL_DATA_DESCRIPTOR, word),
     numberConst(1, one),
     writeSlot(slot, zero),
     {
@@ -127,13 +122,11 @@ export function globalMatch(
       ],
       condValue: hit,
       body: [
-        ...first.instrs,
-        first.get,
+        getIndex(match, zero, element),
         ...b.stringOf(instr, element, text),
         carried(text, boxedText),
         readSlot(slot, index),
-        ...indexKey(b, index, key),
-        realmCall("js.object.define-data", [array, key, boxedText, word]),
+        createIndex(array, index, boxedText),
         stringLength(text, length),
         { kind: "binary", op: "f64.eq", lhs: length, rhs: zero, result: empty, resultType: BOOLEAN },
         statementIf(empty, advance(b, instr, regexp, subject, unicode)),

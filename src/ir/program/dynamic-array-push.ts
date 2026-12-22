@@ -3,7 +3,6 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   arrayLikeReceiver,
-  indexKey,
   lengthOfArrayLike,
   setLength,
   setOrThrow,
@@ -35,11 +34,10 @@ export function arrayPush(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
       const [length, count, end, max, fits] = Array.from({ length: 5 }, b.fresh);
       const read = lengthOfArrayLike(b, instr, object, length);
       const setAt = (position: IrValueId, value: IrValueId): IrInstr[] => {
-        const [index, key] = [b.fresh(), b.fresh()];
+        const index = b.fresh();
         return [
           { kind: "binary", op: "f64.add", lhs: length, rhs: position, result: index, resultType: F64 },
-          ...indexKey(b, index, key),
-          ...setOrThrow(b, METHOD, object, key, value),
+          ...setOrThrow(b, METHOD, object, index, value),
         ];
       };
       const setArguments = (): IrInstr[] => {
