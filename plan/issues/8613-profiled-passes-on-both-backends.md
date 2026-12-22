@@ -59,3 +59,49 @@ One merge of 9afc01cf66, no second runtime and no pass that knows its backend.
 - The tests of the merged modules of both stacks pass. No program of `benchmarks/suites` is slower than before.
 - Code quality: one pass pipeline and one runtime; no condition on the backend in a pass; the walkers of instructions
   serve neutral and GC bodies with one implementation.
+
+## Result
+
+2026-12-22, Node 25.9.0, Apple silicon, machine under load. "Ours" is eab8e6d9cd, "theirs" 9afc01cf66.
+
+**Acorn parses itself** (ms of thread CPU, median of 30 of 40 rounds in turns, without `wasm-opt` and without a profile;
+theirs and the merge take the text at run time, ours holds it as a constant)
+
+| | first run | second run |
+|---|---|---|
+| WasmGC, ours | 27.67 | 35.72 |
+| WasmGC, theirs | 13.51 | 16.56 |
+| WasmGC, merged | 13.63 | 17.08 |
+| linear, ours | 28.98 | 36.50 |
+| linear, merged | 14.75 | 18.27 |
+| V8 | 4.98 | 6.13 |
+
+The passes halve the time on linear memory as they do on WasmGC. Without a profile, linear memory is about 8 % behind.
+
+**Memory over held results** (MB after 16 trees are held and after they are released, three times; for WasmGC the whole
+heap of the process)
+
+| | start | held | released | held | released | held | released |
+|---|---|---|---|---|---|---|---|
+| WasmGC | 200 | 274 | 201 | 274 | 201 | 274 | 201 |
+| linear | 17 | 113 | 113 | 193 | 193 | 289 | 289 |
+
+Linear memory gives back what a call leaves behind (#8513), but not what a global held and released.
+
+**Benchmarks** (`benchmarks/suites`, ours to merged, ratio of the time)
+
+- WasmGC 0.40 to 1.02, linear 0.48 to 1.08. String methods gain most: `startsWith`-`endsWith` 0.52 and 0.48, `trim` 0.57 and
+  0.64, `replace` 0.66 and 0.74.
+- `string/concat-short` is slower on linear memory, 0.061 to 0.065 ms in 81 blocks. Open.
+
+**Correct**: Acorn 23/23 files and 2/2 API cases on both backends, 540 functions named `__views` in either module.
+
+One mistake of the conversion turned an optimization off without failing the corpus: a match on a cast that takes null
+(`ref.cast_null`) had become one on a cast that does not. `tests/prepared-nested-cursor.test.ts` found it. All other matches on
+casts and tests were compared with the original one by one.
+
+### Left
+
+- `outline-cold-regions.ts` works on the finished module of either backend, so it belongs next to `src/wasm/physical/`. It
+  uses three helpers of passes in `src/backend/wasmgc/program/`, which move with it once both stacks have landed.
+- Measure with the profiles of inlining and branches on both backends.

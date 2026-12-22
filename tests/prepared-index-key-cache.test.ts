@@ -153,7 +153,7 @@ it("reuses bounded unsigned index strings and lazily caches their canonical hash
     expect(hashField(again)).toBe(cached ? canonical : 1);
     expect(hash(again)).toBe(canonical & 0x7fffffff);
   }
-  expect(key(16)).not.toBe(key(17));
+  expect(Object.is(key(16), key(17))).toBe(false);
 });
 
 it("reuses private earlier WTF-16 literals in the small index-key cache", async () => {
