@@ -21,14 +21,17 @@ it("only the exact text of an integer up to 2^53 - 1 is an index", () => {
     expect(integerIndexOf(text), text).toBeUndefined();
 });
 
-agrees(
-  "a computed key: read, `in`, write, compound assignment, increment and delete on each kind of object",
-  `function show(value) {
+/** A value as text that tells -0 from 0 and a string from a number. */
+const SHOW = `function show(value) {
   if (value === undefined) return "undefined";
   if (typeof value === "number") return value === 0 && 1 / value < 0 ? "-0" : String(value);
   return typeof value + " " + String(value);
 }
-function attempt(run) {
+`;
+
+agrees(
+  "a computed key: read, `in`, write, compound assignment, increment and delete on each kind of object",
+  `${SHOW}function attempt(run) {
   try { return show(run()); } catch (error) { return error instanceof TypeError ? "TypeError" : "thrown " + String(error); }
 }
 var numbers = [0, 15, 16, 2147483648, 4294967294, 4294967295, 4294967296, 9007199254740991, 9007199254740992, -0, 1.5, -1, NaN, Infinity];
@@ -94,24 +97,30 @@ function log(name, run) {
 }
 `;
 
-agrees(
-  "constant keys, primitives, sloppy arguments, strict failures, inherited accessors and evaluation order",
-  `${LOG}function list(o) { return Object.keys(o).map(function (k) { return k + "=" + String(o[k]); }).join(); }
+const ACCESS = `function list(o) { return Object.keys(o).map(function (k) { return k + "=" + String(o[k]); }).join(); }
 function same(v) { return v; }
 function read(o, k) { return o[k]; }
 function first(o) { return o[0]; }
 function third(o) { return o[2]; }
 function write(o, k, v) { "use strict"; o[k] = v; return o[k]; }
 function converted(name, v) { var o = {}; o.valueOf = function () { trace += " " + name; return v; }; return o; }
-log("array", function () { var a = [1, 2]; a[0] = "x"; a["1"] += "y"; a[4294967295] = "far"; a[4294967294] = "last"; a["01"] = "text"; a[-0] += "z"; return [a[0], a["0"], a["01"], a[4294967295], a.length, list(a), 1 in a, 2 in a, "1" in a, 4294967294 in a, delete a[1], 1 in a, a[1]].join(); });
+`;
+
+agrees(
+  "constant keys on arrays, objects, strings, primitives, sloppy arguments and TypedArrays",
+  `${LOG}${ACCESS}log("array", function () { var a = [1, 2]; a[0] = "x"; a["1"] += "y"; a[4294967295] = "far"; a[4294967294] = "last"; a["01"] = "text"; a[-0] += "z"; return [a[0], a["0"], a["01"], a[4294967295], a.length, list(a), 1 in a, 2 in a, "1" in a, 4294967294 in a, delete a[1], 1 in a, a[1]].join(); });
 log("object", function () { var o = {}; o[2] = 1; o["1"] = 2; o[1.5] = 3; o[-1] = 4; o["1.0"] = 5; o[9007199254740991] = 6; o[9007199254740992] = 7; o[2]++; o["1"] *= 4; --o[1.5]; return [list(o), o["2"], o[1], o["1.5"], 2 in o, 3 in o, delete o[2], delete o["1"], list(o)].join(); });
 log("string object", function () { var s = new String("abc"); s[5] = "five"; return [s[0], s["1"], s[3], s[5], 1 in s, 3 in s, 5 in s, "2" in s, delete s[5], s[5]].join(); });
 log("string object write", function () { "use strict"; var s = new String("abc"); s[0] = "x"; return s[0]; });
 log("string object delete", function () { "use strict"; var s = new String("abc"); return delete s[0]; });
 log("primitives", function () { Object.prototype[7] = "seven"; var r = [first("abc"), third("abc"), third("ab"), first(5), first(true), read("abc", 1), read("abc", 3), read("abc", 7)].join(); delete Object.prototype[7]; return r; });
 log("arguments", function () { function f(a, b) { arguments[0] = "w"; b = "v"; arguments[2] = "u"; return [a, arguments[1], arguments[2], arguments[3], 0 in arguments, 3 in arguments, arguments.length, delete arguments[0], arguments[0], a].join(); } return f(1, 2); });
-log("typed", function () { var t = same(new Uint8Array(3)); t[0] = 257; t[1] = "5"; t[2] = converted("value", 9); t[3] = converted("past", 9); t["1"] += 1; t["-0"] = 4; t["1.0"] = 6; var i = 1; t[i] = "8"; t[i] += "1"; t[4294967296] = "4"; write(t, 0, converted("computed", 7)); write(t, 4294967296, converted("far", 7)); write(t, -1, converted("negative", 7)); write(t, 1.5, converted("half", 7)); return [t[0], t[1], t[2], t[3], 1 in t, 3 in t, t["1.0"]].join(); });
-log("typed frozen index", function () { "use strict"; var t = new Uint8Array(1); return delete t[0]; });
+log("typed", function () { var t = same(new Uint8Array(3)); t[0] = 257; t[1] = "5"; t[2] = converted("value", 9); t[3] = converted("past", 9); t["1"] += 1; t["-0"] = 4; t["1.0"] = 6; var i = 1; t[i] = "8"; t[i] += "1"; t[4294967296] = "4"; write(t, 0, converted("computed", 7)); write(t, 4294967296, converted("far", 7)); write(t, -1, converted("negative", 7)); write(t, 1.5, converted("half", 7)); return [t[0], t[1], t[2], t[3], 1 in t, 3 in t, t["1.0"]].join(); });`,
+);
+
+agrees(
+  "strict and sloppy failures, inherited accessors",
+  `${LOG}${ACCESS}log("typed frozen index", function () { "use strict"; var t = new Uint8Array(1); return delete t[0]; });
 log("typed absent delete", function () { "use strict"; var t = new Uint8Array(1); return delete t[5]; });
 log("frozen", function () { "use strict"; var a = Object.freeze([1]); a[0] = 2; return a; });
 log("frozen delete", function () { "use strict"; var a = Object.freeze([1]), i = 0; return delete a[i]; });
@@ -119,8 +128,12 @@ log("frozen sloppy", function () { var a = Object.freeze([1]), i = 0; a[i] = 2; 
 log("fixed length", function () { "use strict"; var a = [1]; Object.defineProperty(a, "length", { writable: false }); var i = 1; a[i] = 2; return a; });
 log("getter only", function () { "use strict"; var o = { get 0() { return "g"; } }, i = 0; o[i] = 1; return o; });
 log("inherited setter", function () { var p = { set 3(v) { trace += " set" + v + (this === o); }, get 3() { return "got"; } }, o = Object.create(p), i = 3; o[3] = "a"; o[i] = "b"; o[i] += "c"; return [o[3], list(o), 3 in o, i in o].join(); });
-log("call", function () { var a = [function (x) { return this === a && x; }], i = 0; return [a[0](5), a[i](6), a["0"](7)].join(); });
-log("order", function () { function step(n, v) { trace += " " + n; return v; } var a = [1, 2]; step("o", a)[step("k", 1)] = step("v", 9); step("o", a)[step("k", 0)] += step("v", 9); return a.join(); });
+log("call", function () { var a = [function (x) { return this === a && x; }], i = 0; return [a[0](5), a[i](6), a["0"](7)].join(); });`,
+);
+
+agrees(
+  "evaluation order, keys that are objects, null bases, Reflect, 'in', errors and 'for in'",
+  `${LOG}${ACCESS}log("order", function () { function step(n, v) { trace += " " + n; return v; } var a = [1, 2]; step("o", a)[step("k", 1)] = step("v", 9); step("o", a)[step("k", 0)] += step("v", 9); return a.join(); });
 log("undefined base read", function () { var u, i = 0; return u[i]; });
 log("undefined base constant", function () { var u; return u[0]; });
 log("null base write", function () { var u = null, i = 0; u[i] = 1; });
@@ -148,15 +161,15 @@ agrees(
 log("proxy constant", function () { var p = new Proxy({ 1: "one" }, handler); return [p[1], 1 in p, (p["2"] = 7), p[2]++, delete p[1], 1 in p].join(); });`,
 );
 
+const KEYS = `function keys(value) { return Object.keys(value).join(); }
+`;
+const HOLES = `function holes() { var a = [3, , 1, , 2]; a.name = "h"; return a; }
+function all(a) { var t = ""; for (var i = 0; i < a.length; i++) t += (Object.prototype.hasOwnProperty.call(a, i) ? show(a[i]) : "hole") + ";"; return t + a.length + keys(a); }
+`;
+
 agrees(
-  "the algorithms of Array.prototype: indexes up to 2^53 - 1, holes, accessors, read-only elements, a changing array",
-  `${LOG}function show(value) {
-  if (value === undefined) return "undefined";
-  if (typeof value === "number") return value === 0 && 1 / value < 0 ? "-0" : String(value);
-  return typeof value + " " + String(value);
-}
-function keys(value) { return Object.keys(value).join(); }
-// An array-like at the largest indexes, with accessors on itself and on its prototype.
+  "the algorithms of Array.prototype at indexes up to 2^53 - 1",
+  `${LOG}${SHOW}${KEYS}// An array-like at the largest indexes, with accessors on itself and on its prototype.
 function like() {
   var proto = { get 9007199254740989() { trace += "g"; return this.tag; }, set 9007199254740988(v) { trace += "s" + v; } };
   var object = Object.create(proto);
@@ -174,11 +187,12 @@ log("pop", function () { var o = like(); var v = Array.prototype.pop.call(o); re
 log("push at the end", function () { var o = like(); o.length = 9007199254740988; return Array.prototype.push.call(o, "a", "b"); });
 log("push past the end", function () { return Array.prototype.push.call(like(), 1); });
 log("slice", function () { var o = like(); return Array.prototype.slice.call(o, 9007199254740988).join("|"); });
-log("concat of a large start", function () { var o = like(); o[Symbol.isConcatSpreadable] = true; return [1].concat(o); });
-// Holes that a prototype fills, reads, writes and deletes of every algorithm.
-function holes() { var a = [3, , 1, , 2]; a.name = "h"; return a; }
-function all(a) { var t = ""; for (var i = 0; i < a.length; i++) t += (Object.prototype.hasOwnProperty.call(a, i) ? show(a[i]) : "hole") + ";"; return t + a.length + keys(a); }
-log("reverse", function () { return all(holes().reverse()); });
+log("concat of a large start", function () { var o = like(); o[Symbol.isConcatSpreadable] = true; return [1].concat(o); });`,
+);
+
+agrees(
+  "reads, writes and deletes of the algorithms over holes",
+  `${LOG}${SHOW}${KEYS}${HOLES}log("reverse", function () { return all(holes().reverse()); });
 log("sort", function () { return all(holes().sort()); });
 log("sort by", function () { return all(holes().sort(function (x, y) { return y - x; })); });
 log("map", function () { return all(holes().map(function (v, i, o) { return v * 10 + i + o.length; })); });
@@ -187,8 +201,12 @@ log("forEach", function () { var t = ""; holes().forEach(function (v, i) { t += 
 log("every", function () { return holes().every(function (v) { return v > 0; }); });
 log("some", function () { return holes().some(function (v, i) { return i === 1; }); });
 log("find", function () { return holes().find(function (v, i) { return i === 1; }); });
-log("findIndex", function () { return holes().findIndex(function (v) { return v === undefined; }); });
-log("reduce", function () { return holes().reduce(function (s, v, i) { return s + "," + v + "@" + i; }); });
+log("findIndex", function () { return holes().findIndex(function (v) { return v === undefined; }); });`,
+);
+
+agrees(
+  "reductions, copies and results of the algorithms over holes",
+  `${LOG}${SHOW}${KEYS}${HOLES}log("reduce", function () { return holes().reduce(function (s, v, i) { return s + "," + v + "@" + i; }); });
 log("reduceRight", function () { return holes().reduceRight(function (s, v, i) { return s + "," + v + "@" + i; }); });
 log("join", function () { return holes().join("-"); });
 log("toString", function () { return String(holes()); });
@@ -199,8 +217,12 @@ log("from", function () { return all(Array.from({ length: 3, 0: "a", 2: "c" }, f
 log("from iterated", function () { return all(Array.from(holes())); });
 log("of", function () { return all(Array.of(1, undefined, 3)); });
 log("Array()", function () { return all(new Array(1, 2, 3)) + all(new Array(2)); });
-log("spread rest", function () { var a, r; [a, ...r] = [1, 2, 3]; return a + all(r); });
-// An index accessor of Array.prototype is read through a hole, and no literal or result define calls it.
+log("spread rest", function () { var a, r; [a, ...r] = [1, 2, 3]; return a + all(r); });`,
+);
+
+agrees(
+  "an index accessor of Array.prototype is read through a hole, and no define calls it",
+  `${LOG}${SHOW}${KEYS}${HOLES}// An index accessor of Array.prototype is read through a hole, and no literal or result define calls it.
 Object.defineProperty(Array.prototype, "1", { configurable: true, get: function () { trace += "G"; return 100 + this.length; }, set: function (v) { trace += "S" + v; } });
 log("prototype getter", function () { return all(holes()) + holes().join("-"); });
 log("prototype getter reverse", function () { return all(holes().reverse()); });
@@ -209,8 +231,12 @@ log("prototype setter untouched", function () { return all([5, 6].concat([7, 8])
 log("prototype setter by push", function () { var a = [0]; a.push(9); return a.length + keys(a); });
 log("typed array from an iterable", function () { return new Float64Array(new Set([4, 5])).join(); });
 log("rest untouched", function () { var a, r; [a, ...r] = [1, 2, 3]; return all(r); });
-delete Array.prototype[1];
-// Frozen and read only elements.
+delete Array.prototype[1];`,
+);
+
+agrees(
+  "frozen and read-only elements, and a callback that changes the array",
+  `${LOG}${SHOW}${KEYS}${HOLES}// Frozen and read only elements.
 log("frozen reverse", function () { return Object.freeze([1, 2]).reverse(); });
 log("frozen pop", function () { return Object.freeze([1, 2]).pop(); });
 log("frozen push", function () { return Object.freeze([1, 2]).push(3); });
