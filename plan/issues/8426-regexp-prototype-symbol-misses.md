@@ -59,4 +59,12 @@ Criteria: the three programs above agree with node; no per-object special case i
 
 ## Result
 
-RESULT
+- Census on the Prepared path, real harness, 2026-12-22, on e823d9da10, 706 files: RegExp and the String methods that take
+  one, with 60 sampled files of Symbol, Date and TypedArray. 383 pass. All 348 that passed in an earlier census of this
+  stack still pass, and 6 pass that failed: `matchAll/regexp-matchAll-is-undefined-or-null.js`,
+  `replaceAll/getSubstitution-0x0024-0x003C.js`, `-0x0024N.js`, `-0x0024NN.js`, `replaceAll/searchValue-tostring-regexp.js`
+  and `staging/sm/String/IsRegExp.js`.
+- 31 of the 60 sampled files do not pass and had no earlier result. On the branch below (862f6014b7) all 31 fail as well.
+- Size: a program with a RegExp and `Symbol` grows by 296 bytes (89,448 to 89,744); one with a typed array and no `Symbol`
+  shrinks by 44; the others of 17 compared are identical by hash.
+- Merged in after the census: #8424's fix for modules without top-level code, which no file of the census is.
