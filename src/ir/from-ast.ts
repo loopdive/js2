@@ -13650,11 +13650,7 @@ function mixedPrimitiveConditionalClaim(
   if (!cx.checker) return null;
   // (#7354 W) The checker types a script var by its declaration, but its dynamic home yields the dynamic value
   // (`undefined` before the initializer runs): an arm that may yield it has no single primitive representation.
-  // (#8369) So does a vector's number, which reaches the join boxed.
-  const leaves = dynamicLeaves(cx);
-  const mayCarry = (arm: ts.Expression) =>
-    mayYieldCarrier(arm, leaves) || cx.resolver?.vectorNumberStaysDynamic?.(arm) === true;
-  if (mayCarry(expr.whenTrue) || mayCarry(expr.whenFalse)) return null;
+  if ([expr.whenTrue, expr.whenFalse].some((arm) => mayYieldCarrier(arm, dynamicLeaves(cx)))) return null;
   const classifyPrimitive = makeIrPrimitiveExpressionClassifier(cx.checker);
   const classifyDeclared = makeIrDeclaredPrimitiveExpressionClassifier(cx.checker);
   const shadowed = (name: string) => cx.scope.has(name);
@@ -14694,6 +14690,7 @@ function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
     // (#7066) A claimed #5092 mixed-primitive conditional lowers to the carrier (`lowerConditional`).
     conditional: (conditional) => mixedPrimitiveConditionalClaim(conditional, cx) !== null,
     addsAsCarrier: (operand) => addsAsObject(operand, cx),
+    boxedForItsUser: cx.resolver?.vectorNumberStaysDynamic,
   };
 }
 
