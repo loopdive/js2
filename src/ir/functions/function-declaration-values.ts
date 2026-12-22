@@ -36,6 +36,7 @@ import type { IrBindingId, IrSourceId, IrUnitId } from "../identity.js";
 import { liftFunction, type LiftedFunctionHost } from "./lifted-helper-function.js";
 import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
 import { IrUnsupportedError } from "../outcomes.js";
+import { hasCountedArguments } from "./counted-arguments.js";
 import { emitFunctionObjectInit, type FunctionObjectName } from "./function-object-lowering.js";
 import { isSyncGeneratorDeclaration } from "../async/generator-selection.js";
 import { materializesStableArguments } from "../analysis/ast-scope.js";
@@ -129,9 +130,9 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
 /**
  * Top-level function declarations read as values at startup. In a Module graph, a declaration in a leaf is
  * initialized before an importer can observe it. A sole Script also includes Annex B block-function writes. A function's
- * call is no value read: it stays the declaration's direct call, unless it spreads an argument (`isCallee`); (#7844)
- * a class's call is one, since a class has no direct call. (#7354 C2) `new`'s constructor is one: [[Construct]] takes the function object,
- * its `prototype` included. (#7829) So is an exported declaration, which a local `export { … }` list names or (#7833)
+ * call is no value read: it stays the declaration's direct call, unless (#8532) its arguments are counted at run time;
+ * (#7844) a class's call is one, since a class has no direct call. (#7354 C2) `new`'s constructor is one: [[Construct]]
+ * takes the function object, its `prototype` included. (#7829) So is an exported declaration, which a local `export { … }` list names or (#7833)
  * an `export` modifier marks (`export default function` included), whose export is its value (`exportedAsValue`:
  * `exportsAsValue`). Its export has no other presentation, so a home its contract cannot have refuses by name
  * (`declarationValues`), not by its export's join. (#7737) A Script's declaration that reads its own receiver and is
@@ -232,10 +233,10 @@ function readsValue(identifier: ts.Identifier): boolean {
   );
 }
 
-/** Whether `callee` heads a direct call: (#8532) a call with a spread argument goes through the value. */
+/** Whether `callee` heads a direct call, whose arguments its source counts (#8532). */
 const isCallee = (callee: ts.Expression): boolean => {
   const call = callee.parent;
-  return ts.isCallExpression(call) && call.expression === callee && !call.arguments.some(ts.isSpreadElement);
+  return ts.isCallExpression(call) && call.expression === callee && hasCountedArguments(call);
 };
 
 /**

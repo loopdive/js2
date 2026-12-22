@@ -30,6 +30,7 @@
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
+import { countedArguments } from "../functions/counted-arguments.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
 import { ts } from "../../ts-api.js";
 import { NATIVE_WRAPPER_CONSTRUCTORS } from "../../runtime/contracts/native-realm-catalog.js";
@@ -1039,7 +1040,7 @@ function carrierArgument(value: ts.Expression, checker: ts.TypeChecker, carries:
   // A destructured parameter is one argument. Its defaults do not constrain the fields of the supplied literal.
   if (argument !== value && ts.isCallExpression(call)) {
     const fn = sourceFunctionCallee(checker, call);
-    const parameter = fn?.parameters[call.arguments.indexOf(argument)];
+    const parameter = fn && parameterOfArgument(fn, call, argument);
     if (
       fn &&
       parameter &&
@@ -1055,6 +1056,10 @@ function carrierArgument(value: ts.Expression, checker: ts.TypeChecker, carries:
     ((ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) && carries(callee.expression))
   );
 }
+
+/** The parameter of `callee` that `call` passes `argument` for, behind the literal spreads before it. */
+const parameterOfArgument = (callee: ts.FunctionDeclaration, call: ts.CallExpression, argument: ts.Expression) =>
+  callee.parameters[countedArguments(call.arguments)?.indexOf(argument) ?? -1];
 
 /**
  * `value` lands where the dynamic value is held, whatever the checker types that place: stored by a plain `=` into a
@@ -1120,7 +1125,7 @@ function landsInCarrier(
   if (ts.isPropertyAccessExpression(access) && primitiveRealmMethodCall(access, checker)) return true;
   const callee = sourceFunctionCallee(checker, parent);
   if (callee === undefined) return false;
-  const parameter = callee.parameters[parent.arguments.indexOf(value)];
+  const parameter = parameterOfArgument(callee, parent, value);
   return parameter !== undefined && sourceDynamicParameter(checker, policy, callee, parameter)?.kind === "dynamic";
 }
 

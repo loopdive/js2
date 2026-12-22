@@ -6,10 +6,12 @@
  * unit's context, so a call of a named declaration needs the same plan inside and outside the unit body.
  *
  * A receiver-reading declaration with a prepared function home uses its value.
- * The dispatcher supplies undefined for a bare name call and restores its own call state.
+ * The dispatcher supplies undefined for a bare name call and restores its own call state. (#8532) So does a call whose
+ * arguments are counted at run time (`hasCountedArguments`).
  */
 import { ts } from "../../ts-api.js";
 import { preparedIrProgramCallableResults } from "../program-callable-contract.js";
+import { hasCountedArguments } from "../functions/counted-arguments.js";
 import { someReturnedValue } from "../functions/function-returns.js";
 import type { IrFunction } from "../core/nodes.js";
 import { irDynamic, type IrType } from "../core/types.js";
@@ -91,7 +93,7 @@ export function prepareSourceDirectCalls(
     );
   };
   for (const use of uses) {
-    if (requiresBindingCall(use.targetUnitId)) continue;
+    if (requiresBindingCall(use.targetUnitId) || !hasCountedArguments(use.node)) continue;
     diagnostic.active = use.ownerUnitId;
     const signature = signatures.get(use.targetUnitId);
     const target = identity.terminalByUnitId.get(use.targetUnitId);
@@ -104,7 +106,7 @@ export function prepareSourceDirectCalls(
   }
   const callableResolver = makeIrIdentityImportedFunctionResolver(checker, sourceFiles, identity);
   const plan = (ownerUnitId: IrUnitId, call: ts.CallExpression): void => {
-    if (directCalls.has(call) || call.questionDotToken) return;
+    if (directCalls.has(call) || call.questionDotToken || !hasCountedArguments(call)) return;
     const callee = call.expression;
     const target = ts.isIdentifier(callee)
       ? (callableResolver.resolveImportedFunctionTarget(callee) ??

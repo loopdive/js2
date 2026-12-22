@@ -569,6 +569,7 @@ import {
 } from "./bindings/identifier-read.js";
 import { numericCaseTestValue } from "./control-flow/switch-case-tests.js";
 import { switchDiscriminant } from "./control-flow/switch-dispatch.js";
+import { countedArguments, hasSpreadArgument } from "./functions/counted-arguments.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./functions/direct-call-arity.js";
 import {
   bindEntryThis,
@@ -7517,7 +7518,7 @@ function readsDynamicModuleCallee(
   const inHome = (callee: ts.Identifier) => cx.resolver?.resolveModuleBinding?.(callee)?.type.kind === "dynamic";
   return (
     (binding === undefined || (lane && binding.kind === "moduleGlobal")) &&
-    (!cx.directCalls?.has(call) || (lane && call.arguments.some(ts.isSpreadElement))) &&
+    !cx.directCalls?.has(call) &&
     (lane ? inHome(name) : isStatementDynamicModuleCall(call, inHome))
   );
 }
@@ -7671,11 +7672,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   const lane = functionObjects.onPreparedDynamicLane(cx.resolver);
   const staticValue =
     binding?.kind === "moduleGlobal" && binding.functionValue?.in === cx.builder && binding.functionValue;
-  if (
-    staticValue &&
-    expr.arguments.length === staticValue.signature.params.length &&
-    !(lane && expr.arguments.some(ts.isSpreadElement))
-  )
+  if (staticValue && countedArguments(expr.arguments)?.length === staticValue.signature.params.length)
     return lowerClosureCall(staticValue.value, staticValue.signature, expr.arguments, cx, statementPosition);
   if (binding?.kind === "nestedFunc") return lowerNestedFuncCall(binding, expr.arguments, cx);
   // (#7106 S1g, propertyHelper; #7272) propertyHelper's certified aliases:
@@ -7747,7 +7744,7 @@ function lowerDirectCall(
   // time to one IR arg per literal element. The pre-expansion arity
   // check below counts spread elements as their literal element count.
   const expandedArgExprs = expandStaticSpreadArgs(expr.arguments, cx.funcName);
-  const arity = directCallArityPlan(expr, direct, expandedArgExprs.length, cx);
+  const arity = directCallArityPlan(direct, expandedArgExprs.length, cx);
   if (expandedArgExprs.length !== calleeSig.params.length && arity === null) {
     demoteToLegacy(
       "call-arity-unsupported",
@@ -9037,7 +9034,7 @@ function staticPredicateHost(cx: LowerCtx): IrStaticPredicateHost {
  */
 function lowerAmbientMathCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId | undefined {
   const callee = mathCallee(expr.expression);
-  if (callee === undefined || expr.arguments.some(ts.isSpreadElement)) return undefined;
+  if (callee === undefined || hasSpreadArgument(expr)) return undefined;
   if (!isAmbientReceiver(callee.receiver, cx.resolver?.isDirectModuleBinding?.(callee.receiver) === true, cx))
     return undefined;
   const unlisted = `ir/from-ast: Math.${callee.method} not in IR whitelist (${cx.funcName})`;

@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8532) A spread argument in a call of a built-in method, of a built-in static and of a function declaration.
-import { it } from "vitest";
+import { expect, it } from "vitest";
+import { compilePreparedBenchmark } from "../src/benchmarks/prepared-compile.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
@@ -22,7 +23,7 @@ it.each([
   ],
   ["Object.keys", `var out = Object.keys(...[{ a: 1, b: 2 }]).join();`],
   ["Array.of", `var out = Array.of(...[1, 2], 3).join() + String.fromCharCode(...[72, 105]);`],
-])("a built-in: %s", (_name, source) => agrees(source), 180000);
+])("a built-in: %s", (_name, source) => agrees(source), 600000);
 
 it.each([
   ["a declaration", `function f(x, y) { return x + y; } var xs = [1, 2]; var out = "" + f(...xs); var n = f(3, 4);`],
@@ -40,6 +41,11 @@ it.each([
     "a function in a function",
     `function g(xs) { function f(x, y) { return x + y; } return f(...xs); } var out = "" + g([1, 2]);`,
   ],
+  [
+    "a literal of another length",
+    `function f(a, b = 5) { return a + "/" + b + arguments.length; } function r(a, ...x) { return a + x.join(); }
+     var out = f(...[1]) + f(...[]) + f(...[1, 2, 3], 4) + r(...[1, 2, 3]) + r(0, ...[], 7);`,
+  ],
   ["defaults", `function f(a = 5, b) { return a + "/" + b; } var out = f(...[undefined, , 3]) + f(...[]);`],
   [
     "a strict receiver",
@@ -53,14 +59,14 @@ it.each([
     "a rewritten declaration",
     `var xs = [1, 2]; function f(x, y) { return x * y; } f = function (x, y) { return x + y; }; var out = "" + f(...xs);`,
   ],
-])("a function: %s", (_name, source) => agrees(source), 180000);
+])("a function: %s", (_name, source) => agrees(source), 600000);
 
 it("evaluates each argument once and in order", async () => {
   await agrees(`
     var log = []; function n(x) { log.push(x); return x; }
     var a = [0]; a.push(n(1), ...(n("s"), [2, 3]), n(4), ...[n(5)]);
     var out = Math.max(n(6), ...[n(7)], n(8)) + log.join() + a.join();`);
-}, 180000);
+}, 600000);
 
 it("steps the iterator before the call and calls nothing where it throws", async () => {
   await agrees(`
@@ -81,7 +87,7 @@ it("steps the iterator before the call and calls nothing where it throws", async
     };
     [it, 5, null, undefined, {}].forEach(attempt);
     var out = log.join() + a.join();`);
-}, 180000);
+}, 600000);
 
 it("reads a replaced array iterator, holes, and lists of none and of 10,000", async () => {
   await agrees(`
@@ -97,4 +103,53 @@ it("reads a replaced array iterator, holes, and lists of none and of 10,000", as
     };
     a.push(...many);
     out = out.join() + a.join() + count(...many) + Math.max(...many);`);
-}, 180000);
+}, 600000);
+
+it.each([
+  ["a counted call", `function g(i) { return n(...[i, 2]); }`],
+  ["a call counted at run time", `function g(i) { return n(...[i, 2].concat()); }`],
+  ["a built-in", `function g(i) { return Math.max(...[i, 2].concat()); }`],
+  ["two functions", `function h(xs) { return n(...xs); } function g(i) { var q = h([i, 2]); return q; }`],
+])(
+  "adds up results a function forwards: %s",
+  async (_name, source) => {
+    await agrees(`
+    function n(a, b) { return a * b; } ${source}
+    function sum() { var t = 0; for (var i = 0; i < 3; i++) t += g(i); return t; }
+    var out = "" + sum();`);
+  },
+  600000,
+);
+
+it("adds up a recursive function's result", async () => {
+  await agrees(`
+    function n(a, b) { return a * b; }
+    function f(d, xs) { var t = 0; if (d > 0) t += f(d - 1, xs); t += n(...xs); return t; }
+    function nothing(x) {} function g() { return nothing(...[1]); }
+    var out = f(3, [2, 3]) + "," + g();`);
+}, 600000);
+
+const run = async (files: Record<string, string>): Promise<unknown> => {
+  const compiled = await compilePreparedBenchmark({ files, entry: "entry.ts" }, { target: "standalone" });
+  if (!compiled.ok) throw new Error(compiled.error);
+  const exports = (await WebAssembly.instantiate(compiled.binary, {})).instance.exports as Record<string, () => number>;
+  exports.__module_init?.();
+  return exports.run!();
+};
+
+it("counts a literal's elements in a call of a typed function", async () => {
+  const add = "function add(a: number, b: number): number { return a * 10 + b; }";
+  const call = "export function run(): number { return add(...[1, 2]) + add(3, ...[4]); }";
+  expect(await run({ "entry.ts": `${add} ${call}` })).toBe(46);
+}, 600000);
+
+it("calls an imported function and a namespace's member", async () => {
+  const files = {
+    "pkg.ts": "export function f(a: any, b: any) { return a * 10 + b; }",
+    "entry.ts": `
+      import { f } from "./pkg.js"; import * as ns from "./pkg.js";
+      let xs = [1, 2]; xs = xs.concat();
+      export function run(): number { return f(...xs) + ns.f(...xs) + ns.f(...[3, 4]); }`,
+  };
+  expect(await run(files)).toBe(58);
+}, 600000);

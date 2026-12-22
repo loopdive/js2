@@ -12,6 +12,7 @@
  * (#7350 B3a) Beside it, a constant a realm constructor holds (`Number.MAX_VALUE`) and the conversion calls of the
  * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`), (#7697) and those of `parseInt` / `parseFloat`.
  */
+import { hasSpreadArgument } from "../functions/counted-arguments.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
@@ -59,7 +60,7 @@ export function nativeObjectStaticCall(
   const callee = call.expression;
   if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return undefined;
   if (callee.expression.text !== "Object" || callee.questionDotToken || call.questionDotToken) return undefined;
-  if (call.arguments.some(ts.isSpreadElement)) return undefined;
+  if (hasSpreadArgument(call)) return undefined;
   return acceptsReceiver(callee.expression) ? nativeObjectStatic(callee.name.text) : undefined;
 }
 

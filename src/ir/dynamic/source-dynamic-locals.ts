@@ -11,7 +11,7 @@
  * `in-function` question). (#8049) That covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+`
  * concatenates, so the local must hold the value itself, never its ToNumber); a ToNumeric compound (`-=`, `++`) stores
  * a number and never widens a number. Still refused by name, by from-ast: a dynamic store only the program shows (a
- * script `var`'s dynamic home, a function's dynamic result), and a read the checker narrows to the local's own type of
+ * script `var`'s dynamic home), and a read the checker narrows to the local's own type of
  * a local created with a value of several types (`let u = c ? "a" : 1; if (typeof u === "number") n = u`).
  *
  * The locals whose stores pass values among themselves are answered together, as the least fixpoint over them: all
@@ -65,7 +65,7 @@ export function sourceDynamicLocals(
   const answers = new Map<ts.VariableDeclaration, LocalStorage>();
   // The locals being solved, in joining order, and those of them still assumed typed.
   let solving: LocalFacts[] | undefined;
-  const assumedTyped = new Set<ts.VariableDeclaration>();
+  let assumedTyped = new Set<ts.VariableDeclaration>();
   const facts = (declaration: ts.VariableDeclaration): LocalFacts => {
     const stores =
       ts.isIdentifier(declaration.name) && (declaration.parent.flags & ts.NodeFlags.Const) === 0
@@ -95,10 +95,13 @@ export function sourceDynamicLocals(
     members.push(facts(declaration));
   };
   // Each pass answers every member (one joining meanwhile too), so the last answers all under the final assumption.
+  // A store may ask for a function's result, whose locals are solved on their own meanwhile.
   const solve = (first: ts.VariableDeclaration): void => {
+    const outer = { solving, assumedTyped };
     const members: LocalFacts[] = [];
     const solved = new Map<ts.VariableDeclaration, LocalStorage>();
     solving = members;
+    assumedTyped = new Set();
     join(first, members);
     try {
       for (let changed = true; changed; ) {
@@ -110,8 +113,7 @@ export function sourceDynamicLocals(
         }
       }
     } finally {
-      solving = undefined;
-      assumedTyped.clear();
+      ({ solving, assumedTyped } = outer);
     }
     solved.forEach((storage, declaration) => answers.set(declaration, storage));
   };

@@ -12,20 +12,21 @@
  * The analysis is fail-closed: an expression kind or a binding kind it does not model may be the dynamic value,
  * so its answer is never less dynamic than the IR's, only more (a typed value the carrier boxes). (#7687) The one
  * exception is what widens a function-level local (`source-dynamic-locals.ts`): that is answered from the local's
- * function alone (`in-function`), where a value only the program answers is not the dynamic value, because a local
- * widened on a guess is boxed where from-ast lowers its stores typed, while one left typed only lets from-ast refuse
- * a mismatched store by name.
+ * function and (#8532) the results of the functions it calls (`in-function`). There a value only the rest of the
+ * program answers is not the dynamic value, because a local widened on a guess is boxed where from-ast lowers its
+ * stores typed, while one left typed only lets from-ast refuse a mismatched store by name.
  *
  * The questions are mutually recursive (a home depends on the values stored in it, a result on the values
  * returned). Each answer is computed once per program. A question met again while it is being answered counts
  * as dynamic, which only ever moves a value into the carrier, never out of it. The exceptions are a top-level `var`'s
- * own direct read inside the values it stores (`x = x + 1`: if every other value is typed, so is that one) and
- * the locals answered together (`source-dynamic-locals.ts`).
+ * own direct read inside the values it stores (`x = x + 1`: if every other value is typed, so is that one), a
+ * function's result inside the local that asks for it (`t += f(n - 1)` in `f`) and the locals answered together (`source-dynamic-locals.ts`).
  */
 import { checkerOracleOf, type TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
+import { hasCountedArguments, hasSpreadArgument } from "../functions/counted-arguments.js";
 import { isAmbientThis } from "../functions/this-binding.js";
 import { preparedBindingRewritten, scriptVarWrites } from "../modules/module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
@@ -47,12 +48,12 @@ import { syntacticAnnotation } from "../functions/effective-type-annotations.js"
 type Carries = (expression: ts.Expression) => boolean;
 /**
  * What a walk asks of a value: whether it may be the dynamic value. `"may-carry"` answers from the whole program,
- * fail-closed. `"in-function"` answers from the value's function alone: the checker types it `any`; it reads a
+ * fail-closed. `"in-function"` answers from the value's function: the checker types it `any`; it reads a
  * dynamic parameter ((#8049) a closure's too) or a local the locals' fixpoint widens; it is a member of such a value or
  * of the ambient `this`; or (#8049) it is the realm's value (`isRealmValue`) or a method call's result on a receiver
- * the checker's type does not describe (`dispatcherResult`). It asks no program-wide question (a top-level `var`'s
- * home, a function's result), and any other value from-ast may lower typed: neither is the dynamic value here. So a
- * local's answer depends on the locals of its function only.
+ * the checker's type does not describe (`dispatcherResult`), or (#8532) the result of a source function whose contract
+ * is dynamic, which from-ast lowers as such. It does not ask for a top-level `var`'s home, and any other value from-ast
+ * may lower typed: neither is the dynamic value here.
  */
 type Question = "may-carry" | "in-function";
 
@@ -84,7 +85,7 @@ export function sourceDynamicProvenance(
 ): SourceDynamicProvenance {
   const any = checker.getAnyType();
   const homes = new Map<IrModuleBindingDeclaration, IrScriptVarHome | undefined>();
-  const results = new Map<ts.FunctionDeclaration, boolean>();
+  const results = new Map<ts.FunctionDeclaration, boolean | undefined>();
   // The top-level `var` whose own stores are being answered.
   let ownStores: ts.VariableDeclaration | undefined;
   const answeringOwnStores = <V>(declaration: ts.VariableDeclaration | undefined, answer: () => V): V => {
@@ -179,22 +180,18 @@ export function sourceDynamicProvenance(
       return question === "in-function" ? locals.carries(declaration) : localCarries(declaration);
     return question === "may-carry" && bindingHome(declaration) === "dynamic";
   };
-  const callCarries = (call: ts.CallExpression): boolean => {
-    const callee = sourceFunctionCallee(checker, call);
-    if (callee === undefined) return true;
-    return once(results, callee, true, () => resultIsDynamic(callee, carries));
-  };
+  // A result met again while it is answered is the dynamic value to `may-carry`, and not to `in-function`, which would
+  // widen the locals of a recursive function on the guess.
+  const resultCarries = (callee: ts.FunctionDeclaration, question: Question): boolean =>
+    once(results, callee, undefined, () => resultIsDynamic(callee, carries)) ?? question === "may-carry";
   // (#8049) What the dispatcher answers, as far as a function shows: a member of a receiver that may be the dynamic
   // value, and the result of any method call but a typed receiver's, which a built-in method answers through the
-  // dispatcher whatever the checker types it (`s.substring(…)` on an inferred string). (#8532) Any call with a spread
-  // argument is the dispatcher's.
+  // dispatcher whatever the checker types it (`s.substring(…)` on an inferred string). (#8532) So is the result of a
+  // call with a spread argument that is no direct call.
   const dispatcherResult = (node: ts.Expression): boolean => {
     if (ts.isCallExpression(node)) {
       const callee = skipOuterExpressions(node.expression);
-      return (
-        node.arguments.some(ts.isSpreadElement) ||
-        (isMember(callee) && !typedReceiver(skipOuterExpressions(callee.expression)))
-      );
+      return hasSpreadArgument(node) || (isMember(callee) && !typedReceiver(skipOuterExpressions(callee.expression)));
     }
     return isMember(node) && (isAmbientThis(node.expression) || walk(node.expression, "in-function"));
   };
@@ -226,8 +223,11 @@ export function sourceDynamicProvenance(
     if (ts.isBinaryExpression(node)) return binaryCarries(node, question);
     // (#7350 B3a) A constant a realm constructor holds (`Number.MAX_VALUE`) is folded to its number.
     if (ts.isPropertyAccessExpression(node) && realmConstantRead(node, pristine) !== undefined) return false;
+    if (ts.isCallExpression(node)) {
+      const callee = sourceFunctionCallee(checker, node, question === "in-function");
+      if (callee !== undefined) return resultCarries(callee, question);
+    }
     if (question === "in-function") return isRealmValue(node) || dispatcherResult(node);
-    if (ts.isCallExpression(node)) return callCarries(node);
     switch (node.kind) {
       // Number, Boolean and (#7354 Str) string literals, and the prefix operators whose result is a number or a
       // Boolean whatever the operand (`-v`, `!v`, `++v`). Every other kind (members, calls of anything but a source
@@ -273,18 +273,22 @@ export function sourceDynamicProvenance(
 /**
  * The source function declaration with a body that `call` calls directly, if any. (#7354 H2) A call of a rewritten
  * declaration reads its binding, which may hold any value; (L0c) so does a call of a declaration inside a function,
- * whose binding is the carrier's cell; (#8532) and so does a call with a spread argument, which goes through the value.
+ * whose binding is the carrier's cell; (#8532) and so does a call whose arguments are counted at run time. An imported
+ * name's declaration is found with `imported` only: the flow of its arguments and `may-carry` do not follow it.
  */
 export function sourceFunctionCallee(
   checker: ts.TypeChecker,
   call: ts.CallExpression,
+  imported = false,
 ): ts.FunctionDeclaration | undefined {
-  const callee = checker.getSymbolAtLocation(call.expression)?.valueDeclaration;
+  const symbol = checker.getSymbolAtLocation(call.expression);
+  const alias = imported && symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
+  const callee = (alias ? checker.getAliasedSymbol(symbol) : symbol)?.valueDeclaration;
   return callee !== undefined &&
     ts.isFunctionDeclaration(callee) &&
     ts.isSourceFile(callee.parent) &&
     callee.body !== undefined &&
-    !call.arguments.some(ts.isSpreadElement) &&
+    hasCountedArguments(call) &&
     !preparedBindingRewritten(checker, callee.name!)
     ? callee
     : undefined;

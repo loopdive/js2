@@ -68,6 +68,7 @@ import {
   STRING_FROM_CHAR_CODE,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
+import { hasSpreadArgument } from "../functions/counted-arguments.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
@@ -85,7 +86,7 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
   if (!ts.isPropertyAccessExpression(access) || access.name !== node) return false;
   const site = access.parent;
   return (
-    (ts.isCallExpression(site) && site.expression === access && !site.arguments.some(ts.isSpreadElement)) ||
+    (ts.isCallExpression(site) && site.expression === access && !hasSpreadArgument(site)) ||
     (ts.isBinaryExpression(site) && site.left === access && site.operatorToken.kind === ts.SyntaxKind.EqualsToken)
   );
 };
@@ -343,7 +344,7 @@ export function programObjects(
       (read.member === undefined || read.member === "parse") &&
       !ts.isTypeOfExpression(outermostParenthesized(node).parent);
     // (#8316) Spread uses the iterator protocol and the caller's list reader on a private array.
-    const spreadCall = ts.isCallExpression(node) && node.arguments.some(ts.isSpreadElement);
+    const spreadCall = ts.isCallExpression(node) && hasSpreadArgument(node);
     if (spreadCall) realmFamilies.add("array");
     iteratorKey ||= spreadCall;
     reflectLists ||= spreadCall;
