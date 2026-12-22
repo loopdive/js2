@@ -31,7 +31,7 @@ a.constructor = q;
 a.concat([2]); // node: no error, keys is ["symbol"]; here: TypeError, keys is empty
 ```
 
-Measured 2026-12-22 on main 999d893268: the same for `slice`, for `function A() {}` as the target, and in a program that
+Measured 2026-12-22 on main b8631823f1: the same for `slice`, for `function A() {}` as the target, and in a program that
 names `Symbol`. No name of a refusal appears, so the program sees a wrong error it can catch.
 
 ## Direction
