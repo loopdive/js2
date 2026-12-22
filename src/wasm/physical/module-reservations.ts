@@ -883,8 +883,7 @@ export class PhysicalModuleReservations {
   /** A neutral body is resolved here; every other one stays the caller's own array. */
   fillFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
-    const { locals } = definition;
-    const body = this.#check(() => neutralToGc(definition.body));
+    const { locals, body } = this.#check(() => ({ locals: definition.locals, body: neutralToGc(definition.body) }));
     this.#validateFunctionDefinition({ locals, body });
     token.object.locals = locals;
     token.object.body = body;

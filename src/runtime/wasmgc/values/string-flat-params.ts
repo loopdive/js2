@@ -83,7 +83,7 @@ export function castFlatReads(body: readonly NeutralInstr[], flatType: number): 
       return [
         {
           ...instruction,
-          ...(instruction.then ? { then: castFlatReads(instruction.then, flatType) } : {}),
+          then: castFlatReads(instruction.then, flatType),
           ...(instruction.else ? { else: castFlatReads(instruction.else, flatType) } : {}),
         },
       ];

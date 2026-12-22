@@ -250,6 +250,11 @@ export function projectFlattenAdapterStaging(source, url, expectedUrl, sha) {
         replacement: "",
       },
       {
+        start: 1687,
+        text: ", pushNeutralFunc",
+        replacement: "",
+      },
+      {
         start: 2520,
         text: '  let copyTreeFunction: WasmFunction;\n  let copyTreeWorklistType: number;\n  let utf8Decoder: StringFlattenResources["utf8Decoder"] = { kind: "absent" };\n',
         replacement: "",
@@ -288,11 +293,6 @@ export function projectFlattenAdapterStaging(source, url, expectedUrl, sha) {
         text: '    pushNeutralFunc(ctx, funcIdx, "__str_flatten", typeIdx, definition);\n',
         replacement:
           '    pushDefinedFunc(ctx, funcIdx, {\n      name: "__str_flatten",\n      typeIdx,\n      locals: definition.locals,\n      body: definition.body,\n      exported: false,\n    });\n',
-      },
-      {
-        start: 1687,
-        text: ", pushNeutralFunc",
-        replacement: "",
       },
     ],
     region: {

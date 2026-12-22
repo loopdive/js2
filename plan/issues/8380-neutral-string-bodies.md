@@ -36,7 +36,7 @@ lastIndexOf, substring, startsWith/endsWith, repeat) stop naming WasmGC instruct
 - `src/wasm/physical/neutral-to-gc.ts`: one GC instruction for each operation. A body without neutral operations comes
   back as the same array, so unmigrated bodies keep their identity in the ledger.
 - `fillFunction` and `fillGlobal` of the ledger accept both kinds and resolve. No reservation or recipe changes.
-- The bodies keep their files (see #8379). Mixed bodies (trim, number parsing, JSON, exotic strings) resolve the one
+- The bodies keep their files (see #8379). Mixed bodies (trim, number parsing, JSON, exotic strings, RegExp match, ASCII prefix) resolve the one
   neutral part they use with `neutralToGc`.
 - The frozen direct backend calls the same builders and resolves at the call site, through
   `pushNeutralFunc` (`src/codegen/func-space.ts`) where it registers a finished definition.
@@ -57,13 +57,26 @@ lastIndexOf, substring, startsWith/endsWith, repeat) stop naming WasmGC instruct
 
 ## Results
 
-Measured 2026-12-22 on this branch.
+Measured 2026-12-22 on this branch, with `main` at b96f08b9a0 merged in and as the base.
 
-- `scripts/prepared-byte-identity.mts`, 805 programs, against `main` at adcc447cba: identical. Taken before the last
-  edits, which touch only the direct backend, two tests and one check script.
-- `scripts/prove-emit-identity.mjs check`, direct backend, same base, final state: 45 of 45 identical.
-- Test by test against `main`, in the nine related files that had failures: 29 fail on both sides. 90 failed only here, in
-  `issue-3518-native-string-utf8-rope` and `issue-3518-native-utf8-window-decoder`. Both pin the source text or the GC form
-  of a body, and both now compare with the resolved form.
-- `scripts/verify-native-scanner-source-preservation.mjs`: the flatten-adapter projection has new input offsets and still
-  yields its original output hash.
+| Check | Result |
+|---|---|
+| `scripts/prepared-byte-identity.mts` | 805 of 805 rows identical (748 emit a module, 29 are refused, 28 throw) |
+| `scripts/prove-emit-identity.mjs check`, direct backend | 45 of 45 identical |
+| Five string programs × standalone and wasi × `utf8Storage` × `JS2WASM_LAZY_STR_FLATTEN`, direct backend | 40 of 40 identical |
+
+The five string programs came from an uncommitted probe: comparison and search with `substring`; `startsWith`, `endsWith`,
+`repeat` and `trim`; a literal of 25,000 characters; `JSON.stringify`; `parseInt`, `parseFloat` and `Number`.
+
+Tests: 84 related files with 2,593 tests, run before the review fixes. 50 failed. 49 fail in the same way on `main`
+(adcc447cba). The last one, in `issue-7981-prepared-receiver-layout`, hit its 180 s limit on a loaded machine; alone it
+passes on both sides in the same time (138.9 s and 139.0 s). After the review fixes, the 16 files they touch have 7
+failures, all of them also on `main`.
+
+Two tests pin the source text or the GC form of a body (`issue-3518-native-string-utf8-rope`,
+`issue-3518-native-utf8-window-decoder`). Both now compare with the resolved form.
+
+`scripts/verify-native-scanner-source-preservation.mjs` is a manual script that CI does not run. Its flatten-adapter
+projection, which the rope test uses, has new offsets and still yields its original output hash. Its decoder projection
+matched on `main` and no longer does, because the decoder's source changed. The scanner and copy-tree projections already
+failed on `main`, so the script's full projection run was broken before.
