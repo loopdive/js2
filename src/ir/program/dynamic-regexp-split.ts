@@ -7,7 +7,6 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { appendAt, emptyArray, getIndex, lengthOfArrayLike } from "./dynamic-array-like.js";
-import { holdsObject } from "./dynamic-value-chains.js";
 import { INDEX, POSITION, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { lengthNumber, uint32 } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -21,7 +20,7 @@ import {
   shadowedProtocol,
 } from "./dynamic-regexp-test.js";
 import { splitLimit } from "./dynamic-string-split.js";
-import { type Arm, I32 } from "./dynamic-value-chains.js";
+import { type Arm, I32, holdsObject } from "./dynamic-value-chains.js";
 import { holdsRegExpExec } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { flagsString, fullUnicode, setLastIndex } from "./regexp-global-match.js";

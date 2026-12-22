@@ -17,12 +17,13 @@ import {
   methodAbort,
   ownProtocol,
   requireRegExp,
+  unlessRecompiling,
   unlessRegExpHeir,
   type Unsupported,
 } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, holdsRegExpExec, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
-import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, numberConst } from "./dynamic-value-types.js";
 import { functionReplacement } from "./regexp-function-replace.js";
 import { replaceMatches } from "./regexp-symbol-replace.js";
 import { requireGlobal } from "./is-regexp.js";
@@ -117,7 +118,9 @@ const regexpReplace =
       const start = b.fresh();
       return [numberConst(0, start), realmCall(contract, [regexp, subject, start, template], r)];
     };
-    const fromLastIndex: Arm = (r) => builtinExec(b, instr, regexp, subject, contract, [template], r);
+    // The realm's loop reads `global` off the matcher, the specification before it converts `lastIndex`.
+    const admit = (index: IrValueId, then: Arm) => unlessRecompiling(b, instr, index, unsupported, then);
+    const fromLastIndex: Arm = (r) => builtinExec(b, instr, regexp, subject, contract, [template], r, admit);
     const templated: Arm = (r) => [
       ...argumentString(b, instr, replacement, template),
       ...ownProtocol(b, regexp, unsupported, byGlobal(b, fromZero, fromLastIndex), r),

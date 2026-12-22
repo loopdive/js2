@@ -67,4 +67,5 @@ has an earlier result in this stack's censuses.
 - `replace` with a string search and a `$` template still aborts by name.
 - A Proxy as the search value or the replacement aborts by name, as in `replace`.
 - Eleven programs without `replaceAll`, one of them with `replace`, are identical by hash to 60cdf2004b.
+  Not every such program is: the review found one that hands `Symbol` on and shrinks by 472 bytes.
 - No official test262 runner run.
