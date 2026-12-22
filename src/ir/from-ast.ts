@@ -83,7 +83,7 @@ import {
   skipOuterExpressions,
   stripParens as peelParensExpr,
 } from "../shared/binding-writes.js";
-import { refuseImmutableWrite } from "./bindings/const-binding-writes.js";
+import { immutableReference } from "./bindings/const-binding-writes.js";
 import {
   lowerLiteralDynamicCodeSite,
   readEvalGlobalVar,
@@ -236,6 +236,7 @@ import {
 import { type AssignmentPattern, isAssignmentPattern } from "./bindings/destructuring-pattern-shape.js";
 import { delegateDynamic, iterateDynamic } from "./dynamic/dynamic-iteration.js";
 import { REALM_TYPE_ERROR } from "./program/dynamic-realm-calls.js";
+import type { TypeErrorMaker } from "./realm/throw-type-error.js";
 import {
   isDynamicClosureSignature,
   lowerDynamicDefault,
@@ -4167,9 +4168,13 @@ function patternLoweringHost<Read>(
     lowerValue: (expression) => lowerExpr(expression, cx, irVal({ kind: "externref" })),
     read,
     bind,
-    // (#7844) The realm's TypeError is the one a source `catch` reads on the Prepared dynamic lane.
-    typeError: functionObjects.onPreparedDynamicLane(cx.resolver) ? REALM_TYPE_ERROR : "__new_TypeError",
+    typeError: typeErrorMaker(cx),
   };
+}
+
+/** (#7844) The realm's TypeError is the one a source `catch` reads on the Prepared dynamic lane. */
+function typeErrorMaker(cx: LowerCtx): TypeErrorMaker {
+  return functionObjects.onPreparedDynamicLane(cx.resolver) ? REALM_TYPE_ERROR : "__new_TypeError";
 }
 
 type LeafBinder = (leaf: BindingLeaf, value: IrValueId) => void;
@@ -11135,7 +11140,6 @@ function forInHead(stmt: ts.ForInStatement, cx: LowerCtx): ForInHead<IdentifierW
       "build",
       `ir/from-ast: for-in head is not an identifier (${cx.funcName})`,
     );
-  refuseImmutableWrite(init, "for-in head write to", cx);
   const target = identifierWriteTarget(init, init, cx) ?? refuseUndeclaredWrite(init, cx);
   if (
     target.kind === "scope" &&
@@ -12939,7 +12943,6 @@ function lowerIdentifierAssignment(id: ts.Identifier, rhs: ts.Expression, cx: Lo
   // Resolving a bare reference on the closed lane is inert. GetValue may throw before PutValue.
   if (ts.isIdentifier(value) && classifyIdentifierRead(value, cx).kind === "unresolvable-read")
     return lowerExpr(rhs, cx, irDynamic());
-  refuseImmutableWrite(id, "assignment to", cx);
   const target = identifierWriteTarget(id, rhs, cx) ?? refuseUndeclaredWrite(id, cx);
   return storeIdentifierWrite(id, target, { source: rhs, lower: (type) => lowerExpr(rhs, cx, type) }, cx);
 }
@@ -12954,7 +12957,6 @@ function assignmentTargetReference(target: ts.Expression, cx: LowerCtx): (value:
   const environmentPut = objectEnvironmentPut(lhs, cx);
   if (environmentPut) return environmentPut;
   if (ts.isIdentifier(lhs)) {
-    refuseImmutableWrite(lhs, "assignment to", cx);
     // The Prepared lane's resolver reads a write's value only as the mark of a write (`resolveBinding` in
     // program-source-units.ts); the store checks the dynamic value against the binding's storage.
     const write = identifierWriteTarget(lhs, lhs, cx) ?? refuseUndeclaredWrite(lhs, cx);
@@ -12976,6 +12978,7 @@ function assignmentTargetReference(target: ts.Expression, cx: LowerCtx): (value:
 type IdentifierWriteTarget =
   | { readonly kind: "scope"; readonly binding: ScopeBinding }
   | { readonly kind: "script-property" }
+  | { readonly kind: "immutable"; readonly reference: objectEnvironments.CarrierReference }
   | { readonly kind: "module"; readonly binding: ModuleBindingGlobal };
 
 /**
@@ -12997,6 +13000,8 @@ function identifierWriteTarget(
   writeValue: ts.Expression,
   cx: LowerCtx,
 ): IdentifierWriteTarget | undefined {
+  const reference = immutableWriteReference(id, cx);
+  if (reference) return { kind: "immutable", reference };
   const binding = cx.scope.get(id.text);
   if (binding) return { kind: "scope", binding };
   if (cx.resolver?.readsScriptVarProperty?.(id)) return { kind: "script-property" };
@@ -13012,6 +13017,18 @@ function identifierWriteTarget(
   }
   requireMatchingModuleBindingOwner(writable, cx.ownerUnitId, cx.funcName);
   return { kind: "module", binding: writable };
+}
+
+/** (#8466) The reference of an immutable binding `id` writes; a `with` field in scope hides the binding. */
+function immutableWriteReference(id: ts.Identifier, cx: LowerCtx): objectEnvironments.CarrierReference | undefined {
+  if (cx.scope.get(id.text)?.kind === "withField") return undefined;
+  return immutableReference(id, {
+    builder: cx.builder,
+    functionCodeStrict: cx.functionCodeStrict,
+    typeError: typeErrorMaker(cx),
+    read: (name) =>
+      functionObjects.concreteIntoDynamic(lowerExpr(name, cx, irDynamic()), name, functionObjectLoweringHost(cx)),
+  });
 }
 
 function refuseUndeclaredWrite(id: ts.Identifier, cx: LowerCtx): never {
@@ -13055,6 +13072,11 @@ function storeIdentifierWrite(
       fromSource(result, (source) => boxDynamicStoreOperand(result, source, cx)),
       sloppy,
     );
+    return result;
+  }
+  if (target.kind === "immutable") {
+    const result = lower(irDynamic());
+    target.reference.write(result);
     return result;
   }
   if (target.kind === "module") {
@@ -13187,7 +13209,8 @@ function lowerCompoundAssignment(
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== id) {
     return withMutationSourceSite(cx, id, () => lowerCompoundAssignment(id, compoundOp, rhs, cx));
   }
-  refuseImmutableWrite(id, "compound assignment to", cx);
+  const immutable = immutableWriteReference(id, cx);
+  if (immutable) return lowerCarrierCompound(id, compoundOp, rhs, immutable, cx).updated;
   if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id)) {
     if (compoundOp === ts.SyntaxKind.AsteriskAsteriskEqualsToken)
       demoteToLegacy("compound-assign-unsupported", "exponentiation assignment to a dynamic Script property");
@@ -13352,7 +13375,8 @@ function lowerIncrementDecrement(
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== id)
     return withMutationSourceSite(cx, id, () => lowerIncrementDecrement(id, expr, cx));
   const op = expr.operator;
-  refuseImmutableWrite(id, "increment/decrement of", cx);
+  const immutable = immutableWriteReference(id, cx);
+  if (immutable) return lowerCarrierCompound(id, op, null, immutable, cx);
   if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id))
     return lowerCarrierCompound(id, op, null, memberReference(scriptPropertyReference(id, cx), cx), cx);
   let binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);

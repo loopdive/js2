@@ -9,6 +9,7 @@ import {
   varDeclaratorWrittenNames,
 } from "../../shared/binding-writes.js";
 import { collectPatternBindingNames } from "../analysis/ast-scope.js";
+import { immutableBindingOf } from "../bindings/const-binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
@@ -199,8 +200,12 @@ export function collectFreeBindings(
       // name can still refer to a dynamically scoped outer binding.
       if (nested && (!symbol?.declarations?.length || !(symbol.flags & lexical))) return;
       if (symbol?.declarations?.some((declaration) => declaredInside(declaration, fn))) return;
-      referenced.add(node.text);
-      if (isLexicalBindingWrite(node)) written.add(node.text);
+      // (#8466) A write to an immutable binding stores nothing. A `const` needs no shared cell, only the check that it is
+      // initialized; a function expression's own name always is, so a write alone needs no capture.
+      const write = isLexicalBindingWrite(node);
+      const immutable = write ? immutableBindingOf(node) : undefined;
+      if (immutable !== "function name") referenced.add(node.text);
+      if (write && immutable !== "const") written.add(node.text);
     }
     const descendant =
       nested || ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node);

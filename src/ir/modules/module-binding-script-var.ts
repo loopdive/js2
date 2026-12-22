@@ -28,6 +28,7 @@ import {
   outermostParenthesized,
   type IdentifierWrite,
 } from "../../shared/binding-writes.js";
+import { immutableBindingOf } from "../bindings/const-binding-writes.js";
 import { bindingWrites } from "../../shared/binding-write-index.js";
 import {
   isValueReference,
@@ -66,13 +67,14 @@ export function preparedOtherWrites(
 /**
  * (#7354 H2) Whether anything but its own declaration stores into the binding `name` declares (a `var`'s or a
  * function declaration's name), on the Prepared path (module doc). (#7372 2a-3) An Annex B block function of the
- * script writes a script binding of its name when it is evaluated.
+ * script writes a script binding of its name when it is evaluated. (#8466) A write to an immutable binding, a `const` or
+ * a class's name inside its body, throws and stores nothing.
  */
 export function preparedBindingRewritten(checker: ts.TypeChecker, name: ts.Identifier): boolean {
   const writes = preparedOtherWrites(checker, name);
   return (
     writes === undefined ||
-    writes.length > 0 ||
+    writes.some(({ target }) => immutableBindingOf(target) === undefined) ||
     (isScriptBindingName(name) && annexBWritesScriptBinding(name.getSourceFile(), name.text))
   );
 }
