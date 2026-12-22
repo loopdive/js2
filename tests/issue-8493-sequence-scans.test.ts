@@ -6,8 +6,10 @@ import { describe, expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { optimizeBinaryAsync } from "../src/optimize.js";
 import { equal, search } from "../src/runtime/wasmgc/values/sequence-scans.js";
-import type { ValType } from "../src/wasm/model/instructions.js";
+import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
+import type { Instr, ValType } from "../src/wasm/model/instructions.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
+import type { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import {
   BACKENDS,
   type Backend,
@@ -15,6 +17,7 @@ import {
   I32,
   constant,
   instantiate,
+  lower,
   nullable,
   outcome,
   run,
@@ -28,56 +31,55 @@ const variables = (names: string, parameters: number): Locals =>
   Object.fromEntries(names.split(" ").map((name, index) => [name, parameters + index]));
 
 /** Two sequences of characters, `a` and `b`, and the scans over them. */
-function program(backend: Backend): Exports {
-  return run(backend, (tx) => {
-    const element: ValType = { kind: "i16" };
-    const array = { kind: "array", name: "characters", element, mutable: true } as const;
-    const type = tx.reserveType("characters", array).typeIndex;
-    const sequence = nullable(type);
-    const [a, b] = [0, 1].map((index): NeutralInstr => ({ op: "global.get", index })) as [NeutralInstr, NeutralInstr];
-    const create = (index: number): NeutralInstr[] => [
-      get(0),
-      { op: "sequence.new_default", type },
-      { op: "global.set", index },
-    ];
-    const write = (target: NeutralInstr): NeutralInstr[] => [target, get(0), get(1), { op: "sequence.set", type }];
-    const equalLocals = variables("a aStart b bStart count at", 3);
-    const searchLocals = variables("a aStart b bStart length place last first at", 5);
-    const bodies: [name: string, parameters: number, body: NeutralInstr[], result?: ValType, locals?: Locals][] = [
-      ["newA", 1, create(0)],
-      ["newB", 1, create(1)],
-      ["setA", 2, write(a)],
-      ["setB", 2, write(b)],
-      ["skip", 1, [get(0), { op: "sequence.new_default", type }, { op: "drop" }]],
-      [
-        "equal",
-        3,
-        [a, get(0), b, get(1), get(2), equal(type, equalLocals as Parameters<typeof equal>[1])],
-        I32,
-        equalLocals,
-      ],
-      [
-        "search",
-        5,
-        [a, get(0), b, get(1), get(2), get(3), get(4), search(type, searchLocals as Parameters<typeof search>[1])],
-        I32,
-        searchLocals,
-      ],
-    ];
-    const globals = ["a", "b"].map((name) => tx.reserveGlobal(name, name, sequence, true));
-    const functions = bodies.map(([name, parameters, , result]) =>
-      tx.reserveFunction(name, name, { params: Array<ValType>(parameters).fill(I32), results: result ? [result] : [] }),
-    );
-    tx.freezeReservations();
-    for (const global of globals) tx.fillGlobal(global, [{ op: "object.null", type }]);
-    bodies.forEach(([name, , body, , locals = {}], index) => {
-      const declared = Object.keys(locals).map((local) => ({
-        name: local,
-        type: /^[ab]$/.test(local) ? sequence : I32,
-      }));
-      tx.fillFunction(functions[index]!, { locals: declared, body });
-      tx.defineExport(`export:${name}`, name, functions[index]!);
-    });
+const program = (backend: Backend): Exports => run(backend, scans);
+function scans(tx: PhysicalModuleReservations): void {
+  const element: ValType = { kind: "i16" };
+  const array = { kind: "array", name: "characters", element, mutable: true } as const;
+  const type = tx.reserveType("characters", array).typeIndex;
+  const sequence = nullable(type);
+  const [a, b] = [0, 1].map((index): NeutralInstr => ({ op: "global.get", index })) as [NeutralInstr, NeutralInstr];
+  const create = (index: number): NeutralInstr[] => [
+    get(0),
+    { op: "sequence.new_default", type },
+    { op: "global.set", index },
+  ];
+  const write = (target: NeutralInstr): NeutralInstr[] => [target, get(0), get(1), { op: "sequence.set", type }];
+  const equalLocals = variables("a aStart b bStart count at", 3);
+  const searchLocals = variables("a aStart b bStart length place last first at", 5);
+  const bodies: [name: string, parameters: number, body: NeutralInstr[], result?: ValType, locals?: Locals][] = [
+    ["newA", 1, create(0)],
+    ["newB", 1, create(1)],
+    ["setA", 2, write(a)],
+    ["setB", 2, write(b)],
+    ["skip", 1, [get(0), { op: "sequence.new_default", type }, { op: "drop" }]],
+    [
+      "equal",
+      3,
+      [a, get(0), b, get(1), get(2), equal(type, equalLocals as Parameters<typeof equal>[1])],
+      I32,
+      equalLocals,
+    ],
+    [
+      "search",
+      5,
+      [a, get(0), b, get(1), get(2), get(3), get(4), search(type, searchLocals as Parameters<typeof search>[1])],
+      I32,
+      searchLocals,
+    ],
+  ];
+  const globals = ["a", "b"].map((name) => tx.reserveGlobal(name, name, sequence, true));
+  const functions = bodies.map(([name, parameters, , result]) =>
+    tx.reserveFunction(name, name, { params: Array<ValType>(parameters).fill(I32), results: result ? [result] : [] }),
+  );
+  tx.freezeReservations();
+  for (const global of globals) tx.fillGlobal(global, [{ op: "object.null", type }]);
+  bodies.forEach(([name, , body, , locals = {}], index) => {
+    const declared = Object.keys(locals).map((local) => ({
+      name: local,
+      type: /^[ab]$/.test(local) ? sequence : I32,
+    }));
+    tx.fillFunction(functions[index]!, { locals: declared, body });
+    tx.defineExport(`export:${name}`, name, functions[index]!);
   });
 }
 
@@ -97,8 +99,9 @@ function fill(exports: Exports, name: "A" | "B", text: string): void {
   exports[`new${name}`]!(text.length);
   for (let index = 0; index < text.length; index++) exports[`set${name}`]!(index, text.charCodeAt(index));
 }
-const text = (next: (limit: number) => number, length: number, letters: number): string =>
-  String.fromCharCode(...Array.from({ length }, () => LETTERS[next(letters)]!));
+/** `letters` of them, from the one at `first` on: few letters match often. */
+const text = (next: (limit: number) => number, length: number, letters: number, first = 0): string =>
+  String.fromCharCode(...Array.from({ length }, () => LETTERS[(first + next(letters)) % LETTERS.length]!));
 
 describe.each(BACKENDS)("#8493 scans on %s", (backend) => {
   it("tells ranges of up to 33 characters apart by each character, from any start", () => {
@@ -126,11 +129,11 @@ describe.each(BACKENDS)("#8493 scans on %s", (backend) => {
     const wrong: unknown[] = [];
     const exports = program(backend);
     for (let round = 0; round < 4000; round++) {
-      const letters = 1 + next(3);
+      const [letters, first] = [1 + next(3), next(LETTERS.length)];
       const [aStart, bStart] = [next(9), next(9)];
-      const haystack = text(next, next(round % 10 ? 34 : 200), letters);
+      const haystack = text(next, next(round % 10 ? 34 : 200), letters, first);
       const needle = next(3)
-        ? text(next, 1 + next(6), letters)
+        ? text(next, 1 + next(6), letters, first)
         : haystack.slice(next(haystack.length + 1)).slice(0, 1 + next(33)) || "a";
       fill(exports, "A", text(next, aStart, 3) + haystack);
       fill(exports, "B", text(next, bStart, 3) + needle);
@@ -172,6 +175,50 @@ describe.each(BACKENDS)("#8493 scans on %s", (backend) => {
         outcome(() => exports.search!(aStart!, bStart!, length!, 0, last!)),
         `${aStart} ${bStart}`,
       ).toBe("trap");
+  });
+});
+
+describe("#8493 the code of a scan", () => {
+  const instructions = (fn: { body: Instr[] }): Instr[] => {
+    const all: Instr[] = [];
+    walkInstructions(fn.body, (instr) => void all.push(instr));
+    return all;
+  };
+  it("looks at 16 bytes at a time in linear memory", () => {
+    const { functions } = lower("linear", scans);
+    const reached = (name: string): Set<string> => {
+      const names = new Set([name]);
+      for (const reachedName of names)
+        for (const instr of instructions(functions.find((fn) => fn.name === reachedName)!))
+          if (instr.op === "call") names.add(functions[instr.funcIdx as number]!.name);
+      return new Set(
+        [...names].flatMap((of) => instructions(functions.find((fn) => fn.name === of)!)).map(({ op }) => op),
+      );
+    };
+    expect(reached("equal")).toContain("v128.xor");
+    expect(reached("search")).toContain("i16x8.eq");
+  });
+  it("leaves operands on WasmGC in the variables they come from", () => {
+    const { functions } = lower("wasmgc", (tx) => {
+      const element: ValType = { kind: "i16" };
+      const type = tx.reserveType("characters", {
+        kind: "array",
+        name: "characters",
+        element,
+        mutable: true,
+      }).typeIndex;
+      const signature = { params: [nullable(type), I32, nullable(type), I32, I32], results: [I32] };
+      const same = tx.reserveFunction("same", "same", signature);
+      tx.freezeReservations();
+      const [a, aStart, b, bStart, count, at] = [0, 1, 2, 3, 4, 5];
+      const body = [a, aStart, b, bStart, count].map(get).concat(equal(type, { a, aStart, b, bStart, count, at }));
+      tx.fillFunction(same, { locals: [{ name: "at", type: I32 }], body });
+    });
+    const body = functions.find(({ name }) => name === "same")!.body;
+    expect(body.slice(0, 2)).toEqual([
+      { op: "i32.const", value: 0 },
+      { op: "local.set", index: 5 },
+    ]);
   });
 });
 
@@ -227,6 +274,7 @@ const METHODS: Record<string, string> = {
     return a.indexOf(b, i) * 2 + (a.includes(b, i) ? 1 : 0);`,
   startsAndEndsWith: `const a = make(12), i = next(12), b = next(2) ? make(4) : a.substring(i, i + next(30));
     return (a.startsWith(b, i) ? 1 : 0) + (a.endsWith(b) ? 2 : 0) + (a.endsWith(b, i + b.length) ? 4 : 0);`,
+  lastIndexOf: `const a = make(12), b = make(4); return a.lastIndexOf(b, next(40) - 3) * 100 + a.lastIndexOf(b);`,
   split: `const parts = (make(12) + "," + make(4)).split(next(2) ? "," : make(3));
     return parts.length * 1000 + parts[parts.length - 1].length;`,
   replace: `const a = make(12).replace(make(3), "-+-"); return a.indexOf("-+-") * 1000 + a.length;`,

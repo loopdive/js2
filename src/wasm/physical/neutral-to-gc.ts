@@ -35,18 +35,23 @@ export const gcProgram = <M extends PhysicalModuleStorage<NeutralInstr>>(program
 /** GC instructions that GC code hands into a neutral body. They pass `neutralToGc` as they are. */
 export const gcFragment = (code: readonly Instr[]): NeutralInstr[] => code as NeutralInstr[];
 
+const isWrittenBack = (read: Instr | undefined, write: Instr | undefined): boolean =>
+  read?.op === "local.get" && write?.op === "local.set" && read.index === write.index;
+
 function list(body: readonly LoweredInstr[], written: Written): Instr[] {
   const known = written.lists.get(body);
   if (known) return known;
   const instructions: Instr[] = [];
   for (const instr of body) {
     if (instr.op === "sequence.scan") {
-      const [keep, ...definition] = list(instr.body, written);
-      const last = instructions.at(-1);
-      // The last operand may come from the variable the definition keeps it in.
-      if (last?.op === "local.get" && keep?.op === "local.set" && last.index === keep.index) instructions.pop();
-      else instructions.push(keep!);
-      instructions.push(...definition);
+      const definition = list(instr.body, written);
+      let kept = 0;
+      // An operand may come from the variable the definition keeps it in.
+      while (isWrittenBack(instructions.at(-1), definition[kept])) {
+        instructions.pop();
+        kept++;
+      }
+      instructions.push(...definition.slice(kept));
       continue;
     }
     const gc = written.instructions.get(instr) ?? instruction(instr, written);

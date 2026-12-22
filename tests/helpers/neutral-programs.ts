@@ -29,15 +29,19 @@ export const neutralModule = () => neutralProgram(createEmptyModule());
 export type NeutralModule = ReturnType<typeof neutralModule>;
 export const emitGc = (program: NeutralModule): Uint8Array => emitBinary(gcProgram(program));
 
-/** The exports of the program `build` writes into a ledger, for the backend that lowers it. */
-export function run(backend: Backend, build: (tx: PhysicalModuleReservations) => void): Exports {
+/** The module a backend makes of the program `build` writes into a ledger. */
+export function lower(backend: Backend, build: (tx: PhysicalModuleReservations) => void) {
   const module = createEmptyModule();
   const tx = new PhysicalModuleReservations(module, "neutral");
   build(tx);
   tx.seal();
   widenNonDefaultableTypes(module);
   const program = neutralProgram(module);
-  const lowered = backend === "linear" ? lowerToLinearMemory(program) : gcProgram(program);
+  return backend === "linear" ? lowerToLinearMemory(program) : gcProgram(program);
+}
+/** The exports of the same module. */
+export function run(backend: Backend, build: (tx: PhysicalModuleReservations) => void): Exports {
+  const lowered = lower(backend, build);
   if (backend === "linear") lowered.exports.push({ name: "memory", desc: { kind: "memory", index: 0 } });
   return instantiate(emitBinary(lowered));
 }
