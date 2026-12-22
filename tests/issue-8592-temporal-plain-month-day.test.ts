@@ -2,7 +2,7 @@
 //
 // #8592 — Temporal.PlainMonthDay: a program with the library in front, in node and on the standalone Prepared path.
 import { describe, expect, it } from "vitest";
-import { abortBodies, agreesWithNode, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { answersWithoutAborts, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { linkedTemporalLibrary } from "./helpers/temporal-library.js";
 
 const SLOW = 240_000;
@@ -48,18 +48,8 @@ describe("with the library in front", () => {
   });
 
   it(
-    "compiles every body on the Prepared path",
-    async () => {
-      expect(await abortBodies(PROGRAM, runnerOptions())).toEqual([]);
-    },
-    SLOW,
-  );
-
-  it(
-    "agrees with node on the Prepared path",
-    async () => {
-      await agreesWithNode(PROGRAM, false, runnerOptions());
-    },
+    "compiles every body and answers the same on the Prepared path",
+    () => answersWithoutAborts(PROGRAM, ANSWER, runnerOptions()),
     SLOW,
   );
 });
