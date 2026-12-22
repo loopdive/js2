@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * The realm's RegExp methods: `test`, (#7715) `exec`, (#7700) String.prototype.replace's @@replace and (#7920)
- * String.prototype.match's @@match. The module keeps #7722's name because it is an entry of an active
- * compiler-boundaries layer, which a rename would demote (`check-compiler-boundaries.mjs`); renaming it needs a
+ * The realm's RegExp methods: `test`, (#7715) `exec`, (#7700) String.prototype.replace's @@replace and (#7920, #8389)
+ * @@match and @@search, for String.prototype.match and search and as RegExp.prototype's own functions. The module
+ * keeps #7722's name because it is an entry of an active compiler-boundaries layer, which a rename would demote
+ * (`check-compiler-boundaries.mjs`); renaming it needs a
  * moves-aware gate. `test` is RegExpExec, which honours a program's own `exec`; `exec` is RegExpBuiltinExec. All
  * convert their strings ({@link argumentString}), brand the RegExp ({@link requireRegExp}) and match from its
  * `lastIndex` in the realm ({@link builtinExec}); `test` and `match` call the built-in only where the RegExp's `exec`
@@ -447,26 +448,19 @@ function hasDefaultRegExpMatch(
 }
 
 /**
- * With the realm's original @@match and @@search, both string methods select the same receiver and perform the same
- * RegExpExec. Only @@match reads flags and collects global matches. @@search saves and restores lastIndex around
- * a single execution and returns the index property of the result.
+ * The realm's original @@`method` of the object `reg` over the string `subject`: §22.2.6.8 @@match reads the flags
+ * and collects a global RegExp's matches, §22.2.6.12 @@search saves and restores lastIndex around a single RegExpExec
+ * and answers the result's `index`. RegExpExec honours a program's own `exec`.
  */
-export function regexpMatchOrSearch(
+function matchOrSearch(
   b: ObjectStaticBuilders,
   call: BuiltinCall,
-  method: "match" | "search",
-  result: IrValueId,
-): IrInstr[] {
-  const {
-    instr,
-    receiver,
-    args: [pattern],
-  } = call;
-  const unsupported = methodAbort(b, instr, `String.prototype.${method}`);
-  if (b.program.objects.namesSymbol) return unsupported(`in a program that may override Symbol.${method}`)(result);
-  if (!holdsRegExpExec(b.program.objects))
-    return unsupported("in a program whose RegExp literals may need indices")(result);
-  const [subject, name, key, flags, text, ref, reg] = Array.from({ length: 7 }, b.fresh);
+  method: MatchOrSearch,
+  reg: IrValueId,
+  subject: IrValueId,
+): Arm {
+  const { instr } = call;
+  const [name, key, flags, text, ref] = Array.from({ length: 5 }, b.fresh);
   const builtin: Arm = (r) =>
     requireRegExp(
       b,
@@ -485,7 +479,7 @@ export function regexpMatchOrSearch(
       builtin,
       r,
     );
-  const match: Arm = (r) => {
+  return (r) => {
     if (method === "search") return regexpSearchResult(b, instr, reg, once, r);
     const body: IrInstr[] = [
       b.text("flags", name),
@@ -497,6 +491,60 @@ export function regexpMatchOrSearch(
     const global = holdsLiteral(b, body, ref, "g");
     return [...body, b.branch(global, (v) => globalMatch(b, instr, reg, subject, ref, once, v), once, r, CARRIER)];
   };
+}
+
+type MatchOrSearch = "match" | "search";
+/** The abort where the program's RegExps do not make the realm's exec result, which both methods read. */
+const NO_EXEC_RESULT = "in a program whose RegExp literals may need indices";
+
+/**
+ * (#8389) RegExp.prototype[@@match] and [@@search] as the realm's functions: a receiver that is no object is the
+ * TypeError, then ToString of the argument and {@link matchOrSearch}.
+ */
+export const regexpSymbolMatchOrSearch =
+  (method: MatchOrSearch) =>
+  (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
+    const { instr, receiver, args } = call;
+    const name = `RegExp.prototype[Symbol.${method}]`;
+    if (!holdsRegExpExec(b.program.objects)) return methodAbort(b, instr, name)(NO_EXEC_RESULT)(result);
+    const subject = b.fresh();
+    const object = holdsObject(b, instr, receiver);
+    const run: Arm = (r) => [
+      ...argumentString(b, instr, args[0], subject),
+      ...matchOrSearch(b, call, method, receiver, subject)(r),
+    ];
+    return [
+      ...object.instrs,
+      b.branch(
+        object.cond,
+        run,
+        (r) => typeErrorAnswer(b, instr, `${name} requires an object receiver`, r),
+        result,
+        CARRIER,
+      ),
+    ];
+  };
+
+/**
+ * With the realm's original @@match and @@search, both string methods select the same receiver and perform the same
+ * {@link matchOrSearch}: the pattern where it holds the original method, else a RegExp made of it.
+ */
+export function regexpMatchOrSearch(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  method: MatchOrSearch,
+  result: IrValueId,
+): IrInstr[] {
+  const {
+    instr,
+    receiver,
+    args: [pattern],
+  } = call;
+  const unsupported = methodAbort(b, instr, `String.prototype.${method}`);
+  if (b.program.objects.namesSymbol) return unsupported(`in a program that may override Symbol.${method}`)(result);
+  if (!holdsRegExpExec(b.program.objects)) return unsupported(NO_EXEC_RESULT)(result);
+  const [subject, reg] = [b.fresh(), b.fresh()];
+  const match = matchOrSearch(b, call, method, reg, subject);
   const fresh: Arm = (r) => {
     const [source, empty, sourceRef, flagsRef, made, outside] = Array.from({ length: 6 }, b.fresh);
     return [

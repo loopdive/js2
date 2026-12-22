@@ -1,0 +1,28 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { WELL_KNOWN_SYMBOL_IDS } from "./well-known-symbols.js";
+
+const method = <Name extends "split" | "match" | "search">(
+  name: Name,
+  length: number,
+  operations: readonly string[],
+) => ({
+  name,
+  length,
+  operations,
+  /** The catalog id of the function. */
+  id: `%RegExp.prototype[@@${name}]%`,
+  /** The catalog key of the property that holds it. */
+  key: `Symbol.${name}` as const,
+  symbol: WELL_KNOWN_SYMBOL_IDS[name],
+});
+
+/**
+ * §22.2.6: the methods RegExp.prototype holds under a well-known symbol, each with its `length` and audit
+ * operations. Appended in the order they were added, so no realm selector moves.
+ */
+export const REGEXP_SYMBOL_METHODS = [
+  method("split", 2, ["SpeciesConstructor", "RegExpExec"]),
+  method("match", 1, ["RegExpExec", "AdvanceStringIndex"]),
+  method("search", 1, ["RegExpExec", "SameValue"]),
+] as const;
+export type RegExpSymbolMethod = (typeof REGEXP_SYMBOL_METHODS)[number];

@@ -18567,6 +18567,11 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/runtime/contracts/regexp-symbol-methods.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-well-known-symbols.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
