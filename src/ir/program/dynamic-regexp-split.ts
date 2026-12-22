@@ -2,13 +2,15 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { methodAbort, ownProtocol } from "./dynamic-regexp-test.js";
 import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
 import { whereConstructor } from "./dynamic-function-operations.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import { argumentString } from "./string-operands.js";
+import { splitLimit } from "./dynamic-string-split.js";
+import { CARRIER } from "./dynamic-value-types.js";
 /**
  * Run the existing private sticky matcher for a guarded native RegExp.
  * Resolve the constructor after subject conversion. User getters can throw
@@ -22,8 +24,7 @@ export function regexpSymbolSplit(b: ObjectStaticBuilders, call: BuiltinCall, re
     args: [str, limit],
   } = call;
   const unsupported = methodAbort(b, instr, "RegExp.prototype[Symbol.split]");
-  const value = operand(b, instr, str);
-  const [text, subject, ctor, defaultCtor, same, brand, absent, count] = Array.from({ length: 8 }, b.fresh);
+  const [subject, ctor, defaultCtor, same, brand, count] = Array.from({ length: 6 }, b.fresh);
 
   const run: Arm = (r) =>
     ownProtocol(
@@ -31,18 +32,7 @@ export function regexpSymbolSplit(b: ObjectStaticBuilders, call: BuiltinCall, re
       rx,
       unsupported,
       (_, s) => [
-        ...(limit === undefined
-          ? [numberConst(0xffffffff, count)]
-          : [
-              ...b.anyKind(instr, ["undefined"], limit, absent),
-              b.branch(
-                absent,
-                (t) => [numberConst(0xffffffff, t)],
-                (t) => b.toNumber(instr, limit, t),
-                count,
-                F64,
-              ),
-            ]),
+        ...splitLimit(b, instr, limit, count),
         ...ownProtocol(b, rx, unsupported, (_, t) => [realmCall("js.object.regexp-split", [subject, rx, count], t)], s),
       ],
       r,
@@ -52,9 +42,7 @@ export function regexpSymbolSplit(b: ObjectStaticBuilders, call: BuiltinCall, re
     b.branch(brand, run, unsupported("on a non-RegExp"), r, CARRIER),
   ];
   const object: Arm = (r) => [
-    ...value.instrs,
-    ...b.stringOf(instr, value.value, text),
-    carried(text, subject),
+    ...argumentString(b, instr, str, subject),
     ...speciesConstructor(b, instr, rx, ctor, REGEXP_ID),
     ...b.realmIntrinsic(REGEXP_ID, defaultCtor),
     b.intrinsic(instr, "js.value.strict_eq", [ctor, defaultCtor], same),

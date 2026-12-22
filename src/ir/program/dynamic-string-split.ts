@@ -71,15 +71,7 @@ function ordinarySplit(
   return [
     ...b.stringOf(instr, receiver, text),
     carried(text, subject),
-    ...splitArgument(
-      b,
-      instr,
-      limit,
-      (s) => [numberConst(UNLIMITED, s)],
-      (v, s) => b.toNumber(instr, v, s),
-      count,
-      F64,
-    ),
+    ...splitLimit(b, instr, limit, count),
     ...(regexp ? regExpSplit(b, instr, separator!, subject, count, plain, result) : plain(result)),
   ];
 }
@@ -133,6 +125,23 @@ function regExpSplit(
   };
   const object = b.holds(instr, separator, ["object"]);
   return [...object.instrs, b.branch(object.cond, onObject, plain, result, CARRIER)];
+}
+
+export function splitLimit(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  limit: IrValueId | undefined,
+  count: IrValueId,
+): IrInstr[] {
+  return splitArgument(
+    b,
+    instr,
+    limit,
+    (s) => [numberConst(UNLIMITED, s)],
+    (v, s) => b.toNumber(instr, v, s),
+    count,
+    F64,
+  );
 }
 
 function splitArgument(
