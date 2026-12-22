@@ -1,0 +1,72 @@
+---
+id: 8614
+title: "test infra: load the compiler prebuilt in the vitest suites instead of transforming it in every run"
+status: in-progress
+sprint: current
+created: 2026-12-22
+updated: 2026-12-22
+priority: high
+horizon: s
+feasibility: medium
+reasoning_effort: medium
+task_type: infra
+area: ci
+language_feature: n/a
+goal: maintainability
+assignee: "ttraenkler/session-l"
+---
+
+# Load the compiler prebuilt in the vitest suites
+
+## Problem
+
+A vitest run of any test that imports the compiler spends about 25 s before the first test: vite transforms the ~2,500
+files of `src/` again in every run, and vite-node evaluates them again in every fork. Related: #3452 caches packages and
+the compiler bundle between CI jobs, #1393 is the content-hash cache, #973 looked for state that leaks between compiles
+and found none.
+
+## Measurements
+
+2026-12-22, main 0c28e608, 4 cores, 16 GB, Node 25.9. CPU is the whole process tree (cgroup `cpuacct`), CPU s / wall s.
+Median of three runs unless the row says otherwise. The machine is a shared cloud container, so it is not fully quiet.
+
+| Case                                                        | Today         | One process for several files | Prebuilt compiler                 |
+| ----------------------------------------------------------- | ------------- | ----------------------------- | --------------------------------- |
+| Equivalence shard 1/8 (35 files, 389 tests, 4 forks)        | 555.9 / 173.9 | 281.7 / 91.5                  | 368.2 / 98.6 (prototype, 1 run)   |
+| Root sample (44 files: every 120th, one left out; 3 forks)  | 514.0 / 171.3 | 276.6 / 97.2                  | 426.6 / 124.8 (1 run)             |
+| One file with a one-line compile                            | ~31 / 25.4    | not applicable                | 4.8 / 3.6 (first build 16.2 / 7.3) |
+| Pre-push, `issue-2038` and `issue-1728`, one vitest each    | 84.0 / 36.4   | 42.7 / 33.9                   | not measured yet                  |
+
+The file left out of the root sample is `issue-8083-prepared-array-from`, which alone takes 330 s.
+
+Loading the compiler is 161 of the 556 CPU s of the equivalence shard and 160 of the 514 CPU s of the root sample; the
+transform in vitest's main process adds 43 and 70.
+
+Verdicts per test: no difference on the 389 and 385 tests above, neither with the prebuilt compiler nor with one process
+for several files. Still to run: the other equivalence shards, a larger root sample, and a paired old/new timing of this
+implementation.
+
+## Implementation Plan
+
+- `scripts/lib/prebuilt-src.mjs` writes one CommonJS file per source to `.test-src/` with esbuild (3 s for all, only
+  changed files afterwards, by content hash) and holds the vite plugin that sends a test's `src/` imports there. Node
+  loads these files itself.
+- One file per source, not a bundle: tests import internal modules and must meet the instances the compiler uses.
+- CommonJS, not ES modules: with ES modules 13 tests failed, because `vi.spyOn(namespace, "export")` cannot replace the
+  export of a native ES module.
+- `vitest.config.ts` has two projects with the same settings. Test files that call `vi.mock`, `vi.doMock` or
+  `vi.resetModules` (37 today) stay on the sources, because vitest can replace only modules vite transforms.
+- Watch mode and coverage runs stay on the sources.
+
+### Acceptance criteria
+
+- No test changes its verdict: all eight equivalence shards and a root sample, compared per test. Any file that does is
+  named here.
+- An outdated prebuilt file is never served: `tests/issue-8614-prebuilt-src.test.ts`.
+- One module holds the build and the plugin; the config holds no copy of its settings.
+
+### Not in this change
+
+- One process for several files halves the CPU again on the equivalence shard, but such a process reaches about 2 GB
+  after 12 to 17 files and has to be restarted by memory.
+- Workflow files: a CI shard builds `.test-src/` itself in about 3 s, so no workflow change is needed for the gain.

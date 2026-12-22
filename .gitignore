@@ -64,6 +64,7 @@ website/public/benchmarks/results/loadtime/binaryen.js
 .codex/symphony/
 .codex/dispatch/
 .test262-cache
+.test-src/
 # (#874) pinned Octane sources, fetched by benchmarks/octane/fetch.mjs — never committed (mixed licenses incl. GPL-2)
 .octane-cache/
 output/
