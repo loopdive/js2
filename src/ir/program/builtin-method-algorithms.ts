@@ -40,7 +40,7 @@ export interface BuiltinCall {
   readonly detached: boolean;
 }
 
-/** (#8119) A built-in's call that a protocol step makes in place (`dynamic-iterator-protocol.ts`): no callee. */
+/** (#8119) A built-in's call without a callee: a protocol step's (`dynamic-iterator-protocol.ts`), a shared body's. */
 export type InPlaceCall = Pick<BuiltinCall, "receiver" | "args" | "detached"> & { readonly instr: IrInstr };
 
 /** Convert only the required operands in order, after all argument effects. */

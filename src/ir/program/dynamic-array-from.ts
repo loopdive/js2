@@ -109,7 +109,10 @@ const fromIterated =
     ];
   };
 
-/** §23.1.2.1 steps 7-13: LengthOfArrayLike once, the result constructed with it, an element per index, `length` Set. */
+/**
+ * §23.1.2.1 steps 7-13: LengthOfArrayLike once, the result constructed with it, an element per index, `length` Set. It
+ * is not one loop for all kinds of source, as %TypedArray%.from's is: an iterated source is mapped while it is walked.
+ */
 const fromArrayLike =
   (b: ObjectStaticBuilders, call: InPlaceCall, items: IrValueId, map: Mapping): Arm =>
   (r) => {

@@ -4,6 +4,8 @@
  * receiver and hint whose algorithm differs. Written out at every conversion site, the algorithm was most of a module
  * that converts often. A site now calls the variant's helper symbol, and the program holds one function per variant
  * its sites call (`src/ir/objects/shared-functions.ts`), whose body the dynamic-value legalization writes as the algorithm.
+ * The table below also names the built-in algorithms that are shared by themselves: the joins of an Array, (#8363)
+ * `JSON.stringify` and (#8575) the two `from`.
  */
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { F64 } from "./dynamic-value-types.js";
@@ -73,7 +75,7 @@ export const toPrimitiveVariantOfHelper = (symbol: string): ToPrimitiveVariant |
 
 const VALUE: readonly string[] = ["value"];
 const FROM: readonly string[] = ["constructor", "items", "mapfn", "thisArg"];
-const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
+const SHARED_ALGORITHMS: ReadonlyMap<string, SharedFunction> = new Map([
   [NUMBER_FALLBACK_HELPER, { name: "__to_number_slow", parameters: VALUE, result: F64 }],
   [ARRAY_TO_LOCALE_STRING_HELPER, { name: "__array_to_locale_string", parameters: VALUE }],
   [ARRAY_TO_STRING_HELPER, { name: "__array_to_string", parameters: VALUE }],
@@ -86,5 +88,5 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   ]),
 ]);
 
-/** The shared conversion a helper symbol names, if it names one. ToNumber's slow arms answer a Number. */
-export const sharedConversionFunction = (symbol: string): SharedFunction | undefined => SHARED_CONVERSIONS.get(symbol);
+/** The shared conversion or algorithm a helper symbol names, if it names one. ToNumber's slow arms answer a Number. */
+export const sharedAlgorithmFunction = (symbol: string): SharedFunction | undefined => SHARED_ALGORITHMS.get(symbol);

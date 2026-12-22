@@ -55,17 +55,20 @@ function fromArrayLike(
  * IterableToList (§7.4.15) of the values `values` yields, into the fresh Array `result`: every value is listed before
  * the first ToNumber, which may change the source.
  */
-export function listOf(b: ObjectStaticBuilders, values: ValueLoop, result: IrValueId): IrInstr[] {
-  const zero = b.fresh();
-  return [
-    numberConst(0, zero),
-    realmCall("js.object.create-array", [zero], result),
-    ...values((value, index) => {
-      const [key, ok] = [b.fresh(), b.fresh()];
-      return [...indexKey(b, index, key), realmCall("js.object.set", [result, key, value, result], ok)];
-    }),
-  ];
-}
+export const listOf =
+  (b: ObjectStaticBuilders) =>
+  (values: ValueLoop): Arm =>
+  (result) => {
+    const zero = b.fresh();
+    return [
+      numberConst(0, zero),
+      realmCall("js.object.create-array", [zero], result),
+      ...values((value, index) => {
+        const [key, ok] = [b.fresh(), b.fresh()];
+        return [...indexKey(b, index, key), realmCall("js.object.set", [result, key, value, result], ok)];
+      }),
+    ];
+  };
 
 /**
  * The object `source` (§23.2.5.1 step 6): a realm ArrayBuffer is viewed; an object with a default iterator the realm
@@ -81,15 +84,11 @@ function fromObject(
   kind: CarrierKind,
 ): IrInstr[] {
   const source = args[0]!;
-  const listed =
-    (values: ValueLoop): Arm =>
-    (r) =>
-      listOf(b, values, r);
   const itself: Arm = (r) => [carried(source, r)];
   const iterate: Arm = (r) => {
     const items = b.fresh();
     return [
-      ...iteratorMethodOf(b, instr, source, kind, "a TypedArray", listed, itself)(items),
+      ...iteratorMethodOf(b, instr, source, kind, "a TypedArray", listOf(b), itself)(items),
       ...fromArrayLike(b, instr, element, items, r),
     ];
   };

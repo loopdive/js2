@@ -59,7 +59,7 @@ selector.
 | `src/ir/program/to-primitive-variants.ts` | the two helper symbols and their functions `__array_from`, `__typed_array_from` |
 | `src/ir/program/dynamic-array-from.ts` | `sharedFrom`, the call at a site of either `from`; `sharedFromBody`, the body of the function |
 | `src/ir/program/dynamic-typed-array-from.ts` | the same two for `%TypedArray%.from`; the values are copied by one loop, over the list or the array-like, instead of one per kind of source and family of iterators |
-| `src/ir/program/dynamic-typed-array.ts` | the same for the TypedArray constructor (`fromObject`) |
+| `src/ir/program/dynamic-typed-array.ts` | the TypedArray constructor (`fromObject`) copies by one loop in the same way; it gets no function of its own |
 | `src/ir/program/dynamic-value-kinds.ts` | `sharesConverting`: whether a site calls the shared function of an algorithm that converts objects, out of `dynamic-construct.ts`, which now asks it too |
 
 - The site keeps the identity test. A `from` of the program's own is called as before.
@@ -69,10 +69,13 @@ selector.
 - In a program that names a `Symbol` of its own, the site keeps the algorithm, so that the refusal stays the one of its
   function (8585).
 
+- A run-time abort inside `from` (a proxy as the source, say) has the shared function as its innermost frame. The function
+  that called it no longer is, as with 8585. A refusal at compile time stays where it was.
+
 Acceptance:
 
 - The results of `from` agree with node for every kind of source, with and without a mapper, for constructors of the
   program, and where `from` is reached through a value.
-- Two sites, and a call through a value, share one function; a program without `from` is byte-identical.
+- Two sites, and a call through a value, share one function; a program with neither `from` nor a TypedArray made from an object is byte-identical.
 - A loop over `Array.from` or `%TypedArray%.from` is at most 5 % slower, as far as the noise lets one tell.
-- Code quality: no second table of shared functions, no copied algorithm, `from` and the constructor share the walk.
+- Code quality: no second table of shared functions, no copied algorithm, %TypedArray%.from and the constructor list and copy alike.

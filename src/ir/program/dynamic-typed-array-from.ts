@@ -8,7 +8,6 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall, InPlaceCall } from "./builtin-method-algorithms.js";
 import { getIndex, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { iterableOrArrayLike, mapperOf, sharedFrom, sharedFromBody, type Mapping } from "./dynamic-array-from.js";
-import type { ValueLoop } from "./dynamic-for-of.js";
 import { whereConstructor } from "./dynamic-function-operations.js";
 import { callArguments, indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -58,14 +57,10 @@ const filled =
  * iterated source listed whole before the result is created (IterableToList), any other read as an array-like.
  */
 function from(b: ObjectStaticBuilders, call: InPlaceCall): Arm {
-  const listed =
-    (values: ValueLoop): Arm =>
-    (r) =>
-      listOf(b, values, r);
   const itself =
     (items: IrValueId): Arm =>
     (r) => [carried(items, r)];
-  const source = iterableOrArrayLike(b, call.instr, call.args[0], FROM, listed, itself);
+  const source = iterableOrArrayLike(b, call.instr, call.args[0], FROM, listOf(b), itself);
   const fromSource =
     (map: Mapping): Arm =>
     (r) => {

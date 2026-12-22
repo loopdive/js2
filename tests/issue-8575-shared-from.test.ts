@@ -54,13 +54,13 @@ var out = [
 ].join("|");`,
     ],
     [
-      "the order of iteration, mapping and conversion, and a source changed by it",
-      `var log = "", list = [1, 2];
-var item = { valueOf: function () { log += "v"; list.length = 0; return 5; } };
-list[1] = item;
-var out = "" + Uint8Array.from(list, function (v, i) { log += i; return v; });
-var made = new Uint8Array([item, 2]);
-out += "|" + made + "|" + log;`,
+      "a source changed while its values are mapped or converted",
+      `function item(change) { return { valueOf: function () { change(); return 5; } }; }
+var list = [item(function () { list.length = 0; }), 2, 3];
+var mapped = [1, 2, 3];
+var like = { length: 3, 0: item(function () { like[1] = 9; }), 1: 2, 2: 3 };
+var made = "" + new Uint8Array(list);
+var out = [made, Uint8Array.from(mapped, function (v) { mapped.length = 1; return v; }), Uint8Array.from(like)].join("|");`,
     ],
     [
       "a constructor of the program and a this that is none",
@@ -88,11 +88,12 @@ var out = call(own, 1) + call(Array, [2, 3]) + call(Uint8Array, [4]);`,
   );
 
   it(
-    "is one function each, called by every site whatever its operand count",
+    "is one function each, called by every site whatever its operand count and by a call through a value",
     async () => {
       const source = `function one(C, v) { return C.from(v); }
 function two(C, v, f) { return C.from(v, f); }
-var out = "" + one(Array, [1]) + two(Uint8Array, [2], function (v) { return v; });`;
+var from = Array.from;
+var out = "" + one(Array, [1]) + two(Uint8Array, [2], function (v) { return v; }) + from([3]);`;
       const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
       expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
       const wat = result.wat!;
@@ -100,6 +101,9 @@ var out = "" + one(Array, [1]) + two(Uint8Array, [2], function (v) { return v; }
       expect(shared(watFunctionNames(wat))).toEqual([ARRAY_FROM, TYPED_ARRAY_FROM]);
       for (const site of ["one", "two"])
         expect(shared(watCallTargets(wat, watFunction(wat, site)))).toEqual([ARRAY_FROM, TYPED_ARRAY_FROM]);
+      const held = watFunctionNames(wat).filter((name) => /^__realm_builtin:.*Array\.from/.test(name));
+      expect(held.length).toBeGreaterThan(0);
+      for (const name of held) expect(shared(watCallTargets(wat, watFunction(wat, name)))).toHaveLength(1);
     },
     SLOW,
   );
