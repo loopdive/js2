@@ -120,7 +120,7 @@ export function requireBrand(
   result: IrValueId,
 ): IrInstr[] {
   const mismatch: Arm = (r) => typeErrorAnswer(b, instr, message, r);
-  return b.kindChain(
+  return b.answeringProxies.kindChain(
     instr,
     value,
     result,

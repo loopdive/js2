@@ -69,7 +69,14 @@ function canonicalKey(b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId, r
       b.intrinsic(instr, "js.number.box", [sum], r),
     ];
   };
-  return b.kindChain(instr, key, result, arm, ["number", ...kinds.filter((kind) => kind !== "number")], CARRIER);
+  return b.answeringProxies.kindChain(
+    instr,
+    key,
+    result,
+    arm,
+    ["number", ...kinds.filter((kind) => kind !== "number")],
+    CARRIER,
+  );
 }
 
 /** The entry of the first operand: its canonical `key`, its `index` (-1 for none) and whether it is `present`. */

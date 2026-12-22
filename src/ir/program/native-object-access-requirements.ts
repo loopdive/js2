@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { AllocSiteId, IrClosureSignature, IrInstr, IrInstrCall, IrType, IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { AllocSiteRegistry } from "../analysis/alloc-registry.js";
+import { preparedAllocationSites } from "./prepared-allocations.js";
 import {
   FRESH_RECORD_VALUES,
   SHARED_RECORD_INITIALIZER,
@@ -11,7 +11,7 @@ import {
 import { freshOrdinaryRecordSlots } from "./fresh-ordinary-record-plan.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
-import { nativeAsyncCallableValueTypes, nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
+import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import {
   collectNativeStringValueDemands,
   indexNativeStringValueOwners,
@@ -20,7 +20,8 @@ import {
 } from "./native-string-value-demands.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
-import { checkUnlessSettled, settledAtIssue, type PreparedIrSettlement } from "./settled-verdict.js";
+import { preparedValueTypes } from "./prepared-value-types.js";
+import { checkUnlessSettled, settledAtIssue, settledChecks, type PreparedIrSettlement } from "./settled-verdict.js";
 
 import {
   indexNativeValueDefinitions,
@@ -76,6 +77,8 @@ interface Issued {
   readonly authentication: PreparedIrSettlement;
 }
 const issued = new WeakMap<NativeObjectAccessRequirements, Issued>();
+/** The realm and the invocation requirements both ask for the pack of one census. */
+const packs = settledChecks<NativeStringValueDemands, NativeObjectAccessRequirements>();
 function fail(detail: string): never {
   throw new Error("native object access requirements: " + detail);
 }
@@ -151,7 +154,7 @@ function descriptorHalfIdentity(
   if (row?.kind === "const") return { kind: "constant", value: row.value };
   if (row?.kind !== "closure.new") return undefined;
   if (row.alloc === undefined) fail("descriptor closure is missing its allocation identity");
-  const allocation = AllocSiteRegistry.fromSnapshot(demands.allocations).resolve(row.alloc);
+  const allocation = preparedAllocationSites(demands.allocations).resolve(row.alloc);
   if (!allocation || allocation.kind !== "closure") fail("descriptor closure allocation is not live");
   return {
     kind: "closure",
@@ -290,8 +293,7 @@ function getterAllocation(
   same(lifted.closureSubtype.signature, instruction.signature, "getter allocation/lifted signature differs");
   same(lifted.closureSubtype.captureFieldTypes, instruction.captureFieldTypes, "getter capture shape differs");
   if (instruction.captures.length !== instruction.captureFieldTypes.length) fail("getter capture operands incomplete");
-  const registry = AllocSiteRegistry.fromSnapshot(demands.allocations),
-    allocation = registry.resolve(instruction.alloc);
+  const allocation = preparedAllocationSites(demands.allocations).resolve(instruction.alloc);
   if (!allocation || allocation.kind !== "closure") fail("getter allocation lacks a live closure registry record");
   const site = demands.allocations.entries[allocation.id];
   if (site?.state !== "live" || site.site.id !== allocation.id) fail("getter canonical allocation row differs");
@@ -329,7 +331,7 @@ function calculate(demands: NativeStringValueDemands) {
     const definitions = definitionsFor(demands, index, owner.unitId, "projection", "execution");
     for (const [current, original] of pairOwnerOperations(demands, index, owner.unitId, definitions))
       paired.set(current, original);
-    ownerData.set(owner.unitId, { definitions, types: nativeAsyncCallableValueTypes(owner.projectedFunction) });
+    ownerData.set(owner.unitId, { definitions, types: preparedValueTypes(owner.projectedFunction) });
   }
   for (const [occurrence, row] of demands.occurrences.entries()) {
     const buffer = demands.buffers[row.bufferIndex]!,
@@ -456,7 +458,11 @@ export function deriveNativeObjectAccessRequirements(
   program: PreparedIrProgram,
   projection: PreparedIrProgramRuntimeProjection,
 ): NativeObjectAccessRequirements {
-  const demands = collectNativeStringValueDemands(program, projection),
+  const demands = collectNativeStringValueDemands(program, projection);
+  return packs.check(demands, () => issueRequirements(demands));
+}
+function issueRequirements(demands: NativeStringValueDemands): NativeObjectAccessRequirements {
+  const { program } = demands,
     data = calculate(demands);
   const anchor = program.inventory.sources.find((source) => source.kind === "entry");
   if (!anchor) fail("missing actual source anchor");
