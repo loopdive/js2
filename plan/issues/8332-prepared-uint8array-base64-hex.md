@@ -206,3 +206,6 @@ Points 1 to 3 hold, over about 65 programs. One more regression of the same caus
 "Byte-identical" holds for typed array programs without computed keys and whole-object operations. Otherwise a
 computed key read costs 447 to 470 bytes, `freeze`/`seal`/`isFrozen` or the own names of a resolved other object 281
 to 309 bytes, and `slice(1)` differs in one byte at the same size.
+
+Run `fin1` (2026-12-22, eeafb41dff, main ecf91d16e1 merged, pool size 1): 64 of 68 pass in one run. The other four are
+the two `ignores-receiver.js` and the two `receiver-not-uint8array.js` named under Result.
