@@ -79,11 +79,11 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
   const scalar = (type: IrType, unitId: IrUnitId, role: string): void => {
     if (type.kind === "val" && !type.typeRef && type.val.kind !== "ref" && type.val.kind !== "ref_null") return;
     if (type.kind === "extern" || type.kind === "string" || nativeRefCellScalarInner(type)) return;
-    if (type.kind === "callable") {
+    // (#8342) A callable is carried by externref, a closure by the source wrapper root its signature issues.
+    if (type.kind === "callable" || type.kind === "closure") {
       signature(type.signature, unitId);
       return;
     }
-    if (type.kind === "closure") signature(type.signature, unitId);
     if (
       type.kind === "vec" &&
       !type.layout &&
