@@ -31,7 +31,7 @@ kind a value is boxed as, knows each arm but not the `if`. `Object.create(null)`
 
 1. `carrierKindOf` (`src/ir/program/dynamic-value-kinds.ts`) answers an `if` by its arms: the kind they share, the dynamic
    value where they differ, none where one of them has none (still refused by name).
-2. The object creations it lists become one set, with `js.object.create-null` in it.
+2. `Object.create(null)` is #8463 (PR 8488), on which this branch is based.
 
 **Code quality.** One rule in the function that owns the question; no arm at the box or in from-ast.
 
