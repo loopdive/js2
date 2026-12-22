@@ -144,3 +144,12 @@ program that also names `Symbol` aborts, as for sync generators.
    `AbstractFunction` is the union of the known built-ins, and the queue's function is `enqueueRequest`.
 
 `for await` in a class method is refused by name, now with a test. `var [c] = yield 1`, broken on main too, is #8412.
+
+**Second look at `f6e501ae14`:** the driver holds, one point left: the refusal's `isAsyncDelegation` copied
+`isSyncDelegation`. Both now ask `delegatingFunction` (`generator-selection.ts`). A `yield*` in a computed key is still
+counted to the method it names, not to the code around it, as before.
+
+**Known limit of the shared Await, not of async generators:** about 3,000 queued `return(b)` whose `b.constructor` throws,
+or 3,000 such `await b` in any async function, overflow the stack: the throw resumes the frame in place.
+
+**Repeated on `f6e501ae14`:** 300-file sample 131 pass, 0 lost against the first run; 330-file guard 330 of 330.

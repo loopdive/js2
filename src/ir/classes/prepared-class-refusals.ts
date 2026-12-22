@@ -29,7 +29,7 @@ import { isClassDefinition } from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
-import { asyncEntryCanThrow, isAsyncGeneratorFunction } from "../async/generator-selection.js";
+import { asyncEntryCanThrow, delegatingFunction, isAsyncGeneratorFunction } from "../async/generator-selection.js";
 import { selfContainedClass } from "./class-accessor-safety.js";
 import { classHeritage, isDerivedConstructor } from "./derived-constructors.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
@@ -258,8 +258,7 @@ function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
 
 /** (#8386) A `yield*` of an async generator delegates by the async protocol, which the sync delegation is not. */
 function isAsyncDelegation(node: ts.Node): boolean {
-  if (!ts.isYieldExpression(node) || node.asteriskToken === undefined) return false;
-  const owner = ts.findAncestor(node.parent, ts.isFunctionLike);
+  const owner = delegatingFunction(node);
   return owner !== undefined && isAsyncGeneratorFunction(owner);
 }
 const isForAwait = (node: ts.Node): boolean => ts.isForOfStatement(node) && node.awaitModifier !== undefined;

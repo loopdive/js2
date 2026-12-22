@@ -28,8 +28,8 @@ related: [8038, 8333, 8386]
 function* g() { var [c] = yield 1; print(c); } var i = g(); i.next(); i.next([5]);
 ```
 
-An async function expression with `var [c] = await [1]` throws the same error. An async generator compiles, and its call
-then stops at a run-time abort (`unreachable`); its cause was not looked into.
+An async function expression with `var [c] = await [1]` and an async generator, declaration or expression, throw the same
+error where `c` is read.
 
 ## Implementation Plan
 
