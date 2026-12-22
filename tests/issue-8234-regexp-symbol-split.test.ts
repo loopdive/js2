@@ -59,3 +59,31 @@ it("uses a replacement protocol and refuses an unproven private matcher after mu
     freshRealmOut,
   );
 }, 180000);
+
+it("rechecks the matcher after limit conversion changes exec", async () => {
+  await abortsAtRunTime(
+    `
+    var rx=/b/, split=RegExp.prototype[Symbol.split];
+    var limit={valueOf:function(){RegExp.prototype.exec=function(){return null;};return 2;}};
+    var out=split.call(rx,"abc",limit).length;
+  `,
+    { ...runnerOptions(), deferTopLevelInit: true },
+    "RegExp.prototype[Symbol.split] on a RegExp with an own property besides lastIndex",
+    freshRealmOut,
+  );
+}, 180000);
+
+it("uses the native symbol splitter through String.split and rejects a nonconstructor species", async () => {
+  await agreesWithNode(
+    `
+    var k=Symbol.split, split=RegExp.prototype[k], rx=/b/;
+    var parts="abcbd".split(rx,2);
+    var out=parts.length+"|"+parts[0]+"|"+parts[1];
+    var holder={};holder[Symbol.species]=42;
+    try {split.call({constructor:holder},"abc");} catch(e){out+=e instanceof TypeError ? "|type":"|wrong";}
+  `,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180000);
