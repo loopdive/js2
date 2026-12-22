@@ -38,11 +38,20 @@ number, boolean or string and no store may carry the dynamic value.**
    list `lowerUnitOnce` spelled out before). Without it `let n = Math.floor(x)` would lose its `f64` global.
 4. A direct `eval` or a `with` elsewhere in the program does not make a numeric `let` dynamic, as it does a `var`: both refuse
    at their own site, and the test262 harness has a direct `eval`.
+5. **Bindings that store each other's numbers stay typed.** `let min = 5, max = 2; const t = min; min = max; max = t;` is a cycle:
+   each may hold the dynamic value if the next does. All start as "no" and one becomes "yes" only for a reason that enters
+   the cycle. #7687 has that rule for locals; `leastFixpoint` (`src/ir/analysis/least-fixpoint.ts`) takes over its solver, and
+   locals, globals and function results ask it. A `var` gains by it too.
+6. `n++` and `n--` as a value and a literal's `.length` are numbers.
+7. The i32 fast path (`computeI32PureNames`) took a plain `let u;` for an int32, and a global that a function stores into:
+   `let u; function f(r) { u = r; } f(3); u >> 1` ended in a verifier error, `let u = 0; function f() { u = 5e9; } f(); u | 0` gave
+   2147483647 instead of 705032704. Both also on main. Neither name is in its set now.
 
 **#8305 is covered.** Its case, a replaced `String.prototype.indexOf` that returns an object, is a store that may carry the
 dynamic value, like every method result. Its test passes unchanged.
 
-**Code quality.** A rule with a special case and a type list becomes one question about the stores.
+**Code quality.** A rule with a special case and a type list becomes one question about the stores. One fixpoint, not one for
+locals and one for the program. One set of conversion plans for the program, not one more for each unit.
 
 ## Acceptance criteria
 
@@ -58,11 +67,12 @@ dynamic value, like every method result. Its test passes unchanged.
 | What | Before | After |
 |---|---|---|
 | 813 control files over all editions | 707 pass, 106 negative tests skipped | the same 707 binaries |
-| 51 expressions, each as initializer and as store | 40 of 102 as in node | 96, 39 of the 40 with the same bytes |
+| 51 expressions, each as initializer and as store | 40 of 102 as in node | 96, the 40 with the same bytes |
+| 301 programs of the review | 174 as in node | the same 174, 171 of them with the same bytes, and 51 more |
 | 88 files of #8433 | 0 pass | 10 pass |
 | 10 files with a method result in a top-level `const` | 0 pass | 0 pass; 1 instead of 7 refused at the binding |
 | 53 tests of related files that fail on main | fail | the same 53 fail |
 
 **Limits, as before.** An annotated binding is a contract and stays refused. A later store of another kind (`let n = 0;
 n = "text"`) and an exported binding of a method result have no storage yet. A write to a `const` is refused by name.
-`let n = "abc".length` moves from the `f64` to the dynamic global.
+`**` of a dynamic number is refused (#8473). `let a = Number.isInteger(5)` has a dynamic global, 10 bytes more.

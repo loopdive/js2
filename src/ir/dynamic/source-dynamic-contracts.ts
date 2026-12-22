@@ -48,6 +48,7 @@ import {
 } from "../program/dynamic-value-legalization.js";
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
+import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { programObjects } from "../objects/source-plain-objects.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
@@ -363,6 +364,8 @@ export function exportCarrierProjection(
 
 /** (#7354 H) The dynamic-value contracts of one program's sources, over its provenance. */
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
+  /** The program's direct calls of the built-in conversions. */
+  readonly conversions: ReturnType<typeof prepareConversionResolvers>;
   readonly toPrimitiveOwner?: IrUnitId;
   readonly evalGlobalNames: ReadonlySet<string>;
   readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
@@ -579,6 +582,7 @@ export function programDynamicContracts(
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
   };
+  const conversions = prepareConversionResolvers(checker, sourceFiles, globals.isPristineGlobal);
   const sourceGoal = planSourceGoal(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
   let isolated: boolean | undefined;
   const isolatedSymbolBinding = (node: ts.Identifier): boolean =>
@@ -676,7 +680,7 @@ export function programDynamicContracts(
     input.inventoryOptions?.resolvedDependencies,
     input.entrySource,
     (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
-    answersPrimitive(checker, sourceFiles, globals),
+    answersPrimitive(conversions, globals),
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     // (#8049) A closure's parameter holds the dynamic value under its all-dynamic signature.
     (declaration, parameter) =>
@@ -703,6 +707,7 @@ export function programDynamicContracts(
     });
   return {
     ...provenance,
+    conversions,
     toPrimitiveOwner,
     evalGlobalNames,
     scriptVarProperties: propertyVars,

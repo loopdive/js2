@@ -12,7 +12,7 @@
  * (#7350 B3a) Beside it, a constant a realm constructor holds (`Number.MAX_VALUE`) and the conversion calls of the
  * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`), (#7697) and those of `parseInt` / `parseFloat`.
  */
-import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
+import type { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
@@ -275,14 +275,11 @@ function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (identifier:
   return IR_MATH_METHOD_TABLE[callee.method];
 }
 
-/** Whether a call is lowered to a number, Boolean or string: a `Math` intrinsic or one of the program's conversions. */
+/** Whether a call is lowered to a number, Boolean or string: a `Math` intrinsic or one of the program's `conversions`. */
 export function answersPrimitive(
-  checker: ts.TypeChecker,
-  sourceFiles: readonly ts.SourceFile[],
+  conversions: Pick<ReturnType<typeof prepareConversionResolvers>, "preparedConversionCall">,
   globals: RealmGlobals,
 ): (call: ts.CallExpression) => boolean {
-  const statements = sourceFiles.flatMap((source) => [...source.statements]);
-  const conversions = prepareConversionResolvers(checker, sourceFiles, statements, globals.isPristineGlobal);
   return (call) =>
     realmMathPlan(call, globals.foldsBuiltinMember) !== undefined || conversions.preparedConversionCall(call);
 }

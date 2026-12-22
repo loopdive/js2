@@ -1,0 +1,120 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8433) Top-level bindings that only store each other's numbers keep their f64 globals: a value may be the dynamic
+// value only where one enters the cycle. `**` has no dynamic operand on this path, so a program that computes with it
+// is refused if a binding in the cycle is dynamic.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { leastFixpoint } from "../src/ir/analysis/least-fixpoint.js";
+import { agreesWithNode, refusal, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const SLOW = 240_000;
+
+describe("numbers stored among top-level bindings stay typed", () => {
+  it.each([
+    ["a swap", "let min = 5, max = 2; if (min > max) { const t = min; min = max; max = t; }", "[max >> 1, min ** 2]"],
+    [
+      "Fibonacci",
+      "let prev = 0, cur = 1; for (let i = 0; i < 10; i++) { const next = prev + cur; prev = cur; cur = next; }",
+      "[cur ** 2, prev | 0, cur ^ 3]",
+    ],
+    [
+      "a cycle over functions",
+      "let a = 1, b = 2; function step() { const c = a + b; a = b; b = c; return c; } function twice() { step(); return step(); } a = twice();",
+      "[a ** 2, b << 1, twice() & 7]",
+    ],
+    ["an update's old value", "let n = 2; const m = n++; const k = n--;", "[2 ** m, m | k, n ^ 1]"],
+    ["a literal's length", 'let n = "abcdef".length; const w = ("ab").length;', "[n ** 2, n >> 1, w | 4]"],
+    ["a swap of `var`s", "var a = 1, b = 2; a = b; b = a;", "[a ** 2, a | b]"],
+  ])(
+    "%s",
+    async (_shape, program, values) => agreesWithNode(`${program}\nvar out = ${values}.join();`, true, runnerOptions()),
+    SLOW,
+  );
+
+  it(
+    "in an ES module that exports them",
+    async () => {
+      const module = { ...runnerOptions(), scriptGoal: false, fileName: "test.mjs" };
+      const source = (wrong: string) => `export let a = 1; let b = 2; a = b; b = a;
+export const old = b++; export const width = "abc".length;
+export function next() { const t = a + b; a = b; b = t; return a; }
+if (next() ** 2 + old + (width | 4) !== ${wrong}) throw 1;`;
+      expect(await runPrepared(source("18"), module)).toBe("returned");
+      expect(await runPrepared(source("0"), module)).toBe("threw");
+    },
+    SLOW,
+  );
+});
+
+it(
+  "a dynamic value that enters a cycle anywhere widens all of it",
+  async () => {
+    const cycle = "let a = 1, b = 2, c = 3; function turn() { const t = a; a = b; b = c; c = t; } turn(); c = [7][0];";
+    await agreesWithNode(
+      `${cycle} turn(); turn(); var out = [a >> 1, b | 0, c ^ 1, a + "x"].join();`,
+      true,
+      runnerOptions(),
+    );
+    expect(await refusal(`${cycle} var out = a ** 2;`, runnerOptions())).toContain("on a dynamic operand");
+  },
+  SLOW,
+);
+
+// §7.1.6 ToInt32, step 3: "Let int32bit be int modulo 2^32".
+it(
+  "a bitwise operator reads what a function stored, and a let without an initializer: ToInt32 of any value",
+  async () =>
+    agreesWithNode(
+      `let far = 0; let late; let mine = 6; let never;
+function store(value) { far = 5e9; late = value; }
+store("9");
+function local(set) { let value; if (set) value = 9; return value >> 1; }
+var out = [far | 0, late >> 1, late ^ 1, mine | 1, never >> 1, local(true), local(false)].join();`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+describe("leastFixpoint", () => {
+  const graph: Record<string, readonly string[]> = {
+    a: ["b"],
+    b: ["c", "a"],
+    c: ["a", "d"],
+    d: [],
+    e: ["f"],
+    f: ["e", "x"],
+  };
+  const solve = (seed: string) => {
+    const asked: string[] = [];
+    const holds = leastFixpoint((key: string): boolean => {
+      asked.push(key);
+      if (key === "x") throw new Error("x");
+      return key === seed || graph[key]!.some(holds);
+    });
+    return { holds, asked };
+  };
+
+  it("answers no for a cycle nothing enters, asking each key once", () => {
+    const { holds, asked } = solve("none");
+    expect(["a", "b", "c", "d"].map(holds)).toEqual([false, false, false, false]);
+    expect(asked).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it.each(["a", "b", "c", "d"])("answers yes for every key of a cycle %s enters, whichever is asked first", (seed) => {
+    for (const first of ["a", "b", "c"]) {
+      const { holds } = solve(seed);
+      holds(first);
+      expect(["a", "b", "c"].map(holds)).toEqual([true, true, true]);
+      expect(holds("d")).toBe(seed === "d");
+    }
+  });
+
+  it("keeps nothing that rested on a question that threw", () => {
+    const { holds } = solve("none");
+    expect(() => holds("e")).toThrow("x");
+    expect(() => holds("f")).toThrow("x");
+  });
+});

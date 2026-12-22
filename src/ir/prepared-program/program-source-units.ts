@@ -56,8 +56,6 @@ import {
 } from "../eval/literal-dynamic-code.js";
 import type { SourceClosureInvocationPlan } from "../functions/source-closure-invocation.js";
 import { prepareOrdinaryObjectAccessResolver } from "../../frontend/builtins/prepare-ordinary-object-access.js";
-import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
-import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import { prepareObjectCreateResolver } from "../../frontend/builtins/prepare-object-create.js";
 import { prepareNativeStringOutputResolver } from "../../frontend/builtins/prepare-string-output.js";
 import type { NativeAsyncSourceFamilies } from "./program-native-async-source.js";
@@ -317,8 +315,7 @@ function lowerUnitOnce(
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
   const sourceRoots = population ?? declaration;
   const home = ts.isFunctionDeclaration(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
-  const builtins = prepareSourceBuiltinResolvers(input, sourceRoots, dynamicContracts);
-  Object.assign(resolver, builtins);
+  Object.assign(resolver, prepareSourceBuiltinResolvers(input, sourceRoots, dynamicContracts));
   const signature = lowering.signatures.get(unit.id);
   const lowered = lowerFunctionAstToIr(declaration, {
     booleanReturnBoundary: sourceBooleanAnyResult(input.checker, declaration) ? declaration : undefined,
@@ -378,7 +375,7 @@ function lowerUnitOnce(
     refusalOwners(lowering, abortBodies),
     (call) =>
       isLiteralFunctionSite(lowering.literalCode, call) ||
-      (ts.isCallExpression(call) && builtins.preparedConversionCall(call)),
+      (ts.isCallExpression(call) && dynamicContracts.conversions.preparedConversionCall(call)),
   );
   return { lowered, functions };
 }
@@ -448,15 +445,10 @@ const PREPARED_LANE_CAPABILITIES: ReadonlySet<IrBackendTargetCapability> = new S
 function prepareSourceBuiltinResolvers(
   input: SourceUnitLowering["input"],
   roots: ts.FunctionLikeDeclaration | readonly ts.Statement[],
-  provenance: Pick<ProgramDynamicContracts, "carries" | "localNeedsDynamicCarrier">,
+  provenance: Pick<ProgramDynamicContracts, "conversions" | "carries" | "localNeedsDynamicCarrier">,
 ) {
   return {
-    ...prepareConversionResolvers(
-      input.checker,
-      input.sourceFiles,
-      roots,
-      pristineBuiltinGlobal(input.checker, input.sourceFiles),
-    ),
+    ...provenance.conversions,
     ...prepareOrdinaryObjectAccessResolver(input.checker, input.sourceFiles, roots, {
       carries: provenance.carries,
       needsDynamicCarrier: provenance.localNeedsDynamicCarrier,

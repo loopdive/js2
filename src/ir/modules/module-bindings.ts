@@ -2456,16 +2456,16 @@ export function makeIrLegacyModuleBindingResolver(
     if (!valueKind && lexical && isNativeMapStorageType(declaredType, checker, options)) {
       valueKind = { kind: "native-map", className: "Map" } as const;
     }
-    // (#3523 R4-M1) Lexical strings use one value kind and the actual backend's allocated string carrier.
-    // Script var homes are resolved above. Compatibility vars that can be read before their initializer can
-    // instead widen to externref, so treating them as lexical strings would break the Program ABI.
+    // (#3523 R4-M1) A lexical string has one value kind and the backend's string carrier. Not a compatibility var: one
+    // read before its initializer can widen to externref, which would break the Program ABI (homes: above).
     if (!valueKind && lexical && isModuleStringStorageType(declaredType, checker)) {
       // Standalone Prepared globals cannot reserve a non-scalar string. Use the existing JS carrier.
       valueKind =
-        options.lexicalHome &&
-        options.allowHostExterns === false &&
-        lexical.getSourceFile().flags & ts.NodeFlags.JavaScriptFile &&
-        !ts.isExternalModule(lexical.getSourceFile())
+        ownsDynamicHome(lexical, options) ||
+        (options.lexicalHome &&
+          options.allowHostExterns === false &&
+          lexical.getSourceFile().flags & ts.NodeFlags.JavaScriptFile &&
+          !ts.isExternalModule(lexical.getSourceFile()))
           ? ({ kind: "dynamic" } as const)
           : ({ kind: "string" } as const);
     }
