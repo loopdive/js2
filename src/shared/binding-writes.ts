@@ -64,6 +64,11 @@ const LOGICAL_ASSIGNMENTS: ReadonlySet<ts.SyntaxKind> = new Set<ts.SyntaxKind>([
   ts.SyntaxKind.QuestionQuestionEqualsToken,
 ]);
 
+/** Whether an assignment stores its right operand itself: `=`, and `&&=`, `||=` and `??=` where they store. */
+export function storesRightOperand(operator: ts.SyntaxKind): boolean {
+  return operator === ts.SyntaxKind.EqualsToken || LOGICAL_ASSIGNMENTS.has(operator);
+}
+
 /** Compound assignments whose write-back is always a Number or a BigInt — every one but `+=` and the logical forms. */
 const NUMERIC_COMPOUND_ASSIGNMENTS: ReadonlySet<ts.SyntaxKind> = new Set<ts.SyntaxKind>([
   ts.SyntaxKind.MinusEqualsToken,
@@ -370,7 +375,7 @@ function assignmentWrites(node: ts.BinaryExpression): readonly IdentifierWrite[]
   const operator = node.operatorToken.kind;
   const left = skipOuterExpressions(node.left);
   if (ts.isIdentifier(left)) {
-    if (operator === ts.SyntaxKind.EqualsToken || LOGICAL_ASSIGNMENTS.has(operator)) {
+    if (storesRightOperand(operator)) {
       return [{ kind: "value", expr: node.right, target: left }];
     }
     if (operator === ts.SyntaxKind.PlusEqualsToken) return [{ kind: "value", expr: node, target: left }];
