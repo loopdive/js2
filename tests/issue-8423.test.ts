@@ -99,7 +99,7 @@ it("never uses a matcher that a conversion between its choice and its use replac
     `var r = /,/, out = "a,b;c;d".split(r, { valueOf: function () { r.compile(";"); return 9; } }).length;`,
   );
   await agrees(
-    `var r = /,/, k = Symbol.split, out = r[k]("a,b;c;d", { valueOf: function () { r.compile(";"); return 9; } }).length;`,
+    `var r = /,/, k = Symbol.split, out = "" + r[k]("a,b;c;d", { valueOf: function () { r.compile(";"); return 9; } }).length;`,
   );
   await aborts(
     "String.prototype.replace",
