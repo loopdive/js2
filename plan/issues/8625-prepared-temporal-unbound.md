@@ -27,7 +27,14 @@ the global object knows that the realm has no such property (`STANDALONE_ABSENT_
 "may the realm's global environment hold this name?" (`isUnheldGlobalName`, #8004) does not, so the name counts as one
 the realm might hold and that the path cannot read.
 
-Nine ES2026 files of `Array/fromAsync` include `temporalHelpers.js`, whose functions name `Temporal`.
+Nine ES2026 files of `Array/fromAsync` include `temporalHelpers.js`, whose functions name `Temporal`. It is the last
+of several refusals they meet, so **this change alone passes no test262 file on main**:
+
+- Main (`94e3b03b71`, 2026-12-22) refuses all nine before it reaches `Temporal`: eight at a class inside a function
+  (#7842), one at an async function.
+- On a local tree of main plus the open ES2026 pull requests, `Temporal` is their reason. With this change
+  `asyncitems-operations` passes there, but compiles in 98 s, over the runner's limit;
+  `mapfn-result-awaited-once-per-iteration` compiles as slowly and then traps. The other seven were not run to the end.
 
 ## Implementation Plan
 
@@ -40,7 +47,8 @@ The enumeration asks that predicate already. A realm that gets `Temporal` drops 
 - The host names of the list (`$262`, `print`, `window`, …) keep refusing. #7586 decided and tests that a runner's name
   is not proven absent.
 - `"Temporal" in globalThis` and `globalThis.Temporal` still abort at run time, and a sloppy write (`Temporal = 5`)
-  still refuses, as on main.
+  still refuses, as on main; so do `new Temporal(…)`, `delete Temporal`, `Temporal ||= v` and `Temporal?.x`, as for
+  any unbound name.
 
 ### Acceptance criteria
 

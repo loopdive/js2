@@ -1,4 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#8625) The namespace object of a later edition, which no realm holds yet. */
+export const TEMPORAL_NAMESPACE = "Temporal";
+
 /**
  * (#8004) The provided names that are no ECMAScript global but a host's (HTML's `structuredClone`, the timers, Node's
  * `process`): a realm without a host has no such property on its global object.
@@ -91,7 +94,7 @@ const HOST_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "global",
   "Iterator",
   "Float16Array",
-  "Temporal",
+  TEMPORAL_NAMESPACE,
 ]);
 
 /** Names the language or host can provide even when the checker has no declaration. */
@@ -113,9 +116,6 @@ export const STANDALONE_ABSENT_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "window",
   "global",
 ]);
-
-/** (#8625) The namespace object of a later edition, which no realm holds yet. */
-export const TEMPORAL_NAMESPACE = "Temporal";
 
 /**
  * (#8045) The own string keys of a standalone Script's global object that a for-in cannot read from its storage;
