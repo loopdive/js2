@@ -30,6 +30,7 @@ import {
   WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
 import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
+import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
 import { INTL_SERVICES, intlServicePath } from "../../shared/contracts/intl-services.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { realmCall } from "./dynamic-realm-calls.js";
@@ -171,11 +172,13 @@ function objectTag(
         inherited: true,
         answer: (r) => [b.text(`[object ${OBJECT_TAG[kind]}]`, r)],
       });
-  // (#7933) §24.1.3.13 and its siblings, (#7932) §25.1.6.7 and §25.3.4.25, (#8040) §27.2.5.5, (#8136) ECMA-402
-  // §10.3.2 and its siblings: a collection, buffer, Promise or Intl service prototype's own @@toStringTag.
+  // (#7933) §24.1.3.13 and its siblings, (#7932) §25.1.6.7 and §25.3.4.25, (#8040) §27.2.5.5, (#8570) §26.1.3.3
+  // and §26.2.3.4, (#8136) ECMA-402 §10.3.2 and its siblings: a collection, buffer, Promise, weak holder or Intl
+  // service prototype's own @@toStringTag.
   const symbols = b.admitted.includes("symbol");
   const prototypeTagged = [
     ...(!symbols && holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
+    ...(!symbols && holdsFamily(program, "weakHolder") ? WEAK_HOLDERS.map(({ name }) => name) : []),
     ...(!symbols && holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
     ...(holdsFamily(program, "promise") ? ["Promise"] : []),
     ...(holdsFamily(program, "intl") ? INTL_SERVICES.map(({ name }) => intlServicePath(name)) : []),
@@ -223,9 +226,10 @@ function objectTag(
           b.branch(same, answer, heir, r),
         ];
       },
-    // A collection, buffer or TypedArray tag is a configurable property, not a brand: read it on the receiver.
+    // A collection's, buffer's, TypedArray's or weak holder's tag is a configurable property, not a brand: read it on
+    // the receiver.
     symbols &&
-      (holdsFamily(program, "buffer") || holdsFamily(program, "collection") || holdsFamily(program, "typedArray"))
+      (["buffer", "collection", "typedArray", "weakHolder"] as const).some((family) => holdsFamily(program, family))
       ? liveTag(b, instr, value, (r) => ownTag(b, program, instr, value, r))
       : ordinary,
   )(result);
