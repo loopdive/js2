@@ -580,7 +580,7 @@ import {
 } from "./functions/this-binding.js";
 import { derivedSuperCall, takesDerivedFrame } from "./classes/derived-constructors.js";
 import type { TopLevelThisPlan } from "./functions/this-binding.js";
-import { ordinaryElementKey } from "./objects/element-key.js";
+import { ordinaryElementKey, setLiteralPrototype } from "./objects/element-key.js";
 import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./classes/class-values.js";
 import {
   generatorHome,
@@ -6500,9 +6500,9 @@ function lowerOrdinaryObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerC
   const host = classValueHost(cx);
   const prepared = functionObjects.onPreparedDynamicLane(cx.resolver);
   for (const property of expr.properties) {
-    if (ts.isSpreadAssignment(property)) {
+    if (ts.isSpreadAssignment(property))
       demoteToLegacy("body-shape-rejected", "ordinary descriptor spread requires CopyDataProperties");
-    }
+    if (prepared && setLiteralPrototype(property, object, host)) continue;
     const { value: key, functionName: runtimeName } = ordinaryElementKey(property, host, prepared);
     if (ts.isGetAccessorDeclaration(property) || ts.isSetAccessorDeclaration(property)) {
       const closure = lowerClosureExpression(property, cx, runtimeName);
