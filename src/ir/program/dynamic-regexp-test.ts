@@ -47,7 +47,7 @@ export const NO_EXEC_RESULT = "in a program whose RegExp literals may need indic
  * ToString of the first argument, the subject of `body`. A Proxy, whose properties the realm's reads do not answer, is
  * the abort.
  */
-const onObjectReceiver =
+export const onObjectReceiver =
   (method: string, body: (b: ObjectStaticBuilders, call: BuiltinCall, subject: IrValueId) => Arm) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
     const { instr, receiver, args } = call;
@@ -121,11 +121,21 @@ export function byProtocol(
 ): IrInstr[] {
   const [flags, isShadowed] = [b.fresh(), b.fresh()];
   return [
-    realmCall("js.object.regexp-global", [regexp], flags),
-    ...flagsAnswer(b, flags, REGEXP_GLOBAL_ANSWER.shadowed, isShadowed),
+    ...shadowedProtocol(b, regexp, flags, isShadowed),
     b.branch(isShadowed, shadowed, (r) => then(flags, r), result, CARRIER),
   ];
 }
+
+/** The realm's i32 answer for `regexp` into `flags`, and whether it is that its protocol may be shadowed. */
+export const shadowedProtocol = (
+  b: ObjectStaticBuilders,
+  regexp: IrValueId,
+  flags: IrValueId,
+  isShadowed: IrValueId,
+): IrInstr[] => [
+  realmCall("js.object.regexp-global", [regexp], flags),
+  ...flagsAnswer(b, flags, REGEXP_GLOBAL_ANSWER.shadowed, isShadowed),
+];
 
 /** {@link byProtocol} of a method that aborts where the protocol may be shadowed. */
 export const ownProtocol = (

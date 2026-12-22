@@ -45,6 +45,22 @@ export function lengthNumber(
 }
 
 /**
+ * (#8431) ToUint32 (§7.1.7) of the Number `value` into the Number `result`, NaN where the value is NaN or infinite: its
+ * caller compares with it alone, and NaN is above no count, as 0 is not.
+ */
+export function uint32(b: Pick<ObjectStaticBuilders, "fresh">, value: IrValueId, result: IrValueId): IrInstr[] {
+  const [whole, modulus, quotient, turns, wrapped] = Array.from({ length: 5 }, b.fresh);
+  return [
+    { kind: "unary", op: "f64.trunc", rand: value, result: whole, resultType: F64 },
+    numberConst(2 ** 32, modulus),
+    { kind: "binary", op: "f64.div", lhs: whole, rhs: modulus, result: quotient, resultType: F64 },
+    { kind: "unary", op: "f64.floor", rand: quotient, result: turns, resultType: F64 },
+    { kind: "binary", op: "f64.mul", lhs: turns, rhs: modulus, result: wrapped, resultType: F64 },
+    { kind: "binary", op: "f64.sub", lhs: whole, rhs: wrapped, result, resultType: F64 },
+  ];
+}
+
+/**
  * ToNumber(`value`) truncated toward zero, into `result`. It is not ToIntegerOrInfinity (§7.1.5): NaN stays NaN and
  * -0 stays -0, because every caller clamps the result next ({@link nonNegative}, or {@link relativeIndex}) and that clamp
  * answers both.

@@ -6,20 +6,18 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { identityTest } from "./dynamic-builtin-methods.js";
-import { constructValue } from "./dynamic-function-operations.js";
 import { lengthNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
-import { unlessProxy } from "./dynamic-proxy.js";
 import { getNamed, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { constructRegExp, regExpCreate } from "./dynamic-regexp-construction.js";
+import { regExpCreate } from "./dynamic-regexp-construction.js";
 import { NO_EXEC_RESULT, methodAbort, regexpSymbolMethod } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, mayReplaceSymbolMethod, objectKinds } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
 import { hasDefaultRegExpMatch, requireGlobal } from "./is-regexp.js";
 import { flagsString, setLastIndex } from "./regexp-global-match.js";
+import { overSpeciesCopy } from "./regexp-species.js";
 import { createRegExpStringIterator } from "./regexp-string-iterator.js";
 import { argumentString } from "./string-operands.js";
 import { bySymbolMethod } from "./string-symbol-protocol.js";
@@ -30,33 +28,22 @@ const METHOD = "String.prototype.matchAll";
 const matchAll =
   (b: ObjectStaticBuilders, instr: IrInstr, regexp: IrValueId, subject: IrValueId): Arm =>
   (result) => {
-    const [ctor, flags, matcher, last, length, boxed] = Array.from({ length: 6 }, b.fresh);
+    const [ctor, flags, last, length, boxed] = Array.from({ length: 5 }, b.fresh);
     const lastIndex = getNamed(b, regexp, "lastIndex", last);
-    const species = constructValue(b.functionOperations, instr, ctor, [regexp, flags]);
-    const intrinsic = identityTest(b, instr, REGEXP_ID, ctor, constructRegExp(b, instr, regexp, flags));
     const iterate =
-      (held: IrValueId): Arm =>
+      (matcher: IrValueId): Arm =>
       (r) => [
         ...lastIndex.instrs,
         lastIndex.get,
         ...lengthNumber(b, instr, last, length),
         b.intrinsic(instr, "js.number.box", [length], boxed),
-        ...setLastIndex(b, held, lastIndex.key, boxed),
-        ...createRegExpStringIterator(b, held, subject, flags, r),
+        ...setLastIndex(b, matcher, lastIndex.key, boxed),
+        ...createRegExpStringIterator(b, matcher, subject, flags, r),
       ];
     return [
       ...speciesConstructor(b, instr, regexp, ctor, REGEXP_ID),
       ...flagsString(b, instr, regexp, flags),
-      ...intrinsic.instrs,
-      b.branch(intrinsic.cond, intrinsic.answer, species, matcher, CARRIER),
-      ...unlessProxy(
-        b,
-        instr,
-        matcher,
-        "RegExp.prototype[Symbol.matchAll] with a Proxy species",
-        iterate,
-        CARRIER,
-      )(result),
+      ...overSpeciesCopy(b, instr, "RegExp.prototype[Symbol.matchAll]", ctor, [regexp, flags], iterate)(result),
     ];
   };
 

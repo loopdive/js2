@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions, freshRealmOut } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions, freshRealmOut } from "./helpers/prepared-node-agreement.js";
 
 it("splits with a private sticky matcher, captures and a live limit without changing lastIndex", async () => {
   await agreesWithNode(
@@ -34,7 +34,7 @@ it("coerces the subject before constructor and species lookup and checks invalid
   );
 }, 180000);
 
-it("uses a replacement protocol and refuses an unproven private matcher after mutation", async () => {
+it("uses a replacement protocol and still splits after mutation", async () => {
   await agreesWithNode(
     `
     var p=RegExp.prototype,k=Symbol.split,split=p[k],rx=/b/;
@@ -46,29 +46,29 @@ it("uses a replacement protocol and refuses an unproven private matcher after mu
     runnerOptions(),
     freshRealmOut,
   );
-  // Every prototype write currently invalidates the private matcher guard.
-  await abortsAtRunTime(
+  // Every prototype write invalidates the private matcher guard: (#8431) the specification's steps answer.
+  await agreesWithNode(
     `
     var p=RegExp.prototype,k=Symbol.split,split=p[k],rx=/b/;
     p[k]=function(){return "replaced";};
     var parts=split.call(rx,"abc");
     var out=parts[1];
   `,
-    { ...runnerOptions(), deferTopLevelInit: true },
-    "RegExp.prototype[Symbol.split] on a RegExp with an own property besides lastIndex",
+    true,
+    runnerOptions(),
     freshRealmOut,
   );
 }, 180000);
 
 it("rechecks the matcher after limit conversion changes exec", async () => {
-  await abortsAtRunTime(
+  await agreesWithNode(
     `
     var rx=/b/, split=RegExp.prototype[Symbol.split];
     var limit={valueOf:function(){RegExp.prototype.exec=function(){return null;};return 2;}};
-    var out=split.call(rx,"abc",limit).length;
+    var out=split.call(rx,"abc",limit).join("-");
   `,
-    { ...runnerOptions(), deferTopLevelInit: true },
-    "RegExp.prototype[Symbol.split] on a RegExp with an own property besides lastIndex",
+    true,
+    runnerOptions(),
     freshRealmOut,
   );
 }, 180000);

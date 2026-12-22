@@ -469,7 +469,7 @@ export function programObjects(
   // `match`, `search` and `matchAll` construct a RegExp when the argument has no corresponding symbol method.
   if (namesRegExpStringMethod && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
   if (holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts }))
-    reserveExecResults(realmFamilies, needsMatchArray, memberNames.has("matchAll") || !!symbolMethods?.has("matchAll"));
+    reserveExecResults(realmFamilies, needsMatchArray, memberNames.has("matchAll"), symbolMethods);
   // (#8347) A RegExp replace's function replacement takes the captures as an argument list; without the RegExp family
   // no search value is a RegExp.
   if (replacesWithFunction && realmFamilies.has("regexp")) argumentLists = true;
@@ -563,10 +563,16 @@ function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet
 
 /**
  * RegExpBuiltinExec creates an Array for a successful exec, match or search; (#8411) both matchAll methods make a
- * RegExp String iterator, which answers them.
+ * RegExp String iterator, which answers them, and (#8431) @@split an Array of the parts.
  */
-function reserveExecResults(realmFamilies: Set<RealmFamily>, needsMatchArray: boolean, matchesAll: boolean): void {
-  if (needsMatchArray || matchesAll) realmFamilies.add("array");
+function reserveExecResults(
+  realmFamilies: Set<RealmFamily>,
+  needsMatchArray: boolean,
+  namesMatchAll: boolean,
+  symbolMethods: ReadonlySet<string> | undefined,
+): void {
+  const matchesAll = namesMatchAll || symbolMethods?.has("matchAll");
+  if (needsMatchArray || matchesAll || symbolMethods?.has("split")) realmFamilies.add("array");
   if (matchesAll) realmFamilies.add("regexpStringIterator");
 }
 
