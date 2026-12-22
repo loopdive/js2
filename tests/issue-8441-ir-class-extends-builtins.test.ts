@@ -218,3 +218,18 @@ it(
   },
   SLOW,
 );
+
+it.each([
+  ["replace", 'var out = "abc".replace(new R("b"), "x");'],
+  ["split", 'var out = "abc".split(new R("b")).length;'],
+])(
+  "String.prototype.%s with a RegExp a class made is the named abort, not the realm's matcher",
+  async (method, call) => {
+    await abortsAtRunTime(
+      `class R extends RegExp { exec(s) { return null; } }\n${call}`,
+      runnerOptions(),
+      `String.prototype.${method} on a RegExp made by a class that extends RegExp`,
+    );
+  },
+  SLOW,
+);

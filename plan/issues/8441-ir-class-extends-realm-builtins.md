@@ -57,6 +57,9 @@ are one refusal, #8167's "extends the realm global `X`, whose instances the Prep
    now covers each partial constructor row, and likewise that a constructor without its own @@species inherits none.
 6. **`new ArrayBuffer(length, options)`** ignores options that are no object, as §25.1.3.7 does, so that `super(…)` can
    pass its second argument on; an options object stays the abort of a resizable buffer.
+7. **`String.prototype.replace` and `split`** run the realm's matcher only for a RegExp whose [[Prototype]] is
+   %RegExp.prototype% (`unlessSubclassMade`): one a class made may inherit another `exec` or `flags`, so it is a named
+   abort there. `test`, `match` and `search` already look `exec` up.
 
 **Reuse and removed duplicates.** No construction is written a second time. CreateArrayFromList moves out of the Proxy
 module to `arrayOfArguments`; the abort for a constructed Proxy is shared by Array.from and the species

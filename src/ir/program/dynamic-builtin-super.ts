@@ -90,7 +90,7 @@ function constructed(b: ObjectStaticBuilders, operands: SuperOperands, ctor: Her
         wherePassed(
           0,
           withArguments(0),
-          wherePassed(1, withArguments(1), (r) => dateOfArguments(b, instr, list, r)),
+          wherePassed(1, withArguments(1), (r) => dateOfArguments(b, { instr, args: [], argumentVector: list }, r)),
         ),
       );
     case "array":
