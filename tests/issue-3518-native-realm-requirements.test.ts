@@ -329,7 +329,13 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7932) the buffer family: the constructors, their prototypes' getters and DataView's accessors
       "%ArrayBuffer%",
       "%get ArrayBuffer.prototype.byteLength%",
+      // (#8571) the getters of a buffer's state, and the transfers
+      "%get ArrayBuffer.prototype.detached%",
+      "%get ArrayBuffer.prototype.maxByteLength%",
+      "%get ArrayBuffer.prototype.resizable%",
       "%ArrayBuffer.prototype.slice%",
+      "%ArrayBuffer.prototype.transfer%",
+      "%ArrayBuffer.prototype.transferToFixedLength%",
       "%ArrayBuffer.isView%",
       "%DataView%",
       "%get DataView.prototype.buffer%",
@@ -421,12 +427,6 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%SharedArrayBuffer%",
       "%get SharedArrayBuffer.prototype.byteLength%",
       "%SharedArrayBuffer.prototype.slice%",
-      // (#8571) ArrayBuffer.prototype's transfers and the getters of a buffer's state
-      "%ArrayBuffer.prototype.transfer%",
-      "%ArrayBuffer.prototype.transferToFixedLength%",
-      "%get ArrayBuffer.prototype.detached%",
-      "%get ArrayBuffer.prototype.maxByteLength%",
-      "%get ArrayBuffer.prototype.resizable%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

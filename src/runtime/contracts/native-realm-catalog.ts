@@ -2071,13 +2071,13 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
   realmMethodId("ArrayBuffer.prototype", "slice"),
+  // (#8571) Beside their family.
+  ...BUFFER_TRANSFER_IDS,
+  ...NAMED_BUFFER_GETTER_IDS,
   REGEXP_SPLIT_ID,
   // (#8365) Appended, so no earlier selector moves.
   ...sharedBufferRows().map(({ id }) => id),
   speciesGetterId("SharedArrayBuffer"),
-  // (#8571) Appended, so no earlier selector moves.
-  ...BUFFER_TRANSFER_IDS,
-  ...NAMED_BUFFER_GETTER_IDS,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

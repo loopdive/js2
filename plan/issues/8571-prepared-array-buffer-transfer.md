@@ -1,7 +1,8 @@
 ---
 id: 8571
 title: "Prepared: transfer, detached, maxByteLength and resizable of a fixed-length ArrayBuffer (ES2024)"
-status: in-progress
+status: done
+completed: 2026-12-22
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
@@ -61,3 +62,26 @@ DetachArrayBuffer does.
   resizable nor an immutable buffer pass, and no file that passes on the base fails.
 - A program that names none of the five members keeps its bytes.
 - Quality: both methods share one lowering and one body, the getters share one builder, and no view body changes.
+
+## Result
+
+Measured on 2026-12-22 with `scripts/ir-census/prepared-census.mts` and the real harness. Head f984711b69, base
+a5bd8aaf1f: PR 8529 (ca51a273bb) merged with main 1fe6d49b91, without this change.
+
+- 344 files were run on the head: all 221 of `built-ins/ArrayBuffer` and the 123 of `built-ins/DataView` that did not
+  pass on main e5731fa4c2 and do not name BigInt. 178 pass. None that passed on e5731fa4c2 fails.
+- 104 of those 178 did not pass on e5731fa4c2. Run on the base, 64 of the 104 fail and 40 pass. So 64 are this
+  change's: `transfer`, `transferToFixedLength`, `detached`, `maxByteLength` and `resizable`.
+- Control set: 90 files that passed on e5731fa4c2, from DataView, TypedArray, Uint8Array, Object, Array, Promise and
+  `language`. 88 pass, 2 are negative tests the census skips.
+- `scripts/prepared-byte-identity.mts`: the output for all 805 proving programs is the same on base and head (748
+  compile). Six small programs with buffers, views, or own properties called `transfer` or `detached` are the same too.
+
+**Left for the next steps**
+
+- 31 files need the `maxByteLength` option of the constructor, and the files of `resize` need the method. The plan: a
+  resizable buffer allocates its bytes at the maximum length, so a view keeps its byte array and only the byte length
+  moves. `ArrayBuffer.prototype.resize` stays absent until the views are right, because test262's TypedArray harness
+  tests for it and then runs every TypedArray file over resizable buffers.
+- The immutable buffers (`transferToImmutable`, `sliceToImmutable`, `immutable`) are ES2027.
+- `getFloat16` and `setFloat16` are PR 8449. BigInt literals are PR 8397.
