@@ -81,3 +81,28 @@ No new module, no copy of a body. The growable form (`maxByteLength`, `grow`, `g
   with a species, the TypeErrors of a wrong receiver both ways, and views over a shared buffer.
 - Quality: no body and no lowering arm exists twice for the two buffers; a program without `SharedArrayBuffer` compiles
   to the same bytes as on main.
+
+## Result
+
+2026-12-22, commit 387d30a5 (main acd4c561 with this change), official runner, `TEST262_COMPILER_PATH=ir`, standalone,
+test262 b363f29d3c43. The 133 ES2017 files outside `built-ins/Atomics/`:
+
+| | main eb67fb97 | this change |
+| --- | --- | --- |
+| pass | 0 | 122 |
+| fail | 133 | 11 |
+
+The run used 2 workers and a compile limit of 90 s. A file with the harness's `testTypedArray.js` takes 10 to 20 s to
+compile on this machine, with an ArrayBuffer as with a shared one; two of the four `TypedArray/prototype/set` files take
+31 s, ran past the default limit of 30 s under load and pass on their own.
+
+The 11 that do not pass:
+
+| Files | Blocker |
+| --- | --- |
+| 6 | `Reflect.construct` of a buffer constructor with another `newTarget` (`custom-proto-*-sab.js`, `prototype-from-newtarget.js`, `newtarget-prototype-is-not-object.js`, `data-allocation-after-object-creation.js`), and their ArrayBuffer and DataView siblings alike |
+| 3 | a second realm (`$262.createRealm`; `proto-from-ctor-realm*.js`) |
+| 2 | `class extends SharedArrayBuffer` (#8167) |
+
+Byte identity: `scripts/prepared-byte-identity.mts` over its 805 programs answers the same on main 66092419 and on this
+branch merged with it. The 209 Atomics files stop at the missing `Atomics` still (#8540).
