@@ -63,6 +63,7 @@
  */
 
 import type { IrFromAstResolver } from "../ir/from-ast.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 import { buildInlineNativeStringLiteral } from "../runtime/wasmgc/values/string-literal-bodies.js";
 import type { SelfHostedFuncDef } from "../frontend/builtins/contracts.js";
 import type { IrFunction } from "../ir/nodes.js";
@@ -285,7 +286,7 @@ function lowerAndRegister(ctx: CodegenContext, name: string, ir: IrFunction): nu
       // Inline WTF-16 literal — same shape as makeResolver's native arm /
       // legacy compileNativeStringLiteral (i16 path; stdlib sources carry no
       // utf8-storage alloc annotations).
-      return buildInlineNativeStringLiteral(ctx, value);
+      return neutralToGc(buildInlineNativeStringLiteral(ctx, value));
     },
     emitStringConcat(): readonly Instr[] {
       requireNativeStrings("string.concat");
