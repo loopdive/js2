@@ -1,7 +1,8 @@
 ---
 id: 8336
 title: "Prepared IR path: public class fields, defined by initializer units of the class"
-status: in-progress
+status: done
+completed: 2026-12-22
 assignee: ttraenkler/claude-es2022-class-elements
 created: 2026-12-21
 updated: 2026-12-22
@@ -106,4 +107,28 @@ predicate, no per-lane copy of a constructor, and no caller that repeats which c
 
 ## Result
 
-TO MEASURE
+Measured 2026-12-22 with `scripts/ir-census/prepared-census.mts --harness real` on c699738e4d (this branch with main
+14342e0bf5 merged). "Before" is the first version's run of 2026-12-21 on base f7a235c5be; the guard list is every file
+that passed there with `class` in its path and every 40th other passing file.
+
+| Run | Before (base) | This branch |
+| --- | --- | --- |
+| Files with public fields only (475) | 0 pass | 205 pass |
+| The first version's 212 passes in the cluster of 4,765 | 5 pass | 210 pass |
+| Guard (3,876 files; 1,412 negative tests are skipped) | 2,464 pass | 2,463 pass |
+
+- The guard file lost was `grammar-field-accessor.js`, an unread class that declares auto-accessors without
+  initializers. `classFields` leaves those out since then; on eca860efab (main 23f541439f merged) the file passes, and
+  so do the 210 again.
+- The two of the 212 that no longer pass declare private fields with initializers in a class nothing reads
+  (`grammar-privatename-classelementname-initializer*.js`). The base refuses them too; private fields bring them back.
+- The rest of the cluster was not run again, so 210 is a lower bound. The whole guard was not run again on eca860efab.
+- `scripts/prepared-byte-identity.mts`: 805 rows, identical on main 23f541439f and eca860efab.
+
+What still blocks the 475: 170 an instance field's computed key (#8356), 45 a direct `eval` in an initializer, 27 a
+`const f = function () {}` read from another unit or module-init chunk (not class code: a plain function that reads one
+fails on main too), 8 a class inside a function (#7842), and single causes: a field defined on a Proxy (#8404), `super`
+or an indirect `eval` in an initializer, `in` over a module binding, a string element access after ASI.
+
+`tests/issue-7500-…` (1 case), `tests/issue-3522-super-accessor` (4), `tests/issue-3522-private-method-call-sites` (2)
+and `tests/issue-3525-source-map-frontend-origins` (1) fail on main without this change as well.
