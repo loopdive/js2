@@ -242,4 +242,8 @@ used `+=` as its one compound form, which hid it. The limit stated for `s -= v` 
   without a BigInt.
 - `s -= v` with an untyped `v` works, in programs without a BigInt too. A BigInt that arrives there is the catchable
   TypeError, after the slot and the right side are read; the slot keeps its value.
+- Two tests asserted what now works and are adapted: in `issue-8049` the function with `d -= arr[0]; p *= arr[1]` was one
+  abort (the slot `p` it found belonged to a number formatter), and in `issue-8433-prepared-lexical-cycles` a refused `a ** 2`
+  was the proof that `a` is dynamic; the type of the binding's global is now.
+- Census (2026-12-22, main bb1f46a320): 153 of the 336 BigInt files pass, 402 of the 640 control files (238 skipped), 0 lost.
 - `c.valueOf()` on a Number whose type the checker inferred stops at the run-time abort, at the base too.

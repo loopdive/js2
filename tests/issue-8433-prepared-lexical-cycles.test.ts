@@ -1,15 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8433) Top-level bindings that only store each other's numbers keep their f64 globals: a value may be the dynamic
-// value only where one enters the cycle. `**` has no dynamic operand on this path, so a program that computes with it
-// is refused if a binding in the cycle is dynamic.
+// value only where one enters the cycle.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { compile, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
 import { leastFixpoint } from "../src/ir/analysis/least-fixpoint.js";
-import { agreesWithNode, refusal, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runPrepared, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 240_000;
+
+/** The top-level bindings of `source` whose global holds the dynamic value. */
+async function dynamicGlobals(source: string, options: Test262CompileOptions): Promise<string[]> {
+  await yieldToRpc();
+  const result = await compile(source, { ...options, emitWat: true } as Test262CompileOptions);
+  expect(result.errors.map((error) => error.message)).toEqual([]);
+  const globals = [...(result.wat ?? "").matchAll(/\(global \$([A-Za-z]+) \(mut (\w+)\)/g)];
+  return globals.filter(([, , type]) => type === "anyref").map(([, name]) => name!);
+}
 
 describe("numbers stored among top-level bindings stay typed", () => {
   it.each([
@@ -33,7 +42,11 @@ describe("numbers stored among top-level bindings stay typed", () => {
     ["a swap of `var`s", "var a = 1, b = 2; a = b; b = a;", "[a ** 2, a | b]"],
   ])(
     "%s",
-    async (_shape, program, values) => agreesWithNode(`${program}\nvar out = ${values}.join();`, true, runnerOptions()),
+    async (_shape, program, values) => {
+      const source = `${program}\nvar out = ${values}.join();`;
+      await agreesWithNode(source, true, runnerOptions());
+      expect(await dynamicGlobals(source, runnerOptions())).toEqual(["out"]);
+    },
     SLOW,
   );
 
@@ -47,6 +60,7 @@ export function next() { const t = a + b; a = b; b = t; return a; }
 if (next() ** 2 + old + (width | 4) !== ${wrong}) throw 1;`;
       expect(await runPrepared(source("18"), module)).toBe("returned");
       expect(await runPrepared(source("0"), module)).toBe("threw");
+      expect(await dynamicGlobals(source("18"), module)).toEqual([]);
     },
     SLOW,
   );
@@ -56,12 +70,9 @@ it(
   "a dynamic value that enters a cycle anywhere widens all of it",
   async () => {
     const cycle = "let a = 1, b = 2, c = 3; function turn() { const t = a; a = b; b = c; c = t; } turn(); c = [7][0];";
-    await agreesWithNode(
-      `${cycle} turn(); turn(); var out = [a >> 1, b | 0, c ^ 1, a + "x"].join();`,
-      true,
-      runnerOptions(),
-    );
-    expect(await refusal(`${cycle} var out = a ** 2;`, runnerOptions())).toContain("on a dynamic operand");
+    const source = `${cycle} turn(); turn(); var out = [a >> 1, b | 0, c ^ 1, a + "x", a ** 2].join();`;
+    await agreesWithNode(source, true, runnerOptions());
+    expect(await dynamicGlobals(source, runnerOptions())).toEqual(["a", "b", "c", "out"]);
   },
   SLOW,
 );
