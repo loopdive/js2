@@ -17,6 +17,7 @@ import { callArguments, indexLoop, readSlot, successor, writeSlot } from "./dyna
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
+import { IS_OBJECT, article, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
 const FROM = "Array.from";
@@ -145,8 +146,11 @@ export function iterableOrArrayLike(
   arrayLike: (items: IrValueId) => Arm,
 ): Arm {
   if (items === undefined) return (r) => typeErrorAnswer(b, instr, "undefined is not iterable", r);
+  // The array-like steps read the properties of an object or a String; another primitive needs its wrapper object.
+  const wrapped = (kind: CarrierKind): Arm =>
+    kind === "string" || IS_OBJECT[kind] ? arrayLike(items) : (r) => b.abort(instr, `${what} over ${article(kind)}`, r);
   return byIterableKind(b, instr, items, what, (kind) =>
-    iteratorMethodOf(b, instr, items, kind, what, iterated, arrayLike(items)),
+    iteratorMethodOf(b, instr, items, kind, what, iterated, wrapped(kind)),
   );
 }
 

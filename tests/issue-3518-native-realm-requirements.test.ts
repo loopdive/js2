@@ -242,8 +242,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Promise.race%",
       "%Promise.reject%",
       "%Promise.resolve%",
-      // (#8420) Promise.try
+      // (#8420) Promise.try, (#8586) withResolvers and the keyed combinators
       "%Promise.try%",
+      "%Promise.withResolvers%",
+      "%Promise.allKeyed%",
+      "%Promise.allSettledKeyed%",
       // (#8071) then, catch and the resolving functions' built-ins
       "%Promise.prototype.catch%",
       "%Promise.prototype.finally%",
@@ -261,6 +264,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%PromiseCatchFinallyFunctions%",
       "%PromiseValueThunkFunctions%",
       "%PromiseThrowerFunctions%",
+      "%PromiseAllKeyedResolveElementFunctions%",
+      "%PromiseAllSettledKeyedResolveElementFunctions%",
+      "%PromiseAllSettledKeyedRejectElementFunctions%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
       "%RegExp.prototype.exec%",

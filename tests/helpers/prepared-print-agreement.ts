@@ -11,10 +11,10 @@ import { runnerOptions } from "./prepared-node-agreement.js";
 
 const PRINT = "var print = function (value) { console.log(value); };\n";
 
-/** The lines node prints for `body` once its jobs have run. */
-async function nodeLines(body: string): Promise<string[]> {
+/** The lines node prints for `body`, after `prelude`, once its jobs have run. */
+async function nodeLines(body: string, prelude: string): Promise<string[]> {
   const lines: string[] = [];
-  new Function("print", body)((value: unknown) => lines.push(String(value)));
+  new Function("print", prelude + body)((value: unknown) => lines.push(String(value)));
   await new Promise((resolve) => setTimeout(resolve, 0));
   return lines;
 }
@@ -30,9 +30,12 @@ async function preparedLines(body: string): Promise<string[]> {
   return lines;
 }
 
-/** `body` prints more than one line, and the same lines in node and on the Prepared path. */
-export async function printsAsNode(body: string): Promise<void> {
-  const expected = await nodeLines(body);
+/**
+ * `body` prints more than one line, and the same lines in node and on the Prepared path. `nodePrelude` gives node a
+ * built-in it lacks.
+ */
+export async function printsAsNode(body: string, nodePrelude = ""): Promise<void> {
+  const expected = await nodeLines(body, nodePrelude);
   expect(expected.length).toBeGreaterThan(1);
   expect(await preparedLines(body)).toEqual(expected);
 }

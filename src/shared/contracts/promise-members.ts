@@ -10,6 +10,7 @@ import type { RealmMethod as Member } from "./realm-method.js";
 
 const CAPABILITY = ["NewPromiseCapability", "Call"];
 const COMBINATOR = [...CAPABILITY, "GetPromiseResolve", "GetIterator", "IteratorStep", "Invoke"];
+const KEYED_COMBINATOR = [...CAPABILITY, "GetPromiseResolve", "OwnPropertyKeys", "GetOwnProperty", "Get", "Invoke"];
 
 const STATICS: readonly Member[] = [
   ["all", 1, COMBINATOR],
@@ -20,6 +21,8 @@ const STATICS: readonly Member[] = [
   ["resolve", 1, ["PromiseResolve"]],
   ["try", 1, CAPABILITY],
   ["withResolvers", 0, ["NewPromiseCapability"]],
+  ["allKeyed", 1, KEYED_COMBINATOR],
+  ["allSettledKeyed", 1, KEYED_COMBINATOR],
 ];
 
 const METHODS: readonly Member[] = [
@@ -43,22 +46,29 @@ export const PROMISE_FAMILY = Object.freeze([
  */
 export const NATIVE_PROMISE_METHODS = Object.freeze(["catch", "finally", "then"] as const);
 
-/** (#8091) The statics the Prepared path answers (`dynamic-promise-statics.ts`), (#8096) `any` and (#8420) `try` too. */
+/**
+ * (#8091) The statics the Prepared path answers (`dynamic-promise-statics.ts`), (#8096) `any`, (#8420) `try`, (#8586)
+ * `withResolvers` and the await-dictionary proposal's `allKeyed` and `allSettledKeyed` too.
+ */
 export const NATIVE_PROMISE_STATICS = Object.freeze([
   "all",
+  "allKeyed",
   "allSettled",
+  "allSettledKeyed",
   "any",
   "race",
   "reject",
   "resolve",
   "try",
+  "withResolvers",
 ] as const);
 
 /**
  * (#8071) The anonymous built-ins §27.2 creates, each with its `length`: no property reaches them; each function the
  * realm creates of one is a bound function of it over that function's state. The resolving functions' (§27.2.1.3) is
  * the promise and its [[AlreadyResolved]] record; (#8091) GetCapabilitiesExecutor's (§27.2.1.5) the capability record
- * it fills; an element function's (§27.2.4.1.2, §27.2.4.2.2-3, (#8096) §27.2.4.3.2) its element record
+ * it fills; an element function's (§27.2.4.1.2, §27.2.4.2.2-3, (#8096) §27.2.4.3.2, (#8586) the closures of
+ * await-dictionary's PerformPromiseAllKeyed) its element record
  * (`dynamic-promise-statics.ts`); (#8096) `finally`'s closures' (§27.2.5.3 steps 6-7) its `onFinally` and
  * constructor, or the value they pass on.
  */
@@ -74,6 +84,9 @@ export const PROMISE_ABSTRACT_FUNCTIONS = Object.freeze({
   catchFinally: { id: "%PromiseCatchFinallyFunctions%", length: 1 },
   valueThunk: { id: "%PromiseValueThunkFunctions%", length: 0 },
   thrower: { id: "%PromiseThrowerFunctions%", length: 0 },
+  allKeyedResolveElement: { id: "%PromiseAllKeyedResolveElementFunctions%", length: 1 },
+  allSettledKeyedResolveElement: { id: "%PromiseAllSettledKeyedResolveElementFunctions%", length: 1 },
+  allSettledKeyedRejectElement: { id: "%PromiseAllSettledKeyedRejectElementFunctions%", length: 1 },
 } as const);
 export type PromiseAbstractFunction = keyof typeof PROMISE_ABSTRACT_FUNCTIONS;
 

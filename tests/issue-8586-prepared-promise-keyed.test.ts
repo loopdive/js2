@@ -1,0 +1,128 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * #8586: Promise.withResolvers, and await-dictionary's Promise.allKeyed and Promise.allSettledKeyed, on the Prepared
+ * path. node has no keyed combinators, so its side runs the proposal's steps written in JavaScript.
+ */
+import { afterEach, it, vi } from "vitest";
+import { printsAsNode } from "./helpers/prepared-print-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const SLOW = 600_000;
+
+/** The proposal's Promise.allKeyed and Promise.allSettledKeyed (PerformPromiseAllKeyed), for node. */
+const KEYED_IN_NODE = `
+const keyed = (settled) => function (promises) {
+  const cap = Promise.withResolvers.call(this);
+  try {
+    const resolve = this.resolve;
+    if (typeof resolve !== "function") throw new TypeError();
+    if (Object(promises) !== promises) throw new TypeError();
+    const keys = [], values = [];
+    let remaining = 1;
+    const done = () => {
+      if (--remaining === 0) {
+        const result = Object.create(null);
+        keys.forEach((key, i) => { result[key] = values[i]; });
+        cap.resolve(result);
+      }
+    };
+    for (const key of Reflect.ownKeys(promises)) {
+      const desc = Reflect.getOwnPropertyDescriptor(promises, key);
+      if (!desc || !desc.enumerable) continue;
+      const value = promises[key];
+      const index = keys.push(key) - 1;
+      values.push(undefined);
+      const next = resolve.call(this, value);
+      let called = false;
+      const store = (wrap) => (x) => { if (!called) { called = true; values[index] = wrap(x); done(); } };
+      remaining++;
+      next.then(store((x) => (settled ? { status: "fulfilled", value: x } : x)),
+        settled ? store((reason) => ({ status: "rejected", reason })) : cap.reject);
+    }
+    done();
+  } catch (error) { cap.reject(error); }
+  return cap.promise;
+};
+for (const [name, value] of [["allKeyed", keyed(false)], ["allSettledKeyed", keyed(true)]])
+  Promise[name] = Object.defineProperty(value, "name", { value: name });
+`;
+
+it(
+  "Promise.withResolvers answers a plain object of the capability of its this",
+  async () =>
+    printsAsNode(`var r = Promise.withResolvers();
+print(Object.keys(r).join() + (Object.getPrototypeOf(r) === Object.prototype) + (r.promise instanceof Promise) + Promise.withResolvers.length);
+r.promise.then(function (v) { print("value " + v); });
+r.resolve(1); r.reject(2);
+var q = Promise.withResolvers();
+q.promise.then(null, function (e) { print("reason " + e); });
+q.reject(3);
+function C(executor) { this.made = 1; executor(function (v) { print("C " + v); }, function () {}); }
+var c = Promise.withResolvers.call(C);
+print(c.promise instanceof C); c.resolve("own");
+[undefined, 86, "string", {}].forEach(function (ctor) {
+  try { Promise.withResolvers.call(ctor); } catch (e) { print("this " + (e instanceof TypeError)); }
+});`),
+  SLOW,
+);
+
+it(
+  "Promise.allKeyed resolves with an object of the values under their keys, or rejects with the first reason",
+  async () =>
+    printsAsNode(
+      `var late; var s = Symbol("s");
+var input = { b: new Promise(function (r) { late = r; }), a: 1, 2: Promise.resolve("two"), [s]: "sym" };
+Object.defineProperty(input, "hidden", { value: Promise.reject("hidden"), enumerable: false });
+input.hidden.then(null, function () {});
+Promise.allKeyed(input).then(function (v) {
+  print(Object.keys(v).join() + v.a + v.b + v[2] + v[s] + ("hidden" in v) + (Object.getPrototypeOf(v) === null));
+  var d = Object.getOwnPropertyDescriptor(v, "b"); print("" + d.writable + d.enumerable + d.configurable);
+});
+late("late");
+Promise.allKeyed({}).then(function (v) { print("empty " + Object.keys(v).length); });
+Promise.allKeyed({ a: 1, b: Promise.reject("no") }).then(null, function (e) { print("reason " + e); });
+Promise.allKeyed({ get a() { throw "getter"; } }).then(null, function (e) { print(e); });
+[undefined, null, 1, "ab", true].forEach(function (v) {
+  Promise.allKeyed(v).then(null, function (e) { print("no object " + (e instanceof TypeError)); });
+});
+print(Promise.allKeyed.name + Promise.allKeyed.length);`,
+      KEYED_IN_NODE,
+    ),
+  SLOW,
+);
+
+it(
+  "Promise.allSettledKeyed resolves with each settlement; a key deleted by an earlier step is skipped",
+  async () =>
+    printsAsNode(
+      `var input = { a: Promise.resolve(1), b: Promise.reject("no"), get c() { delete input.d; return 3; }, d: 4, e: 5 };
+Promise.allSettledKeyed(input).then(function (v) {
+  Object.keys(v).forEach(function (k) { print(k + v[k].status + (v[k].status === "fulfilled" ? v[k].value : v[k].reason)); });
+  print(Object.keys(v.a).join() + Object.keys(v.b).join());
+});
+function thenable(twice) { return { then: function (ok, no) { ok(1); if (twice) { ok(2); no(3); } } }; }
+Promise.allSettledKeyed({ x: thenable(true), y: thenable(false) }).then(function (v) { print(v.x.value + v.y.value); });
+print(Promise.allSettledKeyed.name + Promise.allSettledKeyed.length);`,
+      KEYED_IN_NODE,
+    ),
+  SLOW,
+);
+
+it(
+  "a combinator, for-of and a constructor over a primitive: a string's characters, else the TypeError",
+  async () =>
+    printsAsNode(`var statics = ["all", "allSettled", "any", "race"];
+[1, true, Symbol("s"), {}, null].forEach(function (v) {
+  statics.forEach(function (name) {
+    Promise[name](v).then(function () { print("resolved"); }, function (e) { print(name + (e instanceof TypeError)); });
+  });
+  try { for (var x of v) print("step"); } catch (e) { print("for-of " + (e instanceof TypeError)); }
+  try { new Set(v); print("set"); } catch (e) { print("set " + (e instanceof TypeError)); }
+});
+Promise.all("xyz").then(function (v) { print(v.join()); });
+Promise.any("xyz").then(function (v) { print(v); });
+Number.prototype.extra = 1;
+Promise.all(5).then(null, function (e) { print("held prototype " + (e instanceof TypeError)); });`),
+  SLOW,
+);

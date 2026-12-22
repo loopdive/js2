@@ -1074,6 +1074,14 @@ const arrayMethods: readonly Method[] = (
 /** Own read-only key installed by the realm for sloppy plain functions. */
 export const SLOPPY_FUNCTION_OWN_CALLER_KEY = "caller";
 
+/** (#8586) await-dictionary's Promise statics and their element functions: newer than the Promise family's selectors. */
+const KEYED_COMBINATOR_IDS: readonly string[] = [
+  ...(["allKeyed", "allSettledKeyed"] as const).map((name) => realmMethodId("Promise", name)),
+  ...(["allKeyedResolveElement", "allSettledKeyedResolveElement", "allSettledKeyedRejectElement"] as const).map(
+    (kind) => PROMISE_ABSTRACT_FUNCTIONS[kind].id,
+  ),
+];
+
 const originalValueIntrinsics: readonly string[] = [
   ...NATIVE_OBJECT_PROTOTYPE_METHODS.map((name) => realmMethodId("Object.prototype", name)),
   ...ES5_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
@@ -1127,7 +1135,7 @@ const originalValueIntrinsics: readonly string[] = [
   ...plainObjectIds(REFLECT),
   ...GENERATOR_OBJECT_IDS,
   ...GENERATOR_METHOD_IDS,
-  ...promiseRows().map(({ id }) => id),
+  ...promiseRows().flatMap(({ id }) => (KEYED_COMBINATOR_IDS.includes(id) ? [] : [id])),
 ];
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -2060,6 +2068,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   REGEXP_SPLIT_ID,
   // (#8333) Appended, so no earlier selector moves.
   ...Object.values(AWAIT_FUNCTIONS).map(({ id }) => id),
+  // (#8586) Appended, so no earlier selector moves.
+  ...KEYED_COMBINATOR_IDS,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

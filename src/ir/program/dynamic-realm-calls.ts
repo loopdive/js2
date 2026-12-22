@@ -210,6 +210,17 @@ export function dataObject(
   ];
 }
 
+/** CreateDataProperty(`object`, `key`, `value`) of a property key, on an extensible ordinary object. */
+export function createDataProperty(
+  b: Pick<ChainBuilders, "fresh">,
+  object: IrValueId,
+  key: IrValueId,
+  value: IrValueId,
+): IrInstr[] {
+  const word = b.fresh();
+  return [numberConst(FULL_DATA_DESCRIPTOR, word), realmCall("js.object.define-data", [object, key, value, word])];
+}
+
 /** Get(`object`, `name`) into `result`, and the key it reads. */
 export function getNamed(
   b: Pick<ChainBuilders, "fresh" | "text">,
