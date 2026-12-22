@@ -6,9 +6,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const workflow = (file: string) =>
-  readFileSync(join(import.meta.dirname, "..", ".github", "workflows", file), "utf8").replace(/^\s*#.*\n/gm, "");
-const ci = workflow("ci.yml");
+const ci = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "ci.yml"), "utf8").replace(
+  /^\s*#.*\n/gm,
+  "",
+);
 const caller = /\n {2}root-suite:\n((?: {4,}.*\n)+)/.exec(ci)![1]!;
 
 describe("#8546 root suite runner use", () => {
@@ -23,9 +24,5 @@ describe("#8546 root suite runner use", () => {
   it("shares one group across pushes, and never cancels a run that started", () => {
     expect(caller).toContain("group: root-suite-${{ github.event_name == 'push' && 'main' || github.run_id }}");
     expect(caller).toContain("cancel-in-progress: false");
-  });
-
-  it("no second workflow runs the same files on every push", () => {
-    expect(workflow("issue-tests.yml")).not.toMatch(/^ {2}push:/m);
   });
 });

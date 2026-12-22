@@ -45,7 +45,8 @@ Measured on 2026-12-22 from the jobs API, all runs created 15:40 to 16:55 UTC, f
   `concurrency` group hold the whole matrix; on the matrix job itself each shard would queue alone and mix commits.
 - `ci.yml`'s `root-suite` job calls it. On push: one group, no cancellation of a started run, six shards at a time. In
   the queue: only when the baseline is seeded, so the rollout of #6783 stays as planned.
-- `issue-tests.yml` keeps its 6-hourly schedule and loses the push trigger.
+- `issue-tests.yml` should keep its 6-hourly schedule and lose the push trigger. That is a PR of its own: a change to the
+  file starts its whole suite on the PR (hours), and this change should not wait for it.
 - The check is called `root-suite / issue-tests-gate` now; `enable-branch-protection.sh` and `docs/ci-policy.md` follow.
 
 Not changed: the required checks, the ES5 gate, the changed and pinned root tests, the edition check on push.
@@ -53,5 +54,5 @@ Not changed: the required checks, the ES5 gate, the changed and pinned root test
 Known cost: during a burst of merges not every commit gets its own root-suite run. A red file is then found on a later
 commit and has to be bisected over the merges between, and the bank of #6783 finds partials for fewer commits.
 
-Acceptance: `tests/issue-8546-root-suite-runner-use.test.ts` pins the three rules; actionlint reports nothing new.
+Acceptance: `tests/issue-8546-root-suite-runner-use.test.ts` pins both rules; actionlint reports nothing new.
 After landing: compare the start delay of the edition shards with run 51113941186.
