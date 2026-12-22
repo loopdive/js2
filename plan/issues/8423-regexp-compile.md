@@ -69,5 +69,7 @@ RegExp.prototype's `exec`, `test` and `toString`. Base: fb4335be03 (#8411 with m
 - Of the nine compile files left, six end in `regexp.toString()`, which this path does not have yet (#8424); the others
   need duplicate named groups, a second realm and `class extends RegExp`.
 - One file each for `exec` and `test` read as a value passes as well.
-- Size of ordinary programs: fifteen small ones that do not name `compile` keep their size.
+- Ordinary programs: ten small ones, four with a RegExp, have the bytes the branch below gives them; nine of the ten
+  those of main 3b72c19bb3 (the tenth, a string replace, is 12 bytes smaller through #8395). `compile` stays the last key
+  of the row, or the string literals behind it would move.
 - Aborts by name: a pattern outside the run-time compiler, and the `d` flag where the program reads a match result.

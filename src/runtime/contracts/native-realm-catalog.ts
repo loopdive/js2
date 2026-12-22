@@ -644,8 +644,9 @@ const regexpMethods: readonly Method[] = [
   [REGEXP_EXEC_METHOD, 1, ["ToString", "RegExpBuiltinExec"]],
   [REGEXP_TEST_METHOD, 1, ["ToString", "RegExpExec"]],
   ["toString", 0, ["ToString"]],
-  [REGEXP_COMPILE_METHOD, 2, ["RegExpInitialize"]],
 ];
+/** (#8423) Annex B.2.4; its key stays last, so no literal of a program without it moves. */
+const regexpCompileMethod: Method = [REGEXP_COMPILE_METHOD, 2, ["RegExpInitialize"]];
 
 export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
 /** The catalog id of the intrinsic the global `name` names (`%Math%`). */
@@ -1506,7 +1507,8 @@ function regexpRows(): NativeRealmIntrinsic[] {
   const legacy = REGEXP_LEGACY_STATICS.map(([name, settable]) =>
     accessor(name, regexpLegacyId("get", name), settable ? regexpLegacyId("set", name) : undefined),
   );
-  const keys = ["constructor", ...regexpMethods.map(([name]) => name), ...REGEXP_ACCESSORS];
+  const keys = ["constructor", ...regexpMethods.map(([name]) => name), ...REGEXP_ACCESSORS, REGEXP_COMPILE_METHOD];
+  const methods = [...regexpMethods, regexpCompileMethod];
   return [
     { ...ctor, properties: [...ctor.properties, ...legacy] },
     ...REGEXP_LEGACY_STATICS.flatMap(([name, settable]) => [
@@ -1522,7 +1524,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
     {
       ...familyPrototype("RegExp", {}, [
         reference("constructor", REGEXP_ID),
-        ...methodProperties("RegExp.prototype", regexpMethods),
+        ...methodProperties("RegExp.prototype", methods),
         ...REGEXP_SYMBOL_METHODS.map(({ id, key }) => symbolKeyed(reference("", id), key)),
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
       ]),
@@ -1533,7 +1535,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
       // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
       guarded: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
-    ...members("RegExp.prototype", regexpMethods),
+    ...members("RegExp.prototype", methods),
     ...REGEXP_SYMBOL_METHODS.map((m) =>
       callable(m.id, `[${m.key}]`, m.length, `RegExp.prototype [ @@${m.name} ]`, m.operations),
     ),
