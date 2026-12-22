@@ -55,6 +55,7 @@ import {
   BUFFER_UNMODELLED,
   DATA_VIEW_METHODS,
   DATA_VIEW_METHOD_ROWS,
+  type DataViewMethod,
   ARRAY_BUFFER_STATICS,
   ELEMENT_SIZE,
   TYPED_ARRAY_ELEMENTS,
@@ -1060,6 +1061,8 @@ const arrayMethods: readonly Method[] = (
 /** Own read-only key installed by the realm for sloppy plain functions. */
 export const SLOPPY_FUNCTION_OWN_CALLER_KEY = "caller";
 
+const dataViewMethodId = (name: DataViewMethod): string => realmMethodId("DataView.prototype", name);
+const DATA_VIEW_FLOAT16_METHODS: readonly DataViewMethod[] = ["getFloat16", "setFloat16"];
 const originalValueIntrinsics: readonly string[] = [
   ...NATIVE_OBJECT_PROTOTYPE_METHODS.map((name) => realmMethodId("Object.prototype", name)),
   ...ES5_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
@@ -1108,7 +1111,7 @@ const originalValueIntrinsics: readonly string[] = [
   SYMBOL_DESCRIPTION_GETTER_ID,
   ...BUFFER_CONSTRUCTORS.flatMap((name) => [intrinsicId(name), `%${name}.prototype%`]),
   ...BUFFER_GETTER_IDS,
-  ...DATA_VIEW_METHODS.map((name) => realmMethodId("DataView.prototype", name)),
+  ...DATA_VIEW_METHODS.filter((name) => !DATA_VIEW_FLOAT16_METHODS.includes(name)).map(dataViewMethodId),
   ...TYPED_ARRAY_ROW_IDS,
   ...plainObjectIds(REFLECT),
   ...GENERATOR_OBJECT_IDS,
@@ -2011,6 +2014,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
   realmMethodId("ArrayBuffer.prototype", "slice"),
+  // (#8419) Appended, so no earlier selector moves.
+  ...DATA_VIEW_FLOAT16_METHODS.map(dataViewMethodId),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
