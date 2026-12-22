@@ -73,21 +73,28 @@ chunk-dynamic runner, quickjs eval engine):
 Structure:
 
 - `src/ir/program/native-source-closure-requirements.ts`, `scalar`: a
-  `closure`-typed type is carried like a `callable`-typed one, by registering
-  its signature; the two arms become one. No role distinction is needed: the
-  front-end types function-typed parameters and results as `callable`
-  (externref) or `dynamic`, and `closure` names only a closure allocation's own
-  value (a `closure.new` result, a local that holds it, a lifted body's
-  `__self`), so a signature never names a closure-typed parameter or result.
-- `src/backend/wasmgc/resources/native-source-closures.ts`: the capture struct
-  plan (`shapePlan`) is derived once the wrapper population is reserved, so a
-  closure-typed capture field is `(ref $root)`, the issued root; every other
-  capture kind keeps `carrierValue`. `physicalPlan` keeps the signature plan
-  only; `reserveNativeSourceClosureTypes` still checks the capture keys before
-  reserving anything, and `requireNativeSourceClosureTypes` re-derives the
-  capture plan from the same issued root. Reused: `carrierValue`,
+  `closure`-typed type registers its signature like a `callable`-typed one,
+  in one arm; only in the capture role does it then count as carried. The
+  typed front-end does name closure-typed parameters and results (an arrow
+  passed to a parameter typed `(v: number) => number` is a `closure`
+  parameter of the callee's signature), and the backend declares a signature's
+  parameters and results (`signaturePlan`'s `declared`) before the root they
+  would need is issued, so those roles keep their gap: a planned refusal, not
+  an invariant failure in the resource owner. (Review F1.)
+- `src/backend/wasmgc/resources/native-source-closures.ts`: the capture
+  struct plan splits into a logical part (`shapePlan(requirements)`: id, key,
+  name and the capture `IrType`s, derived before any reservation so the key
+  pre-check reads it) and a physical mapping applied after the wrapper
+  reservation (`captureCarriers`): a closure-typed capture field is the issued
+  root, every other capture kind keeps `carrierValue`. The rule "a closure
+  value is `(ref $root)`" lives once, in the exported
+  `nativeSourceClosureRootRef`, which `nativeSourceClosureValueType`
+  (`program-native-invocation.ts`) calls too. `physicalPlan` becomes
+  `signaturePlan` (signatures only); `requireNativeSourceClosureTypes`
+  re-derives the capture plan the same way. Reused: `carrierValue`,
   `createClosureCaptureType`, `nativeClosureReservationInventory`. Removed
-  duplicate: the two closure/callable arms of `scalar`.
+  duplicates: the two closure/callable arms of `scalar`, the second copy of
+  the root rule.
 - `src/ir/from-ast.ts`, `lowerVarDecl`: the #1169c arm that binds a `const`
   closure initializer as a local SSA value applies only to a binding without a
   module home. A module-bound `const` closure takes the path a `var` or `let`
@@ -98,7 +105,8 @@ Structure:
   `var`/`let` store; removed: the module-level special case of a `const`
   closure.
 - `tests/issue-8342-closure-typed-capture-carrier.test.ts`: the planner
-  registers the captured closure's signature and reports no gap; a script whose
+  registers the captured closure's signature and reports no gap, and keeps
+  the gap for a closure-typed signature parameter; a script whose
   inner closure calls a captured closure (which captures in turn) runs on the
   Prepared standalone path and computes the right answer, and its wrong twin
   throws; a script whose module-init splits into chunks
@@ -109,12 +117,13 @@ Acceptance:
 
 - The seven files pass under `TEST262_COMPILER_PATH=ir` with
   `--target standalone`; no pass → not-pass in the neighbour set.
-- gc output byte-identical: the carrier change is confined to the standalone
-  native carrier plan (`options.target === "standalone"`), and the
-  `lowerVarDecl` arm changes only where `dynamicHomeClosure` holds, which needs
-  the Prepared dynamic contracts' `dynamicClosureSignature`
-  (`source-dynamic-contracts.ts`), absent on the JS-host pipeline; confirmed
-  with an equivalence-gate shard.
+- No change outside the Prepared standalone path: the gc target is
+  unreachable on main (#8057, `compile` refuses `target: "gc"`), so gc byte
+  identity cannot be measured and is not claimed; the ordinary (non-Prepared)
+  standalone pipeline stays byte-identical on a probe sample, and the
+  Prepared-path differences are confined to programs with a closure-typed
+  capture or a top-level `const` closure. An equivalence-gate shard runs as a
+  regression check.
 - Code quality: one arm for `callable` and `closure` types in `scalar`; the
   backend adds the one capture-field rule next to the existing carrier arms,
   with no second copy of the shape key or struct construction; no new optional
@@ -161,6 +170,25 @@ Both fixes are in; the measurements name their artifacts.
   `issue-1058-module-init-source-order`) pass. One failure in
   `issue-7354-fa-function-values` ("knows a var holds its closure in a source
   that lets the global object escape") fails identically on the base sources.
-- gc byte identity: equivalence-gate shard 1/8 (`SHARD=1/8`), 383 passing,
-  5 failing, all among the baseline's 22 known failures: no new regression.
+- Byte identity (review F4): `target: "gc"` throws `needs the JS host mode,
+  which left main with #8057` on base and head for all 89 probe programs, so
+  the gc lane is not measurable here. The ordinary standalone pipeline is
+  byte-identical base vs head on all 89 probes; the Prepared path is identical
+  on 70 of 95 probe rows and differs only on programs with a top-level `const`
+  closure or a closure-typed capture (reviewer's probe outputs, 2026-12-22).
+  Equivalence-gate shard 1/8: 383 passing, 5 failing, all among the baseline's
+  22 known failures: a regression check, not a byte-identity proof.
+- Second scoped comparison (review F5): 380-row runs, base main 14342e0bf5
+  (`test262-standalone-ir-results-20261222-021902.jsonl`, 275 pass) vs head
+  1ad11352ed (`test262-standalone-ir-results-20261222-012217.jsonl`, 269
+  pass), 17 flipped rows: 10 pass → compile_timeout, 2 compile_timeout → pass,
+  2 fail → compile_timeout, 1 compile_timeout → fail, 2 compile_error → pass.
+  Honest whole-assembly recompiles of all 17 rows without the pool's 10 s
+  budget (2026-12-22, 03:30–04:10, load 15–27): every pass → compile_timeout
+  row passes on head (18–61 s compiles); `verifyProperty-configurable-object.js`
+  and both `asyncHelpers-asyncTest-*` rows trap `unreachable` on base and
+  head alike; `nativeFunctionMatcher.js` compile_error (the gap) → pass (22 s);
+  `language/expressions/function/scope-name-var-close.js` compile_error (the
+  same gap) → pass (9 s). The scoped counts are the compile budget on a loaded
+  box; the change flips no row from pass to not-pass and gains two files.
 - Typecheck, lint and format pass; the ratchet gates pass.

@@ -43,6 +43,29 @@ describe("#8342 — a closure-typed capture is carried by the source wrapper roo
     expect(plan.gaps).toEqual([]);
   });
 
+  // The root is issued by the signature population, after every signature declared its parameters and results, so
+  // a closure-typed parameter or result has no declared carrier (`signaturePlan`): the planner keeps the gap, and
+  // the physical plan is refused instead of failing an invariant in the resource owner.
+  it("keeps the gap for a closure-typed signature parameter", () => {
+    const program = requireProgram(
+      prepareWholeIrProgram(
+        sourceInput({
+          "./entry.ts": `export function run(): number {
+  const apply = (fn: (v: number) => number, v: number): number => fn(v);
+  return apply((v: number): number => v + 1, 1);
+}`,
+        }),
+      ),
+    );
+    const plan = planNativeSourceClosureRequirements(program, program.runtime[0]!);
+    if (!plan) throw new Error("source with closure parameters lost its closure requirements");
+    const withClosureParam = plan.signatures.filter((row) => row.signature.params.some((p) => p.kind === "closure"));
+    expect(withClosureParam).toHaveLength(1);
+    expect(plan.gaps.map((gap) => gap.detail)).toEqual([
+      "closure parameter closure needs its actual native carrier owner",
+    ]);
+  });
+
   it(
     "runs an inner closure that calls a captured closure, which captures in turn",
     async () => {
