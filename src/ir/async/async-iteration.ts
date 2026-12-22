@@ -81,7 +81,7 @@ const answered = ({ ask }: IterationParts, call: MethodCall, awaited: IrValueId)
   ask(IR_DYN_ASYNC_ITERATOR_ANSWER, { mode: call.mode, received: () => awaited });
 
 /** The step of an async iterator. */
-function afromSyncStep(parts: IterationParts, call: MethodCall, readsLastValue: boolean): void {
+function asyncStep(parts: IterationParts, call: MethodCall, readsLastValue: boolean): void {
   const { ask, either, not, done, readDone, readValue, emitAwait } = parts;
   const result = answered(parts, call, emitAwait(ask(IR_DYN_ASYNC_ITERATOR_CALL, call)));
   readDone(result);
@@ -137,7 +137,7 @@ function openAsyncIteration(builder: IrFunctionBuilder, iterable: IrValueId, emi
   return {
     step: (call, readsLastValue) =>
       byKind(
-        () => afromSyncStep(parts, call, readsLastValue),
+        () => asyncStep(parts, call, readsLastValue),
         () => fromSyncStep(parts, call),
       ),
     close: () =>
