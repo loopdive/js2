@@ -34,9 +34,10 @@ function elementSetDeclaration(element: VectorCallableElement): IrRuntimeCallabl
 }
 
 /** The grow/copy/store helper of each element carrier, not a general vector or allocation catalog. */
-export const VECTOR_CALLABLE_DECLARATIONS = Object.freeze(
-  Object.fromEntries(VECTOR_CALLABLE_ELEMENTS.map((element) => [element, elementSetDeclaration(element)])),
-) as Readonly<Record<VectorCallableElement, IrRuntimeCallableDeclaration>>;
+export const VECTOR_CALLABLE_DECLARATIONS = Object.freeze({
+  f64: elementSetDeclaration("f64"),
+  externref: elementSetDeclaration("externref"),
+} satisfies Record<VectorCallableElement, IrRuntimeCallableDeclaration>);
 
 const DECLARATIONS: readonly IrRuntimeCallableDeclaration[] = Object.values(VECTOR_CALLABLE_DECLARATIONS);
 

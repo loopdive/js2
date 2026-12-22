@@ -624,7 +624,8 @@ export function compoundRhsReadsToNumber(op: ts.SyntaxKind, value: OperandFamily
  * number arithmetic on an f64 or dynamic slot. Dynamic operands use ToNumber;
  * a value `void x` already supplies its numeric NaN. `dynamicToNumber` is the
  * lane's `native-dynamic-to-number` capability, under which (#7375) a boolean
- * or string right-hand side of a numeric compound is read with ToNumber.
+ * or string right-hand side of a numeric compound is read with ToNumber, and
+ * (#8369) into a number slot a dynamic one: `n -= v` is `n = n - v`.
  */
 export function compoundWriteAdmissible(
   op: ts.SyntaxKind,
@@ -645,7 +646,13 @@ export function compoundWriteAdmissible(
       (value === "dynamic" || value === "number" || value === "undefined" || toNumbered)
     );
   // ToNumber(undefined) is the NaN sentinel the number arithmetic reads.
-  return slot === "number" && (value === "number" || value === "undefined" || toNumbered);
+  const reads =
+    toNumbered ||
+    (dynamicToNumber &&
+      value === "dynamic" &&
+      op !== ts.SyntaxKind.PlusEqualsToken &&
+      op !== ts.SyntaxKind.AsteriskAsteriskEqualsToken);
+  return slot === "number" && (value === "number" || value === "undefined" || reads);
 }
 
 /**

@@ -8,10 +8,12 @@
  * it is written), a local stored into again whose first value has no typed slot on the lane, and a local a later
  * store of which may be the dynamic value as its function shows (provenance's `in-function` question). (#8049) That
  * covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+` concatenates, so the local must hold the
- * value itself, never its ToNumber); a ToNumeric compound (`-=`, `++`) stores a number and never widens. (#8369) So does
- * a store of another JavaScript type (`let n = a.length; n = "s"`), which no typed slot holds beside the first value. A
- * dynamic store only the program shows (a script `var`'s dynamic home, a function's dynamic result) is still refused by
- * name, by from-ast.
+ * value itself, never its ToNumber); a ToNumeric compound (`-=`, `++`) stores a number and never widens. A dynamic
+ * store only the program shows (a script `var`'s dynamic home, a function's dynamic result) is still refused by name,
+ * by from-ast.
+ *
+ * (#8369) Two further locals are widened: one stored into with another JavaScript type (`let n = 1 + 1; n = "s"`), which
+ * has no place in the slot of the first value, and one that holds numbers out of a number vector and other values.
  *
  * The locals whose stores pass values among themselves are answered together, as the least fixpoint over them: all
  * start assumed typed, and one that then may hold the dynamic value leaves the assumption, until none does. A typed
@@ -40,7 +42,7 @@ interface LocalFacts {
   readonly hoisted: boolean;
   /** Created with a value the lane has no typed slot for, and stored into again (or its stores are unknown). */
   readonly slotlessRewritten: boolean;
-  /** Created with a primitive value, and stored into with a value of another type. */
+  /** The typed slot of the first value does not hold every value stored later. */
   readonly retyped: boolean;
   /** The stores other than the declaration's own. A `const` has none that land (each throws). */
   readonly stores: readonly IdentifierWrite[];
@@ -59,13 +61,17 @@ export interface SourceDynamicLocals {
   readonly storage: (declaration: ts.VariableDeclaration) => LocalStorage;
 }
 
-/** The locals of a program. `initialCarries` answers an initializer, `storeCarries` a store. */
+/**
+ * The locals of a program. `initialCarries` answers an initializer, `storeCarries` a store, and `mixesNumbers` whether
+ * a local a number vector feeds also holds other values (`vector-fed-places.ts`).
+ */
 export function sourceDynamicLocals(
   checker: ts.TypeChecker,
   oracle: TypeOracle,
   dynamicCarrier: boolean,
   initialCarries: (initializer: ts.Expression) => boolean,
   storeCarries: (write: IdentifierWrite) => boolean,
+  mixesNumbers: (declaration: ts.VariableDeclaration) => boolean,
 ): SourceDynamicLocals {
   const answers = new Map<ts.VariableDeclaration, LocalStorage>();
   // The locals being solved. (#8369) A store that reads a number vector asks for that vector's proof, which may ask for
@@ -80,7 +86,7 @@ export function sourceDynamicLocals(
       declaration,
       hoisted: isHoistedVar(declaration, checker),
       slotlessRewritten: stores?.length !== 0 && slotlessInitializer(checker, declaration),
-      retyped: stores !== undefined && isRetyped(oracle, declaration, stores),
+      retyped: stores?.length !== 0 && (isRetyped(oracle, declaration, stores ?? []) || mixesNumbers(declaration)),
       stores: stores ?? [],
     };
   };

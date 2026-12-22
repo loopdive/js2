@@ -58,27 +58,40 @@ A program may lay an empty array literal out as a vector when nothing in it coul
    only while nothing uses the assignment's own value.
 5. **A missing element inherits nothing**: the program leaves `Array.prototype` and `Object.prototype` alone.
 
-Anything else keeps the realm array. The decision is made once, before a body is lowered; a claimed literal is never
-withdrawn. A number read out of a vector gives its local a typed slot, so a local that later holds another type
-(`let n = a.length; n = "0" + n`) now asks for the dynamic carrier itself (`source-dynamic-locals.ts`). That also admits
-`let s = 1 + 1; s = "x"`, which was refused before.
+Any other array keeps the realm's layout. The decision is made once, before a body is lowered; a claimed literal is never
+withdrawn.
 
-An empty literal that the next loop fills (`denseFillPlanForLiteral`) is allocated in its final length without a helper
-when the range of the loop's bound is known, as it is for every such vector.
+### What a vector's number does to the places it goes to
+
+With a realm array, a local or a function result that takes one of its numbers is the dynamic value and may hold anything
+later. Out of a vector the number is typed, which would give the place a slot for numbers only and refuse
+`let n = a.length; n = n || "none"` or `if (p) return a.length; return "z"`. So a place a vector feeds is typed when every
+value that goes there is a proven number, and stays on the dynamic carrier otherwise (`vector-fed-places.ts`). The vector
+itself stays one either way. A local a later store gives another JavaScript type (`let s = 1 + 1; s = "x"`) takes the
+carrier too, which was refused before.
+
+### A literal the next loop fills
+
+`const a = []; for (let i = 0; i < n; i++) a[i] = …` (`denseFillPlanForLiteral`) is allocated in its final length when the
+program states that length; the ordinary pipeline does so for any `n`, through a helper the Prepared lane does not have.
+Any other such vector grows. The literal must be the last declarator of its statement: a later one could read the array
+before the loop fills it, or be the bound itself.
 
 ### Target structure
 
 | Module | Concern |
 | --- | --- |
-| `src/ir/dynamic/source-number-vectors.ts` (new) | the proof above: which values are numbers, and one question per use |
+| `src/ir/dynamic/source-number-vectors.ts` (new) | the proof above: one question per use of a vector |
 | `src/ir/dynamic/number-vector-elements.ts` (new) | which indexes name an element, and which surely find one |
+| `src/ir/dynamic/proven-numbers.ts` (new) | which values, and which locals, are numbers and nothing else |
+| `src/ir/dynamic/vector-fed-places.ts` (new) | the locals and results a vector feeds together with other values |
 | `src/ir/arrays/array-length-proof.ts` (new) | the least length of a local array before a node |
 | `src/ir/realm/pristine-prototypes.ts` (new) | the program-wide fact of point 5 |
 | `src/ir/analysis/static-numeric-range.ts` | one reading of a counted `for` header, for the counter's range and the least iterations |
 | `src/ir/dynamic/source-dynamic-provenance.ts` | asks the proof: an element of a vector is not the dynamic value |
-| `src/ir/dynamic/source-dynamic-locals.ts` | a local a store retypes takes the carrier |
+| `src/ir/dynamic/source-dynamic-locals.ts`, `source-dynamic-contracts.ts` | a local a store retypes, and a mixed place, take the carrier |
 | `src/ir/prepared-program/program-source-units.ts`, `prepare-ordinary-object-access.ts` | hand from-ast the vector type of a proven literal, and leave its reads to the vector lowering |
-| `src/ir/arrays/array-element-lowering.ts` | `emitDenseFillVec`, the allocation of a filled literal |
+| `src/ir/arrays/dense-array-plans.ts`, `array-element-lowering.ts` | `allocatedFill` and `emitVecToFill`, the allocation of a literal the next loop fills |
 | `src/ir/runtime/vector-callables.ts`, `native-vector-resources.ts`, `native-vectors.ts` | the element store becomes a family (`externref`, `f64`), one parameterised declaration instead of a second copy |
 | `src/compiler/prepared-vector-census.ts` (new) | joins the selected element stores and vector types to the accepted physical plan, like the generator and formatter censuses |
 
@@ -95,6 +108,9 @@ They are fixed here because this proof depends on them; the ordinary pipeline us
   (`for (let i = 0, j = (i = -1); …)`).
 - `forInitsIndexNonNegative` accepted a start of `0.5` as an in-bounds proof.
 - `loopBodyMutatesIndexOrArray` missed a store through a pattern (`[i] = [7]`).
+- `denseFillPlanForLiteral` gave the literal its final length although a later declarator reads it
+  (`const a = [], m = a.length; for (…) a[i] = i`).
+- `n -= v` with a dynamic `v` was refused where `n = n - v` was not.
 
 ### Acceptance criteria
 
@@ -117,3 +133,7 @@ Each keeps the realm array today and is a possible extension:
 - a store at an index without a static bound (`for (i < n) a[i] = v`, `a[n++] = v`), descending loops;
 - `pop`, `map`, `filter`, `reduce`, `sort`, `slice`, `indexOf`, spread and `for-of`;
 - a copy of an element without the proof of point 4, and an array a function returns or a closure captures.
+
+Two places are slower than they need to be, not refused: a filled literal whose length only the run knows grows instead of
+being allocated once, and the result of a `Math` function does not count as a proven number, so a local that takes a
+vector's number and such a result is boxed.

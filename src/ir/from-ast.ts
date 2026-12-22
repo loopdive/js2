@@ -61,7 +61,7 @@ import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
 import { expressionIsDefinitelyBoolean } from "./numeric/definitely-boolean-expression.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
-import { int32ExactRange, staticIntegerRange, staticRangeContextOf } from "./analysis/static-numeric-range.js";
+import { int32ExactRange, staticRangeContextOf } from "./analysis/static-numeric-range.js";
 import { constBindingNumber, isStaticArrayIndex, staticElementKey } from "../shared/array-index-key.js";
 import {
   staticStringMethodArgument,
@@ -247,6 +247,7 @@ import {
 } from "./functions/parameter-entry-bindings.js";
 import {
   denseArrayReductionPlan,
+  allocatedFill,
   denseFillPlanForLiteral,
   denseFillPlanForLoop,
   isNestedBitwiseResult,
@@ -354,10 +355,10 @@ import {
 import {
   annotatedArrayElementValType,
   canonicalCountedPushPlanForLiteral,
-  emitDenseFillVec,
   emitForwardingAwareLinearVecLen,
   emitSafeNarrowedI32VecGet,
   emitSafeVecGet,
+  emitVecToFill,
   emitUndefinedAwareVecGet,
   emitVecIndex,
   inferredEmptyArrayVecHint,
@@ -5478,12 +5479,10 @@ function lowerArrayLiteral(expr: ts.ArrayLiteralExpression, cx: LowerCtx, hint: 
     if (countedPush) {
       return cx.builder.emitVecNewFixed([], hintElemIr, vecResultType, countedPush.capacity);
     }
-    const denseFill = denseFillPlanForLiteral(expr);
+    const denseFill = allocatedFill(denseFillPlanForLiteral(expr), cx);
     if (denseFill && vecValueType.kind !== "i32") {
+      if (denseFill.length !== undefined) return emitVecToFill(cx.builder, hintElemIr, vecResultType, denseFill.length);
       const bound = lowerExpr(denseFill.bound, cx, irVal({ kind: "f64" }));
-      const range = staticIntegerRange(staticRangeContextOf(cx), denseFill.bound);
-      if (range && range.max < 2 ** 31)
-        return emitDenseFillVec(cx.builder, { elementType: hintElemIr, vecType: vecResultType }, bound, range);
       return cx.builder.emitCall(irIntrinsicFuncRef(vecNewSizedProviderSymbol(hint, vec)), [bound], vecResultType);
     }
     return cx.builder.emitVecNewFixed([], hintElemIr, vecResultType);
@@ -11820,7 +11819,7 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   // cx (immutable copy → no leak to siblings; nested loops accumulate outward).
   const provenPair = detectCountedLoopSafeIndex(stmt);
   const fixedLiteralPairs = detectFixedLiteralLoopSafeIndexes(stmt, loopCx.checker);
-  const denseFill = denseFillPlanForLoop(stmt);
+  const denseFill = allocatedFill(denseFillPlanForLoop(stmt), cx);
   const denseFillPair = denseFill ? `${denseFill.arrayName}:${denseFill.indexName}` : null;
   // #2952 slice 2 — the loop's label; the body cx carries it as the
   // innermost break/continue target (a continue jumps to the update).

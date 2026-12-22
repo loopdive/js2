@@ -80,6 +80,7 @@ import {
 } from "../functions/function-body-shape.js";
 import { someReturnedValue } from "../functions/function-returns.js";
 import {
+  type ReturnedValues,
   sourceDynamicProvenance,
   sourceFunctionCallee,
   type SourceDynamicProvenance,
@@ -230,7 +231,7 @@ function sourceDynamicResult(
   checker: ts.TypeChecker,
   policy: LanePolicy,
   declaration: ts.FunctionDeclaration,
-  carries: Carries,
+  { carries, mixesResult }: ReturnedValues,
 ): IrType | undefined {
   if (!nativeContractLane(policy, declaration)) return undefined;
   const signature = checker.getSignatureFromDeclaration(declaration);
@@ -240,7 +241,7 @@ function sourceDynamicResult(
   const annotation = syntacticAnnotation(declaration);
   const dynamic = annotation
     ? annotatedAny(checker, annotation) && resultIsAny
-    : uncheckedResult(declaration.body!, resultIsAny, carries);
+    : uncheckedResult(declaration.body!, resultIsAny, carries) || mixesResult(declaration);
   return dynamic ? { kind: "dynamic" } : undefined;
 }
 
@@ -676,7 +677,7 @@ export function programDynamicContracts(
     input.inventoryOptions?.resolvedDependencies,
     input.entrySource,
     (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
-    (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
+    (declaration, returned) => sourceDynamicResult(checker, policy, declaration, returned) !== undefined,
     // (#8049) A closure's parameter holds the dynamic value under its all-dynamic signature.
     (declaration, parameter) =>
       ts.isFunctionDeclaration(declaration)
@@ -771,7 +772,7 @@ export function programDynamicContracts(
         }
       : {},
     result: (declaration) =>
-      sourceDynamicResult(checker, policy, declaration, provenance.carries) ??
+      sourceDynamicResult(checker, policy, declaration, provenance) ??
       sourceBooleanResult(checker, policy, declaration),
     propagatedResult: (declaration, propagated) => {
       if (propagated || !irFunctionBodyReturnsValue(declaration.body!)) return propagated ?? null;
