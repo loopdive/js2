@@ -253,6 +253,7 @@ type InstrBase =
   | { op: "i32.load8_s"; align: number; offset: number }
   | { op: "i32.load16_u"; align: number; offset: number }
   | { op: "i32.store"; align: number; offset: number }
+  | { op: "i64.load"; align: number; offset: number }
   | { op: "i64.store"; align: number; offset: number }
   | { op: "i32.store8"; align: number; offset: number }
   | { op: "i32.store16"; align: number; offset: number }
