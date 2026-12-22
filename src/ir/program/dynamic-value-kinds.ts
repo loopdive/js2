@@ -443,17 +443,24 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
   );
 }
 
+/** The realm's creations whose results from-ast holds outside the dynamic value. */
+const OBJECT_CREATIONS: ReadonlySet<string> = new Set([
+  "js.object.create-default",
+  "js.object.create-null",
+  "js.object.create-error",
+]);
+
 /**
  * (#7354 M1, C2) The one answer to "which kind does the carrier hold `value` as". Without `boxTag`, `value` is in
  * carrier form (the coercion and throw rules); with it, `value` is the operand of a box to the dynamic value with that
  * tag refinement (the box arm, and the kind a box proves to the chains). The rules, in order: a Boolean (its tag or
  * `js.boolean.box`), `null` (its tag or the null constant, the carrier's null reference), (#7579) an array literal's
  * call (an object, though typed the dynamic value), (#7609) the global object (an object), the dynamic value itself, a
- * native string (its own payload), a number (an f64 or `js.number.box`), (#7354 O2) the ordinary object
- * `js.object.create-default` answered (whatever its tag: a function-local object's member access boxes the externref
- * it holds without one), (L0a) the carrier the realm's `js.object.get` answered, (#7354 Fa) a function value (a packed
- * callable, or (F1b) the dynamic value under the Function tag a declaration's home holds), or, through a coercion or
- * the function-value projection, its operand's kind. Any other value has none.
+ * native string (its own payload), a number (an f64 or `js.number.box`), (#7354 O2) an object the realm created
+ * ({@link OBJECT_CREATIONS}, whatever its tag: a function-local object's member access boxes the externref it holds
+ * without one), (L0a) the carrier the realm's `js.object.get` answered, (#7354 Fa) a function value (a packed callable,
+ * or (F1b) the dynamic value under the Function tag a declaration's home holds), (#8434) the kind of a conditional's
+ * arms, or, through a coercion or the function-value projection, its operand's kind. Any other value has none.
  */
 export function carrierKindOf(
   value: IrValueId,
@@ -473,7 +480,7 @@ export function carrierKindOf(
   if ((type?.kind === "val" && type.val.kind === "f64") || produced("js.number.box")) return "number";
   const feature =
     definition?.kind === "call" ? irOrdinaryObjectCallableDeclaration(definition.target)?.feature : undefined;
-  if (feature === "js.object.create-default" || feature === "js.object.create-error") return "object";
+  if (feature !== undefined && OBJECT_CREATIONS.has(feature)) return "object";
   // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
   if (
     feature === "js.object.get" ||
@@ -483,6 +490,12 @@ export function carrierKindOf(
     feature === "js.object.try-array-tail-read"
   )
     return "dynamic";
+  if (definition?.kind === "if") {
+    const whenTrue = carrierKindOf(definition.thenValue, types, definitions);
+    const whenFalse = carrierKindOf(definition.elseValue, types, definitions);
+    if (whenTrue === undefined || whenFalse === undefined) return undefined;
+    return whenTrue === whenFalse ? whenTrue : "dynamic";
+  }
   const projected = functionValueOperand(definition);
   if (projected !== undefined) return carrierKindOf(projected, types, definitions);
   return definition?.kind === "coerce.to_externref" ? carrierKindOf(definition.value, types, definitions) : undefined;
