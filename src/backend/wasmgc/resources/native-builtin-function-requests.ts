@@ -539,7 +539,7 @@ type HeldOwnKeys = Pick<NativeBuiltinObject, "id" | "identityOnly" | "fixed"> & 
 };
 /**
  * (#8547) Whether `held` stores every own property of the complete row of its catalog `row` (a function's `length` and
- * `name` are the kernel's).
+ * `name` are the kernel's). It stores only properties of that row, so their number decides.
  */
 function holdsCompleteRow({ identityOnly, properties }: HeldOwnKeys, row: NativeRealmIntrinsic): boolean {
   const complete = identityOnly ? undefined : completeRow(row.id);

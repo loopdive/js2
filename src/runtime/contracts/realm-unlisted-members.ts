@@ -3,7 +3,7 @@
  * (#8547) The own members of the built-ins that the realm catalog's rows leave out, by owner. A key of a catalog row
  * counts in every program: a read of that name may then reach a built-in (`isRealmCatalogKey`). These count only where
  * a program lists a built-in's own keys and so holds its complete row (`completeRow`). No member has an algorithm: each
- * is a function object whose call is the realm's named abort.
+ * is a function object whose call aborts: "call through a value of a built-in the realm cannot call".
  */
 import type { RealmMethod } from "../../shared/contracts/realm-method.js";
 import {
@@ -122,12 +122,13 @@ export const UNLISTED_MEMBER_ROWS: readonly NativeRealmIntrinsic[] = Object.valu
 /** The constructors whose rows, with their prototypes', list every own key once the members above are added. */
 const COMPLETE_CONSTRUCTORS = [
   ...["Array", "ArrayBuffer", "BigInt", "Boolean", "DataView", "Date", "Function", "Map", "Number", "Object"],
-  ...["Promise", "Proxy", "RegExp", "Set", "String", "Symbol", "WeakMap", "WeakSet", "TypedArray"],
+  ...["Promise", "RegExp", "Set", "String", "Symbol", "WeakMap", "WeakSet", "TypedArray"],
   ...["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array"],
   ...["Float32Array", "Float64Array"],
 ];
 /** The rows whose every own key the catalog and this module list: not `Error`'s, which V8 gives more (`V8_ERROR_KEYS`). */
 export const COMPLETE_ROW_IDS: ReadonlySet<string> = new Set([
   ...COMPLETE_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
-  ...["%Math%", "%JSON%", "%Reflect%"],
+  // Proxy has no `prototype`.
+  ...["%Math%", "%JSON%", "%Reflect%", "%Proxy%"],
 ]);

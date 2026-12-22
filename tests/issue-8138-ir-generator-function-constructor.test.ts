@@ -78,13 +78,9 @@ var out = kept + ";" + deleted;`,
     SLOW,
   );
 
-  // Only a row that lists every own key (`listsEveryOwnKey`, %GeneratorFunction.prototype%'s) is walked whole: an
-  // identity-only row whose held properties cover its string keys (%Date.prototype% beside a computed-key query, which
-  // holds every member) still owns a key the catalog does not list (@@toPrimitive), so its own-key walk aborts.
-  it.each([
-    ["Object.getOwnPropertyNames", "Object.getOwnPropertyNames(Date.prototype).length"],
-    ["a for-in", "(function () { var n = 0; for (var x in Date.prototype) n++; return n; })()"],
-  ])(
+  // Only a row that lists every own key (`listsEveryOwnKey`, %GeneratorFunction.prototype%'s) is walked whole by a
+  // for-in: %Date.prototype% beside a computed-key query holds every member but its row lists no @@toPrimitive.
+  it.each([["a for-in", "(function () { var n = 0; for (var x in Date.prototype) n++; return n; })()"]])(
     "ends at the run-time abort for %s over %Date.prototype% held whole",
     async (_, walk) => {
       const source = `var k = "toGMTString"; var h = Object.prototype.hasOwnProperty.call(Date.prototype, k);

@@ -6,7 +6,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { completeRow } from "../src/runtime/contracts/native-realm-catalog.js";
 import { COMPLETE_ROW_IDS } from "../src/runtime/contracts/realm-unlisted-members.js";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -36,7 +36,7 @@ const intrinsicOf = (id: string): object | undefined => {
 it("the complete rows list the own keys of the engine, and beyond them only newer members", () => {
   const differences = [...COMPLETE_ROW_IDS].flatMap((id) => {
     const row = completeRow(id);
-    if (!row) return id === "%Proxy.prototype%" ? [] : [`${id}: no row`];
+    if (!row) return [`${id}: no row`];
     const listed = new Set(row.properties.map(({ key }) => key.value));
     const own = Reflect.ownKeys(intrinsicOf(id)!).map((key) => (typeof key === "symbol" ? key.description! : key));
     return [
@@ -96,6 +96,25 @@ var out = parts.join("|");`,
   SLOW,
 );
 
+const HELD = "function held(v) { return v; } held(1); ";
+it.each([
+  ["freeze", "Object.getOwnPropertyNames(Object); Object.freeze(Object); var out = String(Object.isFrozen(Object));"],
+  [
+    "a new member",
+    `Object.getOwnPropertyNames(Object); Object.defineProperty(Object, "foo", { value: 3, enumerable: true });
+var out = Object.keys(Object).join();`,
+  ],
+  [
+    "a replaced static, where the program lists another object",
+    `Reflect.ownKeys(held({ a: 1 }));
+Object.defineProperty(Object, "keys", { value: function () { return [1, 2, 3]; } }); var out = String(Object.keys({}).length);`,
+  ],
+])(
+  "Object stays changeable beside an own-key query: %s",
+  async (_name, source) => agreesWithNode(HELD + source, false, runnerOptions(), freshRealmOut),
+  SLOW,
+);
+
 it(
   "a listed member without an algorithm aborts when called",
   async () =>
@@ -103,6 +122,7 @@ it(
       `var d; for (const k of Reflect.ownKeys(Map)) if (k === "groupBy") d = Reflect.getOwnPropertyDescriptor(Map, k);
 var group = d.value; var out = String(group([1], function () { return 1; }).size);`,
       runnerOptions(),
+      "call through a value of a built-in the realm cannot call",
     ),
   SLOW,
 );

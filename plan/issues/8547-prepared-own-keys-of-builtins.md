@@ -80,14 +80,20 @@ Measured 2026-12-22 on this branch (base `7220feebbe`), Prepared path, against N
 - `Reflect.ownKeys` and the descriptors answer for every constructor, prototype and namespace with a catalog row,
   Function.prototype and Object.prototype included. The only differences to Node 22 are the newer specification members, and
   `Error`, which lists 3 keys where V8 has 6 (see above).
-- A listed function without an algorithm (`Map.groupBy`, `RegExp.escape`, …) aborts by name when it is called.
+- A listed function without an algorithm (`Map.groupBy`, `RegExp.escape`, …) aborts when it is called, with "call through a
+  value of a built-in the realm cannot call"; the text does not name the member.
+- The setters of the legacy RegExp statics (`$1`, `lastMatch`, …) are undefined here, as the proposal says, and functions
+  in V8.
+- **Size:** `Reflect.ownKeys(x)` of a value the compiler cannot identify completes every held row, so such a program
+  roughly doubles, also where it ran before: 80 to 162 kB for a small one, 103 to 187 kB for a class's own keys (review
+  probes, 2026-12-22).
 - `scripts/prepared-byte-identity.mts`, rows 0 to 805: identical to the base.
 - `tests/issue-7739-identity-only-named-abort.test.ts` loses the two rows that asserted the abort this issue removes (own
   names of String.prototype and Array.prototype). Three more rows of its table were stale on the base already: two now
   compare with Node, the third asserts the abort's present place.
-- `tests/issue-8138-ir-generator-function-constructor.test.ts` fails 4 rows on the base and 5 here. The fifth asserts an abort
-  for the own names of Date.prototype, which now answer. The file is left alone, because one of the four is a wrong answer
-  on the base that needs its own fix: `Function.isPrototypeOf(X)` is false for `class X extends GeneratorFunction`.
+- `tests/issue-8138-ir-generator-function-constructor.test.ts` fails 4 rows on the base and the same 4 here; its row that
+  asserted an abort for the own names of Date.prototype is removed, because they now answer. One of the four is a wrong
+  answer on the base that needs its own fix: `Function.isPrototypeOf(X)` is false for `class X extends GeneratorFunction`.
 
 Still an abort by name, not a wrong answer:
 
@@ -98,3 +104,16 @@ Still an abort by name, not a wrong answer:
 - `"get" in JSON`: a missing key of a complete built-in.
 - Classes without a catalog row: `BigInt64Array`, `BigUint64Array`, `WeakRef`, `FinalizationRegistry`,
   `SharedArrayBuffer`, `Atomics`.
+
+## Review
+
+An adversarial review of 2026-12-22 (about 230 programs) found these.
+
+1. *`Object` became immutable in a program that lists own keys*: `Object.freeze(Object)`, a define on it and a replaced
+   `Object.keys` ran on main and aborted here. Fixed: the complete row is chosen after `%Object%`'s own case, which drops
+   the fixed mark. Three tests.
+2. *The test of the abort passed for any trap.* It now asks for the reason.
+3. *"Aborts by name" was not true of a listed member.* Text corrected here and in `realm-unlisted-members.ts`.
+4. *The size cost was not stated.* Added to "Result".
+5. `%Proxy.prototype%`, which does not exist, is gone from the complete rows; the row of the #8138 test that this change
+   makes stale is removed.
