@@ -1,10 +1,11 @@
 ---
 id: 8386
 title: "Prepared IR path: async generators, their request queue and prototypes (§27.6, §27.4, §27.1.3)"
-status: in-progress
+status: done
 assignee: ttraenkler/claude-async
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: l
 feasibility: hard
@@ -15,7 +16,13 @@ language_feature: async-generators
 goal: ir-full-coverage
 sprint: current
 depends_on: [8333, 8364]
-related: [8038, 8139, 8333, 8364, 8368]
+related: [8038, 8139, 8333, 8364, 8368, 8401]
+# 2026-12-22 (#8386): from-ast.ts holds the language's `yield`, `await` and `return`: a `yield` that awaits its operand
+# first, a `return` that does, and the frame kind passed on; the driver, queue and objects are modules of their own.
+# native-realm-catalog.ts: the family's catalog rows; the generator family's builder now makes both.
+loc-budget-allow:
+  - src/ir/from-ast.ts
+  - src/runtime/contracts/native-realm-catalog.ts
 ---
 
 # #8386 — async generators on the Prepared path
@@ -50,7 +57,8 @@ existing `gen.yield` or early return.
 where that is no object), and one private slot with the record `[coroutine, state, head, tail]`. The coroutine itself
 is a frame object on a null-prototype object no program reaches, as an async function's.
 
-**4. The driver**, `src/ir/program/dynamic-async-generators.ts`, beside `dynamic-async-functions.ts`: requests
+**4. The driver**, `src/ir/program/dynamic-async-generators.ts` (queue and record in `-queue`, the function's and the
+call's objects in `-objects`), beside `dynamic-async-functions.ts`: requests
 `[mode, value, resolve, reject, next]` form a linked queue. Three anonymous built-ins, each expanded once in the
 realm's caller: *resume* (runs the frame and acts on its three outcomes: awaited, yielded, completed or thrown),
 *settle* (AsyncGeneratorCompleteStep with `done: true`, then drain) and *serve* (starts the next request; a loop, so a
@@ -96,4 +104,24 @@ local remedy.
 
 ## Result
 
-(filled in with the PR)
+Measured 2026-12-22 with `scripts/ir-census/prepared-census.mts --harness real --jobs 2` on frozen trees, base
+`25ffa1919f` (#8364) against `6f793c94c2`. The later commits merge #8364's review fixes, which touch no lowering, and
+rename one field.
+
+| files | base pass | head pass | lost |
+|---|---|---|---|
+| fixed 300-file sample of the 3,396 async-iteration files | 0 | 131 | 0 |
+| 330 related files that passed before | 330 | 330 | 0 |
+
+Of the 169 sample files still open, 76 contain a `yield*` and 71 a `for await` (#8401). The other 22: object rest in a
+parameter pattern (5), `arguments` in a class method (3), direct or global-script `eval` (up to 7), and single causes.
+None fails an assertion; each is a compile refusal or a run-time abort.
+
+14 programs without an async generator (plain, promise, generator, async, class, collection, symbol) compile to the
+same bytes on both trees.
+
+"its frame cannot hold value … of type string" stops **no** file of the sample, so its remedy stays out.
+
+**Known limits, each loud:** two `yield`s of which one yields an object with a self-referencing `then` crash the
+TypeScript checker (5.9.3, `getReturnTypeFromBody`); `instanceof` or `Object.prototype.toString` on a generator in a
+program that also names `Symbol` aborts, as for sync generators.

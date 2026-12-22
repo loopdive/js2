@@ -156,7 +156,11 @@ it.each([
   ],
   ["`arguments.length`", "class C { m(a = 1) { return arguments.length; } }\nnew C().m();", "has an `arguments` use"],
   ["`static constructor`", "class C { static constructor() {} }\nnew C();", "has a static method named `constructor`"],
-  ["a static async generator method", "class C { static async *g() {} }\nnew C();", "has an async generator method"],
+  [
+    "a static async generator method's `yield*`",
+    "class C { static async *g() { yield* []; } }\nnew C();",
+    "has a `yield*`",
+  ],
   ["a private accessor", "class C { get #x() { return 1; } }\nnew C();", "has a private name"],
 ])(
   "refuses %s at select",

@@ -8,7 +8,7 @@
  * - (#7840) A class takes part in the value path when it has member units, a read of its binding, or is an expression.
  *   Such a class is refused when it is not a top-level declaration or a top-level or self-contained expression in a program's
  *   only source (#7842), off the standalone native lane, or for a member the path does not make yet: a field, a
- *   static block, a private name, an async generator method, or a static method named `constructor`. A read of its
+ *   static block, a private name, a `yield*` of an async generator method, or a static method named `constructor`. A read of its
  *   binding must follow the class statement (its TDZ, #7842), and nothing may write it.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its

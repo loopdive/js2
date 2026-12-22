@@ -54,7 +54,6 @@ it.each([
   ["a default parameter", "async m(a = 1) {}", "has an async method whose parameter binding can throw"],
   ["a pattern parameter", "static async m({ a }) {}", "has an async method whose parameter binding can throw"],
   ["for await", "async m(xs) { for await (var x of xs) ; }", "has a `for await`"],
-  ["an async generator method", "async *m() {}", "has an async generator method"],
 ])(
   "refuses %s at select",
   async (_what, member, text) => {
