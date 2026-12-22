@@ -110,6 +110,9 @@ lowering of reference forms, no private-only copy of a method's function value, 
   | 16,000 | 0.5 (0.3) | 4.9 (4.8) | 0.5 (0.5) | 0.4 |
   | 100,000 | 2.7 (2.0) | 79.6 (44.2) | 2.5 (2.7) | 7.8 |
 
+  Constructing 100,000 instances and keeping them costs nearly twice the public time: each has one list node more, which
+  the collector keeps too. That is accepted as the price of the node.
+
 - **Bytes** for one more element (unoptimized binaries with 11 and 51 elements; 1 and 21 references):
 
   | | Base class | Derived class |
