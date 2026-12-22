@@ -1,3 +1,4 @@
+import { resultSlotOf } from "./strict-eq-stale-type.js";
 import { undefinedExternInstrs } from "./any-helpers.js";
 import { initializeNativeGeneratorFunctionValue } from "./generators-factory-prototype.js";
 import { snapshotArrowNewTarget } from "./expressions/new-target-value.js";
@@ -2231,6 +2232,7 @@ export function computeClosureWrapperSig(
         : ts.isFunctionDeclaration(arrow)
           ? resolvedReturn
           : preferJavaScriptBodyArrayReturn(ctx, arrow, retType, resolvedReturn);
+      closureReturnType = resultSlotOf(ctx, arrow, closureReturnType);
     }
   }
   if (closureReturnType === null && !ts.isFunctionDeclaration(arrow) && isAssignedToSymbolIterator(arrow)) {

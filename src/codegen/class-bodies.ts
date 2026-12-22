@@ -4,6 +4,7 @@
  *
  * Extracted from codegen/index.ts (#1013).
  */
+import { resultSlotOf } from "./strict-eq-stale-type.js";
 import { ts } from "../ts-api.js";
 import { widenJsDefaultGuessSlot } from "./js-default-param-type-guess.js";
 import {
@@ -1714,7 +1715,8 @@ export function collectClassDeclaration(
         if (!isVoidType(retType)) {
           // (#3673) `next(): i32` pins the result type syntactically.
           methodResults = widenAsyncThenableResults(ctx, member, [
-            nativeTypeFromTypeNode(ctx.checker, member.type) ?? resolveWasmType(ctx, retType),
+            nativeTypeFromTypeNode(ctx.checker, member.type) ??
+              resultSlotOf(ctx, member, resolveWasmType(ctx, retType)),
           ]);
         }
       }
@@ -1787,7 +1789,10 @@ export function collectClassDeclaration(
       if (sig) {
         const retType = ctx.checker.getReturnTypeOfSignature(sig);
         if (!isVoidType(retType)) {
-          getterResults = [nativeTypeFromTypeNode(ctx.checker, member.type) ?? resolveWasmType(ctx, retType)];
+          getterResults = [
+            nativeTypeFromTypeNode(ctx.checker, member.type) ??
+              resultSlotOf(ctx, member, resolveWasmType(ctx, retType)),
+          ];
         }
       }
 
@@ -3117,7 +3122,7 @@ function compileClassBodiesInner(
         returnType: isGeneratorMethod
           ? genMethodReturnType
           : retType && !isVoidType(retType)
-            ? resolveWasmType(ctx, retType)
+            ? resultSlotOf(ctx, member, resolveWasmType(ctx, retType))
             : null,
         body: [],
         blockDepth: 0,
@@ -3528,7 +3533,7 @@ function compileClassBodiesInner(
         params,
         locals: [],
         localMap: new Map(),
-        returnType: retType && !isVoidType(retType) ? resolveWasmType(ctx, retType) : null,
+        returnType: retType && !isVoidType(retType) ? resultSlotOf(ctx, member, resolveWasmType(ctx, retType)) : null,
         body: [],
         blockDepth: 0,
         breakStack: [],

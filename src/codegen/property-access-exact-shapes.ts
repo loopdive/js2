@@ -5,6 +5,7 @@
  * WasmGC canonicalises structurally equal layouts, so runtime identity must be
  * decided by the compiler's shape/class stamps before reading a field.
  */
+import { expressionHasWidenedStaticType } from "./strict-eq-stale-type.js";
 import { ts } from "../ts-api.js";
 import type { FieldDef, ValType } from "../ir/types.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
@@ -64,9 +65,10 @@ function emitStructuralExternrefFieldGet(
       : accessFact.kind === "boolean"
         ? { kind: "i32", boolean: true }
         : { kind: "externref" };
-  const mayBeUndefined = ctx.oracle.nullabilityOf(expr).undefinable;
+  // (#8524) A getter may answer a value of another type than the checker inferred.
+  const needsCarrier = ctx.oracle.nullabilityOf(expr).undefinable || expressionHasWidenedStaticType(ctx, expr);
   const resultType: ValType =
-    !mayBeUndefined && (accessWasm.kind === "f64" || accessWasm.kind === "i32") ? accessWasm : { kind: "externref" };
+    !needsCarrier && (accessWasm.kind === "f64" || accessWasm.kind === "i32") ? accessWasm : { kind: "externref" };
   const getIdx = ensureLateImport(
     ctx,
     "__extern_get",

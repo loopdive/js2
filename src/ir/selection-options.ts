@@ -95,7 +95,7 @@ export interface IrSelectionOptions extends IrAsyncSelectionOptions, IrGenerator
    * binding written across domains)? The override map gives the IR function
    * that result whatever the selector resolved from the lattice.
    */
-  readonly resultWidensToDynamic?: (fn: ts.FunctionDeclaration) => boolean;
+  readonly resultWidensToDynamic?: (fn: ts.FunctionLikeDeclaration) => boolean;
   /** (#7448) `jsDocParamLowersAsExternref`'s question for the function's result. */
   readonly legacyResultIsExternref?: (fn: ts.FunctionDeclaration) => boolean;
   /**

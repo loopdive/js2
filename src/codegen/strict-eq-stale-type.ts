@@ -7,8 +7,11 @@
 import { ts } from "../ts-api.js";
 import { moduleGlobalIsDynamicButStaticallyPrimitive } from "./declarations/heterogeneous-scalar-var-widening.js";
 import { bindingHasCrossDomainAssignment } from "./analysis/mixed-assignment-carrier.js";
+import { stripParens } from "../shared/binding-writes.js";
 import { paramReadTypeIsGuess } from "./js-default-param-type-guess.js";
+import { jsTagOfFact } from "../checker/oracle.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
+import type { ValType } from "../ir/types.js";
 
 const indexedStaleProperties = new WeakMap<CodegenContext, Set<ts.Declaration>>();
 
@@ -44,12 +47,8 @@ export function expressionHasWidenedStaticType(ctx: CodegenContext, expr: ts.Exp
       }
     }
   }
-  if (ts.isCallExpression(expr) && ts.isIdentifier(expr.expression)) {
-    const declaration = ctx.oracle.valueDeclarationOf(expr.expression);
-    if (declaration && ts.isFunctionDeclaration(declaration)) {
-      return functionReturnsWidenedValue(ctx, declaration, seen);
-    }
-  }
+  const returning = resultOwner(ctx, expr);
+  if (returning !== undefined && functionReturnsWidenedValue(ctx, returning, seen)) return true;
   if (!indexedStaleProperties.get(ctx)?.size) return false;
 
   let key: string | undefined;
@@ -92,14 +91,52 @@ export function expressionHasWidenedStaticType(ctx: CodegenContext, expr: ts.Exp
   );
 }
 
+/** (#8524) The function whose result `expr` is: of a direct or method call, or of a getter read. */
+function resultOwner(ctx: CodegenContext, expr: ts.Expression): ts.FunctionLikeDeclaration | undefined {
+  const read = ts.isCallExpression(expr) ? stripParens(expr.expression) : expr;
+  if (ts.isCallExpression(expr) && (ts.isFunctionExpression(read) || ts.isArrowFunction(read))) return read;
+  const name = ts.isPropertyAccessExpression(read) ? read.name : read;
+  if (!ts.isIdentifier(name)) return undefined;
+  const declaration = ctx.oracle.valueDeclarationOf(name);
+  if (declaration === undefined) return undefined;
+  if (!ts.isCallExpression(expr)) return ts.isGetAccessorDeclaration(declaration) ? declaration : undefined;
+  if (ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) return declaration;
+  const value =
+    ts.isVariableDeclaration(declaration) || ts.isPropertyAssignment(declaration) ? declaration.initializer : undefined;
+  const fn = value && stripParens(value);
+  return fn && (ts.isFunctionExpression(fn) || ts.isArrowFunction(fn)) ? fn : undefined;
+}
+
+/**
+ * (#8524) Whether the checker infers a primitive result for `fn` that the function may contradict.
+ * An object result keeps its slot: the verdict also covers an object that only grows properties.
+ */
+export function primitiveResultIsRetyped(ctx: CodegenContext, fn: ts.FunctionLikeDeclaration): boolean {
+  const returns = ts.isGetAccessorDeclaration(fn) ? ctx.oracle.typeFactOf(fn) : ctx.oracle.signatureOf(fn)?.returns;
+  const tag = returns && jsTagOfFact(returns);
+  return tag !== undefined && tag !== "object" && tag !== "function" && functionReturnsWidenedValue(ctx, fn);
+}
+
+/** (#8524) The result slot of `fn`: `inferred`, unless the function returns a value that slot cannot hold. */
+export function resultSlotOf(ctx: CodegenContext, fn: ts.FunctionLikeDeclaration, inferred: ValType): ValType {
+  return primitiveResultIsRetyped(ctx, fn) ? { kind: "externref" } : inferred;
+}
+
+/** (#8524) `resultSlotOf` for a call through a closure value, of which only the signature is known. */
+export function closureResultSlot(ctx: CodegenContext, signature: ts.Signature, inferred: ValType): ValType {
+  const fn = signature.declaration;
+  return fn && (ts.isFunctionExpression(fn) || ts.isArrowFunction(fn)) ? resultSlotOf(ctx, fn, inferred) : inferred;
+}
+
 /** An inferred return must retain every value admitted by its source carrier. */
 export function functionReturnsWidenedValue(
   ctx: CodegenContext,
-  fn: ts.FunctionDeclaration,
+  fn: ts.FunctionLikeDeclaration,
   seen = new Set<ts.Node>(),
 ): boolean {
   if (!fn.body || fn.type || seen.has(fn)) return false;
   seen.add(fn);
+  if (!ts.isBlock(fn.body)) return expressionHasWidenedStaticType(ctx, fn.body, seen);
   let found = false;
   const visit = (node: ts.Node): void => {
     if (found || ts.isFunctionLike(node)) return;

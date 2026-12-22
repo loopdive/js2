@@ -9,7 +9,13 @@
  * boxed externref carrier.
  */
 import { ts, forEachChild } from "../../ts-api.js";
-import { identifierWriteTag, jsTagOfFact, type JsTag } from "../../checker/oracle.js";
+import {
+  identifierWriteFact,
+  identifierWriteTag,
+  jsTagOfFact,
+  jsTagsOfFact,
+  type JsTag,
+} from "../../checker/oracle.js";
 import type { WidenedCarrierOracle } from "../../checker/usage-inference.js";
 import type { ValType } from "../../ir/types.js";
 import { annexBExistingVarUpdateNames } from "../../shared/annexb-block-functions.js";
@@ -264,6 +270,12 @@ export function bindingHasCrossDomainAssignment(ctx: CodegenContext, decl: ts.Va
   return mixedAssignmentCarrier(ctx, decl, true);
 }
 
+/** (#8524) The store's type is a union a known part of which is of another domain (`y = c ? "a" : 2`). */
+function unionHoldsOtherDomain(ctx: CodegenContext, write: IdentifierWrite, initialTag: JsTag): boolean {
+  const fact = identifierWriteFact(ctx.oracle, write);
+  return fact?.kind === "union" && [...jsTagsOfFact(fact)].some((tag) => tag !== initialTag);
+}
+
 function mixedAssignmentCarrier(ctx: CodegenContext, decl: ts.VariableDeclaration, provenOnly: boolean): boolean {
   if (!ts.isIdentifier(decl.name)) return false;
   if (!decl.initializer) return false;
@@ -327,7 +339,10 @@ function mixedAssignmentCarrier(ctx: CodegenContext, decl: ts.VariableDeclaratio
         ? "object"
         : rawTag;
     const unresolvable = assignedTag === "mixed";
-    if (unresolvable ? !provenNumeric && !provenOnly : carrierDomain(assignedTag) !== initialDomain) {
+    const crosses = unresolvable
+      ? !provenNumeric && (!provenOnly || unionHoldsOtherDomain(ctx, fact.write, initialTag))
+      : carrierDomain(assignedTag) !== initialDomain;
+    if (crosses) {
       mixed = true;
       break;
     }

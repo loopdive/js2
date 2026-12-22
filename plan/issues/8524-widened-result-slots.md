@@ -1,0 +1,100 @@
+---
+id: 8524
+title: "A function's result slot and typeof ignore a retyped local (GitHub issue 7077)"
+status: done
+completed: 2026-12-22
+created: 2026-12-22
+updated: 2026-12-22
+priority: high
+horizon: s
+feasibility: medium
+reasoning_effort: high
+task_type: bugfix
+area: codegen
+goal: compilable
+related: [7337, 8391, 8525]
+loc-budget-allow:
+  # 2026-12-22: each site asks the shared verdict (an import and one call), no logic of its own.
+  - src/codegen/typeof-delete.ts
+  - src/codegen/class-bodies.ts
+  - src/codegen/property-access-dispatch.ts
+  - src/codegen/expressions/call-tail-dispatch.ts
+  - src/codegen/literals.ts
+  - src/codegen/statements/nested-declarations.ts
+  - src/legacy/ir-bridge/selection/select.ts
+  - src/codegen/closures.ts
+  - src/codegen/expressions/call-identifier.ts
+  - src/codegen/index.ts
+  - src/codegen/expressions/calls-closures.ts
+  - src/codegen/expressions/calls.ts
+func-budget-allow:
+  # 2026-12-22: the same calls, inside the function that decides the slot.
+  - src/codegen/typeof-delete.ts::compileTypeofExpression
+  - src/codegen/class-bodies.ts::collectClassDeclaration
+  - src/codegen/property-access-dispatch.ts::finalizeStructAndDynamicMemberGet
+  - src/legacy/ir-bridge/selection/select.ts::whyNotIrClaimable
+  - src/codegen/expressions/call-tail-dispatch.ts::compileTailDispatch
+  - src/codegen/index.ts::buildIrClassShapes
+  - src/codegen/literals.ts::compileObjectLiteralForStruct
+  - src/codegen/statements/nested-declarations.ts::compileNestedFunctionDeclarationInScope
+  - src/codegen/expressions/call-identifier.ts::compileBoundIdentifierCall
+---
+
+# A function's result slot and `typeof` ignore a retyped local
+
+External report: https://github.com/loopdive/js2/issues/7077.
+
+## Problem
+
+`let y = 1; y = "one"; return y;` returns a string, while the checker infers
+`number` for the function. #7337 widened the result slot of top-level function
+declarations only. Measured on main bb1f46a320 (2026-12-22, standalone):
+
+- `NaN` for the returned value of a nested function, arrow, function expression,
+  inline call, object or class method, static method and getter.
+- `NaN` for a union store: `y = c ? "a" : "b"`, `y = y || "d"`.
+- `typeof f()` folds to `"number"`, also for a plain function declaration.
+
+## Implementation Plan
+
+The ordinary AST path is frozen. The user asked for this fix, which is the
+specific disposition the freeze requires.
+
+One verdict stays in `src/codegen/strict-eq-stale-type.ts`; every site asks it.
+
+- `functionReturnsWidenedValue` takes any function form, `resultOwner` finds the
+  function whose result an expression reads (call, method call, getter).
+- `primitiveResultIsRetyped` limits it to results the checker types as primitive.
+  The verdict also covers an object that only grows properties, whose struct
+  slot is right (Moment's `positiveMomentsDifference`).
+- `resultSlotOf` is the one place that turns the verdict into a slot, for the
+  body and for the reservation of a nested function called before it.
+  `closureResultSlot` asks it for a call through a closure value, so that the
+  call site expects the slot the closure has.
+- `mixed-assignment-carrier.ts`: a union store proves a crossing when a known
+  part of the union is of another domain (`jsTagsOfFact`).
+- `typeof` folds only when the operand's static type is not stale.
+- IR overlay: class descriptors describe a widened result as `dynamic`; the
+  selector leaves the member's body to the ordinary path, because it has no
+  override-map entry that could give it the carrier.
+- WASI: the native `__typeof` result is typed as the string it is. The WASI
+  printer writes `[object]` for an opaque reference.
+
+### Acceptance criteria
+
+- The shapes above return the value and its `typeof` on standalone and WASI.
+- Programs without a retyped returned binding compile to identical bytes.
+- No second copy of the verdict and no per-shape special case.
+
+## Result
+
+- `tests/issue-8524-widened-result-slots.test.ts`.
+- 32 `typeof` expressions agree with Node on standalone (`.js` and `.ts`) and WASI.
+- 1,006 programs (playground, benchmark suites, examples, equivalence tests)
+  are byte-identical to main bb1f46a320.
+
+Not covered, unchanged from main: a retyped object field, array element or
+default parameter; an async function's retyped result; an object local later
+assigned a primitive, returned from an arrow; `typeof a[0]()`, whose callee no
+declaration names; `console.log(f() === null)`, which
+prints `1`.

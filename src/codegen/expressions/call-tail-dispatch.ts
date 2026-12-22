@@ -9,6 +9,7 @@
 // unconditional, so it ALWAYS returns an InnerResult — compileCallExpression's
 // tail is a single `return compileTailDispatch(...)`. Moved verbatim: the
 // emitted Wasm is byte-identical.
+import { resultSlotOf } from "../strict-eq-stale-type.js";
 import { isAccessorReceiver } from "../accessor-object-literal.js"; // (#6774 S6)
 import { forEachChild, ts } from "../../ts-api.js";
 import { widenJsDefaultGuessSymbolSlot } from "../js-default-param-type-guess.js";
@@ -398,7 +399,9 @@ export function compileTailDispatch(
 
             // Determine return type from TS
             const iifeRetType = ctx.checker.getTypeAtLocation(expr);
-            let iifeWasmRetType = isVoidType(iifeRetType) ? null : resolveWasmType(ctx, iifeRetType);
+            let iifeWasmRetType = isVoidType(iifeRetType)
+              ? null
+              : resultSlotOf(ctx, callee, resolveWasmType(ctx, iifeRetType));
             // (#3128) The ret-local type must agree with what the returned
             // expression will ACTUALLY lower to. Under standalone, an object
             // literal in any/unknown/dictionary context diverts to the open

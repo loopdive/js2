@@ -8,6 +8,7 @@
 // via funcMap. It returns `undefined` when the callee is not one of these
 // identifier cases, so the caller in calls.ts continues its dispatch chain.
 // Moved verbatim: the emitted Wasm is byte-identical.
+import { closureResultSlot } from "../strict-eq-stale-type.js";
 import { varMayHoldNonClosure } from "./var-non-closure-writes.js";
 import { liveResultBridge, liveResultBridgeable } from "./dispatch-extern-result-bridge.js";
 import { ts } from "../../ts-api.js";
@@ -1801,7 +1802,8 @@ function compileBoundIdentifierCall(
         const lastSigParam = sig.parameters[sig.parameters.length - 1];
         const sigRetType = ctx.checker.getReturnTypeOfSignature(sig);
         const sigRetWasm =
-          builtinAliasInfo?.returnType ?? (isVoidType(sigRetType) ? null : resolveWasmType(ctx, sigRetType));
+          builtinAliasInfo?.returnType ??
+          (isVoidType(sigRetType) ? null : closureResultSlot(ctx, sig, resolveWasmType(ctx, sigRetType)));
         const sigParamWasmTypes: ValType[] = builtinAliasInfo ? [...builtinAliasInfo.paramTypes] : [];
         const omittedSlots = new Map<number, ValType>();
         for (let i = 0; !builtinAliasInfo && i < sigParamCount; i++) {
