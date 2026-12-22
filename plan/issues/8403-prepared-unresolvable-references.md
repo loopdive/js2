@@ -60,44 +60,47 @@ answer:
   pattern and for-of-head writes it already collects. The #7372 slice-3
   machinery (`readsScriptVarProperty`, `scriptPropertyMayBeAbsent`,
   `storeIdentifierWrite`'s `"script-property"` target, `forInHead`) then
-  needs no change: the head writes the global object, a read of `p` checks
-  presence first. No lowering code is added for it.
-- **Module `src/ir/bindings/identifier-read.ts`**: one predicate,
-  `readsGlobalValue(read)`, for the kinds whose value the global environment
-  holds and no call plan knows: a Script property, a global-object property,
-  the global `undefined`. Two sibling gates in `function-object-lowering.ts`
-  consume it: `callsGlobalValue(read, resolver)` replaces the by-name
-  `callsGlobalObjectProperty` (same dispatcher gate: a program without a
-  function value keeps the by-name call refusal, #8004), and
-  `constructsGlobalValue(read, resolver)` (the lane where functions are
-  objects, so `new undefined` on the JS-host lane keeps demoting) replaces the
-  `readsScriptVarProperty` clause of `lowerNewExpression`.
-- **Module `src/ir/from-ast.ts`**: `readsDynamicModuleCallee` asks
-  `callsGlobalValue` of the classified callee (so `undefined()` is the
-  dispatcher's call, whose IsCallable failure is the runtime's TypeError; the
-  `binding === undefined` guard goes, since a scope binding classifies as
-  `"scope"`); `lowerNewExpression`'s identifier arm gains the two arms
-  `lowerCall` has: a name nothing binds throws its ReferenceError before the
-  arguments (`lowerUnresolvableRead`), a global value is constructed through
-  `lowerDynamicConstruct` (`new undefined`, `new x` where code may create `x`).
+  needs no change. Two names of the collection follow the reads: a name an
+  Annex B block function binds as a script `var`
+  (`annexBWritesScriptBinding`) already has its binding, so no write creates
+  it; a name only the lib declares (`name`, `status`) is unbound for a write
+  as it is for a read. A block function's `var` is a property of the global
+  object also in a script with a `with` statement.
+- **Module `src/ir/bindings/destructuring-pattern-shape.ts`**:
+  `isForInHeadName`, next to `isAssignedByPatternOrForOfHead`; the collection
+  above and `collectMutatedLetNames` ask it (the latter's own for-in head walk
+  goes).
+- **Module `src/ir/functions/function-object-lowering.ts`**:
+  `callsGlobalValue(read, resolver)` replaces the by-name
+  `callsGlobalObjectProperty`: the same two kinds plus the global `undefined`,
+  asked of the classified callee, under the same dispatcher gate (a program
+  without a function value keeps the by-name call refusal, #8004).
+- **Module `src/ir/from-ast.ts`**: `lowerCall` and `lowerNewExpression` each
+  classify an identifier callee once. `lowerCall` asks `callsGlobalValue` of
+  it (so `undefined()` is the dispatcher's call, whose IsCallable failure is
+  the runtime's TypeError); a scope binding classifies as `"scope"`.
+  `lowerNewExpression` gains the arm `lowerCall` has for a name nothing binds
+  (its ReferenceError before the arguments, `lowerUnresolvableRead`), and
+  constructs the global `undefined` through `lowerDynamicConstruct` on the
+  lane where functions are objects. Every other global value reaches that arm
+  through `bindingHoldsDynamic` already, so the `readsScriptVarProperty`
+  clause goes.
 - **Module `src/ir/objects/delete-lowering.ts`** (`lowerReferencelessDelete`):
   a name nothing binds (`"unresolvable-read"`) is the constant `true`
   (§13.5.1.2 step 3.a: an unresolvable reference deletes as `true`; the
   analysis that makes the read a ReferenceError proves no property exists, and
-  the global object need not be held by the realm); a global-object property
-  (`"global-object-property"`: an eval's `var`, a name code may create) takes
-  the arm a property only a write creates already takes
-  (`lowerCreatedGlobalDelete`: the global object's [[Delete]]).
+  the global object need not be held by the realm); a name code may create
+  (`"global-object-property"`, #8004) takes the arm a property only a write
+  creates already takes (`lowerCreatedGlobalDelete`: the global object's
+  [[Delete]]). An eval's `var` has the same kind but never arrives here:
+  `global-var-eval.ts` refuses the program.
 
 Reused: `lowerUnresolvableRead`, `lowerDynamicConstruct`, `lowerBindingCall`,
-`lowerCreatedGlobalDelete`, `readEvalGlobalVar`, the script-property write
-path. Removed duplicate: the by-name `callsGlobalObjectProperty` and the
-`readsScriptVarProperty` clause of `lowerNewExpression`, both folded into the
-classification-based predicate. No new module, no runtime or backend change.
-Everything is gated by the lane the kinds exist on (`createsFunctionObjects`,
-`createsFunctionValues`), so the ordinary pipeline's output is unchanged.
-`src/ir/from-ast.ts` does not grow (the `functionValueCallee` local is inlined
-into the disjunction it fed).
+`lowerCreatedGlobalDelete`, `annexBWritesScriptBinding`,
+`makeIrAmbientBindingPredicate`, the script-property write path. No new module,
+no runtime or backend change. Everything is gated by the lane the kinds exist on
+(`createsFunctionObjects`, `createsFunctionValues`) or collected only by the
+Prepared producer, so the ordinary pipeline's output is unchanged.
 
 ### Acceptance criteria
 
@@ -107,9 +110,9 @@ into the disjunction it fed).
   of 100 of `language/statements/function`); node agreement tests for a read,
   call, `new`, `delete`, sloppy and strict for-in-head write, and `typeof` of
   an unbound name, and for `undefined()` / `new undefined`.
-- Code quality: no site lists identifier-read kinds on its own beyond the one
-  exported predicate; each changed arm has the shape of its siblings
-  (`lowerCall` ↔ `lowerNewExpression`, the created-property delete arm); no
+- Code quality: no two predicates list the same identifier-read kinds; the
+  callee of `lowerCall` and of `lowerNewExpression` is classified once each;
+  the for-in head test has one definition; no
   function grows past its budget; gc output byte-identical
   (`scripts/equivalence-gate.mjs` on a shard).
 
@@ -158,8 +161,35 @@ JS and as TS: 16 of 16 rows byte-identical. `scripts/byte-diff-corpus.mts --corp
 Gates at b09bc8bc23 against origin/main cf1d8e8887: typecheck, LOC budget (net +26 LOC over
 8 files, `src/ir/from-ast.ts` ±0), function budget, coercion sites, oracle ratchet, dead exports: all OK.
 
-Code quality: no site lists identifier-read kinds beyond `readsGlobalValue`; the
-by-name `callsGlobalObjectProperty` and the `readsScriptVarProperty` clause of
-`lowerNewExpression` are gone; `isUnheldGlobalName` keeps its in-file uses and is no longer exported. The
-adversarial review with fresh context is still to be run and recorded in the PR
-before its hold is released.
+### Review with fresh context (2026-12-22, head ea7f272c55)
+
+Two majors and four minors; each was reproduced first and all are fixed.
+
+| Finding | Resolution |
+|---|---|
+| F1 regression: `{ function f() {} } var t = this; for (f in o) {}` made the compiler throw an invariant error; `=`, pattern and for-of writes did so on main too | a name a block function binds as a script `var` is no created property. This also corrects two wrong answers of main (`delete f` after `f = 1`; `f = 1` in a `with` body whose object has an `f`) |
+| F1 sibling: in a script with a `with` statement, main read such a name through the global object only because the write "created" it | the block function's `var` is a global property there too |
+| F2 `constructsGlobalValue` repeated `bindingHoldsDynamic` | removed: the one kind it added, the global `undefined`, is tested directly; `readsGlobalValue` is folded into its only user |
+| F3 the delete arm cited an eval's `var`, which never reaches it | comments and plan corrected; the reachable case (a name code may create) has a test |
+| F4 the for-in head test was inline, twice | `isForInHeadName` |
+| F5 `lowerCall` classified its callee twice | once |
+| F6 reads and writes of a lib-only name disagreed | writes follow the reads: `name = 5`, `for (name in o)` |
+
+Limits that remain, each refused or aborted by name as on main: a call of
+`undefined` in a program that creates no function value, and `(undefined)()`; a
+write or delete of a name an eval declares; a parenthesized for-in head; a write of
+a name the provided globals or `Object.prototype` hold (`Math`, `print`,
+`toString`); a read, or a strict write, of `name` or `length` while a sloppy
+write elsewhere may have created it and none has (a run-time abort).
+
+Measured on that review's fixes, branch merged with main 1182c0c7e6 (merge 57fa98b966):
+
+- Cluster and neighbours, run `ures-m4` (three chunks, `ures-m4-results-c{0..2}.jsonl`,
+  2026-12-22): cluster **9 of 9**, neighbours **237 of 304**; no file changed its status
+  against run `ures-m3`.
+- 266 probe programs (the review's and this round's), main 1182c0c7e6 against the
+  branch through the Prepared entry, each compared with node: 65 → 174 agree, none that
+  agreed on main is lost, no compiler throw is left, and the one wrong answer
+  (`typeof Float16Array`, where node's realm holds the constructor) is main's too.
+- Unit tests: `issue-8403` 12/12; with the previous `script-var-properties.ts` the four
+  Annex B rows and the lib-name row fail.

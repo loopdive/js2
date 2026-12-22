@@ -159,16 +159,6 @@ export function absentGlobalTypeof<Binding>(
   return classifyIdentifierRead(expr, cx).kind === "absent-global" ? "undefined" : undefined;
 }
 
-/**
- * (#8403) Whether `read` is a value the global environment holds and no call plan knows: a property of the global
- * object (a Script's `var` or a name a write creates, an eval's `var`, a name code may create) or the global
- * `undefined`. A call or `new` of such a name goes through the value, whose IsCallable / IsConstructor failure is the
- * runtime's TypeError; a name nothing binds (`"unresolvable-read"`) throws its ReferenceError before either.
- */
-export function readsGlobalValue(read: IdentifierRead<unknown>): boolean {
-  return read.kind === "script-property" || read.kind === "global-object-property" || read.kind === "global-undefined";
-}
-
 export function isTypeofOperand(expr: ts.Identifier): boolean {
   let node: ts.Expression = expr;
   while (ts.isExpression(node.parent) && skipOuterExpressions(node.parent) === expr) node = node.parent;

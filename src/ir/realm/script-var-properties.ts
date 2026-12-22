@@ -6,7 +6,7 @@ import { scriptGlobalDeclarationKeys } from "../../shared/eval-declaration-names
 import { isNonReferenceName, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../../shared/always-undefined-binding.js";
 import { isModuleInitVarList, withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
-import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
+import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/destructuring-pattern-shape.js";
 import { ts } from "../../ts-api.js";
 import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-binding.js";
 import { globalObjectEscapesAt, KEYED_OBJECT_STATICS, mayBeGlobalFunctionThis } from "./global-object-escape.js";
@@ -15,6 +15,7 @@ import { mayReadDescriptorOperand, type RealmGlobals } from "./realm-static-call
 import { literalFieldName } from "../objects/literal-field-name.js";
 import { moduleInitBindings } from "../modules/module-init-vars.js";
 import { BUILTIN_RUNG_NAMES, OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "../program/builtin-prototype-keys.js";
+import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { moduleDeclares } from "../modules/module-declares.js";
 
 const NO_SITES: ReadonlySet<ts.Node> = new Set();
@@ -30,6 +31,8 @@ export function scriptVarProperties(
   scriptGoal: boolean,
   evalGlobalNames: ReadonlySet<string>,
 ) {
+  // (#8403) A name only the lib declares and the realm does not hold is unbound, as `unboundGlobal` reads it.
+  const libOnly = makeIrAmbientBindingPredicate(checker, "every-but-expando");
   const declarations = new Set<ts.VariableDeclaration>();
   const names = new Set<string>();
   // The conversion methods OrdinaryToPrimitive reads from the global object when a call coerces it.
@@ -100,17 +103,17 @@ export function scriptVarProperties(
         }
       } else if (
         (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) ||
-        (ts.isIdentifier(node) &&
-          // (#8403) A `for (p in o)` head's PutValue of each key creates the property as an assignment does.
-          (isAssignedByPatternOrForOfHead(node) ||
-            (ts.isForInStatement(node.parent) && node.parent.initializer === node)))
+        // (#8403) A `for (p in o)` head's PutValue of each key creates the property as an assignment does.
+        (ts.isIdentifier(node) && (isForInHeadName(node) || isAssignedByPatternOrForOfHead(node)))
       ) {
         const name = ts.isIdentifier(node) ? node : skipOuterExpressions(node.left);
         if (
           ts.isIdentifier(name) &&
           !excludedGlobalKey(name.text) &&
           name.getSourceFile() === script &&
-          (checker.getSymbolAtLocation(name) ?? withBodyReferenceSymbol(name, checker)) === undefined
+          // A block function's var binding exists before the write, though the checker has no symbol for it here.
+          !annexBWritesScriptBinding(script, name.text) &&
+          ((checker.getSymbolAtLocation(name) ?? withBodyReferenceSymbol(name, checker)) === undefined || libOnly(name))
         )
           implicit.add(name.text);
       } else if (
@@ -190,7 +193,7 @@ export function scriptVarProperties(
     blockVars = blockVarProperties(
       checker,
       script,
-      (name) => !dynamicScope && (globalEscapes || observed.has(name)) && !excludedGlobalKey(name),
+      (name) => (globalEscapes || observed.has(name)) && !excludedGlobalKey(name),
     );
     for (const name of blockVars.names) names.add(name);
     for (const declaration of declarations)
@@ -248,7 +251,7 @@ export function scriptVarProperties(
     if (implicit.has(node.text)) {
       if (isNonReferenceName(node) || evalMayDeclareAround(node, NO_SITES)) return false;
       const symbol = checker.getSymbolAtLocation(node);
-      return symbol === undefined || receiverSymbols.has(symbol);
+      return symbol === undefined || receiverSymbols.has(symbol) || libOnly(node);
     }
     const expected = withReceiverSymbols.get(node.text);
     if (!expected || node.getSourceFile() !== script || isNonReferenceName(node)) return false;

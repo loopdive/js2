@@ -72,9 +72,9 @@ function lowerDynamicDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): 
  * declarative binding, or a script `var` / function the global object holds non-configurable: `false`, the name
  * unevaluated (steps 3–4; strict code rejects the form early). Any other expression is evaluated and answers `true`
  * (step 2). A `with` binding (an object environment's, whose [[Delete]] can remove it) refuses by name. (#8403) A name
- * nothing binds is `true` (step 3.a, an unresolvable reference); (#7372 slice 3) a name only a write creates, or an
- * eval's `var`, is the global object's DeleteBinding ({@link lowerCreatedGlobalDelete}). Returns null for a property
- * reference.
+ * nothing binds is `true` (step 3.a, an unresolvable reference); (#7372 slice 3) a name only a write creates, or one
+ * code may create unseen, is the global object's DeleteBinding ({@link lowerCreatedGlobalDelete}). Returns null for a
+ * property reference.
  */
 function lowerReferencelessDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): IrValueId | null {
   const operand = skipOuterExpressions(expr.expression);
@@ -112,8 +112,8 @@ function lowerReferencelessDelete(expr: ts.DeleteExpression, cx: DeleteLoweringH
 }
 
 /**
- * (#7372 slice 3) `delete x` of a name only a sloppy write creates, or (#8403) of a property of the global object a
- * global eval's `var` or code may create: the global object Environment Record's DeleteBinding (§9.1.1.4.7), the
+ * (#7372 slice 3) `delete x` of a name only a sloppy write creates, or (#8403) of a name nothing binds that code
+ * may create on the global object (#8004): the global object Environment Record's DeleteBinding (§9.1.1.4.7), the
  * [[Delete]] of its configurable property, `true` while it is absent.
  */
 function lowerCreatedGlobalDelete(expr: ts.DeleteExpression, name: ts.Identifier, cx: DeleteLoweringHost): IrValueId {

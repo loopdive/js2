@@ -74,3 +74,47 @@ if (typeof document !== "undefined" && typeof document.createElement === "functi
 var out = typeof document + visited + caught(function () { return document; });`),
   SLOW,
 );
+
+// Annex B §B.3.2.2: evaluating a block function writes a script `var` the checker has no symbol for outside the block.
+// A write of that name creates no property, whatever its form.
+it.each([
+  ["a for-in head", "for (blockFn in { a: 1 }) {}"],
+  ["an assignment", 'blockFn = "a";'],
+  ["a for-of head", 'for (blockFn of ["a"]) {}'],
+  ["an assignment in a with body", 'with ({}) { blockFn = "a"; }'],
+])(
+  "%s writes the var binding a block function already has",
+  (_label, write) =>
+    agrees(`var global = this;
+var out = typeof blockFn;
+{ function blockFn() {} }
+out += typeof blockFn;
+${write}
+out += blockFn + global.blockFn + (delete blockFn) + typeof blockFn;`),
+  SLOW,
+);
+
+it(
+  "deletes a name code may create as the global object's [[Delete]] answers",
+  () =>
+    agrees(`var global = this;
+global["dyn" + "amic"] = 1;
+Object.defineProperty(global, "loc" + "ked", { value: 1 });
+var out = "" + (delete dynamic) + typeof dynamic + (delete dynamic) + (delete locked) + typeof locked;`),
+  SLOW,
+);
+
+// The lib types `name` and `length` as a browser's: the created property holds what the program writes.
+it(
+  "a sloppy write creates a name only the lib declares",
+  () =>
+    agrees(`var global = this;
+var out = typeof name;
+for (name in { a: 1 }) {}
+out += name + global.name;
+name = 5;
+out += (name + 1) + typeof name;
+length = "7";
+out += (length + 1) + (delete length) + typeof length;`),
+  SLOW,
+);
