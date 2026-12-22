@@ -4,7 +4,7 @@
 // receiver with the receiver as `this`, and OrdinaryToPrimitive calling an own conversion method. Each accepted
 // program runs twice: with node's answer (returns) and with a wrong one (throws); a refusal is asserted by its text.
 import { describe, expect, it } from "vitest";
-import { abortBodies, abortsAtRunTime, refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
+import { abortBodies, abortsAtRunTime, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 240_000;
 
@@ -97,18 +97,15 @@ describe("#7354 F2 — method calls on a dynamic receiver", () => {
     SLOW,
   );
 
-  it("refuses a spread argument in a method call by name", async () => {
-    expect(await refusal("var o = {}; o.m = function (x) { return x; }; o.m(...[1]);")).toContain(
-      "call through a value with a spread argument",
-    );
-  });
-
-  // (#7354 U) Inside a function the refusal is the function's: it gets the abort body, named by that refusal.
-  it("names a spread argument through a value inside a function", async () => {
-    expect(await abortBodies("function f(v) { return v(...[1]); } f(function (x) { return x; });")).toEqual([
-      expect.stringMatching(/^f: .*call through a value with a spread argument/),
-    ]);
-  });
+  it(
+    "spreads into a named method and a value inside a function",
+    async () => {
+      const src =
+        "var o = {}; o.m = function (x) { return x; }; function f(v) { return v(...[2]); } var sum = o.m(...[1]) + f(o.m);";
+      await agrees(src + "if (sum !== 3) throw 1;", src + "if (sum !== 4) throw 1;");
+    },
+    SLOW,
+  );
 });
 
 describe("#7354 F2 — OrdinaryToPrimitive calls an own conversion method", () => {
