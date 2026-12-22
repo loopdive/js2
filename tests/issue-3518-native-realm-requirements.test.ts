@@ -204,6 +204,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Math.max%",
       "%Math.min%",
       "%Math.pow%",
+      "%Math.atan2%",
       "%console.log%",
       "%console.warn%",
       "%console.error%",
@@ -354,6 +355,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%DataView.prototype.setFloat32%",
       "%DataView.prototype.getFloat64%",
       "%DataView.prototype.setFloat64%",
+      // (#8419) binary16
+      "%DataView.prototype.getFloat16%",
+      "%DataView.prototype.setFloat16%",
       // (#7978) %TypedArray%, its prototype's getters and the nine constructors
       "%TypedArray%",
       "%get TypedArray.prototype.buffer%",
@@ -412,6 +416,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get RegExp[@@species]%",
       "%get Set[@@species]%",
       "%get TypedArray[@@species]%",
+      "%AwaitFulfilledFunctions%",
+      "%AwaitRejectedFunctions%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);
