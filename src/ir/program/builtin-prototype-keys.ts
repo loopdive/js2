@@ -55,6 +55,8 @@ import {
   OBJECT_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
   FUNCTION_PROTOTYPE_ID,
+  ASYNC_FUNCTION_ID,
+  ASYNC_FUNCTION_PROTOTYPE_ID,
   ASYNC_GENERATOR_FUNCTION_ID,
   ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID,
   ASYNC_GENERATOR_PROTOTYPE_ID,
@@ -263,8 +265,8 @@ export const NATIVE_GETTER_IDS: readonly (readonly [RealmFamily, readonly string
   ["regexp", REGEXP_GETTER_IDS],
   ["symbol", [SYMBOL_DESCRIPTION_GETTER_ID]],
 ];
-/** (#8386) The generator families, each with its constructor and the [[Prototype]] of its functions. */
-export const GENERATOR_FUNCTIONS = [
+/** (#8386, #8368) The families of functions with a constructor and a [[Prototype]] of their own. */
+export const FUNCTION_KINDS = [
   {
     family: "generator",
     id: GENERATOR_FUNCTION_ID,
@@ -277,16 +279,18 @@ export const GENERATOR_FUNCTIONS = [
     prototype: ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID,
     tag: "AsyncGeneratorFunction",
   },
+  { family: "asyncFunction", id: ASYNC_FUNCTION_ID, prototype: ASYNC_FUNCTION_PROTOTYPE_ID, tag: "AsyncFunction" },
 ] as const;
-type GeneratorFamily = (typeof GENERATOR_FUNCTIONS)[number]["family"];
+type FunctionKindFamily = (typeof FUNCTION_KINDS)[number]["family"];
 /**
- * (#8138) The constructors of generator functions a realm holds (%GeneratorFunction%, (#8386)
- * %AsyncGeneratorFunction%), by the families it `holds`: both the Function family (their [[Prototype]], %Function%)
+ * (#8138) The constructors of {@link FUNCTION_KINDS} a realm holds, by the families it `holds`: both the Function family (their [[Prototype]], %Function%)
  * and their own (their `prototype`). The legalization asks it of the program's families, the realm requirements of the
  * families its IR uses.
  */
-export const heldGeneratorFunctions = (holds: (family: "function" | GeneratorFamily) => boolean): readonly string[] =>
-  holds("function") ? GENERATOR_FUNCTIONS.filter(({ family }) => holds(family)).map(({ id }) => id) : [];
+export const heldFunctionConstructors = (
+  holds: (family: "function" | FunctionKindFamily) => boolean,
+): readonly string[] =>
+  holds("function") ? FUNCTION_KINDS.filter(({ family }) => holds(family)).map(({ id }) => id) : [];
 /** (#8114, #8126, #8129) The family holding the iterator objects of each kind. */
 export const ITERATOR_OBJECT_FAMILIES = {
   Array: "arrayIterator",

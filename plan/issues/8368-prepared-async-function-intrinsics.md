@@ -1,9 +1,10 @@
 ---
 id: 8368
 title: "Prepared IR path: %AsyncFunction.prototype% on an async function's chain (§27.7.3)"
-status: ready
+status: in-progress
+assignee: ttraenkler/claude-async
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 priority: medium
 horizon: s
 feasibility: medium
@@ -13,8 +14,11 @@ area: ir
 language_feature: async-functions
 goal: ir-full-coverage
 sprint: current
-depends_on: [8333]
-related: [8333, 8038]
+depends_on: [8333, 8386]
+related: [8333, 8038, 8350, 8386, 8421]
+# 2026-12-22 (#8368): two catalog rows beside the generator functions', which now share one builder with them.
+loc-budget-allow:
+  - src/runtime/contracts/native-realm-catalog.ts
 ---
 
 # #8368 — an async function's [[Prototype]] is %AsyncFunction.prototype%
@@ -37,13 +41,19 @@ on it (`built-ins/AsyncFunction/*`).
 
 ## Implementation Plan
 
-As #8038 did for generator functions (`GENERATOR_FUNCTION_PROTOTYPE_ID`, `holdsGeneratorFunction`):
+As #8038 and #8386 did for the two kinds of generator function, whose tables this extends by one row:
 
-- catalog rows %AsyncFunction% (not callable as a source compiler: its call is the named refusal the `Function`
-  constructor has) and %AsyncFunction.prototype% with `constructor` and `@@toStringTag`, appended after the last row;
-- the function-object creation of an async function (`dynamicFunctionObject` for the `asyncFunction` family) takes
-  %AsyncFunction.prototype% as its [[Prototype]], the way a generator function's takes %GeneratorFunction.prototype%;
+- `functionKindRows` (`native-realm-catalog.ts`) builds a constructor and its `prototype` for all three kinds; the rows of
+  %AsyncFunction% and %AsyncFunction.prototype% come after the last ones. A call of %AsyncFunction% (dynamic code) is the
+  run-time abort `Function`'s has;
+- `FUNCTION_KINDS` (`builtin-prototype-keys.ts`, was `GENERATOR_FUNCTIONS`) gets the `asyncFunction` family, which gives
+  `instanceof`, Object.prototype.toString and the held constructor their answers;
+- a new function object asks `IR_DYN_ASYNC_FUNCTION` for its [[Prototype]], as an async generator function does for its own;
 - held only where the program has an async function (the `asyncFunction` realm family of #8333).
 
 **Acceptance:** the four rows above print as node; a program without an async function is byte-identical;
 `built-ins/AsyncFunction/*` measured before and after with the census.
+
+## Result
+
+(filled in with the PR)

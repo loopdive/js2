@@ -16,7 +16,7 @@ import {
   FAMILY_PRIMITIVES,
   type FamilyPrimitive,
   ASYNC_GENERATOR_PROTOTYPE_ID,
-  GENERATOR_FUNCTIONS,
+  FUNCTION_KINDS,
   GENERATOR_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
   ITERATOR_OBJECT_FAMILIES,
@@ -66,7 +66,7 @@ const BRAND_TAG = {
 const ITERATOR_TAGS: readonly (readonly [family: RealmFamily, id: string, tag: string])[] = [
   ["generator", GENERATOR_PROTOTYPE_ID, "Generator"],
   ["asyncGenerator", ASYNC_GENERATOR_PROTOTYPE_ID, "AsyncGenerator"],
-  ...GENERATOR_FUNCTIONS.map(({ family, prototype, tag }) => [family, prototype, tag] as const),
+  ...FUNCTION_KINDS.map(({ family, prototype, tag }) => [family, prototype, tag] as const),
   ...ITERATOR_OBJECT_KINDS.map(
     (kind) => [ITERATOR_OBJECT_FAMILIES[kind], iteratorPrototypeId(kind), ITERATOR_OBJECTS[kind].tag] as const,
   ),
@@ -111,7 +111,7 @@ function functionTag(
 ): IrInstr[] {
   const prototype = b.fresh();
   const untagged: Arm = (r) => [b.text(`[object ${OBJECT_TAG.function}]`, r)];
-  const tagged = GENERATOR_FUNCTIONS.filter(({ family }) => holdsFamily(program, family)).reduce<Arm>(
+  const tagged = FUNCTION_KINDS.filter(({ family }) => holdsFamily(program, family)).reduce<Arm>(
     (otherwise, { prototype: id, tag }) =>
       (r) => {
         const [functionPrototype, generator] = [b.fresh(), b.fresh()];

@@ -6,6 +6,7 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { GENERATOR_STATE, fields } from "./dynamic-async-generator-queue.js";
+import { linkFunctionPrototype } from "./dynamic-async-functions.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, vectorOf } from "./dynamic-realm-calls.js";
 import { IS_OBJECT, article, isOrdinaryObject } from "./dynamic-value-kinds.js";
@@ -57,14 +58,13 @@ export function asyncGeneratorStart(b: ObjectStaticBuilders, instr: Call): IrIns
  */
 export function asyncGeneratorFunction(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [fn] = instr.args as [IrValueId];
-  const [prototype, generatorPrototype, functionPrototype] = Array.from({ length: 3 }, b.fresh);
+  const [prototype, generatorPrototype] = [b.fresh(), b.fresh()];
   const read = getNamed(b, fn, "prototype", prototype);
   return [
     ...read.instrs,
     read.get,
     ...b.realmIntrinsic(ASYNC_GENERATOR_PROTOTYPE_ID, generatorPrototype),
     realmCall("js.object.set-prototype-link", [prototype, generatorPrototype]),
-    ...b.realmIntrinsic(ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID, functionPrototype),
-    realmCall("js.object.link-constructor-heritage", [fn, functionPrototype]),
+    ...linkFunctionPrototype(b, fn!, ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID),
   ];
 }

@@ -16,3 +16,6 @@ export const IR_DYN_ASYNC_REJECTED = "__ir_dyn_async_rejected";
  */
 export const IR_DYN_ASYNC_GENERATOR_START = "__ir_dyn_async_generator_start";
 export const IR_DYN_ASYNC_GENERATOR_FUNCTION = "__ir_dyn_async_generator_function";
+
+/** (#8368) `IR_DYN_ASYNC_FUNCTION(function)` gives a new async function object %AsyncFunction.prototype%. */
+export const IR_DYN_ASYNC_FUNCTION = "__ir_dyn_async_function";

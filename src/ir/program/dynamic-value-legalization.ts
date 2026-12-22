@@ -140,11 +140,12 @@ import { dynamicBuiltinCall, heldNonConstructors } from "./dynamic-builtin-call.
 import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { drainJobs } from "./dynamic-promise-jobs.js";
-import { asyncFunctionRejected, asyncFunctionStart } from "./dynamic-async-functions.js";
+import { asyncFunction, asyncFunctionRejected, asyncFunctionStart } from "./dynamic-async-functions.js";
 import { asyncGeneratorFunction, asyncGeneratorStart } from "./dynamic-async-generator-objects.js";
 import {
   IR_DYN_ASYNC_GENERATOR_FUNCTION,
   IR_DYN_ASYNC_GENERATOR_START,
+  IR_DYN_ASYNC_FUNCTION,
   IR_DYN_ASYNC_REJECTED,
   IR_DYN_ASYNC_START,
 } from "../../shared/contracts/async-function-helper.js";
@@ -256,6 +257,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
+  [IR_DYN_ASYNC_FUNCTION, asyncFunction],
   [IR_DYN_ASYNC_START, asyncFunctionStart],
   [IR_DYN_ASYNC_REJECTED, asyncFunctionRejected],
   [IR_DYN_ASYNC_GENERATOR_START, asyncGeneratorStart],
