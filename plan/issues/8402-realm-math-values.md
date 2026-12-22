@@ -106,6 +106,17 @@ the cluster; results `.tmp`-free in the scratchpad `mathbase.jsonl`):
   and every natively called member in `base`, over the derived list: a key
   the compiler cannot see (`Math[k]`, `Reflect.get(Math, k)`) may read any of
   them, and a member not held is a run-time abort.
+- **A refusal of the physical plan has an owner.** The plan refuses a legacy
+  member (`math.cos` has no provider body) after every body is lowered,
+  optimized and inlined, so no function owned that refusal and the whole
+  program was refused. It joins the abort-body policy
+  (`src/ir/control-flow/abort-bodies.ts`, #7354 U): the plan lists each
+  intrinsic gap with the function that holds it, `AbortBodies.adopt` gives it
+  to the owner (`ordinaryOwner`, the existing rule) of the function whose own
+  lowered body holds the intrinsic, and the driver prepares the program again
+  with that owner's abort body. It names no Math member, and it decides after
+  the optimizer, because a dead call (`typeof Math.cos(1)`, a branch behind an
+  inlined `return false`) must not abort its function.
 - Which members are variadic is one question (`mathExtremaOf`,
   `src/shared/contracts/math-extrema.ts`), asked by selection, the call arm
   and the rung table; `mathPlanIsVariadic` is removed.
@@ -115,7 +126,8 @@ the cluster; results `.tmp`-free in the scratchpad `mathbase.jsonl`):
 - Correctness: `S15.8.2.14_A1` and `S15.8.2.5_A1` pass on the Prepared
   path; every neighbour that passed at the base still passes; the five
   inexact-member files keep their verdict (refused or aborted, never a
-  wrong value). `Math.random()` yields values in [0, 1) that differ between
+  wrong value). A legacy member's direct call ends only a program that enters
+  the function around it. `Math.random()` yields values in [0, 1) that differ between
   calls; a saved `Math.floor`/`imul`/`exp`/`round` converts its parameters
   in order after evaluating every argument, reads a missing one as NaN and
   drops an extra one; a replaced `Math.random` is the live method; a legacy
@@ -224,3 +236,36 @@ Measured on the branch merged with main `1a4b9638f5`:
   and `Math.random()` as a refusal; those two rows are removed, since both
   now answer. `issue-7350-slice1-expando-escape` fails the same three tests
   on main `1a4b9638f5` and here.
+
+### After the second review (2026-12-22)
+
+The second review found one regression against main: a function with both
+`Math.random()` and a direct call of a legacy member refused the whole
+program, called or not. On main the refusal of `Math.random` had made that one
+function the run-time abort and had hidden the legacy member's refusal, which
+only the physical plan raises. The same happened beside a call of a saved
+member and beside `Math.exp.call`. An aliased `Math`, a computed key and
+`Math.pow.apply` were not affected: there the member's call goes through the
+value and is a run-time abort site.
+
+The fix is the plan's point "A refusal of the physical plan has an owner".
+Measured on the branch
+merged with main `f1df84e337`:
+
+- The reviewer's 192 programs, against his outputs for main `1182c0c7e6`, and
+  60 more (every legacy member, the new forms, generators, closures, inlined
+  helpers, dead calls), against main `f1df84e337`: no program that agrees with
+  node on main disagrees here. A function that holds a legacy
+  member alone, which main refuses with its program, is now the run-time abort
+  too.
+- Not changed: a legacy member called in top-level code, or in an arrow, a
+  method, an accessor or a block function outside any function, still refuses
+  the program (no function owns it, as for every other refusal); main refuses
+  those too.
+- test262, Prepared path, `--target standalone`, the same 179 files (runs
+  `mathrev3` and `mathrev4`, 12:04-12:12 UTC): 155 pass, 13 compile_error, 11
+  fail, against 155 / 14 / 10 in `mathrev1` and `mathrev2`. No pass is lost.
+  One transition: `function/S13_A18` compile_error -> fail, since the function
+  that calls `Math.sin` now aborts when it is called.
+- Ten of the eleven new test programs fail before the fix. The eleventh (an
+  aliased `Math`, a computed key and `apply`) pins what already held.

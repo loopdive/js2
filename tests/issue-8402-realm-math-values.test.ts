@@ -3,16 +3,27 @@
 // #8402 — Math members through a function value on the Prepared path, and Math.random. The realm calls a member
 // natively when its intrinsic is exact on every input (`EXACT_MATH_METHODS`: a backend plan, or a library body the
 // contract marks `exact`) and `random`; a legacy library member is a held value whose call stays the run-time abort
-// (#7564: never a wrong value).
+// (#7564: never a wrong value), and whose direct call makes the function around it the run-time abort (#7354 U).
 //
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { REALM_MATH_ALGORITHMS } from "../src/shared/contracts/math-methods.js";
+import {
+  EXACT_MATH_METHODS,
+  NUMERIC_MATH_METHODS,
+  REALM_MATH_ALGORITHMS,
+  type NumericMathMethod,
+} from "../src/shared/contracts/math-methods.js";
 import { LEGACY_CORE_FUNCTIONS, LEGACY_DERIVED_FUNCTIONS } from "../src/stdlib/math.js";
 import { EXACT_MATH_LIBRARY } from "../src/stdlib/math/index.js";
 import { NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  abortBodies,
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -121,5 +132,70 @@ describe("#8402 — a legacy library member is held, and its call through a valu
     ["sine through a parameter", 'function apply(f) { return f(1); } var out = "" + apply(Math.sin);'],
   ])("%s", { timeout: SLOW }, async (_name, source) => {
     await abortsAtRunTime(source, runnerOptions());
+  });
+});
+
+describe("#8402 — a legacy member's refusal is its function's, whatever else that function holds", () => {
+  /** The new forms beside which a direct `Math.<member>(…)` stays an intrinsic; an aliased `Math` makes it a value's. */
+  const BESIDE_INTRINSIC = ["Math.random()", "(0, saved)(1, x)", "Math.exp.call(null, x)"];
+  const LEGACY = (Object.keys(NUMERIC_MATH_METHODS) as NumericMathMethod[]).filter(
+    (name) => !EXACT_MATH_METHODS.includes(name),
+  );
+
+  it.each([
+    [
+      "Box-Muller",
+      `function gauss() { return Math.sqrt(-2 * Math.log(Math.random())) * Math.cos(2 * Math.PI * Math.random()); }
+var out = "ok" + Math.max(1, 2);`,
+    ],
+    [
+      "polar coordinates behind a guard, Math.random elsewhere",
+      `function polar(r) { var a = Math.random() * 6; return [r * Math.cos(a), r * Math.sin(a)]; }
+function roll() { return Math.floor(Math.random() * 6) + 1; }
+var r = roll(), out = ""; if (out.length > 3) polar(2); out += r >= 1 && r <= 6 && Math.random() !== Math.random();`,
+    ],
+    [
+      "a function expression held by an object",
+      `var o = { jitter: function (x) { return Math.sin(x) * Math.random(); }, id: function (x) { return x; } };
+var out = "" + o.id(4);`,
+    ],
+    [
+      "a closure of a function that runs",
+      "function u() { return function () { return Math.random() + Math.tan(1); }; } var f = u(); var out = typeof f;",
+    ],
+    ["a generator", 'function* u(x) { yield Math.cos(x) + Math.random(); } var out = "ok" + u.length;'],
+    ["a legacy member alone", 'function u(x) { return Math.cos(x); } var out = "ok";'],
+    [
+      "every legacy member beside a new form",
+      `var saved = Math.atan2;
+${LEGACY.map((name, i) => `function u${i}(x) { return Math.${name}(x) + ${BESIDE_INTRINSIC[i % BESIDE_INTRINSIC.length]}; }`).join("\n")}
+var out = typeof u0 + u1.length + Math.max(1, 2);`,
+    ],
+    [
+      "an aliased Math, a computed key and apply",
+      `function u(x, k) { var a = Math; return Math.cos(x) + a.floor(x) + Math[k](x) + Math.pow.apply(Math, [x, 2]) + Math.random(); }
+var out = "ok" + u.length;`,
+    ],
+    [
+      "not the caller's a small helper is inlined into",
+      `function c(x) { return Math.cos(x) + Math.random(); } function g(f) { if (f) return c(1); return 2; }
+var out = "" + g(false);`,
+    ],
+    [
+      "and none where the optimizer drops the call",
+      `function dbg() { return false; } function g() { if (dbg()) return Math.cos(1); return typeof Math.cos(1); }
+function u() { return Math.sin(1) + Math.random(); }
+var out = typeof Math.cos(1) + g();`,
+    ],
+  ])("%s", { timeout: SLOW }, async (_name, source) => {
+    await agreesWithNode(source, true, runnerOptions());
+  });
+
+  it("ends the program in that function when it is called, and names it", { timeout: SLOW }, async () => {
+    const source = "function u(x) { return Math.cos(x) + Math.random(); } var out = ''; u(1);";
+    expect(await abortsAtRunTime(source, runnerOptions())).toBe("u");
+    expect(await abortBodies(source, runnerOptions())).toEqual([
+      "u: body u intrinsic math.cos needs callable provider materialization",
+    ]);
   });
 });

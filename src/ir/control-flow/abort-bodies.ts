@@ -18,13 +18,20 @@
 // generator declaration owns its refusal like any other: it gets no frame, so the program ends at its call, one step
 // before the resume that would have run the refused body. Async functions refuse before any body is lowered (a
 // declaration in signature planning, an expression in its enclosing function), so none is an owner today.
+//
+// (#8402) The physical plan refuses after every body is lowered, optimized and inlined: an intrinsic without a provider
+// body (`math.cos`). Its owner is the function whose own lowered body holds the intrinsic, not one it was inlined into,
+// and the driver prepares the program again with that owner's abort body (`adopt`). Deciding after the optimizer keeps
+// every program whose call of such an intrinsic is dead.
 
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import type { IrFunction } from "../nodes.js";
+import type { IntrinsicId } from "../intrinsics.js";
+import { forEachInstrDeep, type IrFunction } from "../nodes.js";
+import type { IntrinsicGap } from "../program/prepared-contracts.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import type { IrUnitId } from "../identity.js";
+import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
 
 type OrdinaryFunction = ts.FunctionExpression | ts.FunctionDeclaration;
 
@@ -79,6 +86,16 @@ export function owningRefusals<T>(node: ts.Node, lower: () => T): T {
   }
 }
 
+function holdsIntrinsic(fn: IrFunction, intrinsic: IntrinsicId): boolean {
+  let held = false;
+  for (const block of fn.blocks)
+    for (const instr of block.instrs)
+      forEachInstrDeep(instr, (i) => {
+        held ||= i.kind === "intrinsic" && i.id === intrinsic;
+      });
+  return held;
+}
+
 /** `builder`'s function (its parameters already added) with the abort as its whole body. */
 export function abortBody(builder: IrFunctionBuilder, closureSubtype?: IrFunction["closureSubtype"]): IrFunction {
   builder.openBlock();
@@ -94,6 +111,8 @@ export function abortBody(builder: IrFunctionBuilder, closureSubtype?: IrFunctio
 export class AbortBodies {
   readonly #refusals = new Map<OrdinaryFunction, IrUnsupportedError>();
   readonly #rows = new Map<OrdinaryFunction, AbortBodyRow>();
+  /** (#8402) Every function as it was lowered, with the declaration a refusal of its body belongs to. */
+  readonly #lowered = new Map<IrUnitId, { readonly fn: IrFunction; readonly declaration: ts.Node | undefined }>();
   readonly #sites: AbortSiteRow[] = [];
   /** (#7732) The ids of the program's shared sites, by reason. */
   readonly #shared = new Map<string, number>();
@@ -128,10 +147,15 @@ export class AbortBodies {
     }
   }
 
-  /** Name the rows of the functions among `functions` that got the abort body. */
-  report(functions: readonly IrFunction[], declarationOf: (unit: IrUnitId) => ts.Node | undefined): void {
+  /** Record a unit's lowered `functions`, and name the rows of those that got the abort body. */
+  report(
+    functions: readonly IrFunction[],
+    unitDeclaration: ts.Node | undefined,
+    declarationOf: (unit: IrUnitId) => ts.Node | undefined,
+  ): void {
     for (const fn of functions) {
       const node = declarationOf(fn.unitId) as OrdinaryFunction | undefined;
+      this.#lowered.set(fn.unitId, { fn, declaration: node ?? unitDeclaration });
       const refusal = node && this.#refusals.get(node);
       if (!node || !refusal) continue;
       const source = node.getSourceFile();
@@ -145,6 +169,34 @@ export class AbortBodies {
         detail: refusal.message,
       });
     }
+  }
+
+  /**
+   * (#8402) The physical plan's `gaps` become the refusals of the functions that own them (see the header). Whether any
+   * did: the program must then be prepared again, which this record is reset for. A function a pass derived after
+   * lowering (a generator's state) holds what the lowered one it descends from (`derivedUnits`) held.
+   */
+  adopt(
+    gaps: readonly IntrinsicGap[],
+    derivedUnits: readonly Pick<IrDerivedUnitProvenance, "id" | "parentId">[],
+  ): boolean {
+    const known = this.#refusals.size;
+    const parents = new Map(derivedUnits.map(({ id, parentId }) => [id, parentId]));
+    for (const { unitId, intrinsic, detail } of gaps) {
+      let origin: IrUnitId | undefined = unitId;
+      while (origin && !this.#lowered.has(origin)) origin = parents.get(origin);
+      const lowered = origin && this.#lowered.get(origin);
+      if (!lowered?.declaration || !holdsIntrinsic(lowered.fn, intrinsic)) continue;
+      const owner = ordinaryOwner(lowered.declaration);
+      if (owner && !this.#refusals.has(owner))
+        this.#refusals.set(owner, new IrUnsupportedError("body-shape-rejected", "build", detail));
+    }
+    if (this.#refusals.size === known) return false;
+    this.#lowered.clear();
+    this.#rows.clear();
+    this.#sites.length = 0;
+    this.#shared.clear();
+    return true;
   }
 
   /**

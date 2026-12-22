@@ -139,10 +139,11 @@ export function lowerSourceUnit(lowering: SourceUnitLowering, unit: TerminalUnit
   const abortBodies = family || lowering.certifiedDelays.has(unit.id) ? undefined : lowering.abortBodies;
   if (!abortBodies) return lowerUnitOnce(lowering, unit, family, undefined);
   // A script's module-init has no declaration: a refusal no function inside it owns stays the program's.
-  const result = abortBodies.lower(lowering.allocations, identity.declarationByUnitId.get(unit.id), () =>
+  const declaration = identity.declarationByUnitId.get(unit.id);
+  const result = abortBodies.lower(lowering.allocations, declaration, () =>
     lowerUnitOnce(lowering, unit, family, abortBodies),
   );
-  abortBodies.report(result.functions, (id) => identity.declarationByUnitId.get(id));
+  abortBodies.report(result.functions, declaration, (id) => identity.declarationByUnitId.get(id));
   return result;
 }
 
