@@ -6,7 +6,11 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
-import { KEY_FUNCTION_NAME_HELPER, PROPERTY_KEY_HELPER } from "../program/dynamic-realm-calls.js";
+import {
+  KEY_FUNCTION_NAME_HELPER,
+  LITERAL_PROTOTYPE_HELPER,
+  PROPERTY_KEY_HELPER,
+} from "../program/dynamic-realm-calls.js";
 
 interface ElementKeyHost {
   readonly builder: IrFunctionBuilder;
@@ -25,7 +29,30 @@ export function emitComputedElementKey(cx: ElementKeyHost, computed: ts.Expressi
   };
 }
 
-/** Only a non-computed colon definition can request the prototype setter. */
+/**
+ * The value of a non-computed `__proto__: value`, which sets the literal's prototype (§13.2.5.5). A shorthand, a method
+ * and a computed key of that name define an ordinary property.
+ */
+export const literalPrototype = (property: ts.ObjectLiteralElementLike): ts.Expression | undefined =>
+  ts.isPropertyAssignment(property) &&
+  !ts.isComputedPropertyName(property.name) &&
+  objectLiteralDataPropertyName(property.name) === "__proto__"
+    ? property.initializer
+    : undefined;
+
+/** Whether `property` sets the prototype of the literal's `object`, which it then does. */
+export function lowerLiteralPrototype(
+  property: ts.ObjectLiteralElementLike,
+  object: IrValueId,
+  cx: ElementKeyHost,
+): boolean {
+  const value = literalPrototype(property);
+  if (value === undefined) return false;
+  cx.builder.emitCall(irRuntimeFuncRef(LITERAL_PROTOTYPE_HELPER), [object, cx.lowerDynamic(value)], irDynamic());
+  return true;
+}
+
+/** The key a member defines. Off the Prepared lane a colon definition of `__proto__` has no plan, a computed one neither. */
 export function ordinaryElementKey(
   property: Exclude<ts.ObjectLiteralElementLike, ts.SpreadAssignment>,
   cx: ElementKeyHost,
@@ -37,10 +64,7 @@ export function ordinaryElementKey(
     const needsName = !ts.isPropertyAssignment(property) || isAnonymousFunctionDefinition(property.initializer);
     return emitComputedElementKey(cx, name.expression, needsName);
   }
-  if (
-    text === null ||
-    (text === "__proto__" && ts.isPropertyAssignment(property) && !(prepared && ts.isComputedPropertyName(name)))
-  ) {
+  if (text === null || (text === "__proto__" && ts.isPropertyAssignment(property) && !prepared)) {
     demoteToLegacy("body-shape-rejected", "ordinary descriptor key/prototype requires an explicit evaluated plan");
   }
   return { value: cx.builder.emitCoerceToExternref(cx.builder.emitStringConst(text)) };

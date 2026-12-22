@@ -259,6 +259,8 @@ export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
 export const CLASS_HERITAGE_HELPER = "__ir_class_heritage";
 export const SUPER_CONSTRUCT_HELPER = "__ir_super_construct";
 export const DERIVED_RESULT_HELPER = "__ir_derived_result";
+/** The front end's helper symbol for `__proto__: value` of an object literal (`literalPrototypeLink`). */
+export const LITERAL_PROTOTYPE_HELPER = "__ir_literal_prototype";
 
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;

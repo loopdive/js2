@@ -30,6 +30,32 @@ const undefinedInto = (b: FunctionOperationBuilders, instr: IrInstr) => (r: IrVa
   b.intrinsic(instr, "js.value.undefined", [], r);
 
 /**
+ * `LITERAL_PROTOTYPE_HELPER(object, value)`: `__proto__: value` of an object literal (§13.2.5.5 step 7), whose fresh
+ * `object` links to an object or null; any other value changes nothing. A `value` that is an object but no ordinary one
+ * is the run-time abort, as for a class.
+ */
+export function literalPrototypeLink(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [object, value] = instr.args as readonly [IrValueId, IrValueId];
+  const f = b.functionOperations;
+  return f.kindChain(
+    instr,
+    value,
+    instr.result!,
+    (kind, r) => {
+      if (IS_OBJECT[kind] && !isOrdinaryObject(kind))
+        return f.abort(instr, `an object literal whose __proto__ is ${article(kind)}`, r);
+      const links = kind === "null" || isOrdinaryObject(kind);
+      return [
+        ...(links ? [realmCall("js.object.set-prototype-link", [object, value])] : []),
+        undefinedInto(f, instr)(r),
+      ];
+    },
+    f.kinds.kindsOf(value),
+    CARRIER,
+  );
+}
+
+/**
  * `__ir_class_heritage(heritage, prototype, constructor)`: steps 8.b–8.h for the evaluated `heritage`, then the links
  * of the class's fresh `prototype` object to protoParent and of its `constructor` to constructorParent (step 13).
  * `null` links the prototype to null and leaves the constructor's [[Prototype]] Function.prototype; otherwise
