@@ -66,6 +66,8 @@ note("DataView", function () {
   return DataView.prototype.getInt8.call(new Proxy(new DataView(new ArrayBuffer(2)), handler), 0);
 });
 note("fill", function () { return new Proxy(new Uint8Array(2), {}).fill(0); });
+note("Symbol", function () { return Symbol.prototype.toString.call(new Proxy({}, handler)); });
+note("BigInt", function () { return BigInt.prototype.valueOf.call(new Proxy({}, handler)); });
 note("iterator", function () { return new Proxy([1].values(), {}).next(); });
 note("own", function () { return new Date(5).getTime() + new Map([[1, 2]]).get(1); });
 `));

@@ -1,10 +1,11 @@
 ---
 id: 8578
 title: "Prepared: a Proxy as a collection's key and as the receiver of a method with internal slots"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: easy
@@ -35,11 +36,13 @@ The Temporal library keeps its internal slots in a WeakMap, so each of its funct
 ## Cause
 
 A site answers a proxy only where it says so (`answeringProxies`, #8039); any other is the abort, so that none reads a
-proxy as the object it is not. Two places need no trap and never said so:
+proxy as the object it is not. These places need no trap and never said so:
 
 - `canonicalKey` (`dynamic-collections.ts`) changes a key that is a Number and carries any other as it is.
 - `requireBrand` (`dynamic-builtin-methods.ts`) is RequireInternalSlot: a proxy has none of the slots, whatever its
   target has.
+- `symbolMethodAnswer` (`dynamic-symbol.ts`) and `bigintMethodAnswer` (`dynamic-bigint.ts`) test their receiver for a
+  primitive kind, which a proxy is not.
 
 ## Implementation Plan
 
@@ -47,6 +50,7 @@ proxy as the object it is not. Two places need no trap and never said so:
 | --- | --- |
 | `dynamic-collections.ts` | `canonicalKey` answers proxies: the key is the proxy itself |
 | `dynamic-builtin-methods.ts` | `requireBrand` answers proxies: its TypeError |
+| `dynamic-symbol.ts`, `dynamic-bigint.ts` | the same for `Symbol.prototype`'s and `BigInt.prototype`'s methods |
 | `dynamic-date.ts` | `thisTimeValue` becomes a call of `requireBrand`, which it spelled out |
 
 No new function. The realm's SameValue compares the references, and a proxy is a reference of its own.
@@ -66,4 +70,7 @@ test262 b363f29d3c43: of the 226 files that create a Proxy outside `built-ins/Pr
 and 16 after, none gained and none lost. No file under `built-ins/{Map,Set,WeakMap,WeakSet}/` creates a Proxy. What it
 gains is real programs and the Temporal library.
 
-Byte identity: `scripts/prepared-byte-identity.mts` over its 805 programs answers the same before and after.
+Byte identity: `scripts/prepared-byte-identity.mts` over its 805 programs answers the same before and after (before the two methods of Symbol and BigInt were added).
+
+Left out: a Proxy as a callback (`new Map(…).forEach(new Proxy(fn, {}))`) is taken for no function and throws the
+TypeError, a wrong answer that main gives too. The callable proxies (#8253) did not cover it; it needs its own issue.
