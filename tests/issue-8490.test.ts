@@ -66,6 +66,21 @@ agrees(
 );
 
 agrees(
+  "a bitwise operator on what a closure over the binding answers",
+  "let n = 0; for (let i = 0; i < 3; i++) { const g = () => i; n = (n + g()) | 0; } return n;",
+  "let n = 0; for (let i = 0; i < 300; i++) { const g = () => i; n = (n + g()) & 255; } return n;",
+  "let n = 1; let k = 1; const g = () => k; k = 2; n = (n + g()) | 0; return n;",
+);
+
+it(
+  "a bitwise operator in a function nobody calls",
+  () =>
+    printsAsNode(`function never() { let n = 0; for (let i = 0; i < 3; i++) { const g = () => i; n = (n + g()) | 0; } return n; }
+print("hello"); print("again");`),
+  SLOW,
+);
+
+agrees(
   "reads that a counted loop proves in bounds",
   "const a = [1, 2, 3]; let r = ''; for (let i = 0; i < 3; i++) { const g = () => { i = 10; }; g(); r += a[i]; } return r;",
   "const s = 'abc'; let r = ''; for (let i = 0; i < s.length; i++) { const g = () => { i++; }; g(); r += s.charCodeAt(i); } return r;",
