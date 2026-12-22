@@ -504,6 +504,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "endsWith",
   "repeat",
   "matchAll",
+  "replaceAll",
 ] as const;
 export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];
 /** (#7732) §21.2: the BigInt constructor and its prototype's methods answered natively (thisBigIntValue). */

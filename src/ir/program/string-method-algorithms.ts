@@ -14,7 +14,7 @@ import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest
 import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { stringConcat } from "./dynamic-string-concat.js";
 import { repeat } from "./dynamic-string-repeat.js";
-import { replace } from "./dynamic-string-replace.js";
+import { replace, replaceAll } from "./dynamic-string-replace.js";
 import { split } from "./dynamic-string-split.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -124,6 +124,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   repeat: { algorithm: repeat },
   // (#8411) §22.1.3.14 (`regexp-match-all.ts`).
   matchAll: { algorithm: stringMatchAll },
+  // (#8429) §22.1.3.20 (`dynamic-string-replace.ts`).
+  replaceAll: { algorithm: replaceAll },
 };
 
 /** The String.prototype method `name` over `call`, into the carrier `result`. */

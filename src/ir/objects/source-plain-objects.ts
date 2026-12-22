@@ -406,7 +406,7 @@ export function programObjects(
             : undefined;
     if (memberRead !== undefined && member !== undefined) {
       memberNames.add(member);
-      replacesWithFunction ||= member === "replace" && mayReplaceWithFunction(memberRead);
+      replacesWithFunction ||= (member === "replace" || member === "replaceAll") && mayReplaceWithFunction(memberRead);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||=
         ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(memberRead.expression);

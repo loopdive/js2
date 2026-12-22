@@ -12,16 +12,16 @@ import { lengthNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
 import { unlessProxy } from "./dynamic-proxy.js";
-import { getNamed, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { getNamed, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { constructRegExp, regExpCreate } from "./dynamic-regexp-construction.js";
 import { NO_EXEC_RESULT, methodAbort, regexpSymbolMethod } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, mayReplaceSymbolMethod, objectKinds } from "./dynamic-value-kinds.js";
-import { CARRIER, statementIf } from "./dynamic-value-types.js";
-import { hasDefaultRegExpMatch, isRegExp } from "./is-regexp.js";
+import { CARRIER } from "./dynamic-value-types.js";
+import { hasDefaultRegExpMatch, requireGlobal } from "./is-regexp.js";
 import { flagsString, setLastIndex } from "./regexp-global-match.js";
 import { createRegExpStringIterator } from "./regexp-string-iterator.js";
-import { argumentString, holdsLiteral } from "./string-operands.js";
+import { argumentString } from "./string-operands.js";
 import { bySymbolMethod } from "./string-symbol-protocol.js";
 
 const METHOD = "String.prototype.matchAll";
@@ -96,29 +96,9 @@ export function stringMatchAll(b: ObjectStaticBuilders, call: BuiltinCall, resul
     return [...argumentString(b, instr, receiver, subject), ...matchAll(b, instr, regexp, subject)(r)];
   };
   return [
-    ...requireGlobal(b, instr, regexp),
+    ...requireGlobal(b, instr, METHOD, regexp),
     ...(replaceable
       ? bySymbolMethod(b, instr, "matchAll", regexp, [receiver], created, result)
       : [...hasDefaultRegExpMatch(b, instr, regexp, inherits), b.branch(inherits, own, created, result, CARRIER)]),
-  ];
-}
-
-/** Step 2.b: the TypeError where `regexp` is a RegExp whose `flags` do not hold `g`. */
-function requireGlobal(b: ObjectStaticBuilders, instr: IrInstr, regexp: IrValueId): IrInstr[] {
-  const [branded, matches, flags, missing, text] = Array.from({ length: 5 }, b.fresh);
-  const refuse = (message: string) => typeError({ ...b, carrier: CARRIER }, `${METHOD}: ${message}`);
-  const read = getNamed(b, regexp, "flags", flags);
-  const converted = argumentString(b, instr, flags, text);
-  const global = holdsLiteral(b, converted, text, "g");
-  return [
-    ...isRegExp(b, instr, regexp, branded, matches),
-    statementIf(matches, [
-      ...read.instrs,
-      read.get,
-      ...b.anyKind(instr, ["undefined", "null"], flags, missing),
-      statementIf(missing, refuse("the RegExp's flags are null or undefined")),
-      ...converted,
-      statementIf(global, [], refuse("the RegExp is not global")),
-    ]),
   ];
 }

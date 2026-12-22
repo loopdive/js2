@@ -4,10 +4,11 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { unlessProxy } from "./dynamic-proxy.js";
-import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { getNamed, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { type Arm, booleanConst, holdsObject } from "./dynamic-value-chains.js";
 import { holdsFamily, mayReplaceSymbolMethod, objectKinds } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, statementIf } from "./dynamic-value-types.js";
+import { argumentString, holdsLiteral } from "./string-operands.js";
 import { getSymbolProperty } from "./string-symbol-protocol.js";
 
 /** (#7699) Whether `value` has [[RegExpMatcher]], into `result`: an object the realm made a RegExp. */
@@ -104,10 +105,38 @@ export function hasDefaultRegExpMatch(
   ];
 }
 
-/**
- * (#8056) IsRegExp(`value`) (§7.2.8) is `method`'s TypeError, else `plain`. Only an object can be one, and none without
- * the RegExp family in a program that cannot reach Symbol.match.
- */
+/** Whether IsRegExp may hold of `value`: only of an object, and of none without the RegExp family or Symbol.match. */
+const mayBeRegExp = (b: ObjectStaticBuilders, value: IrValueId): boolean =>
+  objectKinds(b.kinds.kindsOf(value)).length > 0 &&
+  (mayReplaceSymbolMethod(b.program.objects, "match") || holdsFamily(b.program, "regexp"));
+
+/** (#8411) `method`'s TypeError where IsRegExp(`regexp`) and its `flags` hold no `g` (§22.1.3.14, .20, step 2.b). */
+export function requireGlobal(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  method: string,
+  regexp: IrValueId | undefined,
+): IrInstr[] {
+  if (regexp === undefined || !mayBeRegExp(b, regexp)) return [];
+  const [branded, matches, flags, missing, text] = Array.from({ length: 5 }, b.fresh);
+  const refuse = (message: string) => typeError({ ...b, carrier: CARRIER }, `${method}: ${message}`);
+  const read = getNamed(b, regexp, "flags", flags);
+  const converted = argumentString(b, instr, flags, text);
+  const global = holdsLiteral(b, converted, text, "g");
+  return [
+    ...isRegExp(b, instr, regexp, branded, matches),
+    statementIf(matches, [
+      ...read.instrs,
+      read.get,
+      ...b.anyKind(instr, ["undefined", "null"], flags, missing),
+      statementIf(missing, refuse("the RegExp's flags are null or undefined")),
+      ...converted,
+      statementIf(global, [], refuse("the RegExp is not global")),
+    ]),
+  ];
+}
+
+/** (#8056) IsRegExp(`value`) (§7.2.8) is `method`'s TypeError, else `plain`. */
 export function unlessIsRegExp(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -115,8 +144,7 @@ export function unlessIsRegExp(
   value: IrValueId | undefined,
   plain: Arm,
 ): Arm {
-  if (value === undefined || objectKinds(b.kinds.kindsOf(value)).length === 0) return plain;
-  if (!mayReplaceSymbolMethod(b.program.objects, "match") && !holdsFamily(b.program, "regexp")) return plain;
+  if (value === undefined || !mayBeRegExp(b, value)) return plain;
   const regexp: Arm = (r) =>
     typeErrorAnswer(b, instr, `First argument to ${method} must not be a regular expression`, r);
   return (r) => {
