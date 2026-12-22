@@ -12851,17 +12851,20 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
     breakTargetLabel: breakLabel,
     pendingLoopLabel: undefined,
   };
-  // The case block is entered after the discriminant and before the case tests, which read its bindings.
-  const { disc: discRaw, byIndex } = switchDiscriminant(stmt, functionObjectLoweringHost(switchCx), (hint) => {
-    const disc = lowerExpr(stmt.expression, cx, hint);
+  const enterCaseBlock = (): void => {
     for (const [name, binding] of cx.scope) switchCx.scope.set(name, binding);
     hoistBlockFunctions(
       clauses.flatMap((clause) => [...clause.statements]),
       switchCx,
     );
     annexB.instantiateBlockFunctions(stmt.caseBlock, annexBHost(switchCx));
-    return disc;
-  });
+  };
+  const { disc: discRaw, byIndex } = switchDiscriminant(
+    stmt,
+    functionObjectLoweringHost(switchCx),
+    (hint) => lowerExpr(stmt.expression, cx, hint),
+    enterCaseBlock,
+  );
   const discSlot = cx.builder.declareSlot("__switch_disc", asVal(cx.builder.typeOf(discRaw))!);
   const tests: (number | null)[] = [];
   const bodies: (readonly IrInstr[])[] = [];

@@ -37,6 +37,7 @@ export function switchDiscriminant(
   stmt: ts.SwitchStatement,
   host: FunctionObjectLoweringHost,
   lowerDisc: (hint: IrType) => IrValueId,
+  enterCaseBlock: () => void,
 ): SwitchDiscriminant {
   // The selector's own predicate: the Prepared path has no selector, and the string dispatch skips non-literals.
   const caseTests = switchCaseTests(stmt);
@@ -54,6 +55,8 @@ export function switchDiscriminant(
         ? irVal({ kind: "f64" })
         : irDynamic();
   const disc = lowerDisc(hint);
+  // The case tests read the block's bindings; the discriminant does not.
+  enterCaseBlock();
   const discType = host.builder.typeOf(disc);
   const discKind = asVal(discType)?.kind ?? discType.kind;
   if (caseTests.kind === "string" && discKind === "string")

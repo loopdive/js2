@@ -3,8 +3,12 @@
 // #8477 — the entry of a function body, a block or a case block binds the `let` and `const` names that a function made
 // before their declaration reads (§14.2.3). A use before the declaration ran is a ReferenceError. Each program prints
 // as node does.
-import { afterEach, it, vi } from "vitest";
-import { abortsAtRunTime, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { afterEach, expect, it, vi } from "vitest";
+import { entryLexicals } from "../src/ir/functions/entry-lexicals.js";
+import { requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
+import { ts } from "../src/ts-api.js";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -99,12 +103,80 @@ it(
   SLOW,
 );
 
+agrees(
+  "a pattern initializes its names one after the other, after its initializer ran",
+  "const { a, b = a } = { a: 1 }; return a + b;",
+  "try { const { a = b, b = 2 } = {}; return a; } catch (e) { return e.name; }",
+  "try { const [a, b = a] = [1, a]; return b; } catch (e) { return e.name; }",
+  "function h() { return a; } const { a, b = h() } = { a: 3 }; return b;",
+  "function h() { return b; } try { const { a = h(), b = 1 } = {}; return a; } catch (e) { return e.name; }",
+  "function h() { return a; } try { const { a } = { a: h() }; return a; } catch (e) { return e.name; }",
+  "const { r = (n) => (n ? n + r(n - 1) : 0) } = {}; return r(3);",
+);
+
+agrees(
+  "a function that calls another before the declaration, and one of the same name in another function",
+  "try { a(); } catch (e) { print(e.name); } function a() { return b(); } function b() { return k; } let k = 1; return a();",
+  "function a(n) { return n ? b(n - 1) : k; } function b(n) { return n ? a(n - 1) : k + 1; } let k = 1; return a(3);",
+  "const r = (function () { function h() { return 5; } return h(); })(); function h() { return k; } let k = 1; return r + h();",
+);
+
 it(
-  "refuses a generator whose frame would hold such a binding",
-  () =>
-    abortsAtRunTime(
-      "function* g() { let k = 1; function read() { return k; } yield read(); k = 2; yield read(); }\ng().next();",
-      runnerOptions(),
-    ),
+  "a generator keeps names that nothing uses early in its frame",
+  async () =>
+    printsAsNode(`
+    function* g(o) { const { a, b = a } = o; yield b; { let { c, d = c } = o; yield d; yield c + d; } yield a + b; }
+    for (const v of g({ a: 1, c: 5 })) print(v);
+    const o = { *g(p) { const { a, b = [a, 2] } = p; yield* b; yield a; } }; for (const v of o.g({ a: 1 })) print(v);
+  `),
   SLOW,
 );
+
+it(
+  "a function nothing calls does not refuse the program",
+  async () =>
+    printsAsNode(`
+    function u() { const f = (a) => a + 1; const g = (b) => f(b) * 2; function h() { return g(3); } return h() + g(1); }
+    function v() { const even = (n) => n === 0 ? true : odd(n - 1); const odd = (n) => n === 0 ? false : even(n - 1); return even(4); }
+    function* w() { let k = 1; function h() { return k; } yield h(); }
+    print("ok"); print(1);
+  `),
+  SLOW,
+);
+
+it(
+  "refuses by name a generator whose frame would hold such a binding, and an await of such a function's answer",
+  async () => {
+    const generator = await compileAfterRpc(
+      "function* g() { let k = 1; function read() { return k; } yield read(); }\ng().next();",
+      runnerOptions(),
+    );
+    expect(requiredPreparedAbortBodies(generator)?.map(({ detail }) => detail)).toEqual([
+      expect.stringContaining("its frame cannot hold"),
+    ]);
+    const awaiting = await compileAfterRpc(
+      "async function u() { let k = 1; function g() { return k; } await g(); }",
+      runnerOptions(),
+    );
+    expect(awaiting.success).toBe(false);
+  },
+  SLOW,
+);
+
+it("the calls before a declaration are found in one pass over the body", () => {
+  const names = Array.from({ length: 300 }, (_, n) => n);
+  const text = `{ ${names.map((n) => `function g${n}() { return k${n} + g${n + 1}(); }`).join(" ")} g0(); ${names
+    .map((n) => `let k${n} = ${n};`)
+    .join(" ")} }`;
+  const file = "body.js";
+  const host = ts.createCompilerHost({ noLib: true, allowJs: true });
+  const read = host.getSourceFile;
+  host.getSourceFile = (name, ...rest) =>
+    name === file ? ts.createSourceFile(name, text, ts.ScriptTarget.ES2022, true) : read(name, ...rest);
+  const program = ts.createProgram([file], { noLib: true, allowJs: true }, host);
+  const block = program.getSourceFile(file)!.statements[0] as ts.Block;
+  const start = performance.now();
+  expect([...entryLexicals(block, program.getTypeChecker()).values()].every(({ checked }) => checked)).toBe(true);
+  // It takes less than a second. A scan of the body for each pair of a function and a name takes minutes.
+  expect(performance.now() - start).toBeLessThan(20_000);
+});

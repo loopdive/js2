@@ -51,6 +51,8 @@ test that reads a binding of its own block read the outer one of the same name a
   before the declaration's end; in a CaseBlock also one that another clause names. It also says whether a use can
   come before the initialization. That is so for a function made before the declaration, except the one that is the whole
   initializer, and for a function declaration that code before the declaration may call, directly or through another one.
+  "Before" follows the evaluation: a pattern's initializer, then its names one after the other. The earliest call of
+  each function declaration is found once for a list.
 - **The cells** — `src/ir/functions/entry-lexical-cells.ts`, over #8489's shared cells. The declaration writes the cell
   that entry made. Where a use can come first, a second cell holds whether the declaration ran; reads and writes ask it
   and throw. A sentinel in the value is not possible: JS `null` and `undefined` both are values of the carrier. A
@@ -80,8 +82,20 @@ Measured against #8490's branch, 2026-12-22, one job, the whole-assembly harness
 A function that its Annex B `var` keeps after the block was left early (`a: { function g() { return k; } break a; let k;
 } g()`) throws too: code behind the block counts as code that may come before the declaration.
 
+After the review of 2026-12-22, on main 7220feebbe merged in:
+
+- 38 programs with generators, patterns and functions nothing calls: 18 → 28 agree with node, none lost. The first
+  version made each name of a pattern a checked cell when a default of the same pattern read it, which a generator's
+  frame cannot hold.
+- A constant closure that captures another refused the whole program. main's #8342 (PR 8427) carries it.
+- 100 functions that each call the next: the analysis takes 6 ms, before 10.4 s.
+- An `await` whose operand has another type than the checker says (`await g()` for a function in the function) threw out
+  of the compile, on main too. It is refused.
+- A `switch` on a value that is not a number or string and whose clauses hold a function
+  (`switch (typeof 1) { case "number": function q() {} }`) has other bytes: the block is entered after the discriminant.
+
 Still refused by name, each also without a hoisted function: a class in a function or block (#7842), a write to a
-`const`, `{ let k; }` below a `k` of the same function, a closure that captures a closure with a concrete type, and a
+`const`, `{ let k; }` below a `k` of the same function, and a
 generator whose frame would hold a cell.
 
 Tests outside this issue's own file:

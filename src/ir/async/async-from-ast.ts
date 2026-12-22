@@ -42,7 +42,12 @@ export function emitPreparedAsyncAwait(
   }
   const actual = builder.valueType(operand);
   if (!site.operandType || !actual || !irTypeEquals(actual, site.operandType)) {
-    throw new IrInvariantError("type-map-failure", "build", "prepared await operand contradicts its semantic type");
+    // The site has the checker's type; a function inside a function answers the dynamic value whatever that is.
+    throw new IrUnsupportedError(
+      "operand-coercion-unsupported",
+      "build",
+      "prepared await operand contradicts its semantic type",
+    );
   }
   if (
     !(
