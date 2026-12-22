@@ -8,11 +8,11 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   FUNCTION_PROTOTYPE_ID,
+  FUNCTION_PROTOTYPE_UNHELD_KEYS,
   OBJECT_PROTOTYPE_ID,
+  OBJECT_PROTOTYPE_UNHELD_KEYS,
   UNHELD_ACCESS,
-  functionPrototypeMayLack,
   isArrayIndexKey,
-  rootMayLack,
 } from "./builtin-prototype-keys.js";
 import { realmCall, stringObjectHasIndices } from "./dynamic-realm-calls.js";
 import { stringObjectOwnsIndex, stringOwnsKey } from "./string-own-properties.js";
@@ -63,18 +63,26 @@ export const ownPropertyOfKind =
     }
   };
 
-/** The built-ins every realm holds, but without some of their own keys: (#7574) the root, (#7557) Function.prototype. */
+/**
+ * The built-ins every realm holds, but without some of their own keys (`unheld`): (#7574) the root, (#7557)
+ * Function.prototype. A program obtains one only where it holds one of `families`: (#8523) what reads a prototype off a
+ * value holds the Object family.
+ */
 const PARTIAL_PROTOTYPES = [
-  { id: OBJECT_PROTOTYPE_ID, family: "object", mayLack: rootMayLack, reason: ROOT_OWN },
-  { id: FUNCTION_PROTOTYPE_ID, family: "function", mayLack: functionPrototypeMayLack, reason: FUNCTION_PROTOTYPE_OWN },
+  { id: OBJECT_PROTOTYPE_ID, families: ["object"], unheld: OBJECT_PROTOTYPE_UNHELD_KEYS, reason: ROOT_OWN },
+  {
+    id: FUNCTION_PROTOTYPE_ID,
+    families: ["function", "object"],
+    unheld: FUNCTION_PROTOTYPE_UNHELD_KEYS,
+    reason: FUNCTION_PROTOTYPE_OWN,
+  },
 ] as const;
 
 /**
  * An own-property query of `object` that the realm could answer "absent" for a property it lacks is the run-time
  * abort; `then` otherwise: where `object` is one of {@link PARTIAL_PROTOTYPES} and lacks the property key `keyValue`
  * (`js.object.unheld`, the realm's own answer), or where the query lists every key. `key` is the key's constant, if
- * any: one the realm holds needs no test. A program that holds neither family obtains neither object: what reads a
- * prototype off a value holds the Object family (#8523).
+ * any: one the realm holds needs no test.
  */
 export function unlessUnheldOwnKey(
   b: ChainBuilders,
@@ -85,11 +93,10 @@ export function unlessUnheldOwnKey(
   then: Arm,
   keyValue?: IrValueId,
 ): Arm {
-  const obtainsPrototypes = holdsFamily(program, "object");
-  const partial = PARTIAL_PROTOTYPES.filter(({ family, mayLack }) => {
-    const held = holdsFamily(program, family);
-    return (held || obtainsPrototypes) && (key === undefined || mayLack(key, held));
-  }).map(({ id, reason }) => () => {
+  const partial = PARTIAL_PROTOTYPES.filter(
+    ({ families, unheld }) =>
+      families.some((family) => holdsFamily(program, family)) && (key === undefined || unheld.has(key)),
+  ).map(({ id, reason }) => () => {
     const owner = identityTest(b, instr, id, object, (r) => b.abort(instr, reason, r));
     return keyValue === undefined ? owner : whereUnheld(b, owner, object, keyValue);
   });
@@ -141,9 +148,9 @@ function unheldSymbolKeyTests(
 
 /**
  * (#7561) The run-time abort of an operation that reads stored own properties alone (a properties map, Object.keys,
- * (#7560) a read of its elements) where `object` is a String object with virtual indices and the key may be one: the
- * constant `key`, else the property key `keyValue`, read at run time, else any. `then` otherwise, and wherever no
- * String object can exist.
+ * (#7560) a read of its elements) where `object` is a String object that owns the virtual index `keyValue`, or any
+ * where the operation has no one key; `then` otherwise, and wherever no String object can exist. `key` is the key's
+ * constant, if any: one that is no index needs no test.
  */
 export function unlessStringObject(
   b: ChainBuilders,
@@ -159,9 +166,9 @@ export function unlessStringObject(
   return (r) => {
     const indexed = b.fresh();
     return [
-      ...(key === undefined && keyValue !== undefined
-        ? stringObjectOwnsIndex(b, instr, object, keyValue, indexed)
-        : stringObjectHasIndices(b, instr, object, indexed)),
+      ...(keyValue === undefined
+        ? stringObjectHasIndices(b, instr, object, indexed)
+        : stringObjectOwnsIndex(b, instr, object, keyValue, indexed)),
       b.branch(indexed, (s) => b.abort(instr, STRING_OBJECT_OWN, s), then, r, CARRIER),
     ];
   };

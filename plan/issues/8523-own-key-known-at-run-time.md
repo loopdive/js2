@@ -43,9 +43,9 @@ computed key.
 |---|---|
 | `src/ir/program/own-property-guards.ts` | `unlessUnheldOwnKey`: where the object is one of the two and the key is unknown, abort only if the realm left out that key |
 | `src/ir/program/own-property-guards.ts` | one table of the two partly held objects (`PARTIAL_PROTOTYPES`); Function.prototype is also asked for where the program can only obtain it |
-| `src/ir/program/builtin-prototype-keys.ts` | the two sets of missing keys become two predicates that know whether the program holds the family |
+| `src/ir/program/builtin-prototype-keys.ts` | `constructor` joins the keys Function.prototype may lack |
 | `src/ir/objects/source-plain-objects.ts` | a source that spells `getPrototypeOf` holds the root |
-| `src/ir/program/own-property-guards.ts` | `unlessStringObject`: with an unknown key, abort only if the String object owns that index |
+| `src/ir/program/own-property-guards.ts` | `unlessStringObject`: abort only if the String object owns that index |
 | `src/ir/program/string-own-properties.ts` | `stringObjectOwnsIndex`, from the existing `indexOfKey` |
 | `src/ir/program/dynamic-object-statics.ts` | passes the converted property key, not the argument; `hasConstantObjectStaticKey` goes |
 | `src/ir/program/dynamic-prototype-methods.ts` | the exception goes: every call through a value reaches the caller |

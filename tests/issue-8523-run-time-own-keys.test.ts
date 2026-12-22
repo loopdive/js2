@@ -95,7 +95,8 @@ var out = String(({}).added) + calls;`,
       "a definition on a String object under a key that is no index of it",
       `var s = new String("abc");
 define(s, "foo", { value: 5 }); define(s, Symbol.iterator, { value: 6 }); define(s, "9", { value: 7 });
-var out = String(s.foo) + s[Symbol.iterator] + s["9"];`,
+Object.defineProperty(s, "8", { value: 8 });
+var out = String(s.foo) + s[Symbol.iterator] + s["9"] + s["8"];`,
     ],
   ])("%s", (_name, body) => agreesWithNode(PRELUDE + body, true, runnerOptions(), freshRealmOut), SLOW);
 

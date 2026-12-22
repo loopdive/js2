@@ -703,11 +703,12 @@ export const functionPrototypeHolds = (key: string, family: boolean): boolean =>
 const functionPrototypeKeys = realmStringKeys(FUNCTION_PROTOTYPE_ID);
 
 /**
- * (#7557) Whether the realm's Function.prototype may lack its own `key` (`toString`; `constructor` where the program
- * does not hold the Function family, `family`): an own-property query of it with that key is unknown, never absent.
+ * (#7557) Function.prototype's keys the realm may lack (`toString`, …; `constructor`, which only a program that holds
+ * the Function family has): an own-property query of it with one of them is unknown, never absent.
  */
-export const functionPrototypeMayLack = (key: string, family: boolean): boolean =>
-  functionPrototypeKeys.has(key) && key !== "length" && key !== "name" && !functionPrototypeHolds(key, family);
+export const FUNCTION_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
+  [...functionPrototypeKeys].filter((key) => key !== "length" && key !== "name" && !functionPrototypeHolds(key, false)),
+);
 
 /** Keys a function can inherit from a held Object.prototype without an intervening Function.prototype descriptor. */
 export const FUNCTION_INHERITED_ROOT_KEYS: ReadonlySet<string> = new Set(
@@ -720,11 +721,12 @@ const UNPOPULATED_OBJECT_PROTOTYPE_KEYS = new Set(
 );
 
 /**
- * (#7574) Whether the realm's root may lack its own `key` (`__proto__`, the Annex B helpers; `toString` too where the
- * program does not hold the Object family, `family`): an own-property query of it with that key is unknown, never absent.
+ * (#7574) Object.prototype's keys the realm's root lacks even where the program holds the Object family (`__proto__`,
+ * the Annex B helpers): an own-property query of the root with one of them is unknown, never absent.
  */
-export const rootMayLack = (key: string, family: boolean): boolean =>
-  UNPOPULATED_OBJECT_PROTOTYPE_KEYS.has(key) && !(family && OBJECT_FAMILY_ROOT_KEYS.has(key));
+export const OBJECT_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
+  [...UNPOPULATED_OBJECT_PROTOTYPE_KEYS].filter((key) => !OBJECT_FAMILY_ROOT_KEYS.has(key)),
+);
 
 /**
  * (#7354 F1b) The keys a read of a source function reaches on Function.prototype and Object.prototype that the realm
