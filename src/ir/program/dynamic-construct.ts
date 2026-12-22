@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8585) `new callee(…args)` of a dynamic callee (§13.3.5.1.1). A callee the site names as a realm constructor is
- * constructed there, but for a TypedArray of a value that may be an object. Any other is one of four, tested in this
+ * constructed there, but for a TypedArray of a value that may be an object (`callsShared`). Any other is one of four, tested in this
  * order: a proxy, a held realm constructor, a TypedArray constructor, a source function. The program writes that
  * general form once per operand count, as a shared function (`objects/shared-functions.ts`), but where it is short
  * (`callsShared`). A site that reads a source binding whose function has a direct entry keeps that call.
@@ -42,11 +42,13 @@ export function dynamicNew(b: ObjectStaticBuilders, instr: Construct, candidate:
     return dynamicRealmConstruction(b, instr, ctor, args);
   b.kinds.learn(result, b.functionOperations.objects);
   const ofSource = constructValue(b.functionOperations, instr, callee, args, candidate);
-  if (!callsShared(b, args, mayBeTypedArray(b, callee))) return generalConstruct(b, instr, ofSource);
+  const beyondSource = constructsBeyondSource(b, callee);
+  const onlyTypedArray = mayBeTypedArray(b, callee) && !mayBeProxy(b, callee) && !holdsConstructors(b.program);
+  if (!callsShared(b, args, onlyTypedArray) || (candidate !== undefined && !beyondSource))
+    return generalConstruct(b, instr, ofSource);
   const symbol = CONSTRUCT_HELPER + args.length;
   const shared: Arm = (r) => [sharedFunctionCall(instr, symbol, [callee, ...args], r, CARRIER)];
   if (candidate === undefined) return shared(result);
-  if (!constructsBeyondSource(b, callee)) return ofSource(result);
   // The layout test takes any value, and spares the named function the tests of the realm's constructors.
   return whereSourceClosure(b.functionOperations, callee, ofSource, shared)(result);
 }
@@ -64,14 +66,14 @@ const mayBeProxy = (b: ObjectStaticBuilders, callee: IrValueId): boolean => b.ki
 
 /**
  * Whether a site calls the shared function. A TypedArray's construction is long only from an object (`fromObject`), so
- * where the first argument is known to be none, the site writes the short one. In a program that names an unheld
- * `Symbol`, reading an object's elements refuses (`toPrimitive`), which has to stay the refusal of the function that
- * constructs.
+ * where it is all a callee of the realm can be (`onlyTypedArray`) and the first argument is known to be no object, the
+ * site writes the short one. In a program that names an unheld `Symbol`, converting an object (an element, the key of a
+ * proxy's trap) refuses (`toPrimitive`), which has to stay the refusal of the function that constructs.
  */
-const callsShared = (b: ObjectStaticBuilders, args: readonly IrValueId[], typedArray: boolean): boolean =>
+const callsShared = (b: ObjectStaticBuilders, args: readonly IrValueId[], onlyTypedArray: boolean): boolean =>
   b.program.sharesFunctions === true &&
   !namesUnheldSymbol(b.program.objects) &&
-  (!typedArray || (args.length > 0 && b.kinds.kindsOf(args[0]!).some((kind) => IS_OBJECT[kind])));
+  (!onlyTypedArray || (args.length > 0 && b.kinds.kindsOf(args[0]!).some((kind) => IS_OBJECT[kind])));
 
 /** Whether a callee of the general form may be constructed by anything but `constructValue`. */
 const constructsBeyondSource = (b: ObjectStaticBuilders, callee: IrValueId): boolean =>

@@ -363,7 +363,7 @@ export interface LegalizationProgram {
    */
   readonly numberFormatRadix?: IrFuncRef;
   /**
-   * (#7777, #8553) A site calls the helper symbol of an algorithm the program shares, which the program lifts one
+   * (#7777, #8455, #8585) A site calls the helper symbol of an algorithm the program shares, which the program lifts one
    * function for (`src/ir/objects/shared-functions.ts`). Else a site writes the algorithm in place.
    */
   readonly sharesFunctions?: boolean;

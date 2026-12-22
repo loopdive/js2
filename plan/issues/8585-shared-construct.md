@@ -53,20 +53,20 @@ Four of the 56 sites name a TypedArray (`new Uint8Array(x)`), with 5,215 instruc
 | `src/ir/program/shared-function.ts` | new: the type `SharedFunction` and the call of one (`sharedFunctionCall`, before `sharedConversionCall`), out of `to-primitive-variants.ts`, which three families now use |
 | `LegalizationProgram.sharedToPrimitive` | becomes `sharesFunctions`: it gates every family |
 
-What a site writes:
+What a site writes, the first row that applies:
 
 | Callee | At the site |
 |---|---|
-| a realm constructor by name | its construction, as before |
+| a realm constructor by name | its construction. It is asked for before the proxy test now: the realm's own constructor is never a proxy |
 | a TypedArray by name, of a value that may be an object | the call of the shared function |
-| a value, or a class, in a program that may hold a TypedArray, where the first argument is known to be no object | the general form, as before: from a length it is short |
-| a source binding whose function has a direct entry | its construction with the direct call, as before. Where the program holds constructors of the realm, one layout test first, and the shared function for whatever else the binding holds by then |
+| a value that can be a TypedArray or a source function, but neither a proxy nor a held constructor of the realm, where the first argument is known to be no object | the general form, as before: from a length it is short |
+| a source binding whose function has a direct entry | its construction with the direct call, as before. Where the binding may hold a constructor of the realm or a proxy by then, one layout test first, and else the shared function |
 | any other value or class | the call of the shared function |
 
 A class, a function in a program that observes new.target and a function declared in another have no direct entry
 (`sourceEntryCandidate`), so they go through the shared function.
 
-- In a program that names a `Symbol` of its own, reading an object's elements refuses. There the site keeps the general
+- In a program that names a `Symbol` of its own, converting an object refuses. There the site keeps the general
   form, so that the refusal stays the one of the function that constructs.
 - The function is `__construct:<operand count>`. The operand count is the only selector, so the name depends on nothing
   a program happens to hold or to meet first.
@@ -83,8 +83,8 @@ callee that is one), and it is not needed to keep today's speed.
 
 - The new test runs source functions, realm constructors, TypedArrays, bound functions, proxies, primitive callees,
   accessors on the prototype chain and on `Object.prototype`, and reassigned names against node.
-- The proving programs (`tests/fixtures/prepared-proving-programs.json`) keep their outcome; programs that construct no
-  value are byte-identical.
+- The proving programs (`tests/fixtures/prepared-proving-programs.json`) keep their outcome; programs that
+  construct no value are byte-identical, but for a constructor named in a program with proxies, which loses its proxy test.
 - A scoped test262 sample gives the same verdicts as the base.
 - No loop is more than 5 % slower beyond the noise; Acorn's self-parse is not slower.
 - Code quality: one lifting mechanism, one place for the general form, no selector but the operand count.
@@ -115,7 +115,9 @@ column is the base against a copy of itself, which is the noise.
 | a TypedArray of a length | 136.3 → 135.3 | −0.8 % | −17.1 % |
 | a TypedArray of a TypedArray | 163.7 → 162.7 | −0.6 % | +1.8 % |
 
-- The 805 proving programs give the same bytes as the base, with `JS2WASM_VALIDATE_PREPARED` on and off.
+- The 805 proving programs give the same bytes as the base, with `JS2WASM_VALIDATE_PREPARED` on and off. None of them
+  constructs a value, so this shows that other programs do not change.
+- `new Proxy({ a: 1 }, {})` alone: 61,875 → 31,884 bytes, as the site loses its proxy test.
 - 200 test262 files (70 `TypedArray*`, 130 with a `new` of `Array`, `Function`, `Proxy`, `Reflect`, `new`, `new.target`,
   `class/subclass`), compiled with both compilers and run: the same outcome in each. 113 complete, 58 abort, 29 are
   refused, on both sides. This ran on the state before the review's fixes (`d5a3e3dd3b` as base).

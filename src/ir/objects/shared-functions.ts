@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7777, #8455) A program's shared functions: one derived function of the entry's initializer per helper symbol a
- * site calls (a conversion of `program/to-primitive-variants.ts`, a built-in of `program/dynamic-builtin-call.ts`),
- * whose body the dynamic-value legalization writes as the algorithm. The functions are lifted once every unit is
- * lowered, from the calls the units hold: a symbol no site calls has no function, so it asks nothing of the program
- * (its algorithm may call through the dispatcher, which a program with a closure that is not dispatchable cannot hold).
+ * (#7777, #8455, #8585) A program's shared functions: one derived function of the entry's initializer per helper symbol
+ * a site calls (a conversion of `program/to-primitive-variants.ts`, a built-in of `program/dynamic-builtin-call.ts`, a
+ * `new` of `program/dynamic-construct.ts`), whose body the dynamic-value legalization writes as the algorithm. The
+ * functions are lifted once every unit is lowered, from the calls the units hold: a symbol no site calls has no
+ * function, so it asks nothing of the program (its algorithm may call through the dispatcher, which a program with a
+ * closure that is not dispatchable cannot hold).
  */
 import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "../nodes.js";

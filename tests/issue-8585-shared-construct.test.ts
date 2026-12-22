@@ -74,6 +74,11 @@ Seen.prototype.toString = function () { return this.seen + ":" + this.a; };
 var out = [outcome(Seen, 1), outcome(Seen.bind(null, 8), 9)].join("|");`,
     ],
     [
+      "a constructor of the realm named at the site, in a program with proxies",
+      `var p = new Proxy({ a: 1 }, {});
+var out = [p.a, new Set([1, 1]).size, new Error("text").message, new Uint8Array([7])[0]].join("|");`,
+    ],
+    [
       "a proxy with and without a trap",
       `${OUTCOME}
 function Point(x) { this.x = x; }
@@ -132,6 +137,18 @@ var out = String(one(bytes[0], [1])) + two(bytes[0], 1);`);
       expect(functions).toEqual([`${SHARED}1`, `${SHARED}2`]);
       expect(calledBy("one")).toEqual([`${SHARED}1`, `${SHARED}1`]);
       expect(calledBy("two")).toEqual([`${SHARED}2`]);
+    },
+    SLOW,
+  );
+
+  it(
+    "is asked for whatever the arguments, where the value may be a proxy as well as a TypedArray",
+    async () => {
+      const { calledBy } = await emitted(`${NAMES_A_TYPED_ARRAY}
+var values = [new Proxy(bytes[0], {})];
+function made(C) { return new C(1).length + new C(2).length; }
+var out = "" + made(values[0]);`);
+      expect(calledBy("made")).toEqual([`${SHARED}1`, `${SHARED}1`]);
     },
     SLOW,
   );
