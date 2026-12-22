@@ -49,6 +49,10 @@ export function takesBigIntRoute(
   return true;
 }
 
+/** The row of `table` under `key`, if it has one of its own. */
+const own = <T extends object>(table: T, key: string): T[keyof T] | undefined =>
+  Object.hasOwn(table, key) ? table[key as keyof T] : undefined;
+
 /**
  * `l <op> r` of a dynamic operand pair where it takes the BigInt route ({@link takesBigIntRoute}, which refuses an
  * operator without one), through the operator's own helper: a ToNumeric operator's answer is a carrier, a relational
@@ -65,12 +69,13 @@ export function lowerBigIntCarryingBinary(
   const op = expr.operatorToken.kind;
   if (!isBigIntUnsafeDynamicOperator(op) || !takesBigIntRoute(cx, op, expr.left, expr.right)) return null;
   const token = ts.tokenToString(op)!;
-  const relational = Object.hasOwn(RELATIONAL_OPERATORS, token);
-  if (!relational && !Object.hasOwn(NUMERIC_OPERATORS, token)) return null;
-  const { helper } = { ...RELATIONAL_OPERATORS, ...NUMERIC_OPERATORS }[token as "<" | "-"];
+  const relational = own(RELATIONAL_OPERATORS, token);
+  const operator = relational ?? own(NUMERIC_OPERATORS, token);
+  if (operator === undefined) return null;
   const [left, right] = [carrierOperand(lhs, expr.left, host), carrierOperand(rhs, expr.right, host)];
   if (left === null || right === null) return null;
-  return host.builder.emitCall(irRuntimeFuncRef(helper), [left, right], relational ? irBool() : irDynamic());
+  const type = relational === undefined ? irDynamic() : irBool();
+  return host.builder.emitCall(irRuntimeFuncRef(operator.helper), [left, right], type);
 }
 
 /** `-v` of the carrier `value` on the BigInt route, a carrier. */

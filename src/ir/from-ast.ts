@@ -1189,6 +1189,7 @@ export interface IrFromAstResolver
   /** (#7773, #7713) The primordial `Symbol` the program cannot replace (`source-dynamic-contracts.ts`). */
   isolatedSymbolBinding?(identifier: ts.Identifier): boolean;
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
+  holdsBigInts?(): boolean; // (#8349) the program holds the realm's BigInt family
   isPristineBuiltinGlobal?(identifier: ts.Identifier): boolean; // (#7354 O1) `builtin-global-binding.ts`
   foldsBuiltinMember?(identifier: ts.Identifier): boolean; // (#7350) `builtin-global-binding.ts`, `X.k` folds
   /** (#7354 C2) A function expression's code strictness, and the strictness it binds its own `this` with, if any. */
@@ -7481,6 +7482,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     dynamicCarrierIsExternref: () =>
       cx.resolver?.dynamicCarrierIsExternref?.() === true && cx.resolver.resolveDynamic?.()?.kind === "externref",
     createsFunctionObjects: () => functionObjects.createsFunctionObjects(cx.resolver),
+    holdsBigInts: () => cx.resolver?.holdsBigInts?.() === true,
     isPristineGlobal: (identifier) => cx.resolver?.isPristineBuiltinGlobal?.(identifier) === true,
     foldsBuiltinMember: (identifier) => cx.resolver?.foldsBuiltinMember?.(identifier) === true,
     requireOwner: (ownerUnitId) =>

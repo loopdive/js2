@@ -717,15 +717,9 @@ export function additionBuilder(builders: ChainBuilders, conversions: ReturnType
       intrinsic(instr, "js.number.box", [total], r),
     ];
   };
-  /** `otherwise`, unless an operand's `+` role is `role`: then `answer`. */
-  const unlessRole = (
-    instr: IrInstr,
-    operands: readonly IrValueId[],
-    role: (typeof ADD_ROLE)[CarrierKind],
-    answer: Arm,
-    otherwise: Arm,
-  ): Arm => {
-    const tests = roleTests(instr, operands, role);
+  /** `otherwise`, unless an operand's `+` role is the TypeError: then `answer`. */
+  const unlessTypeError = (instr: IrInstr, operands: readonly IrValueId[], answer: Arm, otherwise: Arm): Arm => {
+    const tests = roleTests(instr, operands, "type-error");
     if (tests.length === 0) return otherwise;
     return (r) => {
       const { instrs, cond } = disjunction(tests);
@@ -735,10 +729,9 @@ export function additionBuilder(builders: ChainBuilders, conversions: ReturnType
   // (#7934) A Symbol operand's numeric `+` is ToNumber's TypeError; (#8349) two BigInts are added exactly, and a
   // BigInt with any other primitive is the mixed-type TypeError.
   const sum = (instr: IrInstr, operands: readonly IrValueId[], r: IrValueId): IrInstr[] =>
-    unlessRole(
+    unlessTypeError(
       instr,
       operands,
-      "type-error",
       (s) => typeErrorAnswer(builders, instr, SYMBOL_CONVERSION.number, s),
       (s) => bigintArithmeticOr(builders, instr, "add", pair(operands), (t) => numberSum(instr, operands, t), s),
     )(r);

@@ -12,6 +12,7 @@ import { BIGINT_ARITHMETIC, type BigIntArithmetic } from "../../shared/contracts
 import type { NumericOperator } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { NUMERIC_OPERATORS } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { SYMBOL_CONVERSION } from "./dynamic-symbol.js";
 import { BIGINT, choose, operandsHold, pair, type Pair } from "./dynamic-operand-kinds.js";
 import type { Arm, ChainBuilders, conversionBuilders } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
@@ -20,6 +21,7 @@ import { BOOLEAN, CARRIER, F64, numberConst } from "./dynamic-value-types.js";
 /** V8's message for a numeric operator of a BigInt and a value of another type (§13.15.3 step 6). */
 const MIXED_TYPES = "Cannot mix BigInt and other types, use explicit conversions";
 const STRING: readonly CarrierKind[] = ["string"];
+const SYMBOL: readonly CarrierKind[] = ["symbol"];
 type ToNumber = ReturnType<typeof conversionBuilders>["toNumber"];
 
 /** ToNumber of the primitive `value`, which is no BigInt here, into the f64 `result`: without ToNumber's BigInt arm. */
@@ -165,19 +167,33 @@ export function numericOperatorBuilders(builders: ChainBuilders, conversions: Re
       intrinsic(instr, "js.number.box", [value], result),
     ];
   };
-  /** `l <operator> r` of two once-evaluated carrier operands into the carrier `result`. */
+  /**
+   * `l <operator> r` of two once-evaluated carrier operands into the carrier `result`. ToNumeric of the left operand
+   * is complete before the right one's ToPrimitive runs (§13.15.3 steps 3 and 4), so a left Symbol throws first.
+   */
   const binary = (instr: IrInstr, operator: NumericOperator, operands: Pair, result: IrValueId): IrInstr[] => {
-    const { instrs, values } = primitivesOf(instr, operands);
-    const primitives = pair(values);
-    return [
-      ...instrs,
+    const [left, right] = operands.map((operand) => primitivesOf(instr, [operand]));
+    const primitives = pair([left!.values[0]!, right!.values[0]!]);
+    const afterLeft: Arm = (r) => [
+      ...right!.instrs,
       ...bigintArithmeticOr(
         builders,
         instr,
         operator.bigint,
         primitives,
-        (r) => numbers(instr, operator.number, primitives, r),
+        (s) => numbers(instr, operator.number, primitives, s),
+        r,
+      ),
+    ];
+    return [
+      ...left!.instrs,
+      ...choose(
+        builders,
+        builders.holds(instr, primitives[0], SYMBOL),
+        (r) => typeErrorAnswer(builders, instr, SYMBOL_CONVERSION.number, r),
+        afterLeft,
         result,
+        CARRIER,
       ),
     ];
   };

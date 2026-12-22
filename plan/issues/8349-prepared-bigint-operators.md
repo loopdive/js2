@@ -20,6 +20,8 @@ loc-budget-allow:
   # 2026-12-21 (#8349): +2 lines on top of #8335's +3: the import of the BigInt operator lowering and the unary
   # minus arm's two lines, less one line `lowerBinary` loses. The lowering is the new module
   # src/ir/dynamic/bigint-operators.ts.
+  # 2026-12-22 (#8349 review): +2 lines, the resolver's `holdsBigInts` answer and the lowering host's field that
+  # reads it (the relational lowering asks it, `dynamic-comparison-lowering.ts`).
 ---
 
 # #8349 — BigInt operators and comparisons on the Prepared path
@@ -87,3 +89,16 @@ parameter without annotation): those keep ToNumber and its run-time abort.
 ## Result
 
 See the PR body for the measured before / after.
+
+### Review (2026-12-22, at 1020572e93): two fixes
+
+1. **Operand order.** A numeric operator finished ToPrimitive of both operands before ToNumeric of the left one, so a
+   left Symbol threw after the right operand's `valueOf` had run. `binary` (`dynamic-numeric-operators.ts`) now
+   throws for a left Symbol before it converts the right operand.
+2. **A BigInt the checker does not see, ordered against a Number.** `id(5n) < 6` (also against a Boolean, out of a
+   Map, out of `valueOf`) took ToNumber and its abort: one dynamic and one f64 operand lowered to ToNumber and an
+   f64 compare (`dynamic-comparison-lowering.ts`). Where the program holds the realm's BigInt family (the resolver's
+   new `holdsBigInts`), that pair now takes the relational helper, which has the BigInt arm. A program without
+   BigInts keeps its code.
+3. Small: `lowerBigIntCarryingBinary` looks each operator table up on its own; `unlessRole` lost its one-valued
+   parameter (`unlessTypeError`); one over-long comment line wrapped.

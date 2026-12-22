@@ -100,3 +100,41 @@ describe("#8349 — BigInt comparisons are exact on the Prepared path", () => {
     ],
   ]);
 });
+
+describe("#8349 — review: operand order, and a BigInt the checker does not see", () => {
+  accepted([
+    [
+      "a left operand that is a Symbol throws before the right operand is converted",
+      "var log = '';\nvar a = { valueOf() { log += 'a'; return Symbol(); } };\n" +
+        "var b = { valueOf() { log += 'b'; throw new RangeError('right'); } };\n" +
+        "function pick(c) { return c ? 1n : a; }\n" +
+        "try { pick(0) * b; } catch (e) { log += e.name; }\nif (log !== 'aTypeError') throw 1;",
+      ["'aTypeError'", "'abRangeError'"],
+    ],
+    [
+      "both operands convert, left then right, where neither throws",
+      "var log = '';\nvar a = { valueOf() { log += 'a'; return 2n; } };\n" +
+        "var b = { valueOf() { log += 'b'; return 3n; } };\n" +
+        "function pick(c) { return c ? 1n : a; }\nif (pick(0) - b !== -1n || log !== 'ab') throw 1;",
+      ["log !== 'ab'", "log !== 'ba'"],
+    ],
+    [
+      "a BigInt through an untyped parameter, ordered against a Number and a Boolean",
+      "function id(x) { return x; }\n" +
+        "if (!(id(5n) < 6) || id(5n) < 5 || !(id(5n) <= 5) || !(6 > id(5n)) || id(5n) < true || !(id(0n) < true)) throw 1;",
+      ["id(5n) < 5", "id(5n) < 6"],
+    ],
+    [
+      "a BigInt out of a Map and out of valueOf",
+      "var m = new Map();\nm.set('a', 5n);\nvar o = { valueOf() { return 1n; } };\n" +
+        "if (!(m.get('a') < 6) || m.get('a') >= 6 || !(4.5 < m.get('a')) || !(o <= 1) || o < 1 || !(o > 0.5)) throw 1;",
+      ["o < 1 ", "o <= 1 "],
+    ],
+    [
+      "the other values of such a program keep their order against a Number",
+      "function id(x) { return x; }\nvar big = 1n;\n" +
+        "if (!(id(3) < 4) || id('a') < 1 || !(id(null) < 1) || id(undefined) < 1 || !(id('2') > 1)) throw 1;",
+      ["id('a') < 1", "id('0') < 1"],
+    ],
+  ]);
+});
