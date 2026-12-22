@@ -1,7 +1,8 @@
 ---
 id: 8413
 title: "Prepared IR path: a top-level let or const holding a Map"
-status: in-progress
+status: done
+completed: 2026-12-22
 assignee: ttraenkler/claude-es2025
 created: 2026-12-22
 updated: 2026-12-22
@@ -37,3 +38,9 @@ the same.
 
 - A top-level `let` or `const` Map agrees with node, also read in a function and reassigned.
 - No pass lost on at least 300 related files.
+
+## Result
+
+2026-12-22: none of the 17 files stops at the refusal any more, and none passes with this alone. They reach their next
+cause: 7 `Map.groupBy`, 4 `[...set]` (PR 8339), 3 the Set methods (#8407), 3 BigInt literals (PR 8397). With PR 8339 and
+#8407 added, the 7 Set files pass. 330 of 330 related passing files still pass.
