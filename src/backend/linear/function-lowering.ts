@@ -273,7 +273,10 @@ class FunctionLowering implements FunctionLocals {
   }
   /** Several results go through locals, because only the last of them has its producer directly before it. */
   #pushResults(results: readonly ValType[], stack: OperandStack): void {
-    if (results.length === 1) return stack.push(results[0]!);
+    if (results.length === 1) {
+      stack.push(results[0]!);
+      return;
+    }
     const held = results.map((type) => this.fresh(this.#module.types.carrier(type).kind as CoreKind));
     stack.emit([...held].reverse().map(set));
     results.forEach((type, index) => {

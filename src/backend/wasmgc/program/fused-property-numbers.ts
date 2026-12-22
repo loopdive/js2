@@ -4,7 +4,6 @@ import { signedNumberComparison } from "../../../shared/contracts/dynamic-operat
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-
 import { readIdentityComparison, receiverPaths } from "./receiver-paths.js";
 
 import type { NativeNumberSlots } from "./number-projection.js";

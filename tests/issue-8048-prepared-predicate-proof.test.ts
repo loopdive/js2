@@ -71,7 +71,15 @@ it("excludes self, hidden context, written and value-observed parameters", () =>
   }
 });
 
-it("refuses handler exits and requires at least one normal return", () => {
+it("sees a use in a protected body, refuses handler exits and requires at least one normal return", () => {
+  const uses: NeutralInstr = {
+    op: "try_table",
+    blockType: empty,
+    body: [{ op: "local.get", index: 2 }, drop],
+    catches: [],
+  };
+  const read = shape([...test(1), drop, ...test(2), drop, uses, ...boxed]);
+  expect(read).toMatchObject({ parameters: new Set([1]), result: false });
   const handler: NeutralInstr = {
     op: "try_table",
     blockType: empty,

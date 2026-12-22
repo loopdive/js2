@@ -29,6 +29,7 @@ import { emitBinary } from "../src/emit/binary.js";
 import { ts } from "../src/ts-api.js";
 import type { CompileOptions } from "../src/index.js";
 import type { WasmModule, TypeDef, Instr, ValType } from "../src/ir/types.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 const ORIGINAL_MIXED = {
   "./a.ts": "export let left: number = 1; left = left + 1;",
@@ -298,7 +299,7 @@ function compareGraphs(
 function finish(current: Prepared) {
   const plan = emittedPhysicalSetupPlan(current.emission);
   const before = snapshot(current.emission.module);
-  const binary = emitBinary(current.emission.module);
+  const binary = emitBinary(gcModule(current.emission.module));
   const token = beginPreparedPresentationFinalization(current);
   compareGraphs(current.emission.module, token.outputModule, new Set());
   const slots = wideningSlots(current.emission.module);
@@ -314,7 +315,7 @@ function finish(current: Prepared) {
     originalEmissionUnchanged: true,
   });
   expect(snapshot(current.emission.module)).toBe(before);
-  expect(emitBinary(current.emission.module)).toEqual(binary);
+  expect(emitBinary(gcModule(current.emission.module))).toEqual(binary);
   expect(emittedPhysicalSetupPlan(current.emission)).toBe(plan);
   expect(emittedSupportFunctionReceipts(current.emission).length).toBeGreaterThan(0);
   return { token, receipt, plan };
@@ -345,7 +346,7 @@ describe("#3525 genuine mixed prepared presentation and detached finalization", 
       const begin = vi.spyOn(presentation, "beginPreparedPresentationFinalization").mockImplementation((value) => {
         handoff = value;
         handoffSnapshot = snapshot(value.emission.module);
-        handoffBinary = emitBinary(value.emission.module);
+        handoffBinary = emitBinary(gcModule(value.emission.module));
         return originalBegin(value);
       });
       const result = artifacts(current);
@@ -354,7 +355,7 @@ describe("#3525 genuine mixed prepared presentation and detached finalization", 
       expect(result.program).toBe(handoff!.program);
       expect(result.emission).toBe(handoff!.emission);
       expect(snapshot(result.emission.module)).toBe(handoffSnapshot);
-      expect(emitBinary(result.emission.module)).toEqual(handoffBinary);
+      expect(emitBinary(gcModule(result.emission.module))).toEqual(handoffBinary);
       expect(result.program.inventory.sources).toHaveLength(3);
       expect(result.program.inventory.terminalUnits).toHaveLength(7);
       expect(result.emission.emittedUnitIds).toHaveLength(14);
@@ -455,7 +456,7 @@ describe("#3525 genuine mixed prepared presentation and detached finalization", 
       expect(token.outputModule).not.toBe(original);
       functions.forEach((fn, i) => expect(original.functions[i]).toBe(fn));
       types.forEach((type, i) => expect(original.types[i]).toBe(type));
-      expect(emitBinary(token.outputModule)).not.toEqual(emitBinary(original));
+      expect(emitBinary(gcModule(token.outputModule))).not.toEqual(emitBinary(gcModule(original)));
       const provenance = original.platformCapabilityImportProvenance;
       if (provenance) {
         expect(provenance.size).toBe(0);
@@ -658,7 +659,7 @@ describe("#3525 genuine mixed prepared presentation and detached finalization", 
   it.fails("keeps C's separate direct-original-mutation poison permanent after exact restoration", () => {
     const current = prepared();
     const plan = emittedPhysicalSetupPlan(current.emission);
-    const before = emitBinary(current.emission.module);
+    const before = emitBinary(gcModule(current.emission.module));
     const slots = [...wideningSlots(current.emission.module)].map((path) => {
       const keys = path.split(".").slice(1);
       const key = keys.pop()!;
@@ -671,7 +672,7 @@ describe("#3525 genuine mixed prepared presentation and detached finalization", 
     widenNonDefaultableTypes(current.emission.module);
     expect(() => emittedPhysicalSetupPlan(current.emission)).toThrow(/physical module reservations:/);
     for (const slot of slots) slot.record[slot.key] = slot.value;
-    expect(emitBinary(current.emission.module)).toEqual(before);
+    expect(emitBinary(gcModule(current.emission.module))).toEqual(before);
     expect(() => emittedPhysicalSetupPlan(current.emission)).toThrow(
       /physical module reservations: completion requested in failed/,
     );

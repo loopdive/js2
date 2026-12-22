@@ -33,6 +33,8 @@ import {
 import type { WasmModule } from "../src/ir/types.js";
 import type { CompileOptions } from "../src/index.js";
 import { buildCompiledAdapterImports, instantiateWasm } from "../src/runtime.js";
+import { gcModule } from "./helpers/gc-module.js";
+
 function backendOptions(backend: Backend): PreparedIrBackendOptions {
   return {
     backend,
@@ -250,7 +252,7 @@ function physicalSnapshot(module: WasmModule) {
   return {
     module,
     state: structuredClone(module),
-    bytes: emitBinary(module),
+    bytes: emitBinary(gcModule(module)),
     collections: {
       functions: module.functions,
       types: module.types,
@@ -800,7 +802,9 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
       expect(accepted.program.abi).toBe(originalAbi);
       const emitted = consumer.emitAcceptedIrProgram(accepted);
       expect(emitted.emittedUnitIds).toEqual(accepted.runtime.prepared.functions.map((fn) => fn.unitId));
-      const instance = new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(emitBinary(emitted.module))));
+      const instance = new WebAssembly.Instance(
+        new WebAssembly.Module(new Uint8Array(emitBinary(gcModule(emitted.module)))),
+      );
       expect(callable(instance.exports, "main")()).toBe(42);
       expect(() => consumer.emitAcceptedIrProgram(accepted)).toThrow(/already emitted/);
     }

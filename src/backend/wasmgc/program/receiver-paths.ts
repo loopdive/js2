@@ -2,7 +2,6 @@
 
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { walkChildren } from "../../../wasm/model/instruction-walk.js";
-
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 
 /** Bounded provenance for consumers of an already evaluated Get. A path is a

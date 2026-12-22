@@ -5,7 +5,6 @@ import {
 } from "../../../runtime/wasmgc/values/closure-layouts.js";
 import { ASCII_METHOD_IDENTITY_FIELD as SOURCE } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import { localGet as get, localSet as set, i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
-
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";

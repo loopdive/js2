@@ -889,7 +889,7 @@ export class PhysicalModuleReservations {
 
   #assertBody(name: string, body: Instr[]): void {
     assertPhysicalInstructions(this.#module, body);
-    if (this.#keepsNeutral) assertNeutralInstructions(this.#module, name, neutralBody(body));
+    if (this.#keepsNeutral) assertNeutralInstructions(name, neutralBody(body));
   }
 
   /** `written` as this module keeps it. A GC body without neutral operations stays the caller's own array. */

@@ -6,11 +6,12 @@
 //
 // Usage, from the root of the checkout:
 //   node scripts/neutralize-runtime.mjs <file>...
-//   node scripts/neutralize-runtime.mjs --merge   during a merge: converts each side of every conflict in `src`, then
-//                                                 merges again; what both sides changed otherwise stays a conflict
+//   node scripts/neutralize-runtime.mjs --merge   during a merge: for every conflict in `src` that one side has already
+//                                                 converted, converts both sides and merges again; what they changed
+//                                                 otherwise stays a conflict, and every other conflict is left alone
 // It writes no file before all are converted, and names every GC instruction it left for a person to convert.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -230,42 +231,54 @@ async function convert(files) {
 }
 const write = (files, contents) => files.forEach((file, index) => writeFileSync(file, contents[index]));
 
-async function mergeAgain() {
-  const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28 });
-  const stages = git("ls-files", "--unmerged", "--", "src").split("\n").filter(Boolean);
-  const paths = stages.map((line) => line.split("\t")[1]);
-  const files = [...new Set(paths)].filter((path) => paths.filter((other) => other === path).length === 3);
-  const sides = [];
-  for (const [stage, side] of [
-    [2, "ours"],
-    [1, "base"],
-    [3, "theirs"],
-  ]) {
-    console.log(`\n${side}`);
-    write(
-      files,
-      files.map((file) => git("show", `:${stage}:${file}`)),
-    );
-    sides.push(await convert(files.map((file) => resolve(file))));
-  }
+const LIMITS = { encoding: "utf8", maxBuffer: 1 << 28 };
+/** The merge of three texts, and how many conflicts it has. */
+function mergeTexts(texts) {
   const folder = mkdtempSync(join(tmpdir(), "neutralize-"));
   const names = ["ours", "base", "theirs"].map((side) => join(folder, side));
-  const merged = files.map((_, index) => {
-    write(
-      names,
-      sides.map((side) => side[index]),
-    );
-    return spawnSync("git", ["merge-file", "-p", "-L", "ours", "-L", "base", "-L", "theirs", ...names], {
-      encoding: "utf8",
-    });
-  });
-  rmSync(folder, { recursive: true });
-  write(
-    files,
-    merged.map(({ stdout }) => stdout),
+  write(names, texts);
+  const { stdout, status } = spawnSync(
+    "git",
+    ["merge-file", "-p", "-L", "ours", "-L", "base", "-L", "theirs", ...names],
+    LIMITS,
   );
+  rmSync(folder, { recursive: true });
+  return { stdout, status };
+}
+
+async function mergeAgain() {
+  const git = (...args) => execFileSync("git", args, LIMITS);
+  const paths = git("ls-files", "--unmerged", "--", "src").split("\n").filter(Boolean);
+  const stages = Map.groupBy(paths, (line) => line.split("\t")[1]);
+  const files = [...stages.keys()].filter((file) => stages.get(file).length === 3);
+  const conflicts = files.map((file) => readFileSync(file, "utf8"));
+  const sides = [];
+  try {
+    for (const [stage, side] of [
+      [2, "ours"],
+      [1, "base"],
+      [3, "theirs"],
+    ]) {
+      console.log(`\n${side}`);
+      const before = files.map((file) => git("show", `:${stage}:${file}`));
+      write(files, before);
+      sides.push({ before, after: await convert(files.map((file) => resolve(file))) });
+    }
+  } finally {
+    write(files, conflicts);
+  }
+  // A file that keeps GC instructions on purpose is not one the conversion leaves as it is.
+  const isConverted = ({ before, after }, index) =>
+    before[index] === after[index] && before[index].includes("NeutralInstr");
   console.log("\nconflicts left for a person");
-  merged.forEach(({ status }, index) => status && console.log(`${files[index]}: ${status}`));
+  for (const [file, { length }] of stages) if (length < 3) console.log(`${file}: not on every side, left alone`);
+  files.forEach((file, index) => {
+    if (!isConverted(sides[0], index) && !isConverted(sides[2], index))
+      return console.log(`${file}: converted on neither side, left alone`);
+    const { stdout, status } = mergeTexts(sides.map(({ after }) => after[index]));
+    writeFileSync(file, stdout);
+    if (status) console.log(`${file}: ${status}`);
+  });
 }
 
 if (process.argv[2] === "--merge") await mergeAgain();

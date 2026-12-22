@@ -19,6 +19,7 @@ import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservat
 import { emitBinary } from "../src/emit/binary.js";
 import * as consumer from "../src/ir/prepared-program/program-consumer.js";
 import { assertPreparedIrProgram } from "../src/ir/program/validation.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 const SOURCE = {
   "./entry.ts": `export function remainder(left: number, right: number): number { return left % right; }
@@ -92,7 +93,7 @@ function execute(source: PreparedIrProgram, backend: (typeof BACKENDS)[number]) 
     expect(receipts).toContainEqual({ key: row.entry.id, index: binding?.index });
     expect(emitted.module.functions[binding!.index]?.name).toBe(row.symbol);
   }
-  const bytes = emitBinary(emitted.module);
+  const bytes = emitBinary(gcModule(emitted.module));
   expect(WebAssembly.validate(new Uint8Array(bytes))).toBe(true);
   const instance = new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(bytes)));
   const remainder = instance.exports.remainder as (left: number, right: number) => number;
@@ -132,7 +133,7 @@ export function combine(left: number, right: number): number { return __fmod(lef
         space: "function",
         index: support[0]!.index,
       });
-      const bytes = emitBinary(emitted.module);
+      const bytes = emitBinary(gcModule(emitted.module));
       expect(WebAssembly.validate(new Uint8Array(bytes))).toBe(true);
       const instance = new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(bytes)));
       const combine = instance.exports.combine as (left: number, right: number) => number;

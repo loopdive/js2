@@ -546,7 +546,11 @@ describe("#8381 the neutral ledger", () => {
       ],
       /field/,
     ],
-    ["a type of another kind", [{ op: "sequence.new_fixed", type: 0, length: 0 }], /reader: sequence\.new_fixed/],
+    [
+      "a type of another kind",
+      [{ op: "sequence.new_fixed", type: 0, length: 0 }],
+      /wrong resource kind for sequence\.new_fixed/,
+    ],
   ])("refuses %s", (_name, body, reason) => {
     expect(() => fill(body)).toThrow(reason);
   });

@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { walkChildren, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
-
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -181,10 +180,10 @@ function specialize(
           continue;
         }
       }
-      // A backedge or exception can reach the child after a partial write.
+      // A backedge can reach the child after a partial write.
       // All child writes are also barriers at the normal join. Calls cannot
       // mutate this activation's locals or the immutable Number payload.
-      if (op.op === "loop" || op.op === "try_table") invalidate(op, facts);
+      if (op.op === "loop") invalidate(op, facts);
       out.push(rewriteChildren(op, (child) => rewrite(child, facts)));
       invalidate(op, facts);
     }

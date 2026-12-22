@@ -21,6 +21,7 @@ import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js"
 import type { RuntimeManifestPolicy } from "../src/ir/runtime-manifest.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
 import { requireProgram, sourceInput } from "./helpers/typed-program-fixtures.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 // These are source programs, not reservation probes. No helper bodies, imports,
 // acceptance tokens, or modules are manufactured by this test.
@@ -151,10 +152,10 @@ async function execute(
         if (!global) throw new Error("missing actual literal global");
         expect(global.name).toBe(declaration.name);
         expect(global.mutable).toBe(false);
-        const arrays = global.init.filter((instruction) => instruction.op === "array.new_fixed");
+        const arrays = global.init.filter((instruction) => instruction.op === "sequence.new_fixed");
         expect(arrays).toHaveLength(1);
         const array = arrays[0]!;
-        const definition = physicalTypes.entries[array.typeIdx]!.definition;
+        const definition = physicalTypes.entries[array.type]!.definition;
         expect(definition.kind).toBe("array");
         if (definition.kind !== "array") throw new Error("literal initializer has no physical array type");
         expect(definition.element).toEqual({ kind: utf8 ? "i8" : "i16" });
@@ -183,8 +184,10 @@ async function execute(
         expect(
           build.then.filter((instruction) => instruction.op === "global.get").map((instruction) => instruction.index),
         ).toEqual(chunkIndices);
-        expect(build.then.filter((instruction) => instruction.op === "array.copy")).toHaveLength(chunkIndices.length);
-        expect(build.then.filter((instruction) => instruction.op === "struct.new")).toHaveLength(1);
+        expect(build.then.filter((instruction) => instruction.op === "sequence.copy")).toHaveLength(
+          chunkIndices.length,
+        );
+        expect(build.then.filter((instruction) => instruction.op === "record.new")).toHaveLength(1);
       } else {
         const ascii = Array.from(literalText).every((character) => character.charCodeAt(0) <= 0x7f);
         const index = literalGlobal(literalText, utf8Storage && ascii);
@@ -213,7 +216,7 @@ async function execute(
       expect(run).toBeDefined();
       expect(emitted.module.exports.find((entry) => entry.name === "again")?.desc).toEqual(run!.desc);
     }
-    const binary = emitBinary(emitted.module);
+    const binary = emitBinary(gcModule(emitted.module));
     const values: number[] = [];
     for (let fresh = 0; fresh < 2; fresh++) {
       const { instance } = await WebAssembly.instantiate(binary);
@@ -236,7 +239,7 @@ async function execute(
     expect(() => emitAcceptedIrProgram(accepted)).toThrow(/already emitted/);
     return {
       bytes: Buffer.from(binary).toString("base64"),
-      wat: emitWat(emitted.module),
+      wat: emitWat(gcModule(emitted.module)),
       exports: emitted.module.exports,
       order: emitted.module.funcOrdinalToPosition,
       startupIndex,

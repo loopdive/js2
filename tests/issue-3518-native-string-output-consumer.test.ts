@@ -17,6 +17,7 @@ import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prep
 import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 const policy = {
   backend: "wasmgc",
@@ -102,7 +103,7 @@ describe("prepared source string output through the actual consumer", () => {
               expect(emitted.module.imports).toEqual([]);
               for (const binding of native.bindings)
                 expect(emittedProgramBindingIndex(emitted, binding.entry.id)).toBeDefined();
-              const bytes = emitBinary(emitted.module);
+              const bytes = emitBinary(gcModule(emitted.module));
               expect(bytes.byteLength).toBeGreaterThan(100);
               const module = new WebAssembly.Module(bytes as BufferSource);
               for (let fresh = 0; fresh < 2; fresh++) {
