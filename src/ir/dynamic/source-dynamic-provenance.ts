@@ -14,7 +14,9 @@
  * exception is what widens a function-level local (`source-dynamic-locals.ts`): that is answered from the local's
  * function alone (`in-function`), where a value only the program answers is not the dynamic value, because a local
  * widened on a guess is boxed where from-ast lowers its stores typed, while one left typed only lets from-ast refuse
- * a mismatched store by name.
+ * a mismatched store by name. (#8378) In a program that holds BigInts a call of a source function and a top-level
+ * binding answer from the program there too: an operator over them answers the carrier, which only a widened local
+ * stores.
  *
  * The questions are mutually recursive (a home depends on the values stored in it, a result on the values
  * returned). Each answer is computed once per program. A question met again while it is being answered counts
@@ -55,7 +57,7 @@ type Carries = (expression: ts.Expression) => boolean;
  * of the ambient `this`; or (#8049) it is the realm's value (`isRealmValue`) or a method call's result on a receiver
  * the checker's type does not describe (`dispatcherResult`). It asks no program-wide question (a top-level `var`'s
  * home, a function's result), and any other value from-ast may lower typed: neither is the dynamic value here. So a
- * local's answer depends on the locals of its function only.
+ * local's answer depends on the locals of its function only. (#8378) In a program that holds BigInts it asks both.
  */
 type Question = "may-carry" | "in-function";
 
@@ -114,14 +116,18 @@ export function sourceDynamicProvenance(
   // read out of a value may be anything, which a store answered in its function does not count. (#8113) An assignment
   // pattern or a for-of head stores the dynamic value it reads, also out of a literal source; (#8135) so does a store
   // through an object environment (`lowering/object-environment.ts`).
-  const storeCarries = (write: IdentifierWrite, question: Question): boolean =>
+  const storeCarries = (
+    write: IdentifierWrite,
+    question: Question,
+    valueCarries: Carries = (value) => walk(value, question),
+  ): boolean =>
     isAssignedByPatternOrForOfHead(write.target) ||
     isInWithBody(write.target) ||
-    (write.kind === "value" ? walk(write.expr, question) : question === "may-carry" && write.kind !== "numeric");
+    (write.kind === "value" ? valueCarries(write.expr) : question === "may-carry" && write.kind !== "numeric");
   // Every store, the declaration's own included. Fail-closed: without a write list (`with`, direct `eval`) anything
   // may be stored. (#7372 2a-3) An Annex B block function of the name stores a function object.
   // A later assignment of another JavaScript type retypes the binding: the resolver's own verdict, asked of its oracle.
-  const storesCarry = (declaration: ts.VariableDeclaration): boolean => {
+  const storesCarry = (declaration: ts.VariableDeclaration, valueCarries?: Carries): boolean => {
     if (
       heterogeneousAssignmentRetypesModuleBinding(oracle ?? checker, declaration) ||
       (ts.isIdentifier(declaration.name) &&
@@ -130,7 +136,8 @@ export function sourceDynamicProvenance(
       return true;
     return answeringOwnStores(
       declaration,
-      () => scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true,
+      () =>
+        scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry", valueCarries)) ?? true,
     );
   };
   const classify = irOwnedScriptVarHome(
@@ -164,6 +171,7 @@ export function sourceDynamicProvenance(
           walk(declaration.initializer, "may-carry")),
     );
 
+  const asksProgram = (question: Question): boolean => question === "may-carry" || holdsBigInts;
   const bindingCarries = (node: ts.Identifier, question: Question): boolean => {
     if (readsScriptVarProperty?.(node)) return true;
     // A pristine TypedArray constructor is a realm function value. Preserve its carrier through local aliases
@@ -184,7 +192,7 @@ export function sourceDynamicProvenance(
     // `var` nested in top-level code. Any other variable is a local.
     if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads"))
       return question === "in-function" ? locals.carries(declaration) : localCarries(declaration);
-    return question === "may-carry" && bindingHome(declaration) === "dynamic";
+    return asksProgram(question) && bindingHome(declaration) === "dynamic";
   };
   const callCarries = (call: ts.CallExpression): boolean => {
     const callee = sourceFunctionCallee(checker, call);
@@ -216,11 +224,14 @@ export function sourceDynamicProvenance(
   // checker infers for it (`a * b` of untyped operands is a number to it), unless a library declares it a number.
   const mayBeBigInt = (operand: ts.Expression, question: Question): boolean =>
     holdsBigInts && !libraryNumber(checker, skipOuterExpressions(operand)) && walk(operand, question);
-  // (#8378) Whether a top-level `let`/`const` the checker types as a number may hold a BigInt.
+  // (#8378) Whether a top-level `let`/`const` the checker types as a number may hold a BigInt. Its initializer is none
+  // of its writes, as a `var`'s is.
   function numberMayBeBigInt(declaration: ts.VariableDeclaration): boolean {
     if (!holdsBigInts || (checker.getTypeAtLocation(declaration).flags & ts.TypeFlags.NumberLike) === 0) return false;
-    const stored = (scriptVarWrites(checker, declaration) ?? []).flatMap((w) => (w.kind === "value" ? [w.expr] : []));
-    return [declaration.initializer, ...stored].some((value) => value !== undefined && mayBeBigInt(value, "may-carry"));
+    const bigInt: Carries = (value) => mayBeBigInt(value, "may-carry");
+    return (
+      (declaration.initializer !== undefined && bigInt(declaration.initializer)) || storesCarry(declaration, bigInt)
+    );
   }
   const walk = (expression: ts.Expression, question: Question): boolean => {
     const node = skipOuterExpressions(expression);
@@ -244,11 +255,17 @@ export function sourceDynamicProvenance(
     if (ts.isBinaryExpression(node)) return binaryCarries(node, question);
     // (#7350 B3a) A constant a realm constructor holds (`Number.MAX_VALUE`) is folded to its number.
     if (ts.isPropertyAccessExpression(node) && realmConstantRead(node, pristine) !== undefined) return false;
-    if (question === "in-function") return isRealmValue(node) || dispatcherResult(node);
+    if (ts.isPrefixUnaryExpression(node)) return prefixCarries(node, question);
+    if (question === "in-function")
+      return (
+        isRealmValue(node) ||
+        dispatcherResult(node) ||
+        (ts.isCallExpression(node) && mayBeBigInt(node, "may-carry")) ||
+        (ts.isPostfixUnaryExpression(node) && mayBeBigInt(node.operand, question))
+      );
     if (ts.isCallExpression(node)) return callCarries(node);
     switch (node.kind) {
-      // Number, Boolean and (#7354 Str) string literals, and the prefix operators whose result is a number or a
-      // Boolean whatever the operand (`-v`, `!v`, `++v`). Every other kind (members, calls of anything but a source
+      // Number, Boolean and (#7354 Str) string literals. Every other kind (members, calls of anything but a source
       // function, object and array literals, closures, templates, `this`, `void`) is not modelled yet and may be the
       // dynamic value.
       case ts.SyntaxKind.NumericLiteral:
@@ -257,16 +274,15 @@ export function sourceDynamicProvenance(
       case ts.SyntaxKind.FalseKeyword:
       case ts.SyntaxKind.DeleteExpression:
         return false;
-      case ts.SyntaxKind.PrefixUnaryExpression: {
-        const { operator, operand } = node as ts.PrefixUnaryExpression;
-        // `!v` is a Boolean and `+v` a number; (#8378) `-v`, `~v`, `++v` and `--v` are the operand's numeric type.
-        const numeric = operator !== ts.SyntaxKind.ExclamationToken && operator !== ts.SyntaxKind.PlusToken;
-        return numeric && mayBeBigInt(operand, question);
-      }
       default:
         return true;
     }
   };
+  // `!v` is a Boolean and `+v` a number; (#8378) `-v`, `~v`, `++v` and `--v` are of the operand's numeric type.
+  const prefixCarries = ({ operator, operand }: ts.PrefixUnaryExpression, question: Question): boolean =>
+    operator !== ts.SyntaxKind.ExclamationToken &&
+    operator !== ts.SyntaxKind.PlusToken &&
+    mayBeBigInt(operand, question);
   const binaryCarries = (node: ts.BinaryExpression, question: Question): boolean => {
     switch (node.operatorToken.kind) {
       // The value is one of the operands (`||`, `&&`, `??` and their assignments) or a dynamic `+` of them.

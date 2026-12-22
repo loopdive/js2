@@ -8,6 +8,7 @@
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import { NUMERIC_OPERATORS, UNARY_NUMERIC_OPERATORS } from "../../shared/contracts/dynamic-operator-helpers.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 
 /**
@@ -57,34 +58,50 @@ export const ARRAY_TO_STRING_HELPER = "__ir_array_to_string";
 /** Locale conversion can re-enter itself through a nested array. */
 export const ARRAY_TO_LOCALE_STRING_HELPER = "__ir_array_to_locale_string";
 
+/** (#8378) The helper symbol of a numeric operator's shared algorithm, which a site calls past its Number arm. */
+export const sharedOperatorHelper = (helper: string): string => `${helper}_shared`;
+
+interface SharedFunction {
+  readonly name: string;
+  readonly parameters: readonly string[];
+  /** It answers a Number (ToNumber's slow arms) rather than a carrier. */
+  readonly number: boolean;
+}
+const operatorFunctions = (operators: object, parameters: readonly string[]): [string, SharedFunction][] =>
+  Object.values(operators).map(({ helper }: { readonly helper: string }) => [
+    sharedOperatorHelper(helper),
+    { name: helper.replace("__ir_dyn_", "__numeric_"), parameters, number: false },
+  ]);
+const SHARED_OPERATORS: ReadonlyMap<string, SharedFunction> = new Map([
+  ...operatorFunctions(NUMERIC_OPERATORS, ["left", "right"]),
+  ...operatorFunctions(UNARY_NUMERIC_OPERATORS, ["value"]),
+]);
+
 const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(variant), variant]));
 
 /** The variant a helper symbol converts by, if it is one. */
 export const toPrimitiveVariantOfHelper = (symbol: string): ToPrimitiveVariant | undefined =>
   VARIANT_OF_HELPER.get(symbol);
 
-/**
- * The shared function a helper symbol names, if it names one: the function's name, and whether it answers a Number
- * (ToNumber's slow arms) rather than a carrier.
- */
-export function sharedConversionFunction(
-  symbol: string,
-): { readonly name: string; readonly number: boolean } | undefined {
-  if (symbol === NUMBER_FALLBACK_HELPER) return { name: "__to_number_slow", number: true };
-  if (symbol === ARRAY_TO_LOCALE_STRING_HELPER) return { name: "__array_to_locale_string", number: false };
-  if (symbol === ARRAY_TO_STRING_HELPER) return { name: "__array_to_string", number: false };
+const converting = (name: string, number = false): SharedFunction => ({ name, parameters: ["value"], number });
+
+/** The shared function a helper symbol names, if it names one. */
+export function sharedConversionFunction(symbol: string): SharedFunction | undefined {
+  if (symbol === NUMBER_FALLBACK_HELPER) return converting("__to_number_slow", true);
+  if (symbol === ARRAY_TO_LOCALE_STRING_HELPER) return converting("__array_to_locale_string");
+  if (symbol === ARRAY_TO_STRING_HELPER) return converting("__array_to_string");
   const variant = VARIANT_OF_HELPER.get(symbol);
-  return variant && { name: toPrimitiveName(variant), number: false };
+  return variant ? converting(toPrimitiveName(variant)) : SHARED_OPERATORS.get(symbol);
 }
 
-/** A conversion site's call of the shared helper `symbol` on `value`, into `result` of `resultType`. */
+/** A conversion site's call of the shared helper `symbol` on `values`, into `result` of `resultType`. */
 export function sharedConversionCall(
   instr: IrInstr,
   symbol: string,
-  value: IrValueId,
+  values: readonly IrValueId[],
   result: IrValueId,
   resultType: IrType,
 ): IrInstr {
   const site = instr.site === undefined ? {} : { site: instr.site };
-  return { kind: "call", target: irRuntimeFuncRef(symbol), args: [value], result, resultType, ...site };
+  return { kind: "call", target: irRuntimeFuncRef(symbol), args: values, result, resultType, ...site };
 }

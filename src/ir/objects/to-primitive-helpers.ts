@@ -27,10 +27,10 @@ export function liftToPrimitiveHelpers(
     if (binding.kind !== "runtime") return undefined;
     const shared = sharedConversionFunction(binding.symbol);
     if (shared === undefined) return undefined;
-    const { name, number } = shared;
+    const { name, parameters, number } = shared;
     let lifted = helpers.get(name);
     if (lifted === undefined) {
-      lifted = liftHelperFunction(host, name, binding.symbol, ["value"], undefined, number ? F64 : undefined);
+      lifted = liftHelperFunction(host, name, binding.symbol, parameters, undefined, number ? F64 : undefined);
       helpers.set(name, lifted);
     }
     return lifted;

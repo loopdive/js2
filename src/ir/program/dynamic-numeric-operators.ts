@@ -25,6 +25,7 @@ import { bigintDigits } from "./dynamic-bigint.js";
 import { NUMBER_OF_NUMERIC_HELPER, rangeErrorAnswer, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { SYMBOL_CONVERSION } from "./dynamic-symbol.js";
 import { BIGINT, choose, operandsHold, pair, type Pair } from "./dynamic-operand-kinds.js";
+import { sharedConversionCall, sharedOperatorHelper } from "./to-primitive-variants.js";
 import type { Arm, ChainBuilders, conversionBuilders } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
@@ -33,6 +34,11 @@ import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-typ
 const MIXED_TYPES = "Cannot mix BigInt and other types, use explicit conversions";
 /** V8's message for `>>>` of two BigInts (§6.1.6.2.11). */
 const NO_UNSIGNED_SHIFT = "BigInts have no unsigned right shift, use >> instead";
+const NUMBER: readonly CarrierKind[] = ["number"];
+/** What a numeric operator answers where its operands do not decide it. */
+const NUMERIC: readonly CarrierKind[] = [...NUMBER, ...BIGINT];
+/** The kinds whose ToPrimitive may answer a BigInt. */
+const MAY_ANSWER_BIGINT: readonly CarrierKind[] = [...BIGINT, "object", "function"];
 const STRING: readonly CarrierKind[] = ["string"];
 const SYMBOL: readonly CarrierKind[] = ["symbol"];
 type ToNumber = ReturnType<typeof conversionBuilders>["toNumber"];
@@ -189,7 +195,12 @@ export function bigintOrder(
 
 type Expansion = (instr: IrInstr & { kind: "call" }) => IrInstr[];
 
-export function numericOperatorBuilders(builders: ChainBuilders, conversions: ReturnType<typeof conversionBuilders>) {
+/** The operators of a `sharing` program (`LegalizationProgram.sharedToPrimitive`) have one function each. */
+export function numericOperatorBuilders(
+  builders: ChainBuilders,
+  conversions: ReturnType<typeof conversionBuilders>,
+  sharing: boolean,
+) {
   const { fresh, intrinsic, kinds } = builders;
   const { toNumber, primitivesOf } = conversions;
   /** `operation` of the f64s `left` and `right` into the f64 `result`. */
@@ -289,16 +300,60 @@ export function numericOperatorBuilders(builders: ChainBuilders, conversions: Re
     const ofOther: Arm = (r) => numberOf(builders, toNumber, instr, primitive, r);
     return [...instrs, ...choose(builders, builders.holds(instr, primitive, BIGINT), ofBigInt, ofOther, result, F64)];
   };
+  /**
+   * (#8378) An operator's site: where its operands do not decide whether the answer is a Number or a BigInt, the
+   * operation of two Numbers in place, and a call of the operator's one function for any others. `ofUnboxed` answers
+   * from the operands' f64s.
+   */
+  const site =
+    (helper: string, whole: Expansion, ofUnboxed: (instr: IrInstr, numbers: IrValueId[], r: IrValueId) => IrInstr[]) =>
+    (instr: Parameters<Expansion>[0]): IrInstr[] => {
+      const { args, result } = instr;
+      const undecided = args.every((arg) => kinds.kindsOf(arg).some((kind) => MAY_ANSWER_BIGINT.includes(kind)));
+      if (!sharing || !undecided) return whole(instr);
+      kinds.learn(result!, NUMERIC);
+      const inPlace: Arm = (r) => {
+        const numbers = args.map(() => fresh());
+        const unboxed = args.map((arg, i) => intrinsic(instr, "js.number.unbox", [arg], numbers[i]!));
+        return [...unboxed, ...ofUnboxed(instr, numbers, r)];
+      };
+      const shared: Arm = (r) => [sharedConversionCall(instr, sharedOperatorHelper(helper), args, r, CARRIER)];
+      const numbers = args.map((arg) => builders.holds(instr, arg, NUMBER));
+      return numbers.reduceRight<Arm>(
+        (then, test) => (r) => choose(builders, test, then, shared, r, CARRIER),
+        inPlace,
+      )(result!);
+    };
+  const operatorExpansions = (
+    helper: string,
+    whole: Expansion,
+    ofUnboxed: Parameters<typeof site>[2],
+  ): [string, Expansion][] => [
+    [helper, site(helper, whole, ofUnboxed)],
+    [sharedOperatorHelper(helper), whole],
+  ];
   const expansions = new Map<string, Expansion>([
     [NUMBER_OF_NUMERIC_HELPER, (instr) => numberOfNumeric(instr, instr.args[0]!, instr.result!)],
-    ...Object.values(NUMERIC_OPERATORS).map((operator): [string, Expansion] => [
-      operator.helper,
-      (instr) => binary(instr, operator, [instr.args[0]!, instr.args[1]!], instr.result!),
-    ]),
-    ...Object.values(UNARY_NUMERIC_OPERATORS).map((operator): [string, Expansion] => [
-      operator.helper,
-      (instr) => unary(instr, operator, instr.args[0]!, instr.result!),
-    ]),
+    ...Object.values(NUMERIC_OPERATORS).flatMap((operator) =>
+      operatorExpansions(
+        operator.helper,
+        (instr) => binary(instr, operator, pair(instr.args), instr.result!),
+        (instr, numbers, r) => boxed(instr, operator.number, pair(numbers), r),
+      ),
+    ),
+    ...Object.values(UNARY_NUMERIC_OPERATORS).flatMap((unaryOperator) =>
+      operatorExpansions(
+        unaryOperator.helper,
+        (instr) => unary(instr, unaryOperator, instr.args[0]!, instr.result!),
+        (instr, [value], r) => {
+          const constant = fresh();
+          return [
+            numberConst(unaryOperator.constant, constant),
+            ...boxed(instr, unaryOperator.operator.number, [value!, constant], r),
+          ];
+        },
+      ),
+    ),
   ]);
   /** The expansion of the front-end helper `symbol`, if it is a numeric operator's. */
   return { expansionOf: (symbol: string) => expansions.get(symbol), numberOfNumeric };

@@ -141,3 +141,89 @@ describe("#8378 — a nested bitwise operator over untyped operands", () => {
     ],
   ]);
 });
+
+// Review of 8469: an operator that answers the carrier needs a local that stores it. `kind` is what the program's one
+// BigInt is to it: absent from the values (Number code beside a `1n`), or the values themselves.
+const SHAPES: readonly (readonly [string, (n: string) => string, string])[] = [
+  [
+    "a prefix operator into a local that starts as a number",
+    (n) =>
+      "function neg(a) { let h = 0; h = -a; return h; }\nfunction not(a) { let h = 0; h = ~a; return h; }\n" +
+      `function inc(a) { let h = 0; h = ++a; return h; }\nif (neg(L[0]) !== -2${n} || not(L[0]) !== -3${n} || inc(L[0]) !== 3${n}) throw 1;`,
+    "not(L[0]) !== -3",
+  ],
+  [
+    "a postfix operator into a local that starts as a number",
+    (n) =>
+      "function f(a) { let r = 0; r = a++; return r + a; }\nfunction g(o) { let r = 0; r = o.x--; return r - o.x; }\n" +
+      `if (f(L[0]) !== 5${n} || g({ x: L[1] }) !== 1${n}) throw 1;`,
+    "f(L[0]) !== 5",
+  ],
+  [
+    "a call's result into a local that starts as a number",
+    (n) =>
+      "function area(w, h) { return w * h; }\nfunction f(a, b) { let r = 0; r = area(a, b); return r; }\n" +
+      `if (f(L[0], L[1]) !== 6${n}) throw 1;`,
+    "f(L[0], L[1]) !== 6",
+  ],
+  [
+    "a loop that swaps through a call's result",
+    (n) =>
+      "function mod(a, b) { return a % b; }\n" +
+      "function gcd(a, b) { let t = 0; while (b > 0) { t = mod(a, b); a = b; b = t; } return a; }\n" +
+      `if (gcd(L[0] * L[1], L[1] * L[1]) !== 3${n}) throw 1;`,
+    ") !== 3",
+  ],
+  [
+    "a top-level let and var holding a product, read into a local",
+    (n) =>
+      "let G = 0; var H = 0;\nfunction set(a) { G = a * a; H = a * a; }\nset(L[1]);\n" +
+      `function f() { let x = 0; x = G; return x; }\nfunction g() { let x = 0; x = H * G; return x; }\n` +
+      `if (f() !== 9${n} || g() !== 81${n}) throw 1;`,
+    "g() !== 81",
+  ],
+  [
+    "a class method over its members",
+    (n) =>
+      "class P { constructor(x) { this.x = x; } neg() { let r = 0; r = -this.x; return r; } }\n" +
+      `if (new P(L[0]).neg() !== -2${n}) throw 1;`,
+    ") !== -2",
+  ],
+  [
+    "a block's let at top level",
+    (n) => `function sq(x) { return x * x; }\n{ let b = 0; b = sq(L[1]); if (b !== 9${n}) throw 1; }`,
+    "b !== 9",
+  ],
+];
+
+describe("#8378 — review: a local that starts as a number stores what an operator answers", () => {
+  accepted(
+    [
+      ["Numbers beside a BigInt", ""],
+      ["BigInts", "n"],
+    ].flatMap(([values, n]) =>
+      SHAPES.map(([shape, program, check]): Parameters<typeof accepted>[0][number] => [
+        `${shape}: ${values}`,
+        `var big = 1n; var L = [2${n}, 3${n}];\n${program(n!)}\nif (big !== 1n) throw 1;`,
+        [check + n, check + (n === "" ? "1" : "1n")],
+      ]),
+    ),
+  );
+  accepted([
+    [
+      "a sum of calls, in Number code beside a BigInt",
+      "var big = [1n]; var L = [4];\nfunction sq(x) { return x * x; }\n" +
+        "function f(n) { let s = 0; for (let i = 0; i < n; i++) { s += sq(i); } return s; }\nif (f(L[0]) !== 14) throw 1;",
+      ["!== 14", "!== 15"],
+    ],
+    [
+      "Number.isInteger and its siblings test an untyped value",
+      ID +
+        "var L = [2, 2.5, 'x', null, 0 / 0, 1 / 0, 9007199254740993, true, 5n];\nvar out = '';\n" +
+        "for (var i = 0; i < 9; i++) {\n  var v = id(L[i]);\n" +
+        "  out += [Number.isInteger(v), Number.isFinite(v), Number.isNaN(v), Number.isSafeInteger(v)].map(function (b) { return b ? 1 : 0; }).join('') + ' ';\n}\n" +
+        "if (out !== '1101 0100 0000 0000 0010 0000 1100 0000 0000 ' || !Number.isInteger(id(3) * id(4))) throw 1;",
+      ["'1101 ", "'1100 "],
+    ],
+  ]);
+});

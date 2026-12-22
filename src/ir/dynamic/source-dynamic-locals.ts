@@ -10,7 +10,8 @@
  * covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+` concatenates, so the local must hold the
  * value itself, never its ToNumber); a ToNumeric compound (`-=`, `++`) stores a number and never widens. The join is
  * typed-or-dynamic only: a typed store of another type (`var n = 0; n = "s"`) is still refused by name, by from-ast,
- * and so is a dynamic store only the program shows (a script `var`'s dynamic home, a function's dynamic result).
+ * and so is a dynamic store only the program shows (a script `var`'s dynamic home, a function's dynamic result),
+ * which (#8378) widens in a program that holds BigInts.
  *
  * The locals whose stores pass values among themselves are answered together, as the least fixpoint over them: all
  * start assumed typed, and one that then may hold the dynamic value leaves the assumption, until none does. A typed
@@ -58,7 +59,7 @@ export function sourceDynamicLocals(
   const answers = new Map<ts.VariableDeclaration, LocalStorage>();
   // The locals being solved, in joining order, and those of them still assumed typed.
   let solving: LocalFacts[] | undefined;
-  const assumedTyped = new Set<ts.VariableDeclaration>();
+  let assumedTyped = new Set<ts.VariableDeclaration>();
   const facts = (declaration: ts.VariableDeclaration): LocalFacts => {
     const stores =
       ts.isIdentifier(declaration.name) && (declaration.parent.flags & ts.NodeFlags.Const) === 0
@@ -88,7 +89,10 @@ export function sourceDynamicLocals(
   const solve = (first: ts.VariableDeclaration): void => {
     const members: LocalFacts[] = [];
     const solved = new Map<ts.VariableDeclaration, LocalStorage>();
+    // (#8378) A store that calls a source function asks its result, and so its locals, meanwhile.
+    const outer = { solving, assumedTyped };
     solving = members;
+    assumedTyped = new Set();
     join(first, members);
     try {
       for (let changed = true; changed; ) {
@@ -100,8 +104,7 @@ export function sourceDynamicLocals(
         }
       }
     } finally {
-      solving = undefined;
-      assumedTyped.clear();
+      ({ solving, assumedTyped } = outer);
     }
     solved.forEach((storage, declaration) => answers.set(declaration, storage));
   };

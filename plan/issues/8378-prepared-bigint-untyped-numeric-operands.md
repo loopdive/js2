@@ -84,7 +84,7 @@ Target structure: no new module, each change beside the code it extends.
    (`dynamic-wrapper-constructors.ts`) call the same function. No new realm row.
 5. **ToPrimitive's hint** (`dynamic-value-chains.ts`): the numeric and relational operators of #8349 and #8377 asked an
    object's `[Symbol.toPrimitive]` with hint "default"; §7.1.3 and §7.2.13 ask with "number". `primitivesOf` takes the
-   hint.
+   hint. (Moved to #8349 and #8377 on 2026-12-22; see "Review of PR 8469".)
 6. **The int32 fast path** (`src/ir/numeric/i32-pure-bitwise.ts`, `from-ast.ts`; found by #8377's review): the
    question whether a bitwise operand may be a BigInt is the provenance's `mayBeBigInt` instead of the checker's type,
    so an untyped operand counts. The cache is keyed by predicate.
@@ -96,6 +96,7 @@ Target structure: no new module, each change beside the code it extends.
 
 - The 4 files pass; no file of the 336-file and 640-file lists that passed at the base stops passing.
 - A program that holds no BigInt and compiled at the base compiles to the same bytes (measured, not argued).
+- Ordinary Number code beside a `1n` keeps compiling and keeps its answers.
 - The byte cost in programs that hold a BigInt is measured and stated.
 - No program answers differently from node: a shape that is not reached stops by name (measured with a differential
   probe, below).
@@ -125,13 +126,53 @@ hints): no program with a wrong answer that this branch introduces. Two wrong an
 
 ## Not done
 
-- `Number.isInteger(5n)` and the other static predicates are refused on this path as before (`static predicate
-  operand lowered as dynamic`), independent of BigInt.
 - Compile time of long operator chains grows faster than linearly from about 400 terms, for `a + a + …` without a
   BigInt too and at the base as here (same times to within 3 %): #8444.
 - `let i = 0; i = a > b; return i` over untyped operands does not answer the Boolean, at the base as here, without a BigInt
-- Speed is not measured: no benchmark program mixes BigInt with dynamic Number arithmetic.
 - `(a * b).toString()` on a Number whose type the checker does not know stops at the named gap "member read 'toString'
   of a number needs Number.prototype's properties", at the base as here.
 - **JSON follow-up:** the serializer is #8363 (PR 8436). Once it is on main, SerializeJSONProperty still needs its BigInt
   steps: `toJSON` is looked up on a BigInt too, and a BigInt that remains is a TypeError.
+
+## Review of PR 8469 (2026-12-22, at b534cb286e): plan of the fixes
+
+1. **Number code beside a BigInt stopped compiling** (`h = -a`, `s += sq(i)`, a `let` at top level, ...): the operator
+   answered the carrier, but the question that widens a local (`in-function`) returned before the prefix rule and never
+   asked a call's result or a top-level binding. The same walk now decides both: `prefixCarries` runs for both
+   questions, and in a program that holds BigInts `in-function` asks a call's result, a postfix operand and a top-level
+   binding's home as the operators do. The locals' solver is re-entrant for it (a store's call asks another function's locals).
+2. **`Number.isInteger` and its siblings** of a carrier: a tag test, then the test of the Number
+   (`dynamicNumberTest`, `src/ir/static-predicates/lowering.ts`). The legalization's `tag.test` takes the number tag
+   (`PROBED_KINDS`).
+3. **Cost.** An operator site whose operands do not decide between Number and BigInt holds the operation of two Numbers
+   and otherwise calls the operator's one function (`sharedOperatorHelper`), lifted by the mechanism that shares
+   ToPrimitive (#7777). The site's answer is known to be a Number or a BigInt, so the next operator needs no ToPrimitive.
+4. **Hint.** The change of bytes for two untyped relational operands without a BigInt is #8349's now; the relational
+   operators had the wrong hint on main, the numeric ones since #8349.
+5. `numberMayBeBigInt` asks `storesCarry` with its own question of a value, so an unknown write list counts as a store.
+
+### Measured after the fixes
+
+2026-12-22, base 8321e6b40a (#8377 with the hint fix) for the bytes, 94521f010d for the reviewer's programs.
+
+| | Base | b534cb286e | Now |
+| --- | --- | --- | --- |
+| The reviewer's 27 Number programs beside a `1n` that match node | 24 | 6 | 26 (the 27th is refused at the base too) |
+| 28 further Number programs beside a `1n` (recursion, classes, closures, loops) | 22 | not run | 23, none lost |
+| Module of one `a * b` beside a `1n` | 65,208 | 71,373 | 71,455 bytes |
+| 200 statement pairs in one function | 155,449 bytes, 2.4 s | 655,216 bytes, 10.9 s | 295,750 bytes, 2.8 s |
+| 200 chained functions | 201,458 bytes, 3.4 s | 492,559 bytes, 9.0 s | 222,269 bytes, 3.8 s |
+| Mandelbrot on Numbers | 5.8 ms | 24.9 ms | 11.6 ms |
+| Dot product | 12.3 ms | 18.2 ms | 13.2 ms |
+| Bitwise loop | 6.4 ms | 12.6 ms | 12.9 ms |
+
+The first two columns of sizes and times are the reviewer's, the last is this branch's on a loaded machine. **What remains:**
+in a program that holds a BigInt a Number out of an operator over two untyped operands is boxed, about a factor of two in
+arithmetic loops; and the first operator of a module brings 6 KB (its one function and the BigInt kernel). Both need a
+walk that proves which values only Numbers reach, which is not built here.
+
+Bytes over 159 test262 files: 99 of 99 without a BigInt are identical to 8321e6b40a; the 60 with one change by -9,357 to
++3,262 bytes, +1,107 together (0.01 %).
+
+Census as above, both lists, this branch: 336 BigInt files **153 pass**, 148 fail, 35 compile_error; 640-file list 402
+pass and 238 skipped; no verdict changed from or to a pass against b534cb286e.
