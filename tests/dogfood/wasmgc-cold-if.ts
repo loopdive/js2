@@ -204,17 +204,25 @@ export function recordBranchProfile(
   training: Uint8Array,
   workloads: readonly Run[],
   initialize?: Run,
+  outlineCold = false,
 ): WasmBranchProfile {
   assert.equal(workloads.length, 2, "expected two training cases");
   const source = inspectWasmCode(training);
   const rows = new Map(recordEdges(training, source, workloads, initialize).map((row) => [row.j, row.edges]));
   const functions = new Map<string, WasmBranchProfile["functions"][number]>();
-  for (const { j, name, opcodes } of source.functions) {
+  for (const { j, name, opcodes, body, offsets } of source.functions) {
     const key = JSON.stringify([name, opcodes]);
     const edges = rows.get(j) ?? [];
     // Keep an ambiguous training identity as a veto, including for partial matches.
     const directions = functions.has(key) ? edges.map(() => null) : edges.map((edge) => direction(edge) ?? null);
-    functions.set(key, { name, opcodes, directions });
+    const sample = { name, opcodes, directions };
+    if (outlineCold && !functions.has(key) && edges.some((e) => e.then.every((n, i) => n + e.otherwise[i]! >= 32))) {
+      // Only move whole arms unseen in every lane, including initialization.
+      const coldArms = edges.map(({ then, otherwise }, i) =>
+        body[offsets[i]!] === 4 ? Number(then.every((n) => !n)) + 2 * Number(otherwise.every((n) => !n)) : 0,
+      );
+      functions.set(key, { ...sample, coldArms });
+    } else functions.set(key, sample);
   }
   return { schema: "wasmgc-branch-hints-v1", functions: [...functions.values()] };
 }
@@ -260,20 +268,22 @@ const initialize = (exports: WebAssembly.Exports) => (exports.__module_init as C
 
 /** Build a cold profile for the exact raw module, before field ordering.
  * Branch training instead uses the named, optimized module with no hints. */
-export function recordExternalAcornProfile(training: Uint8Array, kind: "cold" | "branch") {
+export function recordExternalAcornProfile(training: Uint8Array, kind: "cold" | "branch", outlineCold = false) {
   const workloads = externalAcornWorkloads();
   return kind === "cold"
     ? coldRegionProfile(training, training, recordIfEdges(training, workloads, initialize))
-    : recordBranchProfile(training, workloads, initialize);
+    : recordBranchProfile(training, workloads, initialize, outlineCold);
 }
 
 function main(args: string[]) {
   const [mode, train, output, ...extra] = args;
   if (mode === "--external-cold-profile" || mode === "--external-branch-profile") {
-    assert(train && output && !extra.length, `expected ${mode} training.wasm profile.json`);
+    const outlineCold = mode === "--external-branch-profile" && extra.length === 1 && extra[0] === "--outline-cold";
+    assert(train && output && (!extra.length || outlineCold), `expected ${mode} training.wasm profile.json`);
     const profile = recordExternalAcornProfile(
       readFileSync(train),
       mode === "--external-cold-profile" ? "cold" : "branch",
+      outlineCold,
     );
     writeFileSync(output, JSON.stringify(profile), { flag: "wx" });
     return;

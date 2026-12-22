@@ -1,11 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { WasmEncoder } from "../emit/encoder.js";
 import { Reader, codeImmediates, type CodeImmediate } from "./code-immediates.js";
+import { outlineColdArms } from "./cold-arms.js";
 
 const branchSection = "metadata.code.branch_hint";
 type Direction = 0 | 1 | null;
 type Body = { readonly name: string; readonly opcodes: readonly number[] };
-type Sample = Body & { readonly directions: readonly Direction[] };
+type Sample = Body & {
+  readonly directions: readonly Direction[];
+  /** Optional, aligned with directions. Bit 1 moves the then arm, bit 2
+   * the else arm. Only an unambiguous exact opcode match can split code. */
+  readonly coldArms?: readonly number[];
+};
 /** One direction per if or br_if in instruction order. null forbids prediction.
  * Prefixed opcodes are stored as 256 * (1 + subopcode) + prefix. */
 export interface WasmBranchProfile {
@@ -98,6 +104,7 @@ function validateProfile(profile: WasmBranchProfile) {
         f.opcodes.at(-1) === 11 &&
         Array.isArray(f.directions),
     );
+    if (f.coldArms !== undefined) check(Array.isArray(f.coldArms) && f.coldArms.length === f.directions.length);
     let depth = 1,
       hints = 0;
     for (const op of f.opcodes) {
@@ -111,7 +118,13 @@ function validateProfile(profile: WasmBranchProfile) {
             (op >= 0xd0 && op <= 0xd6) ||
             (op >= 256 && ((op % 256 === 0xfb && op < 32 * 256) || (op % 256 === 0xfc && op < 19 * 256)))),
       );
-      if (op === 4 || op === 13) hints++;
+      if (op === 4 || op === 13) {
+        if (f.coldArms) {
+          const mask = f.coldArms[hints]!;
+          check(Number.isInteger(mask) && mask >= 0 && mask <= (op === 4 ? 3 : 0));
+        }
+        hints++;
+      }
       if (op === 2 || op === 3 || op === 4 || op === 6 || op === 0x1f) depth++;
       if (op === 11 || op === 0x18) depth--;
     }
@@ -158,8 +171,8 @@ function matchWindows(source: Sample, target: Body) {
   return to.map((_, i) => matches.get(i) ?? null);
 }
 
-/** Apply training hints after the last optimizer round. Original code bytes
- * remain intact, including every cold alternative. */
+/** Apply training hints after the last optimizer round. Profiles without
+ * explicit cold masks change metadata only. Every alternative stays executable. */
 export function applyWasmBranchProfile(
   binary: Uint8Array,
   profile: WasmBranchProfile,
@@ -168,10 +181,24 @@ export function applyWasmBranchProfile(
   const samples = index(profile.functions, true);
   const target = inspectWasmCode(binary),
     targets = index(target.functions);
-  return writeBranchHints(binary, target, (fn) => {
+  const masks = new Map<number, readonly number[]>();
+  if (profile.functions.some((f) => f.coldArms)) {
+    for (const [id, fn] of targets.exact) {
+      const mask = samples.exact.get(id)?.coldArms;
+      if (fn && mask?.some(Boolean)) masks.set(fn.j, mask);
+    }
+  }
+  const split = outlineColdArms(binary, target, masks);
+  const output = split ? inspectWasmCode(split.binary) : target;
+  return writeBranchHints(split?.binary ?? binary, output, ({ j }) => {
+    const fn = target.functions[j];
+    if (!fn) return; // new helpers do not inherit hints from any caller
     const id = key(fn);
     const directions = samples.exact.get(id)?.directions;
-    if (directions && targets.exact.get(id) === fn) return directions;
+    if (directions && targets.exact.get(id) === fn) {
+      const removed = split?.removed.get(j);
+      return removed?.size ? directions.filter((_, i) => !removed.has(i)) : directions;
+    }
     const source = samples.names.get(fn.name);
     if (source && targets.names.get(fn.name) === fn) return matchWindows(source, fn);
   });
