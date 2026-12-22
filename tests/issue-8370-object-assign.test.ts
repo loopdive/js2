@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it("Object.assign sets each source's own enumerable properties on the target, in order", async () => {
   await agreesWithNode(
@@ -49,3 +49,8 @@ it("Object.assign held as a value reads every argument of its call", async () =>
     runnerOptions(),
   );
 }, 180000);
+
+it("a typed-array source aborts at its own-key list, instead of copying nothing", async () => {
+  for (const call of ["Object.assign({}, t);", "var assign = Object.assign; assign({}, {}, t);"])
+    await abortsAtRunTime(`var t = new Uint8Array([5, 6]); ${call}`, runnerOptions());
+}, 360000);

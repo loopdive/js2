@@ -85,8 +85,8 @@ Acceptance:
 | 5 | A proxy source or target whose `ownKeys` trap must run: `call of a Proxy` (the realm has no `ownKeys` trap; the same gap as in #8334) |
 | 1 | A Symbol target: `no ToObject carrier for a symbol` (Symbol wrapper objects are not implemented) |
 
-A typed-array source copies no elements until `js.object.own-keys` lists them (found in the review of #8334, fixed
-on its branch).
+A typed-array source is the run-time abort of its own-key list (`js.object.own-keys` does not list a TypedArray's
+elements; #8334 made that an abort instead of an empty list). Tested for both call forms.
 
 Regression lists, official runner (`scripts/run-test262-vitest.sh`, runs `20261222-012608` and, for 6 files that hit
 the compile timeout under load, a second run): the 261 object rest/spread files 252 pass as on #8334's head; the 852
