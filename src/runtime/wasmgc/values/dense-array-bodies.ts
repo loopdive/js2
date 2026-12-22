@@ -41,6 +41,11 @@ export interface DenseArrayTypes {
   readonly elementsTypeIdx: TypeHandle;
   readonly entryTypeIdx: TypeHandle;
 }
+export interface DenseArrayOperations extends DenseArrayTypes {
+  /** {@link buildDenseArrayAppend} and {@link buildIndexFreeChain}. */
+  readonly append: FuncHandle;
+  readonly indexFreeChain: FuncHandle;
+}
 type Definition = { locals: LocalDef[]; body: NeutralInstr[] };
 
 const I32: ValType = { kind: "i32" };
@@ -75,7 +80,11 @@ export const denseLength = (d: DenseArrayTypes): NeutralInstr[] => [
   { op: "integer.unbox" },
 ];
 /** Writes the i32 `length` pushes as the length of the dense array in the local `array`. */
-const writeDenseLength = (d: DenseArrayTypes, array: number, length: readonly NeutralInstr[]): NeutralInstr[] => [
+export const writeDenseLength = (
+  d: DenseArrayTypes,
+  array: number,
+  length: readonly NeutralInstr[],
+): NeutralInstr[] => [
   get(array),
   denseArrayField(d, "lengthEntry"),
   ...length,
@@ -242,7 +251,7 @@ export function buildDenseArrayAppend(d: DenseArrayTypes): Definition {
   };
 }
 
-/** The element at the index in the local `index` of the array in `array` is null, and `size` and `length` that index. */
+/** The element at the index in the local `index`, the last one, goes. The length stays, so its place becomes a hole. */
 export const dropLastElement = (
   d: DenseArrayTypes,
   { array, elements }: { readonly array: number; readonly elements: number },
@@ -255,7 +264,6 @@ export const dropLastElement = (
   get(array),
   get(index),
   write(d, "size"),
-  ...writeDenseLength(d, array, [get(index)]),
 ];
 
 /** The dense array in `array` gets the length that `length` pushes, at most {@link LARGEST_DENSE_LENGTH}. Its elements from there on go. */

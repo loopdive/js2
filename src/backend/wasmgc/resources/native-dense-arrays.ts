@@ -8,6 +8,7 @@ import {
   buildDenseArrayExpose,
   buildDenseArrayFind,
   buildIndexFreeChain,
+  type DenseArrayOperations,
   type DenseArrayTypes,
   denseArraySlots,
 } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
@@ -67,6 +68,12 @@ export function reserveNativeDenseArrays(
     checkedKeys: tx.reserveGlobal(`${key}:checked-keys`, "__array_chain_checked_keys", I32, true),
   });
 }
+
+export const denseArrayOperations = ({ types, append, indexFreeChain }: NativeDenseArrays): DenseArrayOperations => ({
+  ...types,
+  append: append.handle,
+  indexFreeChain: indexFreeChain.handle,
+});
 
 export const nativeDenseArrayFunctions = (dense: NativeDenseArrays): readonly FunctionReservation[] => [
   dense.find,

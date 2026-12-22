@@ -3,18 +3,20 @@
  * One-step reads and writes that need no property search on a dense array (`dense-array-bodies.ts`). Each answers null
  * where it does not apply, before it has changed anything, and the caller goes the ordinary way.
  */
-import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import {
   denseArrayField,
+  type DenseArrayOperations,
   type DenseArrayTypes,
   denseLength,
   denseLocals,
   dropLastElement,
   LARGEST_DENSE_LENGTH,
   requireDense,
+  writeDenseLength,
 } from "./dense-array-bodies.js";
 import { i32Const, localGet as get, localSet as set, localTee as tee } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
@@ -160,15 +162,14 @@ export function buildPop(d: DenseArrayTypes): Definition {
       ...lastIndex(length),
       set(length),
       ...dropLastElement(d, at, length),
+      ...writeDenseLength(d, at.array, [get(length)]),
       get(element),
     ]),
   };
 }
 
 /** `(array, value) -> length`: Array.prototype.push of one value, whose Set meets no inherited property. */
-export function buildPush(
-  d: DenseArrayTypes & { readonly append: FuncHandle; readonly indexFreeChain: FuncHandle },
-): Definition {
+export function buildPush(d: DenseArrayOperations): Definition {
   const { at, locals } = denseLocals(d, 2);
   const length = at.elements + 1;
   const array: NeutralInstr[] = [get(at.array), { op: "object.non_null" }];

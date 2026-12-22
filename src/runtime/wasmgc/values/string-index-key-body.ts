@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { GlobalHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { i32Const as n, ifEmpty, localGet as get, localSet as set } from "./emit-idioms.js";
 
 export const SMALL_INDEX_KEY_COUNT = 16;
 
@@ -8,83 +9,123 @@ interface IndexKeyCache {
   readonly arrayType: TypeHandle;
   readonly global: GlobalHandle;
 }
-
-/** ToString for unsigned integer property indices. */
-export function buildStringIndexKeyDefinition(
-  flatType: number,
-  dataType: number,
-  cache?: IndexKeyCache,
-): {
+interface Definition {
   locals: LocalDef[];
   body: NeutralInstr[];
-} {
+}
+
+/** The arithmetic of a digit loop over an unsigned integer, whose remaining value decides whether the loop repeats. */
+interface DigitArithmetic {
+  readonly type: "i32" | "i64";
+  readonly quotient: PlainInstr[];
+  readonly digit: PlainInstr[];
+  readonly repeats: PlainInstr[];
+}
+const NARROW: DigitArithmetic = {
+  type: "i32",
+  quotient: [n(10), { op: "i32.div_u" }],
+  digit: [n(10), { op: "i32.rem_u" }],
+  repeats: [],
+};
+const WIDE: DigitArithmetic = {
+  type: "i64",
+  quotient: [{ op: "i64.const", value: 10n }, { op: "i64.div_u" }],
+  digit: [{ op: "i64.const", value: 10n }, { op: "i64.rem_u" }, { op: "i32.wrap_i64" }],
+  repeats: [{ op: "i64.const", value: 0n }, { op: "i64.ne" }],
+};
+
+/** The decimal text of the integer `value` pushes, as a property key, after the one parameter. */
+function decimalKey(flatType: number, dataType: number, integer: DigitArithmetic, value: PlainInstr[]): Definition {
   if (![flatType, dataType].every((v) => Number.isInteger(v) && v >= 0 && v <= 0xffffffff))
     throw Error("String index key: invalid physical types");
-  const get = (index: number): PlainInstr => ({ op: "local.get", index });
-  const set = (index: number): PlainInstr => ({ op: "local.set", index });
-  const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+  const [REMAINING, DIGITS, CURSOR, DATA] = [1, 2, 3, 4];
   return {
     locals: [
-      ...["remaining", "digits", "cursor"].map((name): LocalDef => ({ name, type: { kind: "i32" } })),
+      { name: "remaining", type: { kind: integer.type } },
+      ...["digits", "cursor"].map((name): LocalDef => ({ name, type: { kind: "i32" } })),
       { name: "data", type: { kind: "ref", typeIdx: dataType } },
     ],
     body: [
-      ...(cache ? smallIndexKey(cache) : []),
-      get(0),
-      set(1),
+      ...value,
+      set(REMAINING),
       n(0),
-      set(2),
+      set(DIGITS),
       {
         op: "loop",
         blockType: { kind: "empty" },
         body: [
-          get(2),
+          get(DIGITS),
           n(1),
           { op: "i32.add" },
-          set(2),
-          get(1),
-          n(10),
-          { op: "i32.div_u" },
-          { op: "local.tee", index: 1 },
+          set(DIGITS),
+          get(REMAINING),
+          ...integer.quotient,
+          { op: "local.tee", index: REMAINING },
+          ...integer.repeats,
           { op: "br_if", depth: 0 },
         ],
       },
-      get(2),
+      get(DIGITS),
       { op: "sequence.new_default", type: dataType },
-      set(4),
-      get(0),
-      set(1),
-      get(2),
-      set(3),
+      set(DATA),
+      ...value,
+      set(REMAINING),
+      get(DIGITS),
+      set(CURSOR),
       {
         op: "loop",
         blockType: { kind: "empty" },
         body: [
-          get(3),
+          get(CURSOR),
           n(1),
           { op: "i32.sub" },
-          set(3),
-          get(4),
-          get(3),
-          get(1),
-          n(10),
-          { op: "i32.rem_u" },
+          set(CURSOR),
+          get(DATA),
+          get(CURSOR),
+          get(REMAINING),
+          ...integer.digit,
           n(48),
           { op: "i32.add" },
           { op: "sequence.set", type: dataType },
-          get(1),
-          n(10),
-          { op: "i32.div_u" },
-          set(1),
-          get(3),
+          get(REMAINING),
+          ...integer.quotient,
+          set(REMAINING),
+          get(CURSOR),
           { op: "br_if", depth: 0 },
         ],
       },
-      get(2),
+      get(DIGITS),
       n(0),
-      get(4),
+      get(DATA),
       { op: "record.new", type: flatType },
       { op: "value.from_object" },
+    ],
+  };
+}
+
+/** ToString for unsigned integer property indices. */
+export function buildStringIndexKeyDefinition(flatType: number, dataType: number, cache?: IndexKeyCache): Definition {
+  const { locals, body } = decimalKey(flatType, dataType, NARROW, [get(0)]);
+  return { locals, body: [...(cache ? smallIndexKey(cache) : []), ...body] };
+}
+
+/**
+ * (#8552) ToString of an integral f64 from 0 to 2^53 - 1: below 2^32 `indexKey`'s answer, which also takes -0 to "0".
+ */
+export function buildNumberIndexKeyDefinition(flatType: number, dataType: number, indexKey: FuncHandle): Definition {
+  const wide = decimalKey(flatType, dataType, WIDE, [get(0), { op: "i64.trunc_sat_f64_s" }]);
+  const narrow = 1 + wide.locals.length;
+  return {
+    locals: [...wide.locals, { name: "narrow", type: { kind: "i32" } }],
+    body: [
+      get(0),
+      { op: "i32.trunc_sat_f64_u" },
+      { op: "local.tee", index: narrow },
+      { op: "f64.convert_i32_u" },
+      get(0),
+      { op: "f64.eq" },
+      ifEmpty<NeutralInstr>([get(narrow), { op: "call", funcIdx: indexKey }, { op: "return" }]),
+      ...wide.body,
     ],
   };
 }
@@ -92,15 +133,15 @@ export function buildStringIndexKeyDefinition(
 /** The pool holds primitive String values and cannot change the property's key semantics. */
 function smallIndexKey(cache: IndexKeyCache): NeutralInstr[] {
   return [
-    { op: "local.get", index: 0 },
-    { op: "i32.const", value: SMALL_INDEX_KEY_COUNT },
+    get(0),
+    n(SMALL_INDEX_KEY_COUNT),
     { op: "i32.lt_u" },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         { op: "global.get", index: cache.global },
-        { op: "local.get", index: 0 },
+        get(0),
         { op: "sequence.get", type: cache.arrayType },
         { op: "value.from_object" },
         { op: "return" },
