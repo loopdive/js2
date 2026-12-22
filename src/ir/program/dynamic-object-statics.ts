@@ -17,7 +17,8 @@ import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-ca
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
 import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
-import { TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
+import { descriptorFlag } from "./dynamic-descriptor-objects.js";
+import { TO_OBJECT, namedKey, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
 import {
   BOOLEAN,
@@ -457,7 +458,8 @@ export const definePropertyOrThrow = (
 /**
  * [[DefineOwnProperty]](key, ToPropertyDescriptor(attributes)) of an object that is no proxy, then `then` where it
  * answers `true`. The realm's define throws where the operation fails, so where it could answer `false` (an object that
- * is not extensible or is an array, or an own property that is not configurable) it is the run-time abort. `operand`
+ * is not extensible, an own property that is not configurable, (#8559) an array's `length` or, where that is
+ * read-only, any key of the array) it is the run-time abort. `operand`
  * is the value the key was converted from.
  */
 export const ordinaryDefine = (
@@ -471,11 +473,23 @@ export const ordinaryDefine = (
   arrayResult?: Arm,
 ): Arm => {
   const define: Arm = (r) => {
-    const [extensible, array, ordinary, descriptor, absent, open, both, certain] = Array.from({ length: 8 }, b.fresh);
-    const configurable = (s: IrValueId): IrInstr[] => {
-      const value = b.fresh();
-      const read = getNamed(b, descriptor, "configurable", value);
-      return [...read.instrs, read.get, b.intrinsic(instr, "js.value.to_boolean", [value], s)];
+    const [extensible, array, accepts, descriptor, absent, open, both, certain] = Array.from({ length: 8 }, b.fresh);
+    /** An array takes a key that is not `length` while its `length` is writable (§10.4.2.1). */
+    const arrayAccepts: Arm = (s) => {
+      const [own, isLength] = [b.fresh(), b.fresh()];
+      const length = namedKey(b, "length");
+      return [
+        ...length.instrs,
+        realmCall("js.object.same-value", [key, length.key], isLength),
+        realmCall("js.object.own-descriptor", [object, length.key], own),
+        b.branch(
+          isLength,
+          (t) => [booleanConst(false, t)],
+          (t) => descriptorFlag(b, instr, own, "writable", t),
+          s,
+          BOOLEAN,
+        ),
+      ];
     };
     const isArray = (kind: CarrierKind, s: IrValueId) => arrayBrandOfKind(b, object, kind)(s);
     const unsupported: Arm = (s) =>
@@ -483,11 +497,17 @@ export const ordinaryDefine = (
     return [
       realmCall("js.object.is-extensible", [object], extensible),
       ...b.kindChain(instr, object, array, isArray, b.kinds.kindsOf(object), BOOLEAN),
-      { kind: "unary", op: "i32.eqz", rand: array, result: ordinary, resultType: BOOLEAN },
+      b.branch(array, arrayAccepts, (s) => [booleanConst(true, s)], accepts, BOOLEAN),
       realmCall("js.object.own-descriptor", [object, key], descriptor),
       ...b.kindTest(instr, "undefined", descriptor, absent),
-      b.branch(absent, (s) => [booleanConst(true, s)], configurable, open, BOOLEAN),
-      { kind: "binary", op: "i32.and", lhs: extensible, rhs: ordinary, result: both, resultType: BOOLEAN },
+      b.branch(
+        absent,
+        (s) => [booleanConst(true, s)],
+        (s) => descriptorFlag(b, instr, descriptor, "configurable", s),
+        open,
+        BOOLEAN,
+      ),
+      { kind: "binary", op: "i32.and", lhs: extensible, rhs: accepts, result: both, resultType: BOOLEAN },
       { kind: "binary", op: "i32.and", lhs: both, rhs: open, result: certain, resultType: BOOLEAN },
       b.branch(
         certain,

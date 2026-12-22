@@ -1,0 +1,54 @@
+---
+id: 8559
+title: "IR path: OrdinarySet with a Receiver other than the object"
+status: in-progress
+sprint: current
+created: 2026-12-22
+updated: 2026-12-22
+priority: high
+horizon: s
+feasibility: medium
+reasoning_effort: medium
+task_type: implementation
+area: ir
+goal: ir-full-coverage
+parent: 7354
+assignee: ttraenkler/session-g
+depends_on: [8541]
+related: [8005, 8039, 8166, 8541, 8574]
+---
+
+# IR path: OrdinarySet with a Receiver other than the object
+
+## Problem
+
+`p.x = 1` on a proxy without a `set` trap stops at run time ("a Proxy's [[Set]] without a set trap"), and so does
+`Reflect.set(target, key, value, receiver)` ("Reflect.set with a receiver other than its target"). Both are §10.1.9.2
+OrdinarySetWithOwnDescriptor with a Receiver that is not the object: the property found on the object's chain decides,
+and the Receiver, which may be a proxy, stores the value by its own [[GetOwnProperty]] and [[DefineOwnProperty]]. The
+realm's `js.object.set` looks for the own property on the Receiver first, so it answers only the ordinary case.
+
+ES2016 `reverse/length-exceeding-integer-limit-with-proxy` needs it (and #8574).
+
+## Implementation Plan
+
+- **`src/ir/program/dynamic-ordinary-set.ts` (new)**: `ordinarySet`, the body of the shared `set` operation (#8541) for
+  an object that is no proxy. The Receiver is the object: the realm's `js.object.set`, as before. Else the
+  specification's steps: the own property, the parent's [[Set]] (the shared operation again, so a proxy on the chain
+  works), the setter, or the store on the Receiver. An ordinary Receiver stores by `js.object.set` below an object that
+  holds nothing, which is [[DefineOwnProperty]] with a Boolean answer; a proxy by its two internal methods.
+- **A write may name its Receiver** (`AccessMode`), as a read does. `Reflect.set` and a proxy that forwards pass it, so
+  the checks for members the realm left out run as for any write.
+- **`src/ir/program/dynamic-descriptor-objects.ts` (new)** takes the readers of descriptor objects out of
+  `dynamic-proxy.ts`, which `ordinarySet` and `ordinaryDefine` need too.
+- **`ordinaryDefine`** answers for an array: a key other than `length` while `length` is writable. A write through
+  `new Proxy([], {})` ends there.
+
+Not in this issue: a TypedArray with another Receiver (§10.4.5.5; a named abort), an ordinary object whose prototype is
+a proxy, and a define that may answer `false`.
+
+### Acceptance criteria
+
+- Correctness: answers, stored attributes, setter calls and trap order agree with node in
+  `tests/prepared-ordinary-set-receiver.test.ts`; no test262 file that passes on the base is lost.
+- Quality: the steps are written once per program (the shared operation); no second reader of descriptor fields.

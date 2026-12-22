@@ -239,40 +239,36 @@ const get: Steps = (b, call, target, [key], result) =>
   );
 
 /**
- * §28.1.12 Reflect.set: [[Set]] (`computedMemberAccess`), its Boolean answered. The realm's OrdinarySet looks for the
- * own property on the object it walks, so a Receiver other than the target is the run-time abort.
+ * §28.1.12 Reflect.set: [[Set]] (`computedMemberAccess`), its Boolean answered. (#8559) A Receiver other than the
+ * target is the write's own.
  */
 const set: Steps = (b, call, target, operands, result) => {
   const { instr } = call;
   const [key, value] = operands as [IrValueId, IrValueId];
-  const write: Arm = (r) =>
-    boxedBoolean(
-      b,
-      instr,
-      (s) =>
-        computedMemberAccess(
-          b.memberAccess,
-          { instr, recv: target, key, mode: { kind: "write", value, failure: "answer" } },
-          s,
-        ),
-      r,
-    );
+  const write =
+    (receiver?: IrValueId): Arm =>
+    (r) =>
+      boxedBoolean(
+        b,
+        instr,
+        (s) =>
+          computedMemberAccess(
+            b.memberAccess,
+            { instr, recv: target, key, mode: { kind: "write", value, failure: "answer", receiver } },
+            s,
+          ),
+        r,
+      );
   const withReceiver =
     (receiver: IrValueId): Arm =>
     (r) => {
       const same = b.fresh();
       return [
         b.intrinsic(instr, "js.value.strict_eq", [receiver, target], same),
-        b.branch(
-          same,
-          write,
-          (s) => b.abort(instr, "Reflect.set with a receiver other than its target", s),
-          r,
-          CARRIER,
-        ),
+        b.branch(same, write(), write(receiver), r, CARRIER),
       ];
     };
-  return withOptional(b, call, 3, (receiver) => (receiver === undefined ? write : withReceiver(receiver)), result);
+  return withOptional(b, call, 3, (receiver) => (receiver === undefined ? write() : withReceiver(receiver)), result);
 };
 
 /** §28.1.8 Reflect.has: the `in` operator's HasProperty. */

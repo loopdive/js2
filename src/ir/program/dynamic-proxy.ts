@@ -9,8 +9,8 @@
  * runs the internal method on the target, (#8158) through a chain of proxies that forward. Calls and constructions
  * share this walk (dynamic-proxy-invocation.ts). (#8541) [[Get]], [[HasProperty]], [[Set]] and [[Delete]] are one
  * function each in the program (dynamic-object-operations.ts), which the built-ins call too. Unsupported operations abort, including handlers that are proxies,
- * invariant checks against a proxy target, and [[Set]] without a trap (OrdinarySet
- * would define the property on the proxy as its Receiver).
+ * and invariant checks against a proxy target. A [[Set]] without a trap is OrdinarySet with the proxy as its Receiver
+ * (dynamic-ordinary-set.ts).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -25,6 +25,8 @@ import {
   toPropertyKey,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
+import { descriptorFlag, ownDescriptor, unlessDescriptorFlag, whereSetFalse } from "./dynamic-descriptor-objects.js";
+import { ordinarySet, type OrdinarySetOperands } from "./dynamic-ordinary-set.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import {
   computedMemberAccess,
@@ -56,7 +58,6 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { unlessUnheldOwnKey } from "./own-property-guards.js";
 
 /** The kinds of a trap that GetMethod reads as none. */
 const NULLISH: readonly CarrierKind[] = ["undefined", "null"];
@@ -297,15 +298,6 @@ function invariant(
   );
 }
 
-/** `then` with the target's own property `key`: its descriptor object, or `undefined`. */
-const ownDescriptor =
-  (b: ObjectStaticBuilders, instr: IrInstr, target: IrValueId, key: IrValueId, then: (descriptor: IrValueId) => Arm) =>
-  (result: IrValueId): IrInstr[] => {
-    const descriptor = b.fresh();
-    const read: Arm = (r) => [realmCall("js.object.own-descriptor", [target, key], descriptor), ...then(descriptor)(r)];
-    return unlessUnheldOwnKey(b, instr, b.program, target, undefined, read, key)(result);
-  };
-
 /** Whether a trap's answer violates an invariant, by the target's own property (its descriptor object), into `result`. */
 type Violation = (descriptor: IrValueId, result: IrValueId) => IrInstr[];
 
@@ -342,54 +334,6 @@ function checkTarget(
   return ordinaryTarget(b, instr, target, read, CARRIER)(b.fresh());
 }
 
-/** The Boolean ToBoolean(Get(descriptor, `field`)) into `result`. */
-function flag(b: ObjectStaticBuilders, instr: IrInstr, descriptor: IrValueId, field: string, result: IrValueId) {
-  const value = b.fresh();
-  const read = getNamed(b, descriptor, field, value);
-  return [...read.instrs, read.get, b.intrinsic(instr, "js.value.to_boolean", [value], result)];
-}
-
-/** `when` where the descriptor's `field` is false, else `false`, into the Boolean `result`. */
-function unless(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  descriptor: IrValueId,
-  field: string,
-  when: Arm,
-  result: IrValueId,
-): IrInstr[] {
-  const set = b.fresh();
-  return [
-    ...flag(b, instr, descriptor, field, set),
-    b.branch(set, (s) => [booleanConst(false, s)], when, result, BOOLEAN),
-  ];
-}
-
-/** `when` where the descriptor object has the field `field` and it is false, else `false`, into the Boolean `result`. */
-function whereSetFalse(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  descriptor: IrValueId,
-  field: string,
-  when: Arm,
-  result: IrValueId,
-): IrInstr[] {
-  const [value, unset] = [b.fresh(), b.fresh()];
-  const read = getNamed(b, descriptor, field, value);
-  return [
-    ...read.instrs,
-    read.get,
-    ...b.kindTest(instr, "undefined", value, unset),
-    b.branch(
-      unset,
-      (s) => [booleanConst(false, s)],
-      (s) => unless(b, instr, descriptor, field, when, s),
-      result,
-      BOOLEAN,
-    ),
-  ];
-}
-
 /** `present` where the Boolean `absent` (the target's own property is) is false, else `absentAnswer`. */
 const unlessAbsent =
   (b: ObjectStaticBuilders, absent: IrValueId, present: Arm, absentAnswer: boolean): Arm =>
@@ -411,7 +355,7 @@ const fixedProperty =
   (descriptor, result) => {
     const [writable, isAccessor] = [b.fresh(), b.fresh()];
     const readOnly: Arm = (s) =>
-      unless(
+      unlessDescriptorFlag(
         b,
         instr,
         descriptor,
@@ -445,7 +389,7 @@ const fixedProperty =
       ];
     };
     const read = getNamed(b, descriptor, "writable", writable);
-    return unless(
+    return unlessDescriptorFlag(
       b,
       instr,
       descriptor,
@@ -471,7 +415,7 @@ const reportedAbsent =
     byExtensibility(
       b,
       target,
-      (s) => unless(b, instr, descriptor, "configurable", (t) => [booleanConst(true, t)], s),
+      (s) => unlessDescriptorFlag(b, instr, descriptor, "configurable", (t) => [booleanConst(true, t)], s),
       (s) => [booleanConst(true, s)],
       result,
     );
@@ -581,7 +525,12 @@ const proxySet = (
           ),
         r,
       ),
-    forward: () => (r) => b.abortAs(instr, "a Proxy's [[Set]] without a set trap", r, BOOLEAN),
+    forward: (target) => (r) =>
+      computedMemberAccess(
+        b.memberAccess,
+        { instr, recv: target, key, mode: { kind: "write", value, failure: "answer", receiver } },
+        r,
+      ),
   });
 
 /** §10.5.10 [[Delete]](key) of `proxy`, a Boolean. */
@@ -603,6 +552,8 @@ const proxyDelete = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, 
       computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "delete", strict: false } }, r),
   });
 
+type OrdinaryOperation = (b: ObjectStaticBuilders, instr: IrInstr, operands: readonly IrValueId[]) => Arm;
+
 /** A proxy's internal method for an operation's operands after the object. */
 const PROXY_OPERATIONS: {
   readonly [O in ObjectOperation]: (
@@ -612,6 +563,19 @@ const PROXY_OPERATIONS: {
     ...operands: readonly IrValueId[]
   ) => Arm;
 } = { get: proxyGet, has: proxyHas, set: proxySet, delete: proxyDelete };
+
+const realmBody =
+  (operation: ObjectOperation): OrdinaryOperation =>
+  (_b, _instr, operands) =>
+  (r) => [realmCall(`js.object.${operation}`, operands, r)];
+
+/** An operation of an object that is no proxy: the realm's body, which answers a [[Set]] on its own Receiver alone. */
+const ORDINARY_OPERATIONS: Readonly<Record<ObjectOperation, OrdinaryOperation>> = {
+  get: realmBody("get"),
+  has: realmBody("has"),
+  set: (b, instr, operands) => ordinarySet(b, instr, operands as OrdinarySetOperands),
+  delete: realmBody("delete"),
+};
 
 /**
  * (#8541) The bodies of the shared object operations (`dynamic-object-operations.ts`), by helper symbol: a proxy's
@@ -628,7 +592,7 @@ export const OBJECT_OPERATION_ALGORITHMS = (Object.keys(PROXY_OPERATIONS) as Obj
           instr,
           object,
           (proxy) => PROXY_OPERATIONS[operation](b, instr, proxy, ...operands),
-          (ordinary) => (r) => [realmCall(`js.object.${operation}`, [ordinary, ...operands], r)],
+          (ordinary) => ORDINARY_OPERATIONS[operation](b, instr, [ordinary, ...operands]),
           objectOperationType(operation),
         )(instr.result!);
       },
@@ -648,7 +612,7 @@ function proxyAccess(
     const deleted: Arm = (r) => [booleanConst(true, r)];
     return mode.strict ? unlessFalsish(b, "deleteProperty", throwTypeError, remove, deleted, BOOLEAN) : remove;
   }
-  const set: Arm = (r) => [objectOperation(b, "set", [proxy, key, mode.value, proxy], r)];
+  const set: Arm = (r) => [objectOperation(b, "set", [proxy, key, mode.value, mode.receiver ?? proxy], r)];
   // PutValue's answer is unread; its `false` is strict code's TypeError.
   const unread: Arm = (r) => [b.unreadAnswer(instr, r, CARRIER)];
   if (mode.failure === "answer") return set;
@@ -807,7 +771,7 @@ function reportedDescriptor(
       const [extensible, scratch, completed] = [b.fresh(), b.fresh(), b.fresh()];
       const [absent, unconfigurable, unwritable] = [b.fresh(), b.fresh(), b.fresh()];
       const writableField: Arm = (s) =>
-        whereSetFalse(b, instr, completed, "writable", (t) => flag(b, instr, current, "writable", t), s);
+        whereSetFalse(b, instr, completed, "writable", (t) => descriptorFlag(b, instr, current, "writable", t), s);
       return [
         realmCall("js.object.is-extensible", [ordinary], extensible),
         realmCall("js.object.create-null", [], scratch),
@@ -815,16 +779,23 @@ function reportedDescriptor(
         realmCall("js.object.own-descriptor", [scratch, key], completed),
         ...b.kindTest(instr, "undefined", current, absent),
         ...compatible(b, key, current, absent, extensible, completed),
-        ...unless(
+        ...unlessDescriptorFlag(
           b,
           instr,
           completed,
           "configurable",
-          unlessAbsent(b, absent, (s) => flag(b, instr, current, "configurable", s), true),
+          unlessAbsent(b, absent, (s) => descriptorFlag(b, instr, current, "configurable", s), true),
           unconfigurable,
         ),
         invariant(b, instr, "getOwnPropertyDescriptor", unconfigurable),
-        ...unless(b, instr, completed, "configurable", unlessAbsent(b, absent, writableField, false), unwritable),
+        ...unlessDescriptorFlag(
+          b,
+          instr,
+          completed,
+          "configurable",
+          unlessAbsent(b, absent, writableField, false),
+          unwritable,
+        ),
         invariant(b, instr, "getOwnPropertyDescriptor", unwritable),
         carried(completed, r),
       ];
@@ -897,7 +868,14 @@ function definedOnTarget(
     (r) => {
       const [extensible, absent, unconfigurable, unwritable] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
       const writableData: Arm = (s) =>
-        unless(b, instr, current, "configurable", (t) => flag(b, instr, current, "writable", t), s);
+        unlessDescriptorFlag(
+          b,
+          instr,
+          current,
+          "configurable",
+          (t) => descriptorFlag(b, instr, current, "writable", t),
+          s,
+        );
       return [
         realmCall("js.object.is-extensible", [ordinary], extensible),
         ...b.kindTest(instr, "undefined", current, absent),
@@ -907,7 +885,7 @@ function definedOnTarget(
           instr,
           record,
           "configurable",
-          unlessAbsent(b, absent, (s) => flag(b, instr, current, "configurable", s), true),
+          unlessAbsent(b, absent, (s) => descriptorFlag(b, instr, current, "configurable", s), true),
           unconfigurable,
         ),
         invariant(b, instr, "defineProperty", unconfigurable),
