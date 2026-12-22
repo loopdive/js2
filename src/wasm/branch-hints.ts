@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { WasmEncoder } from "../emit/encoder.js";
-import { Reader, codeImmediates, type CodeImmediate } from "./code-immediates.js";
+import { Reader, codeImmediates, isDecodedSimdOpcode, type CodeImmediate } from "./code-immediates.js";
 import { inlineHotCalls, type HotCall } from "./hot-calls.js";
 import { specializeTypedBranches, type TypedBranch } from "./typed-branches.js";
 import { outlineColdArms } from "./cold-arms.js";
@@ -129,7 +129,10 @@ function validateProfile(profile: WasmBranchProfile) {
             (op >= 0x18 && op <= 0x1c) ||
             (op >= 0x1f && op <= 0xc4) ||
             (op >= 0xd0 && op <= 0xd6) ||
-            (op >= 256 && ((op % 256 === 0xfb && op < 32 * 256) || (op % 256 === 0xfc && op < 19 * 256)))),
+            (op >= 256 &&
+              ((op % 256 === 0xfb && op < 32 * 256) ||
+                (op % 256 === 0xfc && op < 19 * 256) ||
+                (op % 256 === 0xfd && isDecodedSimdOpcode(Math.floor(op / 256) - 1))))),
       );
       if (op === 4 || op === 13) {
         if (f.coldArms) {

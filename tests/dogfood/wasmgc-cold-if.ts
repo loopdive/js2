@@ -120,10 +120,13 @@ export function coldRegionProfile(training: Uint8Array, evaluation: Uint8Array, 
 
 // The original condition is on the stack. A value-producing if increments
 // exactly one private i64 counter and passes the same truth value to the real if.
-function probe(index: number, calls: boolean) {
+function probe(index: number, calls: boolean, memory: number) {
+  // memarg bit 6 inserts a memory index before the offset. Keep the compact
+  // encoding for modules whose only memory is the counter array.
+  const immediate = memory ? cat(Buffer.of(0x43), leb(memory), Buffer.of(0)) : Buffer.of(3, 0);
   function increment(bit: number) {
     const p = cat(Buffer.of(0x41), leb((index * 2 + bit) * 8, true));
-    return cat(p, p, Buffer.of(0x29, 3, 0, 0x42, 1, 0x7c, 0x37, 3, 0));
+    return cat(p, p, Buffer.of(0x29), immediate, Buffer.of(0x42, 1, 0x7c, 0x37), immediate);
   }
   if (calls) return increment(1);
   return cat(Buffer.of(4, 0x7f), increment(1), Buffer.of(0x41, 1, 5), increment(0), Buffer.of(0x41, 0, 11));
@@ -138,30 +141,38 @@ function recordEdges(
   { parts, functions }: ReturnType<typeof inspectWasmCode>,
   workloads: readonly Run[],
   initialize?: Run,
-  instrument: (i: number) => Uint8Array = (i) => probe(i, false),
+  instrument: (i: number, memory: number) => Uint8Array = (i, memory) => probe(i, false, memory),
 ): EdgeRow[] {
   assert(workloads.length >= 2);
-  assert(!parts.some((p) => p.id === 5 || p.id === 8), "training requires no memory or start function");
+  assert(!parts.some((p) => p.id === 8), "training requires no start function");
+  // inspectWasmCode rejects imports. Appending a definition keeps every
+  // existing load, store, memory.grow and data segment on its original heap.
+  const existing = parts.find((p) => p.id === 5);
+  const defs = existing && new Reader(existing.payload);
+  const memory = defs?.u32() ?? 0;
   const counters = "__training_if_counts";
   let count = 0;
   const bodies = functions.map(({ body, offsets }) => {
     let pos = 0;
     const chunks: Uint8Array[] = [];
     for (const offset of offsets) {
-      chunks.push(body.subarray(pos, offset), instrument(count++));
+      chunks.push(body.subarray(pos, offset), instrument(count++, memory));
       pos = offset;
     }
     return blob(cat(...chunks, body.subarray(pos)));
   });
   const first = parts.findIndex((p) => [13, 6, 7, 9, 10, 12].includes(p.id));
-  parts.splice(first, 0, { offset: 0, id: 5, payload: cat(Buffer.of(1, 0), leb(Math.ceil((count * 16) / 65536))) });
+  const region = cat(Buffer.of(0), leb(Math.ceil((count * 16) / 65536)));
+  if (existing && defs) existing.payload = cat(leb(memory + 1), defs.bytes.subarray(defs.pos), region);
+  else parts.splice(first, 0, { offset: 0, id: 5, payload: cat(leb(1), region) });
   const section = parts.find((p) => p.id === 7)!;
   const exports = new Reader(section.payload);
   section.payload = cat(
     leb(exports.u32() + 1),
     exports.bytes.subarray(exports.pos),
     blob(Buffer.from(counters)),
-    Buffer.of(2, 0),
+    Buffer.of(2),
+    leb(memory),
   );
   parts.find((p) => p.id === 10)!.payload = cat(leb(bodies.length), ...bodies);
   const mod = new WebAssembly.Module(
@@ -201,7 +212,9 @@ function trainCalls(training: Uint8Array, workloads: readonly Run[], initialize?
     f.offsets = f.refs.filter((r) => r.kind === "func" && f.body[r.offset - 1] === 0x10).map((r) => r.offset - 1);
   }
   const sites: HotCall[] = [];
-  for (const { j, edges } of recordEdges(training, code, workloads, initialize, (i) => probe(i, true))) {
+  for (const { j, edges } of recordEdges(training, code, workloads, initialize, (i, memory) =>
+    probe(i, true, memory),
+  )) {
     const caller = code.functions[j]!;
     const reader = new Reader(caller.body);
     for (const [i, edge] of edges.entries()) {
@@ -242,9 +255,16 @@ function trainBranches(training: Uint8Array, workloads: readonly Run[], initiali
     }
   }
   if (!candidates.length) return [];
-  const rows = recordEdges(training, code, workloads, initialize, (i) => {
+  const rows = recordEdges(training, code, workloads, initialize, (i, memory) => {
     const { hint, local } = candidates[i]!;
-    return cat(Buffer.of(0x20), leb(local), Buffer.of(0xfb, 20), leb(hint[3], true), probe(i, false), Buffer.of(0x1a));
+    return cat(
+      Buffer.of(0x20),
+      leb(local),
+      Buffer.of(0xfb, 20),
+      leb(hint[3], true),
+      probe(i, false, memory),
+      Buffer.of(0x1a),
+    );
   });
   const result: TypedBranch[] = [];
   let i = 0;
