@@ -30,6 +30,8 @@ type Walk = (visit: Visit, options?: { readonly stop?: IrValueId; readonly befor
 interface Walks {
   readonly b: ObjectStaticBuilders;
   readonly instr: IrInstr;
+  /** The keys of a Set, live. */
+  readonly keysOf: (set: IrValueId) => Walk;
   /** The receiver's keys, and the other set's. */
   readonly ownKeys: Walk;
   readonly otherKeys: Walk;
@@ -111,14 +113,15 @@ const intersection: Algebra = (walks) => (r) => {
   return [...newSet(b, r), ...whereAtMost("own", ownKeys(common(inOther)), otherKeys(common(inOwn)))];
 };
 
+/** §24.2.4.5 walks its copy of the receiver's entries, the answer: `has` may change the receiver, but not the copy. */
 const difference: Algebra = (walks) => (r) => {
-  const { b, instr, ownKeys, otherKeys, inOther, whereAtMost } = walks;
+  const { b, instr, keysOf, otherKeys, inOther, whereAtMost } = walks;
   const drop: Visit = (key) => removeFrom(b, instr, r, key);
   return [
     ...copy(walks, r),
     ...whereAtMost(
       "own",
-      ownKeys((key) => where(walks, (held) => inOther(key, held), drop(key))),
+      keysOf(r)((key) => where(walks, (held) => inOther(key, held), drop(key))),
       otherKeys(drop),
     ),
   ];
@@ -186,20 +189,22 @@ export function setAlgebraMethod(
   const what = `Set.prototype.${name}`;
   const argument = operand(b, instr, args[0]);
   const other = setRecord(b, instr, what, argument.value);
-  const ownKeys: Walk = (visit, { stop } = {}) =>
-    forEachEntry(
-      b,
-      what,
-      receiver,
-      (index) => {
-        const key = b.fresh();
-        return [
-          ...b.selectorCall("js.object.collection-entry", [receiver, index], COLLECTION_ENTRY.key, key),
-          ...visit(key),
-        ];
-      },
-      stop,
-    );
+  const keysOf: Walks["keysOf"] =
+    (set) =>
+    (visit, { stop } = {}) =>
+      forEachEntry(
+        b,
+        what,
+        set,
+        (index) => {
+          const key = b.fresh();
+          return [
+            ...b.selectorCall("js.object.collection-entry", [set, index], COLLECTION_ENTRY.key, key),
+            ...visit(key),
+          ];
+        },
+        stop,
+      );
   const otherKeys: Walk = (visit, { stop, before = [] } = {}) => {
     const { record, instrs } = recordOf(b, (r) => iteratorFromMethod(b, instr, what, other.object, other.keys, r));
     return [...instrs, ...before, ...forEachIteratorValue(b, instr, what, record, visit, stop)];
@@ -207,7 +212,8 @@ export function setAlgebraMethod(
   const walks: Walks = {
     b,
     instr,
-    ownKeys,
+    keysOf,
+    ownKeys: keysOf(receiver),
     otherKeys,
     inOther: (key, r) => {
       const answer = b.fresh();

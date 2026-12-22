@@ -3,8 +3,8 @@
  * #8407: the Set methods that take another set on the Prepared path. Each source runs on verified IR and must answer
  * what node answers.
  */
-import { describe, expect, it } from "vitest";
-import { agreesWithNode, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { describe, it } from "vitest";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SETUP = `
 var log = [];
@@ -100,17 +100,25 @@ var out = log.join(" ");`,
       runnerOptions(),
     );
   }, 180_000);
-  // node's own difference walks a copy of the entries, so the expected keys are the specification's.
-  it("entries that `has` deletes or adds while the receiver is walked", async () => {
-    const source = `
-var M = new Set([1, 2, 3, 4]);
-var r = M.difference({
-  size: 9,
-  has: function (x) { M.delete(x + 1); if (x === 1) M.add(5); return x === 3; },
-  keys: function () {},
+  it("a `has` that changes the receiver: `difference` asks for a copy's entries, the others for the live ones", async () => {
+    await agreesWithNode(
+      `${SETUP}[
+  function (own, x) { own.delete(x + 1); if (x === 1) own.add(5); return x === 3; },
+  function (own, x) { own.clear(); return x === 2; },
+  function (own, x, call) { if (call === 1) { own.delete(1); own.add(1); } return call >= 4; },
+].forEach(function (has) {
+  ["difference", "intersection", "isSubsetOf", "isDisjointFrom"].forEach(function (name) {
+    var own = new Set([1, 2, 3]), calls = [];
+    var answer = own[name]({ size: 9, keys: function () {}, has: function (x) {
+      calls.push(x);
+      return has(own, x, calls.length);
+    } });
+    note(name + " " + (typeof answer === "boolean" ? answer : show(answer)) + " " + calls.join() + " " + show(own));
+  });
 });
-var out = Array.from(r).join() + " " + Array.from(M).join();`;
-    expect(await runPrepared(`${source} if (out !== "1,2,4 1,3,5") throw 1;`, runnerOptions())).toBe("returned");
-    expect(await runPrepared(`${source} if (out === "1,2,4 1,3,5") throw 1;`, runnerOptions())).toBe("threw");
+var out = log.join(" ");`,
+      true,
+      runnerOptions(),
+    );
   }, 180_000);
 });

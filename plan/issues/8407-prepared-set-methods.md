@@ -35,6 +35,8 @@ ES2025 list (675 files, main `def3469abf`, `prepared-census.mts --harness real`,
    `dynamic-collections.ts` to `dynamic-collection-entries.ts`, which both modules use.
 3. **The argument's loop** is `forEachIteratorValue` with #8358's `stop`, which closes the iterator of a predicate that
    ends early. No new runtime contract: a new Set is `create-collection`, the receiver's size its native getter.
+   `difference` walks the answer, its copy of the receiver's entries (§24.2.4.5: "Let e be resultSetData[index]"), so a
+   `has` that changes the receiver does not change what is asked. The other methods walk the live receiver.
 4. **Reach.** A Set passed as the argument answers `has` and `keys` as values, so a program that names one of the seven
    holds those built-ins and the collection iterators (`source-plain-objects.ts`).
 
