@@ -1300,6 +1300,7 @@ export function requireCompletedNativeRuntimeSlots(
                 wordDispatch: intrinsicIndex("js.object.try-ascii-token-region"),
                 arrayScan: intrinsicIndex("js.object.try-array-backward-mask-scan"),
                 arrayTail: intrinsicIndex("js.object.try-array-tail-read"),
+                indexRead: intrinsicIndex("js.object.try-array-index-read"),
                 ...(k.indexKeys && {
                   indexKeys: {
                     arrayType: k.indexKeys.indexCache.type.typeIndex,

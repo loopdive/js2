@@ -2844,6 +2844,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/packed-array-storage.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/packed-arrays.ts",
       "state": "clean",
       "layer": "backend-wasmgc"

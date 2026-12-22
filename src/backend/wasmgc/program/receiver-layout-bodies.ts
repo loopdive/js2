@@ -55,6 +55,7 @@ export interface NativeReceiverSlots {
     readonly wordDispatch?: number;
     readonly arrayScan?: number;
     readonly arrayTail?: number;
+    readonly indexRead?: number;
     readonly indexKeys?: { readonly arrayType: number; readonly global: number };
     readonly tailLengthKey?: number;
     readonly scopeGuard?: number;
@@ -116,6 +117,7 @@ export interface NativeReceiverSlots {
     readonly frontier: number;
     readonly indexKey: number;
     readonly absences: readonly Instr[];
+    readonly normalParents: readonly Instr[];
     readonly receiver: number;
     readonly links: readonly Instr[];
   };

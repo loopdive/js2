@@ -12,6 +12,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import {
+  indexRead,
   stackGet,
   stackDefine,
   stackPop,
@@ -262,6 +263,8 @@ export function compactRecords<M extends PhysicalModuleStorage>(
     functions[push] = packedPush(functions[push]!, slots, packed);
     functions.push(expandPacked(slots, packed));
     functions[getter] = stackGet(functions[getter]!, slots, packed);
+    const read = slots.cursor?.indexRead;
+    if (read !== undefined) functions[read] = indexRead(functions[read]!, slots, packed);
     if (slots.arrayDefine !== undefined)
       functions[slots.arrayDefine] = stackDefine(functions[slots.arrayDefine]!, slots, packed);
     const pop = slots.descriptorWriters?.pop;

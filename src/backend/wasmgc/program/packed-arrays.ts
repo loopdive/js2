@@ -1,12 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import {
+  counterLoopInstrs,
+  exactUnsignedIndex,
   i32Const as n,
   ifEmpty,
   localGet as get,
   localSet as set,
+  localSlotTable,
   localTee as tee,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { freshOrdinaryDataEntry } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY as capacity } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -20,34 +22,29 @@ import type { Instr } from "../../../wasm/model/instructions.js";
 import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { field, store, nil, nullable } from "./compact-record-storage.js";
+import {
+  type Packed,
+  base,
+  packedArrayGuard,
+  publishCount,
+  slots,
+  spilledVector,
+  vec,
+  vectorSlot,
+} from "./packed-array-storage.js";
 
-// Count includes the non-enumerable length. Holes, descriptor edits and overflow
-// require a dictionary. No user value, including null, can mean an empty slot.
-const slots = [0, 1, 2, 3];
+export { type Packed, packedPush } from "./packed-array-storage.js";
+
 const global = (index: number): Instr => ({ op: "global.get", index });
 const cast = (typeIdx: number): Instr => ({ op: "ref.cast", typeIdx });
 const miss: Instr = { op: "br_if", depth: 0 };
 const eqz: Instr = { op: "i32.eqz" };
 const absent: Instr = { op: "ref.is_null" };
-const base = Object.keys(O).length;
-const vectorSlot = base + slots.length;
 const dataFlags = flags.writable | flags.configurable | flags.enumerable;
 const ret: Instr = { op: "return" };
 const is = (typeIdx: number): Instr => ({ op: "ref.test", typeIdx });
 const block = (body: Instr[]): Instr => ({ op: "block", blockType: { kind: "empty" }, body });
-const vec = (p: Packed, local: number): Instr[] => [get(local), cast(p.dense), field(p.dense, vectorSlot)];
 const limit = SMALL_INDEX_KEY_COUNT;
-
-export interface Packed {
-  readonly type: number;
-  readonly dense: number;
-  readonly vector: number;
-  readonly expand: number;
-  readonly create: number;
-  readonly push: NonNullable<NativeReceiverSlots["arrayPush"]>;
-  readonly proof: NonNullable<NativeReceiverSlots["arrayProof"]>;
-  readonly length: number;
-}
 
 export function planPacked(s: NativeReceiverSlots, type: number, expand: number): Packed | undefined {
   const { arrayCreate: create, arrayPush: push, arrayProof: proof } = s;
@@ -63,6 +60,7 @@ export function planPacked(s: NativeReceiverSlots, type: number, expand: number)
     return;
   return { type, vector: type + 2, dense: type + 3, expand, create, push, proof, length: length.key };
 }
+
 export function packedType(parent: StructTypeDef, s: NativeReceiverSlots): StructTypeDef {
   return {
     kind: "struct",
@@ -75,67 +73,159 @@ export function packedType(parent: StructTypeDef, s: NativeReceiverSlots): Struc
     ],
   };
 }
-// Small numeric keys come from the initialized realm pool. No user code
-// runs during conversion. Publish the completed dictionary on the same object.
+
+// The count includes the non-enumerable length. For new Array(1) the
+// absent vector denotes a hole: length is one, but no index is readable.
+// A live vector with zero entries is an empty array after the last pop.
+function elementCount(s: NativeReceiverSlots): Instr[] {
+  return [get(0), cast(s.object), field(s.object, O.count), n(1), { op: "i32.sub" }];
+}
+
+function packedLength(s: NativeReceiverSlots, p: Packed): Instr[] {
+  return [
+    get(0),
+    is(p.dense),
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "i32" } },
+      then: [n(1), ...elementCount(s), ...vec(p, 0), absent, { op: "select" }],
+      else: elementCount(s),
+    },
+    { op: "ref.i31" },
+  ];
+}
+
+function hasSpill(s: NativeReceiverSlots): Instr[] {
+  return [get(0), cast(s.object), field(s.object, O.count), n(slots.length + 1), { op: "i32.gt_u" }];
+}
+
+// Use one table and one insertion loop for both vector layouts. The growing
+// vector doubles from a power of two, so twice its capacity also gives a
+// valid table mask with room for the length property.
+function prepareTable(
+  s: NativeReceiverSlots,
+  p: Packed,
+  { vector, mask, table }: { vector: number; mask: number; table: number },
+): Instr[] {
+  return [
+    n(capacity - 1),
+    set(mask),
+    get(0),
+    is(p.dense),
+    ifEmpty(
+      [
+        ...vec(p, 0),
+        set(vector),
+        get(0),
+        field(s.object, O.count),
+        n(capacity >>> 1),
+        { op: "i32.gt_u" },
+        ifEmpty([n(2 * limit - 1), set(mask)]),
+      ],
+      [
+        ...hasSpill(s),
+        ifEmpty([
+          ...spilledVector(p, 0),
+          tee(vector),
+          { op: "array.len" },
+          n(2),
+          { op: "i32.mul" },
+          n(1),
+          { op: "i32.sub" },
+          set(mask),
+        ]),
+      ],
+    ),
+    get(mask),
+    n(1),
+    { op: "i32.add" },
+    { op: "array.new_default", typeIdx: s.propMap },
+    set(table),
+  ];
+}
+
+// Small keys are prehashed. Each higher index first passed the prototype
+// lookup, which hashes the cached key before the frontier can advance.
+// No user code runs during conversion. Publish the completed table last.
 export function expandPacked(s: NativeReceiverSlots, p: Packed): WasmFunction {
   const { object, propMap, propEntry, hashedString } = s;
   const {
     length,
     push: { indexKey: key },
   } = p;
-  const entry = (id: Instr[], value: Instr[], seq: number | Instr, mask: Instr = n(capacity - 1)): Instr[] => [
+  const { at, locals } = localSlotTable(1, {
+    table: { name: "table", type: nullable(propMap) },
+    probe: { name: "probe", type: { kind: "i32" } },
+    key: { name: "key", type: nullable(hashedString) },
+    vector: { name: "vector", type: nullable(p.vector) },
+    ordinal: { name: "ordinal", type: { kind: "i32" } },
+    mask: { name: "mask", type: { kind: "i32" } },
+  });
+  const entry = (id: Instr[], value: Instr[], seq: number | Instr): Instr[] => [
     ...id,
     cast(hashedString),
-    tee(3),
+    tee(at.key),
     field(hashedString, HASHED_STRING_HASH_FIELD),
-    mask,
+    get(at.mask),
     { op: "i32.and" },
-    set(2),
-    ...findVacantPropertySlot(propMap, 1, 2, mask),
-    get(1),
-    get(2),
-    ...freshOrdinaryDataEntry(propEntry, [get(3)], value, seq === 0 ? flags.writable : dataFlags, seq),
+    set(at.probe),
+    ...findVacantPropertySlot(propMap, at.table, at.probe, get(at.mask)),
+    get(at.table),
+    get(at.probe),
+    ...freshOrdinaryDataEntry(propEntry, [get(at.key)], value, seq === 0 ? flags.writable : dataFlags, seq),
     { op: "array.set", typeIdx: propMap },
   ];
   return {
     name: "__materialize_packed",
     typeIdx: p.type + 1,
     exported: false,
-    locals: [
-      { name: "table", type: nullable(propMap) },
-      { name: "probe", type: { kind: "i32" } },
-      { name: "key", type: nullable(hashedString) },
-      { name: "vector", type: nullable(p.vector) },
-      { name: "ordinal", type: { kind: "i32" } },
-      { name: "mask", type: { kind: "i32" } },
-    ],
+    locals,
     body: [
-      get(0),
-      is(p.dense),
-      ifEmpty(expandDense(s, p, entry)),
-      n(capacity),
-      { op: "array.new_default", typeIdx: propMap },
-      set(1),
-      ...entry([global(length)], [get(0), field(object, O.count), n(1), { op: "i32.sub" }, { op: "ref.i31" }], 0),
-      ...slots.flatMap((i): Instr[] => [
-        get(0),
-        field(object, O.count),
-        n(i + 1),
-        { op: "i32.gt_u" },
-        ifEmpty([
-          ...entry([n(i), { op: "call", funcIdx: key }], [get(0), field(p.type, base + i)], i + 1),
+      ...prepareTable(s, p, at),
+      ...entry([global(length)], packedLength(s, p), 0),
+      get(at.vector),
+      absent,
+      ifEmpty(
+        slots.flatMap((i): Instr[] => [
           get(0),
-          nil(flags.noneHeap),
-          store(p.type, base + i),
+          field(object, O.count),
+          n(i + 1),
+          { op: "i32.gt_u" },
+          ifEmpty([
+            ...entry([n(i), { op: "call", funcIdx: key }], [get(0), field(p.type, base + i)], i + 1),
+            get(0),
+            nil(flags.noneHeap),
+            store(p.type, base + i),
+          ]),
         ]),
-      ]),
+        [
+          n(1),
+          set(at.ordinal),
+          ...counterLoopInstrs({
+            i: at.ordinal,
+            bound: [get(0), field(object, O.count)],
+            body: entry(
+              [get(at.ordinal), n(1), { op: "i32.sub" }, { op: "call", funcIdx: key }],
+              [get(at.vector), get(at.ordinal), n(1), { op: "i32.sub" }, { op: "array.get", typeIdx: p.vector }],
+              get(at.ordinal),
+            ),
+          }),
+          get(0),
+          is(p.dense),
+          ifEmpty(
+            [get(0), cast(p.dense), nil(p.vector), store(p.dense, vectorSlot)],
+            [get(0), nil(flags.noneHeap), store(p.type, base)],
+          ),
+        ],
+      ),
       get(0),
-      get(1),
+      get(at.table),
       store(object, O.props),
-      get(1),
+      get(at.table),
     ],
   };
 }
+
 export function packedAllocation(
   mod: PhysicalModuleStorage,
   fn: WasmFunction,
@@ -182,215 +272,10 @@ export function packedAllocation(
     ],
   };
 }
-export function packedPush(fn: WasmFunction, s: NativeReceiverSlots, p: Packed): WasmFunction {
-  const obj = s.object;
-  const { frontier, links, receiver } = p.proof;
-  const owner = 2 + fn.locals.length,
-    count = owner + 1;
-
-  const write = (i: number): Instr[] => {
-    const put = [get(owner), get(1), store(p.type, base + i)];
-    if (i === slots.length - 1) return put;
-    return [get(count), n(i + 1), { op: "i32.eq" }, ifEmpty(put, write(i + 1))];
-  };
-  return {
-    ...fn,
-    locals: [
-      ...fn.locals,
-      { name: "packed", type: nullable(p.type) },
-      { name: "elementsPlusLength", type: { kind: "i32" } },
-    ],
-    body: [
-      {
-        op: "block",
-        blockType: { kind: "empty" },
-        body: [
-          get(0),
-          { op: "ref.test", typeIdx: p.type },
-          eqz,
-          miss,
-          get(0),
-          cast(p.type),
-          tee(owner),
-          field(obj, O.props),
-          absent,
-          eqz,
-          miss,
-          get(owner),
-          field(obj, O.flags),
-          n(flags.arrayExotic),
-          { op: "i32.ne" },
-          miss,
-          global(s.state),
-          n(BUILTIN_REALM_INITIALIZED),
-          { op: "i32.ne" },
-          miss,
-          get(owner),
-          field(obj, O.count),
-          set(count),
-          get(owner),
-          is(p.dense),
-          ifEmpty(
-            [
-              ...vec(p, owner),
-              absent,
-              { op: "br_if", depth: 1 },
-              get(count),
-              n(limit),
-              { op: "i32.gt_u" },
-              { op: "br_if", depth: 1 },
-            ],
-            [
-              get(count),
-              n(slots.length),
-              { op: "i32.gt_u" },
-              { op: "br_if", depth: 1 },
-              get(count),
-              global(frontier),
-              { op: "i32.gt_u" },
-              { op: "br_if", depth: 1 },
-            ],
-          ),
-          get(owner),
-          set(receiver),
-          ...links,
-          // Only the vector arm may still need a live prototype check.
-          get(count),
-          global(frontier),
-          { op: "i32.gt_u" },
-          ifEmpty([
-            get(count),
-            n(1),
-            { op: "i32.sub" },
-            { op: "call", funcIdx: p.push.indexKey },
-            set(p.proof.indexKey),
-            ...p.proof.absences,
-          ]),
-          get(owner),
-          is(p.dense),
-          ifEmpty(
-            [...vec(p, owner), get(count), n(1), { op: "i32.sub" }, get(1), { op: "array.set", typeIdx: p.vector }],
-            write(0),
-          ),
-          ...publishCount(s, owner, [get(count), n(1), { op: "i32.add" }]),
-          get(count),
-          { op: "ref.i31" },
-          { op: "return" },
-        ],
-      },
-      ...fn.body,
-    ],
-  };
-}
-
-function publishCount(s: NativeReceiverSlots, at: number, count: Instr[]): Instr[] {
-  return [O.count, O.nextSeq].flatMap((f): Instr[] => [get(at), cast(s.object), ...count, store(s.object, f)]);
-}
-
-// A missing vector denotes the original hole in new Array(1). A live vector
-// with no elements represents an empty array after the last pop.
-function denseLength(s: NativeReceiverSlots, p: Packed): Instr[] {
-  return [
-    n(1),
-    get(0),
-    cast(s.object),
-    field(s.object, O.count),
-    n(1),
-    { op: "i32.sub" },
-    ...vec(p, 0),
-    absent,
-    { op: "select" },
-    { op: "ref.i31" },
-  ];
-}
-
-function expandDense(
-  s: NativeReceiverSlots,
-  p: Packed,
-  entry: (id: Instr[], value: Instr[], seq: number | Instr, mask: Instr) => Instr[],
-): Instr[] {
-  // Escaping holes and small literals need only the ordinary initial table.
-  const mask = get(6);
-  return [
-    n(capacity - 1),
-    n(2 * limit - 1),
-    get(0),
-    field(s.object, O.count),
-    n(capacity >>> 1),
-    { op: "i32.le_u" },
-    { op: "select" },
-    tee(6),
-    n(1),
-    { op: "i32.add" },
-    { op: "array.new_default", typeIdx: s.propMap },
-    set(1),
-    ...vec(p, 0),
-    set(4),
-    ...entry([global(p.length)], denseLength(s, p), 0, mask),
-    n(1),
-    set(5),
-    block([
-      {
-        op: "loop",
-        blockType: { kind: "empty" },
-        body: [
-          get(5),
-          get(0),
-          field(s.object, O.count),
-          { op: "i32.ge_u" },
-          { op: "br_if", depth: 1 },
-          ...entry(
-            [get(5), n(1), { op: "i32.sub" }, { op: "call", funcIdx: p.push.indexKey }],
-            [get(4), get(5), n(1), { op: "i32.sub" }, { op: "array.get", typeIdx: p.vector }],
-            get(5),
-            mask,
-          ),
-          get(5),
-          n(1),
-          { op: "i32.add" },
-          set(5),
-          { op: "br", depth: 0 },
-        ],
-      },
-    ]),
-    get(0),
-    cast(p.dense),
-    nil(p.vector),
-    store(p.dense, vectorSlot),
-    get(0),
-    get(1),
-    store(s.object, O.props),
-    get(1),
-    ret,
-  ];
-}
 
 const fullWord =
   dataFlags | flags.writableSpecified | flags.configurableSpecified | flags.enumerableSpecified | flags.hasValue;
-function guard(s: NativeReceiverSlots, p: Packed): Instr[] {
-  return [
-    get(0),
-    is(p.dense),
-    eqz,
-    miss,
-    get(0),
-    cast(s.object),
-    field(s.object, O.props),
-    absent,
-    eqz,
-    miss,
-    get(0),
-    cast(s.object),
-    field(s.object, O.flags),
-    n(flags.arrayExotic),
-    { op: "i32.ne" },
-    miss,
-    global(s.state),
-    n(BUILTIN_REALM_INITIALIZED),
-    { op: "i32.ne" },
-    miss,
-  ];
-}
+
 export function stackDefine(fn: WasmFunction, s: NativeReceiverSlots, p: Packed): WasmFunction {
   const keys = s.cursor?.indexKeys;
   if (!keys) return fn;
@@ -398,7 +283,7 @@ export function stackDefine(fn: WasmFunction, s: NativeReceiverSlots, p: Packed)
     ...fn,
     body: [
       block([
-        ...guard(s, p),
+        ...packedArrayGuard(s, p.dense),
         ...vec(p, 0),
         absent,
         eqz,
@@ -437,6 +322,7 @@ export function stackDefine(fn: WasmFunction, s: NativeReceiverSlots, p: Packed)
     ],
   };
 }
+
 export function stackPop(fn: WasmFunction, s: NativeReceiverSlots, p: Packed): WasmFunction {
   const i = 1 + fn.locals.length,
     item = i + 1;
@@ -449,7 +335,7 @@ export function stackPop(fn: WasmFunction, s: NativeReceiverSlots, p: Packed): W
     ],
     body: [
       block([
-        ...guard(s, p),
+        ...packedArrayGuard(s, p.dense),
         get(0),
         cast(s.object),
         field(s.object, O.count),
@@ -478,12 +364,43 @@ export function stackPop(fn: WasmFunction, s: NativeReceiverSlots, p: Packed): W
   };
 }
 
+// The bounds check excludes the original hole before either vector is read.
+export function indexRead(fn: WasmFunction, s: NativeReceiverSlots, p: Packed): WasmFunction {
+  const index = 2 + fn.locals.length;
+  const read = (vector: Instr[]): Instr[] => [...vector, get(index), { op: "array.get", typeIdx: p.vector }, ret];
+  return {
+    ...fn,
+    locals: [...fn.locals, { name: "packedIndex", type: { kind: "i32" } }],
+    body: [
+      block([
+        ...packedArrayGuard(s, p.type),
+        ...exactUnsignedIndex(1, index, miss),
+        get(index),
+        ...elementCount(s),
+        { op: "i32.ge_u" },
+        miss,
+        get(0),
+        is(p.dense),
+        ifEmpty(read(vec(p, 0))),
+        ...hasSpill(s),
+        ifEmpty(read(spilledVector(p, 0))),
+        ...slots.flatMap((i): Instr[] => {
+          const value = [get(0), cast(p.type), field(p.type, base + i), ret];
+          if (i === slots.length - 1) return value;
+          return [get(index), n(i), { op: "i32.eq" }, ifEmpty(value)];
+        }),
+      ]),
+      ...fn.body,
+    ],
+  };
+}
+
 export function stackGet(fn: WasmFunction, s: NativeReceiverSlots, p: Packed): WasmFunction {
   return {
     ...fn,
     body: [
       block([
-        ...guard(s, p),
+        ...packedArrayGuard(s, p.type),
         get(1),
         is(s.hashedString),
         eqz,
@@ -495,7 +412,7 @@ export function stackGet(fn: WasmFunction, s: NativeReceiverSlots, p: Packed): W
         { op: "ref.eq" },
         eqz,
         miss,
-        ...denseLength(s, p),
+        ...packedLength(s, p),
         ret,
       ]),
       ...fn.body,

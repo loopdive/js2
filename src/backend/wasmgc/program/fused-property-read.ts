@@ -550,6 +550,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage & { invocation
       outlineBuiltinArms(inlined, builtinIdentity),
       layout,
       helper,
+      slots.get,
       result.compactFields?.layout.packed?.type,
     );
     const p = result.compactFields?.layout.packed;
