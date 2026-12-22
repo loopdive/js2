@@ -37,11 +37,11 @@ import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { lazyIteratorMethodId } from "../../runtime/contracts/native-realm-catalog.js";
-import { LAZY_ITERATOR_METHODS } from "../../runtime/contracts/iterator-objects.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
   ITERATOR_PROTOTYPE_ITERATOR_ID,
+  LAZY_ITERATOR_METHODS,
+  lazyIteratorMethodId,
   STRING_ITERATOR_ID,
   BIGINT_ID,
   SYMBOL_ID,
@@ -144,8 +144,10 @@ type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId)
  * without one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
-  [realmMethodId("Math", "pow"), (b, call, r) => mathFixed(b, call, "math.pow", r)],
-  [realmMethodId("Math", "log"), (b, call, r) => mathFixed(b, call, "math.log", r)],
+  ...(["pow", "log", "atan2"] as const).map((name): [string, Algorithm] => [
+    realmMethodId("Math", name),
+    (b, call, r) => mathFixed(b, call, name, r),
+  ]),
   ...MATH_EXTREMA_NAMES.map((name): [string, Algorithm] => [
     realmMethodId("Math", name),
     (b, call, r) => mathExtrema(b, call, name, r),
