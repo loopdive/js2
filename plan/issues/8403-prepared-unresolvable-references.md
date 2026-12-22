@@ -1,9 +1,10 @@
 ---
 id: 8403
 title: "Unresolvable identifier references resolve through the global object on the Prepared path"
-status: in-progress
+status: done
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
@@ -121,4 +122,37 @@ on the same base before the change (see Results).
 
 ## Results
 
-_Filled in with the after-measurement._
+Scoped standalone IR runs (`TEST262_COMPILER_PATH=ir`, `TEST262_TARGET=standalone`,
+quickjs evaluator, `COMPILER_POOL_SIZE=2`), test262 corpus b363f29d3c, result
+files under `benchmarks/results/` of the lane's worktrees (not committed):
+
+| Set | Before | After |
+|---|---|---|
+| Cluster `C-unresolvable-refs` (9 files, all ES5) | 0 pass, 9 `compile_error`: main 14342e0bf5, run `ures-base` (2026-12-22 01:39) | **9 pass**: 35d9c45f0f (branch merged with main c5609537b1), run `ures-r2-after` (2026-12-22 03:52) |
+| Neighbours: the ES5 + ES2015 files of `language/expressions/{grouping,new,call}` and `language/types`, 100 of `language/statements/function` (304 files) | 223 pass: main 23f541439f, run `ures-nb-base2` (2026-12-22 02:30–02:57) | **231 pass**, no pass → not-pass: run `ures-r2-after` |
+
+The eight neighbour gains are the seven cluster files the set contains plus
+`statements/function/name.js` (`compile_timeout` → pass). Two other rows moved
+under load (the box ran at load 20–30 during both runs), neither from a pass:
+`expressions/call/tco-member-args.js` fail → `compile_timeout`,
+`types/reference/put-value-prop-base-primitive-realm.js` `compile_timeout` → fail.
+
+Unit tests, each file alone (`VITEST_MAX_FORKS=1`): `issue-8403-prepared-unresolvable-references` 6/6,
+`issue-7471-prepared-delete` 39/39, `issue-7354-o5-for-in` 28/28,
+`issue-7932-prepared-arraybuffer-dataview` 6/6.
+
+JS-host lane output: eight programs, one per changed arm (`delete y`, a
+`for (p in o)` head nothing binds, `new undefined`, `undefined()`,
+`new missingCtor(1)`, `typeof document`, a function-level implicit global, a
+control), compiled on the default target by main c5609537b1 and by the branch, as
+JS and as TS: 16 of 16 rows byte-identical. `scripts/byte-diff-corpus.mts --corpus sample` (`STRIDE=200`, 320 compiles per tree: 26 examples on default and wasi, 268 test262 files on default), main c5609537b1 vs the branch: IDENTICAL, 255 identical binaries, 0 rows differ, 0 crash rows, 0 order-dependent rows.
+
+Gates at 35d9c45f0f against origin/main c5609537b1: LOC budget (net +26 LOC over
+7 files, `src/ir/from-ast.ts` ±0), function budget, coercion sites, oracle
+ratchet, dead exports, compiler-boundaries inventory: all OK.
+
+Code quality: no site lists identifier-read kinds beyond `readsGlobalValue`; the
+by-name `callsGlobalObjectProperty` and the `readsScriptVarProperty` clause of
+`lowerNewExpression` are gone; `isUnheldGlobalName` keeps its in-file uses. The
+adversarial review with fresh context is still to be run and recorded in the PR
+before its hold is released.
