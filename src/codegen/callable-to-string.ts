@@ -45,8 +45,6 @@
 import { NATIVE_FUNCTION_SOURCE } from "../shared/contracts/native-function-source.js";
 import type { ts } from "../ts-api.js";
 
-export { NATIVE_FUNCTION_SOURCE };
-
 /**
  * True when the checker says this value is callable or constructable — the
  * §20.2.3.5 domain. `any`/`unknown` answer `false` (no signatures), so an

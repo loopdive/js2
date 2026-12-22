@@ -24,6 +24,15 @@ describe("#8631 — the source text of a built-in function", () => {
       "a toString of its own",
       `var f = Math.min; f.toString = function () { return "mine"; }; var out = "" + f + frame("" + Math.max);`,
     ],
+    [
+      "a toString inherited from another constructor",
+      `Error.toString = function () { return "mine"; }; Object.prototype.a = 1; var out = "" + TypeError;`,
+    ],
+    [
+      "a toString written on Function.prototype without its name",
+      `Object.getPrototypeOf(Math.max).toString = function () { return "all"; }; Object.prototype.a = 1;
+       var out = "" + Math.max;`,
+    ],
   ])("answers as node for %s", async (_name, body) => {
     await agreesWithNode(FRAME + body, true, runnerOptions());
   });
@@ -39,6 +48,7 @@ describe("#8631 — the source text of a built-in function", () => {
       "where the program may delete Function.prototype's toString",
       `var o = { a: 1 }; delete o.a; var out = "" + Error;`,
     ],
+    ["where it names Reflect", `var r = Reflect; var out = "" + Error;`],
   ])("keeps the abort %s", async (_name, source) => {
     await abortsAtRunTime(source, runnerOptions(), UNKNOWN_TEXT);
   });

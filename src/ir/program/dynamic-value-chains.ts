@@ -28,6 +28,8 @@ import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-s
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, tagAnswer } from "./dynamic-builtin-methods.js";
+import { whereSourceClosure } from "./dynamic-function-operations.js";
+import { keyPathReaches, unmodelledKeyPath } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BIGINT_ABORT, bigintText } from "./dynamic-bigint.js";
 import { SYMBOL_CONVERSION, exoticToPrimitive } from "./dynamic-symbol.js";
@@ -410,6 +412,7 @@ const SOURCE_TEXT = {
 } as const;
 const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Symbol";
 const DATE_TO_PRIMITIVE = "ToPrimitive of a Date: Date.prototype's conversions, which the realm lacks";
+const PARTIAL_FUNCTION = "ToPrimitive of a built-in function whose own properties the realm does not all know";
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create may leave a chain without the root";
 
@@ -448,21 +451,17 @@ export function conversionBuilders(
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
       // ToNumber reads any source text as NaN; ToString and `+` need the text itself. (#8631) A built-in's is the
-      // NativeFunction text. A program that may delete Function.prototype's `toString`, which the realm lacks, would
-      // read the next one on the chain.
+      // NativeFunction text, but where the program may delete Function.prototype's `toString` (Reflect's too): the
+      // realm lacks it, so cannot tell.
       sourceText: (r: IrValueId) => {
         if (hint === "number") return boxedNaN(instr, r);
         const unknown: Arm = (s) => builders.abort(instr, SOURCE_TEXT[hint], s);
         if (program.objects.deletes || holdsFamily(program, "reflect")) return unknown(r);
-        const fromSource = fresh();
         const native: Arm = (s) => {
           const string = fresh();
           return [text(NATIVE_FUNCTION_SOURCE, string), carried(string, s)];
         };
-        return [
-          realmCall("js.object.has-source-closure-layout", [value], fromSource),
-          branch(fromSource, unknown, native, r, CARRIER),
-        ];
+        return whereSourceClosure({ fresh, branch }, value, unknown, native)(r);
       },
       unsupported: (r: IrValueId) => builders.abort(instr, DATE_TO_PRIMITIVE, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
@@ -475,8 +474,15 @@ export function conversionBuilders(
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       ...(holdsFamily(program, "object")
         ? {
-            hasOwn: (object: IrValueId, key: IrValueId, r: IrValueId) =>
-              builders.selectorCall("js.object.has-own", [object, key], 0, r),
+            functionMethod:
+              (callee: IrValueId, key: IrValueId, held: Arm, absent: Arm): Arm =>
+              (r) => {
+                const partial = unmodelledKeyPath(builders, instr, callee, key, false);
+                const walk = keyPathReaches(builders, callee, FUNCTION_PROTOTYPE_ID, key);
+                const known: Arm = (s) => [...walk.instrs, branch(walk.precedes, absent, held, s, CARRIER)];
+                const unknown: Arm = (s) => builders.abort(instr, PARTIAL_FUNCTION, s);
+                return [...partial.instrs, branch(partial.unmodelled, unknown, known, r, CARRIER)];
+              },
           }
         : program.objects.createsFromPrototype
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
@@ -495,9 +501,6 @@ export function conversionBuilders(
                   tagAnswer(builders, program, instr, object, ["object"])(r),
               }
             : {}),
-      ...(holdsFamily(program, "function")
-        ? { functionPrototype: (r: IrValueId) => builders.realmIntrinsic(FUNCTION_PROTOTYPE_ID, r) }
-        : {}),
       ...(holdsFamily(program, "date")
         ? {
             isDate: (object: IrValueId, r: IrValueId) =>

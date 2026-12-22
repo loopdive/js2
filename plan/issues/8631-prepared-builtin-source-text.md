@@ -34,10 +34,13 @@ of `assert.throws`, which appends a space to it.
 - `sourceText` in `conversionBuilders` (`src/ir/program/dynamic-value-chains.ts`) asks the realm whether the function
   is a source closure (`js.object.has-source-closure-layout`, which exists) and answers the NativeFunction text where
   it is not.
-- The text is the one legacy answers, `function () { [native code] }`. Its two copies (`src/codegen/`, `src/runtime/`)
-  become one constant in `src/shared/contracts/native-function-source.ts`.
-- A program that may delete a property keeps the abort: the realm lacks Function.prototype's `toString`, so it cannot
-  tell a deleted one from the original.
+- A function's `toString` is looked up on its whole chain up to Function.prototype (`keyPathReaches`), not only on the
+  function and Function.prototype: with an answer behind it instead of an abort, a `toString` inherited from another
+  constructor (`TypeError` from `Error`) or written on a Function.prototype the source does not name must be found.
+- The text is the one legacy answers, `function () { [native code] }`. Its four copies (three in `src/codegen/`, one in
+  `src/runtime/`) become one constant in `src/shared/contracts/native-function-source.ts`.
+- A program that may delete a property, by `delete` or by Reflect, keeps the abort: the realm lacks
+  Function.prototype's `toString`, so it cannot tell a deleted one from the original.
 
 **Not here:** the text of a source function (#8327, PR 8394, which edits the same arm; its "no text recorded" case is
 the place for this question then); `f.toString()` as a call; and constructors whose own properties the realm does not
