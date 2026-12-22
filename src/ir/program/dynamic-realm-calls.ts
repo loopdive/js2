@@ -264,6 +264,11 @@ export const EVALUATED_KEY_HELPER = "__ir_evaluated_key";
 export const CLASS_HERITAGE_HELPER = "__ir_class_heritage";
 export const SUPER_CONSTRUCT_HELPER = "__ir_super_construct";
 export const DERIVED_RESULT_HELPER = "__ir_derived_result";
+/**
+ * (#8383) The front end's helper symbol of a rest parameter's value (`arguments-object.ts`): a new Array of an
+ * argument vector's arguments from an index on (`dynamic-array-like.ts`).
+ */
+export const ARGUMENT_ARRAY_HELPER = "__ir_argument_array";
 
 /**
  * The front end's helper symbols of CopyDataProperties (`copy-data-properties.ts`, an object spread or an object rest
