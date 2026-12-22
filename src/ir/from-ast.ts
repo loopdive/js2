@@ -13211,7 +13211,7 @@ function lowerCompoundAssignment(
   }
   const immutable = immutableWriteReference(id, cx);
   if (immutable) {
-    refuseFunctionTextAddition(id, compoundOp, cx);
+    refuseFunctionTextAddition(id, compoundOp, cx.checker && checkerOracleOf(cx.checker), cx.funcName);
     return lowerCarrierCompound(id, compoundOp, rhs, immutable, cx).updated;
   }
   if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id)) {

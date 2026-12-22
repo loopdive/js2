@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** (#8466) The write to an immutable binding: a `const`, a class's name inside its body, a function expression's own name. */
-import { checkerOracleOf } from "../../checker/oracle.js";
+import type { TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import { immutableBindingOf } from "../bindings/const-binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -43,15 +43,15 @@ export function immutableReference(id: ts.Identifier, host: ImmutableReferenceHo
 export function refuseFunctionTextAddition(
   id: ts.Identifier,
   operator: ts.SyntaxKind,
-  cx: { readonly checker?: ts.TypeChecker; readonly funcName: string },
+  oracle: TypeOracle | undefined,
+  funcName: string,
 ): void {
-  if (operator !== ts.SyntaxKind.PlusEqualsToken || !cx.checker) return;
+  if (operator !== ts.SyntaxKind.PlusEqualsToken || !oracle) return;
   // The checker gives the written name itself no type.
-  const oracle = checkerOracleOf(cx.checker);
   const declaration = oracle.valueDeclarationOf(id);
   if (declaration && (ts.isClassLike(declaration) || oracle.typeFactOf(declaration).kind === "function"))
     demoteToLegacy(
       "compound-assign-unsupported",
-      `ir/from-ast: += on the function "${id.text}" reads its source text (${cx.funcName})`,
+      `ir/from-ast: += on the function "${id.text}" reads its source text (${funcName})`,
     );
 }
