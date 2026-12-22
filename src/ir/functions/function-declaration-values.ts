@@ -31,6 +31,7 @@ import type { IrDirectCallSignature, ModuleBindingGlobal } from "../ast-lowering
 import { takeNewTarget } from "./this-binding.js";
 import { isMetaPropertyName } from "../../shared/new-target-reads.js";
 import { IrFunctionBuilder } from "../builder.js";
+import type { IrFuncRef } from "../core/value-references.js";
 import { irRuntimeFuncRef, irUnitFuncRef } from "../callable-bindings.js";
 import type { IrBindingId, IrSourceId, IrUnitId } from "../identity.js";
 import { liftFunction, type LiftedFunctionHost } from "./lifted-helper-function.js";
@@ -46,8 +47,7 @@ import { irTypeIsBoolean } from "../core/types.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { annexBDeclaringRange, annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { primitiveSignature } from "../../frontend/function-export-signature.js";
-import { isClassDefinition } from "../../shared/class-syntax.js";
-import { constructorUnitDeclaration } from "../../shared/class-field-syntax.js";
+import { findConstructorImplementation, isClassDefinition, type ClassPlacement } from "../../shared/class-syntax.js";
 import { functionInstanceName } from "../../shared/named-evaluation.js";
 import { REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIf } from "../realm/throw-type-error.js";
@@ -275,6 +275,7 @@ export function declarationValueBindings(
  * trampoline calls with its own arguments, that unit's contract, and the trampoline's name. A class whose constructor
  * has no code calls no unit: its [[Construct]] answers the new object (§10.2.2 step 10), so the trampoline answers
  * `undefined`. (#7844) A unit whose contract leads with `new.target` (`leadingNewTarget`) gets the trampoline's take.
+ * (#8336) A class with fields also has the units that define them, `initializers` (`class-initializers.ts`).
  */
 export interface SourceCallableUnit {
   readonly declaration:
@@ -284,13 +285,14 @@ export interface SourceCallableUnit {
     | ts.ClassLikeDeclaration;
   readonly unit: { readonly id: IrUnitId; readonly name: string } | undefined;
   readonly contract: UnitContract;
+  readonly initializers?: Partial<Record<ClassPlacement, IrFuncRef>>;
   readonly label: string;
 }
 
 /** The part of a unit's direct-call signature a function object's trampoline calls it with. */
 type UnitContract = Pick<
   IrDirectCallSignature,
-  "params" | "returnType" | "leadingNewTarget" | "leadingFunctionObject" | "leadingDerivedFrame" | "leadingInstance"
+  "params" | "returnType" | "leadingNewTarget" | "leadingFunctionObject" | "leadingDerivedFrame"
 >;
 const NO_UNIT: UnitContract = Object.freeze({ params: [], returnType: null });
 
@@ -322,23 +324,34 @@ type UnitContracts = ReadonlyMap<IrUnitId, UnitContract>;
  * contract the trampoline cannot carry (a typed parameter) refuses by name; a class member's is all-dynamic.
  */
 export function sourceCallableUnit(
-  identity: Pick<IrPlanningIdentityContext, "unitIdByDeclaration" | "terminalByUnitId">,
+  identity: Pick<
+    IrPlanningIdentityContext,
+    "unitIdByDeclaration" | "terminalByUnitId" | "classInitializersByDeclaration"
+  >,
   signatures: UnitContracts,
   declaration: SourceCallableUnit["declaration"],
 ): SourceCallableUnit {
-  const code = ts.isClassLike(declaration) ? constructorUnitDeclaration(declaration) : declaration;
-  const unitId = identity.unitIdByDeclaration.get(code);
-  // An implicit constructor without code (no instance field) is no terminal unit: its class calls none.
-  const codeless = ts.isClassLike(code) && unitId !== undefined && !identity.terminalByUnitId.has(unitId);
-  const unit =
-    unitId && !codeless ? { id: unitId, name: identity.terminalByUnitId.get(unitId)!.displayName } : undefined;
+  const code = ts.isClassLike(declaration) ? findConstructorImplementation(declaration) : declaration;
+  const unitId = code && identity.unitIdByDeclaration.get(code);
+  const unit = unitId && { id: unitId, name: identity.terminalByUnitId.get(unitId)!.displayName };
   const contract = unit ? signatures.get(unit.id)! : NO_UNIT;
   if (ts.isFunctionDeclaration(declaration) && contract.params.some((type) => type.kind !== "dynamic"))
     refuse(declaration, "has a typed parameter");
   const label = ts.isFunctionDeclaration(declaration)
     ? valueBindingName(declaration)
     : (unit?.name ?? `${declaration.name?.getText() ?? "class"}_new`);
-  return { declaration, unit, contract, label };
+  const initializers = identity.classInitializersByDeclaration.get(declaration);
+  const initializer = (placement: ClassPlacement) => {
+    const id = initializers?.[placement];
+    return id && irUnitFuncRef({ unitId: id, name: identity.terminalByUnitId.get(id)!.displayName });
+  };
+  return {
+    declaration,
+    unit,
+    contract,
+    label,
+    ...(initializers && { initializers: { instance: initializer("instance"), static: initializer("static") } }),
+  };
 }
 
 /** A home as the source producer lists its globals. */
@@ -363,7 +376,7 @@ export function declarationValues(
   checker: ts.TypeChecker,
   declarations: readonly ValueDeclaration[],
   startup: readonly IrModuleInitPlan[],
-  identity: Pick<IrPlanningIdentityContext, "unitIdByDeclaration" | "terminalByUnitId" | "sourceIdBySourceFile">,
+  identity: Parameters<typeof sourceCallableUnit>[0] & Pick<IrPlanningIdentityContext, "sourceIdBySourceFile">,
   signatures: UnitContracts,
   diagnostic: IrPlanningDiagnosticOwner,
 ): readonly DeclarationValue[] {
@@ -497,8 +510,9 @@ export function dynamicFunctionObject(
  * and an observer declaration's, first takes [[Construct]]'s record (`takeNewTarget`): a class throws without one
  * (`throwUnlessConstructed`), and a unit that leads with `new.target` receives it. (#8124) A unit that leads with its
  * function object (a generator method) receives `__self`. (#8167) A derived class's runs its [[Construct]] over the
- * heritage it holds (`derived-constructors.ts`). (#8336) A class's implicit constructor receives the object it
- * defines the fields of: the receiver, or the answer of a derived class's `super(...args)`, which is the call's.
+ * heritage it holds (`derived-constructors.ts`). (#8336) As a class's [[Construct]] it runs the instance initializer
+ * unit too: on a base class's receiver before the constructor's code, on the answer of an implicit constructor's
+ * `super(...args)`; an explicit derived constructor runs it itself (`derivedSuperCall`).
  */
 function liftTrampoline(
   cx: FunctionValueHost,
@@ -513,16 +527,19 @@ function liftTrampoline(
       ts.isClassLike(declaration) || contract.leadingNewTarget ? takeNewTarget(builder, self!) : undefined;
     if (ts.isClassLike(declaration)) throwUnlessConstructed(builder, newTarget!, declaration);
     const heritage = derived ? builder.emitClosureCap(self!, 0, DYNAMIC) : undefined;
-    if (!value.unit) return [heritage ? defaultDerivedConstruction(builder, heritage) : builder.emitDynUndefined()];
+    const initializer = value.initializers?.instance;
+    const initialize = (instance: IrValueId) => initializer && builder.emitCall(initializer, [instance], null);
+    if (initializer && !derived) initialize(builder.emitDynCurrentThis(true));
+    if (!value.unit) {
+      if (heritage === undefined) return [builder.emitDynUndefined()];
+      const instance = defaultDerivedConstruction(builder, heritage);
+      initialize(instance);
+      return [instance];
+    }
     const target = irUnitFuncRef({ unitId: value.unit.id, name: value.unit.name });
     const call = (leading: readonly IrValueId[]) =>
       intoCarrier(builder, builder.emitCall(target, [...leading, ...args], contract.returnType), contract.returnType);
-    if (contract.leadingInstance) {
-      const instance = heritage ? defaultDerivedConstruction(builder, heritage) : builder.emitDynCurrentThis(true);
-      const completion = call([instance]);
-      return [heritage ? instance : completion];
-    }
-    if (heritage) return [derivedConstruction(builder, heritage, call)];
+    if (heritage !== undefined) return [derivedConstruction(builder, heritage, call)];
     const leading = contract.leadingNewTarget
       ? [newTarget!]
       : contract.leadingFunctionObject

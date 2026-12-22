@@ -1,5 +1,4 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { unitCodeRoots } from "../../shared/class-field-syntax.js";
 import { ts } from "../typescript.js";
 import { isCurrentCompilerLibrarySourceFile } from "../../checker/index.js";
 
@@ -26,10 +25,10 @@ export function isDirectObjectCreateNullCall(call: ts.CallExpression): boolean {
 export function prepareObjectCreateResolver(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+  declaration: ts.FunctionLikeDeclaration | readonly ts.Node[],
 ): { readonly preparedObjectCreateCall: (call: ts.CallExpression) => "null" | undefined } {
   const files = [...sourceFiles];
-  const roots = unitCodeRoots(declaration);
+  const roots = "kind" in declaration ? [declaration] : [...declaration];
   const calls = new WeakSet<ts.CallExpression>();
   const sourceNodes = new WeakSet<ts.Node>();
   const ambient = checker.resolveName("Object", undefined, ts.SymbolFlags.Value, false);

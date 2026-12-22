@@ -1,13 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8336 — on the standalone Prepared path a class's public fields are defined: an instance field by the class's
-// constructor unit (at its entry for a base class, before its parameters are bound, and where `super(…)` returns for a
-// derived one; the implicit constructor of a class without a `constructor` is that unit), a static field where the
-// class is evaluated, after every method, with the class as its initializer's `this`. A field is an own data property
-// made by [[DefineOwnProperty]], so no inherited setter runs. An instance field's computed key, a private name, an
-// auto-accessor, a `super` or direct `eval` in an initializer and a static block stay refused at select. Each compile
-// takes seconds, so the sub-checks are batched.
+// #8336 — on the standalone Prepared path a class's public fields are defined by units of the class's own: its
+// instance initializer, which [[Construct]] runs before a base constructor's code and where `super(…)` returns in a
+// derived one, and its static initializer, which runs once every element exists and the class's binding holds it. Each
+// unit is strict and sees the class's scope with a `this`, nothing of the constructor's. A field is an own data
+// property made by [[DefineOwnProperty]], so no inherited setter runs. An instance field's computed key, a private
+// name, an auto-accessor, a `super` or direct `eval` in an initializer and a static block stay refused at select. Each
+// compile takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
+import { ts } from "../src/ts-api.js";
+import { buildIrUnitInventory } from "../src/ir/identity.js";
+import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
+import { createPreparedSourceMapProjector } from "../src/ir/prepared-program/program-source.js";
+import { sourceInput } from "./helpers/typed-program-fixtures.js";
 import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -62,6 +67,36 @@ var d = new D();
 class N { static name = "own"; static length = 7; }
 var out = [String(D.x), String(d.y), d.nt === D, N.name, N.length].join();`,
   ],
+  [
+    "an initializer sees the class's scope, not the constructor's parameters, locals or `catch` binding",
+    `var x = "outer", w = "unwritten", e = "outerE";
+class A { y = x; f = () => x; t = typeof local; z = (w = "written"); constructor(x, w) { let local = 1; this.p = x + w; } }
+class B { constructor(v) { this.v = v; } }
+class D extends B { y = x; g = e; constructor(x) { let v = 2; try { throw 1; } catch (e) { super(x + v + e); } } }
+var a = new A("param", "!"), d = new D("p");
+var out = [a.y, a.f(), a.t, a.z, w, a.p, d.y, d.g, d.v].join();`,
+  ],
+  [
+    "a constructor that never mentions `this`, base and derived, and one super() per branch",
+    `class A { x = 1; constructor() {} }
+class B extends A { y = this.x + 1; constructor(c) { if (c) super(); else { super(); } } }
+var out = [new A().x, new B(true).y, new B(false).y].join();`,
+  ],
+  [
+    "initializers, computed keys and heritage are strict code in a sloppy script",
+    `var r = [], frozen = Object.freeze({ p: 1 });
+function attempt(f) { try { f(); r.push("none"); } catch (e) { r.push(e.constructor.name); } }
+class I { x = (frozen.p = 2); }
+class U { x = (undeclared1 = 2); }
+class T { static x = (function () { return this === undefined; })(); }
+attempt(() => new I()); attempt(() => new U());
+try { var S = class { static x = (frozen.p = 2); }; r.push("none"); } catch (e) { r.push(e.constructor.name); }
+try { var K = class { static [(frozen.p = 2)] = 1; }; r.push("none"); } catch (e) { r.push(e.constructor.name); }
+try { var M = class { [(frozen.p = 2)]() {} }; r.push("none"); } catch (e) { r.push(e.constructor.name); }
+try { var H = class extends (frozen.p = 2, Object) {}; r.push("none"); } catch (e) { r.push(e.constructor.name); }
+r.push(T.x, frozen.p);
+var out = r.join();`,
+  ],
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
 it.each([
@@ -79,14 +114,48 @@ it.each([
     "class C { static [(() => 'x')()] = 1; }",
     "has a computed key that makes a function",
   ],
-  [
-    "instance fields of a derived class whose constructor calls super() at two sites",
-    "class B {}\nclass C extends B { x = 1; constructor(a) { if (a) super(); else super(); } }\nnew C();",
-    "has an instance field of a derived class whose constructor has more than one `super(…)` call",
-  ],
   ["a static block", "class C { static x = 1; static { C.x = 2; } }", "static block"],
 ])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),
   SLOW,
 );
+
+it(
+  "links a derived class whose heritage is the first value its startup chunk makes",
+  async () => {
+    // A chunk of module-init holds 16 statements that run code, so `Q` opens the second one, with value id 0.
+    const fill = Array.from({ length: 14 }, (_, index) => `log.push(${index});`).join("\n");
+    const body = `var log = [];\nclass P { m() { return 7; } static s() { return 8; } }\n${fill}\nclass Q extends P {}\nvar out = new Q().m() + "," + Q.s();`;
+    await agreesWithNode(body, true, runnerOptions());
+  },
+  SLOW,
+);
+
+it("gives a class's field initializers units of their own, which a source map projects", () => {
+  const text = "class C { x = 1; static y = 2; constructor() {} }\nclass D { m() {} }\nnew C();";
+  const { sourceFiles, entrySource, checker } = sourceInput({ "./entry.ts": text });
+  const units = (classInitializerUnits: boolean) =>
+    buildIrUnitInventory(sourceFiles, { entrySource, checker, classInitializerUnits });
+  const initializerKinds = ["class-instance-initializer", "class-static-initializer"];
+  const inventory = units(true);
+  const made = inventory.terminalUnits.filter((unit) => initializerKinds.includes(unit.kind));
+  expect(made.map((unit) => unit.kind).sort()).toEqual(initializerKinds);
+  expect(units(false).allUnits.some((unit) => initializerKinds.includes(unit.kind))).toBe(false);
+
+  const node = entrySource.statements[0] as ts.ClassDeclaration;
+  const identity = buildIrPlanningIdentityContext(inventory);
+  const initializers = identity.classInitializersByDeclaration.get(node)!;
+  const owner = (member: ts.ClassElement) =>
+    identity.unitByUnitId.get(identity.unitIdByDeclaration.get(member)!)!.terminalOwnerId;
+  expect(node.members.slice(0, 2).map(owner)).toEqual([initializers.instance, initializers.static]);
+
+  const projector = createPreparedSourceMapProjector(sourceFiles, inventory, {
+    kind: "capture-source-map",
+    sources: sourceFiles.map((sourceFile) => ({
+      sourceFile,
+      projection: { originalText: sourceFile.text, analyzedText: sourceFile.text, stages: [] },
+    })),
+  });
+  expect(projector.project((node.members[0] as ts.PropertyDeclaration).initializer!).kind).toBe("source");
+});

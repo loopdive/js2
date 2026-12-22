@@ -1,11 +1,10 @@
 ---
 id: 8336
 title: "Prepared IR path: public class fields — instance fields in the constructor unit, static fields at the definition"
-status: done
+status: in-progress
 assignee: ttraenkler/claude-es2022-class-elements
 created: 2026-12-21
 updated: 2026-12-22
-completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
@@ -50,37 +49,56 @@ the cluster's definition.
 
 ## Implementation Plan
 
+Revised 2026-12-22 after review. The first version lowered an instance initializer inside the constructor's unit, so
+it saw the constructor's parameters and locals; it bound `this` only where the constructor's own text named it; and it
+ran static initializers with the script's strictness. An initializer is code of its own (§15.7.10 makes each one a
+method with an empty parameter list, §11.2.2 makes all class code strict), so it now has units of its own.
+
 Public instance and static fields. Refused by name: a private name, an auto-accessor, an instance field's computed
-key (next slice: the key is evaluated at the definition and read under `new`), a `super` property or a direct `eval`
-in an initializer, a derived constructor with more than one `super(…)` site, and a static block.
+key (#8356), a `super` property or a direct `eval` in an initializer, and a static block.
 
-1. **Inventory** (`identity.ts`, option `classFieldUnits`, set where the lane makes function objects): a class with an
-   instance field and no `constructor` has its implicit constructor as a terminal unit (it was one only with an
-   initializer); `<module-init>` no longer owns a refusal for static field initializers, only for a static block.
-2. **Instance fields** (`classes/class-fields.ts`, `emitInstanceFields`): InitializeInstanceElements runs in the
-   class's constructor unit — at the entry of a base constructor, before a parameter is bound (§10.2.2 step 6), and
-   where `super(…)` returns in a derived one (§13.3.7.1 step 12). An implicit constructor is lowered from a synthetic
-   empty `constructor` (`shared/class-field-syntax.ts`); its contract leads with the object (`leadingInstance`), which
-   the class's trampoline passes: the receiver, or the answer of a derived class's `super(...args)`.
-3. **Static fields** (`class-values.ts` `emitClassValue`): the key is evaluated in element order, the definitions run
-   after every method and accessor (§15.7.14 step 31) with the class as `this`, after the class's binding home is
-   initialized (the one home is the inner name binding too).
-4. **Definition**: a field is CreateDataPropertyOrThrow through the realm's `js.object.define-data` /
-   `descriptor-define`, the same `defineElement` methods use (now parametrized by enumerability). An initializer is
-   lowered in the defining unit with `this` rebound (`withThisValue`), NamedEvaluation through the shared
-   `lowerNamedDefinition` the object literal uses.
-5. **Unit code**: the front-end scans that walk "a unit's code" (`prepare-number-conversion`,
-   `prepare-ordinary-object-access`, `prepare-object-create`, `source-dynamic-contracts`) take the constructor unit's
-   field initializers through one `unitCodeRoots`, replacing four copies of the script-or-function normalization;
-   direct calls in an initializer are planned under the constructor unit (`program-source-direct-calls.ts`).
-6. **Select** (`prepared-class-refusals.ts`): `fieldRefusal` names what stays refused; a class of instance fields that
-   nothing reads still defines nothing (as before), and neither does an initializer-less private static field.
+1. **Two unit kinds** (`shared/contracts/ir-unit-inventory.ts`): `class-instance-initializer` and
+   `class-static-initializer`, terminal, one of each per class that has such elements, made by `processClass` under the
+   inventory option `classInitializerUnits` (the lane that makes function objects). The existing per-field support
+   units belong to them instead of to the constructor or `<module-init>`. A class without fields gets neither, so its
+   program's inventory and bytes stay as they were; a class without a `constructor` keeps its implicit constructor as
+   the support unit it is on main.
+2. **Identity** (`planning-identity.ts`): a class node already keys its implicit constructor in
+   `unitIdByDeclaration`, so the two units have their own lookup, `classInitializersByDeclaration`.
+3. **Body** (`classes/class-initializers.ts`, new): both units take the receiver as `this`, then one property key for
+   each static computed key, answer nothing and define their fields in order (§7.3.32 DefineField). They are lowered as
+   module-init is, from a synthetic function without statements and one `lowerFunctionAstToIr` option, strict.
+4. **Calls**: the static unit after every element, once the class's binding is initialized (§15.7.14 step 31), with
+   the keys the definition evaluated in element order. The instance unit where [[Construct]] runs
+   InitializeInstanceElements: the class's trampoline *is* its [[Construct]], so a base class's calls the unit before
+   the constructor's code (§10.2.2 step 6, ahead of its parameters) and an implicit derived one's after its
+   `super(...args)`; an explicit derived constructor calls it after each `super(…)` (§13.3.7.1 step 12). One site
+   serves a base class with and without a `constructor`, and no constructor unit has to bind `this` for its fields.
+5. **Strict definition code** (`from-ast.ts` `classValueHost`): a class's computed keys and heritage are class code
+   too, so their one lowering hook is strict. This also fixes a method's computed key, which is sloppy on main.
+6. **Direct calls** (`program-source-direct-calls.ts`): one rule for a class element whose code another terminal unit
+   owns, a member or an initialized field: the code that defines the class visits its computed key alone.
+7. **Heritage value** (`class-values.ts`): tested against `undefined`; value id 0 is a value (a module-init chunk
+   starts at 0), and the truthiness test lost the prototype link.
 
-Acceptance: the 475-file universe gains passes, 0 lost in the cluster and in the class-related passing files;
-`scripts/prepared-byte-identity.mts` unchanged; Node-agreement and refusal pins in
-`tests/issue-8336-ir-class-fields.test.ts`. Code quality: no new IR instruction kind, no new realm contract, no host
-import; one module per concern (syntax in `shared/class-field-syntax.ts`, emission in `classes/class-fields.ts`);
-the named-definition and unit-root duplicates are folded, not copied.
+Reused: `defineElement` (parametrized by enumerability), `lowerNamedDefinition` shared with the object literal,
+`emitComputedElementKey` split into key and function name. Not reused: `class-instance-initializers.ts`, which
+collects for the class-struct lowering: it leaves out fields without an initializer and gives up on a class with a
+dynamic key, both of which this path defines.
+
+Removed from the first version: the synthetic constructor and its two maps, `unitCodeRoots` in four scans, the
+`leadingInstance` contract flag, the constructor-entry hook in `lowerFunctionAstToIr`, the rebinding of `this`, and the
+refusal of more than one `super(…)` site. `isStaticElement` (`shared/class-syntax.ts`) replaces the copies of the
+static-modifier test under `src/ir`.
+
+What follows fits the same units: private fields and accessor storage are further elements of the ordered list, private
+methods are installed at the start of the same unit, an instance field's computed key is evaluated with the static
+ones and stored, and a static block is an element of the static unit with a `var` scope of its own. #8421 lowers the
+members of a class outside the top level as closures of the evaluating code; its fields will need that form too.
+
+Acceptance: every review finding has a Node-agreement test; the 212 files of the first version still pass and no guard
+file is lost; programs without fields keep their bytes. Code quality: one module for initializers, one static
+predicate, no per-lane copy of a constructor, and no caller that repeats which class has which unit.
 
 ## Result
 

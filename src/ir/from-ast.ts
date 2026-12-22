@@ -575,18 +575,16 @@ import {
   enterClosure,
   environmentRead,
   leadingEnvironment,
-  readThis,
-  withThisValue,
 } from "./functions/this-binding.js";
 import { derivedSuperCall, takesDerivedFrame } from "./classes/derived-constructors.js";
 import type { TopLevelThisPlan } from "./functions/this-binding.js";
 import { ordinaryElementKey } from "./objects/element-key.js";
+import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./classes/class-values.js";
 import {
-  emitConstructorFields,
-  emitClassValue,
-  lowerClassDeclaration,
-  type ClassValueResolver,
-} from "./classes/class-values.js";
+  classInitializerParameters,
+  emitClassInitializer,
+  type ClassInitializer,
+} from "./classes/class-initializers.js";
 import {
   generatorHome,
   isSyncGeneratorFunction,
@@ -1674,6 +1672,8 @@ export interface AstToIrOptions extends functionObjects.FunctionValueLoweringPla
    * Uses `moduleBindings` for top-level declared names. Only a value-producing eval has a result.
    */
   readonly moduleInitUnit?: boolean;
+  /** (#8336) The class and placement whose fields the unit defines, in place of a source body. */
+  readonly classInitializer?: ClassInitializer;
   /** This called Script returns the value of its final expression. */
   readonly evalCompletion?: boolean;
   /**
@@ -2073,7 +2073,7 @@ export function lowerFunctionAstToIr(
         sourceMap: options.sourceMap,
         sourceMapState,
         sourceMapBuilderUnitId: options.ownerUnitId,
-        ...(options.moduleInitUnit ? {} : { sourceMapFunctionNode: fn }),
+        ...(options.moduleInitUnit ? {} : { sourceMapFunctionNode: options.classInitializer?.node ?? fn }),
       }
     : undefined;
   if (sourceScope) selectFrontendControlScopes(sourceScope);
@@ -2086,6 +2086,8 @@ export function lowerFunctionAstToIr(
   // One scope map for params and let/const locals (the selector forbids shadowing), led by `leadingEnvironment`'s.
   const derivedFrame = takesDerivedFrame(fn, options.constructorInitClassShape);
   const scope = new Map<string, ScopeBinding>(leadingEnvironment(fn, options.resolver, builder, derivedFrame));
+  if (options.classInitializer)
+    for (const [entry, value] of classInitializerParameters(options.classInitializer, builder)) scope.set(entry, value);
   const functionObject = generatorClosures.leadingFunctionObject(fn, builder);
   // #1370 Phase B: synthetic `__self` for instance methods. Must be the
   // first parameter so its SSA index matches the legacy `local 0` slot the
@@ -2280,9 +2282,10 @@ export function lowerFunctionAstToIr(
   // (#8167) A derived constructor's `this` is its frame's record, not the receiver.
   if (options.ambientThisStrict !== undefined && !derivedFrame)
     bindEntryThis(scope, builder, options.ambientThisStrict);
-  // (#8336) A base class's constructor defines its instance fields on its receiver before it binds a parameter.
-  if (!derivedFrame && functionObjects.onPreparedDynamicLane(options.resolver))
-    emitConstructorFields(classValueHost(cx), fn, () => readThis(scope));
+  if (options.classInitializer)
+    emitClassInitializer(builder, options.classInitializer, scope, (initializer, name) =>
+      boxDynamicStoreOperand(lowerNamedDefinition(initializer, name, cx, irDynamic()), initializer, cx),
+    );
   lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
   });
@@ -4146,14 +4149,13 @@ function dynamicPatternHost<Leaf>(
   };
 }
 
-/** (#8159) The class value's host in `cx`: its computed keys lower as the pattern walk's defaults do. */
+/**
+ * (#8159) The class value's host in `cx`: its computed keys lower as the pattern walk's defaults do, and (#8336) as its
+ * heritage in strict code, which all parts of a class are (§11.2.2).
+ */
 const classValueHost = (cx: LowerCtx) => ({
   ...cx,
-  lowerDynamic: (e: ts.Expression) => lowerDynamicStoreOperand(e, cx),
-  fieldInitializer: (initializer: ts.Expression, receiver: IrValueId, name: IrValueId | undefined) =>
-    withThisValue(cx.scope, receiver, () =>
-      boxDynamicStoreOperand(lowerNamedDefinition(initializer, name, cx, irDynamic()), initializer, cx),
-    ),
+  lowerDynamic: (e: ts.Expression) => lowerDynamicStoreOperand(e, { ...cx, functionCodeStrict: true }),
 });
 
 /**
@@ -7646,13 +7648,11 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // because `super` is a keyword, not an identifier the receiver-lowering can
   // handle. The `this` binding (the allocated subclass instance) and the parent
   // shape (`this` shape's `.parent`) drive the emitted `<parent>_init` call.
-  if (expr.expression.kind === ts.SyntaxKind.SuperKeyword) {
-    const bound = derivedSuperCall(expr, cx.scope, cx.builder, (argument) => lowerDynamicStoreOperand(argument, cx));
-    if (bound === undefined) return lowerSuperConstructorCall(expr, cx);
-    // (#8336) A derived class's instance fields are defined where `super(…)` returns, on the `this` it bound.
-    emitConstructorFields(classValueHost(cx), ts.findAncestor(expr, ts.isConstructorDeclaration)!, () => bound);
-    return bound;
-  }
+  if (expr.expression.kind === ts.SyntaxKind.SuperKeyword)
+    return (
+      derivedSuperCall(expr, cx, (argument) => lowerDynamicStoreOperand(argument, cx)) ??
+      lowerSuperConstructorCall(expr, cx)
+    );
   // #5092 first: `Number(c ? 7 : true)` converts each concrete arm inside the
   // lazy `if`; the source-bound plan (#7106 lever B) sees only what it declined
   // — the same order as the selector's `preparedNumberConversionCall`.

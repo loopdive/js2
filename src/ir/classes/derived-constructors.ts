@@ -30,6 +30,7 @@ import { throwRealmError } from "../functions/function-object-lowering.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import type { ClassValueResolver } from "./class-values.js";
 import { DERIVED_RESULT_HELPER, SUPER_CONSTRUCT_HELPER } from "../program/dynamic-realm-calls.js";
 
 const DYNAMIC: IrType = irDynamic();
@@ -99,17 +100,22 @@ export function derivedThisRead(builder: IrFunctionBuilder, record: IrValueId): 
   return value;
 }
 
-type FrameScope = ReadonlyMap<string, { readonly kind: string; readonly value?: IrValueId }>;
+export type FrameScope = ReadonlyMap<string, { readonly kind: string; readonly value?: IrValueId }>;
+
+interface DerivedConstructorHost {
+  readonly scope: FrameScope;
+  readonly builder: IrFunctionBuilder;
+  readonly resolver?: ClassValueResolver;
+}
 
 /**
  * `super(…args)` in a derived constructor (§13.3.7.1): the arguments in order, then the parent's [[Construct]] of the
- * new object, then BindThisValue, a ReferenceError where `this` is already bound. Its value is the bound `this`.
- * Undefined outside a derived constructor's frame.
+ * new object, then BindThisValue, a ReferenceError where `this` is already bound, then (#8336) the class's instance
+ * fields on it (step 12). Its value is the bound `this`. Undefined outside a derived constructor's frame.
  */
 export function derivedSuperCall(
   expr: ts.CallExpression,
-  scope: FrameScope,
-  builder: IrFunctionBuilder,
+  { scope, builder, resolver }: DerivedConstructorHost,
   lowerArgument: (argument: ts.Expression) => IrValueId,
 ): IrValueId | undefined {
   const [heritage, object, record] = [HERITAGE, NEW_OBJECT, THIS_RECORD].map((name) => scope.get(name)?.value);
@@ -120,6 +126,9 @@ export function derivedSuperCall(
   const flags = builder.emitConst({ kind: "f64", value: FULL_DATA_DESCRIPTOR }, NUMBER);
   const [target, bound] = [record, value].map((each) => builder.emitCoerceToExternref(each));
   builder.emitCall(irIntrinsicFuncRef("js.object.define-data"), [target!, thisKey(builder), bound!, flags], null);
+  const node = ts.findAncestor(expr, ts.isClassLike)!;
+  const initializer = resolver!.sourceCallableUnit!(node).initializers?.instance;
+  if (initializer) builder.emitCall(initializer, [value], null);
   return value;
 }
 

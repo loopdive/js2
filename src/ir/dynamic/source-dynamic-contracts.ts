@@ -27,7 +27,6 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
-import { unitCodeRoots } from "../../shared/class-field-syntax.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
@@ -469,7 +468,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
    * parameter, and its value is the conversion's primitive or a fresh function object, never dynamic.
    */
   readonly legalize: (
-    roots: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+    roots: ts.FunctionLikeDeclaration | readonly ts.Node[],
     functions: readonly IrFunction[],
     owners: RefusalOwners,
     converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
@@ -1128,7 +1127,7 @@ function landsInCarrier(
 function legalizeSourceDynamicValues(
   checker: ts.TypeChecker,
   policy: LanePolicy,
-  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+  declaration: ts.FunctionLikeDeclaration | readonly ts.Node[],
   functions: readonly IrFunction[],
   carries: Carries,
   sourceFiles: readonly ts.SourceFile[],
@@ -1138,7 +1137,7 @@ function legalizeSourceDynamicValues(
   owners: RefusalOwners,
   converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
 ): readonly IrFunction[] {
-  const roots = unitCodeRoots(declaration);
+  const roots = "kind" in declaration ? [declaration] : declaration;
   if (!nativeDynamicLane(policy)) return functions;
   // (#7354 G1) The script's top level owns its `var`s: a bare one of a global the realm serves refuses by name.
   const aliasing = "kind" in declaration ? undefined : scriptVarOfRealmGlobal(sourceFiles);

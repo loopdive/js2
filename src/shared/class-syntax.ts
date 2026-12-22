@@ -6,10 +6,38 @@
 
 import { ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "./ambient-declarations.js";
+import type { IrUnitKind } from "./contracts/ir-unit-inventory.js";
 
 /** (#7840) A class definition with code: a class declaration or expression that is not ambient. */
 export function isClassDefinition(node: ts.Node): node is ts.ClassLikeDeclaration {
   return ts.isClassLike(node) && !isAmbientDeclaration(node);
+}
+
+/** Whether a class element belongs to the class itself: a member with the `static` modifier. */
+export const isStaticElement = (member: ts.ClassElement): boolean =>
+  (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
+
+/** Where a class element lives: on each instance, or on the class. */
+export type ClassPlacement = "instance" | "static";
+
+/**
+ * (#8336) The fields a class defines, in order: at `placement`, what the initializer unit of that placement runs. A
+ * private field without an initializer is none until private names have a lowering: a class that uses one is refused
+ * at select, and in a class nothing reads it defines nothing that can be observed.
+ */
+export function classFields(node: ts.ClassLikeDeclaration, placement?: ClassPlacement): ts.PropertyDeclaration[] {
+  return node.members.filter(
+    (member): member is ts.PropertyDeclaration =>
+      ts.isPropertyDeclaration(member) &&
+      (placement === undefined || isStaticElement(member) === (placement === "static")) &&
+      (member.initializer !== undefined || !ts.isPrivateIdentifier(member.name)),
+  );
+}
+
+/** (#8336) The placement of a class's initializer unit; none for a unit of any other kind. */
+export function classInitializerPlacement(kind: IrUnitKind): ClassPlacement | undefined {
+  if (kind === "class-instance-initializer") return "instance";
+  return kind === "class-static-initializer" ? "static" : undefined;
 }
 
 /**
@@ -19,11 +47,7 @@ export function isClassDefinition(node: ts.Node): node is ts.ClassLikeDeclaratio
  * [[Construct]] body. A class may legally carry both it and a real constructor.
  */
 export function isStaticCtorMethod(member: ts.ClassElement): boolean {
-  return (
-    ts.isConstructorDeclaration(member) &&
-    (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0 &&
-    member.body !== undefined
-  );
+  return ts.isConstructorDeclaration(member) && isStaticElement(member) && member.body !== undefined;
 }
 
 /** Return the one executable constructor, ignoring TypeScript overload signatures. */

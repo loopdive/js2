@@ -49,7 +49,8 @@ import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import { sourceCallableUnit, type FunctionValueGlobal } from "../functions/function-declaration-values.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
-import { implicitConstructor, isImplicitConstructor } from "../../shared/class-field-syntax.js";
+import { classInitializerCode, makeClassInitializerSynthetic } from "../classes/class-initializers.js";
+import { classInitializerPlacement } from "../../shared/class-syntax.js";
 import {
   isLiteralFunctionSite,
   literalFunctionDeclaration,
@@ -302,20 +303,20 @@ function lowerUnitOnce(
   const moduleInit = unit.kind === "module-init";
   // (#7840) The module-init also evaluates the class statements; their code is their members', each its own unit's.
   const population = moduleInit ? (identity.moduleInitPopulationBySourceFile.get(source) ?? []) : undefined;
-  const owner = identity.declarationByUnitId.get(unit.id)!;
-  // (#8336) An implicit constructor's unit is keyed by its class, and lowered from the class's implicit constructor.
+  // (#8336) An initializer unit runs its class's field initializers, and is lowered from no source function.
+  const placement = classInitializerPlacement(unit.kind);
+  const initializer = placement && {
+    node: identity.declarationByUnitId.get(unit.id) as ts.ClassLikeDeclaration,
+    placement,
+  };
   const declaration = population
     ? makeModuleInitSynthetic(lowering.moduleInitStatements.get(source)!)
-    : unit.kind === "class-implicit-constructor" && ts.isClassLike(owner)
-      ? implicitConstructor(owner)
-      : owner;
-  if (
-    !ts.isFunctionDeclaration(declaration) &&
-    !isClassMemberDeclaration(declaration) &&
-    !isImplicitConstructor(declaration)
-  )
+    : initializer
+      ? makeClassInitializerSynthetic(unit.displayName)
+      : identity.declarationByUnitId.get(unit.id)!;
+  if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
-  const sourceRoots = population ?? declaration;
+  const sourceRoots = population ?? (initializer ? classInitializerCode(initializer) : declaration);
   const home = ts.isFunctionDeclaration(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
   Object.assign(resolver, prepareSourceBuiltinResolvers(input, sourceRoots, dynamicContracts));
   const signature = lowering.signatures.get(unit.id);
@@ -325,9 +326,8 @@ function lowerUnitOnce(
     ...(lowering.sourceMap === undefined ? {} : { sourceMap: lowering.sourceMap(unit) }),
     funcName: unit.displayName,
     exported: lowering.exportedUnits.has(unit.id),
-    // (#8336) An implicit constructor is class code, which is strict (§11.2.2), and binds no receiver of its own.
-    ...(isImplicitConstructor(declaration)
-      ? { functionCodeStrict: true }
+    ...(initializer
+      ? { classInitializer: initializer, functionCodeStrict: true }
       : dynamicContracts.codeStrictness(moduleInit ? source : declaration)),
     identityContext: identity,
     checker: input.checker,
@@ -457,7 +457,7 @@ const PREPARED_LANE_CAPABILITIES: ReadonlySet<IrBackendTargetCapability> = new S
 /** Combine source-owned call/read plans; no physical provider is selected here. */
 function prepareSourceBuiltinResolvers(
   input: SourceUnitLowering["input"],
-  roots: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+  roots: ts.FunctionLikeDeclaration | readonly ts.Node[],
   provenance: Pick<ProgramDynamicContracts, "carries" | "localNeedsDynamicCarrier">,
 ) {
   return {

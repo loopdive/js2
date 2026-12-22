@@ -31,7 +31,6 @@ import { irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { demoteToLegacy, IrInvariantError } from "../outcomes.js";
 import { derivedFrameParameters, derivedThisRecord, derivedThisRead } from "../classes/derived-constructors.js";
-import { implicitConstructorClass } from "../../shared/class-field-syntax.js";
 
 interface LocalThis {
   readonly kind: "local";
@@ -46,25 +45,6 @@ export function bindEntryThis(
   strict: boolean,
 ): void {
   scope.set("this", { kind: "local", value: builder.emitDynCurrentThis(strict), type: irDynamic() });
-}
-
-/** The entry `this` a function's scope binds ({@link bindEntryThis}, or its leading parameter). */
-export const readThis = (scope: { get(name: "this"): ScopeBinding | undefined }): IrValueId =>
-  (scope.get("this") as LocalThis).value;
-
-/**
- * (#8336) `lower` with `receiver` as the `this` of the code it lowers: a field initializer's, whose receiver is the
- * class or the object under construction, not the `this` of the code that defines the field.
- */
-export function withThisValue<T>(scope: Map<string, ScopeBinding>, receiver: IrValueId, lower: () => T): T {
-  const outer = scope.get("this");
-  scope.set("this", { kind: "local", value: receiver, type: irDynamic() });
-  try {
-    return lower();
-  } finally {
-    if (outer) scope.set("this", outer);
-    else scope.delete("this");
-  }
 }
 
 /** (#7844) The scope binding of a function's `new.target`, which an arrow inside it captures. */
@@ -99,8 +79,7 @@ export function newTargetContract(fn: ts.Node, lane: boolean): { readonly leadin
 
 /**
  * A unit's leading environment parameters, which come first, before any other: the scope entries that bind them, which
- * a function's scope starts with. (#7844) Its `new.target`, where it has one; (#8167) a derived constructor's frame;
- * (#8336) an implicit constructor's object, its `this`.
+ * a function's scope starts with. (#7844) Its `new.target`, where it has one; (#8167) a derived constructor's frame.
  */
 export function leadingEnvironment(
   fn: ts.Node,
@@ -113,15 +92,9 @@ export function leadingEnvironment(
     value: builder.addParam("__new_target", irDynamic()),
     type: irDynamic(),
   });
-  const instance = (): LocalThis => ({
-    kind: "local",
-    value: builder.addParam("__instance", irDynamic()),
-    type: irDynamic(),
-  });
   return [
     ...(newTargetParameter(fn, onPreparedDynamicLane(resolver)) ? [[NEW_TARGET, newTarget()] as const] : []),
     ...(derivedFrame ? derivedFrameParameters(builder) : []),
-    ...(implicitConstructorClass(fn) ? [["this", instance()] as const] : []),
   ];
 }
 
@@ -224,10 +197,9 @@ export function environmentRead(
 ): IrValueId | undefined {
   if (expr.kind === ts.SyntaxKind.ThisKeyword) return lowerThis(expr, cx);
   if (!isNewTargetMeta(expr) || !onPreparedDynamicLane(cx.resolver)) return undefined;
-  const owner = newTargetOwner(expr);
-  // A field initializer or static block reads its own, not the binding of the function it is lowered in.
-  const bound = owner === undefined || ts.isFunctionLike(owner) ? cx.scope.get(NEW_TARGET) : undefined;
+  const bound = cx.scope.get(NEW_TARGET);
   if (bound?.kind === "local") return bound.value;
+  const owner = newTargetOwner(expr);
   if (owner !== undefined && !isFunctionConstructor(owner) && !ts.isConstructorDeclaration(owner))
     return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
   throw new IrInvariantError(

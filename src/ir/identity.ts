@@ -26,7 +26,7 @@ export type {
 
 import { ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
-import { isInstanceFieldDefinition } from "../shared/class-field-syntax.js";
+import { classFields, isStaticElement, type ClassPlacement } from "../shared/class-syntax.js";
 import {
   createDerivedIrUnitId,
   createIrBindingId,
@@ -167,12 +167,10 @@ export interface BuildIrUnitInventoryOptions {
    */
   readonly nestedClassMemberUnits?: boolean;
   /**
-   * The function-object lane's class value defines every field (`class-fields.ts`): a class with an instance field
-   * and no constructor has a terminal implicit constructor, the unit that defines its fields, and the unit that
-   * evaluates a class runs its static field initializers, so a module-init owns no refusal for them (it keeps the
-   * one for a static block).
+   * (#8336) A class's fields are code of its own: a `class-instance-initializer` and a `class-static-initializer`
+   * terminal unit for a class with such elements, which own its field initializers (`class-initializers.ts`).
    */
-  readonly classFieldUnits?: boolean;
+  readonly classInitializerUnits?: boolean;
   /** Pre-transform ordinal anchors for same-span retained source units. */
   readonly canonicalUnitOrdinalAt?: (
     sourceFile: ts.SourceFile,
@@ -486,10 +484,6 @@ function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: strin
   return components.flat();
 }
 
-function hasStaticModifier(node: ts.Node): boolean {
-  return (ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Static) !== 0;
-}
-
 /**
  * (#3522 W1-A) The single spelling for a `PrivateIdentifier`-named class member,
  * on every naming path: `#secret` → `__priv_secret`.
@@ -737,7 +731,6 @@ class SourceInventoryBuilder {
   build(): void {
     const modulePopulation = collectModuleInitPopulation(this.sourceFile);
     let firstStaticInitialization: ts.Node | undefined;
-    let unloweredStaticInitialization = false;
     const deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[] = [];
 
     for (const statement of this.sourceFile.statements) {
@@ -788,7 +781,6 @@ class SourceInventoryBuilder {
         if (result.firstStaticInitialization && firstStaticInitialization === undefined) {
           firstStaticInitialization = result.firstStaticInitialization;
         }
-        unloweredStaticInitialization ||= result.unloweredStaticInitialization;
         deferredModuleInitScans.push(...result.deferredModuleInitScans);
         continue;
       }
@@ -807,7 +799,7 @@ class SourceInventoryBuilder {
         MODULE_INIT_UNIT_NAME,
         "module-init",
         false,
-        unloweredStaticInitialization
+        deferredModuleInitScans.length > 0
           ? {
               kind: "unsupported",
               code: "static-class-initialization",
@@ -1037,7 +1029,7 @@ class SourceInventoryBuilder {
   private classMemberKind(
     member: ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.SetAccessorDeclaration,
   ): IrUnitKind {
-    const placement = hasStaticModifier(member) ? "static" : "instance";
+    const placement = isStaticElement(member) ? "static" : "instance";
     if (ts.isGetAccessorDeclaration(member)) return `class-${placement}-getter`;
     if (ts.isSetAccessorDeclaration(member)) return `class-${placement}-setter`;
     return `class-${placement}-method`;
@@ -1051,8 +1043,6 @@ class SourceInventoryBuilder {
     compilerOrigin?: CompilerSourceOrigin,
   ): {
     firstStaticInitialization?: ts.Node;
-    /** Some static initialization of the class has no IR module-init lowering: a block, or a field off `classFieldUnits`. */
-    unloweredStaticInitialization: boolean;
     deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[];
   } {
     const isAnonymousTopLevel = topLevelDeclaration && !node.name;
@@ -1067,7 +1057,38 @@ class SourceInventoryBuilder {
     );
     const directNestedClass =
       !topLevelDeclaration && inheritedTerminalOwnerId !== null && lexicalOwnerId === inheritedTerminalOwnerId;
-    const fieldCallInventoryCandidate = directNestedClass && isNestedOrdinaryClassFieldCallInventoryCandidate(node);
+    const anonymousFailure: IrPreparationFailure | undefined = isAnonymousTopLevel
+      ? {
+          kind: "unsupported",
+          code: "anonymous-class",
+          stage: "select",
+          detail: `${displayName} is an anonymous class, which has no stable IR class identity`,
+        }
+      : undefined;
+    // A nested class statement makes no value on the lane that sets the option, so its fields have no unit to run.
+    const initializerUnits =
+      !!this.options.classInitializerUnits &&
+      (topLevelDeclaration || (directNestedClass && ts.isClassExpression(node)));
+    const initializerUnit = (placement: ClassPlacement): IrUnitId | undefined => {
+      if (!initializerUnits || classFields(node, placement).length === 0) return undefined;
+      const name = `${displayName}.<${placement}-initializer>`;
+      return this.addTerminalUnit(
+        `class-${placement}-initializer`,
+        classRecord.id,
+        node,
+        topLevelDeclaration ? name : `${name}@nested:${classRecord.declarationStart}`,
+        "class-member",
+        placement === "static",
+        anonymousFailure,
+        true,
+        compilerOrigin ? compilerUnitRole(compilerOrigin) : undefined,
+        topLevelDeclaration ? undefined : (inheritedTerminalOwnerId ?? undefined),
+      ).id;
+    };
+    const staticInitializer = initializerUnit("static");
+    const instanceInitializer = initializerUnit("instance");
+    const fieldCallInventoryCandidate =
+      directNestedClass && !initializerUnits && isNestedOrdinaryClassFieldCallInventoryCandidate(node);
     const liftMethods = liftClassMethods(
       node,
       directNestedClass,
@@ -1083,29 +1104,19 @@ class SourceInventoryBuilder {
     };
     if (topLevelDeclaration) scanDefinitionExpressions(null);
     else scanDefinitionExpressions(inheritedTerminalOwnerId);
-    const anonymousFailure: IrPreparationFailure | undefined = isAnonymousTopLevel
-      ? {
-          kind: "unsupported",
-          code: "anonymous-class",
-          stage: "select",
-          detail: `${displayName} is an anonymous class, which has no stable IR class identity`,
-        }
-      : undefined;
     let explicitConstructor: IrUnitRecord | undefined;
     let explicitConstructorDeclaration: IrNestedClassFieldCallConstructorDeclaration | undefined;
     let hasExecutableConstructor = false;
-    let firstInstanceField: ts.PropertyDeclaration | undefined;
+    let firstInstanceInitializer: ts.PropertyDeclaration | undefined;
     let firstStaticInitialization: ts.Node | undefined;
-    let unloweredStaticInitialization = false;
     const instanceInitializers: ts.PropertyDeclaration[] = [];
 
     for (const member of node.members) {
-      const isStatic = hasStaticModifier(member);
+      const isStatic = isStaticElement(member);
       const memberCompilerOrigin = this.compilerOrigin(member) ?? compilerOrigin;
       const memberSyntheticRole = memberCompilerOrigin ? compilerUnitRole(memberCompilerOrigin) : undefined;
       if (ts.isClassStaticBlockDeclaration(member)) {
         firstStaticInitialization ??= member;
-        unloweredStaticInitialization = true;
         const scan = (terminalOwnerId: IrUnitId | null): void => {
           const unit = this.addSupportUnit(
             "class-static-block",
@@ -1124,7 +1135,6 @@ class SourceInventoryBuilder {
       if (ts.isPropertyDeclaration(member) && member.initializer) {
         if (isStatic) {
           firstStaticInitialization ??= member;
-          unloweredStaticInitialization ||= !this.options.classFieldUnits;
           const scan = (terminalOwnerId: IrUnitId | null): void => {
             const unit = this.addSupportUnit(
               "class-static-field-initializer",
@@ -1136,16 +1146,13 @@ class SourceInventoryBuilder {
             );
             this.scanNode(member.initializer!, unit.id, terminalOwnerId);
           };
-          if (topLevelDeclaration) deferredModuleInitScans.push((moduleOwner) => scan(moduleOwner));
+          if (staticInitializer) scan(staticInitializer);
+          else if (topLevelDeclaration) deferredModuleInitScans.push((moduleOwner) => scan(moduleOwner));
           else scan(inheritedTerminalOwnerId);
         } else {
-          firstInstanceField ??= member;
+          firstInstanceInitializer ??= member;
           instanceInitializers.push(member);
         }
-        continue;
-      }
-      if (this.options.classFieldUnits && isInstanceFieldDefinition(member)) {
-        firstInstanceField ??= member;
         continue;
       }
 
@@ -1219,10 +1226,8 @@ class SourceInventoryBuilder {
     const promoteNestedImplicitInitializer =
       directNestedClass &&
       !hasExecutableConstructor &&
-      ((this.options.classFieldUnits && ts.isClassExpression(node)) ||
-        isBoundedPreparedNestedOrdinaryClass(node) ||
-        fieldCallInventoryCandidate);
-    if (!hasExecutableConstructor && firstInstanceField) {
+      (isBoundedPreparedNestedOrdinaryClass(node) || fieldCallInventoryCandidate);
+    if (!hasExecutableConstructor && firstInstanceInitializer && !instanceInitializer) {
       explicitConstructor =
         topLevelDeclaration || promoteNestedImplicitInitializer
           ? this.addTerminalUnit(
@@ -1262,7 +1267,8 @@ class SourceInventoryBuilder {
       );
     }
 
-    const instanceTerminalOwner = explicitConstructor?.terminal ? explicitConstructor.id : inheritedTerminalOwnerId;
+    const instanceTerminalOwner =
+      instanceInitializer ?? (explicitConstructor?.terminal ? explicitConstructor.id : inheritedTerminalOwnerId);
     const fieldCallFields: IrNestedClassFieldCallFieldCandidate[] = [];
     for (const field of instanceInitializers) {
       const fieldCompilerOrigin = this.compilerOrigin(field) ?? compilerOrigin;
@@ -1317,7 +1323,6 @@ class SourceInventoryBuilder {
 
     return {
       ...(firstStaticInitialization ? { firstStaticInitialization } : {}),
-      unloweredStaticInitialization,
       deferredModuleInitScans,
     };
   }

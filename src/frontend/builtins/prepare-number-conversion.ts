@@ -1,5 +1,4 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { unitCodeRoots } from "../../shared/class-field-syntax.js";
 import { ts } from "../typescript.js";
 import { isCurrentCompilerLibrarySourceFile } from "../../checker/index.js";
 
@@ -19,7 +18,7 @@ type ConversionName = "Number" | "String" | "Boolean" | "isNaN" | "isFinite" | P
 function ambientConversionCalls(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+  declaration: ts.FunctionLikeDeclaration | readonly ts.Node[],
   name: ConversionName,
   binding: Pristine | "unaliased",
 ): (call: ts.CallExpression) => boolean {
@@ -35,7 +34,7 @@ function ambientConversionCalls(
     !call.questionDotToken &&
     !call.typeArguments?.length &&
     !call.arguments.some(ts.isSpreadElement);
-  const roots = unitCodeRoots(declaration);
+  const roots: readonly ts.Node[] = "kind" in declaration ? [declaration] : declaration;
   let invalidated = roots.some((root) => !sourceFiles.includes(root.getSourceFile())) || !canonical();
   const pristine = binding === "unaliased" ? () => true : binding;
   const inspect = (node: ts.Node): void => {
@@ -86,7 +85,7 @@ function ambientConversionCalls(
 export function prepareNumberConversionResolver(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+  declaration: ts.FunctionLikeDeclaration | readonly ts.Node[],
 ): { readonly preparedNumberCall: (call: ts.CallExpression) => boolean } {
   return { preparedNumberCall: ambientConversionCalls(checker, sourceFiles, declaration, "Number", "unaliased") };
 }
@@ -103,7 +102,7 @@ export function prepareNumberConversionResolver(
 export function prepareConversionResolvers(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+  declaration: ts.FunctionLikeDeclaration | readonly ts.Node[],
   pristine: Pristine,
 ) {
   const plan = (name: ConversionName) => ambientConversionCalls(checker, sourceFiles, declaration, name, pristine);

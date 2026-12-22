@@ -15,8 +15,9 @@ import type { IrFunction } from "../core/nodes.js";
 import { irDynamic, type IrType } from "../core/types.js";
 import type { IrDirectCallSignature, IrDirectCallLoweringPlan } from "../ast-lowering-plans.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
-import { isClassMemberDeclaration, type ClassMemberDeclaration } from "../classes/class-values.js";
-import { constructorUnitDeclaration, isStaticElement } from "../../shared/class-field-syntax.js";
+import { isClassMemberDeclaration } from "../classes/class-values.js";
+import { classInitializerCode } from "../classes/class-initializers.js";
+import { classInitializerPlacement } from "../../shared/class-syntax.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import {
   makeIrIdentityImportedFunctionResolver,
@@ -125,24 +126,16 @@ export function prepareSourceDirectCalls(
   /** `inClosure`: the node lies in a closure of the unit, whose calls the call graph does not plan. */
   const visit = (ownerUnitId: IrUnitId, node: ts.Node, inClosure: boolean): void => {
     if (ts.isFunctionDeclaration(node) && node.parent.kind === ts.SyntaxKind.SourceFile) return;
-    // (#7961) A class member that is a unit is planned under that unit (below), not the code its class is defined in;
-    // (#8159) its computed key is that code's, which evaluates it.
-    const memberUnitId = isClassMemberDeclaration(node) ? identity.unitIdByDeclaration.get(node) : undefined;
-    if (memberUnitId !== undefined && identity.terminalByUnitId.has(memberUnitId)) {
-      const { name } = node as ClassMemberDeclaration;
-      if (name && ts.isComputedPropertyName(name)) visit(ownerUnitId, name, inClosure);
-      return;
-    }
-    // (#8336) An instance field's initializer is code of its class's constructor unit; its key is the definition's.
-    const constructorUnitId =
-      ts.isPropertyDeclaration(node) && node.initializer && !isStaticElement(node)
-        ? identity.unitIdByDeclaration.get(constructorUnitDeclaration(node.parent))
-        : undefined;
-    if (constructorUnitId !== undefined && identity.terminalByUnitId.has(constructorUnitId)) {
-      const field = node as ts.PropertyDeclaration;
-      visit(ownerUnitId, field.name, inClosure);
-      visit(constructorUnitId, field.initializer!, true);
-      return;
+    // (#7961) The code of a class element that another terminal unit runs, a member (its own) or (#8336) a field's
+    // initializer, is planned under that unit (below), not the code its class is defined in; (#8159) its computed key
+    // is that code's, which evaluates it.
+    if (isClassMemberDeclaration(node) || ts.isPropertyDeclaration(node)) {
+      const codeUnitId = identity.unitIdByDeclaration.get(node);
+      const owner = codeUnitId && identity.unitByUnitId.get(codeUnitId)!.terminalOwnerId;
+      if (owner && owner !== ownerUnitId) {
+        if (node.name && ts.isComputedPropertyName(node.name)) visit(ownerUnitId, node.name, inClosure);
+        return;
+      }
     }
     const closure = inClosure || ts.isFunctionLike(node);
     if (closure && ts.isCallExpression(node)) plan(ownerUnitId, node);
@@ -156,6 +149,13 @@ export function prepareSourceDirectCalls(
   }
   for (const unit of identity.inventory.terminalUnits) {
     const declaration = identity.declarationByUnitId.get(unit.id);
+    const placement = classInitializerPlacement(unit.kind);
+    if (placement) {
+      diagnostic.active = unit.id;
+      const code = classInitializerCode({ node: declaration as ts.ClassLikeDeclaration, placement });
+      for (const initializer of code) visit(unit.id, initializer, true);
+      continue;
+    }
     // (#7840) The call graph plans no call in a class member's body: every call by name there is planned here.
     const member = isClassMemberDeclaration(declaration);
     if (unit.kind === "module-init" || !declaration || !(ts.isFunctionDeclaration(declaration) || member)) continue;

@@ -2,6 +2,7 @@
 
 import { isNonReferenceName } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import { isStaticElement } from "../../shared/class-syntax.js";
 import { exactKey, keyValues } from "../objects/key-values.js";
 import type { IrClassMethodDescriptor } from "../nodes.js";
 import type { IrStructuralSelectorAccessorAbiEvidence } from "../selection-options.js";
@@ -231,7 +232,7 @@ function isPreparedNestedOrdinaryClassShape(
   let fieldCallCount = 0;
   for (const member of declaration.members) {
     if (hasDecorators(member)) return false;
-    const isStatic = hasModifier(member, ts.SyntaxKind.StaticKeyword);
+    const isStatic = isStaticElement(member);
     if (ts.isPropertyDeclaration(member)) {
       if (isStatic) return false;
       if (!ts.isIdentifier(member.name) && !ts.isPrivateIdentifier(member.name)) {
@@ -507,7 +508,7 @@ function jsConcreteReturnEvidence(
   descriptor: IrClassMethodDescriptor,
 ): "f64" | "string" | undefined {
   if ((member.flags & ts.NodeFlags.JavaScriptFile) === 0) return undefined;
-  const isStatic = ts.getModifiers(member)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) ?? false;
+  const isStatic = isStaticElement(member);
   if (!ts.isMethodDeclaration(member) || !isStatic) return undefined;
   const returnType = descriptor.returnType;
   if (returnType?.kind === "string") return "string";

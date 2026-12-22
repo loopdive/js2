@@ -31,11 +31,9 @@ import type { DynamicPatternHost } from "../dynamic/dynamic-binding-pattern.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
-import { emitComputedElementKey } from "../objects/element-key.js";
+import { emitComputedElementKey, emitPropertyKey } from "../objects/element-key.js";
 import { classHeritage, derivedConstructorContract, isDerivedConstructor } from "./derived-constructors.js";
-import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js";
-import { emitFieldDefinitions, emitInstanceFields, type ClassFieldHost, type KeyedClassField } from "./class-fields.js";
-import { instanceFieldClass, isStaticElement } from "../../shared/class-field-syntax.js";
+import { isStaticElement } from "../../shared/class-syntax.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 const EXTERNAL = irVal({ kind: "externref" });
@@ -43,8 +41,8 @@ const NUMBER = irVal({ kind: "f64" });
 const BOOLEAN = irVal({ kind: "i32", boolean: true });
 
 /**
- * A class member whose code is a unit of its own here: a method, an accessor or the constructor, with a body. The
- * other members with code (field initializers, static blocks) are refused at select until their own step.
+ * A class member whose code is a unit of its own here: a method, an accessor or the constructor, with a body. (#8336)
+ * The fields of a class share its initializer units (`class-initializers.ts`); a static block is refused at select.
  */
 export type ClassMemberDeclaration = ts.MethodDeclaration | ts.AccessorDeclaration | ts.ConstructorDeclaration;
 
@@ -88,8 +86,6 @@ export interface ClassValueResolver {
 
 /** The slice of the lowering context a class value is made in: (#8159) its computed keys lower in the class's scope. */
 export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHost<unknown>, "lowerDynamic"> {
-  /** (#8336) A field initializer's value ({@link ClassFieldHost.initializerValue}). */
-  readonly fieldInitializer: ClassFieldHost["initializerValue"];
   readonly resolver?: NonNullable<FunctionValueHost["resolver"]> &
     ClassValueResolver &
     LaneResolver & {
@@ -102,8 +98,9 @@ export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHo
  * derived constructor's `super` reads) and the checks and links of its heritage (`__ir_class_heritage`): its
  * `prototype`'s and its constructor's [[Prototype]]; then each method and accessor in source order, on its
  * `prototype` or, when static, on the constructor itself (§15.7.14 steps 8, 13 and 29, ClassElementEvaluation of each
- * element); (#8336) a static field's key in that order too, and its definition after every element (step 31), once
- * `initializeBinding` has initialized the class's name binding, which a static initializer may read (step 27).
+ * element). (#8336) A static field's key is evaluated in that order too, and the static initializer unit defines the
+ * fields after every element (step 31), once `initializeBinding` has initialized the class's name binding, which an
+ * initializer may read (step 27).
  */
 export function emitClassValue(
   cx: ClassValueHost,
@@ -115,55 +112,45 @@ export function emitClassValue(
   const b = cx.builder;
   const heritageExpression = classHeritage(node);
   const heritage = heritageExpression && cx.lowerDynamic(heritageExpression);
-  const classValue = emitSourceCallableObject(cx, unitOf(node), name, heritage);
+  const unit = unitOf(node);
+  const classValue = emitSourceCallableObject(cx, unit, name, heritage);
   const elements = node.members.filter((member): member is ClassElementDeclaration | ts.PropertyDeclaration =>
     ts.isPropertyDeclaration(member)
       ? isStaticElement(member)
       : isClassMemberDeclaration(member) && !ts.isConstructorDeclaration(member),
   );
+  // A value id of 0 is a value: the first one a module-init chunk makes.
+  const derived = heritage !== undefined;
   const homes = {
-    constructor: elements.some(isStaticElement) || heritage ? b.emitCoerceToExternref(classValue) : undefined,
+    constructor: elements.some(isStaticElement) || derived ? b.emitCoerceToExternref(classValue) : undefined,
     prototype:
-      elements.every(isStaticElement) && !heritage
+      elements.every(isStaticElement) && !derived
         ? undefined
         : b.emitCoerceToExternref(
             b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String))),
           ),
   };
-  if (heritage)
+  if (derived)
     b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!, homes.constructor!], DYNAMIC);
-  const staticFields: KeyedClassField[] = [];
+  const fieldKeys: IrValueId[] = [];
   for (const member of elements) {
-    const key = elementKey(cx, member);
     if (ts.isPropertyDeclaration(member)) {
-      staticFields.push({ field: member, key });
+      const computed = evaluatedKey(member.name);
+      if (computed) fieldKeys.push(emitPropertyKey(cx, computed));
       continue;
     }
     const home = homes[isStaticElement(member) ? "constructor" : "prototype"]!;
     const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
+    const key = elementKey(cx, member);
     const callable = emitSourceCallableObject(cx, unitOf(member), key.functionName);
     defineElement(b, home, key.value, { field, value: callable, enumerable: false });
   }
   initializeBinding?.(classValue);
-  emitFieldDefinitions(fieldHost(cx), staticFields, classValue);
+  if (unit.initializers?.static) b.emitCall(unit.initializers.static, [classValue, ...fieldKeys], null);
   return classValue;
 }
 
 type ClassElementDeclaration = Exclude<ClassMemberDeclaration, ts.ConstructorDeclaration>;
-
-/** (#8336) What a class's fields are defined with, in the context `cx` (`class-fields.ts`). */
-const fieldHost = (cx: ClassValueHost): ClassFieldHost => ({
-  builder: cx.builder,
-  fieldKey: (field) => elementKey(cx, field),
-  initializerValue: cx.fieldInitializer,
-  defineField: (home, key, value) => defineElement(cx.builder, home, key, { field: "value", value, enumerable: true }),
-});
-
-/** (#8336) InitializeInstanceElements where the constructor `fn`'s unit runs it: its class's fields on `receiver`. */
-export function emitConstructorFields(cx: ClassValueHost, fn: ts.Node, receiver: () => IrValueId): void {
-  const node = instanceFieldClass(fn);
-  if (node) emitInstanceFields(fieldHost(cx), node, receiver());
-}
 
 /**
  * The expression a computed key evaluates; none for a key that evaluates nothing: a name, or a computed string or
@@ -186,17 +173,16 @@ export function evaluatedKey(name: ts.PropertyName): ts.Expression | undefined {
  */
 function elementKey(
   cx: ClassValueHost,
-  member: ClassElementDeclaration | ts.PropertyDeclaration,
+  member: ClassElementDeclaration,
 ): { readonly value: IrValueId; readonly functionName?: IrValueId } {
-  const b = cx.builder;
   const computed = evaluatedKey(member.name);
-  if (!computed) return { value: text(b, propertyKeyFunctionName(member.name)!) };
-  // A field's key names only an anonymous function its initializer defines (§15.7.10 step 3.a NamedEvaluation).
-  const names =
-    !ts.isPropertyDeclaration(member) ||
-    (member.initializer !== undefined && isAnonymousFunctionDefinition(member.initializer));
-  return emitComputedElementKey(cx, computed, names);
+  if (!computed) return { value: literalElementKey(cx.builder, member.name) };
+  return emitComputedElementKey(cx, computed, true);
 }
+
+/** The property key of a name that evaluates nothing ({@link evaluatedKey}): its text. */
+export const literalElementKey = (b: IrFunctionBuilder, name: ts.PropertyName) =>
+  text(b, propertyKeyFunctionName(name)!);
 
 const text = (b: IrFunctionBuilder, value: string) => b.emitCoerceToExternref(b.emitStringConst(value));
 
@@ -215,7 +201,7 @@ interface ElementDescriptor {
  * `Object.defineProperty`'s realm half, which takes either. Its attributes object has no prototype:
  * ToPropertyDescriptor reads nothing the program can add.
  */
-function defineElement(
+export function defineElement(
   b: IrFunctionBuilder,
   home: IrValueId,
   key: IrValueId,

@@ -8,8 +8,8 @@
  * - (#7840) A class takes part in the value path when it has member units, a read of its binding, or is an expression.
  *   Such a class is refused when it is not a top-level declaration or a top-level or self-contained expression in a program's
  *   only source (#7842), off the standalone native lane, or for a member the path does not make yet: (#8336) a field
- *   `fieldRefusal` names, a static block, a private name, an async method, or a static method named `constructor`. A read of its
- *   binding must follow the class statement (its TDZ, #7842), and nothing may write it.
+ *   `fieldRefusal` names, a static block, a private name, an async method, or a static method named `constructor`. A
+ *   read of its binding must follow the class statement (its TDZ, #7842), and nothing may write it.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
  *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that uses `super` (the
@@ -25,8 +25,7 @@ import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-fa
 import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
 import { evaluatedKey, isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
-import { findConstructorImplementation, isClassDefinition } from "../../shared/class-syntax.js";
-import { isStaticElement } from "../../shared/class-field-syntax.js";
+import { classFields, isClassDefinition, isStaticElement } from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
@@ -60,11 +59,9 @@ type EvaluatingExpression = ClassDefinitionExpression & { readonly kind: keyof t
 function runsCode(entry: ClassDefinitionExpression): entry is EvaluatingExpression {
   if (entry.kind === "implements" || entry.kind === "extends") return false;
   if (entry.kind !== "computed-key") return true;
-  const evaluated = isClassMemberDeclaration(entry.member) || isStaticField(entry.member);
+  const evaluated = isClassMemberDeclaration(entry.member) || isStaticElement(entry.member);
   return evaluatedKey(entry.name) !== undefined && !evaluated;
 }
-
-const isStaticField = (member: ts.ClassElement) => ts.isPropertyDeclaration(member) && isStaticElement(member);
 
 const className = (node: ts.ClassLikeDeclaration) =>
   node.name?.text ?? (ts.isClassDeclaration(node) ? "<anonymous default class>" : "<anonymous class>");
@@ -122,7 +119,7 @@ export function classValueRefusal(program: ClassValueProgram, file: ts.SourceFil
   // Another source (a literal eval's or `Function` site's text included) may read any class, which no rule here sees.
   const alone = program.identity.sourceFileBySourceId.size === 1;
   for (const node of classes) {
-    const reads = bindingReads(program.checker, node);
+    const reads = bindingReads(program, node);
     if (reads === undefined && alone) continue;
     const refusal = classRefusal(program, file, node, reads ?? { reads: [], written: false }, alone);
     if (refusal) return { node, refusal };
@@ -171,14 +168,17 @@ function classRefusal(
 /**
  * The reads of a class's value: a declaration's binding's, or the binding a class expression initializes, or the
  * expression itself in any other position. Undefined: the class takes no part in the value path (an unread
- * declaration without member units, which evaluates nothing observable).
+ * declaration without units, which evaluates nothing observable).
  */
 interface ClassBindingReads {
   readonly reads: readonly ts.Node[];
   readonly written: boolean;
 }
 
-function bindingReads(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): ClassBindingReads | undefined {
+function bindingReads(
+  { checker, identity }: ClassValueProgram,
+  node: ts.ClassLikeDeclaration,
+): ClassBindingReads | undefined {
   const site = ts.isClassExpression(node) ? outermostParenthesized(node) : undefined;
   const name = ts.isClassDeclaration(node)
     ? node.name
@@ -188,24 +188,26 @@ function bindingReads(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): C
         ts.isIdentifier(site.parent.name)
       ? site.parent.name
       : undefined;
-  if (!name) return site ? { reads: [site], written: false } : membersOnly(node);
+  if (!name) return site ? { reads: [site], written: false } : unitsOnly(identity, node);
   const reads = symbolReads(checker, checker.getSymbolAtLocation(name), name.getSourceFile(), name);
-  if (ts.isClassDeclaration(node) && reads.length === 0) return membersOnly(node);
+  if (ts.isClassDeclaration(node) && reads.length === 0) return unitsOnly(identity, node);
   return { reads, written: preparedBindingRewritten(checker, name) };
 }
 
-const membersOnly = (node: ts.ClassLikeDeclaration): ClassBindingReads | undefined =>
-  node.members.some((member) => isClassMemberDeclaration(member) || definesAtEvaluation(member)) || classHeritage(node)
+/**
+ * A class nothing reads takes part where its units are lowered or its definition runs code: (#8336) a static field
+ * does, in a nested class too, whose fields have no unit; an instance field runs under `new` alone.
+ */
+const unitsOnly = (
+  identity: IrPlanningIdentityContext,
+  node: ts.ClassLikeDeclaration,
+): ClassBindingReads | undefined =>
+  node.members.some(isClassMemberDeclaration) ||
+  classFields(node, "static").length > 0 ||
+  identity.classInitializersByDeclaration.has(node) ||
+  classHeritage(node)
     ? { reads: [], written: false }
     : undefined;
-
-/**
- * (#8336) A member without a unit of its own that the class's evaluation defines: a static field. An instance field is
- * defined under `new` alone, so a class of instance fields that nothing reads still defines nothing; neither does a
- * private static field without an initializer, which nothing outside the class can observe.
- */
-const definesAtEvaluation = (member: ts.ClassElement): boolean =>
-  isStaticField(member) && !(ts.isPrivateIdentifier(member.name!) && !(member as ts.PropertyDeclaration).initializer);
 
 function misplaced(node: ts.ClassLikeDeclaration, identity: IrPlanningIdentityContext): string | undefined {
   if (ts.isClassDeclaration(node))
@@ -236,7 +238,7 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
   if (!member.body) return undefined;
   if (ts.isConstructorDeclaration(member)) {
     // `static constructor() {}` is a static method whose key is "constructor", which has no name node to define by.
-    if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) return "a static method named `constructor`";
+    if (isStaticElement(member)) return "a static method named `constructor`";
     const isParameterProperty = (parameter: ts.ParameterDeclaration) =>
       ts.getCombinedModifierFlags(parameter) & ts.ModifierFlags.ParameterPropertyModifier;
     if (member.parameters.some(isParameterProperty)) return "a parameter property";
@@ -251,34 +253,19 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
 }
 
 /**
- * (#8336) A field the value path does not define (`class-fields.ts`): a private name or an auto-accessor (their own
+ * (#8336) A field the value path does not define (`class-initializers.ts`): a private name or an auto-accessor (their own
  * steps), a computed key that makes a function (as a method's, #8159), an initializer with a `super` property (the
- * home object) or a direct `eval`, and an instance field of a derived class whose constructor calls `super(…)` at
- * more than one site, each of which would define the fields.
+ * home object) or a direct `eval`.
  */
 function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
   if (ts.isPrivateIdentifier(field.name)) return "a private name";
   if (ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Accessor) return "an auto-accessor";
-  const isStatic = isStaticElement(field);
   if (evaluatedKey(field.name) && holds(field.name, ts.isFunctionLike)) return "a computed key that makes a function";
   if (!field.initializer) return undefined;
   if (anyNode(field.initializer, (node) => node.kind === ts.SyntaxKind.SuperKeyword))
     return "a `super` reference in a field initializer";
   if (anyNode(field.initializer, isDirectEvalCall)) return "a direct `eval` call in a field initializer";
-  const code = isStatic ? undefined : findConstructorImplementation(field.parent);
-  if (code && isDerivedConstructor(code) && superCalls(code) > 1)
-    return "an instance field of a derived class whose constructor has more than one `super(…)` call";
   return undefined;
-}
-
-/** The `super(…)` call sites of a constructor. */
-function superCalls(code: ts.ConstructorDeclaration): number {
-  let count = 0;
-  anyNode(code, (node) => {
-    if (node.kind === ts.SyntaxKind.SuperKeyword && ts.isCallExpression(node.parent)) count++;
-    return false;
-  });
-  return count;
 }
 
 /**
