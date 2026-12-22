@@ -637,6 +637,7 @@ export function renameDirectOperands(inst: IrInstr, rename: ReadonlyMap<IrValueI
     case "class.instanceof":
     case "slot.write":
     case "coerce.to_externref":
+    case "coerce.from_externref":
     case "gen.push":
     case "gen.setReturn":
     case "throw":

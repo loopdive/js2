@@ -464,9 +464,10 @@ describe("#7563 quality: parallel lanes behind one required context", () => {
 
   it("queue quality failures prevent the long root suite without suppressing main diagnostics", () => {
     const failed = new Set(["quality-lane"]);
-    expect(runStates(jobs, "merge_group", failed).get("issue-tests-shard")).toBe("skipped");
-    expect(runStates(jobs, "push", failed).get("issue-tests-shard")).not.toBe("skipped");
-    expect(runStates(jobs, "merge_group").get("issue-tests-shard")).not.toBe("skipped");
+    expect(runStates(jobs, "merge_group", failed).get("root-suite")).toBe("skipped");
+    expect(runStates(jobs, "push", failed).get("root-suite")).not.toBe("skipped");
+    // "maybe": in the queue it waits for the seeded baseline (#8546).
+    expect(runStates(jobs, "merge_group").get("root-suite")).toBe("maybe");
   });
 
   it("the model has teeth: quality without always() is skipped when a lane fails", () => {
