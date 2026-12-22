@@ -11,7 +11,7 @@ task_type: bugfix
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [7354, 7687, 7831, 8049, 8391, 8503]
+related: [7354, 7687, 7831, 8049, 8391, 8413, 8503]
 assignee: "ttraenkler/session-e"
 ---
 
@@ -36,9 +36,10 @@ function still ended at the run-time abort. A top-level `const n = o.a` refused 
 
 ### Target structure
 
-- Top level (`src/ir/modules/module-binding-script-var-home.ts`): a `let` or `const` asks the question a `var` asks, whether
-  one of its stores may hold the dynamic value or another type (`storesDynamic`). The provenance walk behind it now counts
-  the first value as a store. `holdsUntypedValue`, a second classifier of the first value with a special case for
+- Top level (`src/ir/modules/module-binding-script-var-home.ts`): a `let` or `const` whose type has a typed storage (number,
+  boolean, string) asks the question a `var` asks, whether one of its stores may hold the dynamic value or another type
+  (`storesDynamic`). The provenance walk behind it now counts the first value as a store. One of any other type, a Map
+  (#8413) too, has the dynamic home. `holdsUntypedValue`, a second classifier of the first value with a special case for
   method calls, goes.
 - `src/ir/modules/module-bindings.ts`: the refusal of a store of another type and the string storage ask the same home.
 - In a function (`src/ir/dynamic/source-dynamic-locals.ts`): `storeRetypes` (#8391) asks its question for a first value of
@@ -57,6 +58,9 @@ Measured on 2026-12-22 against main 37b130ef64 (which has #8391), comparing the 
 
 - 102 small programs with a top-level `let` or `const`: 99 agree (31 before).
 - 162 functions that store a value of one type into a local of another (every pair of the common kinds of value): 146 agree (126 before).
+
+Measured on main 71ede5c91a (which has #8413): 184 small programs with a top-level `const` or `let` and one of 92 kinds of
+first value: 156 agree (122 before).
 
 No program that agreed before differs now. The test262 run before and after and the comparison of the JS-environment output
 are still open.

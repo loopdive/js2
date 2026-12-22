@@ -2479,7 +2479,8 @@ export function makeIrLegacyModuleBindingResolver(
     // carrier is `externref`, which in FAST mode is not the dynamic carrier; that disagreement is only reportable as
     // a hard Program-ABI invariant, so the arm excludes it by construction.
     //
-    // (#7831) A pipeline that allocates its own globals gives a `let`/`const` in its dynamic home the same carrier. The ordinary pipeline shares legacy's slots and names no `lexicalHome`, so it is unchanged.
+    // (#7831) A pipeline that allocates its own globals gives a `let`/`const` in its dynamic home the same carrier. The
+    // ordinary pipeline shares legacy's slots and names no `lexicalHome`, so it is unchanged.
     if (!valueKind && lexical && (isModuleDynamicStorageType(declaredType) || dynamicHome))
       valueKind = { kind: "dynamic" } as const;
     if (!valueKind) return { kind: "unsupported", declaration, arm: "no-value-kind" };

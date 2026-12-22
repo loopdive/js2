@@ -31,11 +31,12 @@ var out = t.join();`),
 );
 
 it(
-  "a top-level let or const takes a first value the checker types and the program computes dynamically",
+  "a top-level let or const takes a first value of a union, or one the checker types and the program computes",
   async () =>
     agrees(`var O = { a: 1, s: "q", get g() { return true; }, m() { return 3; } };
 const a = O.a, b = O.s, c = O.g, d = O.m(), e = [1, 2].length, f = O.a + 1, g = typeof O, h = "ab".charAt(1);
-let i = O.a; i++; function rd() { return [a, b, c, d, e, f, g, h, i].join(); }
+const j = O.a ? "p" : "q", k = O.a ? 1 : "z", l = O.a ? 5 : 6, m = O || 1;
+let i = O.a; i++; function rd() { return [a, b, c, d, e, f, g, h, i, j, k, l, m.s].join(); }
 var out = rd() + typeof a + typeof b + typeof c;`),
   SLOW,
 );
