@@ -142,7 +142,6 @@ var pat = function ({ x }, [y]) { const g = () => x + y; x = 10; return g(); }; 
 
 it.each([
   ["a closure in the head of a `for`", "let g; for (let i = 0, h = () => i; i < 2; i++) g = h; return g();", '"i"'],
-  ["a closure made before the declaration", "const g = () => k; let k = 1; k = 2; return g();", '"k"'],
   [
     "a closure in the parameter list over a written parameter",
     "const f = function (p, q = () => p) { p = 5; return q(); }; return f(1);",

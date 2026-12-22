@@ -15,6 +15,7 @@ import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { asVal, irVal, irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, type IrUnsupportedCode } from "../outcomes.js";
+import type { EntryCell } from "./entry-lexical-cells.js";
 import { forStatementOf, sharedStorage, type LocalDeclaration, type SharedStorage } from "./shared-bindings.js";
 import { arrowInheritedBindings } from "./this-binding.js";
 
@@ -292,13 +293,15 @@ export interface NestedCapture {
   readonly outerValue: IrValueId;
   /** Rehydrate an invocation-time object-property binding, not a value snapshot. */
   readonly mappedParameter?: true;
+  /** (#8477) The cell that says whether the binding of the capture before this one, of the same name, is initialized. */
+  readonly initialized?: true;
   readonly withField?: { readonly name: string; readonly type: IrType };
 }
 
 /** The enclosing binding of a name: a local, a `with` field, a module global (no capture), or another kind. */
 export type CaptureSource =
   | { readonly kind: "mappedParameter"; readonly cell: IrValueId; readonly type: IrType }
-  | { readonly kind: "local"; readonly value: IrValueId; readonly type: IrType }
+  | { readonly kind: "local"; readonly value: IrValueId; readonly type: IrType; readonly entry?: EntryCell }
   | {
       readonly kind: "withField";
       readonly receiver: IrValueId;
@@ -424,6 +427,11 @@ export function analyseClosureCaptures(
       mutable: isMutable,
       outerValue: binding.value,
     });
+    const initialized = binding.entry?.initialized;
+    if (initialized !== undefined) {
+      const type = host.builder.typeOf(initialized);
+      captures.push({ name, type, mutable: false, outerValue: initialized, initialized: true });
+    }
   }
   return captures;
 }
@@ -473,6 +481,11 @@ export function lowerClosureCaptureBindings(
         receiver: v,
         name: cap.withField.name,
         type: cap.withField.type,
+      });
+    } else if (cap.initialized) {
+      scope.set(cap.name, {
+        ...(scope.get(cap.name) as Extract<ScopeBinding, { kind: "local" }>),
+        entry: { initialized: v },
       });
     } else {
       scope.set(cap.name, { kind: "local", value: v, type: fieldType });

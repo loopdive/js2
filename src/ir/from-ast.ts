@@ -267,6 +267,13 @@ import { isPreparedFallthroughTail, someReturnedValue } from "./functions/functi
 import { describeIrType } from "./describe-ir-type.js";
 import { dynamicFunctionObject, enclosingFunctionBody } from "./functions/function-declaration-values.js";
 import * as hoisting from "./functions/function-hoisting.js";
+import {
+  bindEntryLexicals,
+  type EntryCell,
+  initializeEntryLexical,
+  readCell,
+  writeCell,
+} from "./functions/entry-lexical-cells.js";
 import { bindIteration, writtenByIteration, type IterationBindings } from "./functions/loop-iteration-bindings.js";
 import * as annexB from "./functions/annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
@@ -2441,6 +2448,7 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
     else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
   }
   bindSharedParameters((body.parent as ts.FunctionLikeDeclaration).parameters, cx);
+  bindEntryLexicals(body.statements, cx);
   assignFunctionValues(declarations, cx);
   return hoisting.alreadyHoistedStatements(body, declarations, names, parameters);
 }
@@ -2454,6 +2462,7 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
  */
 function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx): void {
   if (!functionObjects.onPreparedDynamicLane(cx.resolver)) return;
+  bindEntryLexicals(statements, cx);
   const declarations = statements.filter(
     (s): s is ts.FunctionDeclaration =>
       ts.isFunctionDeclaration(s) &&
@@ -3058,6 +3067,8 @@ export type ScopeBinding =
       bodyVar?: ts.Block;
       /** (#7354 L0c) The cell of a block function, bound at its block's entry. */
       blockFunction?: BlockFunctionBinding;
+      /** (#8477) A `let` or `const` its block's entry binds. */
+      entry?: EntryCell;
     }
   | { kind: "mappedParameter"; cell: IrValueId; type: IrType; bodyVar?: ts.Block; stringEncoding?: Encoding }
   | {
@@ -4182,6 +4193,7 @@ type LeafBinder = (leaf: BindingLeaf, value: IrValueId) => void;
 /** A leaf binds as its declaration binds a name, a redeclaration demoting like one. */
 function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
   return (leaf, value) => {
+    if (initializeEntryLexical(leaf, () => boxDynamicStoreOperand(value, leaf.name, cx), cx)) return;
     if (cx.scope.has(leaf.name.text)) {
       demoteToLegacy("body-shape-rejected", `ir/from-ast: redeclaration of '${leaf.name.text}' in ${cx.funcName}`);
     }
@@ -4367,6 +4379,9 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
     return;
   }
+  const initial = (): IrValueId =>
+    d.initializer ? lowerDynamicStoreOperand(d.initializer, cx) : cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
+  if (initializeEntryLexical(d, initial, cx)) return;
   if (functionObjects.onPreparedDynamicLane(cx.resolver) && isBareFunctionVar(d)) return;
   const redeclaredModuleVar = isRedeclaredModuleVar(d, name, cx);
   if (redeclaredModuleVar && !d.initializer) return;
@@ -5231,9 +5246,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     // Slice 3 (#1169c): refcell-typed bindings need a deref on read.
     // The SSA value IS the cell ref; expression-position reads expect
     // the inner scalar.
-    if (p.type.kind === "boxed") {
-      return cx.builder.emitRefCellGet(p.value, p.type.inner);
-    }
+    if (p.type.kind === "boxed") return readCell({ ...p, type: p.type }, expr.text, cx.builder);
     return p.value;
   }
   const update =
@@ -6446,7 +6459,7 @@ function lowerObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerCtx, hint
       // If the local is refcell-typed, deref to expose the inner scalar
       // (the same logic the identifier-handler in lowerExpr applies).
       if (found.type.kind === "boxed") {
-        const v = cx.builder.emitRefCellGet(found.value, found.type.inner);
+        const v = readCell({ ...found, type: found.type }, name, cx.builder);
         built.push({ name, type: cx.builder.typeOf(v), value: v });
       } else {
         built.push({ name, type: found.type, value: found.value });
@@ -12431,8 +12444,9 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
   if (ts.isExportAssignment(stmt)) return void lowerDefaultExport(stmt, cx);
   if (ts.isBlock(stmt)) {
     const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
+    hoistBlockFunctions(stmt.statements, childCx);
     annexB.instantiateBlockFunctions(stmt, annexBHost(childCx));
-    lowerBlockStatements(stmt.statements, childCx);
+    lowerBodyStatements(stmt.statements, childCx);
     joinScopeStringEncodingFacts(cx.scope, [childCx.scope]);
     return;
   }
@@ -12830,25 +12844,27 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
     return;
   }
   const clauses = stmt.caseBlock.clauses;
-  const { disc: discRaw, byIndex } = switchDiscriminant(stmt, functionObjectLoweringHost(cx), (hint) =>
-    lowerExpr(stmt.expression, cx, hint),
-  );
-  const discT = asVal(cx.builder.typeOf(discRaw))!;
-  const discSlot = cx.builder.declareSlot("__switch_disc", discT);
   // A labeled switch (`lbl: switch (...)`) adopts the pre-allocated label
   // as its break target, so `break lbl` and unlabeled `break` coincide.
   const breakLabel = cx.pendingLoopLabel ?? cx.builder.freshLoopLabel();
   const switchCx: LowerCtx = {
     ...cx,
-    scope: new Map(cx.scope),
+    scope: new Map(),
     breakTargetLabel: breakLabel,
     pendingLoopLabel: undefined,
   };
-  annexB.instantiateBlockFunctions(stmt.caseBlock, annexBHost(switchCx));
-  hoistBlockFunctions(
-    clauses.flatMap((clause) => [...clause.statements]),
-    switchCx,
-  );
+  // The case block is entered after the discriminant and before the case tests, which read its bindings.
+  const { disc: discRaw, byIndex } = switchDiscriminant(stmt, functionObjectLoweringHost(switchCx), (hint) => {
+    const disc = lowerExpr(stmt.expression, cx, hint);
+    for (const [name, binding] of cx.scope) switchCx.scope.set(name, binding);
+    hoistBlockFunctions(
+      clauses.flatMap((clause) => [...clause.statements]),
+      switchCx,
+    );
+    annexB.instantiateBlockFunctions(stmt.caseBlock, annexBHost(switchCx));
+    return disc;
+  });
+  const discSlot = cx.builder.declareSlot("__switch_disc", asVal(cx.builder.typeOf(discRaw))!);
   const tests: (number | null)[] = [];
   const bodies: (readonly IrInstr[])[] = [];
   for (let k = 0; k < clauses.length; k++) {
@@ -13110,7 +13126,7 @@ function storeIdentifierWrite(
         `ir/from-ast: assignment to captured "${id.text}" (${describeIrType(binding.type.inner)}) got ${describeIrType(newType)} in ${cx.funcName}`,
       );
     }
-    cx.builder.emitRefCellSet(binding.value, stored);
+    writeCell({ ...binding, type: binding.type }, id.text, stored, cx.builder);
     return newValue;
   }
   if (binding.kind === "withField") {
@@ -13174,6 +13190,27 @@ function lowerUnboundUpdate(id: ts.Identifier, cx: LowerCtx, action: string): Ir
   demoteToLegacy("compound-assign-unsupported", `ir/from-ast: ${action} "${id.text}" in ${cx.funcName}`);
 }
 
+/** The storage a read-modify-write of `id` works on. Its read checks a cell's initialization, so its write does not. */
+function writableStorage(id: ts.Identifier, binding: ScopeBinding, action: string, cx: LowerCtx) {
+  const { builder } = cx;
+  if (binding.kind === "slot") {
+    const logicalType = binding.asType ?? binding.type;
+    const read = (): IrValueId => builder.emitSlotReadAs(binding.slotIndex, logicalType);
+    const write = (value: IrValueId): void => builder.emitSlotWrite(binding.slotIndex, value);
+    return { storage: binding, logicalType, read, write };
+  }
+  if (binding.kind === "moduleGlobal") {
+    const read = (): IrValueId => builder.emitGlobalGet(binding.globalRef, binding.type);
+    const write = (value: IrValueId): void => builder.emitGlobalSet(binding.globalRef, value);
+    return { storage: binding, logicalType: binding.type, read, write };
+  }
+  if (binding.kind !== "local" || binding.type.kind !== "boxed") return refuseNonSlotWrite(id, action, cx);
+  const cell = { ...binding, type: binding.type };
+  const read = (): IrValueId => readCell(cell, id.text, builder);
+  const write = (value: IrValueId): void => builder.emitRefCellSet(cell.value, value);
+  return { storage: binding, logicalType: cell.type.inner, read, write };
+}
+
 /** Store and return `<id> <op>= <expr>` through the existing binary producers.
  * Promoted slots retain i32 storage but return the JavaScript numeric value. */
 function lowerCompoundAssignment(
@@ -13195,12 +13232,7 @@ function lowerCompoundAssignment(
   if (!binding) return lowerUnboundUpdate(id, cx, "compound assign to undeclared identifier");
   if (binding.kind === "mappedParameter")
     return lowerCarrierCompound(id, compoundOp, rhs, parameterReference(binding.cell, cx), cx).updated;
-  const capturedCell = binding.kind === "local" && binding.type.kind === "boxed" ? binding : undefined;
-  if (binding.kind !== "slot" && binding.kind !== "moduleGlobal" && !capturedCell) {
-    refuseNonSlotWrite(id, "compound assign to non-slot binding", cx);
-  }
-  const storage = binding.kind === "slot" || binding.kind === "moduleGlobal" ? binding : capturedCell!;
-  const capturedCellType = storage.kind === "local" && storage.type.kind === "boxed" ? storage.type : undefined;
+  const { storage, logicalType, read, write } = writableStorage(id, binding, "compound assign to non-slot binding", cx);
   // (#3741) Promotion admits bitwise compounds and exact literal counter steps.
   // Unsupported shapes remain refusals in the shared i32 producer.
   if (storage.kind === "slot" && storage.i32Storage) {
@@ -13208,23 +13240,10 @@ function lowerCompoundAssignment(
     // Promotion excludes >>>=, whose result may exceed signed i32.
     return cx.builder.emitUnary("f64.convert_i32_s", result, IR_F64);
   }
-  const logicalType =
-    storage.kind === "slot" ? (storage.asType ?? storage.type) : (capturedCellType?.inner ?? storage.type);
   // (#7144) Which slot / value families each operator writes is
   // `compoundWriteAdmissible`; the arms below are its producers.
   const slotFamily = irOperandFamily(logicalType, id);
   const toNumber = laneReadsToNumber(cx.resolver?.supportsBackendCapability);
-  const read = (): IrValueId =>
-    storage.kind === "moduleGlobal"
-      ? cx.builder.emitGlobalGet(storage.globalRef, logicalType)
-      : storage.kind === "slot"
-        ? cx.builder.emitSlotReadAs(storage.slotIndex, logicalType)
-        : cx.builder.emitRefCellGet(storage.value, capturedCellType!.inner);
-  const write = (value: IrValueId): void => {
-    if (storage.kind === "moduleGlobal") cx.builder.emitGlobalSet(storage.globalRef, value);
-    else if (storage.kind === "slot") cx.builder.emitSlotWrite(storage.slotIndex, value);
-    else cx.builder.emitRefCellSet(storage.value, value);
-  };
   if (compoundOp === ts.SyntaxKind.PlusEqualsToken && slotFamily === "string") {
     const lhs = read();
     const rhsValue = lowerExpr(rhs, cx, logicalType);
@@ -13366,12 +13385,7 @@ function lowerIncrementDecrement(
   }
   if (binding.kind === "mappedParameter")
     return lowerCarrierCompound(id, op, null, parameterReference(binding.cell, cx), cx);
-  const capturedCell = binding.kind === "local" && binding.type.kind === "boxed" ? binding : undefined;
-  if (binding.kind !== "slot" && binding.kind !== "moduleGlobal" && !capturedCell) {
-    refuseNonSlotWrite(id, "increment/decrement of non-slot", cx);
-  }
-  const storage = binding.kind === "slot" || binding.kind === "moduleGlobal" ? binding : capturedCell!;
-  const capturedCellType = storage.kind === "local" && storage.type.kind === "boxed" ? storage.type : undefined;
+  const { storage, logicalType, read, write } = writableStorage(id, binding, "increment/decrement of non-slot", cx);
   // (#3741) i32-promoted slot — `i32.add`/`i32.sub` of 1, exactly what legacy
   // has emitted for a promoted counter since #1120.
   if (storage.kind === "slot" && storage.i32Storage) {
@@ -13381,8 +13395,6 @@ function lowerIncrementDecrement(
     cx.builder.emitSlotWrite(storage.slotIndex, next);
     return { old: cur, updated: next };
   }
-  const logicalType =
-    storage.kind === "slot" ? (storage.asType ?? storage.type) : (capturedCellType?.inner ?? storage.type);
   // (#7144) `incrementSlotAdmissible`: an f64 or a dynamic slot. The IR's binop
   // set only includes f64 arithmetic — i32 add/sub would need additional binop
   // variants, so i32-typed counters fall back to legacy.
@@ -13395,32 +13407,17 @@ function lowerIncrementDecrement(
   }
   if (slotFamily === "dynamic") {
     refuseBigIntDynamicOperand(cx, id);
-    const current =
-      storage.kind === "moduleGlobal"
-        ? cx.builder.emitGlobalGet(storage.globalRef, logicalType)
-        : storage.kind === "slot"
-          ? cx.builder.emitSlotReadAs(storage.slotIndex, logicalType)
-          : cx.builder.emitRefCellGet(storage.value, capturedCellType!.inner);
-    const { old, updated, stored } = dynamicIncrement(current, op, cx);
-    if (storage.kind === "moduleGlobal") cx.builder.emitGlobalSet(storage.globalRef, stored);
-    else if (storage.kind === "slot") cx.builder.emitSlotWrite(storage.slotIndex, stored);
-    else cx.builder.emitRefCellSet(storage.value, stored);
+    const { old, updated, stored } = dynamicIncrement(read(), op, cx);
+    write(stored);
     return { old, updated };
   }
-  const lhs =
-    storage.kind === "moduleGlobal"
-      ? cx.builder.emitGlobalGet(storage.globalRef, storage.type)
-      : storage.kind === "slot"
-        ? cx.builder.emitSlotRead(storage.slotIndex)
-        : cx.builder.emitRefCellGet(storage.value, capturedCellType!.inner);
+  const lhs = read();
   const isAdd = op === ts.SyntaxKind.PlusPlusToken;
   const oneIr: IrType = irVal({ kind: "f64" });
   const one = cx.builder.emitConst({ kind: "f64", value: 1 }, oneIr);
   const binop: IrBinop = isAdd ? "f64.add" : "f64.sub";
   const result = cx.builder.emitBinary(binop, lhs, one, oneIr);
-  if (storage.kind === "moduleGlobal") cx.builder.emitGlobalSet(storage.globalRef, result);
-  else if (storage.kind === "slot") cx.builder.emitSlotWrite(storage.slotIndex, result);
-  else cx.builder.emitRefCellSet(storage.value, result);
+  write(result);
   return { old: lhs, updated: result };
 }
 
@@ -16327,7 +16324,7 @@ function lowerClosureExpressionWithSignature(
   const captureArgs: IrValueId[] = [];
   const captureFieldTypes: IrType[] = [];
   for (const cap of captures) {
-    if (cap.withField || cap.mappedParameter) {
+    if (cap.withField || cap.mappedParameter || cap.initialized) {
       captureFieldTypes.push(cap.type);
       captureArgs.push(cap.outerValue);
       continue;

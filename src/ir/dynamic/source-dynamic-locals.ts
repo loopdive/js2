@@ -21,6 +21,7 @@ import type { IdentifierWrite } from "../../shared/binding-writes.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
+import { isEntryLexical } from "../functions/entry-lexicals.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
 
 /** A local's answer: `carries`, its value may be the dynamic value; `carrier`, from-ast widens it. */
@@ -66,7 +67,7 @@ export function sourceDynamicLocals(
         : [];
     return {
       declaration,
-      hoisted: isHoistedVar(declaration, checker),
+      hoisted: isHoistedVar(declaration, checker) || isEntryLexical(declaration, checker),
       slotlessRewritten: stores?.length !== 0 && slotlessInitializer(checker, declaration),
       stores: stores ?? [],
     };

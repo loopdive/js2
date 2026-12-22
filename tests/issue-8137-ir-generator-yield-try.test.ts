@@ -189,14 +189,12 @@ var out = r.join();`,
 
 describe("#8137 a switch clause that reads an earlier clause's lexical binding", () => {
   it(
-    "is refused, in a generator and in a function, since a dispatch into that clause skips the declaration",
-    async () => {
-      for (const fn of [
+    "is refused in a generator, whose frame does not hold the cell of the binding (#8477 covers a function)",
+    () =>
+      abortsAtRunTime(
         "function* g(t) { switch (t) { case 0: let s = 5; yield s; case 1: yield s + 1; } }\ng(0).next();",
-        "function g(t) { switch (t) { case 0: let s = 5; case 1: return s + 1; } }\ng(0);",
-      ])
-        await abortsAtRunTime(fn, runnerOptions());
-    },
+        runnerOptions(),
+      ),
     SLOW,
   );
 });

@@ -189,16 +189,16 @@ describe("#7354 Fa — function values on the Prepared path", () => {
   it("binds a sloppy function value's `this` without a receiver to the global object", () =>
     agreesWithNode("var f = function () { return this; }; var out = typeof f();"));
 
-  // The ABI join admits a closure only as a lifted closure body's `__self`: a nested function taking a captured
-  // closure as a parameter (annotated TypeScript, so it reaches the join) still needs a boundary producer.
+  // (#8477) The nested declaration finds the constant, which its body's entry binds as a dynamic value: the call's
+  // result reaches the annotated `number` with no conversion the source wrote.
   it(
-    "refuses a closure in a callable contract anywhere but a closure body's `__self`",
+    "refuses an annotated declaration that calls a constant closure of the body around it",
     async () => {
       const program =
         "function g(): number { const f = (a: number): number => a + 1; function inner(): number { return f(1); } " +
         "return inner(); } if (g() !== 2) throw 1;";
       expect(await refusal(program, "standalone", "test.ts")).toContain(
-        "promise/reference callable contracts require an explicit boundary producer",
+        "a dynamic value flows into number without a conversion",
       );
     },
     SLOW,
@@ -321,6 +321,8 @@ describe("#7354 Fa — the closure contracts", () => {
       "rewritten through top-level `this`",
       ["var f = function (a) { return 1; }; this.f = function (a) { return 2; };"],
     ],
+    // (#8143) Where the global object escapes, the var is a property of it (`scriptVarProperties`).
+    ["in a source that lets the global object escape", ["var f = function (a) { return a; }; var g = globalThis;"]],
   ])("refuses a static closure to a var %s", (_, sources) => {
     const { resolver, f } = contractsOf(sources);
     expect(resolver.staticFunctionValue!(f)).toBe(false);
@@ -329,7 +331,6 @@ describe("#7354 Fa — the closure contracts", () => {
   // (#7354 H2) Only identifier writes, by checker identity, decline: every other route to the binding refuses or aborts
   // at its own site (tests/issue-7354-h2-script-binding-routes.test.ts), so the program never runs past it.
   it.each([
-    ["in a source that lets the global object escape", "var f = function (a) { return a; }; var g = globalThis;"],
     ["in a source that runs dynamic code", 'var f = function (a) { return a; }; eval("");'],
     ["rewritten through `this` in a function", "var f = function (a) { return 1; }; function w() { this.f = 0; }"],
     ["rewritten through `globalThis.f`", "var f = function (a) { return 1; }; globalThis.f = 0;"],
