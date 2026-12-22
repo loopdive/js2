@@ -135,3 +135,15 @@ Re-check at 9edc3cde1d: `Symbol.prototype.constructor` is %Symbol% and was not c
 symbol read off it was missed without an abort. `regexpSymbolMethods` now counts `Symbol.prototype` as handing `Symbol`
 on. The other ways to %Symbol% (a Symbol object, a symbol's own `constructor`, `globalThis.Symbol`, a computed name of
 `getOwnPropertySymbols` or `ownKeys`) stop at run time before the method is asked.
+
+### Review of #8431 (2026-12-22): two findings that arose here
+
+1. `"a;b,c;d".split(/,/)` ignored a changed `RegExp[Symbol.species]`. Before this change a program that names `Symbol`
+   looked the method up; since the gate asks for a reachable `Symbol.split` only, the realm's matcher answered for a
+   species that is not %RegExp%. A reachable `Symbol.species` now counts as reaching `split`. The live lookup then aborts
+   by name on a custom species (#8431 runs it). `match`, `search` and `replace` read no species.
+2. Every `split` spelled as a property counted, so an unrelated `o.split` brought the lookup. Only a member of the
+   identifier `Symbol` counts now (`Symbol.split`, `Symbol["split"]`). Checked with 35 ways to spell the key, for `split`
+   and for `species`, and 23 programs that change the species: none answers wrongly. A program that calls `Symbol("a")`
+   and has a property `split` shrinks from 107,921 to 106,609 bytes, one with a property `match` from 114,829 to 108,097;
+   programs without `Symbol` keep their bytes.

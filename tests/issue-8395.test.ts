@@ -133,3 +133,14 @@ it("finds a method under a symbol read off Symbol.prototype's constructor", asyn
   await agrees(own(`Object.getOwnPropertyDescriptor(P, "constructor").value`, replace, `"abc".replace(o, "x")`));
   await agrees(own("Object.create(P).constructor", replace, `"abc".replace(o, "x")`));
 }, 180000);
+
+it("never splits past a changed %RegExp%[@@species]", async () => {
+  const change = (key: string) => `
+    Object.defineProperty(RegExp, ${key}, { value: function () { return /;/y; } });
+    var out = "a;b,c;d".split(/,/).length;`;
+  const reason = "RegExp.prototype[Symbol.split] with a custom species";
+  const aborts = (source: string) => abortsAtRunTime(source, runnerOptions(), reason, freshRealmOut);
+  await aborts(change("Symbol.species"));
+  await aborts(change('Symbol["species"]'));
+  await aborts(change("(function (S) { return S.species; })(Symbol)"));
+}, 180000);

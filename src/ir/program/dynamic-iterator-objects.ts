@@ -2,9 +2,10 @@
 /**
  * (#8126) The realm's iterator objects in the dynamic-value legalization: an array iterator (#8114,
  * `dynamic-array-iterators.ts`), a Map or Set iterator (`dynamic-collection-iterators.ts`), (#8129) a String
- * iterator (`dynamic-string-iterators.ts`) and (#8411) a RegExp String iterator (`regexp-string-iterator.ts`) are realm objects of one carrier, branded by their family, whose private
- * slots (`realm-iterator-bodies.ts`) hold the iterated object (`null` once the iterator is exhausted, which no iterated
- * object is), the next index and the iteration kind. Each family's `next` is {@link iteratorNext} with its step: for an
+ * iterator (`dynamic-string-iterators.ts`) and (#8411) a RegExp String iterator (`regexp-string-iterator.ts`) are
+ * realm objects of one carrier, branded by their family, whose private slots (`realm-iterator-bodies.ts`) hold the
+ * iterated object (`null` once the iterator is exhausted, which no iterated object is), the next index and the
+ * iteration kind. Each family's `next` is {@link iteratorNext} with its step: for an
  * indexed one, {@link iteratorObjectNext} over the {@link IterationSource} that says where its next value is.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";

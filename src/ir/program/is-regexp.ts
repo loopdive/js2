@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#7699, #8056, #8410) What makes a value a RegExp: the [[RegExpMatcher]] slot, and IsRegExp (§7.2.8), which reads @@match first. */
+/**
+ * (#7699, #8056, #8410) What makes a value a RegExp: the [[RegExpMatcher]] slot, and IsRegExp (§7.2.8), which reads
+ * @@match first.
+ */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -27,8 +30,8 @@ export function isRealmRegExp(b: ObjectStaticBuilders, instr: IrInstr, value: Ir
 
 /**
  * IsRegExp(`value`) (§7.2.8) into `result`, and whether `value` is a realm RegExp into `branded`. In a program that
- * cannot reach Symbol.match the original @@match is present on a realm RegExp, on %RegExp.prototype% itself and on an ordinary
- * object inheriting it, which a program reaches without allocating a branded RegExp. (#8410) One that can may
+ * cannot reach Symbol.match the original @@match is present on a realm RegExp, on %RegExp.prototype% itself and on an
+ * ordinary object inheriting it, which a program reaches without allocating a branded RegExp. (#8410) One that can may
  * hold @@match on any object: {@link byMatchProperty}.
  */
 export function isRegExp(
