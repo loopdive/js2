@@ -3,6 +3,7 @@
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import {
   createSignatureWrapperShape,
   createBuiltinFunctionMetadataShape,
@@ -697,18 +698,23 @@ function* reserveClosureEngine(
   return Object.freeze(pack!);
 }
 
-/** Authenticate the exact issued pack at reserve time or after the shared freeze. */
-function requireClosureOwner(tx: PhysicalModuleReservations, pack: NativeClosureReservations): ClosureOwner {
-  const owner = owners.get(pack);
-  if (!owner || owner.tx !== tx) fail("foreign or copied closure pack");
-  if (owner.failed) fail("failed closure reservation owner");
-  if (!owner.complete && tx.state !== "reserving") fail("unfinished closure pack requires reserving phase");
+/** Self-check (#7380): no compiler module altered what this owner was issued with. */
+function assertUnalteredClosureOwner(owner: ClosureOwner): void {
   assertPrefixEvidence(owner);
   same(requestData(owner.requirements), owner.snapshot, "stale closure request sequence");
   // The issuer's canonical recipe is derived once at admission. Check its live inputs and
   // the caller's entire plan independently; a shallowly frozen caller may still mutate children.
   same(symbolicRequirements(owner.requirements), owner.canonicalPlan.requirements, "stale closure declaration plan");
   same(owner.plan, owner.canonicalPlan, "stale closure declaration plan");
+}
+
+/** Authenticate the exact issued pack at reserve time or after the shared freeze. */
+function requireClosureOwner(tx: PhysicalModuleReservations, pack: NativeClosureReservations): ClosureOwner {
+  const owner = owners.get(pack);
+  if (!owner || owner.tx !== tx) fail("foreign or copied closure pack");
+  if (owner.failed) fail("failed closure reservation owner");
+  if (!owner.complete && tx.state !== "reserving") fail("unfinished closure pack requires reserving phase");
+  if (preparedValidationEnabled()) assertUnalteredClosureOwner(owner);
   if (
     owner.requirements.referenceTypes.length !== owner.external.length ||
     owner.external.some((token, index) => token !== owner.requirements.referenceTypes[index])

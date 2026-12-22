@@ -16,7 +16,7 @@ goal: ir-full-coverage
 sprint: current
 parent: 7838
 depends_on: [8316, 8329, 8383]
-related: [7979, 8167, 8316, 8329, 8340, 8383]
+related: [7979, 8167, 8316, 8329, 8340, 8383, 8470, 8471]
 ---
 
 # #8337 — spread arguments in `super(...args)` and `new F(...xs)`
@@ -106,9 +106,17 @@ compiles, but three of the checks it calls hold a BigInt literal.
 **The algorithm that was extracted.** The 45 rows of `Reflect/construct`, `Proxy/construct` and `call/spread-*` in the
 same runs keep their verdicts: 30 pass, 14 fail, 1 compile_error on both sides (11 of the 14 need a second realm).
 
-## Found and left
+## Known limits
 
-- A second `super(…)` in one constructor hands the parent the object the first one bound, so the parent's writes reach
-  `this` before the ReferenceError (`super(3); try { super(5); } catch (e) {}` leaves `this.a === 5`, Node answers 3).
-  It is the same without a spread and comes from #8167's single new object.
-- `new` over a list of a realm built-in other than a TypedArray's is the run-time abort `Reflect.construct` has.
+Two wrong answers, both older than this change and found in its review:
+
+- [#8470](8470-super-bound-parent.md): a parent made with `bind` is called, not constructed.
+- [#8471](8471-super-fresh-object.md): all `super(…)` calls of one constructor share one new object.
+
+Refused or a named run-time abort, unchanged:
+
+- `new P(...xs)` over a proxy without a `construct` trap (its target's own [[Construct]] is not reached; with the trap
+  it works), and `new` over a list of a realm built-in other than a TypedArray's.
+- Spread of a string known only as a dynamic value, `super` in an arrow function, `new.target` in a program with a
+  derived class, `arguments` in a class constructor (#8229), a proxy as parent, `Reflect.construct` with another
+  `newTarget`, and a parent changed with `Object.setPrototypeOf`.
