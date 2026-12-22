@@ -18,7 +18,7 @@ import {
 import type { TypeDef, FuncTypeDef, ImportDesc, WasmExport } from "../model/module-records.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { STABLE_FUNC_BASE } from "./function-handles.js";
-import { indexPhysicalTypes, planPhysicalTypeSection } from "./type-layout.js";
+import { indexPhysicalTypes, physicalTypeDefinition, planPhysicalTypeSection } from "./type-layout.js";
 import { PreparedIrProgramInvariantError } from "../../shared/contracts/prepared-ir-program-errors.js";
 
 type FlatType = Exclude<TypeDef, { kind: "rec" }>;
@@ -40,18 +40,12 @@ function importCount(module: PhysicalModuleStorage<unknown>, kind: ImportDesc["k
   return module.imports.filter((record) => record.desc.kind === kind).length;
 }
 
-/** Wasm rec wrappers occupy no index; each subtype/member occupies one. */
-function flatTypes(types: readonly TypeDef[]): FlatType[] {
-  return indexPhysicalTypes(types).entries.map((entry) => entry.definition);
-}
-
 export function physicalType(
   module: PhysicalModuleStorage<unknown>,
   index: number,
 ): Exclude<FlatType, { kind: "sub" }> {
-  const flat = flatTypes(module.types);
-  checkIndex(index, flat.length, "type");
-  const type = flat[index]!;
+  const type = physicalTypeDefinition(module.types, index);
+  if (!type) fail(`unresolved type index ${index}`);
   return type.kind === "sub" ? type.type : type;
 }
 
@@ -119,7 +113,7 @@ function assertType(module: PhysicalModuleStorage<unknown>, type: TypeDef): void
 function assertCanonicalGroup(module: PhysicalModuleStorage<unknown>): void {
   const group = module.canonicalRuntimeRecGroup;
   if (group === undefined) return;
-  const count = flatTypes(module.types).length;
+  const count = indexPhysicalTypes(module.types).entries.length;
   checkIndex(group.start, count, "canonical rec-group start");
   checkIndex(group.end, count, "canonical rec-group end");
   if (group.end < group.start || !Number.isInteger(group.abiVersion) || group.abiVersion < 1)
