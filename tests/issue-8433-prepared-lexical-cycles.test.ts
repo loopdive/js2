@@ -82,6 +82,44 @@ var out = [far | 0, late >> 1, late ^ 1, mine | 1, never >> 1, local(true), loca
   SLOW,
 );
 
+// §13.15.3 ApplyStringOrNumericBinaryOperator: step 3 is ToNumeric(lval), step 4 ToNumeric(rval), after both are evaluated.
+it(
+  "a bitwise operator of an integer local and a dynamic operand",
+  async () =>
+    agreesWithNode(
+      `let top = 6; let filled; filled = 3; top = (top ^ filled) | 0;
+function f() {
+  let s = 6; let log = "";
+  const noisy = [{ valueOf() { log += "v"; return 3; } }][0];
+  const right = () => { log += "r"; return 1; };
+  s = (noisy ^ (s + right())) | 0;
+  for (const value of [undefined, "7", null, 2 ** 33 + 5]) { s = (s ^ value) | 0; s |= value; s = (s >>> value) | 0; }
+  return s + log;
+}
+var out = [top, f()].join();`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+// The checker types the result of each `never`.
+it.each([
+  [
+    "calls itself or throws",
+    'function f(n) { if (n > 2) throw "n" + n; return f(n + 1); } var out; try { f(0); } catch (e) { out = e; }',
+  ],
+  [
+    "calls another that calls it",
+    'function f(n) { if (n === 0) throw "done"; return g(n - 1); } function g(n) { return f(n); } var out; try { f(3); } catch (e) { out = e; }',
+  ],
+  ["is never called", 'function f() { return f(); } var out = "a"; if (out > "b") f();'],
+])(
+  "a function without a result: it %s",
+  async (_shape, program) => agreesWithNode(program, true, runnerOptions()),
+  SLOW,
+);
+
 describe("leastFixpoint", () => {
   const graph: Record<string, readonly string[]> = {
     a: ["b"],
@@ -114,6 +152,12 @@ describe("leastFixpoint", () => {
       expect(["a", "b", "c"].map(holds)).toEqual([true, true, true]);
       expect(holds("d")).toBe(seed === "d");
     }
+  });
+
+  it("needs no stack for a long chain", () => {
+    const holds = leastFixpoint((key: number): boolean => key === 100_000 || holds(key + 1));
+    expect(holds(0)).toBe(true);
+    expect(holds(99_999)).toBe(true);
   });
 
   it("keeps nothing that rested on a question that threw", () => {

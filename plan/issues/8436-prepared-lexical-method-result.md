@@ -14,6 +14,10 @@ area: ir
 goal: ir-full-coverage
 sprint: current
 related: [7831, 8305, 8413, 8433]
+# 2026-12-22: the conversion of a bitwise operator's dynamic operands (plan item 8) belongs beside the lowering of those
+# operands, which is in this file.
+loc-budget-allow:
+  - src/ir/from-ast.ts
 ---
 
 # #8436 — `const has = new Set([1]).has(1);` at the top level
@@ -41,11 +45,16 @@ number, boolean or string and no store may carry the dynamic value.**
 5. **Bindings that store each other's numbers stay typed.** `let min = 5, max = 2; const t = min; min = max; max = t;` is a cycle:
    each may hold the dynamic value if the next does. All start as "no" and one becomes "yes" only for a reason that enters
    the cycle. #7687 has that rule for locals; `leastFixpoint` (`src/ir/analysis/least-fixpoint.ts`) takes over its solver, and
-   locals, globals and function results ask it. A `var` gains by it too.
+   locals, globals and function results ask it. A `var` gains by it too. It works through a list, so the length of a chain
+   does not matter: rings of 1,000 globals and of 2,500 locals compile to main's bytes.
 6. `n++` and `n--` as a value and a literal's `.length` are numbers.
 7. The i32 fast path (`computeI32PureNames`) took a plain `let u;` for an int32, and a global that a function stores into:
    `let u; function f(r) { u = r; } f(3); u >> 1` ended in a verifier error, `let u = 0; function f() { u = 5e9; } f(); u | 0` gave
    2147483647 instead of 705032704. Both also on main. Neither name is in its set now.
+8. An operand such a name leaves dynamic is converted where a bitwise operator reads it: `let s = 6; const w = [1][0]; s = (s ^ w) | 0`
+   keeps `s` an integer. Main has no lowering for this pair in a function either.
+9. A function that only calls itself or throws has the checker's result `never`. That says nothing about its value, as `any` does, so
+   its result stays dynamic.
 
 **#8305 is covered.** Its case, a replaced `String.prototype.indexOf` that returns an object, is a store that may carry the
 dynamic value, like every method result. Its test passes unchanged.
@@ -71,6 +80,8 @@ locals and one for the program. One set of conversion plans for the program, not
 | 301 programs of the review | 174 as in node | the same 174, 171 of them with the same bytes, and 51 more |
 | 88 files of #8433 | 0 pass | 10 pass |
 | 10 files with a method result in a top-level `const` | 0 pass | 0 pass; 1 instead of 7 refused at the binding |
+| 7 programs with a function that never answers | 7 as in node | the same bytes |
+| 21 programs with a bitwise operator beside a dynamic operand | 4 as in node | 19, and 2 refused by name (`s ^= w` on a top-level binding) |
 | 53 tests of related files that fail on main | fail | the same 53 fail |
 
 **Limits, as before.** An annotated binding is a contract and stays refused. A later store of another kind (`let n = 0;

@@ -165,15 +165,16 @@ function annotatedAny(checker: ts.TypeChecker, annotation: ts.TypeNode | undefin
 }
 
 /**
- * A value an unannotated body returns that the checker cannot vouch for: the checker says `any`, the body can
+ * A value an unannotated body returns that the checker cannot vouch for: the checker says `any`, or `never` of a
+ * function that only returns its own calls (`function f(n) { if (n > 2) throw n; return f(n + 1); }`), the body can
  * also run off its end, which returns `undefined`, or (#7354 H) a returned value may be the dynamic value
  * whatever the checker infers for it. (#7667) A JSDoc `@returns` is not parsed on this lane, so the result is typed
  * from the body.
  */
-function uncheckedResult(body: ts.Block, checkerSaysAny: boolean, carries: Carries): boolean {
+function uncheckedResult(body: ts.Block, checkerKnowsNoValue: boolean, carries: Carries): boolean {
   return (
     irFunctionBodyReturnsValue(body) &&
-    (checkerSaysAny || !functionBodyAlwaysTerminates(body) || someReturnedValue(body, carries))
+    (checkerKnowsNoValue || !functionBodyAlwaysTerminates(body) || someReturnedValue(body, carries))
   );
 }
 
@@ -236,12 +237,13 @@ function sourceDynamicResult(
   if (!nativeContractLane(policy, declaration)) return undefined;
   const signature = checker.getSignatureFromDeclaration(declaration);
   if (!signature) return undefined;
-  const resultIsAny = checker.getReturnTypeOfSignature(signature) === checker.getAnyType();
+  const result = checker.getReturnTypeOfSignature(signature);
+  const resultIsAny = result === checker.getAnyType();
   // The producer refuses a declaration without a body before it asks for a contract.
   const annotation = syntacticAnnotation(declaration);
   const dynamic = annotation
     ? annotatedAny(checker, annotation) && resultIsAny
-    : uncheckedResult(declaration.body!, resultIsAny, carries);
+    : uncheckedResult(declaration.body!, resultIsAny || result === checker.getNeverType(), carries);
   return dynamic ? { kind: "dynamic" } : undefined;
 }
 

@@ -1,51 +1,54 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The least fixpoint of a yes/no question whose answers rest on each other (`a` holds the dynamic value if `b` does,
- * and the other way round). A key met again while it is being answered counts as "no"; an answer that turns "yes"
- * reopens every "no" that rested on it. So a cycle answers "yes" only where a reason enters it from outside.
+ * and the other way round). A key asked for while another is being answered counts as "no" until it is answered itself;
+ * a "yes" then asks every key again that read it as "no". So a cycle answers "yes" only where a reason enters it from
+ * outside, and no chain of keys, however long, nests a call.
  *
- * `answer` must be monotone: a "yes" for one key never turns another key's "yes" into a "no". It is asked once per key
- * where the answers form no cycle. Nothing asked is kept if it throws.
+ * `answer` must be monotone: a "yes" for one key never turns another key's "yes" into a "no". It may be asked several
+ * times for a key and must keep nothing it derived from another key's answer, which may not be settled. Questions that
+ * rest on each other share one instance; an instance another one's `answer` asks must not ask back.
  */
 export function leastFixpoint<K>(answer: (key: K) => boolean): (key: K) => boolean {
-  const answers = new Map<K, boolean>();
-  // The keys being answered, innermost last; what they opened; and for each "no", the keys that read it meanwhile.
-  const answering: K[] = [];
-  const opened: K[] = [];
+  const settled = new Map<K, boolean>();
+  // While a key asked from outside is being solved: the keys met, each with the keys that read it as "no", the keys
+  // still to be answered, and the one being answered.
   const readers = new Map<K, Set<K>>();
-  const settle = (key: K): void => {
-    answering.push(key);
-    try {
-      if (!answer(key)) return;
-    } finally {
-      answering.pop();
-    }
-    answers.set(key, true);
-    const reopened = readers.get(key) ?? [];
-    readers.delete(key);
-    for (const reader of reopened) if (!answers.get(reader)) settle(reader);
+  const pending = new Set<K>();
+  let answering: { readonly key: K } | undefined;
+  const meet = (key: K): Set<K> => {
+    const met = readers.get(key);
+    if (met !== undefined) return met;
+    const reading = new Set<K>();
+    readers.set(key, reading);
+    pending.add(key);
+    return reading;
   };
-  const open = (key: K): void => {
-    const outermost = answering.length === 0;
-    answers.set(key, false);
-    opened.push(key);
+  const solve = (key: K): void => {
+    meet(key);
     try {
-      settle(key);
-    } catch (error) {
-      if (outermost) for (const unsettled of opened) answers.delete(unsettled);
-      throw error;
-    } finally {
-      if (outermost) {
-        opened.length = 0;
-        readers.clear();
+      for (const next of pending) {
+        pending.delete(next);
+        answering = { key: next };
+        if (!answer(next)) continue;
+        settled.set(next, true);
+        for (const reader of meet(next)) if (!settled.has(reader)) pending.add(reader);
       }
+      for (const met of readers.keys()) if (!settled.has(met)) settled.set(met, false);
+    } finally {
+      answering = undefined;
+      readers.clear();
+      pending.clear();
     }
   };
   return (key) => {
-    if (!answers.has(key)) open(key);
-    if (answers.get(key)!) return true;
-    const reader = answering.at(-1);
-    if (reader !== undefined) readers.set(key, (readers.get(key) ?? new Set()).add(reader));
-    return false;
+    const known = settled.get(key);
+    if (known !== undefined) return known;
+    if (answering !== undefined) {
+      meet(key).add(answering.key);
+      return false;
+    }
+    solve(key);
+    return settled.get(key)!;
   };
 }
