@@ -195,7 +195,11 @@ The only transitions are the 9 cluster files (compile_error → pass).
   alone (`151b6e556a`) as well. A function expression with a rest parameter now agrees
   with node, has the all-dynamic signature with `length` ending at the rest parameter,
   and is a static closure value. The refusal pins stay, on an async function, which still
-  has no all-dynamic contract. No source change.
+  has no all-dynamic contract. No source change. The 462 neighbour files re-run on the
+  merge `f5f5791a83`: 388 pass, 35 fail, 38 compile_error, 1 compile_timeout (373 pass on
+  `1fcb7c93d8`; the gain comes from main). The one file that left pass,
+  `reserved-words/ident-name-keyword-accessor.js`, timed out under load. It and the 9
+  cluster files pass on the next merge of main.
 - **Not covered.** A `var` of a function's name in a loop head, a nested block or a
   pattern still refuses. A read of the binding through the global object (`this.f`)
   aborts at run time (`js.value.unsupported`), like other global-object reads on this
