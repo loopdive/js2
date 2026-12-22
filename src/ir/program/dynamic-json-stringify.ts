@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8363) §25.5.2 JSON.stringify without a replacer or gap (the ES5 algorithm, §15.12.3), over the dynamic carrier.
- * SerializeJSONProperty (Str) of a value under its key is the program's one lifted function `JSON_SERIALIZE_HELPER`
- * (`to-primitive-variants.ts`), whose body {@link sharedJsonSerialize} writes; a nested array or object re-enters it
- * through an ordinary call, as Array.prototype.toString's join does (`dynamic-array-join.ts`). Quoting is the realm's
- * `js.object.json-quote`, the native QuoteJSONString body the legacy codec also uses (`json-bodies.ts`). A replacer
- * or gap is the run-time abort.
+ * (#8363) The serializer of §25.5.2 JSON.stringify over the dynamic carrier. SerializeJSONProperty (Str) of a value under
+ * its key is a lifted function of the program (`to-primitive-variants.ts`), whose body {@link sharedJsonSerialize} writes;
+ * a nested array or object re-enters it through an ordinary call, as Array.prototype.toString's join does
+ * (`dynamic-array-join.ts`). (#8628) There are two: `JSON_SERIALIZE_HELPER`, and `JSON_FORMAT_HELPER` with the call's
+ * replacer and gap (`dynamic-json-format.ts`), so a program whose calls pass neither does not hold their steps. Quoting is
+ * the realm's `js.object.json-quote`, the native QuoteJSONString body the legacy codec also uses (`json-bodies.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { arrayBrandOfKind, type BuiltinCall, type Call } from "./builtin-method-algorithms.js";
+import { arrayBrandOfKind, type Call } from "./builtin-method-algorithms.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
 import { createDataElement, emptyArray, getIndex, indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
@@ -18,7 +18,6 @@ import {
   callbackCall,
   getNamed,
   namedKey,
-  operand,
   realmCall,
   typeError,
   typeErrorAnswer,
@@ -28,11 +27,11 @@ import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { gap } from "./dynamic-value-gap.js";
 import { holdsFamily, namesUnheldSymbol, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, STRING, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { accumulator, layout, type Accumulator, type State } from "./dynamic-json-text.js";
 import { ownKeyList } from "./own-property-guards.js";
-import { appendText, startText } from "./slot-instrs.js";
-import { JSON_SERIALIZE_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
+import { JSON_FORMAT_HELPER, JSON_SERIALIZE_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
 
-const METHOD = "JSON.stringify";
+export const METHOD = "JSON.stringify";
 /** The kinds Str answers: a JSON text, or `undefined` for a value without a representation. */
 const SERIALIZED: readonly CarrierKind[] = ["string", "undefined"];
 /** The realm's `Date.prototype.toJSON` has no body: its ToISOString is not written yet (#8363, "Not done"). */
@@ -44,20 +43,43 @@ interface Step {
   readonly value: IrValueId;
 }
 
-/** Str(`key`, holder) of `value`, the property already read, with the `stack` of open containers: the helper's call. */
-const serialize = (instr: IrInstr, value: IrValueId, key: IrValueId, stack: IrValueId, result: IrValueId): IrInstr =>
-  sharedConversionCall(instr, JSON_SERIALIZE_HELPER, [value, key, stack], result, CARRIER);
+/** Str(`key`, `holder`) of `value`, the property already read: the helper's call. */
+export function serialize(
+  instr: IrInstr,
+  value: IrValueId,
+  key: IrValueId,
+  holder: IrValueId,
+  { stack, format }: State,
+  result: IrValueId,
+): IrInstr {
+  if (format === undefined)
+    return sharedConversionCall(instr, JSON_SERIALIZE_HELPER, [value, key, stack], result, CARRIER);
+  const { replacer, names, gap, indent } = format;
+  const args = [value, key, stack, holder, replacer, names, gap, indent];
+  return sharedConversionCall(instr, JSON_FORMAT_HELPER, args, result, CARRIER);
+}
 
 /** {@link serialize} into `text`, and the test `missing` of a value without a representation. */
-function serialized(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, key: IrValueId, stack: IrValueId) {
+function serialized(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  key: IrValueId,
+  holder: IrValueId,
+  state: State,
+) {
   const text = b.fresh();
   b.kinds.learn(text, SERIALIZED);
   const missing = b.holds(instr, text, ["undefined"]);
-  return { text, missing: missing.cond, instrs: [serialize(instr, value, key, stack, text), ...missing.instrs] };
+  return {
+    text,
+    missing: missing.cond,
+    instrs: [serialize(instr, value, key, holder, state, text), ...missing.instrs],
+  };
 }
 
 /** The root's key, the empty string, and its stack of open containers, an empty realm array. */
-function root(b: ObjectStaticBuilders) {
+export function root(b: ObjectStaticBuilders) {
   const key = namedKey(b, "");
   const stack = b.fresh();
   return { key: key.key, stack, instrs: [...key.instrs, ...emptyArray(b, stack)] };
@@ -90,8 +112,29 @@ function throughToJson(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId
   return { value: converted, instrs: [...object.instrs, b.branch(object.cond, called, itself, converted, CARRIER)] };
 }
 
-/** Step 4 of Str: a Number, String or Boolean object is its primitive (ToNumber, ToString, the wrapped Boolean). */
-function unwrapped(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId): Step {
+/** (#8628) Step 3 of Str: ReplacerFunction's answer for `key` and `value`, called on the `holder`; `value` without one. */
+function replaced(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  key: IrValueId,
+  holder: IrValueId,
+  replacer: IrValueId,
+): Step {
+  const result = b.fresh();
+  const absent = b.holds(instr, replacer, ["undefined"]);
+  const call: Arm = (r) => callbackCall(b, instr, METHOD, replacer, holder, [key, value], r);
+  return {
+    value: result,
+    instrs: [...absent.instrs, b.branch(absent.cond, (r) => [carried(value, r)], call, result, CARRIER)],
+  };
+}
+
+/**
+ * Step 4 of Str, and of the space (§25.5.2 step 5): a Number, String or Boolean object is its primitive (ToNumber,
+ * ToString, the wrapped Boolean).
+ */
+export function unwrapped(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId): Step {
   const object = holdsObject(b, instr, value);
   if (b.program.objects.wrappers.size === 0 || object.known === false) return { instrs: [], value };
   const primitive = b.fresh();
@@ -123,7 +166,7 @@ function ofKind(
   instr: IrInstr,
   value: IrValueId,
   kind: CarrierKind,
-  stack: IrValueId,
+  state: State,
   result: IrValueId,
 ): IrInstr[] {
   const converted = (held: CarrierKind) => (r: IrValueId) => {
@@ -155,51 +198,32 @@ function ofKind(
     case "symbol":
       return [b.intrinsic(instr, "js.value.undefined", [], result)];
     default:
-      return container(b, instr, value, kind, stack, result);
+      return container(b, instr, value, kind, state, result);
   }
 }
 
-/** The text a container accumulates in a carrier slot, with the count of its members for the `,` between them. */
-function accumulator(b: ObjectStaticBuilders, instr: IrInstr) {
-  const output = b.slot("json output", VALUE);
-  const members = b.slot("json members", INDEX);
-  /** The string `text`, or the constant, appended. */
-  const append = (text: IrValueId | string): IrInstr[] => {
-    if (typeof text !== "string") return appendText(b, instr, output, text);
-    const constant = b.fresh();
-    return [b.text(text, constant), ...appendText(b, instr, output, constant)];
-  };
-  return {
-    append,
-    /** The string the carrier `value` holds, appended. */
-    piece: (value: IrValueId): IrInstr[] => {
-      const text = b.fresh();
-      return [b.intrinsic(instr, "js.value.as_string", [value], text), ...append(text)];
-    },
-    /** The text opened with `bracket`, no member yet. */
-    open: (bracket: string): IrInstr[] => {
-      const [text, zero] = [b.fresh(), b.fresh()];
-      return [b.text(bracket, text), ...startText(b, output, text), numberConst(0, zero), writeSlot(members, zero)];
-    },
-    /** `pieces` as the next member: after a `,` past the first. */
-    member: (pieces: IrInstr[]): IrInstr[] => {
-      const [count, zero, nonfirst, one, next] = Array.from({ length: 5 }, b.fresh);
+/** `found` for each element of the realm array `list`, of `length`, that is `value` (IsStrictlyEqual). */
+export function forEachEqual(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  list: IrValueId,
+  length: IrValueId,
+  value: IrValueId,
+  found: IrInstr[],
+): IrInstr[] {
+  const zero = b.fresh();
+  return [
+    numberConst(0, zero),
+    ...indexLoop(b, "json search", zero, length, (index) => {
+      const [element, same] = [b.fresh(), b.fresh()];
       return [
-        readSlot(members, count),
-        numberConst(0, zero),
-        booleanOf("f64.lt", zero, count, nonfirst),
-        statementIf(nonfirst, append(",")),
-        ...pieces,
-        numberConst(1, one),
-        { kind: "binary", op: "f64.add", lhs: count, rhs: one, result: next, resultType: F64 },
-        writeSlot(members, next),
+        ...getIndex(b, list, index, element),
+        b.intrinsic(instr, "js.value.strict_eq", [element, value], same),
+        statementIf(same, found),
       ];
-    },
-    /** The accumulated text, into `result`. */
-    read: (result: IrValueId): IrInstr => readSlot(output, result, CARRIER),
-  };
+    }),
+  ];
 }
-type Accumulator = ReturnType<typeof accumulator>;
 
 /**
  * `object` pushed on `stack` after the TypeError of a cycle (it is one of the containers the stack holds open), and
@@ -207,21 +231,13 @@ type Accumulator = ReturnType<typeof accumulator>;
  * array tail fast paths answer a miss without mutating once a program puts an index on %Array.prototype%.
  */
 function opened(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, stack: IrValueId) {
-  const [depth, zero, boxed, set] = Array.from({ length: 4 }, b.fresh);
+  const [depth, boxed, set] = Array.from({ length: 3 }, b.fresh);
   const length = lengthOfArrayLike(b, instr, stack, depth);
-  const compare = (index: IrValueId): IrInstr[] => {
-    const [open, same] = Array.from({ length: 2 }, b.fresh);
-    return [
-      ...getIndex(b, stack, index, open),
-      b.intrinsic(instr, "js.value.strict_eq", [open, object], same),
-      statementIf(same, typeError({ ...b, carrier: CARRIER }, "Converting circular structure to JSON")),
-    ];
-  };
+  const cycle = typeError({ ...b, carrier: CARRIER }, "Converting circular structure to JSON");
   return {
     instrs: [
       ...length.instrs,
-      numberConst(0, zero),
-      ...indexLoop(b, "json depth", zero, depth, compare),
+      ...forEachEqual(b, instr, stack, depth, object, cycle),
       ...createDataElement(b, stack, depth, object),
     ],
     // The stack's own writable `length`: the set succeeds.
@@ -237,10 +253,10 @@ function opened(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, stac
  * representation (a hole, `undefined`, a function), since an array's positions must keep.
  */
 const element =
-  (b: ObjectStaticBuilders, instr: IrInstr, text: Accumulator, array: IrValueId, stack: IrValueId) =>
+  (b: ObjectStaticBuilders, instr: IrInstr, text: Accumulator, array: IrValueId, state: State) =>
   (index: IrValueId): IrInstr[] => {
     const [key, value, shown] = Array.from({ length: 3 }, b.fresh);
-    const str = serialized(b, instr, value, key, stack);
+    const str = serialized(b, instr, value, key, array, state);
     return [
       ...indexKey(b, index, key),
       realmCall("js.object.get", [array, key, array], value),
@@ -256,18 +272,26 @@ const element =
   };
 
 /**
- * JO step 8 (§15.12.3) for the key at `index` of `keys`, the own enumerable names of `object`, appended to `text`:
+ * JO step 8 (§15.12.3) for the key at `index` of `keys`, the names of `object` to serialize, appended to `text`:
  * the quoted key, `:` and Str of the value, or nothing where the value has no representation.
  */
 const property =
-  (b: ObjectStaticBuilders, instr: IrInstr, text: Accumulator, object: IrValueId, stack: IrValueId, keys: IrValueId) =>
+  (
+    b: ObjectStaticBuilders,
+    instr: IrInstr,
+    text: Accumulator,
+    object: IrValueId,
+    state: State,
+    keys: IrValueId,
+    colon: IrValueId | string,
+  ) =>
   (index: IrValueId): IrInstr[] => {
     const [key, value, quoted] = Array.from({ length: 3 }, b.fresh);
-    const str = serialized(b, instr, value, key, stack);
+    const str = serialized(b, instr, value, key, object, state);
     const member = text.member([
       realmCall("js.object.json-quote", [key], quoted),
       ...text.piece(quoted),
-      ...text.append(":"),
+      ...text.append(colon),
       ...text.piece(str.text),
     ]);
     return [
@@ -287,10 +311,13 @@ function container(
   instr: IrInstr,
   object: IrValueId,
   kind: CarrierKind,
-  stack: IrValueId,
+  state: State,
   result: IrValueId,
 ): IrInstr[] {
-  const text = accumulator(b, instr);
+  const { stack, format } = state;
+  const lines = format === undefined ? undefined : layout(b, instr, { stack, format });
+  const inside = lines?.state ?? state;
+  const text = accumulator(b, instr, lines);
   const array = b.fresh();
   const elements = (): IrInstr[] => {
     const [length, zero] = Array.from({ length: 2 }, b.fresh);
@@ -298,24 +325,32 @@ function container(
       ...text.open("["),
       ...lengthOfArrayLike(b, instr, object, length).instrs,
       numberConst(0, zero),
-      ...indexLoop(b, "json index", zero, length, element(b, instr, text, object, stack)),
-      ...text.append("]"),
+      ...indexLoop(b, "json index", zero, length, element(b, instr, text, object, inside)),
+      ...text.close("]"),
     ];
   };
+  const own = ownKeyList(b, instr, b.program, object, "js.object.own-enumerable-names");
+  const listed =
+    (names: IrValueId): Arm =>
+    (r) => {
+      const absent = b.holds(instr, names, ["undefined"]);
+      return [...absent.instrs, b.branch(absent.cond, own, (s) => [carried(names, s)], r, CARRIER)];
+    };
   const properties = (): IrInstr[] => {
     const [keys, length, zero] = Array.from({ length: 3 }, b.fresh);
     return [
       ...text.open("{"),
-      ...ownKeyList(b, instr, b.program, object, "js.object.own-enumerable-names")(keys),
+      ...(format === undefined ? own(keys) : listed(format.names)(keys)),
       ...lengthOfArrayLike(b, instr, keys, length).instrs,
       numberConst(0, zero),
-      ...indexLoop(b, "json key", zero, length, property(b, instr, text, object, stack, keys)),
-      ...text.append("}"),
+      ...indexLoop(b, "json key", zero, length, property(b, instr, text, object, inside, keys, lines?.colon ?? ":")),
+      ...text.close("}"),
     ];
   };
   const open = opened(b, instr, object, stack);
   return [
     ...open.instrs,
+    ...(lines?.instrs ?? []),
     ...arrayBrandOfKind(b, object, kind)(array),
     statementIf(array, elements(), properties()),
     ...open.close,
@@ -323,37 +358,24 @@ function container(
   ];
 }
 
-/** `JSON_SERIALIZE_HELPER(value, key, stack)`, the shared function's body: Str of `value` under `key`. */
+/** The body of `JSON_SERIALIZE_HELPER` and `JSON_FORMAT_HELPER`: Str of `value` under `key` ({@link serialize}). */
 export function sharedJsonSerialize(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
-  const [value, key, stack] = instr.args as [IrValueId, IrValueId, IrValueId];
-  const converted = throughToJson(b, instr, value, key);
-  const primitive = unwrapped(b, instr, converted.value);
-  const arm = (kind: CarrierKind, r: IrValueId) => ofKind(b, instr, primitive.value, kind, stack, r);
+  const [value, key, stack, holder, replacer, names, gap, indent] = instr.args as readonly IrValueId[];
+  const format = holder === undefined ? undefined : { replacer: replacer!, names: names!, gap: gap!, indent: indent! };
+  const converted = throughToJson(b, instr, value!, key!);
+  const answered =
+    format === undefined
+      ? { instrs: [], value: converted.value }
+      : replaced(b, instr, converted.value, key!, holder!, format.replacer);
+  const primitive = unwrapped(b, instr, answered.value);
+  const state: State = { stack: stack!, format };
+  const arm = (kind: CarrierKind, r: IrValueId) => ofKind(b, instr, primitive.value, kind, state, r);
   return [
     ...converted.instrs,
+    ...answered.instrs,
     ...primitive.instrs,
     ...b.kindChain(instr, primitive.value, instr.result!, arm, b.admitted, CARRIER),
   ];
-}
-
-/**
- * The `JSON.stringify` rung (a call through a value): Str("", holder) of the first argument, with a replacer and a
- * space that are `undefined` or `null` (§15.12.3 steps 4 and 6 apply neither); any other is the run-time abort.
- */
-export function jsonStringify(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
-  const value = operand(b, instr, args[0]);
-  const plain: Arm = (r) => {
-    const { key, stack, instrs } = root(b);
-    return [...instrs, serialize(instr, value.value, key, stack, r)];
-  };
-  const unsupported: Arm = (r) => b.abort(instr, `${METHOD} with a replacer or space`, r);
-  const extras = args.slice(1, 3).map((extra) => b.holds(instr, extra, ["undefined", "null"]));
-  const body = extras.reduceRight(
-    (inner: Arm, extra): Arm =>
-      (r) => [...extra.instrs, b.branch(extra.cond, inner, unsupported, r, CARRIER)],
-    plain,
-  );
-  return [...value.instrs, ...body(result)];
 }
 
 /**
@@ -368,7 +390,8 @@ export function dynamicJsonStringify(
 ): IrInstr[] {
   if (namesUnheldSymbol(b.program.objects)) gap(`${METHOD} in a program that names 'Symbol'`);
   const { key, stack, instrs } = root(b);
-  const str = serialized(b, instr, instr.value, key, stack);
+  // Only a replacer sees the root's holder.
+  const str = serialized(b, instr, instr.value, key, instr.value, { stack });
   return [
     ...instrs,
     ...str.instrs,

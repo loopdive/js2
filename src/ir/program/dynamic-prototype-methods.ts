@@ -104,7 +104,7 @@ import { arraySlice } from "./dynamic-array-slice.js";
 import { arrayFrom, arrayOf } from "./dynamic-array-from.js";
 import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin, arrayToLocaleString } from "./dynamic-array-join.js";
-import { jsonStringify } from "./dynamic-json-stringify.js";
+import { jsonStringify } from "./dynamic-json-format.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
 import { regexpSymbolSplit } from "./dynamic-regexp-split.js";
 import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";

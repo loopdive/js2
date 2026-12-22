@@ -63,6 +63,8 @@ export const ARRAY_TO_LOCALE_STRING_HELPER = "__ir_array_to_locale_string";
  * (`dynamic-json-stringify.ts`): a nested array or object re-enters it.
  */
 export const JSON_SERIALIZE_HELPER = "__ir_json_serialize";
+/** (#8628) {@link JSON_SERIALIZE_HELPER} with the holder, and the replacer and gap of the call. */
+export const JSON_FORMAT_HELPER = "__ir_json_format";
 
 const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(variant), variant]));
 
@@ -88,6 +90,14 @@ const SHARED_FUNCTIONS: ReadonlyMap<string, SharedFunction> = new Map<string, Sh
   [ARRAY_TO_LOCALE_STRING_HELPER, conversion("__array_to_locale_string")],
   [ARRAY_TO_STRING_HELPER, conversion("__array_to_string")],
   [JSON_SERIALIZE_HELPER, { name: "__json_serialize", parameters: ["value", "key", "stack"], resultType: CARRIER }],
+  [
+    JSON_FORMAT_HELPER,
+    {
+      name: "__json_format",
+      parameters: ["value", "key", "stack", "holder", "replacer", "names", "gap", "indent"],
+      resultType: CARRIER,
+    },
+  ],
   ...VARIANTS.map((variant) => [toPrimitiveHelper(variant), conversion(toPrimitiveName(variant))] as const),
   ...OBJECT_OPERATION_FUNCTIONS,
 ]);
