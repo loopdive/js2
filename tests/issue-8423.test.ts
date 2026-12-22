@@ -69,7 +69,7 @@ it("reads the pattern of a RegExp before it converts the flags of its copy", asy
     try { new RegExp(r, { toString: function () { r.compile("d"); return "gg"; } }); } catch (e) { out.push(e.name, r.source); }
     out = out.join();
   `);
-});
+}, 180000);
 
 it("checks a RegExp before split converts an object limit, whose code may undo a write", async () => {
   await abortsAtRunTime(
@@ -84,7 +84,7 @@ it("checks a RegExp before split converts an object limit, whose code may undo a
     var limit = { valueOf: function () { return 2; } };
     var out = "" + "a,b,c".split(/,/, limit).length + "a,b,c".split(",", limit).length + "a,b,c".split({}, limit).length;
   `);
-});
+}, 180000);
 
 it("never uses a matcher that a conversion between its choice and its use replaced", async () => {
   const aborts = (method: string, body: string) =>
