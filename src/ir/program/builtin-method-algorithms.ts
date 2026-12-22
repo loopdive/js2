@@ -252,5 +252,8 @@ const argumentBranded =
 /** (#7352) §23.1.2.2 IsArray of the call's first argument: the realm's array brand of an object, else `false`. */
 export const isArray = argumentBranded(REALM_BRAND.array);
 
+/** (#8353) §20.5.2.1 Error.isError: whether the call's first argument has an [[ErrorData]]. */
+export const isError = argumentBranded(REALM_BRAND.error);
+
 /** (#8168) §25.1.5.1 ArrayBuffer.isView: whether the call's first argument has a [[ViewedArrayBuffer]]. */
 export const isView = argumentBranded(REALM_BRAND.dataView | REALM_BRAND.typedArray);

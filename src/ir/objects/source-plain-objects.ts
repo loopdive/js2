@@ -274,7 +274,7 @@ export function programObjects(
   const methods = methodValueSurvey();
   let computedRead = false;
   let globalObject = false;
-  let namesGlobalFunction = false;
+  const globalFunctionUses = new Set<"value" | "key" | undefined>();
   let argumentsObjects = false;
   const familyPrototypes = new Set<FamilyPrimitive>();
   let deletes = false;
@@ -457,18 +457,18 @@ export function programObjects(
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
+      if (node.text === "split") realmFamilies.add("array"); // (#8500) its answer
       namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
       if (!valueOfPresenceKeys?.has(node)) methods.note(node);
-      const functionUse = globalFunctionUse(node, globals.isPristineGlobal);
-      if (functionUse === "value") realmFamilies.add("globalFunction");
-      namesGlobalFunction ||= functionUse === "key";
+      globalFunctionUses.add(globalFunctionUse(node, globals.isPristineGlobal));
     }
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
   if (mathOwnProperties) realmFamilies.add("math");
-  if (globalObject && namesGlobalFunction) realmFamilies.add("globalFunction");
+  if (globalFunctionUses.has("value") || (globalObject && globalFunctionUses.has("key")))
+    realmFamilies.add("globalFunction");
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
   if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists
   // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its
