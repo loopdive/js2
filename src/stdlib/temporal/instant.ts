@@ -2,9 +2,10 @@
 //
 // #8504 — Temporal.Instant.
 import { isObject, toIntegerIfIntegral, toPrimitive } from "./abstract-ops.js";
-import { Duration, createTemporalDuration, toTemporalDurationRecord } from "./duration.js";
+import { constructors, createTemporalDuration, createTemporalInstant, createTemporalZonedDateTime } from "./create.js";
+import type { Duration } from "./duration.js";
 import { balanceTimeDifference } from "./duration-balance.js";
-import { defaultTemporalLargestUnit } from "./duration-record.js";
+import { defaultTemporalLargestUnit, toTemporalDurationRecord } from "./duration-record.js";
 import {
   type EpochNanoseconds,
   addInstant,
@@ -41,7 +42,7 @@ import {
   toTemporalTimeZoneIdentifier,
 } from "./time-zone.js";
 import { NANOSECONDS_PER_DAY, nanosecondsPerUnit, temporalUnitCategory } from "./units.js";
-import { ZonedDateTime, createTemporalZonedDateTime } from "./zoned-date-time.js";
+import type { ZonedDateTime } from "./zoned-date-time.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalInstant]]), answering the slot [[EpochNanoseconds]]. */
 function requireInstant(value: object): EpochNanoseconds {
@@ -84,28 +85,21 @@ function temporalInstantToString(
   return text + formatOffsetTimeZoneIdentifier(getOffsetNanosecondsFor(timeZone));
 }
 
-/** CreateTemporalInstant for a valid exact time. */
-function createTemporalInstant(newTarget: typeof Instant, epoch: EpochNanoseconds): Instant {
-  const object = Object.create(newTarget.prototype);
-  instantSlots.set(object, epoch);
-  return object;
-}
-
 export class Instant {
   constructor(epochNanoseconds: unknown) {
     instantSlots.set(this, toEpochNanoseconds(epochNanoseconds));
   }
 
   static from(item: unknown): Instant {
-    return createTemporalInstant(Instant, toTemporalInstant(item));
+    return createTemporalInstant(toTemporalInstant(item));
   }
 
   static fromEpochMilliseconds(epochMilliseconds: unknown): Instant {
-    return createTemporalInstant(Instant, epochMillisecondsToNanoseconds(toIntegerIfIntegral(epochMilliseconds)));
+    return createTemporalInstant(epochMillisecondsToNanoseconds(toIntegerIfIntegral(epochMilliseconds)));
   }
 
   static fromEpochNanoseconds(epochNanoseconds: unknown): Instant {
-    return createTemporalInstant(Instant, toEpochNanoseconds(epochNanoseconds));
+    return createTemporalInstant(toEpochNanoseconds(epochNanoseconds));
   }
 
   static compare(one: unknown, two: unknown): number {
@@ -123,32 +117,32 @@ export class Instant {
 
   add(temporalDurationLike: unknown): Instant {
     const epoch = requireInstant(this);
-    return createTemporalInstant(Instant, addInstant(epoch, toInstantOffset(temporalDurationLike)));
+    return createTemporalInstant(addInstant(epoch, toInstantOffset(temporalDurationLike)));
   }
 
   subtract(temporalDurationLike: unknown): Instant {
     const epoch = requireInstant(this);
     const offset = negateTimeDuration(toInstantOffset(temporalDurationLike));
-    return createTemporalInstant(Instant, addInstant(epoch, offset));
+    return createTemporalInstant(addInstant(epoch, offset));
   }
 
   until(other: unknown, options: unknown = undefined): Duration {
     const epoch = requireInstant(this);
     const difference = timeDurationFromEpochDifference(toTemporalInstant(other), epoch);
-    return createTemporalDuration(Duration, balanceTimeDifference("until", difference, options, "second"));
+    return createTemporalDuration(balanceTimeDifference("until", difference, options, "second"));
   }
 
   since(other: unknown, options: unknown = undefined): Duration {
     const epoch = requireInstant(this);
     const difference = timeDurationFromEpochDifference(toTemporalInstant(other), epoch);
-    return createTemporalDuration(Duration, balanceTimeDifference("since", difference, options, "second"));
+    return createTemporalDuration(balanceTimeDifference("since", difference, options, "second"));
   }
 
   round(roundTo: unknown): Instant {
     const epoch = requireInstant(this);
     const { smallestUnit, roundingMode, roundingIncrement } = getTimeRoundSettings(roundTo);
     validateTemporalRoundingIncrement(roundingIncrement, NANOSECONDS_PER_DAY / nanosecondsPerUnit(smallestUnit), true);
-    return createTemporalInstant(Instant, roundTemporalInstant(epoch, roundingIncrement, smallestUnit, roundingMode));
+    return createTemporalInstant(roundTemporalInstant(epoch, roundingIncrement, smallestUnit, roundingMode));
   }
 
   equals(other: unknown): boolean {
@@ -182,6 +176,12 @@ export class Instant {
 
   toZonedDateTimeISO(timeZone: unknown): ZonedDateTime {
     const epoch = requireInstant(this);
-    return createTemporalZonedDateTime(ZonedDateTime, epoch, toTemporalTimeZoneIdentifier(timeZone), "iso8601");
+    return createTemporalZonedDateTime({
+      epochNanoseconds: epoch,
+      timeZone: toTemporalTimeZoneIdentifier(timeZone),
+      calendar: "iso8601",
+    });
   }
 }
+
+constructors.Instant = Instant;

@@ -130,7 +130,7 @@ fix" names a pull request that was not merged on that day. "Refused" means a com
 | `Math.abs`, `floor`, `trunc` of a value from a computed read, `Math.abs(o[k])` | refused | `mathematical.ts` | PR 8454 |
 | BigInt literals, arithmetic, comparison, `Number(bigint)` | refused | `epoch.ts` splits the decimal text of the BigInt | PRs 8378, 8408 |
 | `BigInt.asIntN` | refused | not used | none |
-| a hoisted function that reads a class of the script | refused (#7842) | the class is a parameter, as `newTarget` in the specification | none |
+| a function or method that reads a class of the script | refused (#7842) | the record `constructors` in `create.ts` (#8527) | none |
 | a `const` function called from another function | throws a ReferenceError at run time | hoisted functions only | PR 8427 |
 | object spread in a function | refused | the fields are written out | none |
 | `Object.create(null)` that is then written to | refused | reads only | PR 8488 |
@@ -154,6 +154,9 @@ when the BigInt pull requests land. PR 8488 was not tried.
   - a Symbol: `BigInt(Symbol())` traps where it must throw a TypeError.
   - a function: `o[k]` with `k = "valueOf"` traps for a function. The specification throws a SyntaxError.
 - `Object.prototype.toString.call(value)` traps on an object with `Symbol.toStringTag` (#8376).
+- Until #8527, `balanceTime` gives a time record with -0 nanoseconds for a whole number of days before 0. A program does not
+  see it here: `Temporal.PlainTime` turns -0 into 0 when it creates the object. The getters of `Temporal.ZonedDateTime` read
+  the record itself, so #8527 has the fix.
 
 ## What the mechanism of #8373 has to provide
 

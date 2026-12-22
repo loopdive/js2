@@ -4,10 +4,11 @@
 // the getters of its fields. The methods come with the PlainDateTime step of #8341.
 import { toIntegerWithTruncation } from "./abstract-ops.js";
 import { requireISOCalendar, toConstructorCalendar } from "./calendar-id.js";
+import { constructors } from "./create.js";
 import { type ISODate, isValidISODate, isoDateTimeWithinLimits } from "./iso-calendar.js";
 import { createMonthCode } from "./iso-format.js";
 import { type PlainDateTimeSlots, plainDateTimeSlots } from "./slots.js";
-import { type TimeRecord, isValidTime } from "./time-record.js";
+import { isValidTime } from "./time-record.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalDateTime]]). */
 function requirePlainDateTime(value: object): PlainDateTimeSlots {
@@ -21,18 +22,6 @@ function requireISODateOf(value: object): ISODate {
   const { isoDate, calendar } = requirePlainDateTime(value);
   requireISOCalendar(calendar);
   return isoDate;
-}
-
-/** CreateTemporalDateTime. The constructor checks the limits. */
-export function createTemporalDateTime(
-  newTarget: typeof PlainDateTime,
-  isoDate: ISODate,
-  time: TimeRecord,
-  calendar: string,
-): PlainDateTime {
-  const { year, month, day } = isoDate;
-  const { hour, minute, second, millisecond, microsecond, nanosecond } = time;
-  return new newTarget(year, month, day, hour, minute, second, millisecond, microsecond, nanosecond, calendar);
 }
 
 export class PlainDateTime {
@@ -112,3 +101,5 @@ export class PlainDateTime {
     return requirePlainDateTime(this).time.nanosecond;
   }
 }
+
+constructors.PlainDateTime = PlainDateTime;

@@ -118,18 +118,4 @@ One literal and `undefined`, or one literal and a parameter, work.
 
 ## What each type pulls in
 
-Counted on 2026-12-22 over the imports of values in the 32 modules of the library, without `index.ts`.
-
-| Type | Modules | Lines | Not needed |
-| --- | --- | --- | --- |
-| `Temporal.PlainDateTime` (getters only) | 15 | 1378 | everything of Duration, time zones, the arithmetic |
-| `Temporal.ZonedDateTime` (three getters) | 17 | 1498 | the same, but not time zones |
-| `Temporal.Duration` | 27 | 2877 | the modules of the other five types |
-| `Temporal.PlainTime` | 28 | 3098 | Instant, PlainDate, PlainDateTime, ZonedDateTime |
-| `Temporal.Instant` | 29 | 3113 | PlainDate, PlainDateTime, PlainTime |
-| `Temporal.PlainDate` | 31 | 3568 | Instant |
-
-Six modules hold a type and only that. But a program that uses one type cannot leave out much. `since` and `until` return
-a Duration, a Duration has `round` and `total`, and these need dates and their calendar as soon as `relativeTo` is given.
-So PlainTime saves four of 32 modules. Cutting more needs a decision about methods, not about modules: a program that never
-names `relativeTo` could do without `duration-relative.ts`, `relative-to.ts`, `calendar-date.ts` and `calendar-fields.ts`.
+The table is in #8527, which removed the imports between the types.

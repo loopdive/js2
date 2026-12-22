@@ -50,8 +50,12 @@ export function nanosecondsPerUnit(unit: TimeUnit | "day"): number {
   return 1;
 }
 
-/** MaximumTemporalDurationRoundingIncrement, for a time unit: a date unit has no maximum. */
-export function maximumTemporalDurationRoundingIncrement(unit: TimeUnit): number {
+/**
+ * MaximumTemporalDurationRoundingIncrement, for a time unit: a date unit has no maximum there. The 1 for a day is the
+ * maximum in the `round` methods of dates with a time.
+ */
+export function maximumTemporalDurationRoundingIncrement(unit: TimeUnit | "day"): number {
+  if (unit === "day") return 1;
   if (unit === "hour") return 24;
   if (unit === "minute" || unit === "second") return 60;
   return 1000;

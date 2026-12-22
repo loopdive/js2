@@ -2,8 +2,10 @@
 //
 // #8375 — the ten components of a duration: reading and checking them, and
 // what follows from their signs.
-import { type PropertyBag, readField, toIntegerIfIntegral, valueOr } from "./abstract-ops.js";
+import { type PropertyBag, isObject, readField, toIntegerIfIntegral, valueOr } from "./abstract-ops.js";
+import { parseTemporalDurationString } from "./duration-parse.js";
 import { abs, sign } from "./mathematical.js";
+import { durationSlots } from "./slots.js";
 import { timeDurationWith24HourDays } from "./time-duration.js";
 import { type TemporalUnit, UNITS_BY_MAGNITUDE } from "./units.js";
 
@@ -127,4 +129,14 @@ export function defaultTemporalLargestUnit(duration: DurationRecord): TemporalUn
 export function hasSameComponents(one: DurationRecord, two: DurationRecord): boolean {
   const others = durationComponents(two);
   return durationComponents(one).every((value, index) => value === others[index]);
+}
+
+/** ToTemporalDuration, up to the creation of the object. The result is a valid duration. */
+export function toTemporalDurationRecord(item: unknown): DurationRecord {
+  if (isObject(item)) {
+    const slots = durationSlots.get(item);
+    return slots === undefined ? requireValidDuration(toDurationRecord(item, ZERO_DURATION)) : slots;
+  }
+  if (typeof item !== "string") throw new TypeError("expected a duration, an object or a string");
+  return requireValidDuration(parseTemporalDurationString(item));
 }

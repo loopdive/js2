@@ -2,7 +2,7 @@
 //
 // #8520 — GetTemporalRelativeToOption. A time zone is recognised and refused: that form comes with ZonedDateTime.
 import { type PropertyBag, isObject } from "./abstract-ops.js";
-import { ZONED_DATE_TIME_FIELDS, calendarDateFromFields, prepareCalendarFields } from "./calendar-fields.js";
+import { ZONED_DATE_TIME_FIELDS, interpretTemporalDateTimeFields, prepareCalendarFields } from "./calendar-fields.js";
 import { getTemporalCalendarIdentifierWithISODefault, toAnnotatedCalendar } from "./calendar-id.js";
 import { requireISODateWithinLimits } from "./iso-calendar.js";
 import { parseTemporalDateTimeString } from "./iso-parse.js";
@@ -21,7 +21,7 @@ function toRelativeDate(value: PropertyBag): PlainDateSlots {
   if (slots !== undefined) return { isoDate: slots.isoDate, calendar: slots.calendar };
   const calendar = getTemporalCalendarIdentifierWithISODefault(value);
   const fields = prepareCalendarFields(value, ZONED_DATE_TIME_FIELDS);
-  const isoDate = calendarDateFromFields(calendar, fields, "constrain");
+  const { isoDate } = interpretTemporalDateTimeFields(calendar, fields, "constrain");
   if (fields.timeZone !== undefined) rejectTimeZone();
   return { isoDate, calendar };
 }

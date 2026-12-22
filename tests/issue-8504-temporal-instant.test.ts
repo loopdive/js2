@@ -3,6 +3,8 @@
 // #8504 — Temporal.Instant: results that a single number cannot hold, the limits of the time line, and a program with
 // the library in front on the standalone Prepared path.
 import { describe, expect, it } from "vitest";
+// The difference of two instants is a Duration, whose module enters its constructor.
+import "../src/stdlib/temporal/duration.js";
 import { balanceTimeDifference } from "../src/stdlib/temporal/duration-balance.js";
 import { epochDaysToISODate, isoDateToEpochDays } from "../src/stdlib/temporal/iso-calendar.js";
 import { Instant } from "../src/stdlib/temporal/instant.js";
