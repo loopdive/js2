@@ -227,7 +227,10 @@ used `+=` as its one compound form, which hid it. The limit stated for `s -= v` 
    (`numericReaderOperandToF64`) converts it after both sides are read, for the plain and the compound form.
 2. **`**`** converts its operands itself (`emitExactNumericExponentiation`), so `s ** (a * b)` and `s **= a * b` agree. Where
    the checker does not prove a number (`s **= v`), the named refusal stays: #8473.
-3. **What a library file declares `number`** ends the question no more for a member of `Number` (`c.valueOf()` of a BigInt is
+3. **A local takes what a function value answers** (`dispatcherResult`, `source-dynamic-provenance.ts`): a call of a
+   nested function or a closure answers the dynamic value in its own function's view, so `let r = 0; r += g()` widens `r`
+   as a method call does. Found by the async lane; refused on main and with #8471, also without a BigInt.
+4. **What a library file declares `number`** ends the question no more for a member of `Number` (`c.valueOf()` of a BigInt is
    the BigInt), a member of a built-in object the program may have replaced (`Math.abs = …`; `foldsBuiltinMember`), or a
    global function it may have replaced.
 
@@ -235,6 +238,8 @@ used `+=` as its one compound form, which hid it. The limit stated for `s -= v` 
 
 - Twelve compound operators over eight kinds of storage (local, as a value, captured, property, element, class field, top-level
   `let` and `var`) answer as node with Numbers beside a BigInt; `**=` on a member has no dynamic form, at the base neither (#8473).
+- `let r = 7; r op= g()` with a nested function or an arrow `g`, and `r = r + g()`, answer as node for all twelve operators
+  without a BigInt.
 - `s -= v` with an untyped `v` works, in programs without a BigInt too. A BigInt that arrives there is the catchable
   TypeError, after the slot and the right side are read; the slot keeps its value.
 - `c.valueOf()` on a Number whose type the checker inferred stops at the run-time abort, at the base too.

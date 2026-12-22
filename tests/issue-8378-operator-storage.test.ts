@@ -125,6 +125,20 @@ put(f${i}(2, 1)); put(f${i}({ valueOf() { out += "v"; return 2; } }, 1)); put(f$
   });
 });
 
+it("#8378 — a local takes what a function value answers, by every compound operator and without a BigInt", async () => {
+  const steps = COMPOUNDS.map(
+    (op, i) => `function f${i}() { function g() { return 3; } let r = 7; r ${op}= g(); return r; } put(f${i}());`,
+  );
+  await agreesWithNode(
+    `var out = ""; function put(v) { out += typeof v + v + " "; }\n${steps.join("\n")}
+var held = { v: 1 }; held.v = "s"; function text() { const g = () => held.v; let r = 0; r += g(); return r; } put(text());
+function plain(n) { function sq(x) { return x * x; } let r = 0; for (let i = 0; i < n; i++) r = r + sq(i); return r; }
+put(plain(5));`,
+    false,
+    runnerOptions(),
+  );
+});
+
 it("#8378 — a member the library declares a number is not trusted where it may answer a BigInt", async () => {
   await agreesWithNode(
     `${head(number)}function own(a, b) { const c = a * b; return c.valueOf() - c; } put(own(2n, 3n));

@@ -196,11 +196,14 @@ export function sourceDynamicProvenance(
   };
   // (#8049) What the dispatcher answers, as far as a function shows: a member of a receiver that may be the dynamic
   // value, and the result of any method call but a typed receiver's, which a built-in method answers through the
-  // dispatcher whatever the checker types it (`s.substring(…)` on an inferred string).
+  // dispatcher whatever the checker types it (`s.substring(…)` on an inferred string). (#8378) So does a call of a
+  // function value (a nested function, a closure).
   const dispatcherResult = (node: ts.Expression): boolean => {
     if (ts.isCallExpression(node)) {
       const callee = skipOuterExpressions(node.expression);
-      return isMember(callee) && !typedReceiver(skipOuterExpressions(callee.expression));
+      return isMember(callee)
+        ? !typedReceiver(skipOuterExpressions(callee.expression))
+        : sourceFunctionCallee(checker, node) === undefined && !answersPrimitive(node);
     }
     return isMember(node) && (isAmbientThis(node.expression) || walk(node.expression, "in-function"));
   };
