@@ -9,6 +9,7 @@ import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkInstructionDag, walkInstructions } from "../src/wasm/model/instruction-walk.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -24,7 +25,13 @@ function checkProof(
   const signature = indexPhysicalTypes(mod.types).entries[original.typeIdx]?.definition;
   if (signature?.kind !== "func") throw new Error("Missing factory signature");
   const probe = (
-    change: (body: Instr[], ordinary: Instr[], call: number, bridge: Instr[], scratch: () => number) => void,
+    change: (
+      body: NeutralInstr[],
+      ordinary: NeutralInstr[],
+      call: number,
+      bridge: NeutralInstr[],
+      scratch: () => number,
+    ) => void,
   ) => {
     const fn = structuredClone(original);
     let matched = false;
@@ -67,7 +74,7 @@ function checkProof(
     }),
   ).toBe(false);
   // The actual primitive disjunction must have one default allocation.
-  const allocation = (ops: Instr[]) => {
+  const allocation = (ops: NeutralInstr[]) => {
     const at = ops.findIndex((op) => op.op === "if");
     const branch = ops[at];
     if (branch?.op !== "if" || !branch.else || !ops.slice(5, at).some((o) => o.op === "i32.or"))
@@ -154,7 +161,9 @@ function checkProof(
   ).toBe(false);
   expect(probe((body) => body.push({ op: "return" }))).toBe(false);
   expect(
-    probe((_body, _ops, _i, bridge) => bridge.splice(-2, 0, { op: "ref.null.eq" }, { op: "local.set", index: 0 })),
+    probe((_body, _ops, _i, bridge) =>
+      bridge.splice(-2, 0, { op: "object.null", type: COMPARABLE_OBJECT }, { op: "local.set", index: 0 }),
+    ),
   ).toBe(false);
   return true;
 }

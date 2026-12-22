@@ -3,6 +3,8 @@ import { ts } from "./ts-api.js";
 import { bundleArtifactHash } from "./bundle-manifest.js";
 import { lowerToLinearMemory } from "./backend/linear/module-lowering.js";
 import { finalizeInternalGcProgram } from "./backend/wasmgc/program/internal-gc-carriers.js";
+import { neutralProgram } from "./wasm/physical/neutral-program.js";
+import { gcProgram } from "./wasm/physical/neutral-to-gc.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
   analyzeFiles,
@@ -1311,6 +1313,19 @@ interface PreparedWitFinalization {
   gaps?: readonly IrProgramPresentationGap[];
 }
 
+/** A sealed Prepared program holds neutral operations up to here; its backend decides how objects are stored. */
+function lowerPreparedProgram(
+  mod: WasmModule,
+  { backend, target }: ReturnType<typeof resolveCompileTargetProfile>,
+  request: CompileOptions["propertyReadProfiling"],
+): WasmModule {
+  const program = neutralProgram(mod);
+  if (backend === "linear") return lowerToLinearMemory(program);
+  if (target !== "standalone") return gcProgram(program);
+  const fingerprint = (baseline: typeof program) => bundleArtifactHash(emitBinary(gcProgram(baseline)));
+  return gcProgram(finalizeInternalGcProgram(program, request && { request, fingerprint }));
+}
+
 /** Shared output contract; generation and its diagnostics finish before entry. */
 function finalizePipelineModule(
   input: PipelineOutputContext,
@@ -1406,15 +1421,7 @@ function finalizePipelineModule(
   let encodingModule = mod;
   let sourceMapJson: string | undefined;
   try {
-    if (input.preparedStartup && targetProfile.target === "standalone" && targetProfile.backend === "wasmgc") {
-      const request = options.propertyReadProfiling;
-      encodingModule = finalizeInternalGcProgram(
-        mod,
-        request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(baseline)) },
-      );
-    } else if (input.preparedStartup && targetProfile.backend === "linear") {
-      encodingModule = lowerToLinearMemory(mod);
-    }
+    if (input.preparedStartup) encodingModule = lowerPreparedProgram(mod, targetProfile, options.propertyReadProfiling);
     if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {

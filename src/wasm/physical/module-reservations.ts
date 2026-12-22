@@ -44,16 +44,16 @@ import { funcTypeKey, internFunctionType, sameValTypes } from "./function-types.
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 
 /** The physical fields of the SAME module ultimately passed to the emitter. */
-export interface PhysicalModuleStorage {
+export interface PhysicalModuleStorage<I = Instr> {
   types: TypeDef[];
   /** Retained encoded group; the range addresses the flat physical type table. */
   canonicalRuntimeRecGroup?: { start: number; end: number; abiVersion: number };
   imports: Import[];
-  functions: WasmFunction[];
-  globals: GlobalDef[];
+  functions: WasmFunction<I>[];
+  globals: GlobalDef<I>[];
   tags: TagDef[];
   tables: Table[];
-  elements: Element[];
+  elements: Element<I>[];
   exports: WasmExport[];
   stringPool: string[];
   memories: { min: number; max?: number }[];

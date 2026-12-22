@@ -4,12 +4,14 @@ import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import { fusePropertyConsumers } from "../src/backend/wasmgc/program/fused-property-numbers.js";
-import { createEmptyModule, type Instr, type WasmModule } from "../src/ir/types.js";
+import type { Instr, WasmModule } from "../src/ir/types.js";
 import { f64Const, i32Const, localGet, localSet } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 
 const script = `
@@ -99,12 +101,12 @@ it("shares the cold conversion of a saved field without replaying Get or caching
 }, 90_000);
 
 it("keeps a slow result read by a later branch while sharing two private conversions", () => {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const anyref = { kind: "anyref" } as const;
   const f64 = { kind: "f64" } as const;
   const blockType = { kind: "val", type: f64 } as const;
-  const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-  const convert = (scratch: number): Instr[] => [
+  const call = (funcIdx: number): NeutralInstr => ({ op: "call", funcIdx });
+  const convert = (scratch: number): NeutralInstr[] => [
     localGet(0),
     call(1),
     {
@@ -123,7 +125,7 @@ it("keeps a slow result read by a later branch while sharing two private convers
     { kind: "struct", name: "Number", fields: [{ name: "n", type: f64, mutable: false }] },
   );
   mod.functions.push(
-    { name: "read", typeIdx: 0, exported: false, locals: [], body: [{ op: "ref.null.eq" }] },
+    { name: "read", typeIdx: 0, exported: false, locals: [], body: [{ op: "object.null", type: COMPARABLE_OBJECT }] },
     { name: "isNumber", typeIdx: 1, exported: false, locals: [], body: [i32Const(0)] },
     { name: "unbox", typeIdx: 2, exported: false, locals: [], body: [{ op: "unreachable" }] },
     { name: "slow", typeIdx: 2, exported: false, locals: [], body: [f64Const(42)] },
@@ -158,7 +160,7 @@ it("keeps a slow result read by a later branch while sharing two private convers
   const shared = fused.functions.find((fn) => fn.name === "__convert_read_number");
   if (!shared) throw new Error("Missing shared conversion");
   shared.body.unshift(...counter(fused, "outlined"));
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(fused))));
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(fused))));
   expect((exports.probe as () => number)()).toBe(42);
   expect((exports.outlined as WebAssembly.Global).value).toBe(2);
 });

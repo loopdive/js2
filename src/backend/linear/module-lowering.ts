@@ -4,12 +4,12 @@
 // neutral program gets addresses in linear memory and `JSValue`s for its references. Its functions keep their indices;
 // the ones the backend adds follow behind them.
 
-import type { ValType } from "../../wasm/model/instructions.js";
+import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
-import { neutralBody } from "../../wasm/physical/neutral-program.js";
+import type { WithBodies } from "../../wasm/physical/neutral-program.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
 import { DeclaredTypes } from "./declared-types.js";
@@ -25,26 +25,25 @@ import { TypeTests } from "./type-tests.js";
 const PAGE_SIZE = 1 << 16;
 
 /** A program without objects has nothing to lower and is returned as it is. */
-export function lowerToLinearMemory<M extends PhysicalModuleStorage>(program: M): M {
-  if (!usesObjects(program)) return program;
+export function lowerToLinearMemory<M extends PhysicalModuleStorage<NeutralInstr>>(program: M): WithBodies<M, Instr> {
+  if (!usesObjects(program)) return program as WithBodies<M, Instr>;
   if (program.imports.length || program.tables.length || program.memories.length)
     throw new Error("linear backend: a program with objects cannot have an import, a table or a memory");
   return { ...program, ...new ModuleLowering(program).lower() };
 }
 
-function usesObjects({ types, functions, globals }: PhysicalModuleStorage): boolean {
+function usesObjects({ types, functions, globals }: PhysicalModuleStorage<NeutralInstr>): boolean {
   if (indexPhysicalTypes(types).entries.some(({ definition }) => definition.kind !== "func")) return true;
   let found = false;
   for (const code of [...functions.map((fn) => fn.body), ...globals.map((global) => global.init)])
-    walkInstructionDag(code, (stored) => {
-      const instr = stored as NeutralInstr;
+    walkInstructionDag(code, (instr) => {
       found ||= isObjectOperation(instr) || instr.op === "function.call";
     });
   return found;
 }
 
 class ModuleLowering implements FunctionModule, ModuleSink {
-  readonly #program: PhysicalModuleStorage;
+  readonly #program: PhysicalModuleStorage<NeutralInstr>;
   readonly types: DeclaredTypes;
   readonly layouts: Layouts;
   readonly functions: FunctionTable;
@@ -60,7 +59,7 @@ class ModuleLowering implements FunctionModule, ModuleSink {
   readonly #globals: readonly LoweredGlobal[];
   readonly #added: WasmFunction[] = [];
 
-  constructor(program: PhysicalModuleStorage) {
+  constructor(program: PhysicalModuleStorage<NeutralInstr>) {
     this.#program = program;
     this.types = new DeclaredTypes(program.types);
     this.layouts = new Layouts(this.types);
@@ -82,7 +81,7 @@ class ModuleLowering implements FunctionModule, ModuleSink {
       const { locals, body } = lowerFunction(this, {
         signature,
         locals: fn.locals,
-        body: neutralBody(fn.body),
+        body: fn.body,
         exported: exported.has(index),
       });
       return { ...this.#function(fn.name, signature, locals, body), exported: fn.exported };
@@ -134,7 +133,7 @@ class ModuleLowering implements FunctionModule, ModuleSink {
   }
   #lowerGlobals(): LoweredGlobal[] {
     return this.#program.globals.map(({ name, type, mutable, init }) => {
-      const value = constant(this.#image.global(neutralBody(init), type));
+      const value = constant(this.#image.global(init, type));
       const index = this.addGlobal({ name, type: this.types.carrier(type), mutable, init: [value] });
       return { type, index, read: mutable ? { op: "global.get", index } : value };
     });

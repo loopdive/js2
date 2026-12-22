@@ -4,30 +4,32 @@ import { expect, it } from "vitest";
 import { registerNumberSlots } from "../src/backend/wasmgc/program/number-projection.js";
 import { specializeNumberRegions } from "../src/backend/wasmgc/program/number-regions.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
-import { createEmptyModule, type Instr, type ValType } from "../src/ir/types.js";
+import type { ValType } from "../src/ir/types.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import { STABLE_FUNC_BASE } from "../src/wasm/physical/function-handles.js";
+import { neutralModule } from "./helpers/neutral-programs.js";
 
 const value: ValType = { kind: "anyref" };
 const double: ValType = { kind: "f64" };
 const empty = { kind: "empty" } as const;
-const arg: Instr = { op: "local.get", index: 0 };
-const flag: Instr = { op: "local.get", index: 1 };
-const drop: Instr = { op: "drop" };
-const nil: Instr = { op: "ref.null.eq" };
+const arg: NeutralInstr = { op: "local.get", index: 0 };
+const flag: NeutralInstr = { op: "local.get", index: 1 };
+const drop: NeutralInstr = { op: "drop" };
+const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
 // Ordinals are the reverse of the physical slots, just as after a reordered reservation.
-const check: Instr = { op: "call", funcIdx: STABLE_FUNC_BASE + 1 };
-const unbox: Instr = { op: "call", funcIdx: STABLE_FUNC_BASE };
-const read = (): Instr[] => [arg, unbox, drop];
-const rebind: Instr[] = [nil, { op: "local.set", index: 0 }];
-const guard = (then: Instr[], other: Instr[] = []): Instr[] => [
+const check: NeutralInstr = { op: "call", funcIdx: STABLE_FUNC_BASE + 1 };
+const unbox: NeutralInstr = { op: "call", funcIdx: STABLE_FUNC_BASE };
+const read = (): NeutralInstr[] => [arg, unbox, drop];
+const rebind: NeutralInstr[] = [nil, { op: "local.set", index: 0 }];
+const guard = (then: NeutralInstr[], other: NeutralInstr[] = []): NeutralInstr[] => [
   arg,
   check,
   { op: "if", blockType: empty, then, else: other },
 ];
 
-function calls(body: Instr[], mutable = false) {
-  const mod = createEmptyModule();
+function calls(body: NeutralInstr[], mutable = false) {
+  const mod = neutralModule();
   mod.types.push(
     { kind: "struct", name: "Number", fields: [{ name: "value", type: double, mutable }] },
     { kind: "func", params: [value], results: [{ kind: "i32" }] },
@@ -54,7 +56,7 @@ function calls(body: Instr[], mutable = false) {
 }
 
 it("shares only demanded payloads from the current local definition under a dominating Number test", () => {
-  const invariant: Instr = { op: "loop", blockType: empty, body: read() };
+  const invariant: NeutralInstr = { op: "loop", blockType: empty, body: read() };
   // A recursive call cannot mutate a local in this activation. A sibling and a join lack the proof.
   expect(calls([...guard([...read(), nil, flag, { op: "call", funcIdx: 2 }, invariant], read()), ...read()])).toEqual([
     "__project_number",
@@ -67,7 +69,7 @@ it("shares only demanded payloads from the current local definition under a domi
 
   const shared = read();
   expect(calls(guard(shared, shared))).toEqual(["check", "unbox", "unbox"]);
-  const barriers: Record<string, Instr[]> = {
+  const barriers: Record<string, NeutralInstr[]> = {
     set: [...rebind, ...read()],
     tee: [nil, { op: "local.tee", index: 0 }, drop, ...read()],
     join: [flag, { op: "if", blockType: empty, then: rebind }, ...read()],
@@ -86,7 +88,19 @@ it("shares only demanded payloads from the current local definition under a domi
       },
     ],
     handler: [
-      { op: "try", blockType: empty, body: [...rebind, { op: "throw", tagIdx: 0 }], catches: [], catchAll: read() },
+      {
+        op: "block",
+        blockType: empty,
+        body: [
+          {
+            op: "try_table",
+            blockType: empty,
+            catches: [{ kind: "catch_all", depth: 0 }],
+            body: [...rebind, { op: "throw", tagIdx: 0 }],
+          },
+        ],
+      },
+      ...read(),
     ],
   };
   for (const [label, ops] of Object.entries(barriers)) {

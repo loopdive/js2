@@ -1197,7 +1197,7 @@ function materializePhysicalProgram(
   const module = createEmptyModule();
   const linear = accepted.options.backend === "linear";
   if (linear) module.neutral = true;
-  const reservations = new PhysicalModuleReservations(module, linear ? "neutral" : "gc");
+  const reservations = new PhysicalModuleReservations(module, "neutral");
   const functionsByKey = new Map<string, CallableReservation>();
   const globalsByKey = new Map<string, GlobalReservation | GlobalImportReservation>();
   const resourcesByBinding = new Map<IrBindingId, ConsumerReservation>();

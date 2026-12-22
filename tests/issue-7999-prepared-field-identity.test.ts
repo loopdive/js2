@@ -8,6 +8,7 @@ import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -123,7 +124,7 @@ it("guards direct and saved property comparisons without replaying getters or co
 }, 90_000);
 
 it("shares repeated local provenance queries while respecting the remaining search depth", () => {
-  const ops: Instr[] = [
+  const ops: NeutralInstr[] = [
     { op: "call", funcIdx: 1 },
     { op: "local.set", index: 0 },
   ];

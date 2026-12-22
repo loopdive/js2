@@ -103,11 +103,12 @@ export interface InvocationContextSlots {
   };
 }
 
-export interface WasmFunction {
+/** `I`: what the bodies are written in, `NeutralInstr` before the backend lowers a Prepared program. */
+export interface WasmFunction<I = Instr> {
   name: string;
   typeIdx: TypeHandle;
   locals: LocalDef[];
-  body: Instr[];
+  body: I[];
   exported: boolean;
 }
 
@@ -138,14 +139,14 @@ export interface Table {
   min: number;
   max?: number;
 }
-export interface Element {
+export interface Element<I = Instr> {
   tableIdx: number;
-  offset: Instr[];
+  offset: I[];
   funcIndices: FuncHandle[];
 }
-export interface GlobalDef {
+export interface GlobalDef<I = Instr> {
   name: string;
   type: ValType;
   mutable: boolean;
-  init: Instr[];
+  init: I[];
 }

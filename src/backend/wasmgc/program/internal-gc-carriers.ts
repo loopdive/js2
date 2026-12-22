@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -14,7 +15,7 @@ import { outlineFailureArms } from "./cold-branches.js";
 
 /** Complete the backend-only projection before the compiler encodes its standalone module. */
 export function finalizeInternalGcProgram<
-  M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots },
+  M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
 >(mod: M, profiling?: PropertyReadTrainingRequest<M>): M {
   const closed = internalGcCarriers(mod);
   if (closed === mod) return profiling ? profileOwnDataReads(mod, profiling) : mod;
@@ -31,7 +32,7 @@ const scalar = (t: ValType) => ["i32", "i64", "f32", "f64"].includes(t.kind);
  * supplied to Exception.getArg outside the module. Imported/exported tags and reference boundaries
  * keep the original model. Preserve producer-owned instructions and sharing between nested bodies.
  */
-export function internalGcCarriers<M extends PhysicalModuleStorage>(mod: M): M {
+export function internalGcCarriers<M extends PhysicalModuleStorage<NeutralInstr>>(mod: M): M {
   if (mod.imports.length || mod.canonicalRuntimeRecGroup || mod.tables.some((t) => t.elementType !== "funcref"))
     return mod;
   const flat = indexPhysicalTypes(mod.types).entries;
@@ -80,14 +81,14 @@ export function internalGcCarriers<M extends PhysicalModuleStorage>(mod: M): M {
   };
   const types = mod.types.map(definition);
   if (!eligible) return mod;
-  const memo = new WeakMap<Instr[], Instr[]>();
-  function body(ops: Instr[]): Instr[] {
+  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  function body(ops: NeutralInstr[]): NeutralInstr[] {
     const cached = memo.get(ops);
     if (cached) return cached;
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     memo.set(ops, out);
     for (let op of ops) {
-      if (op.op === "extern.convert_any" || op.op === "any.convert_extern") {
+      if (op.op === "value.from_object" || op.op === "value.to_object") {
         conversions++;
         continue;
       }
@@ -102,31 +103,12 @@ export function internalGcCarriers<M extends PhysicalModuleStorage>(mod: M): M {
         case "if":
           op = { ...op, then: body(op.then), ...(op.else && { else: body(op.else) }) };
           break;
-        case "try":
-          op = {
-            ...op,
-            body: body(op.body),
-            catches: op.catches.map((c) => ({ ...c, body: body(c.body) })),
-            ...(op.catchAll && { catchAll: body(op.catchAll) }),
-          };
+        case "function.value":
+          addr(op.function);
           break;
-        case "ref.func":
-          addr(op.funcIdx);
-          break;
-        case "ref.null.extern":
-          // eqref is a subtype of anyref and has the same null value; the model has a
-          // dedicated ref.null.eq instruction with both binary and text encodings.
-          op = { op: "ref.null.eq", sourcePos: op.sourcePos };
-          break;
-        case "ref.null":
-          if (op.typeIdx === -17) op = { op: "ref.null.eq", sourcePos: op.sourcePos };
-          else if (op.typeIdx === -14) op = { ...op, typeIdx: -15 };
-          break;
-        case "ref.cast":
-        case "ref.cast_null":
-        case "ref.test":
-          // Signed Wasm abstract heap codes: extern -> any, noextern -> none.
-          if (op.typeIdx === -17 || op.typeIdx === -14) op = { ...op, typeIdx: op.typeIdx - 1 };
+        case "value.null":
+          // eqref is a subtype of anyref and has the same null value.
+          op = { op: "object.null", type: COMPARABLE_OBJECT };
           break;
       }
       out.push(op);

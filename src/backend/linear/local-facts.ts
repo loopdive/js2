@@ -5,7 +5,6 @@
 // compares in linear memory. An object never changes its type, so a fact ends only where the variable is assigned.
 
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
-import type { Instr } from "../../wasm/model/instructions.js";
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 
 /** What is known of a reference: it is not null; if it is not null, it is of `type`. */
@@ -83,7 +82,7 @@ export class LocalFacts {
   }
   /** Control may come back here after `body`, or leave it anywhere. A variable that is never null stays set. */
   forgetAssigned(body: readonly NeutralInstr[]): void {
-    walkInstructionDag(body as Instr[], (instr) => {
+    walkInstructionDag(body, (instr) => {
       if (instr.op !== "local.set" && instr.op !== "local.tee") return;
       const nonNull = this.known(instr.index).nonNull && this.#neverNull(instr.index);
       this.#state?.set(instr.index, { nonNull });

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8381) The bodies of a program that keeps its neutral operations until its backend lowers them. They are stored
-// where every other body is, typed `Instr[]`; `neutralBody` is the one place that says what they hold.
+// where every other body is, typed `Instr[]`; this file alone says what they hold.
 
 import type { Instr } from "../model/instructions.js";
 import { ANY_OBJECT, COMPARABLE_OBJECT, type NeutralInstr, SMALL_INTEGER } from "../model/neutral-instructions.js";
@@ -10,6 +10,12 @@ import { checkIndex, physicalFunctionIndex, physicalType } from "./validate-modu
 
 /** A stored body of a neutral ledger, read as what it is. */
 export const neutralBody = (body: readonly Instr[]): readonly NeutralInstr[] => body as readonly NeutralInstr[];
+
+type Holder = "functions" | "globals" | "elements";
+/** `M` with its bodies written in `I`. */
+export type WithBodies<M, I> = Omit<M, Holder> & Pick<PhysicalModuleStorage<I>, Holder>;
+/** (#8446) The sealed module of a neutral ledger, read as what it is. */
+export const neutralProgram = <M extends PhysicalModuleStorage>(module: M) => module as WithBodies<M, NeutralInstr>;
 
 const UNDECLARED_TYPES: ReadonlySet<number> = new Set([ANY_OBJECT, COMPARABLE_OBJECT, SMALL_INTEGER]);
 /** The instructions `NeutralInstr` leaves out. */

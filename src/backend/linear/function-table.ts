@@ -11,19 +11,18 @@ import type { DeclaredTypes } from "./declared-types.js";
 import { i32 } from "./emit.js";
 
 export class FunctionTable {
-  readonly #program: PhysicalModuleStorage;
+  readonly #program: PhysicalModuleStorage<NeutralInstr>;
   readonly #types: DeclaredTypes;
   /** The function index in every slot from 1. */
   readonly #functions: readonly number[];
   readonly #slots: ReadonlyMap<number, number>;
 
-  constructor(program: PhysicalModuleStorage, types: DeclaredTypes) {
+  constructor(program: PhysicalModuleStorage<NeutralInstr>, types: DeclaredTypes) {
     this.#program = program;
     this.#types = types;
     const used = new Set<number>();
     for (const body of [...program.functions.map((fn) => fn.body), ...program.globals.map((global) => global.init)])
-      walkInstructionDag(body, (stored) => {
-        const instr = stored as NeutralInstr;
+      walkInstructionDag(body, (instr) => {
         if (instr.op === "function.value") used.add(physicalFunctionIndex(program, instr.function));
       });
     this.#functions = [...used].sort((a, b) => this.#number(a) - this.#number(b) || a - b);

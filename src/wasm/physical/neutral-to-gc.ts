@@ -4,6 +4,8 @@
 
 import type { Instr } from "../model/instructions.js";
 import { ANY_OBJECT, COMPARABLE_OBJECT, type LoweredInstr, type NeutralInstr } from "../model/neutral-instructions.js";
+import type { PhysicalModuleStorage } from "./module-reservations.js";
+import type { WithBodies } from "./neutral-program.js";
 
 /** What one conversion has written. A list or an instruction that a body uses twice stays one object in its GC form. */
 interface Written {
@@ -14,6 +16,14 @@ interface Written {
 /** A body without neutral operations is returned as it is, not copied. */
 export const neutralToGc = (body: readonly LoweredInstr[]): Instr[] =>
   list(body, { lists: new Map(), instructions: new Map() });
+
+/** (#8446) The WasmGC form of a program: what the program passes return goes through here once. */
+export const gcProgram = <M extends PhysicalModuleStorage<NeutralInstr>>(program: M): WithBodies<M, Instr> => ({
+  ...program,
+  functions: program.functions.map((fn) => ({ ...fn, body: neutralToGc(fn.body) })),
+  globals: program.globals.map((global) => ({ ...global, init: neutralToGc(global.init) })),
+  elements: program.elements.map((element) => ({ ...element, offset: neutralToGc(element.offset) })),
+});
 
 /** GC instructions that GC code hands into a neutral body. They pass `neutralToGc` as they are. */
 export const gcFragment = (code: readonly Instr[]): NeutralInstr[] => code as NeutralInstr[];

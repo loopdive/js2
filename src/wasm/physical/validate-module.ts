@@ -7,6 +7,7 @@
 // The functions are stateless and read only the storage they are given.
 
 import type { FuncHandle, Instr, ValType } from "../model/instructions.js";
+import type { NeutralInstr } from "../model/neutral-instructions.js";
 import type { TypeDef, FuncTypeDef, ImportDesc, WasmExport } from "../model/module-records.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { STABLE_FUNC_BASE } from "./function-handles.js";
@@ -27,7 +28,7 @@ export function checkIndex(index: number, count: number, kind: string): void {
   if (!Number.isInteger(index) || index < 0 || index >= count) fail(`unresolved ${kind} index ${index}`);
 }
 
-function importCount(module: PhysicalModuleStorage, kind: ImportDesc["kind"]): number {
+function importCount(module: PhysicalModuleStorage<unknown>, kind: ImportDesc["kind"]): number {
   return module.imports.filter((record) => record.desc.kind === kind).length;
 }
 
@@ -36,20 +37,23 @@ function flatTypes(types: readonly TypeDef[]): FlatType[] {
   return indexPhysicalTypes(types).entries.map((entry) => entry.definition);
 }
 
-export function physicalType(module: PhysicalModuleStorage, index: number): Exclude<FlatType, { kind: "sub" }> {
+export function physicalType(
+  module: PhysicalModuleStorage<unknown>,
+  index: number,
+): Exclude<FlatType, { kind: "sub" }> {
   const flat = flatTypes(module.types);
   checkIndex(index, flat.length, "type");
   const type = flat[index]!;
   return type.kind === "sub" ? type.type : type;
 }
 
-function physicalFunctionType(module: PhysicalModuleStorage, index: number): FuncTypeDef {
+function physicalFunctionType(module: PhysicalModuleStorage<unknown>, index: number): FuncTypeDef {
   const type = physicalType(module, index);
   if (type.kind !== "func") fail(`type ${index} is not a function signature`);
   return type;
 }
 
-export function assertPhysicalValue(module: PhysicalModuleStorage, value: ValType): void {
+export function assertPhysicalValue(module: PhysicalModuleStorage<unknown>, value: ValType): void {
   if (value.kind === "ref" || value.kind === "ref_null") physicalType(module, value.typeIdx);
 }
 
@@ -155,7 +159,7 @@ export function assertPhysicalResources(module: PhysicalModuleStorage): void {
   }
 }
 
-export function physicalFunctionIndex(module: PhysicalModuleStorage, handle: FuncHandle): number {
+export function physicalFunctionIndex(module: PhysicalModuleStorage<unknown>, handle: FuncHandle): number {
   if (handle >= STABLE_FUNC_BASE) {
     const position = module.funcOrdinalToPosition[handle - STABLE_FUNC_BASE];
     if (position === undefined) fail(`unresolved function handle ${handle}`);
@@ -167,8 +171,8 @@ export function physicalFunctionIndex(module: PhysicalModuleStorage, handle: Fun
 }
 
 /** Match direct calls against a resolved function index, including stable reservation handles. */
-export function directCallMatcher(module: PhysicalModuleStorage) {
-  return (op: Instr | undefined, target: number): op is Extract<Instr, { op: "call" }> =>
+export function directCallMatcher(module: PhysicalModuleStorage<unknown>) {
+  return (op: NeutralInstr | undefined, target: number): op is Extract<NeutralInstr, { op: "call" }> =>
     op?.op === "call" && physicalFunctionIndex(module, op.funcIdx) === target;
 }
 

@@ -116,7 +116,43 @@ runtime bodies ─────────┴─► program of neutral operation
 9. The WasmGC program passes (`src/backend/wasmgc/program/`: compact records, fused reads, number regions) move onto the
    neutral program, each with its owner. Allocation facts from the IR are attached to `record.new` and `sequence.new`
    with the first pass that reads them.
-10. Measure, optimize, reclaim memory.
+10. Measure, optimize, reclaim memory: see "Where linear memory can win".
+
+State on 2026-12-22: steps 1 to 8 are written (#8380, #8381, #8405, #8417, #8427) and their PRs are open. Step 9 is
+#8446 (the passes read neutral operations) and #8456 (linear memory runs them), after #8445 (what a function has shown
+about a type is not tested again).
+
+### Where linear memory can win (project lead, 2026-12-22)
+
+Parity with WasmGC on Acorn is the intermediate goal. An experiment with all passes on linear memory reached it: 39.65 ms
+against 37.47 ms, and 51.62 ms against 54.18 ms in a later run under more load (medians, thread CPU, each pair from one
+run; #8446). After that, linear memory should win where the format of WasmGC is the limit. What follows is an
+expectation, not a measurement.
+
+1. Finish #8445, #8446 and #8456. Then measure V8, WasmGC, the prototype and `benchmarks/suites`.
+2. SIMD for strings and arrays: search, comparison, skipping white space and identifiers, arrays of numbers. WasmGC cannot
+   load 128 bits from a GC array. The session "Abhängigkeitsanalyse in IR" implements it once the acceptance below is met.
+3. Small objects stored inside arrays and other objects, where aliasing and lifetime allow it.
+4. Memory released together: when objects provably live only during one call, its end resets the bump pointer.
+
+Items 3 and 4 get their own issue with a plan when the measurement of item 1 supports them.
+
+To check on the way:
+
+- **Fractional numbers in dynamic values.** Linear memory encodes one in the `JSValue` itself, without an allocation
+  (`src/backend/linear/value-code.ts`). Whether that holds on every path, and what it gains over WasmGC, needs its own
+  benchmark.
+- **Start.** Which objects and tables can lie in the module as finished data instead of being built at start?
+- **Tests for null, type and bounds.** Prove away as many as possible. A null test costs extra on linear memory, because
+  address 0 does not trap.
+
+For every measurement:
+
+- The allocator frees nothing yet. State the memory used with each time, and do not present the gain on allocations as
+  final.
+- No lead is expected for dynamic property lookup and for many short-lived objects, so work does not start there.
+- Rank by the benefit for JavaScript in general, not for Acorn alone. Facts (escape, lifetime, field types, aliasing)
+  belong to the neutral layer. WasmGC must not get slower.
 
 ### Reused and removed
 

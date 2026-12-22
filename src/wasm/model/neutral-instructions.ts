@@ -25,8 +25,8 @@ type NestedOp = "block" | "loop" | "if" | "try" | "try_table";
 export type PlainInstr = Exclude<Instr, { op: GcOp | MemoryOp | NestedOp }>;
 
 /** Interfaces, because an instruction union can refer to itself only through one. */
-interface Block<I> {
-  op: "block" | "loop";
+export interface Block<Op extends "block" | "loop", I> {
+  op: Op;
   blockType: BlockType;
   body: I[];
 }
@@ -36,13 +36,17 @@ export interface Conditional<I> {
   then: I[];
   else?: I[];
 }
-interface TryTable<I> {
+export interface TryTable<I> {
   op: "try_table";
   blockType: BlockType;
   body: I[];
   catches: TryTableCatch[];
 }
-export type NestedInstr = Block<NeutralInstr> | Conditional<NeutralInstr> | TryTable<NeutralInstr>;
+export type NestedInstr =
+  | Block<"block", NeutralInstr>
+  | Block<"loop", NeutralInstr>
+  | Conditional<NeutralInstr>
+  | TryTable<NeutralInstr>;
 
 /** Type handles of objects no program declares: any object, an object `object.same` compares, a 31-bit integer. */
 export const ANY_OBJECT = -18;
@@ -93,7 +97,8 @@ export type NeutralInstr = PlainInstr | NestedInstr | ObjectOperation;
 export type LoweredInstr =
   | Instr
   | ObjectOperation
-  | Block<LoweredInstr>
+  | Block<"block", LoweredInstr>
+  | Block<"loop", LoweredInstr>
   | Conditional<LoweredInstr>
   | TryTable<LoweredInstr>;
 
