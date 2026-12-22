@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7777) A program's shared OrdinaryToPrimitive: one derived function of the entry's initializer per variant a
- * conversion site calls (`program/to-primitive-variants.ts`), `(value) -> primitive`, whose body the dynamic-value
- * legalization writes as the algorithm. The helpers are lifted once every unit is lowered, from the calls the units
- * hold: a variant no site calls has no function, so it asks nothing of the program (its algorithm calls through the
- * dispatcher, which a program with a closure that is not dispatchable cannot hold).
+ * (#7777) The functions a program's sites share (`program/to-primitive-variants.ts`): one derived function of the
+ * entry's initializer per variant of OrdinaryToPrimitive a conversion site calls, `(value) -> primitive`, and (#8474)
+ * per dynamic operator, `(left, right) -> value`, whose body the dynamic-value legalization writes as the algorithm.
+ * The helpers are lifted once every unit is lowered, from the calls the units hold: a variant no site calls has no
+ * function, so it asks nothing of the program (its algorithm calls through the dispatcher, which a program with a
+ * closure that is not dispatchable cannot hold).
  */
 import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "../nodes.js";

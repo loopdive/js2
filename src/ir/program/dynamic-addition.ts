@@ -3,17 +3,22 @@
  * (#7354 Str2-c) The dynamic `+` (§13.15.3) of two carrier operands: its whole algorithm, and (#8474) its site, which
  * adds two Numbers in place and leaves any others to the program's one shared function.
  */
-import { IR_DYN_ADD_FN } from "../../shared/contracts/dynamic-operator-helpers.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BIGINT_ABORT } from "./dynamic-bigint.js";
 import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { SYMBOL_CONVERSION } from "./dynamic-symbol.js";
-import { TEST_RESULT, type Arm, type ChainBuilders, type conversionBuilders } from "./dynamic-value-chains.js";
+import {
+  booleanConst,
+  TEST_RESULT,
+  type Arm,
+  type ChainBuilders,
+  type conversionBuilders,
+} from "./dynamic-value-chains.js";
 import { ADD_ROLE, namesUnheldSymbol, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { CARRIER, F64, carried } from "./dynamic-value-types.js";
-import { numbersOrShared } from "./shared-operator-site.js";
+import { booleanOf, CARRIER, F64, carried } from "./dynamic-value-types.js";
+import { numbersOrShared, type OperatorCall } from "./shared-operator-site.js";
+import { SHARED_ADDITION_HELPER } from "./to-primitive-variants.js";
 
-type AdditionCall = Extract<IrInstr, { kind: "call" }>;
 /** What a `+` answers. */
 const SUM_KINDS: readonly CarrierKind[] = ["number", "string"];
 
@@ -39,11 +44,16 @@ export function additionBuilder(
         .map((kind) => (r: IrValueId) => kindTest(instr, kind, value, r, TEST_RESULT)),
     );
   const { stringOf, primitivesOf } = conversions;
-  const concat = (instr: IrInstr, operands: readonly IrValueId[], r: IrValueId): IrInstr[] => {
+  const concat = (
+    instr: IrInstr,
+    operands: readonly IrValueId[],
+    r: IrValueId,
+    held?: readonly [CarrierKind, CarrierKind],
+  ): IrInstr[] => {
     const [left, right, text] = [fresh(), fresh(), fresh()];
     return [
-      ...stringOf(instr, operands[0]!, left),
-      ...stringOf(instr, operands[1]!, right),
+      ...stringOf(instr, operands[0]!, left, held && [held[0]]),
+      ...stringOf(instr, operands[1]!, right, held && [held[1]]),
       builders.concat(left, right, text),
       carried(text, r),
     ];
@@ -87,8 +97,7 @@ export function additionBuilder(
         (s) => numberSum(instr, operands, s),
       ),
     )(r);
-  const whole = (instr: AdditionCall): IrInstr[] => {
-    const result = instr.result!;
+  const whole = (instr: OperatorCall, result = instr.result!): IrInstr[] => {
     const { instrs: prelude, values: operands } = primitivesOf(instr, instr.args);
     const roles = operands.map((value) => kinds.kindsOf(value).map((kind) => ADD_ROLE[kind]));
     if (roles.some((role) => role.every((r) => r === "concat"))) {
@@ -114,10 +123,46 @@ export function additionBuilder(
       ),
     ];
   };
+  /** Whether operand `at` is a Number, asked only where the other one is a string (`given`). */
+  const numberBeside = (instr: OperatorCall, given: IrValueId, at: 0 | 1, r: IrValueId): IrInstr =>
+    branch(
+      given,
+      (s) => kindTest(instr, "number", instr.args[at]!, s, TEST_RESULT),
+      (s) => [booleanConst(false, s)],
+      r,
+      TEST_RESULT,
+    );
+  /** The shared function's `+`: two strings, or a string and a Number, before the algorithm that converts objects. */
+  const shared = (instr: OperatorCall): IrInstr[] => {
+    const [left, right, strings, numberRight, numberLeft] = [fresh(), fresh(), fresh(), fresh(), fresh()];
+    const text =
+      (...held: [CarrierKind, CarrierKind]): Arm =>
+      (r) =>
+        concat(instr, instr.args, r, held);
+    const beside = (r: IrValueId): IrInstr[] => [
+      numberBeside(instr, left, 1, numberRight),
+      branch(
+        numberRight,
+        text("string", "number"),
+        (s) => [
+          numberBeside(instr, right, 0, numberLeft),
+          branch(numberLeft, text("number", "string"), (t) => whole(instr, t), s, CARRIER),
+        ],
+        r,
+        CARRIER,
+      ),
+    ];
+    return [
+      ...kindTest(instr, "string", instr.args[0]!, left, TEST_RESULT),
+      ...kindTest(instr, "string", instr.args[1]!, right, TEST_RESULT),
+      booleanOf("i32.and", left, right, strings),
+      branch(strings, text("string", "string"), beside, instr.result!, CARRIER),
+    ];
+  };
   // A program that names a `Symbol` it does not hold refuses ToPrimitive in the function that converts.
   const sharing = program.sharedToPrimitive && !namesUnheldSymbol(program.objects);
   /** (#8474) The `+` at a site: where both operands may be Numbers and one may be more, the shared function has the rest. */
-  const site = (instr: AdditionCall): IrInstr[] => {
+  const site = (instr: OperatorCall): IrInstr[] => {
     const held = instr.args.map((operand) => kinds.kindsOf(operand));
     const undecided =
       held.every((of) => of.includes("number")) && held.some((of) => of.some((kind) => ADD_ROLE[kind] !== "numeric"));
@@ -125,7 +170,7 @@ export function additionBuilder(
     // The abort's program-wide site stays at the first addition.
     if (held.some((of) => of.includes("bigint"))) builders.abortSite(BIGINT_ABORT.sum, true);
     kinds.learn(instr.result!, SUM_KINDS);
-    return numbersOrShared(builders, instr, IR_DYN_ADD_FN, (r) => numberSum(instr, instr.args, r));
+    return numbersOrShared(builders, instr, SHARED_ADDITION_HELPER, (r) => numberSum(instr, instr.args, r));
   };
-  return { site, whole };
+  return { site, shared };
 }

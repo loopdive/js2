@@ -13,7 +13,7 @@ import {
   runnerOptions,
   yieldToRpc,
 } from "./helpers/prepared-node-agreement.js";
-import { watCallTargets, watFunctionNames } from "./helpers/wat-functions.js";
+import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -139,6 +139,45 @@ describe("#8474 — the dynamic `+`", () => {
       `function text(a) { return "a" + a; }\nfunction count() { var c = 0; c = c + 1; return c + 2; }\nif (text(1) !== "a1" || count() !== 3) throw 1;`,
     );
     expect(functions).toBe(0);
+  });
+
+  it("a member read of a sum that has no answer stops the program only where it is reached", async () => {
+    const reads = [
+      "s.toString()",
+      "s.toString(16)",
+      "s.valueOf()",
+      "s.toLocaleString()",
+      "s.constructor",
+      "s.__proto__",
+      "(s.__proto__ = null)",
+    ];
+    await agreesWithNode(
+      `${reads.map((read, i) => `function f${i}(a, b, c) { var s = a + b; if (c) return ${read}; return s; }`).join("\n")}\n` +
+        `function guarded(a, b) { var s = a + b; if (typeof s !== "string" && typeof s !== "number") return s.toString(); return s; }\n` +
+        `function closure(a, b) { var s = a + b; return function (c) { return c ? s.toString() : typeof s + s; }; }\n` +
+        `var out = [${reads.map((_, i) => `f${i}(1, 2, false), f${i}("x", 2, false)`).join(", ")},\n` +
+        `  guarded(1, 2), guarded("a", [1]), closure(1, 2)(false), closure("a", 2)(false)].join("|");`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
+    await abortsAtRunTime(
+      "function f(a, b) { var s = a + b; return s.toString; } f(1, 2);",
+      runnerOptions(),
+      "member read 'toString' of a value that may be a number or a string needs Number.prototype's properties and String.prototype's properties",
+    );
+  });
+
+  it("answers as node for the reads, calls and writes a sum has an answer for", async () => {
+    await agreesWithNode(
+      `function f(a, b) { var s = a + b, r = [s.length, s[0], s["length"], delete s.x, s instanceof Object]; s.x = 1; r.push(s.x);\n` +
+        `  try { s(); } catch (e) { r.push(e.name); } try { s.m(); } catch (e) { r.push(e.name); } return r.join(); }\n` +
+        `function later(a, b) { var s = a + b; return function () { s = s + a; return typeof s === "string" ? s.length : s; }; }\n` +
+        `var n = later(1, 2), t = later("ab", 1); var out = [f(1, 2), f("a", 2), f(true, null), n(), n(), t(), t()].join("|");`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
   });
 
   it("a BigInt sum still aborts by the name of the first addition", async () => {

@@ -293,11 +293,10 @@ function refusal(access: Access, kinds: readonly CarrierKind[]): string {
 
 /**
  * The chain both accesses take over the once-evaluated receiver, into `result`. (#7354 C2, C2-D1) An access the realm
- * cannot answer for ANY kind the receiver may hold refuses at compile time, in one form: the access, the receiver (its
- * kind, or the kinds it may be), and what is missing, e.g. "member read 'toFixed' of a value that may be a number
- * needs Number.prototype's properties". Where some kind answers, the arm of each kind that cannot is the run-time
- * abort `js.value.unsupported`: which kind the value holds is known only then, and the abort ends the program
- * uncatchably rather than answer wrong.
+ * cannot answer is the run-time abort `js.value.unsupported`, which ends the program uncatchably rather than answer
+ * wrong: per kind, or (#8474) at once where no kind the receiver may hold has an answer. It names the access, the
+ * receiver (its kind, or the kinds it may be) and what is missing, e.g. "member read 'toFixed' of a value that may be a
+ * number needs Number.prototype's properties". A function that never reaches the access keeps its other answers.
  */
 function memberAccess(
   b: MemberAccessBuilders,
@@ -307,10 +306,10 @@ function memberAccess(
   kinds = b.kindsOf(site.recv),
 ): IrInstr[] {
   const refused = kinds.filter((kind) => access.missing(kind) !== undefined);
-  if (refused.length === kinds.length) gap(refusal(access, kinds));
   // Neither the TypeError nor the abort completes; the access's unread answer only gives the arm its value.
   const throwTypeError: ThrowTypeError = (message, r) => typeErrorThen(b, message, access.unread(r));
   const abort: Abort = (reason, r) => [...b.abort(site.instr, reason, b.fresh()), access.unread(r)];
+  if (refused.length === kinds.length) return abort(refusal(access, kinds), result);
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     if (refused.includes(kind)) return abort(refusal(access, [kind]), r);
     switch (MEMBER_ACCESS_ARM[kind]) {
@@ -451,8 +450,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       realmCall("js.object.get", [base, instr.key, instr.recv], result),
     ];
   }
-  // Keep the compile-time refusal when every kind needs an unavailable intrinsic. On a
-  // mixed site an own descriptor shadows the absent root accessor, including for a getter.
+  // On a mixed site an own descriptor shadows the absent root accessor, including for a getter.
   if (OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name) && kinds.includes("object") && kinds.some((k) => !access.missing(k))) {
     return memberAccess(
       b,

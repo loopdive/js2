@@ -11,13 +11,16 @@
 // write to the realm's error, a read of a key only a built-in prototype holds) is the run-time abort.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nativeObjectPrototypeMethod, OBJECT_PROTOTYPE_KEYS } from "../src/ir/program/builtin-prototype-keys.js";
-import { abortsAtRunTime, agreesWithNode, gapText, refusal, throwsAsNode } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  gapText,
+  refusal,
+  runnerOptions,
+  throwsAsNode,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
-
-/** The one form of a member-access refusal: the access, the receiver, and what the realm lacks to answer it. */
-const refused = (operation: string, receiver: string, missing: string) =>
-  gapText(`${operation} of ${receiver} needs ${missing}`);
 
 describe("#7354 M1 — the TypeError the legalization raises", () => {
   // (#7354 G1) V8 gives an error an own `stack`; the realm answers the specification (none), so the read refuses by
@@ -133,16 +136,20 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
     [
       "A17: a write of __proto__ to an object",
       "function g(){ var o = {a:1}; o.__proto__ = null; } g();",
-      refused("member write '__proto__'", "an object", "Object.prototype's accessor"),
+      "member write '__proto__' of an object needs Object.prototype's accessor",
     ],
     [
       "a read of __proto__ off an object",
       "function g(){ var o = {a:1}; return o.__proto__; } g();",
-      refused("member read '__proto__'", "an object", "Object.prototype's accessor"),
+      "member read '__proto__' of an object needs Object.prototype's accessor",
     ],
-  ])("refuses %s", async (_label, source, reason) => {
-    expect(await refusal(source)).toContain(reason);
-  });
+  ])(
+    "ends %s at the run-time abort by name",
+    async (_label, source, reason) => {
+      await abortsAtRunTime(source, runnerOptions(), reason);
+    },
+    180_000,
+  );
 
   // (#7354 C2) Each refused at compile time before: a parameter may also be `undefined` or `null`, whose arm answers
   // (the TypeError), so the kind that cannot answer is the abort. (#7354 F1, D4) A write of Object.prototype's

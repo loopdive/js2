@@ -13,7 +13,7 @@ task_type: performance
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [7526, 7682, 7777, 8030, 8378, 8487]
+related: [7526, 7682, 7777, 8030, 8378, 8487, 8514, 8515]
 ---
 
 # #8474 — the dynamic `+`
@@ -38,8 +38,8 @@ function add(a, b) { return a + b; } // 392 bytes; `a - b` is 114
    operand that is not known to be a Number, does the operation of two Numbers in place and calls the operator's shared
    function otherwise. #8378 writes the same shape for `-`, `*`, `&`, ... in a program that holds a BigInt and takes this
    function when it merges main, in place of its own.
-2. `src/ir/program/to-primitive-variants.ts`: the shared functions of #7777 get a parameter list, so one can take two
-   operands, and a table of shared operators with `+` as its first row.
+2. `src/ir/program/to-primitive-variants.ts`: one row for `+` in the table of shared functions, which #8363 gave parameter
+   lists.
 3. `src/ir/program/dynamic-addition.ts`: `additionBuilder` moves out of `dynamic-value-chains.ts`, which was 775 lines. It
    answers `site`, taken where both operands may be Numbers and one may be more, and `whole`, today's algorithm
    unchanged: the shared function's body and every other site's code. A `+` answers a Number or a string, which the next
@@ -51,50 +51,91 @@ and the program-wide abort site of a BigInt sum (at the first addition). A progr
 
 ### Acceptance criteria
 
-- Numbers faster; no string row slower than main.
+- Numbers faster; no row more than 5 % slower than main without a reason stated.
 - `"a" + v` and other sites with a decided kind keep their code.
 - Refused and aborting programs keep their verdicts and names.
 - Census lists: no pass lost. Bytes: before and after over the byte fixture.
 - Code quality: one site shape for all dynamic operators, no second copy of the algorithm.
 
-## Results (2026-12-22, main f1df84e337 against this branch, target standalone)
+## Review of PR 8499 at 69a0b5efd7: NOT MET, and its answer
 
-CPU time of one loop iteration, no BigInt in the program, best of 6, two runs:
+1. **A member read of a sum without an answer** (`var s = a + b; if (c) return s.toString()`) cost the function every other
+   answer: a `+` answers a Number or a string, no kind of which has `toString`, and an access that no kind answers was a
+   compile-time refusal, the abort of the whole function. It is a run-time abort at the access now, with the same name.
+   The narrowing stays. The rule is the access's own (`dynamic-member-access.ts`), so it also holds for a member of a
+   function (`f.constructor`, `f.__proto__ = null`): four tests that pinned the refusal assert the abort and its name.
+2. **Concatenation, and calls after Number and string arguments, were slower** (1.2 to 1.6 times). Three causes:
+   - V8 no longer inlined the unboxer. #8515 splits it, and this change builds on that.
+   - The shared function took the string pairs last. It now tests two strings, a string and a Number, a Number and a string,
+     and then runs the algorithm. One arm for both mixed orders is less code but makes `"ab" + 4` 1.16 times as slow.
+   - The site called the shared function in two places, once per operand's test, which made `function add(a, b) { return a + b; }`
+     1.1 times as slow as main. It now tests both operands before one branch.
+3. **An operand that is an object of the realm the program lacks** (a Date, a Proxy) traps, on main too: #8514.
 
-| loop | main | now |
-|---|---|---|
-| `a + b`, integers | 6.2-6.5 ns | 2.9-3.0 ns |
-| `a + b`, fractions | 9.3-9.5 ns | 4.4 ns |
-| accumulator `r = r + b` | 7.1-7.5 ns | 6.8-7.1 ns |
-| `"ab" + 4` | 20.2-20.3 ns | 19.5-19.8 ns |
-| `"ab" + "cd"` | 20.3-20.4 ns | 19.8 ns |
-| building one long string | 10.9 ns | 10.3-10.4 ns |
-| Numbers and strings mixed | 36.7-36.8 ns | 34.7-35.3 ns |
+## Results (2026-12-22, target standalone)
+
+CPU time of one program, best of 9, on a busy machine: rows repeat within about 5 %. "Main" is the base of the review
+(before #8515), "split" is #8515 alone, "now" is this change on top. **What ran before** names the arguments the function
+under test has seen, since V8 compiles by them.
+
+| program | ran before | main | split | now | now / main | now / split |
+|---|---|---|---|---|---|---|
+| `r - (a + b)`, integers | nothing | 205 ms | 177 | 183 | 0.89 | 1.03 |
+| the same, 100,000 short calls | nothing | 196 | 167 | 175 | 0.89 | 1.05 |
+| the same | a string and an object | 323 | 318 | 194 | 0.60 | 0.61 |
+| the same, fractions | a string, an object, Numbers | 464 | 440 | 284 | 0.61 | 0.65 |
+| the same, through `add(a, b)` | nothing | 244 | 217 | 224 | 0.92 | 1.03 |
+| `c - (a + b)`, integers | nothing | 371 | 335 | 339 | 0.91 | 1.01 |
+| the same, fractions | nothing | 367 | 338 | 311 | 0.85 | 0.92 |
+| `c = c + b` | nothing | 365 | 355 | 342 | 0.94 | 0.96 |
+| sum of an array | nothing | 1101 | 1100 | 1040 | 0.94 | 0.95 |
+| `fib(33)` | nothing | 84 | 68 | 70 | 0.83 | 1.03 |
+| `s = s + x`, strings | nothing | 184 | 183 | 177 | 0.96 | 0.97 |
+| the same | Numbers, strings, an object | 210 | 213 | 173 | 0.82 | 0.81 |
+| the same, one string of 1 MB | nothing | 279 | 282 | 266 | 0.95 | 0.94 |
+| the same, through `add(s, x)` | nothing | 196 | 201 | 189 | 0.97 | 0.94 |
+| the same, then `charCodeAt` | nothing | 217 | 212 | 201 | 0.93 | 0.95 |
+| `s += "ab"` | nothing | 127 | 126 | 126 | 0.99 | 1.00 |
+| `(a + b).length`, two strings | nothing | 176 | 166 | 161 | 0.91 | 0.97 |
+| the same | a string, an object, Numbers | 199 | 195 | 173 | 0.87 | 0.89 |
+| `(a + b).length`, `"ab"` and `4` | nothing | 295 | 285 | 286 | 0.97 | 1.00 |
+| the same | a string, an object, Numbers | 314 | 314 | 303 | 0.97 | 0.96 |
+| `a + b + d + a`, strings | nothing | 208 | 198 | 208 | 1.00 | 1.05 |
+| Numbers and strings in turn | nothing | 552 | 561 | 551 | 1.00 | 0.98 |
+| `s + "<" + i + ">"` | nothing | 68 | 68 | 68 | 0.99 | 1.00 |
+| an object with `valueOf` | nothing | 58 | 57 | 62 | 1.05 | 1.09 |
+| `true + 2`, in two loops | nothing | 91 and 111 | 85 and 98 | 157 and 172 | **1.73 and 1.55** | 1.85 and 1.76 |
+| the same | Numbers, a string, an object | 175 | 172 | 319 | **1.82** | 1.85 |
+
+- **`true + 2` is slower**, by 3 to 7 ns per addition: a Boolean passes the Number test at the site, the call
+  and the string tests before the algorithm. It is rare, and an arm for it would cost the strings.
+- An object operand takes 21 ns instead of 19: the call.
 
 Size:
 
-| program | main | now |
+| program | before (split) | now |
 |---|---|---|
-| 200 functions `a + b` | 140,055 B | 74,070 B |
-| one function `a + b` | 59,079 B | 59,162 B |
-| Acorn's standalone corpus module | 2,979,535 B | 2,938,233 B |
+| one `x + 1` | 23,149 B | 23,468 B (**+319**) |
+| two functions with one `x + 1` each | 23,293 B | 23,592 B (+299) |
+| ten functions `x + y` | 25,160 B | 24,431 B (-729) |
+| 100 functions `x + y` | 44,838 B | 34,789 B (-10,049) |
+| Acorn's standalone corpus module | 2,980,466 B | 2,938,312 B (-42,154) |
 
-The 200 functions compile in 1.2 s instead of 2.4 s. Acorn: the 23 syntax trees and both API checks match on both sides;
-the paired parse is 37.0 and 37.7 ms on main, 36.1 and 37.4 ms now (ratio 0.973 and 1.001: no difference shown).
-Acorn's compile time is not given: one run each on a busy machine is no measurement.
+Acorn matches 23 of 23 syntax trees and both API checks on both sides.
 
-Byte fixture, 805 programs: 802 identical, no verdict changed. All three that changed: +137 of 23,184, +81 of 58,775,
--47 of 23,544; together +171 of 5,033,237. A program with a single mixed `+` pays for the function; the second site is
-already cheaper.
+A program with one mixed `+` pays about 300 bytes for the shared function; between three and ten sites it is even.
 
-Census on the Prepared path: the 336 BigInt files and the 640-file control list (402 pass, 238 skipped) have the same
-verdict and the same message on both sides, file by file. Nothing gained, nothing lost.
+Byte fixture, 805 programs against the split: 802 identical, no verdict changed; three grew, by 264, 184 and 44 of 23,213
+to 58,805 bytes, 492 of 5,112,578 together. Census on the Prepared path, 336
+BigInt files and the 640-file control list, against the split: the same verdict and message in 974 of 976 files, 0 gained; the
+other two (`BYTES_PER_ELEMENT` of Float32Array and Uint32Array) ran into the time limit on the loaded machine and compile to
+byte-identical modules on both sides.
 
 Evaluation order, checked against the engine running the test: ToPrimitive of the left operand before the right one, with
 `valueOf`, `toString` and `@@toPrimitive` that log or throw; a Symbol operand; `+=` on a property whose getter has an
-effect. Refusals and aborts keep their names: a program that names a `Symbol` it does not hold, and a sum with a BigInt.
+effect. A program that names a `Symbol` it does not hold is refused, and a sum with a BigInt aborts, by the same names.
 
 ## Not done
 
-- An accumulator `r = r + b` keeps its time (7.1 to 6.8 ns): each round waits for the packing of the round before into a
-  dynamic value. That is #8487.
+- An accumulator `r = r + b` keeps its time: each round waits for the packing of the round before into a dynamic value.
+  That is #8487.

@@ -83,7 +83,7 @@ import {
   ARRAY_TO_LOCALE_STRING_HELPER,
   ARRAY_TO_STRING_HELPER,
   JSON_SERIALIZE_HELPER,
-  sharedOperatorHelper,
+  SHARED_ADDITION_HELPER,
 } from "./to-primitive-variants.js";
 import {
   IR_DYN_FOR_OF_ARRAY,
@@ -529,7 +529,7 @@ export function legalizeDynamicValues(
       case "call": {
         const symbol = instr.target.binding.kind === "runtime" ? instr.target.binding.symbol : undefined;
         if (symbol === IR_DYN_ADD_FN) return addition.site(instr);
-        if (symbol === sharedOperatorHelper(IR_DYN_ADD_FN)) return addition.whole(instr);
+        if (symbol === SHARED_ADDITION_HELPER) return addition.shared(instr);
         const relational = symbol === undefined ? undefined : relationalOfHelper(symbol);
         if (relational !== undefined)
           return comparisons.relational(instr, relational, [instr.args[0]!, instr.args[1]!], instr.result!);
