@@ -105,6 +105,8 @@ const LEFT_ALONE: Record<string, string> = {
   "a sum that starts afresh only sometimes": `let s = 0; for (let i = 0; i < 21; i++) { if (a[i] > 1) s = 0; for (let k = 0; k < 9; k++) s = s * 0.5 + a[i + k]; c[i] = s; }`,
   "a local that only some iterations write": `let found = 5; ${sum("s += a[i + k];", "c[i] = s; if (i < 18) found = i;")} c[0] = found * 1;`,
   "a local that only some iterations write, stored again behind a test": `let found = 5; ${sum("s += a[i + k];", "c[i] = s; if (i < 18) found = i;")} if (a[0] > 5) found = 1; c[0] = found * 1;`,
+  "a local that only some iterations write, read by the next round of a loop around the nest": `let g = 7; let r = 0; for (let n = 0; n < 3; n++) { r = r * 10 + g; ${sum("s += a[i + k];", "c[i] = s; if (i < 18) g = i;")} } c[0] = r * 1;`,
+  "a local that only some iterations write, read and stored in a later loop": `let g = 7; let r = 0; ${sum("s += a[i + k];", "c[i] = s; if (i < 18) g = i;")} for (let n = 0; n < 3; n++) { r = r * 10 + g; g = 1; } c[0] = r * 1;`,
   "a local that only some steps of the inner loop write": `let found = 5; ${sum("s += a[i + k]; if (s < 9) found = k;")} c[0] = found * 1;`,
   "a condition that stores what the body reads": `let s = 0; let f = 0; let n = 0; for (n = 0; (f = n * 2, n) < 21; n++) { s = f; for (let k = 0; k < 9; k++) s += a[n + k]; } c[0] = s * 1; c[1] = f * 1;`,
   "steps so wide that a group passes the greatest int32": sum(

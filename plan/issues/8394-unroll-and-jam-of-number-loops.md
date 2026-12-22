@@ -160,8 +160,8 @@ SIMD registers.
 
 - Random nests from four generators, three of them a reviewer's: on the final state 930 programs with 872 jammed nests, no
   difference to JavaScript. Each generator finds wrong programs when a condition of the proof is switched off.
-- Each condition of the proof was switched off on its own. For each one a test fails; for eleven of them only since
-  two reviews found that none did.
+- Each condition of the proof was switched off on its own. For each one a test fails; for twelve of them only since
+  the reviews found that none did.
 - One hole was found by reading the proof again, not by the random programs: in `if (a[j] > 0) found = j;` with `found`
   read after the loop, a value an earlier copy stored was lost. This is condition 4 now. The generator had never written
   such a local; it does now and finds the hole when the condition is off.
