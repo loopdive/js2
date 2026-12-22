@@ -61,9 +61,14 @@ Acorn parsing itself, thread CPU in ms (median / minimum of 11 blocks after 20 w
 
 About 5 % here; an earlier run the same day gave 9 %. The machine is shared, so take the size as roughly that.
 
-**What the remaining distance is.** WasmGC with its program passes switched off (a local experiment, not in this PR)
-needs 117.27 / 112.12 ms, in a run where linear needs 74.54 / 73.26. The linear code is therefore the faster one. Linear
-is behind only because the program passes of `src/backend/wasmgc/program/` do not run on it: step 9 of #8379.
+**What the remaining distance is.** Two local experiments that are not in this PR:
+
+- WasmGC without its program passes (`src/backend/wasmgc/program/`) needs 117.27 / 112.12 ms, in a run where linear
+  needs 74.54 / 73.26.
+- Linear with those passes needs 39.65 / 37.02 ms, in a run where WasmGC needs 37.47 / 32.04. Acorn's corpus passes. The
+  experiment ran the passes on the GC form of the program and translated the result back, which the compiler must not do.
+
+So the passes are what linear is missing, and letting them run on the neutral program is step 9 of #8379.
 
 ### Tests
 
