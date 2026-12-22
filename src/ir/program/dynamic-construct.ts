@@ -3,8 +3,8 @@
  * (#8585) `new callee(…args)` of a dynamic callee (§13.3.5.1.1). A callee the site names as a realm constructor is
  * constructed there, but for a TypedArray of a value that may be an object. Any other is one of four, tested in this
  * order: a proxy, a held realm constructor, a TypedArray constructor, a source function. The program writes that
- * general form once per operand count, as a shared function (`objects/shared-functions.ts`). A site that names a
- * source function keeps its direct call.
+ * general form once per operand count, as a shared function (`objects/shared-functions.ts`), but where it is short
+ * (`callsShared`). A site that reads a source binding whose function has a direct entry keeps that call.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
@@ -18,7 +18,7 @@ import { realmConstructorOf } from "./dynamic-realm-calls.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue } from "./dynamic-typed-array.js";
 import { CARRIER, type Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, IS_OBJECT } from "./dynamic-value-kinds.js";
+import { holdsFamily, IS_OBJECT, namesUnheldSymbol } from "./dynamic-value-kinds.js";
 import type { SharedFunction } from "./shared-function.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
@@ -34,16 +34,16 @@ export const sharedConstruct = (symbol: string): SharedFunction | undefined => {
   return { name: `__construct:${arity}`, parameters: ["callee", ...args] };
 };
 
-/** `instr` at its site. `candidate` is the source entry the callee is, unless it was reassigned. */
+/** `instr` at its site. `candidate` is the direct entry of the source binding the callee is read from, if any. */
 export function dynamicNew(b: ObjectStaticBuilders, instr: Construct, candidate: string | undefined): IrInstr[] {
   const { callee, args } = instr;
   const result = instr.result!;
   const ctor = realmConstructorOf(callee, b.definitions);
-  if (ctor !== undefined && !(b.program.sharesFunctions && ctor.family === "typedArray" && mayPassObject(b, args)))
+  if (ctor !== undefined && !(ctor.family === "typedArray" && callsShared(b, args, true)))
     return dynamicRealmConstruction(b, instr, ctor, args);
   b.kinds.learn(result, b.functionOperations.objects);
   const ofSource = constructValue(b.functionOperations, instr, callee, args, candidate);
-  if (!b.program.sharesFunctions) return generalConstruct(b, instr, ofSource);
+  if (!callsShared(b, args, mayBeTypedArray(b, callee))) return generalConstruct(b, instr, ofSource);
   const shared: Arm = (r) => [
     {
       kind: "call",
@@ -71,9 +71,16 @@ const mayBeTypedArray = (b: ObjectStaticBuilders, callee: IrValueId): boolean =>
   holdsFamily(b.program, "typedArray") && b.kinds.kindsOf(callee).includes("function");
 const mayBeProxy = (b: ObjectStaticBuilders, callee: IrValueId): boolean => b.kinds.kindsOf(callee).includes("proxy");
 
-/** Only an object as the first argument makes a TypedArray's construction long (`fromObject`); a length stays inline. */
-const mayPassObject = (b: ObjectStaticBuilders, args: readonly IrValueId[]): boolean =>
-  args.length > 0 && b.kinds.kindsOf(args[0]!).some((kind) => IS_OBJECT[kind]);
+/**
+ * Whether a site calls the shared function. A TypedArray's construction is long only from an object (`fromObject`), so
+ * where the first argument is known to be none, the site writes the short one. In a program that names an unheld
+ * `Symbol`, reading an object's elements refuses (`toPrimitive`), which has to stay the refusal of the function that
+ * constructs.
+ */
+const callsShared = (b: ObjectStaticBuilders, args: readonly IrValueId[], typedArray: boolean): boolean =>
+  b.program.sharesFunctions === true &&
+  !namesUnheldSymbol(b.program.objects) &&
+  (!typedArray || (args.length > 0 && b.kinds.kindsOf(args[0]!).some((kind) => IS_OBJECT[kind])));
 
 /** Whether a callee of the general form may be constructed by anything but `constructValue`. */
 const constructsBeyondSource = (b: ObjectStaticBuilders, callee: IrValueId): boolean =>

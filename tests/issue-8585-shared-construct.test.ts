@@ -6,7 +6,13 @@
 import { describe, expect, it } from "vitest";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { compileAfterRpc, compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
-import { agreesWithNode, freshRealmOut, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  abortBodies,
+  agreesWithNode,
+  freshRealmOut,
+  preparedOptions,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
@@ -14,7 +20,10 @@ const SHARED = "__construct:";
 const NAMES_A_TYPED_ARRAY = `var bytes = [Uint8Array];`;
 
 async function emitted(source: string) {
-  const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
+  const result = await compileAfterRpc(source, {
+    ...runnerOptions(),
+    emitWat: true,
+  });
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const wat = result.wat!;
   const shared = (names: readonly string[]) => names.filter((name) => name.startsWith(SHARED)).sort();
@@ -117,9 +126,9 @@ var out = log;`,
     "is one function per operand count, however many sites construct",
     async () => {
       const { functions, calledBy } = await emitted(`${NAMES_A_TYPED_ARRAY}
-function one(C) { return [new C(1), new C(2)]; }
-function two(C) { return new C(1, 2); }
-var out = String(one(bytes[0])) + two(bytes[0]);`);
+function one(C, a) { return [new C(a), new C(a)]; }
+function two(C, a) { return new C(a, a); }
+var out = String(one(bytes[0], [1])) + two(bytes[0], 1);`);
       expect(functions).toEqual([`${SHARED}1`, `${SHARED}2`]);
       expect(calledBy("one")).toEqual([`${SHARED}1`, `${SHARED}1`]);
       expect(calledBy("two")).toEqual([`${SHARED}2`]);
@@ -128,8 +137,14 @@ var out = String(one(bytes[0])) + two(bytes[0]);`);
   );
 
   it.each([
-    ["a source function named at the site", `function Point(x) { this.x = x; }\nvar out = "" + new Point(1).x;`],
-    ["a TypedArray of a length", `var out = "" + new Uint8Array(4).length;`],
+    [
+      "a function named at the site, where the realm's constructors are none of the program's values",
+      `function Point(x) { this.x = x; }\nvar out = "" + new Point(1).x;`,
+    ],
+    [
+      "a TypedArray of a length, named or not",
+      `${NAMES_A_TYPED_ARRAY}\nvar out = new Uint8Array(4).length + new bytes[0](4);`,
+    ],
   ])(
     "is not asked for by %s",
     async (_name, source) => {
@@ -138,22 +153,41 @@ var out = String(one(bytes[0])) + two(bytes[0]);`);
     SLOW,
   );
 
+  it(
+    "leaves a refusal to the function that constructs, in a program with a `Symbol` of its own",
+    async () => {
+      const refused = await abortBodies(
+        `function use(a) { return new Uint8Array(a); }
+function own(Symbol) { return Symbol; }
+own(1);
+var out = "fine";`,
+        runnerOptions(),
+      );
+      expect(refused).toEqual([expect.stringMatching(/^use: .*in a program that names 'Symbol'/)]);
+    },
+    SLOW,
+  );
+
   it.each([
-    ["with a TypedArray", `new C([1, 2])[1]`, "Uint8Array", 2],
-    ["with source functions alone", `new C(4).x`, "Point", 4],
+    ["by the shared function", `new C([1, 2])[1]`, "[Uint8Array][0]", 2, [`${SHARED}1`]],
+    ["at the site in a program that shares no functions", `new C(4).x`, "Point", 4, []],
   ])(
     "works in a module whose importing entry has no top-level code, %s",
-    async (_name, expression, callee, answer) => {
+    async (_name, expression, callee, answer, functions) => {
       const run = async (expected: number) => {
         const files = {
           "./entry.js": 'export { v } from "./lib.js";',
           "./lib.js": `function Point(x) { this.x = x; }
 function read(C) { return ${expression}; }
-export var v = read([${callee}][0]) === ${expected} ? 1 : 0;
+export var v = read(${callee}) === ${expected} ? 1 : 0;
 if (v !== 1) throw new Error("other answer");`,
         };
-        const result = await compileMultiAfterRpc(files, "./entry.js", preparedOptions());
+        const result = await compileMultiAfterRpc(files, "./entry.js", {
+          ...preparedOptions(),
+          emitWat: true,
+        });
         expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+        expect(watFunctionNames(result.wat!).filter((name) => name.startsWith(SHARED))).toEqual(functions);
         return () => instantiatePreparedArtifact(result);
       };
       expect(await run(answer)).not.toThrow();
