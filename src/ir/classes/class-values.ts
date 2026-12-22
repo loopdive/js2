@@ -103,9 +103,9 @@ export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHo
  * `prototype` or, when static, on the constructor itself (§15.7.14 steps 8, 13 and 29, ClassElementEvaluation of each
  * element). (#8356) A field's computed key is evaluated in that order too and kept in the class's record
  * (`class-record.ts`), a fresh one for each evaluation of the class; (#8385) so is the function object of a private
- * method or accessor, which is no property of either home. (#8336) The static
- * initializer unit defines the static elements after every element (step 31), once `initializeBinding` has initialized
- * the class's name binding, which an initializer may read (step 27).
+ * method or accessor, which is no property of either home. (#8336) The static initializer unit defines the static
+ * elements after every element (step 31), once `initializeBinding` has initialized the class's name binding, which an
+ * initializer may read (step 27).
  */
 export function emitClassValue(
   cx: ClassValueHost,
@@ -205,8 +205,8 @@ type ElementHome = "ordinary" | "any";
  * and only a field enumerable. The realm's `define-data` / `define-accessor` take an ordinary object only, and a
  * static element's home is a function object, so both homes go through `descriptor-define`,
  * `Object.defineProperty`'s realm half, which takes either. On any other object the define is the whole
- * `Object.defineProperty`, with its guards and a Proxy's trap. The attributes are a record of the realm (`realm-record.ts`),
- * without a prototype: ToPropertyDescriptor reads nothing the program can add.
+ * `Object.defineProperty`, with its guards and a Proxy's trap. The attributes are a record of the realm
+ * (`realm-record.ts`), without a prototype: ToPropertyDescriptor reads nothing the program can add.
  */
 export function defineElement(
   b: IrFunctionBuilder,

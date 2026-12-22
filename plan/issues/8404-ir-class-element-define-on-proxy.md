@@ -53,5 +53,6 @@ instance is an object [[Construct]] just made, so its fields keep the realm's de
 A String object's own index aborts by name instead of being overwritten. A typed array's own index still traps in the
 realm's define without a name, as `Object.defineProperty(new Uint8Array(2), "0", …)` does.
 
-A literal-key field of a derived class costs about 137 bytes more code than a base class's (251 against 127 bytes per
-field; 11 and 51 fields compared).
+A field with a literal key costs 127 bytes in a base class, 270 in a derived one and 1,177 in a derived one of a program
+that uses `Proxy` (unoptimized binaries with 11 and 51 fields, head 13febfd796, 2026-12-22): the guards and the Proxy arm
+are expanded at every field.

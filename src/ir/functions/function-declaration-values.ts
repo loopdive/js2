@@ -519,10 +519,11 @@ export function dynamicFunctionObject(
  * `(__self, ...args) => carrier(unit(...args))`: a derived function of the lowering unit. (#7844) A class's trampoline,
  * and an observer declaration's, first takes [[Construct]]'s record (`takeNewTarget`): a class throws without one
  * (`throwUnlessConstructed`), and a unit that leads with `new.target` receives it. (#8124) A unit that leads with its
- * function object (a generator method) receives `__self`; (#8385) one that leads with its class's record, its capture. (#8167) A derived class's runs its [[Construct]] over the
- * heritage it holds (`derived-constructors.ts`). (#8336) As a class's [[Construct]] it runs the instance initializer
- * unit too: on a base class's receiver before the constructor's code, on the answer of an implicit constructor's
- * `super(...args)`; an explicit derived constructor runs it itself (`derivedSuperCall`).
+ * function object (a generator method) receives `__self`; (#8385) one that leads with its class's record, its capture.
+ * (#8167) A derived class's runs its [[Construct]] over the heritage it holds (`derived-constructors.ts`). (#8336) As a
+ * class's [[Construct]] it runs the instance initializer unit too: on a base class's receiver before the constructor's
+ * code, on the answer of an implicit constructor's `super(...args)`; an explicit derived constructor runs it itself
+ * (`derivedSuperCall`).
  */
 function liftTrampoline(
   cx: FunctionValueHost,
