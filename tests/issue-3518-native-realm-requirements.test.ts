@@ -97,6 +97,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7354 G1) the Error family: the constructors and Error.prototype.toString
       "%Error%",
       "%Error.prototype.toString%",
+      // (#8353) Error.isError
+      "%Error.isError%",
       "%EvalError%",
       "%RangeError%",
       "%ReferenceError%",
@@ -148,6 +150,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.from%",
       "%Array.isArray%",
       "%Array.of%",
+      // (#8512) Array.prototype.at, shift and unshift
+      "%Array.prototype.at%",
       "%Array.prototype.concat%",
       // (#8114) entries, keys and values create an array iterator
       "%Array.prototype.entries%",
@@ -169,12 +173,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.reduce%",
       "%Array.prototype.reduceRight%",
       "%Array.prototype.reverse%",
+      "%Array.prototype.shift%",
       // (#8070) Array.prototype.slice
       "%Array.prototype.slice%",
       "%Array.prototype.some%",
       // (#8122) Array.prototype.sort
       "%Array.prototype.sort%",
       "%Array.prototype.toLocaleString%",
+      "%Array.prototype.unshift%",
       "%Array.prototype.values%",
       "%Date%",
       "%Date.UTC%",
@@ -284,6 +290,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Map.prototype.forEach%",
       "%Map.prototype.values%",
       "%Map.prototype.get%",
+      // (#8331) getOrInsert and getOrInsertComputed, of Map and WeakMap
+      "%Map.prototype.getOrInsert%",
+      "%Map.prototype.getOrInsertComputed%",
       "%Map.prototype.set%",
       "%Map.prototype.keys%",
       "%get Map.prototype.size%",
@@ -300,6 +309,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakMap.prototype.delete%",
       "%WeakMap.prototype.has%",
       "%WeakMap.prototype.get%",
+      "%WeakMap.prototype.getOrInsert%",
+      "%WeakMap.prototype.getOrInsertComputed%",
       "%WeakMap.prototype.set%",
       "%WeakSet%",
       "%WeakSet.prototype.delete%",
@@ -389,6 +400,13 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%TypedArray.of%",
       "%Int8Array%",
       "%Uint8Array%",
+      // (#8332) Uint8Array's own base64 and hex built-ins
+      "%Uint8Array.prototype.setFromBase64%",
+      "%Uint8Array.prototype.setFromHex%",
+      "%Uint8Array.prototype.toBase64%",
+      "%Uint8Array.prototype.toHex%",
+      "%Uint8Array.fromBase64%",
+      "%Uint8Array.fromHex%",
       "%Int16Array%",
       "%Uint16Array%",
       "%Int32Array%",
