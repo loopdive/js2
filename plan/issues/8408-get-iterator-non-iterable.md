@@ -2,8 +2,7 @@
 id: 8408
 title: "GetIterator of a value that is not iterable throws a TypeError on the Prepared path"
 status: blocked
-blocked_by: 8316
-depends_on: [8316]
+blocked_by: "PR 8384 (issue 8316, not on main yet)"
 created: 2026-12-22
 updated: 2026-12-22
 priority: medium
@@ -13,7 +12,7 @@ task_type: feature
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [8316, 8359, 8129, 8083]
+related: [8129, 8083]
 assignee: "ttraenkler/sendev-builtins"
 ---
 
