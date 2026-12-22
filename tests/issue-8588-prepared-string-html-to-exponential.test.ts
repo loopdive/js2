@@ -4,7 +4,11 @@
 // RequireObjectCoercible, ToString(this), ToString of the attribute value with `"` → `&quot;`) and
 // Number.prototype.toExponential with a fraction count (§21.1.3.2). Each program is checked against node
 // (tests/helpers/prepared-node-agreement.ts).
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { analyzeMultiSource } from "../src/checker/index.js";
+import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
+import { declaresMemberOf } from "../src/ir/dynamic/source-dynamic-contracts.js";
+import { programObjects } from "../src/ir/objects/source-plain-objects.js";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
@@ -71,4 +75,31 @@ var out = o.sub(1) + o.link + o.toExponential(2) + d.big() + ("big" in d) + ("an
     },
     SLOW,
   );
+
+  it("holds the String or Number wrapper for these names only where the read may reach a primitive's method", () => {
+    const wrappers = (source: string) => {
+      const ast = analyzeMultiSource({ "./entry.ts": source }, "./entry.ts");
+      const { wrappers } = programObjects(
+        ast.sourceFiles,
+        false,
+        {
+          isPristineGlobal: pristineBuiltinGlobal(ast.checker, ast.sourceFiles),
+          foldsBuiltinMember: foldsBuiltinMember(ast.checker, ast.sourceFiles),
+        },
+        undefined,
+        undefined,
+        undefined,
+        { declaresMember: declaresMemberOf(ast.checker) },
+      );
+      return [...wrappers].sort().join(",");
+    };
+    expect(wrappers(`var o = { sub: function () { return 1; } }; var r = o.sub();`)).toBe("");
+    expect(wrappers(`var o = { link: "", small: 1 }; o.link = "u"; var r = o.link + o["small"];`)).toBe("");
+    expect(wrappers(`var o = { toExponential: 1 }; var r = o.toExponential;`)).toBe("");
+    expect(wrappers(`class A { big() { return 2; } } var r = new A().big();`)).toBe("");
+    expect(wrappers(`function f(x: any) { return x.sub(); }`)).toBe("String");
+    expect(wrappers(`var s: string | { big(): string } = "x"; var r = s.big();`)).toBe("String");
+    expect(wrappers(`var r = "x".big();`)).toBe("String");
+    expect(wrappers(`var n = 5; var r = n.toExponential(1);`)).toBe("Number");
+  });
 });

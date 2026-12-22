@@ -55,14 +55,24 @@ export function numberDecimalFormat(
 }
 
 /**
- * The digits of each method's argument: its interval (§21.1.3.3 step 5 / .5 step 4 / .6 step 6), how many digits past
- * it the exact formatter counts.
+ * How each method formats: its argument's interval (§21.1.3.3 step 5 / .5 step 4 / .6 step 6), how many digits past
+ * the argument the exact formatter counts, whether a non-finite value answers its text before the range test, and what
+ * an absent argument means.
  */
-const DIGITS: Readonly<Record<NativeNumberDecimalFormatMethod, { readonly lower: number; readonly extra: number }>> = {
-  toFixed: { lower: 0, extra: 0 },
-  toPrecision: { lower: 1, extra: 0 },
+interface NumberFormat {
+  readonly lower: number;
+  readonly extra: number;
+  readonly finiteFirst: boolean;
+  /** `zero`: ToIntegerOrInfinity(undefined) is 0. `decimal`: ToString's text. `shortest`: ToString's shortest digits, which the exact formatter does not produce. */
+  readonly absent: "zero" | "decimal" | "shortest";
+}
+
+const FORMAT: Readonly<Record<NativeNumberDecimalFormatMethod, NumberFormat>> = {
+  // toFixed renders below 1e21 and tests the range first.
+  toFixed: { lower: 0, extra: 0, finiteFirst: false, absent: "zero" },
+  toPrecision: { lower: 1, extra: 0, finiteFirst: true, absent: "decimal" },
   // f fraction digits are f + 1 significant ones.
-  toExponential: { lower: 0, extra: 1 },
+  toExponential: { lower: 0, extra: 1, finiteFirst: true, absent: "shortest" },
 };
 
 function formatDigits(
@@ -81,10 +91,8 @@ function formatDigits(
   };
   // The standalone realm has no Intl. Its locale-independent number rendering uses the ordinary decimal text.
   if (method === "toLocaleString") return decimal(result);
-  const { lower, extra } = DIGITS[method];
+  const { lower, extra, finiteFirst, absent } = FORMAT[method];
   const argument = args[0];
-  // toFixed renders below 1e21 and tests the range first; the other two answer a non-finite value's text first.
-  const finiteFirst = method !== "toFixed";
   const exactOrDecimal =
     (exact: Arm): Arm =>
     (s) => {
@@ -131,16 +139,14 @@ function formatDigits(
       ...(finiteFirst ? exactOrDecimal(rangeChecked(render)) : rangeChecked(exactOrDecimal(render)))(r),
     ];
   };
-  if (method === "toFixed") return withArgument(result);
-  // An absent precision is ToString's text; an absent fraction count is ToString's shortest digits, which the exact
-  // formatter does not produce.
-  const absent: Arm =
-    method === "toPrecision"
+  if (absent === "zero") return withArgument(result);
+  const withoutArgument: Arm =
+    absent === "decimal"
       ? decimal
-      : exactOrDecimal((r) => b.abort(instr, "Number.prototype.toExponential without fractionDigits", r));
-  if (argument === undefined) return absent(result);
+      : exactOrDecimal((r) => b.abort(instr, `Number.prototype.${method} without fractionDigits`, r));
+  if (argument === undefined) return withoutArgument(result);
   const missing = b.holds(instr, argument, ["undefined"]);
-  if (missing.known === true) return absent(result);
+  if (missing.known === true) return withoutArgument(result);
   if (missing.known === false) return withArgument(result);
-  return [...missing.instrs, b.branch(missing.cond, absent, withArgument, result, CARRIER)];
+  return [...missing.instrs, b.branch(missing.cond, withoutArgument, withArgument, result, CARRIER)];
 }

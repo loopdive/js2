@@ -10,7 +10,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
-  isStringHtmlMethod,
+  STRING_HTML_METHOD_NAMES,
   type NativeStringPrototypeAlgorithm,
   type StringHtmlMethod,
 } from "../../runtime/contracts/native-realm-catalog.js";
@@ -65,7 +65,7 @@ interface AlgorithmStringMethod {
 
 type StringMethod = NativeStringMethod | AlgorithmStringMethod;
 
-const METHODS: Readonly<Record<Exclude<NativeStringPrototypeAlgorithm, StringHtmlMethod>, StringMethod>> = {
+const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = {
   toLowerCase: { args: [], native: "js.object.string-to-lower", answer: "string" },
   toUpperCase: { args: [], native: "js.object.string-to-upper", answer: "string" },
   toLocaleLowerCase: { defaultLocaleOnly: true, args: [], native: "js.object.string-to-lower", answer: "string" },
@@ -124,6 +124,13 @@ const METHODS: Readonly<Record<Exclude<NativeStringPrototypeAlgorithm, StringHtm
   endsWith: { rejectsRegExp: true, args: ["string", "bound"], native: "js.object.string-ends-with", answer: "boolean" },
   // §22.1.3.18 (`dynamic-string-repeat.ts`).
   repeat: { algorithm: repeat },
+  // (#8588) §B.2.2.2–§B.2.2.14: CreateHTML of each method's tag (`dynamic-string-html.ts`).
+  ...(Object.fromEntries(
+    STRING_HTML_METHOD_NAMES.map((name): [StringHtmlMethod, AlgorithmStringMethod] => [
+      name,
+      { algorithm: (b, call, result) => createHtml(b, call, name, result) },
+    ]),
+  ) as Record<StringHtmlMethod, AlgorithmStringMethod>),
 };
 
 /** The String.prototype method `name` over `call`, into the carrier `result`. */
@@ -133,12 +140,9 @@ export function stringMethod(
   name: NativeStringPrototypeAlgorithm,
   result: IrValueId,
 ): IrInstr[] {
-  const run = (r: IrValueId): IrInstr[] => {
-    // (#8588) §B.2.2.2–§B.2.2.14, one row for the 13 methods (`dynamic-string-html.ts`).
-    if (isStringHtmlMethod(name)) return createHtml(b, call, name, r);
-    const method = METHODS[name];
-    return "algorithm" in method ? method.algorithm(b, call, r) : nativeRow(b, call, name, method, r);
-  };
+  const method = METHODS[name];
+  const run = (r: IrValueId): IrInstr[] =>
+    "algorithm" in method ? method.algorithm(b, call, r) : nativeRow(b, call, name, method, r);
   return requireObjectCoercible(b, call, `String.prototype.${name}`, run, result);
 }
 

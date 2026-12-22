@@ -57,8 +57,9 @@ held names are already routed through the realm on main, and it does not duplica
   standalone compile of an HTML-method program is the same on base and branch).
 - `toExponential` joins `NUMBER_DECIMAL_FORMAT_METHODS`. The exact formatter `js.object.number-format-exact` takes a
   `NUMBER_FORMAT_MODE` (0 fixed, 1 precision, 2 exponential) instead of a Boolean, and exponential mode forces
-  scientific notation. `formatDigits` reads a per-method `DIGITS` row (the interval's lower end, and the +1 that turns
-  f fraction digits into f + 1 significant ones) instead of `significant` ternaries. The spec order of each method is
+  scientific notation. `formatDigits` reads a per-method `FORMAT` row (the interval's lower end, the +1 that turns
+  f fraction digits into f + 1 significant ones, whether the non-finite text comes before the range test, and what an
+  absent argument means) instead of `significant` ternaries. The spec order of each method is
   kept: ToIntegerOrInfinity, then the non-finite text, then the RangeError (toFixed tests the range first).
 - Refused by name: `toExponential()` without fractionDigits on a finite number, which needs ToString's shortest
   digits in exponential form. It is the run-time abort `Number.prototype.toExponential without fractionDigits`. A
@@ -91,7 +92,32 @@ digits.
 ES5 guard: the 1,200-file sample `/home/user/lanes/s5.txt` on the branch, compared by `cmp.py` with
 `/home/user/lanes/w15/s5-base.jsonl` (main `6609241946`): base 1,059 pass, branch 1,061 pass, 0 pass→not-pass.
 
-A program size note, measured with `compileAfterRpc` and the runner options: `var o = { sub: … }; o.sub()` grows from
-26,371 to 51,180 bytes. A member read of a held String.prototype name holds the String wrapper and every string rung
-(`callsStringMethods`, `source-plain-objects.ts`). That gate is not new: `o.repeat()` costs the same on base. The 13
-HTML names now trigger it as well. Gating it on receivers that may be strings would be its own change.
+### Program size: the gate on these names is narrowed
+
+The 13 HTML names and `toExponential` are common as plain keys (`o.link`, `cfg.small`). A member read of a held
+String.prototype name holds the String wrapper and every string rung (`callsStringMethods`, `source-plain-objects.ts`),
+and a read of a Number format name holds the Number wrapper. For these 14 names only, `namesOwnKey` skips a key that
+is a plain assignment target (`o.link = …`) or that the checker resolves to a property only the program declares
+(`declaresMemberOf`, `source-dynamic-contracts.ts`: an object literal's or a class's own member; `any`, a string, or a
+union with one resolves to no such property or to the lib's). The older names (`repeat`, `toFixed`, …) are unchanged,
+so their programs stay byte-identical. `isPlainAssignmentTarget` moved from `dynamic-home-uses.ts` to
+`shared/binding-writes.ts` so both callers share it.
+
+Binary size, Prepared standalone with the runner options (`.tmp/fx/sz.mts`), 2026-12-22. Base is `0c28e608c4`.
+"Before" is the branch at `95633211b6`:
+
+| program | base | before | after |
+| --- | ---: | ---: | ---: |
+| `var o = {}; o.link = "u"; var out = o.link;` | 27,350 | 53,641 | 27,350 |
+| `var cfg = { small: 1, big: 2, fixed: 3 }; …` | 46,530 | 57,064 | 46,530 |
+| `var o = { toExponential: 1 }; String(o.toExponential)` | 44,238 | 54,674 | 44,238 |
+| `var o = { sub: fn }; String(o.sub())` | 44,841 | 51,482 | 44,841 |
+| `class A { big() {…} } String(new A().big())` | 47,306 | 50,177 | 47,306 |
+
+The four "after" values match base byte for byte. Programs that call the methods on a string, or on an untyped value
+(`function f(x) { return x.sub(); }`), are unchanged from "before" (same sha1).
+
+Known limit: the checker keeps an object variable's declared type after a string is assigned to it
+(`var o = { sub: fn }; o = "s"; o.sub()`). Such a read is then treated as the object's own member and hits the named
+run-time abort `member read 'sub' of a string needs String.prototype's properties`. It is never a wrong answer, and
+base refuses the program as well.

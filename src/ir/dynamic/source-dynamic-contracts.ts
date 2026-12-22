@@ -190,6 +190,18 @@ export const stringTypedOf =
     mayBeString(checker.getTypeAtLocation(node));
 
 /**
+ * (#8588) Whether `checker` resolves the member `name` names to a property only the program declares, none of the
+ * lib's: `programObjects`' `declaresMember`. An untyped receiver resolves no property, a string or a union with one
+ * resolves the lib's String member.
+ */
+export const declaresMemberOf =
+  (checker: ts.TypeChecker) =>
+  (name: ts.Node): boolean => {
+    const declarations = checker.getSymbolAtLocation(name)?.declarations ?? [];
+    return declarations.length > 0 && declarations.every((declaration) => !declaration.getSourceFile().hasNoDefaultLib);
+  };
+
+/**
  * Whether `declaration`'s contracts are on the native lane, which is for synchronous functions no host calls: an
  * `export` modifier (also `export default`) leaves it here, unless (#7833) the export is the declaration's function
  * value or (#8050) the export does not leave the program. A function exported by name (`export { f }`) keeps the
@@ -634,6 +646,7 @@ export function programDynamicContracts(
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
+      declaresMember: declaresMemberOf(checker),
     },
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.

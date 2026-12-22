@@ -507,7 +507,7 @@ export const STRING_HTML_METHODS = {
   sup: html("sup"),
 } as const;
 export type StringHtmlMethod = keyof typeof STRING_HTML_METHODS;
-const STRING_HTML_METHOD_NAMES = Object.keys(STRING_HTML_METHODS) as StringHtmlMethod[];
+export const STRING_HTML_METHOD_NAMES = Object.keys(STRING_HTML_METHODS) as StringHtmlMethod[];
 export const isStringHtmlMethod = (name: string): name is StringHtmlMethod => Object.hasOwn(STRING_HTML_METHODS, name);
 export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "toLowerCase",
