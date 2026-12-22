@@ -4,10 +4,12 @@
 import { isObject, valueOr } from "./abstract-ops.js";
 import { type EpochNanoseconds, getOffsetEpochNanoseconds } from "./epoch.js";
 import { type ParsedTimeZone, parseTimeZoneIdentifier } from "./iso-annotations.js";
-import { type ISODate, epochDaysToISODate } from "./iso-calendar.js";
+import { type ISODate, epochDaysToISODate, requireISODaysInRange } from "./iso-calendar.js";
+import type { ISODateTime } from "./iso-date-time.js";
 import { MINUTE_PRECISION, timeRecordToString } from "./iso-format.js";
 import { parseTimeZoneOfDateTimeString } from "./iso-parse.js";
 import { abs, floor } from "./mathematical.js";
+import type { OffsetOption } from "./options.js";
 import { zonedDateTimeSlots } from "./slots.js";
 import { type TimeRecord, balanceTime } from "./time-record.js";
 import { NANOSECONDS_PER_DAY, SECONDS_PER_DAY } from "./units.js";
@@ -59,11 +61,6 @@ export function getOffsetNanosecondsFor(timeZone: string): number {
   return valueOr(parsed.offsetNanoseconds, 0);
 }
 
-export interface ISODateTime {
-  readonly isoDate: ISODate;
-  readonly time: TimeRecord;
-}
-
 /** GetISODateTimeFor. */
 export function getISODateTimeFor(timeZone: string, epoch: EpochNanoseconds): ISODateTime {
   const secondsOfDay = epoch.seconds % SECONDS_PER_DAY;
@@ -75,4 +72,23 @@ export function getISODateTimeFor(timeZone: string, epoch: EpochNanoseconds): IS
 /** GetEpochNanosecondsFor and GetStartOfDay: with a fixed offset every wall-clock time occurs exactly once. */
 export function getEpochNanosecondsFor(timeZone: string, isoDate: ISODate, time: TimeRecord): EpochNanoseconds {
   return getOffsetEpochNanoseconds(isoDate, time, getOffsetNanosecondsFor(timeZone));
+}
+
+/** InterpretISODateTimeOffset. `offsetNanoseconds` is undefined for the offset behaviour ~wall~. */
+export function interpretISODateTimeOffset(
+  isoDate: ISODate,
+  time: TimeRecord,
+  offsetNanoseconds: number | undefined,
+  timeZone: string,
+  offsetOption: OffsetOption,
+): EpochNanoseconds {
+  if (offsetNanoseconds === undefined || offsetOption === "ignore") {
+    return getEpochNanosecondsFor(timeZone, isoDate, time);
+  }
+  if (offsetOption === "use") return getOffsetEpochNanoseconds(isoDate, time, offsetNanoseconds);
+  requireISODaysInRange(isoDate);
+  if (offsetOption === "reject" && offsetNanoseconds !== getOffsetNanosecondsFor(timeZone)) {
+    throw new RangeError(`the offset is not that of ${timeZone}`);
+  }
+  return getEpochNanosecondsFor(timeZone, isoDate, time);
 }

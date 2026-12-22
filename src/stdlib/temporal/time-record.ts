@@ -117,12 +117,23 @@ export function addTime(time: TimeRecord, duration: TimeDuration): TimeRecord {
 }
 
 /**
- * RoundTime. Only the part of the time below the next larger unit is rounded: "half-even" asks whether the quotient
- * within that unit is odd, not the quotient within the day.
+ * RoundTime as nanoseconds since midnight, which can be those of the next midnight. Only the part of the time below the
+ * next larger unit is rounded: "half-even" asks whether the quotient within that unit is odd, not the quotient within the
+ * day.
  */
-export function roundTime(time: TimeRecord, increment: number, unit: TimeUnit, roundingMode: RoundingMode): TimeRecord {
+export function roundNanosecondsOfDay(
+  time: TimeRecord,
+  increment: number,
+  unit: TimeUnit | "day",
+  roundingMode: RoundingMode,
+): number {
   const unitLength = nanosecondsPerUnit(unit);
   const total = nanosecondsSinceMidnight(time);
   const quantity = total % (unitLength * maximumTemporalDurationRoundingIncrement(unit));
-  return balanceTime(total - quantity + roundNumberToIncrement(quantity, increment * unitLength, roundingMode));
+  return total - quantity + roundNumberToIncrement(quantity, increment * unitLength, roundingMode);
+}
+
+/** RoundTime without the days that it carries. */
+export function roundTime(time: TimeRecord, increment: number, unit: TimeUnit, roundingMode: RoundingMode): TimeRecord {
+  return balanceTime(roundNanosecondsOfDay(time, increment, unit, roundingMode));
 }

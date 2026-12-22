@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — dates of the ISO 8601 calendar.
-import { floor, modulo, sign } from "./mathematical.js";
+import { abs, floor, modulo, sign } from "./mathematical.js";
 import type { Overflow } from "./options.js";
 import { type TimeRecord, nanosecondsSinceMidnight } from "./time-record.js";
 
@@ -48,6 +48,11 @@ export function isoDateToEpochDays(date: ISODate): number {
   const month = date.month > 2 ? date.month - 3 : date.month + 9;
   const leapDays = floor(year / 4) - floor(year / 100) + floor(year / 400);
   return year * 365 + leapDays + floor((month * 153 + 2) / 5) + date.day - 719469;
+}
+
+/** CheckISODaysRange. */
+export function requireISODaysInRange(date: ISODate): void {
+  if (abs(isoDateToEpochDays(date)) > 1e8) throw new RangeError("date is out of range");
 }
 
 /** ISODateTimeWithinLimits: less than a day outside the 10^8 days on each side of the epoch. */

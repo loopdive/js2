@@ -28,6 +28,7 @@ export const TEMPORAL_MODULES = [
   "iso-annotations",
   "iso-parse",
   "calendar-id",
+  "iso-date-time",
   "epoch",
   "time-zone",
   "to-temporal-time",

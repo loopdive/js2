@@ -21,6 +21,7 @@ import {
 } from "./units.js";
 
 export type Overflow = "constrain" | "reject";
+export type OffsetOption = "prefer" | "use" | "ignore" | "reject";
 
 export interface DifferenceSettings {
   readonly smallestUnit: TemporalUnit;
@@ -166,8 +167,8 @@ export function getDifferenceSettings(
   };
 }
 
-export interface RoundSettings {
-  readonly smallestUnit: TimeUnit;
+export interface RoundSettings<Unit> {
+  readonly smallestUnit: Unit;
   readonly roundingMode: RoundingMode;
   readonly roundingIncrement: number;
 }
@@ -189,14 +190,30 @@ export function getUnitOrOption(
     : getTemporalUnitValuedOption(options, key);
 }
 
-/** The steps that a `round` method for time units begins with. The caller validates the increment. */
-export function getTimeRoundSettings(roundTo: unknown): RoundSettings {
+/** The options that every `round` method reads. */
+function readRoundSettings(roundTo: unknown) {
   const options = getOptionsUnlessUnit(roundTo);
   const roundingIncrement = getRoundingIncrementOption(options);
   const roundingMode = getRoundingModeOption(options, "halfExpand");
-  const smallestUnit = validateTemporalUnitValue(getUnitOrOption(roundTo, options, "smallestUnit"), "time");
+  const smallestUnit = getUnitOrOption(roundTo, options, "smallestUnit");
   if (smallestUnit === undefined) throw new RangeError("smallestUnit is required");
-  return { smallestUnit: smallestUnit as TimeUnit, roundingMode, roundingIncrement };
+  return { smallestUnit, roundingMode, roundingIncrement };
+}
+
+/** The steps that a `round` method for time units begins with. The caller validates the increment. */
+export function getTimeRoundSettings(roundTo: unknown): RoundSettings<TimeUnit> {
+  const { smallestUnit: smallestOption, roundingMode, roundingIncrement } = readRoundSettings(roundTo);
+  const smallestUnit = validateTemporalUnitValue(smallestOption, "time") as TimeUnit;
+  return { smallestUnit, roundingMode, roundingIncrement };
+}
+
+/** The steps that the `round` method of a date with a time begins with. It can round to one day. */
+export function getDateTimeRoundSettings(roundTo: unknown): RoundSettings<TimeUnit | "day"> {
+  const { smallestUnit: smallestOption, roundingMode, roundingIncrement } = readRoundSettings(roundTo);
+  const isDay = smallestOption === "day";
+  const smallestUnit = isDay ? "day" : (validateTemporalUnitValue(smallestOption, "time") as TimeUnit);
+  validateTemporalRoundingIncrement(roundingIncrement, maximumTemporalDurationRoundingIncrement(smallestUnit), isDay);
+  return { smallestUnit, roundingMode, roundingIncrement };
 }
 
 /** ToSecondsStringPrecisionRecord for the value of the smallestUnit option, which must be a time unit below ~hour~. */
