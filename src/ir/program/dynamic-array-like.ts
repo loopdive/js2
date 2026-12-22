@@ -12,6 +12,7 @@ import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { DETACHED_BUFFER_MESSAGE, REALM_BRAND, isFamilyPrimitive } from "./builtin-prototype-keys.js";
 import { MEMBER_ACCESS_ARM, OBJECT_TAG, article, type CarrierKind, holdsFamily } from "./dynamic-value-kinds.js";
 import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
+import { primitiveBase } from "./dynamic-member-reads.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -104,6 +105,17 @@ export function arrayLikeObject(
     CARRIER,
   );
 }
+
+/**
+ * The object a `from` reads its elements off where `items`, of `kind`, has no iterator: {@link arrayLikeObject}, but for
+ * a primitive without a prototype the program can reach, whose object holds nothing: only the reads could see it.
+ */
+export const arrayLikeItems =
+  (b: ObjectStaticBuilders, instr: IrInstr, items: IrValueId, kind: CarrierKind, reader: string): Arm =>
+  (r) =>
+    MEMBER_ACCESS_ARM[kind] === "primitive" && primitiveBase(b.memberAccess, kind) === undefined
+      ? [realmCall("js.object.create-default", [], r)]
+      : arrayLikeObject(b, instr, items, [kind], reader, undefined, r);
 
 /**
  * What an algorithm Array.prototype shares with (#8070) %TypedArray.prototype% asks of its receiver: the receiver step
