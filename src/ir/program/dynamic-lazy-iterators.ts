@@ -1,36 +1,26 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8371) The iterators made over another iterator, in the dynamic-value legalization: the lazy helpers of
- * %IteratorPrototype% (§27.1.4: `map`, `filter`, `take`, `drop`, `flatMap`) with %IteratorHelperPrototype%'s `next` and
- * `return` (§27.1.2.1), and Iterator.from (§27.1.3.2.1) with %WrapForValidIteratorPrototype%'s.
+ * (#8371) The lazy helpers of %IteratorPrototype% (§27.1.4: `map`, `filter`, `take`, `drop`, `flatMap`) in the
+ * dynamic-value legalization, with %IteratorHelperPrototype%'s `next` and `return` (§27.1.2.1).
  *
- * Both are realm iterator objects (`realm-iterator-bodies.ts`). A helper object's object slot holds its state, the
- * argument vector « iterator, next, callback, inner » ({@link stateOf}), `null` once it is completed and `undefined`
+ * A helper object is a realm iterator object (`realm-iterator-bodies.ts`). Its object slot holds its state, the
+ * argument vector « iterator, next, callback, inner » ({@link helperObject}), `null` once it is completed and `undefined`
  * while it executes; its index slot the count of values its callback has seen, or `take`'s and `drop`'s remaining; its
  * kind the helper. `inner` is `undefined` until the first `next`, then flatMap's inner record « iterator, next » or
- * `null` between two. A wrapper's object slot holds the record « iterator, next ».
+ * `null` between two.
  */
-import type { LazyIteratorKind, LazyIteratorMethod } from "../../runtime/contracts/iterator-objects.js";
-import { lazyIteratorMethodId } from "../../runtime/contracts/native-realm-catalog.js";
+import type { LazyIteratorMethod } from "../../runtime/contracts/iterator-objects.js";
 import { LAZY_ITERATOR_HELPERS, type LazyIteratorHelper } from "../../shared/contracts/iterator-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { ITERATOR_PROTOTYPE_ID, LAZY_ITERATOR_OBJECTS, REALM_BRAND } from "./builtin-prototype-keys.js";
+import { LAZY_ITERATOR_OBJECTS, REALM_BRAND } from "./builtin-prototype-keys.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
-import { iteratorMethodOf, type Iterated } from "./dynamic-for-of.js";
 import { iterResult } from "./dynamic-generators.js";
 import { INDEX, VALUE, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
+import { flattenable, recordIn, type LazyIteratorMethods } from "./dynamic-iterator-from.js";
 import { direct, visitor, withCallback, type Helper, type Visit } from "./dynamic-iterator-helper-calls.js";
-import { createIteratorObject, exhausted } from "./dynamic-iterator-objects.js";
-import {
-  closeIterator,
-  closingOnThrow,
-  iteratorStep,
-  protocolCall,
-  selfIterator,
-  type IteratorRecord,
-  type RecordRead,
-} from "./dynamic-iterator-protocol.js";
+import { exhausted } from "./dynamic-iterator-objects.js";
+import { closeIterator, closingOnThrow, iteratorStep, type IteratorRecord } from "./dynamic-iterator-protocol.js";
 import { truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -43,17 +33,7 @@ import {
   vectorOf,
 } from "./dynamic-realm-calls.js";
 import { i32Const, type Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
-import {
-  BOOLEAN,
-  CARRIER,
-  F64,
-  booleanConst,
-  booleanOf,
-  carried,
-  numberConst,
-  statementIf,
-} from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, booleanConst, booleanOf, numberConst, statementIf } from "./dynamic-value-types.js";
 
 const FLAG = { kind: "i32" } as const;
 const nullConst = (result: IrValueId): IrInstr => ({
@@ -135,57 +115,6 @@ export const LAZY_HELPERS: Readonly<Record<LazyIteratorHelper, Helper>> = {
   drop: overLimit("drop"),
   flatMap: overCallback("flatMap"),
 };
-
-/** The record `pair` « iterator, next » holds. */
-function recordIn(b: ObjectStaticBuilders, pair: IrValueId): RecordRead {
-  const [iterator, next] = [argumentOf(b, pair, 0), argumentOf(b, pair, 1)];
-  return { record: { iterator: iterator.value, next: next.value }, instrs: [...iterator.instrs, ...next.instrs] };
-}
-
-/**
- * GetIteratorFlattenable(`value`) (§7.4.5) for `what`, into `result` as its record « iterator, next »: an Object's
- * @@iterator, or the object itself where it has none; of a primitive, a String's where `strings`, else the TypeError.
- */
-function flattenable(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  what: string,
-  value: IrValueId,
-  strings: boolean,
-  result: IrValueId,
-): IrInstr[] {
-  const pairOf =
-    (read: () => RecordRead): Arm =>
-    (r) => {
-      const { instrs, record } = read();
-      return [...instrs, ...vectorOf(b, [record.iterator, record.next], r)];
-    };
-  // An array's or a TypedArray's default iterator, which a loop would replace by its walk over indices, is made here.
-  const created = (): RecordRead => {
-    const iterator = b.fresh();
-    const { instrs, record } = selfIterator(b, iterator);
-    return { record, instrs: [...createIteratorObject(b, "Array", value, "values", iterator), ...instrs] };
-  };
-  const iterated: Iterated = (_values, _family, read) => pairOf(read ?? created);
-  const iterate = (kind: CarrierKind): Arm =>
-    iteratorMethodOf(
-      b,
-      instr,
-      value,
-      kind,
-      what,
-      iterated,
-      pairOf(() => selfIterator(b, value)),
-    );
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (isOrdinaryObject(kind) || kind === "function") return iterate(kind)(r);
-    if (IS_OBJECT[kind] || (kind === "string" && strings && !holdsFamily(b.program, "stringIterator")))
-      return b.abort(instr, `${what} over a ${kind}`, r);
-    if (kind === "string" && strings) return iterate(kind)(r);
-    return typeErrorAnswer(b, instr, `${what} result is not an object`, r);
-  };
-  return b.kindChain(instr, value, result, arm, b.kinds.kindsOf(value), CARRIER);
-}
 
 /** One `next` of a helper object: what its helpers' steps share. */
 interface Step {
@@ -486,68 +415,5 @@ function helperReturn(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValu
   return helperMethod(b, call, "return", run, result);
 }
 
-/** Iterator.from (§27.1.3.2.1): the iterator of its argument where that is an %Iterator%, else a wrapper of its record. */
-export function iteratorFrom(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
-  const value = operand(b, instr, args[0]);
-  const [pair, prototype, inherits] = [b.fresh(), b.fresh(), b.fresh()];
-  const { instrs, record } = recordIn(b, pair);
-  return [
-    ...value.instrs,
-    ...flattenable(b, instr, "Iterator.from", value.value, true, pair),
-    ...instrs,
-    ...b.realmIntrinsic(ITERATOR_PROTOTYPE_ID, prototype),
-    realmCall("js.object.inherits", [record.iterator, prototype], inherits),
-    b.branch(
-      inherits,
-      (r) => [carried(record.iterator, r)],
-      (r) => b.selectorCall(LAZY_ITERATOR_OBJECTS.wrapper.create, [pair], 0, r),
-      result,
-      CARRIER,
-    ),
-  ];
-}
-
-/** %WrapForValidIteratorPrototype%'s `name`: the wrapped iterator's `next`, or its `return` where it has one. */
-const wrapperMethod =
-  (name: LazyIteratorMethod) =>
-  (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
-    const { instr, receiver } = call;
-    const { brand, prototype } = LAZY_ITERATOR_OBJECTS.wrapper;
-    const what = `%${prototype}%.${name}`;
-    const whole: Arm = (r) => {
-      const pair = b.fresh();
-      const { instrs, record } = recordIn(b, pair);
-      const forward =
-        (method: IrValueId): Arm =>
-        (s) =>
-          protocolCall(b, instr, what, name, method, record.iterator, [], s);
-      const read: Arm = (s) => {
-        const [method, absent] = [b.fresh(), b.fresh()];
-        const get = getNamed(b, record.iterator, name, method);
-        return [
-          ...get.instrs,
-          get.get,
-          ...b.anyKind(instr, ["undefined", "null"], method, absent),
-          b.branch(absent, (t) => exhausted(b, instr, t), forward(method), s, CARRIER),
-        ];
-      };
-      return [
-        realmCall("js.object.iterator-object", [receiver], pair),
-        ...instrs,
-        ...(name === "next" ? forward(record.next) : read)(r),
-      ];
-    };
-    return requireReceiverBrand(b, call, REALM_BRAND[brand], prototype, name, whole, result);
-  };
-
-type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
-const ALGORITHMS: Readonly<Record<LazyIteratorKind, Readonly<Record<LazyIteratorMethod, Algorithm>>>> = {
-  helper: { next: helperNext, return: helperReturn },
-  wrapper: { next: wrapperMethod("next"), return: wrapperMethod("return") },
-};
-/** The methods of the iterators made over another: catalog id and algorithm. */
-export const LAZY_ITERATOR_ALGORITHMS: readonly (readonly [id: string, algorithm: Algorithm])[] = (
-  ["helper", "wrapper"] as const
-).flatMap((kind) =>
-  (["next", "return"] as const).map((name) => [lazyIteratorMethodId(kind, name), ALGORITHMS[kind][name]] as const),
-);
+/** %IteratorHelperPrototype%'s methods. */
+export const HELPER_METHODS: LazyIteratorMethods = { next: helperNext, return: helperReturn };

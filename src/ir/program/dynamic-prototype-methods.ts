@@ -9,7 +9,8 @@ import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
 import { iteratorHelper, type Helper } from "./dynamic-iterator-helper-calls.js";
 import { EAGER_HELPERS } from "./dynamic-iterator-helpers.js";
-import { LAZY_HELPERS, LAZY_ITERATOR_ALGORITHMS, iteratorFrom } from "./dynamic-lazy-iterators.js";
+import { WRAPPER_METHODS, iteratorFrom } from "./dynamic-iterator-from.js";
+import { HELPER_METHODS, LAZY_HELPERS } from "./dynamic-lazy-iterators.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { dataViewMethod } from "./dynamic-buffer.js";
@@ -34,6 +35,8 @@ import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { lazyIteratorMethodId } from "../../runtime/contracts/native-realm-catalog.js";
+import { LAZY_ITERATOR_METHODS } from "../../runtime/contracts/iterator-objects.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
   ITERATOR_PROTOTYPE_ITERATOR_ID,
@@ -402,12 +405,16 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...heldIteratorNexts(program).map(([id, next]) => identityRung(id, next, { name: "next" })),
     // (#8358) %IteratorPrototype%'s helpers.
     ...(holdsIteratorPrototype(program) ? iteratorHelperRungs(EAGER_HELPERS) : []),
-    // (#8371) The lazy ones and Iterator.from; the methods of what they make, whose body only the realm's caller holds.
+    // (#8371) The lazy ones and Iterator.from; the methods of what they make have no name, so only the realm's caller
+    // holds their bodies.
     ...(holdsFamily(program, "lazyIterator")
       ? [
           ...iteratorHelperRungs(LAZY_HELPERS),
           identityRung(realmMethodId("Iterator", "from"), iteratorFrom, { name: "from", thisless: true }),
-          ...LAZY_ITERATOR_ALGORITHMS.map(([id, algorithm]) => identityRung(id, algorithm, {})),
+          ...LAZY_ITERATOR_METHODS.flatMap((method) => [
+            identityRung(lazyIteratorMethodId("helper", method), HELPER_METHODS[method], {}),
+            identityRung(lazyIteratorMethodId("wrapper", method), WRAPPER_METHODS[method], {}),
+          ]),
         ]
       : []),
     // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`, where the source spells its key.

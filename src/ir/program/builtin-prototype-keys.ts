@@ -87,7 +87,6 @@ import {
   ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECT_METHODS,
   LAZY_ITERATOR_KINDS,
-  LAZY_ITERATOR_METHODS,
   iteratorPrototypeId,
   lazyIteratorPrototypeId,
   type IteratorObjectKind,
@@ -659,16 +658,16 @@ const UNGATED_VALUE_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_R
 /** (#7933) The keyed collections' native methods, by name: the collections whose prototype has one. */
 const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
   KEYED_COLLECTIONS.filter((collection) => nativeCollectionMembers(collection).some(([member]) => member === name));
+const ITERATOR_HELPER_NAMES = [...EAGER_ITERATOR_HELPERS, ...LAZY_ITERATOR_HELPERS];
 /**
  * (#8038, #8071) The prototype methods of a family whose objects only the realm's own algorithms make, by family;
  * (#8358) with the iterator helpers every iterator inherits, (#8091) with the Promise statics, whose names (`all`, `resolve`) are as common; (#8154) Date.prototype's field methods.
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
-  ["generator", [...GENERATOR_METHODS, ...EAGER_ITERATOR_HELPERS]],
+  ["generator", [...GENERATOR_METHODS, ...ITERATOR_HELPER_NAMES]],
   ...[...new Set(Object.values(ITERATOR_OBJECT_FAMILIES))].map(
-    (family) => [family, [...ITERATOR_OBJECT_METHODS, ...EAGER_ITERATOR_HELPERS]] as const,
+    (family) => [family, [...ITERATOR_OBJECT_METHODS, ...ITERATOR_HELPER_NAMES]] as const,
   ),
-  ["lazyIterator", [...LAZY_ITERATOR_METHODS, ...LAZY_ITERATOR_NAMES]],
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
   ["symbol", SYMBOL_STATICS],
   ["date", DATE_FIELD_METHODS],

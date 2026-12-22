@@ -41,10 +41,10 @@ and 19 under `Iterator/from`; 29 of these 203 pass with #8358, none of which cal
 3. **`next`** is one loop over the underlying iterator with one arm per helper the program names; **`return`** closes the
    inner iterator, then the underlying one. Both are rungs without a name, so only the realm's built-in caller holds
    their body and nested helpers recurse at run time instead of being written into every protocol step.
-4. **GetIteratorFlattenable** asks the existing `iteratorMethodOf` for the record; no second `@@iterator` lookup.
-5. The receiver, callback and close steps are #8358's (`dynamic-iterator-helpers.ts`), shared, not repeated.
+4. **GetIteratorFlattenable**, Iterator.from and its wrapper (`dynamic-iterator-from.ts`) ask the existing `iteratorMethodOf` for the record; no second `@@iterator` lookup.
+5. The receiver, callback and close steps are #8358's (`dynamic-iterator-helper-calls.ts`), shared, not repeated.
 
-**Code quality.** One new IR module, no copy of the protocol, of the brand check or of the callback check.
+**Code quality.** Two new IR modules and the shared start of every helper (`dynamic-iterator-helper-calls.ts`), no copy of the protocol, of the brand check or of the callback check.
 
 ## Acceptance criteria
 

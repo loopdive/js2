@@ -19003,6 +19003,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-iterator-from.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-iterator-helper-calls.ts",
       "state": "clean",
       "layer": "ir-program"
