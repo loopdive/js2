@@ -234,6 +234,7 @@ import {
   lowerDynamicBindingPattern,
 } from "./dynamic/dynamic-binding-pattern.js";
 import { type AssignmentPattern, isAssignmentPattern } from "./bindings/destructuring-pattern-shape.js";
+import { delegateAsync, iterateAsync } from "./async/async-iteration.js";
 import { delegateDynamic, iterateDynamic } from "./dynamic/dynamic-iteration.js";
 import { REALM_TYPE_ERROR } from "./program/dynamic-realm-calls.js";
 import {
@@ -584,10 +585,14 @@ import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "
 import {
   generatorHome,
   isAsyncFunction,
-  isSyncGeneratorFunction,
+  isClassFrameMethod,
+  frameKindOf,
+  isGeneratorFunction,
   type IrGeneratorLoweringOptions,
 } from "./async/generator-selection.js";
+import { framePatternLeaves, type PatternLeaves } from "./async/frame-pattern-leaves.js";
 import * as generatorClosures from "./async/generator-closures.js";
+import type { FrameKind } from "./async/generator-closures.js";
 
 interface ResolvedIrVecType {
   readonly lowering: IrVecLowering;
@@ -1939,6 +1944,14 @@ export function lowerFunctionAstToIr(
 
   // #1370 Phase B: only a function or a method can be a generator.
   const isGenerator = (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) && !!fn.asteriskToken;
+  // (#8330) An async declaration whose contract answers its promise object (the native lane) is a coroutine: its
+  // entry binds, and its body is its body unit's, as a generator's.
+  const isCoroutine =
+    ts.isFunctionDeclaration(fn) &&
+    isAsyncFunction(fn) &&
+    options.lowersGeneratorFunctions === true &&
+    options.returnTypeOverride?.kind === "dynamic";
+  const answersFrame = isGenerator || isCoroutine || isClassFrameMethod(fn);
 
   const isCtor = options.constructorInitClassShape !== undefined; // the `_init` ABI
   const preparedLane = functionObjects.onPreparedDynamicLane(options.resolver); // (#7840) a plain-body constructor
@@ -1961,19 +1974,7 @@ export function lowerFunctionAstToIr(
   // `unwrapPromiseType`); the #1796 call-site consumption contract owns the
   // Promise wrap for thenable consumers. Async METHODS are out of C-1 scope
   // (the selector never claims them), so the declaration-only check is safe.
-  // (#8330) An async declaration whose contract answers its promise object (the native lane) is a coroutine: its
-  // entry binds, and its body is its body unit's, as a generator's.
-  const isCoroutine =
-    ts.isFunctionDeclaration(fn) &&
-    isAsyncFunction(fn) &&
-    options.lowersGeneratorFunctions === true &&
-    options.returnTypeOverride?.kind === "dynamic";
-  const suspends = isGenerator || isCoroutine;
-  const isAsync =
-    !suspends &&
-    !isCtor &&
-    ts.isFunctionDeclaration(fn) &&
-    !!fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword);
+  const isAsync = ts.isFunctionDeclaration(fn) && isAsyncFunction(fn) && !answersFrame;
   const declaredReturnTypeNode =
     ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn) || ts.isGetAccessorDeclaration(fn)
       ? effectiveIrReturnTypeNode(fn)
@@ -1990,7 +1991,7 @@ export function lowerFunctionAstToIr(
       (options.returnTypeOverride === undefined && effectiveReturnTypeNode?.kind === ts.SyntaxKind.VoidKeyword));
   const returnType: IrType | null = eagerGenerator
     ? irVal({ kind: "externref" })
-    : suspends
+    : answersFrame
       ? irDynamic()
       : // #3000-C: a constructor returns the constructed instance — `(ref $struct)`.
         isCtor
@@ -2171,7 +2172,7 @@ export function lowerFunctionAstToIr(
   const stmts = fn.body.statements;
   // Constructors, synchronous zero-result bodies and (#8038) a lowered generator's have valid empty
   // completion, as (#8167) a derived constructor's `undefined`. Value-returning and async contracts stay explicit.
-  const emptyVoidBody = (returnType === null && !isAsync) || suspends;
+  const emptyVoidBody = (returnType === null && !isAsync) || answersFrame;
   if (!isCtor && !emptyVoidBody && !derivedFrame && stmts.length < 1) {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: Phase 1 expects at least 1 statement in ${name}`);
   }
@@ -2184,7 +2185,7 @@ export function lowerFunctionAstToIr(
   const { i32Slots, emptyArrayInference } = planI32ArrayElements(
     fn,
     mutatedLets,
-    suspends,
+    answersFrame,
     options.oracle ?? (options.checker ? checkerOracleOf(options.checker) : undefined),
   );
   const cx: LowerCtx = {
@@ -2288,8 +2289,8 @@ export function lowerFunctionAstToIr(
   });
   // (#8124) A class method receives its function object; a declaration reads its module home. (#8330) An async one needs
   // no home: its coroutine starts from no function object, and its body reads its own name as any other binding.
-  if (isCoroutine) generatorClosures.refuseThrowingAsyncEntry(fn.parameters, name);
-  if (suspends)
+  if (isCoroutine) generatorClosures.refuseThrowingAsyncEntry(fn, name);
+  if (answersFrame)
     lowerGeneratorClosureStart(
       (body) => lowerStatementList(stmts, body),
       undefined,
@@ -2298,7 +2299,7 @@ export function lowerFunctionAstToIr(
           ? builder.emitDynUndefined(JS_TAG_IDS.Undefined)
           : lowerResolvedModuleBindingRead(name, generatorHome(options.ownFunctionObject, name), cx)),
       cx,
-      isCoroutine,
+      frameKindOf(fn),
     );
   else if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
   else lowerStatementList(stmts, cx);
@@ -2852,19 +2853,14 @@ function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
     }
     // #7104 — a dynamic-return function's bare `return;` and `return undefined`
     // return the carrier's undefined (exactly legacy's value for the slot).
-    if (
-      cx.returnType.kind === "dynamic" &&
-      (!stmt.expression || isUnshadowedGlobalExpression(stmt.expression, "undefined", cx))
-    ) {
+    if (cx.returnType.kind === "dynamic" && returnsUndefined(stmt, cx)) {
       cx.builder.terminate({ kind: "return", values: [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined)] });
       return;
     }
     if (!stmt.expression) {
       demoteToLegacy("body-shape-rejected", `ir/from-ast: Phase 1 return must have an expression in ${cx.funcName}`);
     }
-    const v = lowerExpr(stmt.expression, cx, cx.returnType);
-    const vCoerced = coerceReturnValue(v, cx, stmt.expression);
-    cx.builder.terminate({ kind: "return", values: [vCoerced] });
+    cx.builder.terminate({ kind: "return", values: [lowerReturnedValue(stmt.expression, cx.returnType, cx)] });
     return;
   }
   // (#7106 S3c) A dynamic-return function falling out of a trailing
@@ -3374,6 +3370,8 @@ interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLow
    * barrier, matching the selector's `earlyReturnBarrierDepth`.
    */
   readonly noEarlyReturn?: boolean;
+  /** (#8386) The body of an async generator, whose `await`s are marked and whose `yield` and `return` await. */
+  readonly asyncGenerator?: boolean;
   /**
    * (#3142 Slice 2) Module-scope binding storage map — present only when
    * lowering the `<module-init>` unit. `lowerVarDecl` consults it: a
@@ -4111,7 +4109,9 @@ function lowerBindingPattern(pattern: ts.BindingPattern, source: IrValueId, isCo
   }
   // (#7928) A dynamic source reads each element by an ordinary [[Get]], at any depth.
   if (cx.builder.typeOf(source).kind === "dynamic") {
-    lowerDynamicPattern(pattern, source, localLeafBinder(isConst, cx), cx);
+    const bind = localLeafBinder(isConst, cx);
+    const inFrame = cx.funcKind === "generator" && cx.resolver?.iteratesByProtocol?.();
+    lowerDynamicPattern(pattern, source, inFrame ? framePatternLeaves(cx, bind) : { bind }, cx);
     return;
   }
   if (ts.isObjectBindingPattern(pattern)) {
@@ -4124,12 +4124,14 @@ function lowerBindingPattern(pattern: ts.BindingPattern, source: IrValueId, isCo
 }
 
 /** (#7928) Bind `pattern`'s leaves through `bind` from the dynamic `source`. */
-function lowerDynamicPattern(pattern: ts.BindingPattern, source: IrValueId, bind: LeafBinder, cx: LowerCtx): void {
-  lowerDynamicBindingPattern(
-    pattern,
-    source,
-    dynamicPatternHost(cx, (leaf) => (value) => bind(leaf, value)),
-  );
+function lowerDynamicPattern(
+  pattern: ts.BindingPattern,
+  source: IrValueId,
+  { bind, iterated }: PatternLeaves,
+  cx: LowerCtx,
+): void {
+  const host = dynamicPatternHost<BindingLeaf>(cx, (leaf) => (value) => bind(leaf, value));
+  lowerDynamicBindingPattern(pattern, source, { ...host, iterated });
 }
 
 /** (#8113) Assign `pattern`'s targets from the dynamic `source`, each through its reference's PutValue. */
@@ -4187,7 +4189,7 @@ function patternLoweringHost<Read>(
   };
 }
 
-type LeafBinder = (leaf: BindingLeaf, value: IrValueId) => void;
+export type LeafBinder = (leaf: BindingLeaf, value: IrValueId) => void;
 
 /** A leaf binds as its declaration binds a name, a redeclaration demoting like one. */
 function localLeafBinder(isConst: boolean, cx: LowerCtx): LeafBinder {
@@ -4328,7 +4330,7 @@ function lowerDeclarationPattern(d: PatternDeclaration, isConst: boolean, cx: Lo
   // (#7106 S5) A module-init `var` pattern writes its leaves' module globals.
   if (cx.moduleBindings && listBindsModuleInitGlobals(bindingDeclarationList(d), moduleInitScriptVarModel(cx))) {
     if (literalPlan) lowerPatternPlan(literalPlan, patternLoweringHost(cx, readsNoSource, moduleLeafBinder(cx)));
-    else lowerDynamicPattern(pattern, lowerDynamicStoreOperand(d.initializer, cx), moduleLeafBinder(cx), cx);
+    else lowerDynamicPattern(pattern, lowerDynamicStoreOperand(d.initializer, cx), { bind: moduleLeafBinder(cx) }, cx);
     return;
   }
   // (#3142 Slice 2) Any other top-level destructuring in the module-init
@@ -10662,13 +10664,20 @@ function lowerYield(expr: ts.YieldExpression, cx: LowerCtx): IrValueId {
   if (cx.funcKind !== "generator") {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: yield outside generator function in ${cx.funcName}`);
   }
+  if (cx.asyncGenerator) return lowerAsyncYield(expr, cx);
   if (expr.asteriskToken) return lowerYieldStar(expr.expression!, cx);
   return lowerSuspension(expr.expression, cx);
 }
 
+/** (#8386) §27.6.3.8: an async generator awaits a `yield`'s operand, then yields the settled value. */
+function lowerAsyncYield(expr: ts.YieldExpression, cx: LowerCtx): IrValueId {
+  if (expr.asteriskToken) return lowerYieldStar(expr.expression!, cx);
+  return cx.builder.emitGenYield(coerceIrValueToExternref(cx.builder, lowerSuspension(expr.expression, cx)));
+}
+
 /**
  * Suspend the generator frame with `operand`'s value, or `undefined` without one: a `yield`'s, or (#8333) in a
- * coroutine an `await`'s. The result is the value the frame is resumed with.
+ * coroutine an `await`'s, (#8386) marked in an async generator. The result is the value the frame is resumed with.
  */
 function lowerSuspension(operand: ts.Expression | undefined, cx: LowerCtx): IrValueId {
   const value = operand
@@ -10677,10 +10686,15 @@ function lowerSuspension(operand: ts.Expression | undefined, cx: LowerCtx): IrVa
   const type = cx.builder.typeOf(value);
   const native = asVal(type)?.kind;
   const boxed = irTypeIsBoolean(type) ? boxConcreteToDynamic(value, type, operand!, cx) : null;
-  return cx.builder.emitGenYield(
+  return emitAwaited(
     boxed ?? (native === "f64" || native === "i32" ? value : coerceIrValueToExternref(cx.builder, value)),
+    cx,
   );
 }
+
+/** Suspend the generator frame with `value`, as {@link lowerSuspension} does. */
+const emitAwaited = (value: IrValueId, cx: LowerCtx): IrValueId =>
+  cx.builder.emitGenYield(value, cx.asyncGenerator ? { mark: "awaited" } : {});
 
 /**
  * (#8139) `yield* operand` delegates to the iterator of its operand on the Prepared lane's carrier (a primitive boxed,
@@ -10694,9 +10708,10 @@ function lowerYieldStar(operand: ts.Expression, cx: LowerCtx): IrValueId {
     demoteToLegacy("return-type-legacy-coupling", `ir/from-ast: yield* across iterator cleanup in ${cx.funcName}`);
   const value = lowerExpr(operand, cx, irVal({ kind: "externref" }));
   const iterable = functionObjects.dynamicStoreOperand(value, operand, functionObjectLoweringHost(cx), "iterable");
-  return delegateDynamic(cx.builder, iterable, (returned) =>
-    cx.builder.emitEarlyReturn(coerceReturnValue(returned, cx)),
-  );
+  const complete = (returned: IrValueId): void => cx.builder.emitEarlyReturn(coerceReturnValue(returned, cx));
+  return cx.asyncGenerator
+    ? delegateAsync(cx.builder, iterable, (awaited) => emitAwaited(awaited, cx), complete)
+    : delegateDynamic(cx.builder, iterable, complete);
 }
 
 /**
@@ -10892,16 +10907,17 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
     withNodeSourceSite(cx, stmt, () => lowerForOfStatement(stmt, cx));
     return;
   }
-  // (#8333) `for await` iterates by @@asyncIterator and awaits each result, which this sync iteration does not.
-  if (stmt.awaitModifier) demoteToLegacy("body-shape-rejected", `ir/from-ast: for await (${cx.funcName})`);
+  // (#8401) `for await` awaits between the protocol's steps, which only a coroutine's frame can.
+  if (stmt.awaitModifier && (cx.funcKind !== "generator" || !functionObjects.onPreparedDynamicLane(cx.resolver)))
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: for await (${cx.funcName})`);
   // 1. Lower the iterable. Pass an externref hint — the actual IR type
   //    is inferred from the lowered value.
   const iterableV = lowerExpr(stmt.expression, cx, irVal({ kind: "externref" }));
   const iterableT = cx.builder.typeOf(iterableV);
   // Raw references also need synchronous GetIterator, including its TypeError for non-iterables.
-  const rawReference = !stmt.awaitModifier && isRawExternrefReceiver(iterableT, cx);
+  const rawReference = isRawExternrefReceiver(iterableT, cx);
   if (
-    (iterableT.kind === "dynamic" || iterableT.kind === "string" || rawReference) &&
+    (iterableT.kind === "dynamic" || iterableT.kind === "string" || stmt.awaitModifier || rawReference) &&
     functionObjects.onPreparedDynamicLane(cx.resolver)
   ) {
     const host = functionObjectLoweringHost(cx);
@@ -12007,6 +12023,15 @@ function lowerForOfDynamic(stmt: ts.ForOfStatement, cx: LowerCtx, iterableV: IrV
         lowerStmt(stmt.statement, bodyCx);
       },
     });
+  if (stmt.awaitModifier) {
+    iterateAsync(
+      cx.builder,
+      iterableV,
+      (awaited) => emitAwaited(awaited, cx),
+      ({ step, value }) => loop(value, { cond: step }),
+    );
+    return;
+  }
   // (#8109) Where a value may have a program's iterator, the loop runs the iteration's steps, which close it.
   if (cx.resolver?.iteratesByProtocol?.() === true) {
     iterateDynamic(cx.builder, iterableV, ({ step, value }) => loop(value, { cond: step }));
@@ -12048,7 +12073,7 @@ function forOfHeadStore(stmt: ts.ForOfStatement, cx: LowerCtx): (value: IrValueI
   if (isVarDeclarationList(init))
     return ts.isIdentifier(head)
       ? (value, bodyCx) => assignmentTargetReference(head, bodyCx)(value)
-      : (value, bodyCx) => lowerDynamicPattern(head, value, varLeafBinder(bodyCx), bodyCx);
+      : (value, bodyCx) => lowerDynamicPattern(head, value, { bind: varLeafBinder(bodyCx) }, bodyCx);
   const names = ts.isIdentifier(head) ? [head] : [...patternLeaves(head)].map((leaf) => leaf.name);
   // A head name the iterable reads is in its TDZ there (§14.7.5.6 step 2), a ReferenceError this lowering does not
   // raise.
@@ -12931,10 +12956,7 @@ function lowerEarlyReturn(stmt: ts.ReturnStatement, cx: LowerCtx): void {
     cx.builder.emitEarlyReturn(null);
     return;
   }
-  if (
-    cx.returnType.kind === "dynamic" &&
-    (!stmt.expression || isUnshadowedGlobalExpression(stmt.expression, "undefined", cx))
-  ) {
+  if (cx.returnType.kind === "dynamic" && returnsUndefined(stmt, cx)) {
     // #7104 — same carrier undefined as the tail form.
     cx.builder.emitEarlyReturn(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined));
     return;
@@ -12945,8 +12967,17 @@ function lowerEarlyReturn(stmt: ts.ReturnStatement, cx: LowerCtx): void {
       `ir/from-ast: early bare return in non-void function in ${cx.funcName}`,
     );
   }
-  const v = lowerExpr(stmt.expression, cx, cx.returnType);
-  cx.builder.emitEarlyReturn(coerceReturnValue(v, cx, stmt.expression));
+  cx.builder.emitEarlyReturn(lowerReturnedValue(stmt.expression, cx.returnType, cx));
+}
+
+/** Whether `stmt` returns `undefined` without a step: (#8386) an async generator's `return undefined` awaits it. */
+const returnsUndefined = (stmt: ts.ReturnStatement, cx: LowerCtx): boolean =>
+  !stmt.expression || (!cx.asyncGenerator && isUnshadowedGlobalExpression(stmt.expression, "undefined", cx));
+
+/** The value a `return` of `expression` completes with: (#8386) an async generator awaits it first (§14.10.1). */
+function lowerReturnedValue(expression: ts.Expression, returnType: IrType, cx: LowerCtx): IrValueId {
+  if (cx.asyncGenerator) return lowerSuspension(expression, cx);
+  return coerceReturnValue(lowerExpr(expression, cx, returnType), cx, expression);
 }
 
 /** (#7106) A dynamic module or local slot takes the boxed value; (#7354 H2) a closure its function value. */
@@ -16781,12 +16812,18 @@ function liftClosureBody(
   }
 
   if (isAsyncFunction(expr)) {
-    generatorClosures.refuseThrowingAsyncEntry(expr.parameters, liftedName);
+    generatorClosures.refuseThrowingAsyncEntry(expr, liftedName);
     const lowerBody = (unit: LowerCtx): void =>
       ts.isBlock(body)
         ? lowerStatementList(body.statements, unit)
         : terminateImplicitSourceReturn(unit, [coerceReturnValue(lowerExpr(body, unit, irDynamic()), unit, body)]);
-    lowerGeneratorClosureStart(lowerBody, selfV, dynamicFunctionObject(builder, selfV, signature), innerCx, true);
+    lowerGeneratorClosureStart(
+      lowerBody,
+      selfV,
+      dynamicFunctionObject(builder, selfV, signature),
+      innerCx,
+      "async-function",
+    );
   } else if (ts.isArrowFunction(expr) && !ts.isBlock(body)) {
     if (signature.returnType === null) {
       if (!allowConciseVoidBody) {
@@ -16816,9 +16853,10 @@ function liftClosureBody(
         `ir/from-ast: closure body must be a block (got ${ts.SyntaxKind[body.kind]})`,
       );
     }
-    if (isSyncGeneratorFunction(expr)) {
+    if (isGeneratorFunction(expr)) {
       const functionObject = dynamicFunctionObject(builder, selfV, signature);
-      lowerGeneratorClosureStart((unit) => lowerStatementList(body.statements, unit), selfV, functionObject, innerCx);
+      const lowerBody = (unit: LowerCtx): void => lowerStatementList(body.statements, unit);
+      lowerGeneratorClosureStart(lowerBody, selfV, functionObject, innerCx, frameKindOf(expr));
     } else lowerStatementList(body.statements, innerCx);
   }
 
@@ -16826,15 +16864,15 @@ function liftClosureBody(
 }
 
 /**
- * (#8123, #8124, #8125) `generator-closures.ts`: the entry is bound; the body is the generator unit's, (#8333) or with
- * `coroutine` an async function's.
+ * (#8123, #8124, #8125) `generator-closures.ts`: the entry is bound; the body is the generator unit's, (#8333, #8386)
+ * or a coroutine's by `kind`.
  */
 function lowerGeneratorClosureStart(
   lowerBody: (cx: LowerCtx) => void,
   self: IrValueId | undefined,
   functionObject: IrValueId,
   cx: LowerCtx,
-  coroutine = false,
+  kind: FrameKind,
 ): void {
   generatorClosures.lowerGeneratorClosureStart(self, functionObject, cx, {
     bodyContext: (builder, scope, funcName, argumentsFrame): LowerCtx => ({
@@ -16843,11 +16881,12 @@ function lowerGeneratorClosureStart(
       scope,
       funcName,
       funcKind: "generator",
+      asyncGenerator: kind === "async-generator",
       argumentsFrame,
     }),
     storeSlot: (binding, body) => lowerMutableParameterStorage(binding, body, body.funcName, body.scope, body.builder),
     lowerBody,
-    ...(coroutine ? { async: true as const } : {}),
+    kind,
   });
 }
 

@@ -57,6 +57,12 @@ import {
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_METHOD,
   FUNCTION_PROTOTYPE_ID,
+  ASYNC_GENERATOR_FUNCTION_ID,
+  ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID,
+  ASYNC_GENERATOR_PROTOTYPE_ID,
+  ASYNC_ITERATOR_PROTOTYPE_ID,
+  GENERATOR_FUNCTION_ID,
+  GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
   ARRAY_ITERATOR_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
@@ -239,12 +245,14 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * (#8126) `collectionIterator`: %MapIteratorPrototype%'s and %SetIteratorPrototype%'s, held where a collection
  * program names one or iterates. (#8129) `stringIterator`: %StringIteratorPrototype%'s, held where a string may be
  * iterated. (#8333) `asyncFunction`: Await's closures', held where the program has an async function.
+ * (#8386) `asyncGenerator`: %AsyncGeneratorPrototype%'s, held where it has an async generator.
  */
 export type RealmFamily =
   | keyof RealmFamilyNames
   | RealmObject["family"]
   | "generator"
   | "asyncFunction"
+  | "asyncGenerator"
   | IteratorObjectFamily;
 /**
  * (#8157) The getters whose algorithms the realm runs natively (`NativeBuiltinFunctionDependencies.algorithms`), by
@@ -257,13 +265,30 @@ export const NATIVE_GETTER_IDS: readonly (readonly [RealmFamily, readonly string
   ["regexp", REGEXP_GETTER_IDS],
   ["symbol", [SYMBOL_DESCRIPTION_GETTER_ID]],
 ];
+/** (#8386) The generator families, each with its constructor and the [[Prototype]] of its functions. */
+export const GENERATOR_FUNCTIONS = [
+  {
+    family: "generator",
+    id: GENERATOR_FUNCTION_ID,
+    prototype: GENERATOR_FUNCTION_PROTOTYPE_ID,
+    tag: "GeneratorFunction",
+  },
+  {
+    family: "asyncGenerator",
+    id: ASYNC_GENERATOR_FUNCTION_ID,
+    prototype: ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID,
+    tag: "AsyncGeneratorFunction",
+  },
+] as const;
+type GeneratorFamily = (typeof GENERATOR_FUNCTIONS)[number]["family"];
 /**
- * (#8138) Whether a realm holds %GeneratorFunction%, by the families it `holds`: both the Function family (its
- * [[Prototype]], %Function%) and the generator family (its `prototype`, %GeneratorFunction.prototype%). The
- * legalization asks it of the program's families, the realm requirements of the families its IR uses.
+ * (#8138) The constructors of generator functions a realm holds (%GeneratorFunction%, (#8386)
+ * %AsyncGeneratorFunction%), by the families it `holds`: both the Function family (their [[Prototype]], %Function%)
+ * and their own (their `prototype`). The legalization asks it of the program's families, the realm requirements of the
+ * families its IR uses.
  */
-export const holdsGeneratorFunction = (holds: (family: "function" | "generator") => boolean): boolean =>
-  holds("function") && holds("generator");
+export const heldGeneratorFunctions = (holds: (family: "function" | GeneratorFamily) => boolean): readonly string[] =>
+  holds("function") ? GENERATOR_FUNCTIONS.filter(({ family }) => holds(family)).map(({ id }) => id) : [];
 /** (#8114, #8126, #8129) The family holding the iterator objects of each kind. */
 export const ITERATOR_OBJECT_FAMILIES = {
   Array: "arrayIterator",
@@ -316,6 +341,8 @@ export {
   ARRAY_ITERATOR_PROTOTYPE_ID,
   iteratorNextId,
   DEFAULT_ITERATORS,
+  ASYNC_GENERATOR_PROTOTYPE_ID,
+  ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
   GENERATOR_PROTOTYPE_ID,
@@ -515,6 +542,8 @@ const WHOLE_INTRINSICS: ReadonlySet<string> = new Set([
   ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
   ITERATOR_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
+  ASYNC_ITERATOR_PROTOTYPE_ID,
+  ASYNC_GENERATOR_PROTOTYPE_ID,
 ]);
 const catalogKeysWhere = (keep: (id: string) => boolean): ReadonlySet<string> =>
   stringKeys(NATIVE_REALM_CATALOG.intrinsics.filter(({ id }) => keep(id)).flatMap(({ properties }) => properties));
@@ -657,6 +686,7 @@ const collectionsOfMethod = (name: string): readonly KeyedCollection[] =>
  */
 const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["generator", GENERATOR_METHODS],
+  ["asyncGenerator", GENERATOR_METHODS],
   ...[...new Set(Object.values(ITERATOR_OBJECT_FAMILIES))].map((family) => [family, ITERATOR_OBJECT_METHODS] as const),
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
   ["symbol", SYMBOL_STATICS],

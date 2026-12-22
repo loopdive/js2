@@ -39,8 +39,8 @@ import { irIntrinsicFuncRef, irUnitFuncRef } from "../core/callable-bindings.js"
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { ownRefusal } from "../control-flow/abort-bodies.js";
+import { isAsyncFunction } from "../async/generator-selection.js";
 import { unframedGeneratorBody } from "../async/async-linear-prepare.js";
-import { isAsyncFunction, isAsyncGeneratorFunction } from "../async/generator-selection.js";
 import type { IrUnitId } from "../identity.js";
 import {
   DynamicValueGap,
@@ -191,13 +191,13 @@ export const stringTypedOf =
 
 /**
  * Whether `declaration`'s contracts are on the native lane, which is for functions no host calls: (#8330) an async
- * one too, whose call answers its promise object, but no async generator. An `export` modifier (also `export default`)
- * leaves the lane, unless (#7833) the export is the declaration's function value or (#8050) the export does not leave
- * the program. A function exported by name (`export { f }`) keeps the native contract, and the presentation's export
- * join refuses it unless its export is its value, since its slots are not the host's.
+ * one's call answers its promise object. An `export` modifier (also `export default`) leaves the lane, unless (#7833)
+ * the export is the declaration's function value or (#8050) the export does not leave the program. A function exported
+ * by name (`export { f }`) keeps the native contract, and the presentation's export join refuses it unless its export
+ * is its value, since its slots are not the host's.
  */
 function nativeContractLane(policy: LanePolicy, declaration: ts.FunctionDeclaration | undefined): boolean {
-  if (policy.backend !== "wasmgc" || (declaration && isAsyncGeneratorFunction(declaration))) return false;
+  if (policy.backend !== "wasmgc") return false;
   const hostCalled = declaration !== undefined && policy.hostCalled(declaration);
   return policy.target === "standalone" && !hostCalled;
 }
@@ -279,7 +279,6 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
     !(objectClosure && !nativeContractLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration))) &&
     expression.type === undefined &&
     (expression.asteriskToken === undefined || ts.isFunctionExpression(expression) || objectMember) &&
-    !isAsyncGeneratorFunction(expression) &&
     expression.parameters.every(
       (parameter) =>
         parameter.type === undefined && parameter.dotDotDotToken === undefined && parameter.questionToken === undefined,
@@ -293,8 +292,8 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. (#7926) A parameter's default is evaluated in the body's
  * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). A rest
- * parameter, an async generator and a generator other than a function expression or an object method have no such
- * contract; (#8123) a sync generator expression, (#8124) a generator method and (#8333) an async function have it
+ * parameter and a generator other than a function expression or an object method have no such
+ * contract; (#8123) a generator expression, (#8124) a generator method and (#8333) an async function have it
  * (`generator-closures.ts`).
  * (#7354 O2) Object methods and accessors use the realm's receiver-aware dispatcher. They and function expressions in
  * descriptor literals follow the lane of their enclosing declaration. In an exported function they keep the checker's
@@ -1077,7 +1076,9 @@ function destructuredValue(value: ts.Expression): boolean {
   while (
     ts.isPropertyAssignment(node.parent) ||
     ts.isObjectLiteralExpression(node.parent) ||
-    ts.isArrayLiteralExpression(node.parent)
+    ts.isArrayLiteralExpression(node.parent) ||
+    // (#8401) The operand of an `await` takes the pattern's type through it.
+    ts.isAwaitExpression(node.parent)
   )
     node = node.parent;
   const { parent } = node;
