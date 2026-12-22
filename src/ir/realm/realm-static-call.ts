@@ -3,7 +3,7 @@
  * (#7354 O1) The call form of a built-in the realm serves: `Object.<name>(…)` with `Object` the unshadowed global and
  * `%Object.<name>%` native in the catalog (`NATIVE_OBJECT_STATICS`), on the lane where the realm holds the program's
  * objects (closures are function objects there). Every argument is lowered as a carrier in source order, an extra one
- * is evaluated and dropped, a missing one is `undefined`; the call is one front-end helper, which the dynamic-value
+ * is evaluated and dropped (`Object.assign` reads every one), a missing one is `undefined`; the call is one front-end helper, which the dynamic-value
  * legalization expands (`program/dynamic-object-statics.ts`).
  *
  * The receiver must be the unchanged global `Object` (`builtin-global-binding.ts`: lib-declared only, never assigned).
@@ -38,8 +38,7 @@ import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { foldMathExtrema, mathExtremaPlan } from "../../shared/contracts/math-extrema.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
-import { emitObjectAssign } from "../objects/copy-data-properties.js";
-import { objectStaticHelper } from "../program/dynamic-object-statics.js";
+import { objectStaticHelper, readsEveryArgument } from "../program/dynamic-object-statics.js";
 import {
   identityOnlyKeyRefusal,
   nativeConstantStatic,
@@ -47,17 +46,6 @@ import {
   realmConstructorId,
   WRAPPER_CONVERSIONS,
 } from "../program/builtin-prototype-keys.js";
-
-/** The member an `Object.<name>(…)` call names, where its receiver meets the supplied binding check. */
-function objectStaticCallName(
-  call: ts.CallExpression,
-  acceptsReceiver: (identifier: ts.Identifier) => boolean,
-): string | undefined {
-  const callee = call.expression;
-  if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return undefined;
-  if (callee.expression.text !== "Object" || callee.questionDotToken || call.questionDotToken) return undefined;
-  return acceptsReceiver(callee.expression) ? callee.name.text : undefined;
-}
 
 /**
  * The catalog entry named by an Object static call whose receiver meets the supplied binding check.
@@ -67,18 +55,11 @@ export function nativeObjectStaticCall(
   call: ts.CallExpression,
   acceptsReceiver: (identifier: ts.Identifier) => boolean,
 ): ReturnType<typeof nativeObjectStatic> {
-  const name = objectStaticCallName(call, acceptsReceiver);
-  return name === undefined ? undefined : nativeObjectStatic(name);
+  const callee = call.expression;
+  if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return undefined;
+  if (callee.expression.text !== "Object" || callee.questionDotToken || call.questionDotToken) return undefined;
+  return acceptsReceiver(callee.expression) ? nativeObjectStatic(callee.name.text) : undefined;
 }
-
-/**
- * Whether `call` is `Object.assign(…)` by the same receiver check: the one Object static the front end writes itself
- * (`emitObjectAssign`), because its steps call the program's getters and setters between the realm's operations.
- */
-export const isObjectAssignCall = (
-  call: ts.CallExpression,
-  acceptsReceiver: (identifier: ts.Identifier) => boolean,
-): boolean => objectStaticCallName(call, acceptsReceiver) === "assign";
 
 /**
  * (#7574) The `Object` identifier of `Object.prototype.toString.call(v)` (one argument, no spread): the call from-ast
@@ -506,23 +487,19 @@ function identityOnlyTargetRefusal(
 export function tryLowerRealmStaticCall(call: ts.CallExpression, host: FunctionObjectLoweringHost): IrValueId | null {
   if (!createsFunctionObjects(host)) return null;
   const native = nativeObjectStaticCall(call, host.foldsBuiltinMember);
-  const assigns = isObjectAssignCall(call, host.foldsBuiltinMember);
-  if (!native && !assigns) return null;
-  const name = native?.name ?? "assign";
+  if (!native) return null;
+  const { name, length } = native;
   const refused = call.arguments.some(ts.isSpreadElement)
     ? `Object.${name} with a spread argument`
-    : native && identityOnlyTargetRefusal(call, native.name, host);
-  if (refused)
+    : identityOnlyTargetRefusal(call, name, host);
+  if (refused !== undefined)
     throw new IrUnsupportedError("call-resolution-unsupported", "build", `ir/from-ast: ${refused} (${host.funcName})`);
   const values = call.arguments.map((argument) =>
     dynamicStoreOperand(host.lowerExpression(argument), argument, host, "Object static argument"),
   );
-  const argument = (index: number) => values[index] ?? host.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
-  return native
-    ? host.builder.emitCall(
-        irRuntimeFuncRef(objectStaticHelper(native.name)),
-        Array.from({ length: native.length }, (_, index) => argument(index)),
-        irDynamic(),
-      )
-    : emitObjectAssign(host.builder, argument(0), values.slice(1));
+  const args = Array.from(
+    { length: readsEveryArgument(name) ? Math.max(length, values.length) : length },
+    (_, index) => values[index] ?? host.builder.emitDynUndefined(JS_TAG_IDS.Undefined),
+  );
+  return host.builder.emitCall(irRuntimeFuncRef(objectStaticHelper(name)), args, irDynamic());
 }

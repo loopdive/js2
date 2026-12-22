@@ -34,3 +34,18 @@ it("Object.assign throws for a nullish target and for a write the target refuses
     runnerOptions(),
   );
 }, 180000);
+
+it("Object.assign held as a value reads every argument of its call", async () => {
+  await agreesWithNode(
+    `
+    var assign = Object.assign;
+    var target = new Object();
+    var result = assign(target, { a: 1 }, null, { b: 2 }, "", { c: 3 }, { a: 4 });
+    var out = (result === target) + Object.keys(target).join() + target.a + target.b + target.c;
+    out += assign.length + assign.name + Object.keys(Object.assign.call(null, {}, { d: 5 })).join();
+    try { assign(); } catch (e) { out += (e instanceof TypeError); }
+  `,
+    true,
+    runnerOptions(),
+  );
+}, 180000);

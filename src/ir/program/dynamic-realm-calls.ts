@@ -266,12 +266,10 @@ export const SUPER_CONSTRUCT_HELPER = "__ir_super_construct";
 export const DERIVED_RESULT_HELPER = "__ir_derived_result";
 
 /**
- * The front end's helper symbols of CopyDataProperties (`copy-data-properties.ts`, an object spread or an object rest
- * element): the object it reads for a source, or `undefined` where the source has nothing to copy
- * (`dynamicCopySource`), and that answer's own keys as a realm array (`dynamicCopySourceKeys`).
+ * The front end's helper symbol of CopyDataProperties (`copy-data-properties.ts`, an object spread or an object rest
+ * element): `(target, source, ...excluded)` (`dynamicCopyDataProperties`).
  */
-export const COPY_SOURCE_HELPER = "__ir_copy_source";
-export const COPY_SOURCE_KEYS_HELPER = "__ir_copy_source_keys";
+export const COPY_DATA_PROPERTIES_HELPER = "__ir_copy_data_properties";
 
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;

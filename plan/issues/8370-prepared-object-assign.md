@@ -15,6 +15,10 @@ sprint: current
 related: [8334, 8355, 7354]
 depends_on: [8334]
 assignee: "ttraenkler/claude-object-assign"
+# 2026-12-22: +1 line, the "assign" entry at the end of NATIVE_OBJECT_STATICS. The catalog is the list itself; there
+# is nothing to split.
+loc-budget-allow:
+  - src/runtime/contracts/native-realm-catalog.ts
 ---
 
 # Object.assign on the Prepared path
@@ -34,28 +38,58 @@ Measured before the change, 2026-12-21, origin/main a45100cc3f, IR path, standal
   2 outside the directory are 1 passing file and 1 that fails earlier on `SuppressedError`.
 - Open PRs: none names `Object.assign` (`gh pr list`, titles and branch names, 2026-12-21).
 
-The operation is the walk CopyDataProperties already does in #8334 (own keys once, per key the descriptor, then
-[[Get]] where it is enumerable), with a throwing [[Set]] on the target in place of CreateDataProperty. Like the
-spread, it calls the program's getters and setters between realm operations, so it is written at the front end and
-not as a realm body.
+The operation is the walk CopyDataProperties does in #8334 (own keys once, per key the descriptor, then [[Get]]
+where it is enumerable), with a throwing [[Set]] on the target in place of CreateDataProperty.
+
+Design check (2026-12-22). A first version wrote the walk at the front end and recognised only the call form
+`Object.assign(…)` where the member folds; 7 of the 38 files then still failed, because the program reads `Object` as
+a value (`new Object()`) or uses a computed key, the fold is refused and the call goes through the function object.
+That shape was wrong. The realm's other native functions are legalization algorithms (`src/ir/program/`), reached by
+the direct call and by the realm's built-in caller alike, and that layer already has loops
+(`dynamic-index-loop.ts`), member access (`computedMemberAccess`, what Reflect.get and Reflect.set run) and the
+argument vector of a call through a value (`forEachArgument`). So `Object.assign` is one such algorithm, and the walk
+moves there for both operations. #8355 is not needed first.
 
 Where the change lives:
 
-- `src/ir/objects/copy-data-properties.ts`: the walk becomes `copyOwnEnumerable(builder, source, excluded, store)`.
-  `emitCopyDataProperties` passes the data-property define as its store; new `emitObjectAssign(builder, target,
-  sources)` does ToObject of the target with the existing `PREPARED_WITH_OBJECT` helper (TypeError for `undefined` and
-  `null`, a wrapper for a primitive) and passes the strict dynamic member write. No second loop.
-- `src/ir/realm/realm-static-call.ts`: `tryLowerRealmStaticCall` also recognises `Object.assign` (same receiver check,
-  through one `objectStaticCallName`), evaluates the arguments as it does for the native statics, and calls
-  `emitObjectAssign`. A spread argument is refused at build time, as for the other statics.
-- `src/ir/objects/source-plain-objects.ts`: a program with such a call holds objects and the Array family (the key
-  list), by the same `isObjectAssignCall`.
-
-Not in scope: `Object.assign` held as a value and called later (`var f = Object.assign`), which stays the realm's
-trap; the catalog row stays non-native for that reason.
+- `src/ir/program/dynamic-copy-properties.ts` (new): `copyOwnEnumerable(b, instr, source, excluded, store)`, the one
+  walk; `dynamicCopyDataProperties` (the helper of a spread and an object rest: define as the store) and
+  `objectAssign` (ToObject of the target, then each source with a throwing [[Set]] as the store; the sources are the
+  call's arguments or the caller vector's). `copySource` and `copySourceKeys` move here from
+  `dynamic-object-statics.ts` and stop being helper symbols.
+- `src/ir/objects/copy-data-properties.ts`: `emitCopyDataProperties` becomes one helper call
+  (`COPY_DATA_PROPERTIES_HELPER(target, source, ...excluded)`). The front-end walk of #8334 is deleted, with
+  `COPY_SOURCE_HELPER`, `COPY_SOURCE_KEYS_HELPER` and `emitCountingLoop` (its other user, `arrayRest`, is main's
+  text again).
+- `src/runtime/contracts/native-realm-catalog.ts`: `assign` joins `NATIVE_OBJECT_STATICS`, at the end.
+- `src/ir/program/dynamic-object-statics.ts`: `objectStatic` answers `assign` with `objectAssign`;
+  `objectStaticTest` takes the call, so the caller vector reaches it; `readsEveryArgument` tells the front end to
+  keep every argument (`tryLowerRealmStaticCall` drops those past a static's `length` otherwise).
+- `src/ir/program/dynamic-object-constructors.ts`: `toObjectOrThrow`, the ToObject the `with` receiver already had,
+  now also the target's.
+- `src/ir/objects/source-plain-objects.ts`: a program with the call holds the Array family (the key list).
 
 Acceptance:
 
-- Correctness: the 38 files re-measured; a regression sample of files that pass on main keeps every pass.
-- Code quality: one walk with two stores; no new legalization helper, no realm body, no host import; the receiver
-  check exists once.
+- Correctness: the 38 files re-measured; the regression lists of #8334 keep every pass.
+- Code quality: one walk with two stores, one implementation of `Object.assign` for both call forms; no realm body,
+  no host import; the front end holds no copy loop.
+
+## Result
+
+2026-12-22, branch on #8334's head fc4f85da6d, lock-free census of `test/built-ins/Object/assign`: 32 of 38 pass
+(5 on main a45100cc3f). The 6 that remain:
+
+| Files | Cause |
+| --- | --- |
+| 5 | A proxy source or target whose `ownKeys` trap must run: `call of a Proxy` (the realm has no `ownKeys` trap; the same gap as in #8334) |
+| 1 | A Symbol target: `no ToObject carrier for a symbol` (Symbol wrapper objects are not implemented) |
+
+A typed-array source copies no elements until `js.object.own-keys` lists them (found in the review of #8334, fixed
+on its branch).
+
+Regression lists, official runner (`scripts/run-test262-vitest.sh`, runs `20261222-012608` and, for 6 files that hit
+the compile timeout under load, a second run): the 261 object rest/spread files 252 pass as on #8334's head; the 852
+files that pass on main 851 (the same `built-ins/Proxy/revocable/name.js` timeout as on #8334's head; it passes in
+the census); the 205 computed-key files 136 as before; `built-ins/Object/assign` 32 of 38. No file that passed on
+#8334's head stopped passing; nothing outside these 1320 files was run.

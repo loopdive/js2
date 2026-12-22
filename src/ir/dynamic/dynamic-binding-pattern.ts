@@ -14,7 +14,6 @@ import type { BindingLeaf } from "../bindings/binding-pattern-plan.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
-import { emitCountingLoop } from "../control-flow/counting-loop.js";
 import { emitCopyDataProperties } from "../objects/copy-data-properties.js";
 import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import { createLiteralObject } from "../objects/literal-descriptors.js";
@@ -32,12 +31,7 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { lowerDynamicDefault } from "../functions/parameter-entry-bindings.js";
-import {
-  ARRAY_LITERAL_HELPER,
-  EVALUATED_KEY_HELPER,
-  PROPERTY_KEY_HELPER,
-  REALM_TYPE_ERROR,
-} from "../program/dynamic-realm-calls.js";
+import { ARRAY_LITERAL_HELPER, EVALUATED_KEY_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIfNullish } from "../realm/throw-type-error.js";
 
 const F64 = irVal({ kind: "f64" });
@@ -187,27 +181,38 @@ function arrayIteratorStep(array: IrValueId, done: number, index: IrValueId, bui
 function arrayRest(steps: PatternSteps, from: number, builder: IrFunctionBuilder): IrValueId {
   const zero = builder.emitConst({ kind: "f64", value: 0 }, F64);
   const rest = builder.emitCall(irRuntimeFuncRef(ARRAY_LITERAL_HELPER), [zero], irDynamic())!;
-  const position = (count: () => IrValueId) => () =>
-    builder.emitBinary("f64.add", count(), builder.emitConst({ kind: "f64", value: from }, F64), F64);
-  emitCountingLoop(
-    builder,
-    "__pattern_rest_count",
-    (count) => steps.step(position(count)),
-    (count) => {
-      const key = builder.emitDynToString(builder.emitBox(count(), irDynamic(JS_TAG_IDS.NumberF64)));
-      // Keep the index string and its conversion in one generator helper. Only the
-      // external reference needs to survive the iterator value read.
-      const keyRef = builder.emitCoerceToExternref(key);
-      const value = steps.value(position(count));
-      emitDefineDataProperty(
-        builder,
-        builder.emitCoerceToExternref(rest),
-        keyRef,
-        builder.emitCoerceToExternref(value),
-        FULL_DATA_DESCRIPTOR,
-      );
-    },
-  );
+  const count = builder.declareSlot("__pattern_rest_count", { kind: "f64" });
+  builder.emitSlotWrite(count, zero);
+  const position = () =>
+    builder.emitBinary(
+      "f64.add",
+      builder.emitSlotRead(count),
+      builder.emitConst({ kind: "f64", value: from }, F64),
+      F64,
+    );
+  let condValue!: IrValueId;
+  const cond = builder.collectBodyInstrs(() => {
+    condValue = steps.step(position);
+  });
+  const body = builder.collectBodyInstrs(() => {
+    const key = builder.emitDynToString(builder.emitBox(builder.emitSlotRead(count), irDynamic(JS_TAG_IDS.NumberF64)));
+    // Keep the index string and its conversion in one generator helper. Only the
+    // external reference needs to survive the iterator value read.
+    const keyRef = builder.emitCoerceToExternref(key);
+    const value = steps.value(position);
+    emitDefineDataProperty(
+      builder,
+      builder.emitCoerceToExternref(rest),
+      keyRef,
+      builder.emitCoerceToExternref(value),
+      FULL_DATA_DESCRIPTOR,
+    );
+  });
+  const update = builder.collectBodyInstrs(() => {
+    const one = builder.emitConst({ kind: "f64", value: 1 }, F64);
+    builder.emitSlotWrite(count, builder.emitBinary("f64.add", builder.emitSlotRead(count), one, F64));
+  });
+  builder.emitForLoop({ cond, condValue, body, update, loopLabel: builder.freshLoopLabel() });
   return rest;
 }
 
@@ -273,8 +278,6 @@ function objectRest(
   { builder }: DynamicPatternHost<unknown>,
 ): IrValueId {
   const rest = createLiteralObject(builder);
-  // The source's own keys are strings and Symbols, so each key read is compared as its property key.
-  const excluded = keys.map((key) => builder.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [key], irDynamic())!);
-  emitCopyDataProperties(builder, rest, source, excluded);
+  emitCopyDataProperties(builder, rest, source, keys);
   return builder.emitBox(rest, irDynamic());
 }

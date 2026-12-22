@@ -34,7 +34,6 @@ import {
 } from "../program/dynamic-value-kinds.js";
 import { parseRegExpLiteralText } from "../../shared/regexp-static.js";
 import {
-  isObjectAssignCall,
   nativeObjectStaticCall,
   objectTagCallReceiver,
   realmReceiverRead,
@@ -354,16 +353,14 @@ export function programObjects(
       if (read?.member !== undefined && OBJECT_STATIC_NAMES.includes(read.member)) staticValues.add(read.member);
     }
     const objectStatic = ts.isCallExpression(node) ? nativeObjectStaticCall(node, () => true)?.name : undefined;
-    const assigns = ts.isCallExpression(node) && isObjectAssignCall(node, () => true);
     present ||=
       ts.isObjectLiteralExpression(node) ||
       ts.isFunctionExpression(node) ||
       isFunctionLocalDeclaration(node) ||
       isClassDefinition(node) ||
-      objectStatic !== undefined ||
-      assigns;
+      objectStatic !== undefined;
     // Object.assign lists each source's own keys in a realm array, as a spread does.
-    if (ownKeyListOf("Object", objectStatic) !== undefined || assigns) realmFamilies.add("array");
+    if (ownKeyListOf("Object", objectStatic) !== undefined || objectStatic === "assign") realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
