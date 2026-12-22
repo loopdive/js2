@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { hasAsyncModifier } from "./promise-delay.js";
 import { ts } from "../../ts-api.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -71,3 +72,17 @@ export const isClassGeneratorMethod = (node: ts.Node): node is ts.MethodDeclarat
 /** (#8038) A sync `function*` declaration: a top-level one is a unit of its own, with a module home. */
 export const isSyncGeneratorDeclaration = (node: ts.Node): boolean =>
   ts.isFunctionDeclaration(node) && isSyncGeneratorFunction(node);
+
+/** The modifiers its `async` is one of keep a node that is not async from being narrowed away. */
+type AsyncFunction = ts.FunctionLikeDeclaration & { readonly modifiers: ts.NodeArray<ts.ModifierLike> };
+
+/**
+ * (#8333) An async function that is no generator: a declaration, expression, arrow or method whose call answers a
+ * promise, which the Prepared path admits as a function value over a coroutine (`generator-closures.ts`).
+ */
+export const isAsyncFunction = (node: ts.Node): node is AsyncFunction =>
+  ts.isFunctionLike(node) && !(node as ts.FunctionLikeDeclaration).asteriskToken && hasAsyncModifier(node);
+
+/** (#8330) An async generator: neither {@link isSyncGeneratorFunction} nor {@link isAsyncFunction} is one. */
+export const isAsyncGeneratorFunction = (node: ts.FunctionLikeDeclaration): boolean =>
+  node.asteriskToken !== undefined && hasAsyncModifier(node);
