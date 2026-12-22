@@ -182,14 +182,24 @@ a name the provided globals or `Object.prototype` hold (`Math`, `print`,
 `toString`); a read, or a strict write, of `name` or `length` while a sloppy
 write elsewhere may have created it and none has (a run-time abort).
 
-Measured on that review's fixes, branch merged with main 1182c0c7e6 (merge 57fa98b966):
+Measured with those fixes (2026-12-22, local box):
 
-- Cluster and neighbours, run `ures-m4` (three chunks, `ures-m4-results-c{0..2}.jsonl`,
-  2026-12-22): cluster **9 of 9**, neighbours **237 of 304**; no file changed its status
-  against run `ures-m3`.
-- 266 probe programs (the review's and this round's), main 1182c0c7e6 against the
-  branch through the Prepared entry, each compared with node: 65 → 174 agree, none that
-  agreed on main is lost, no compiler throw is left, and the one wrong answer
-  (`typeof Float16Array`, where node's realm holds the constructor) is main's too.
-- Unit tests: `issue-8403` 12/12; with the previous `script-var-properties.ts` the four
-  Annex B rows and the lib-name row fail.
+- Cluster and neighbours at d0addb040f (merged with main f1df84e337), run `ures-m5`
+  (`ures-m5-results-c{0..2}.jsonl`): cluster **9 of 9**, neighbours **237 of 304**; no file
+  changed its status against run `ures-m3`. Run `ures-m4`, on main 1182c0c7e6 before that
+  merge, gave the same statuses.
+- 266 probe programs (the review's and this round's), main 1182c0c7e6 against aad0e1bde4
+  (d0addb040f answers alike)
+  through the Prepared entry, each compared with node: 65 → 174 agree, none that agreed on
+  main is lost, no compiler throw is left, and the one wrong answer (`typeof Float16Array`,
+  where node's realm holds the constructor) is main's too.
+- JS-host lane: `scripts/byte-diff-corpus.mts --corpus sample` (`STRIDE=200`, 320 compiles
+  per tree), main 1182c0c7e6 against aad0e1bde4: IDENTICAL, 0 rows differ.
+- Unit tests at d0addb040f: `issue-8403` 12/12, `issue-7471-prepared-delete` 39/39,
+  `issue-7354-o5-for-in` 28/28, `issue-7932-prepared-arraybuffer-dataview` 6/6. With the
+  previous `script-var-properties.ts` the four Annex B rows and the lib-name row fail.
+  26 neighbouring files at aad0e1bde4: 19 pass whole; the other seven fail the same rows on
+  main 1182c0c7e6 (`issue-7354-g1-refusals-and-aborts` 1, `issue-7354-h2-script-binding-routes`
+  36, `issue-7354-h2-written-function-declarations` 2, `issue-7363-prepared-eval-refusal` 1,
+  `issue-7372-nested-script-var` 2, `issue-7372-undeclared-globals` 1,
+  `issue-8004-prepared-unbound-globals` 1).

@@ -3,9 +3,9 @@
 // #8403 — on the Prepared path a reference no scope binds resolves through the global environment (§9.1.1.4): a read
 // throws the ReferenceError, a sloppy write (an assignment, a `for (p in o)` head) creates the property of the global
 // object, `delete` is the global object's [[Delete]] (`true` while the property is absent), `typeof` is "undefined", and
-// a call or `new` of a name whose value is not callable (the global `undefined`) throws the TypeError. A host's global
-// the realm does not hold (`document`) is such a name. Node's answers come from a fresh realm, which has no host's
-// globals either.
+// `new` of the global `undefined` throws the TypeError, as a call of it does in a program that creates a function value
+// (elsewhere the call is refused by name). A host's global the realm does not hold (`document`, `name`) is such a name,
+// read or written. Node's answers come from a fresh realm, which has no host's globals either.
 import { it } from "vitest";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
