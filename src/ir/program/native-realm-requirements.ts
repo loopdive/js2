@@ -5,7 +5,11 @@ import {
   collectionSizeGetterId,
 } from "../../shared/contracts/keyed-collections.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
-import { AWAIT_FUNCTIONS, PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
+import {
+  AWAIT_FUNCTIONS,
+  KEYED_ELEMENT_FUNCTIONS,
+  PROMISE_ABSTRACT_FUNCTIONS,
+} from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./builtin-prototype-keys.js";
@@ -679,8 +683,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     pinned: pinnedMembers([OBJECT_PROTOTYPE]),
   },
   FUNCTION_FAMILY,
-  // (#8333) Await's closures, which only the start of an async function names.
-  { members: Object.values(AWAIT_FUNCTIONS).map(({ id }) => id), contracts: new Set(), base: [] },
+  // (#8333) Await's closures, which only the start of an async function names, and (#8586) the element functions only a
+  // keyed combinator does.
+  {
+    members: [AWAIT_FUNCTIONS, KEYED_ELEMENT_FUNCTIONS].flatMap((fns) => Object.values(fns).map(({ id }) => id)),
+    contracts: new Set(),
+    base: [],
+  },
 ];
 /**
  * (#7354 G1, #7350 B3a) The family members the realm holds, derived only from what the program's IR emitted: for each

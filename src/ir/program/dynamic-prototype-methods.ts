@@ -10,6 +10,7 @@ import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { AWAIT_ALGORITHMS } from "./dynamic-async-functions.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
+import { KEYED_ELEMENT_ALGORITHMS } from "./dynamic-promise-statics.js";
 import { bufferSlice } from "./dynamic-buffer-slice.js";
 import { dataViewMethod } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
@@ -434,6 +435,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     // (#8333) Await's closures, which the start of an async function creates.
     ...(holdsFamily(program, "asyncFunction")
       ? AWAIT_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {}))
+      : []),
+    // (#8586) The keyed combinators' element functions, which those create.
+    ...(holdsFamily(program, "promise") && holdsFamily(program, "keyedPromise")
+      ? KEYED_ELEMENT_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {}))
       : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {
       const native = nativeObjectStatic(value)?.name;

@@ -264,9 +264,6 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%PromiseCatchFinallyFunctions%",
       "%PromiseValueThunkFunctions%",
       "%PromiseThrowerFunctions%",
-      "%PromiseAllKeyedResolveElementFunctions%",
-      "%PromiseAllSettledKeyedResolveElementFunctions%",
-      "%PromiseAllSettledKeyedRejectElementFunctions%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
       "%RegExp.prototype.exec%",
@@ -426,6 +423,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get TypedArray[@@species]%",
       "%AwaitFulfilledFunctions%",
       "%AwaitRejectedFunctions%",
+      "%PromiseAllKeyedResolveElementFunctions%",
+      "%PromiseAllSettledKeyedResolveElementFunctions%",
+      "%PromiseAllSettledKeyedRejectElementFunctions%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

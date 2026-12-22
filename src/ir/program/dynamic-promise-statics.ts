@@ -19,10 +19,12 @@
  * (`js.object.promise-record-set`).
  */
 import {
+  KEYED_COMBINATORS,
+  KEYED_ELEMENT_FUNCTIONS,
   NATIVE_PROMISE_STATICS,
   PROMISE_ABSTRACT_FUNCTIONS,
   PROMISE_STATE,
-  type PromiseAbstractFunction,
+  type AbstractFunction,
 } from "../../shared/contracts/promise-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
@@ -273,7 +275,7 @@ type Handler =
   | "resolve"
   | "reject"
   | {
-      readonly kind: PromiseAbstractFunction;
+      readonly fn: AbstractFunction;
       readonly settled?: readonly [status: string, key: string];
       /** (#8096) Its last call rejects with an AggregateError of the values instead of resolving with them. */
       readonly aggregate?: true;
@@ -290,31 +292,35 @@ interface Combinator {
 }
 
 const COMBINATORS: Readonly<Record<CombinatorName, Combinator>> = {
-  all: { visit: forEachIterated, handlers: [{ kind: "allResolveElement" }, "reject"], collection: LIST },
+  all: {
+    visit: forEachIterated,
+    handlers: [{ fn: PROMISE_ABSTRACT_FUNCTIONS.allResolveElement }, "reject"],
+    collection: LIST,
+  },
   allKeyed: {
     visit: forEachEnumerableOwn,
-    handlers: [{ kind: "allKeyedResolveElement" }, "reject"],
+    handlers: [{ fn: KEYED_ELEMENT_FUNCTIONS.allKeyedResolveElement }, "reject"],
     collection: KEYED,
   },
   allSettled: {
     visit: forEachIterated,
     handlers: [
-      { kind: "allSettledResolveElement", settled: FULFILLED },
-      { kind: "allSettledRejectElement", settled: REJECTED },
+      { fn: PROMISE_ABSTRACT_FUNCTIONS.allSettledResolveElement, settled: FULFILLED },
+      { fn: PROMISE_ABSTRACT_FUNCTIONS.allSettledRejectElement, settled: REJECTED },
     ],
     collection: LIST,
   },
   allSettledKeyed: {
     visit: forEachEnumerableOwn,
     handlers: [
-      { kind: "allSettledKeyedResolveElement", settled: FULFILLED },
-      { kind: "allSettledKeyedRejectElement", settled: REJECTED },
+      { fn: KEYED_ELEMENT_FUNCTIONS.allSettledKeyedResolveElement, settled: FULFILLED },
+      { fn: KEYED_ELEMENT_FUNCTIONS.allSettledKeyedRejectElement, settled: REJECTED },
     ],
     collection: KEYED,
   },
   any: {
     visit: forEachIterated,
-    handlers: ["resolve", { kind: "anyRejectElement", aggregate: true }],
+    handlers: ["resolve", { fn: PROMISE_ABSTRACT_FUNCTIONS.anyRejectElement, aggregate: true }],
     collection: LIST,
   },
   race: { visit: forEachIterated, handlers: ["resolve", "reject"] },
@@ -330,7 +336,7 @@ function handlerOf(
 ): { readonly value: IrValueId; readonly instrs: IrInstr[] } {
   if (typeof handler === "string") return capabilityOf(b, capability, handler);
   const fn = b.fresh();
-  return { value: fn, instrs: promiseFunction(b, instr, handler.kind, [record], fn) };
+  return { value: fn, instrs: promiseFunction(b, instr, handler.fn, [record], fn) };
 }
 
 /**
@@ -510,7 +516,18 @@ const STATIC_ALGORITHMS: Readonly<Record<Static, Algorithm>> = {
   withResolvers,
 };
 
-/** The statics' algorithms and the element functions'. */
+/** The [[Call]]s of the element functions of the combinators `names`. */
+const elementAlgorithms = (names: readonly CombinatorName[]): readonly PromiseAlgorithm[] =>
+  names.flatMap((name) => {
+    const { handlers, collection } = COMBINATORS[name];
+    return handlers.flatMap((handler) =>
+      typeof handler === "string" || collection === undefined
+        ? []
+        : [{ id: handler.fn.id, algorithm: elementFunction(handler, collection) }],
+    );
+  });
+
+/** The statics' algorithms and the iterating combinators' element functions'. */
 export const PROMISE_STATIC_ALGORITHMS: readonly PromiseAlgorithm[] = [
   ...NATIVE_PROMISE_STATICS.map(
     (name): PromiseAlgorithm => ({
@@ -520,11 +537,8 @@ export const PROMISE_STATIC_ALGORITHMS: readonly PromiseAlgorithm[] = [
       algorithm: STATIC_ALGORITHMS[name],
     }),
   ),
-  ...Object.values(COMBINATORS).flatMap(({ handlers, collection }) =>
-    handlers.flatMap((handler): PromiseAlgorithm[] =>
-      typeof handler === "string" || collection === undefined
-        ? []
-        : [{ id: PROMISE_ABSTRACT_FUNCTIONS[handler.kind].id, algorithm: elementFunction(handler, collection) }],
-    ),
-  ),
+  ...elementAlgorithms(["all", "allSettled", "any"]),
 ];
+
+/** (#8586) The keyed combinators' element functions, for a program that names one (`RealmFamily` `keyedPromise`). */
+export const KEYED_ELEMENT_ALGORITHMS = elementAlgorithms(KEYED_COMBINATORS);

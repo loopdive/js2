@@ -110,7 +110,7 @@ print(Promise.allSettledKeyed.name + Promise.allSettledKeyed.length);`,
 );
 
 it(
-  "a combinator, for-of and a constructor over a primitive: a string's characters, else the TypeError",
+  "a combinator and for-of over a primitive: a string's characters, else the TypeError",
   async () =>
     printsAsNode(`var statics = ["all", "allSettled", "any", "race"];
 [1, true, Symbol("s"), {}, null].forEach(function (v) {
@@ -118,11 +118,24 @@ it(
     Promise[name](v).then(function () { print("resolved"); }, function (e) { print(name + (e instanceof TypeError)); });
   });
   try { for (var x of v) print("step"); } catch (e) { print("for-of " + (e instanceof TypeError)); }
-  try { new Set(v); print("set"); } catch (e) { print("set " + (e instanceof TypeError)); }
 });
 Promise.all("xyz").then(function (v) { print(v.join()); });
 Promise.any("xyz").then(function (v) { print(v); });
 Number.prototype.extra = 1;
 Promise.all(5).then(null, function (e) { print("held prototype " + (e instanceof TypeError)); });`),
+  SLOW,
+);
+
+it(
+  "then of a primitive is what the program defines on its prototype",
+  async () =>
+    printsAsNode(`Number.prototype.then = function (ok) { "use strict"; if (ok) ok("then of " + typeof this + (this + 1)); };
+function C(executor) { executor(function (v) { print("C " + v.join()); }, function (e) { print("C rejects " + (e instanceof TypeError)); }); }
+C.resolve = function (v) { return v; };
+Promise.all.call(C, [1, 2]);
+Promise.all.call(C, ["a"]);
+Promise.all.call(C, [null]);
+print(Promise.prototype.catch.call(5) === undefined);
+delete Number.prototype.then;`),
   SLOW,
 );

@@ -14,6 +14,8 @@ import {
   NATIVE_PROMISE_METHODS,
   NATIVE_PROMISE_STATICS,
   AWAIT_FUNCTIONS,
+  KEYED_COMBINATORS,
+  KEYED_ELEMENT_FUNCTIONS,
   PROMISE_ABSTRACT_FUNCTIONS,
   PROMISE_FAMILY,
 } from "../../shared/contracts/promise-members.js";
@@ -1074,14 +1076,8 @@ const arrayMethods: readonly Method[] = (
 /** Own read-only key installed by the realm for sloppy plain functions. */
 export const SLOPPY_FUNCTION_OWN_CALLER_KEY = "caller";
 
-/** (#8586) await-dictionary's Promise statics and their element functions: newer than the Promise family's selectors. */
-const KEYED_COMBINATOR_IDS: readonly string[] = [
-  ...(["allKeyed", "allSettledKeyed"] as const).map((name) => realmMethodId("Promise", name)),
-  ...(["allKeyedResolveElement", "allSettledKeyedResolveElement", "allSettledKeyedRejectElement"] as const).map(
-    (kind) => PROMISE_ABSTRACT_FUNCTIONS[kind].id,
-  ),
-];
-
+/** (#8586) Newer than the Promise family's selectors, so theirs are appended. */
+const KEYED_COMBINATOR_IDS: readonly string[] = KEYED_COMBINATORS.map((name) => realmMethodId("Promise", name));
 const originalValueIntrinsics: readonly string[] = [
   ...NATIVE_OBJECT_PROTOTYPE_METHODS.map((name) => realmMethodId("Object.prototype", name)),
   ...ES5_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
@@ -1958,9 +1954,10 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ),
     ...typedArrayRows(),
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
-    // (#8136) Last, so no earlier row moves; (#8333) Await's closures after it, alike.
+    // (#8136) Last, so no earlier row moves; (#8333) Await's closures and (#8586) the keyed combinators' after it, alike.
     ...intlRows(),
     ...abstractFunctionRows(AWAIT_FUNCTIONS, "Await"),
+    ...abstractFunctionRows(KEYED_ELEMENT_FUNCTIONS, "Promise"),
   ]);
   return rows.map((row) => ({
     ...row,
@@ -2070,6 +2067,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...Object.values(AWAIT_FUNCTIONS).map(({ id }) => id),
   // (#8586) Appended, so no earlier selector moves.
   ...KEYED_COMBINATOR_IDS,
+  ...Object.values(KEYED_ELEMENT_FUNCTIONS).map(({ id }) => id),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

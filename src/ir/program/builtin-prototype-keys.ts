@@ -240,13 +240,15 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * `arrayIterator`: %ArrayIteratorPrototype%'s, held where an array or TypedArray program names a method creating one.
  * (#8126) `collectionIterator`: %MapIteratorPrototype%'s and %SetIteratorPrototype%'s, held where a collection
  * program names one or iterates. (#8129) `stringIterator`: %StringIteratorPrototype%'s, held where a string may be
- * iterated. (#8333) `asyncFunction`: Await's closures', held where the program has an async function.
+ * iterated. (#8333) `asyncFunction`: Await's closures', held where the program has an async function. (#8586)
+ * `keyedPromise`: the keyed Promise combinators' element functions', held where a Promise program names one of those.
  */
 export type RealmFamily =
   | keyof RealmFamilyNames
   | RealmObject["family"]
   | "generator"
   | "asyncFunction"
+  | "keyedPromise"
   | IteratorObjectFamily;
 /**
  * (#8157) The getters whose algorithms the realm runs natively (`NativeBuiltinFunctionDependencies.algorithms`), by

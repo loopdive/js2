@@ -43,9 +43,38 @@ runner reports them as standard.
   records and element functions are the same for both. `withResolvers` stands beside `reject`.
 - `src/ir/program/dynamic-own-properties.ts`: the visit of an object's own enumerable properties, with the signature of
   `forEachIterated`, so the shared shape takes either.
-- The five new ids are appended to the realm's selectors, so no earlier selector moves.
+- `src/ir/program/dynamic-promise-capability.ts`: Invoke(value, "then") of a primitive reads what the program defines on
+  the prototype the primitive reads through, instead of the run-time abort.
+- `src/ir/objects/source-plain-objects.ts`: the statics that iterate their first argument become one table with the
+  combinators in it, so `Promise.all("ab")` finds the String iterator.
+- The keyed combinators' element functions are rows of their own, which only a program that names one of the two holds,
+  as Await's closures are. The five new ids are appended to the realm's selectors, so no earlier selector moves.
 
 ### Quality criterion
 
 One combinator, one element record and one element function for all six; no arm copied for the keyed ones.
 
+## Result
+
+2026-12-22, `scripts/ir-census/prepared-census.mts --harness real`; the base is PR 8447's branch with main `71ede5c91a`.
+
+| Files | Base | This branch | with PR 8480 (#8414) merged in |
+| --- | --- | --- | --- |
+| `allKeyed`, `allSettledKeyed` (89) | 0 | 31 | 79 |
+| the other Promise files that did not pass on main (105) | 38 | 49 | 52 |
+| control set of passing Promise files (165) | 165 | 165 | not run |
+
+Most keyed files include `asyncHelpers.js`, which asks whether the global object owns `$DONE`; that lookup is #8414.
+
+What the rest needs: `class … extends Promise` or `Error` (#8167), `Reflect.construct` of a built-in, a BigInt literal,
+`eval` as a value, a proxy as the argument of a keyed combinator, `==` on operands of any type (`promiseHelper.js`),
+and `$262.createRealm`.
+
+Bytes: nine programs without a Promise compile to the same bytes. A program with one grows by about 1.7 kB (1.6 to 1.8
+percent), the two new members of the Promise constructor, which is held whole.
+
+## Limits
+
+- A proxy as the argument of `allKeyed` or `allSettledKeyed` is the named run-time abort: the realm has no
+  `[[OwnPropertyKeys]]` of a proxy.
+- The keyed combinators are a proposal; the steps are those the test262 files quote.

@@ -24,6 +24,7 @@ import {
   argumentOf,
   callbackCall,
   getNamed,
+  namedKey,
   realmCall,
   typeErrorAnswer,
   vectorOf,
@@ -142,18 +143,27 @@ export function capabilityExecutor(
 }
 
 /**
- * Whether no primitive's `then` can be set in this program: it obtains no realm object a primitive reads through
- * (`primitiveBase`), and pristine Object.prototype and wrapper prototypes own no `then`.
+ * Get(`receiver`, "then") of a primitive: what the program defines on the realm object each kind reads through
+ * (`primitiveBase`), as pristine Object.prototype and wrapper prototypes own no `then`. `undefined` where no kind of
+ * `receiver` has such an object, so none has a `then`.
  */
-const primitivesLackThen = (b: ObjectStaticBuilders): boolean =>
-  Object.entries(MEMBER_ACCESS_ARM).every(
-    ([kind, arm]) => arm !== "primitive" || primitiveBase(b.memberAccess, kind as CarrierKind) === undefined,
-  );
+function thenOfPrimitive(b: ObjectStaticBuilders, instr: IrInstr, receiver: IrValueId): Arm | undefined {
+  const kinds = b.kinds.kindsOf(receiver).filter((kind) => MEMBER_ACCESS_ARM[kind] === "primitive");
+  const base = (kind: CarrierKind) => primitiveBase(b.memberAccess, kind);
+  if (kinds.every((kind) => base(kind) === undefined)) return undefined;
+  const { key, instrs } = namedKey(b, "then");
+  const read = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
+    const [id, prototype] = [base(kind), b.fresh()];
+    return id === undefined
+      ? [b.intrinsic(instr, "js.value.undefined", [], r)]
+      : [...b.realmIntrinsic(id, prototype), realmCall("js.object.get", [prototype, key, receiver], r)];
+  };
+  return (r) => [...instrs, ...b.kindChain(instr, receiver, r, read, kinds, CARRIER)];
+}
 
 /**
  * Invoke(`receiver`, "then", `args`) (§7.3.20) into `result`, for `method`. GetV's ToObject throws for `undefined` and
- * `null`; another primitive's `then` is `undefined`, Call's TypeError, where the program cannot set one
- * ({@link primitivesLackThen}), else the run-time abort.
+ * `null`; a primitive without a `then` ({@link thenOfPrimitive}) is Call's TypeError.
  */
 export function invokeThen(
   b: ObjectStaticBuilders,
@@ -163,14 +173,15 @@ export function invokeThen(
   args: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
-  const then = b.fresh();
+  const [then, inherited] = [b.fresh(), b.fresh()];
   const read = getNamed(b, receiver, "then", then);
   const object = holdsObject(b, instr, receiver);
   const nullish = b.holds(instr, receiver, ["undefined", "null"]);
   const invoke: Arm = (r) => [...read.instrs, read.get, ...callbackCall(b, instr, method, then, receiver, args, r)];
-  const primitiveThen: Arm = primitivesLackThen(b)
-    ? (s) => typeErrorAnswer(b, instr, `${method}: the value's then is not a function`, s)
-    : (s) => b.abort(instr, `${method} on a primitive`, s);
+  const readInherited = thenOfPrimitive(b, instr, receiver);
+  const primitiveThen: Arm = readInherited
+    ? (r) => [...readInherited(inherited), ...callbackCall(b, instr, method, inherited, receiver, args, r)]
+    : (r) => typeErrorAnswer(b, instr, `${method}: the value's then is not a function`, r);
   const primitive: Arm = (r) => [
     ...nullish.instrs,
     b.branch(nullish.cond, (s) => typeErrorAnswer(b, instr, TO_OBJECT, s), primitiveThen, r, CARRIER),
