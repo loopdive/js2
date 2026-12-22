@@ -906,6 +906,7 @@ function receiverBindings(
   readonly observesNewTarget: boolean;
   readonly coercesReceiver: boolean;
 } {
+  const receiverFreeEval = new Set([...(code.syntaxErrorEvalSites ?? []), ...(code.privateEvalSites?.keys() ?? [])]);
   const checksEval =
     (code.completionSources?.size ?? 0) > 0 ||
     (literalEvalSites(code).length > 0 &&
@@ -930,7 +931,7 @@ function receiverBindings(
         !code.isolatedEvalOwners?.has(node) &&
         functionCodeStrict !== true &&
         readsAmbientThisGlobal(node) &&
-        ownThisEscapes(node, GLOBAL_ALIASES, code.syntaxErrorEvalSites, code.evalCalls);
+        ownThisEscapes(node, GLOBAL_ALIASES, receiverFreeEval, code.evalCalls);
     }
     ts.forEachChild(node, visit);
   };

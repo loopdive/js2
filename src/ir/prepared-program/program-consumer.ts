@@ -111,7 +111,7 @@ import { numberFormatRadixSupportDeclarations } from "../program/formatter-suppo
 import { prepareIrRuntimeManifest } from "../intrinsic-support.js";
 import type { PreparedIrRuntimeManifest, PreparedIrFunction } from "../runtime/contracts/prepared.js";
 import { compareNativeResourceDeclarationShape } from "../../backend/wasmgc/resources/native-resource-declarations.js";
-import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
+import { indexPhysicalTypes, physicalTypeDefinition } from "../../wasm/physical/type-layout.js";
 import {
   reserveNativeVectorHelper,
   fillNativeVectorHelper,
@@ -872,7 +872,7 @@ function fillFormatterSupport(
     wasmValueTypeConverter("wasmgc", supportResolver, body.name),
   );
   const reserved = pack.functions["radix-body"];
-  const signature = indexPhysicalTypes(module.types).entries[reserved.object.typeIdx]?.definition;
+  const signature = physicalTypeDefinition(module.types, reserved.object.typeIdx);
   if (
     !signature ||
     signature.kind !== "func" ||

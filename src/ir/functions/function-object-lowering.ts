@@ -11,7 +11,11 @@ import { planRegExpLineTerminatorRange } from "../analysis/regexp-line-terminato
 import { lowerRegExpLineTerminatorRange, regexpBooleanProbe } from "../regexp/regexp-range-test-lowering.js";
 import { lowerRegExpLiteralReplaceNoMatch } from "../regexp/regexp-literal-replace-lowering.js";
 import { asciiPrefixMethodIdentity } from "../analysis/ascii-prefix-loop.js";
-import { NATIVE_STRING_METHOD_NAMES } from "../program/builtin-prototype-keys.js";
+import {
+  NATIVE_STRING_METHOD_NAMES,
+  REGEXP_EXEC_METHOD,
+  REGEXP_TEST_METHOD,
+} from "../program/builtin-prototype-keys.js";
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
 import { ts } from "../../ts-api.js";
 import { isSyncGeneratorFunction } from "../async/generator-selection.js";
@@ -292,7 +296,10 @@ export function primitiveRealmMethodCall(
       checker !== undefined && (checker.getTypeAtLocation(access.expression).flags & ts.TypeFlags.NumberLike) !== 0
     );
   }
-  if (!NATIVE_STRING_METHOD_NAMES.has(method) || !checker) return false;
+  // A RegExp method can be installed on a primitive's prototype. Read the
+  // live property and preserve the original receiver for the ordinary call.
+  const regexpMethod = method === REGEXP_EXEC_METHOD || method === REGEXP_TEST_METHOD;
+  if (!checker || (!regexpMethod && !NATIVE_STRING_METHOD_NAMES.has(method))) return false;
   // The new primitive-receiver route can run only the realm's default Unicode mapping.
   // Stored methods and dynamic receivers already use identity dispatch, whose runtime guard
   // distinguishes the omitted locale from an explicit locale that needs Intl.
