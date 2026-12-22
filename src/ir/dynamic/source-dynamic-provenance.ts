@@ -72,7 +72,7 @@ export interface SourceDynamicProvenance {
  * `parameterIsDynamic` the parameter contract.
  */
 export function sourceDynamicProvenance(
-  { checker, oracle }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle },
+  { checker, oracle = checkerOracleOf(checker) }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle },
   startupSources: readonly ts.SourceFile[],
   pristine: (identifier: ts.Identifier) => boolean,
   dynamicCarrier: boolean,
@@ -116,14 +116,16 @@ export function sourceDynamicProvenance(
   // A later assignment of another JavaScript type retypes the binding: the resolver's own verdict, asked of its oracle.
   const storesCarry = (declaration: ts.VariableDeclaration): boolean => {
     if (
-      heterogeneousAssignmentRetypesModuleBinding(oracle ?? checker, declaration) ||
+      heterogeneousAssignmentRetypesModuleBinding(oracle, declaration) ||
       (ts.isIdentifier(declaration.name) &&
         annexBWritesScriptBinding(declaration.getSourceFile(), declaration.name.text))
     )
       return true;
     return answeringOwnStores(
       declaration,
-      () => scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true,
+      () =>
+        (scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true) ||
+        (declaration.initializer !== undefined && walk(declaration.initializer, "may-carry")),
     );
   };
   const classify = irOwnedScriptVarHome(
@@ -137,7 +139,7 @@ export function sourceDynamicProvenance(
     once(homes, declaration, "dynamic", () => classify(declaration));
   const locals = sourceDynamicLocals(
     checker,
-    oracle ?? checkerOracleOf(checker),
+    oracle,
     dynamicCarrier,
     (initializer) => walk(initializer, "in-function"),
     (write) => storeCarries(write, "in-function"),
