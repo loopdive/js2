@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7932) The bodies of the realm's buffer family (§25.1, §25.3). An ArrayBuffer, (#8365) a SharedArrayBuffer (§25.2), a
- * DataView and (#7978) a TypedArray are one carrier, an ordinary object with five more fields ({@link BUFFER_FIELD}):
- * the bytes, the viewed buffer (null for a buffer itself), the view's window on the bytes and a TypedArray's element
- * type. No buffer is resized on this path, so a view shares its buffer's byte array for its lifetime; (#8168)
- * DetachArrayBuffer clears the ArrayBuffer's bytes, and a view reads that through its viewed buffer ({@link viewDetached}). The brand in the
- * object's flags tells them apart. A TypedArray's own bodies are `realm-typed-array-bodies.ts`.
+ * (#7932) The bodies of the realm's buffer family (§25.1, §25.3). An ArrayBuffer, (#8365) a SharedArrayBuffer
+ * (§25.2), a DataView and (#7978) a TypedArray are one carrier, an ordinary object with five more fields
+ * ({@link BUFFER_FIELD}): the bytes, the viewed buffer (null for a buffer itself), the view's window on the bytes and a
+ * TypedArray's element type. No buffer is resized on this path, so a view shares its buffer's byte array for its
+ * lifetime; (#8168) DetachArrayBuffer clears the ArrayBuffer's bytes, and a view reads that through its viewed buffer
+ * ({@link viewDetached}). The brand in the object's flags tells them apart. A TypedArray's own bodies are
+ * `realm-typed-array-bodies.ts`.
  *
  * The caller has run every step that can call the program (ToNumber, ToBoolean, RequireInternalSlot of a method's
  * receiver); these bodies own the steps on the slots, and throw the RangeErrors of ToIndex and of a window past its

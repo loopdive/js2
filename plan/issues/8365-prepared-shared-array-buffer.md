@@ -1,10 +1,11 @@
 ---
 id: 8365
 title: "Prepared: SharedArrayBuffer beside ArrayBuffer, and views over it (ES2017)"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 feasibility: medium
@@ -61,7 +62,7 @@ and the bodies that read it (`readBits`, `writeBits`), not in the IR.
 
 | Module | Change |
 | --- | --- |
-| `realm-buffer-family.ts` | `SHARED_BUFFER_CONSTRUCTORS`, its accessor `byteLength`, its one contract `js.object.create-shared-array-buffer`, its row ids |
+| `realm-buffer-family.ts` | `SHARED_BUFFER_CONSTRUCTORS`, its accessor `byteLength`, its row ids; each constructor's creation contract, in one table |
 | `native-realm-catalog.ts` | one `bufferRows` call, the brand bit, the `slice` member, selectors appended at the end |
 | `realm-species.ts` | `SharedArrayBuffer` has a `get [Symbol.species]` |
 | `realm-buffer-bodies.ts` | the ArrayBuffer creation body takes which of the two it allocates |
@@ -69,6 +70,9 @@ and the bodies that read it (`readBits`, `writeBits`), not in the IR.
 | `native-realm-requirements.ts` | the family entry of the buffers becomes a function of its constructors, used twice |
 | `dynamic-buffer.ts`, `dynamic-buffer-slice.ts` | `new` and `slice` take the byte buffer they serve (brand, creation contract, name) from one table |
 | `dynamic-buffer.ts`, `dynamic-typed-array.ts` | "is this a buffer" asks one function, which adds the shared brand where the program holds the family |
+| `builtin-prototype-keys.ts`, `source-plain-objects.ts` | the family `sharedBuffer`, which brings `buffer` |
+| `dynamic-object-tag.ts`, `dynamic-prototype-methods.ts`, `dynamic-realm-construction.ts`, `realm-static-call.ts` | the constructor's name beside `ArrayBuffer`'s in the tables that list the constructors |
+| `manifest.ts`, `ordinary-object-callables.ts`, `native-realm.ts` | the new contract, its signature and its binding |
 
 No new module, no copy of a body. The growable form (`maxByteLength`, `grow`, `growable`; ES2024) is not part of this:
 `grow` is absent, as `ArrayBuffer.prototype.resize` is, and the two accessors are listed as not modelled.
@@ -81,3 +85,32 @@ No new module, no copy of a body. The growable form (`maxByteLength`, `grow`, `g
   with a species, the TypeErrors of a wrong receiver both ways, and views over a shared buffer.
 - Quality: no body and no lowering arm exists twice for the two buffers; a program without `SharedArrayBuffer` compiles
   to the same bytes as on main.
+
+## Result
+
+2026-12-22, commit 387d30a5 (main acd4c561 with this change), official runner, `TEST262_COMPILER_PATH=ir`, standalone,
+test262 b363f29d3c43. The 133 ES2017 files outside `built-ins/Atomics/`:
+
+| | main eb67fb97 | this change |
+| --- | --- | --- |
+| pass | 0 | 122 |
+| fail | 133 | 11 |
+
+The run used 2 workers and a compile limit of 90 s. A file with the harness's `testTypedArray.js` takes 10 to 20 s to
+compile on this machine, with an ArrayBuffer as with a shared one; two of the four `TypedArray/prototype/set` files take
+31 s, ran past the default limit of 30 s under load and pass on their own.
+
+The 11 that do not pass:
+
+| Files | Blocker |
+| --- | --- |
+| 6 | `Reflect.construct` of a buffer constructor with another `newTarget` (`DataView/custom-proto-access-throws-sab.js`, `DataView/custom-proto-if-not-object-fallbacks-to-default-prototype-sab.js`, `DataView/custom-proto-if-object-is-used-sab.js`, `SharedArrayBuffer/prototype-from-newtarget.js`, `newtarget-prototype-is-not-object.js`, `data-allocation-after-object-creation.js`), and their ArrayBuffer and DataView siblings alike |
+| 3 | a second realm (`$262.createRealm`; `proto-from-ctor-realm*.js`) |
+| 2 | `class extends SharedArrayBuffer` (#8167) |
+
+Byte identity: `scripts/prepared-byte-identity.mts` over its 805 programs answers the same on main 66092419 and on this
+branch merged with it. The 209 Atomics files stop at the missing `Atomics` still (#8540).
+
+Not modelled, and a run-time abort as before: a `slice` whose species is the other buffer's constructor
+(`shared.constructor = ArrayBuffer`), where the specification throws the TypeError of a wrong result. The realm aborts
+alike on `Map` or `Array` as an ArrayBuffer's species, for it constructs few built-ins through a value.
