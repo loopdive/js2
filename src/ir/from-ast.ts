@@ -115,6 +115,7 @@ import {
   nullComparisonFolds,
   undefinedCompareOperandAdmissible,
   nullishLeftAdmissible,
+  nullishLeftDecides,
   nullValueAdmissible,
   numberCompoundBinaryOperator,
   compoundStepOperator,
@@ -462,7 +463,7 @@ import {
 } from "../shared/var-declaration-lists.js";
 import { closedWithEnvironment } from "./lowering/with-statement.js";
 import * as objectEnvironments from "./lowering/object-environment.js";
-import { emitLogicalSelect, literalLogicalTruth } from "./control-flow/logical-select.js";
+import { emitLogicalSelect, emitNullishTest, literalLogicalTruth } from "./control-flow/logical-select.js";
 import { isRepeatedVarBinding } from "./functions/function-local-var.js";
 import { objectIntegrityCallFold } from "./objects/object-integrity.js";
 import { thenArmTerminates } from "./functions/function-body-shape.js";
@@ -14800,16 +14801,15 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   const preparedConcat = lowerPreparedAsyncConcat(expr, cx);
   if (preparedConcat !== null) return preparedConcat;
 
-  // IR-native nullish short-circuit for matching reference-shaped arms;
+  // The ordinary pipeline has `??` for matching reference-shaped arms only;
   // lowerNullish rejects non-reference or mismatched operands.
-  if (op === ts.SyntaxKind.QuestionQuestionToken) {
-    return lowerNullish(expr, cx, hint);
-  }
+  const isNullish = op === ts.SyntaxKind.QuestionQuestionToken;
+  if (isNullish && !functionObjects.onPreparedDynamicLane(cx.resolver)) return lowerNullish(expr, cx, hint);
 
-  // Short-circuit && / || through IrInstrIf before eager operand lowering:
-  // the RHS runs only on the branch that needs it (#1820).
-  if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken) {
-    return lowerLogicalAndOr(expr, op, cx, hint);
+  // Short-circuit && / || / ?? through IrInstrIf before eager operand lowering:
+  // the RHS runs only on the branch that needs it (#1820, #8384).
+  if (isNullish || op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken) {
+    return lowerShortCircuit(expr, op, cx, hint);
   }
 
   if (op === ts.SyntaxKind.InstanceOfKeyword) return lowerInstanceOf(expr, cx);
@@ -15285,7 +15285,8 @@ function numberOperandSource(right: ts.Expression | null, op: NumberBinaryOperat
 }
 
 /**
- * Lower `lhs ?? rhs` (nullish coalescing) IR-natively.
+ * Lower `lhs ?? rhs` (nullish coalescing) IR-natively in the ordinary pipeline; the Prepared one has every operand
+ * type ({@link lowerShortCircuit}).
  *
  * Semantics: evaluate `lhs`; if it is `null` OR `undefined`, the result is
  * `rhs`, else `lhs`. IR Phase 1 has no nullable-union ValType, so the only
@@ -15356,7 +15357,7 @@ function lowerNullish(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): Ir
 }
 
 /**
- * #1820 — short-circuiting lowering for `&&` / `||`.
+ * #1820 — short-circuiting lowering for `&&` / `||`, and (#8384) for `??` on the Prepared path.
  *
  * The previous lowering eagerly evaluated both operands and combined them with
  * `i32.and` / `i32.or`, running the right operand unconditionally. JS requires
@@ -15364,32 +15365,38 @@ function lowerNullish(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): Ir
  * the result:
  *   - `a && b` → if `a` is truthy yield `b`, else yield `a` (the falsy value).
  *   - `a || b` → if `a` is truthy yield `a`, else yield `b`.
+ *   - `a ?? b` → if `a` is `undefined` or `null` yield `b`, else yield `a`.
  *
  * Keep a common operand representation where possible. A mixed value join
  * boxes its operands. The right operand runs only in its selected branch.
  */
-function lowerLogicalAndOr(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: LowerCtx, hint?: IrType): IrValueId {
+function lowerShortCircuit(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: LowerCtx, hint?: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
-    return withNodeSourceSite(cx, expr, () => lowerLogicalAndOr(expr, op, cx, hint));
-  const isAnd = op === ts.SyntaxKind.AmpersandAmpersandToken;
-  const opName = isAnd ? "&&" : "||";
+    return withNodeSourceSite(cx, expr, () => lowerShortCircuit(expr, op, cx, hint));
+  const isNullish = op === ts.SyntaxKind.QuestionQuestionToken;
+  const rightWhenHeld = op !== ts.SyntaxKind.BarBarToken;
+  const opName = ts.tokenToString(op)!;
 
-  const booleanPosition = hint !== undefined && asVal(hint)?.kind === "i32";
+  // The truth of an operand decides `&&` and `||`, so there it can stand for the operand; it does not decide `??`.
+  const booleanPosition = !isNullish && hint !== undefined && asVal(hint)?.kind === "i32";
   const truth = (value: IrValueId, operand: ts.Expression, ctx: LowerCtx): IrValueId =>
     lowerToBooleanForCondition(value, operand, ctx) ??
     demoteToLegacy(
       "logical-value-unsupported",
       `ir/from-ast: operator '${opName}' cannot test this operand in ${cx.funcName}`,
     );
-  const constant = literalLogicalTruth(peelParensExpr(expr.left));
+  const carrier = (value: IrValueId, operand: ts.Expression, side: "left" | "right", ctx: LowerCtx): IrValueId =>
+    functionObjects.logicalOperandCarrier(value, operand, side, opName, functionObjectLoweringHost(ctx));
+  const constant = isNullish ? undefined : literalLogicalTruth(peelParensExpr(expr.left));
   if (constant !== undefined) {
-    const arm = constant === isAnd ? expr.right : expr.left;
+    const arm = constant === rightWhenHeld ? expr.right : expr.left;
     const value = lowerExpr(arm, cx, irDynamic());
     return booleanPosition ? truth(value, arm, cx) : value;
   }
   const lhs = lowerExpr(expr.left, cx, irDynamic());
   const lhsType = cx.builder.typeOf(lhs);
-  const cond = truth(lhs, expr.left, cx);
+  if (isNullish && nullishLeftDecides(irOperandFamily(lhsType, expr.left))) return lhs;
+  const cond = isNullish ? emitNullishTest(cx.builder, carrier(lhs, expr.left, "left", cx)) : truth(lhs, expr.left, cx);
   const skippedScope = new Map(cx.scope);
   const rhsCx = { ...cx, scope: new Map(skippedScope) };
   let rhs!: IrValueId;
@@ -15400,30 +15407,13 @@ function lowerLogicalAndOr(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: Low
     if (booleanPosition) rhs = truth(rhs, expr.right, rhsCx);
     else if (!irTypeEquals(lhsType, rhsType) || irTypeIsBoolean(lhsType) !== irTypeIsBoolean(rhsType)) {
       mixed = true;
-      rhs = logicalOperandCarrier(rhs, expr.right, "right", opName, rhsCx);
+      rhs = carrier(rhs, expr.right, "right", rhsCx);
     }
   });
   joinScopeStringEncodingFacts(cx.scope, [rhsCx.scope, skippedScope]);
-  const selectedLhs = booleanPosition ? cond : mixed ? logicalOperandCarrier(lhs, expr.left, "left", opName, cx) : lhs;
+  const selectedLhs = booleanPosition ? cond : mixed ? carrier(lhs, expr.left, "left", cx) : lhs;
   const resultType = booleanPosition ? irBool() : mixed ? irDynamic() : lhsType;
-  return emitLogicalSelect(cx.builder, isAnd, { cond, lhs: selectedLhs, rhsBody, rhs }, resultType);
-}
-
-/** An `&&` / `||` operand in the dynamic carrier (boxed when typed), or a refusal by name. */
-function logicalOperandCarrier(
-  value: IrValueId,
-  operand: ts.Expression,
-  side: "left" | "right",
-  opName: string,
-  cx: LowerCtx,
-): IrValueId {
-  return (
-    carrierOperand(value, operand, functionObjectLoweringHost(cx)) ??
-    demoteToLegacy(
-      "logical-value-unsupported",
-      `ir/from-ast: operator '${opName}' ${side} operand of ${describeIrType(cx.builder.typeOf(value))} has no dynamic carrier in ${cx.funcName}`,
-    )
-  );
+  return emitLogicalSelect(cx.builder, rightWhenHeld, { cond, lhs: selectedLhs, rhsBody, rhs }, resultType);
 }
 
 function checkerProvesExactNumericExponentOperand(expr: ts.Expression, cx: LowerCtx): boolean {
