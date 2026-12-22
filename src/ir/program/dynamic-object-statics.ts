@@ -18,7 +18,7 @@ import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
 import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
-import { objectAssign } from "./dynamic-copy-properties.js";
+import { objectAssign, objectPropertyList } from "./dynamic-copy-properties.js";
 import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   BOOLEAN,
@@ -373,6 +373,7 @@ export function objectStatic(
   argumentVector?: IrValueId,
 ): IrInstr[] {
   if (name === "assign") return objectAssign(b, { args, argumentVector }, instr, result);
+  if (name === "entries" || name === "values") return objectPropertyList(b, instr, name, args[0]!, result);
   if (!OBJECT_TRAPS.includes(name as ObjectTrap)) return ordinaryObjectStatic(b, instr, name, args, result);
   const [first, ...operands] = args as [IrValueId, ...IrValueId[]];
   return withProxies(
@@ -554,7 +555,7 @@ export const describedBy =
 function ordinaryObjectStatic(
   b: ObjectStaticBuilders,
   instr: Call,
-  name: Exclude<NativeObjectStatic, "assign">,
+  name: Exclude<NativeObjectStatic, "assign" | "entries" | "values">,
   args: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {

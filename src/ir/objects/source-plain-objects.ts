@@ -180,6 +180,13 @@ function isSyncDelegation(node: ts.Node): boolean {
   return fn !== undefined && isSyncGeneratorFunction(fn);
 }
 
+/**
+ * Whether `Object.<name>` makes a realm array of own keys: as its answer, or (#8370, #8507) for the walk over an
+ * object's own properties (`dynamic-copy-properties.ts`).
+ */
+const listsOwnProperties = (name: string | undefined): boolean =>
+  ownKeyListOf("Object", name) !== undefined || name === "assign" || name === "entries" || name === "values";
+
 /** (#8157) The read whose descriptor can hold an accessor's getter, on `Object` and on `Reflect`. */
 const DESCRIPTOR_READ = "getOwnPropertyDescriptor";
 
@@ -359,8 +366,7 @@ export function programObjects(
       isFunctionLocalDeclaration(node) ||
       isClassDefinition(node) ||
       objectStatic !== undefined;
-    // Object.assign lists each source's own keys in a realm array, as a spread does.
-    if (ownKeyListOf("Object", objectStatic) !== undefined || objectStatic === "assign") realmFamilies.add("array");
+    if (listsOwnProperties(objectStatic)) realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
@@ -460,7 +466,7 @@ export function programObjects(
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
-  if (escapes || [...staticValues].some((name) => ownKeyListOf("Object", name))) realmFamilies.add("array");
+  if (escapes || [...staticValues].some(listsOwnProperties)) realmFamilies.add("array");
   // Both match and search construct a RegExp when the argument has no corresponding symbol method.
   if (namesRegExpStringMethod && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
   // RegExpBuiltinExec creates an Array for a successful exec, match or search.
