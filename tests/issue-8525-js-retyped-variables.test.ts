@@ -55,7 +55,7 @@ const FLOWS: [use: string, expected: string][] = [
   [`y += "!"; const a = [y]; console.log(a[0]);`, "one!"],
 ];
 
-/** Programs that compile without type errors on main, and must keep the types they had. */
+/** Right where type errors do not reject a program, whose types therefore stay as they were. */
 const UNCHANGED: [program: string, expected: string][] = [
   [`let x = 5; console.log(x.toFixed(2), x.toString(2)); x = "s"; console.log(x);`, "5.00 101\ns"],
   [`let x = "abc"; console.log(x.localeCompare("abd"), x.length); x = null; console.log(x);`, "-1 3\nnull"],
@@ -68,6 +68,9 @@ const UNCHANGED: [program: string, expected: string][] = [
   [`let x = new Set([1, 2]); x.forEach((v) => console.log(v)); x = undefined;`, "1\n2"],
   [`let x = new Uint8Array([1, 2, 3]); console.log(x.byteLength); x = undefined;`, "3"],
   [`let x = [3, 1, 2]; console.log(x.toSorted().join()); x = null;`, "1,2,3"],
+  [`let x = 1; x = "ab"; console.log(new Set(x).size);`, "2"],
+  [`let x = 1; x = "s"; for (;;) { try { break; } finally { x = 2; } } const a = [x]; console.log(a[0]);`, "2"],
+  [`let x = "s"; x = 1; let y; [x, y = x] = ["t"]; console.log([y][0]);`, "t"],
 ];
 
 /** Errors a written type, a property, or TypeScript itself still states, or that stand because no read is certain. */
@@ -86,6 +89,15 @@ const STILL_REJECTED: [what: string, source: string, options: { fileName: string
   ["a number that += makes a string", `let x = 1; x += "a"; const a = [x]; console.log(a[0]);`, JS],
   ["an exported variable", `export let x = 1; x = "one";`, JS],
   ["a variable an eval may store", `let x = 1; x = "one"; eval("x = 3"); console.log(x);`, JS],
+  ["a caught value", `let x = 1; x = "one"; console.log(x); try { throw 5; } catch (e) { x = e; }`, JS],
+  ["a store in a finally", `let x = 1; for (;;) { try { break; } finally { x = "s"; } } console.log([x][0]);`, JS],
+  ["a store in a default", `let x = 1, a; [a = (x = "s")] = [5]; console.log([x][0]);`, JS],
+  ["a read in a pattern", `let x = 1, y; [x, y = x] = ["s"]; console.log([y][0]);`, JS],
+  ["a string taken apart", `let x = 1; x = "abc"; const [c] = x; console.log(c);`, JS],
+  ["a string as a key", `let x = 1; x = "s"; const o = { [x]: 5 }; console.log(o.s);`, JS],
+  ["a global stored by Object.assign", `var x = 1; x = "s"; Object.assign(globalThis, { x: 5 }); console.log(x);`, JS],
+  ["a global stored through this", `var x = 1; x = "s"; this.x = 5; console.log([x][0]);`, JS],
+  ["a global stored by indirect eval", `var x = 1; x = "s"; (0, eval)("x = 5"); console.log([x][0]);`, JS],
   ["a TypeScript variable", `let x = 1; x = "one"; console.log(x);`, { fileName: "input.ts" }],
 ];
 
@@ -163,12 +175,9 @@ describe("#8525 a JavaScript variable holds values of more than one type", () =>
     expect(await output(await compileMulti(files, "./main.js", { allowJs: true }))).toBe("5.0 6 true\nnull");
   });
 
-  it("compiles every file of a program", async () => {
-    const files = {
-      "./dep.js": `export function f() { let y = 1; y = "one"; return y; }`,
-      "./main.js": `import { f } from "./dep.js"; let z = 1; z = f(); const a = [z]; console.log(a[0], typeof z);`,
-    };
-    expect(await output(await compileMulti(files, "./main.js", { allowJs: true }))).toBe("one string");
+  it("leaves a file without type errors as it was", async () => {
+    const program = `let last = null; last = 0; try { throw 5; } catch (e) { last = e; } last = 1; console.log(last);`;
+    expect(await run(program, "standalone")).toBe("1");
   });
 
   it("compiles a file on disk", async () => {
@@ -192,25 +201,6 @@ describe("#8525 a JavaScript variable holds values of more than one type", () =>
       const edited = await compiler.compile(unretyped, JS);
       expect(await output(edited)).toBe("2 number");
       expect(edited.binary).toEqual((await compile(unretyped, JS)).binary);
-      const project = { "./main.js": REPORTED };
-      expect(await output(await compiler.compileMulti(project, "./main.js", { allowJs: true }))).toBe("one string");
-    } finally {
-      compiler.dispose();
-    }
-  });
-
-  it("drops a type that followed from another file's old text", async () => {
-    const files = (v: string) => ({
-      "./v.js": `export const v = ${v};`,
-      "./dep.js": `import { v } from "./v.js"; export function f() { let y = 1; y = v; return y; }`,
-      "./main.js": `import { f } from "./dep.js"; console.log(f());`,
-    });
-    const compiler = createIncrementalCompiler();
-    try {
-      expect(await output(await compiler.compileMulti(files(`"s"`), "./main.js", { allowJs: true }))).toBe("s");
-      const edited = await compiler.compileMulti(files("2"), "./main.js", { allowJs: true });
-      const fresh = await compileMulti(files("2"), "./main.js", { allowJs: true });
-      expect(edited.binary).toEqual(fresh.binary);
     } finally {
       compiler.dispose();
     }

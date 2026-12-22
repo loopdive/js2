@@ -331,17 +331,15 @@ Useful for stripping development-only branches at compile time.
 
 ## Frontend flags
 
-A JavaScript variable without a JSDoc type may hold numbers, strings, booleans,
-`null` and `undefined` in turn: `var x = 1; x = "one";` compiles without a flag
-when every read of `x` has one certain type. It stays a type error when a read
-may see either type (`if (c) x = "one"; use(x);`), when another function reads
-or stores the variable, or when it also holds an object.
-
 ### `--skip-semantic-diagnostics`
 
 Skip TypeScript's **semantic** checking. Syntax errors still fail the compile;
 only the type-diagnostic gate is skipped, and type *queries* keep working, so
 codegen is unaffected.
+
+A single JavaScript file does not need it for a variable that holds numbers,
+strings, booleans, `null` and `undefined` in turn (`var x = 1; x = "one";`), if
+every read of the variable has one certain type.
 
 This exists for compiling **plain JavaScript packages**. A real npm package run
 through strict-mode type-checking reports a wall of legitimate-but-irrelevant

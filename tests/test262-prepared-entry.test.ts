@@ -640,7 +640,7 @@ describe("Test262 strict prepared entry", () => {
 
   it("asks the single-source compiler's type gate: hard diagnostics refuse, other TypeScript errors are tolerated", async () => {
     const js = { ...options(), target: "standalone", backend: "wasmgc", allowJs: true, fileName: "test.js" } as const;
-    const hard = await compile('var o = { a: 1 }; o.a = "a";', js);
+    const hard = await compile('var x = 1; x = "a";', js);
     expect(hard.success).toBe(false);
     expect(hard.errors.map((error) => error.code)).toEqual([2322]);
     expect(requiredPreparedFailure(hard)?.kind).toBe("output-failed");

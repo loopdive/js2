@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { withRetypedVariables } from "./checker/js-retyped-variables.js";
 import { ts } from "./ts-api.js";
 import { bundleArtifactHash } from "./bundle-manifest.js";
 import { lowerToLinearMemory } from "./backend/linear/module-lowering.js";
@@ -1896,8 +1897,8 @@ function compileSingleSource(
 
   // In JS mode, check for untyped parameters and add helpful warnings
   if (isJsMode) {
-    const typeWarnings = checkJsTypeCoverage(ast);
-    errors.push(...typeWarnings);
+    ast = withRetypedVariables(ast, singleSourceHasHardTypeErrors);
+    errors.push(...checkJsTypeCoverage(ast));
   }
 
   // TS diagnostics that the wasm codegen can handle gracefully —
