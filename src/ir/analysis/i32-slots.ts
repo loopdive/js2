@@ -385,6 +385,13 @@ export function isDiscardedValue(node: ts.Node): boolean {
   return false;
 }
 
+/** Only the truth of the value is used: it is the test of an `if`, a loop or a conditional expression. */
+export function isCondition(value: ts.Expression): boolean {
+  const user = value.parent;
+  if (ts.isForStatement(user) || ts.isConditionalExpression(user)) return user.condition === value;
+  return ts.isIfStatement(user) || ts.isWhileStatement(user) || ts.isDoStatement(user);
+}
+
 /**
  * Every write to `d`'s binding must be a shape `lowerAsI32` can emit exactly.
  * Scanned over `d`'s own scope only, so a same-named sibling binding's writes

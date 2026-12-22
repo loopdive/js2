@@ -44,23 +44,36 @@ export function vectorElements({ oracle, groupOf, bodyOf }: VectorGroups): Vecto
     const range = staticIntegerRange({ oracle }, element.argumentExpression);
     return range !== undefined && range.min >= 0 ? range.max : Infinity;
   };
-  /** The declaration that allocates the vector. Every name of one is initialized once, by another name or the literal. */
-  const allocationOf = (vector: ts.Expression): ts.VariableDeclaration => {
-    const declaration = oracle.variableDeclarationOf(skipOuterExpressions(vector))!;
-    const value = skipOuterExpressions(declaration.initializer!);
-    return ts.isIdentifier(value) ? allocationOf(value) : declaration;
+  /**
+   * The declaration that allocates the vector: each name of one is initialized by the literal or by a name declared
+   * before it. A name that only shares the text of one (a `catch` binding, a `for-of` head) has none.
+   */
+  const allocationOf = (vector: ts.Expression): ts.VariableDeclaration | undefined => {
+    let name = skipOuterExpressions(vector);
+    let end = Infinity;
+    for (;;) {
+      const declaration = oracle.variableDeclarationOf(name);
+      if (declaration?.initializer === undefined || declaration.pos >= end) return undefined;
+      const value = skipOuterExpressions(declaration.initializer);
+      if (!ts.isIdentifier(value)) return declaration;
+      name = value;
+      end = declaration.pos;
+    }
   };
-  const arrayOf = (vector: ts.Expression): LocalArray => {
+  const arrayOf = (vector: ts.Expression): LocalArray | undefined => {
     const group = groupOf(vector);
     const allocation = allocationOf(vector);
+    if (allocation === undefined) return undefined;
     // Two blocks may each declare the name for an array of their own: the inference groups by the name's text.
     const isReceiver = (expression: ts.Expression): boolean =>
       groupOf(expression) === group && allocationOf(expression) === allocation;
     return { allocation, isReceiver };
   };
-  const isBelowLength = (element: ts.ElementAccessExpression, distance: number): boolean =>
-    countedLoopProvesElementRead(element) ||
-    greatestIndex(element) + distance <= leastLengthBefore({ oracle }, arrayOf(element.expression), element);
+  const isBelowLength = (element: ts.ElementAccessExpression, distance: number): boolean => {
+    if (countedLoopProvesElementRead(element)) return true;
+    const array = arrayOf(element.expression);
+    return array !== undefined && greatestIndex(element) + distance <= leastLengthBefore({ oracle }, array, element);
+  };
 
   const hasElement = (element: ts.ElementAccessExpression): boolean => isBelowLength(element, 1);
 

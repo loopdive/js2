@@ -21,7 +21,7 @@
 import type { TypeOracle } from "../../checker/oracle.js";
 import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { isDiscardedValue } from "../analysis/i32-slots.js";
+import { isCondition, isDiscardedValue } from "../analysis/i32-slots.js";
 import {
   isEqualityOperator,
   isNumberCompoundAssignOperator,
@@ -147,6 +147,12 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     return proven;
   };
 
+  /** `prove`, asked once per node: a value in a long sum is asked about once for every operand. */
+  const proveOnce = (proven: Map<ts.Node, boolean>, node: ts.Node, claim: () => boolean): boolean => {
+    if (!proven.has(node)) proven.set(node, prove(claim));
+    return proven.get(node)!;
+  };
+
   const holdsNumbers = (vector: ts.Expression): boolean => {
     const group = groupOf(vector);
     if (group === undefined) return false;
@@ -214,8 +220,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     const user = value.parent;
     if (oracle.typeFactOf(element).kind !== "number") return false;
     if (ts.isPrefixUnaryExpression(user)) return !isUpdate(user);
-    if (ts.isIfStatement(user) || ts.isWhileStatement(user)) return true;
-    if (ts.isConditionalExpression(user)) return user.condition === value;
+    if (isCondition(value)) return true;
     // A value stored into a vector: that vector reads it back as a number.
     if (ts.isCallExpression(user))
       return ts.isPropertyAccessExpression(user.expression) && holdsNumbers(user.expression.expression);
@@ -239,6 +244,8 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     );
   };
 
+  const numbers = new Map<ts.Node, boolean>();
+  const numberLocals = new Map<ts.Node, boolean>();
   return {
     isVector,
     readsNumber: (expression) => {
@@ -247,8 +254,9 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
         return ts.isPropertyAccessExpression(node.expression) && isVector(node.expression.expression);
       return isMemberRead(node) && isVector(node.expression);
     },
-    isNumber: (value) => prove(() => isNumber(value)),
-    onlyHoldsNumbers: (local) => isInitializedLocal(local) && prove(() => onlyHoldsNumbers(local)),
+    isNumber: (value) => proveOnce(numbers, value, () => isNumber(value)),
+    onlyHoldsNumbers: (local) =>
+      isInitializedLocal(local) && proveOnce(numberLocals, local, () => onlyHoldsNumbers(local)),
     hasElement: (access) => isVector(access.expression) && hasElement(access),
   };
 }

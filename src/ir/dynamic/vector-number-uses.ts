@@ -11,7 +11,7 @@ import type { TypeOracle } from "../../checker/oracle.js";
 import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
-import { isDiscardedValue } from "../analysis/i32-slots.js";
+import { isCondition, isDiscardedValue } from "../analysis/i32-slots.js";
 import {
   isEqualityOperator,
   isNumberCompoundAssignOperator,
@@ -56,14 +56,26 @@ export interface VectorNumberProgram {
   readonly isPristineGlobal: (name: ts.Identifier) => boolean;
 }
 
+/** The value comes out of a number vector, and its user may take any value. */
 export function vectorNumberStaysDynamic(program: VectorNumberProgram): (expression: ts.Expression) => boolean {
-  const { oracle, vectors, otherWrites, calleeOf, parameterIsDynamic, isTypedGlobal, isPristineGlobal } = program;
-  const fedPlaces = new Map<ts.Declaration, boolean>();
+  const isVectorNumber = vectorNumberFlow(program);
+  const goesToNumber = numberUsers(program);
+  return (expression) => {
+    const node = skipOuterExpressions(expression);
+    return isVectorNumber(node) && !goesToNumber(node);
+  };
+}
 
-  const placeOf = (node: ts.Expression): ts.VariableDeclaration | ts.FunctionDeclaration | undefined =>
-    ts.isIdentifier(node) ? oracle.variableDeclarationOf(node) : ts.isCallExpression(node) ? calleeOf(node) : undefined;
-  /** Some value that goes to `place` satisfies `predicate`. */
-  const receives = (
+/** Whether a value may be a number out of a vector, passed on by operators, variables and function results. */
+function vectorNumberFlow({
+  oracle,
+  vectors,
+  otherWrites,
+  calleeOf,
+}: VectorNumberProgram): (expression: ts.Expression) => boolean {
+  const answers = new Map<ts.Node, boolean>();
+  /** Some value that `place` hands out satisfies `predicate`. */
+  const holdsSome = (
     place: ts.VariableDeclaration | ts.FunctionDeclaration,
     predicate: (value: ts.Expression) => boolean,
   ): boolean => {
@@ -75,26 +87,52 @@ export function vectorNumberStaysDynamic(program: VectorNumberProgram): (express
         otherWrites(name)?.some((write) => write.kind === "value" && predicate(write.expr)) === true)
     );
   };
-  /** The value may be a number out of a vector, passed on by the places in `seen`. */
-  const isVectorNumber = (expression: ts.Expression, seen: Set<ts.Declaration>): boolean => {
-    const passesOn = (value: ts.Expression): boolean => isVectorNumber(value, seen);
-    const node = skipOuterExpressions(expression);
-    if (vectors.readsNumber(node)) return true;
-    if (yieldsRight(node)) return passesOn(node.right);
-    if (yieldsOperandOrSum(node)) return passesOn(node.left) || passesOn(node.right);
-    if (ts.isConditionalExpression(node)) return passesOn(node.whenTrue) || passesOn(node.whenFalse);
-    const place = placeOf(node);
-    if (place === undefined || seen.has(place)) return false;
-    const known = fedPlaces.get(place);
-    if (known !== undefined) return known;
-    const first = seen.size === 0;
-    seen.add(place);
-    const fed = receives(place, passesOn);
-    // Below another place the walk left out the ones already seen: only the first answer is the whole one.
-    if (first) fedPlaces.set(place, fed);
-    return fed;
+  /** Some value that `node` passes on satisfies `predicate`. */
+  const passesSome = (node: ts.Expression, predicate: (value: ts.Expression) => boolean): boolean => {
+    if (yieldsRight(node)) return predicate(node.right);
+    if (yieldsOperandOrSum(node)) return predicate(node.left) || predicate(node.right);
+    if (ts.isConditionalExpression(node)) return predicate(node.whenTrue) || predicate(node.whenFalse);
+    const place = ts.isIdentifier(node)
+      ? oracle.variableDeclarationOf(node)
+      : ts.isCallExpression(node)
+        ? calleeOf(node)
+        : undefined;
+    return place !== undefined && reaches(place, () => holdsSome(place, predicate));
   };
+  let visited = new Set<ts.Node>();
+  const reaches = (node: ts.Node, search: () => boolean): boolean => {
+    const known = answers.get(node);
+    if (known !== undefined || visited.has(node)) return known === true;
+    visited.add(node);
+    const found = search();
+    if (found) answers.set(node, true);
+    return found;
+  };
+  const visit = (expression: ts.Expression): boolean => {
+    const node = skipOuterExpressions(expression);
+    return reaches(node, () => vectors.readsNumber(node) || passesSome(node, visit));
+  };
+  return (expression) => {
+    // Asking for a vector may ask here again: every question has its own search.
+    const outer = visited;
+    visited = new Set();
+    const found = visit(expression);
+    // A search that ends without a vector has followed everything it met to its end.
+    if (!found) for (const node of visited) answers.set(node, false);
+    visited = outer;
+    return found;
+  };
+}
 
+/** Whether the user of a value takes a number. Fail-closed: a user this does not name may take any value. */
+function numberUsers({
+  oracle,
+  vectors,
+  calleeOf,
+  parameterIsDynamic,
+  isTypedGlobal,
+  isPristineGlobal,
+}: VectorNumberProgram): (value: ts.Expression) => boolean {
   /** The variable has a slot for numbers. A typed global gets its slot by its declared type. */
   const holdsNumbers = (variable: ts.VariableDeclaration): boolean =>
     vectors.onlyHoldsNumbers(variable) ||
@@ -105,7 +143,6 @@ export function vectorNumberStaysDynamic(program: VectorNumberProgram): (express
     const variable = ts.isIdentifier(node) ? oracle.variableDeclarationOf(node) : undefined;
     return variable !== undefined && holdsNumbers(variable);
   };
-  /** The user of `value` takes a number. Fail-closed: a user this does not name may take any value. */
   const goesToNumber = (value: ts.Expression): boolean => {
     const user = value.parent;
     if (ts.isExpression(user) && skipOuterExpressions(user) !== user) return goesToNumber(user);
@@ -129,7 +166,7 @@ export function vectorNumberStaysDynamic(program: VectorNumberProgram): (express
       operator === ts.SyntaxKind.AsteriskAsteriskToken
     );
   };
-  const isNumberGoingToNumber = (value: ts.Expression): boolean => vectors.isNumber(value) && goesToNumber(value);
+  const isNumberGoingToNumber = (value: ts.Expression): boolean => goesToNumber(value) && vectors.isNumber(value);
   const returnsNumbers = (fn: ts.FunctionLikeDeclaration | undefined): boolean =>
     fn !== undefined &&
     ts.isFunctionDeclaration(fn) &&
@@ -146,16 +183,5 @@ export function vectorNumberStaysDynamic(program: VectorNumberProgram): (express
     const parameter = args.some(ts.isSpreadElement) ? undefined : declaration?.parameters[args.indexOf(argument)];
     return parameter !== undefined && !parameter.dotDotDotToken && !parameterIsDynamic(declaration!, parameter);
   };
-
-  return (expression) => {
-    const node = skipOuterExpressions(expression);
-    return isVectorNumber(node, new Set()) && !goesToNumber(node);
-  };
-}
-
-/** Only the truth of the value is used. */
-function isCondition(value: ts.Expression): boolean {
-  const user = value.parent;
-  if (ts.isForStatement(user) || ts.isConditionalExpression(user)) return user.condition === value;
-  return ts.isIfStatement(user) || ts.isWhileStatement(user) || ts.isDoStatement(user);
+  return goesToNumber;
 }

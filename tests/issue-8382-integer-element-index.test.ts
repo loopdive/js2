@@ -42,6 +42,7 @@ const PROVEN: Record<string, string> = {
   "a remainder whose left side leaves int32": `${FILL} let s = 0; for (let i = 0; i < 9; i++) s = s * 3 % 1009 + a[i * 65536 * 65537 % 16]; return s;`,
   "a chain of constants": `${FILL} const c0 = 1; ${Array.from({ length: 40 }, (_, k) => `const c${k + 1} = c${k} + c${k} - c${k};`).join(" ")} return a[c40] * 1;`,
   "a comparison with a length": `const a = []; let n = 0; while (a.length < 20) { a.push(1); n++; } while (a.length < 20.5) a.push(2); return n * 100 + (a.length < 3000000000 ? a.length : 0);`,
+  "a comparison in a function without locals": `return [7][0] % true === 0 ? 1 : 2;`,
   "a counter read after its loop": `${FILL} let s = 0; for (var k = 0; k < 16; k++) s += a[k]; return s * 100 + k;`,
 };
 

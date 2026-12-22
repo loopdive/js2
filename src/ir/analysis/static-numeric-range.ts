@@ -73,8 +73,8 @@ function knownRangesOf({ oracle }: StaticIntegerRangeContext): KnownRanges {
 }
 
 /**
- * The answer for `declaration`, computed once. One found while its own computation is open further out stands too: a
- * declaration whose range needs itself has none, wherever the question starts.
+ * The answer for `declaration`, computed once. One found while its own computation is open further out stands too: it
+ * may be missing where another first question would have found a range, but it is never wrong.
  */
 function once<Answer>(
   answers: Map<ts.VariableDeclaration, Answer>,
