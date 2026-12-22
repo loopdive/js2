@@ -80,6 +80,7 @@ import {
 import { bigintOf } from "./dynamic-bigint.js";
 import { symbolFor, symbolKeyFor, symbolOf } from "./dynamic-symbol.js";
 import { consoleWrite } from "./dynamic-console.js";
+import { ATOMICS_ALGORITHMS } from "./dynamic-atomics.js";
 import { REFLECT_ALGORITHMS } from "./dynamic-reflect.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
@@ -133,7 +134,7 @@ export interface BuiltinRung {
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /**
  * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow`, `Math.min`, `Math.max`,
- * (#7771) `JSON.parse`, (#7709) the console's output methods and (#7979) the native Reflect functions. A method
+ * (#7771) `JSON.parse`, (#7709) the console's output methods (#7979) the native Reflect functions and (#8540) the Atomics functions. A method
  * without one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
@@ -147,10 +148,9 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   ]),
   [realmMethodId("JSON", "parse"), jsonParse],
   ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
-  ...Object.entries(REFLECT_ALGORITHMS).map(([name, algorithm]): [string, Algorithm] => [
-    realmMethodId("Reflect", name),
-    algorithm,
-  ]),
+  ...Object.entries({ Reflect: REFLECT_ALGORITHMS, Atomics: ATOMICS_ALGORITHMS }).flatMap(([owner, algorithms]) =>
+    Object.entries(algorithms).map(([name, algorithm]): [string, Algorithm] => [realmMethodId(owner, name), algorithm]),
+  ),
 ]);
 
 /** The rung of the one function object `id`, answering `algorithm` where the callee is it. */

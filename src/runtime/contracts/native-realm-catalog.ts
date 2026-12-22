@@ -16,6 +16,7 @@ import {
   PROMISE_ABSTRACT_FUNCTIONS,
   PROMISE_FAMILY,
 } from "../../shared/contracts/promise-members.js";
+import { ATOMICS_OBJECT as ATOMICS } from "../../shared/contracts/atomics-methods.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
 import type { RealmMethod as Method } from "../../shared/contracts/realm-method.js";
 import {
@@ -1950,6 +1951,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     // (#8136) Last, so no earlier row moves.
     ...intlRows(),
     ...sharedBufferRows(),
+    ...plainObjectRows(ATOMICS),
   ]);
   return rows.map((row) => ({
     ...row,
@@ -2058,6 +2060,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8365) Appended, so no earlier selector moves.
   ...sharedBufferRows().map(({ id }) => id),
   speciesGetterId("SharedArrayBuffer"),
+  // (#8540) Appended, so no earlier selector moves.
+  ...plainObjectIds(ATOMICS),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

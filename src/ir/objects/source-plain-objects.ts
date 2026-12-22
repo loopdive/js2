@@ -439,6 +439,7 @@ export function programObjects(
   sourceFiles.forEach(visit);
   if (mathOwnProperties) realmFamilies.add("math");
   if (realmFamilies.has("sharedBuffer")) realmFamilies.add("buffer");
+  if (realmFamilies.has("atomics")) realmFamilies.add("typedArray"); // every function validates one
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
   if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists
   // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its
