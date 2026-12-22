@@ -193,16 +193,13 @@ import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import { reserveStringCase, fillStringCase } from "./native-string-case.js";
 import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
-import {
-  REALM_REGEXP_MATCHER_FIELD,
-  type reserveNativeRealmRegExpMatch,
-  type reserveNativeRealmRegExpResources,
-} from "./native-realm-regexp.js";
+import { type reserveNativeRealmRegExpMatch, type reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
 import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
 import { withTypedArrayAccessOf, type NativeRealmBuffers } from "./native-realm-buffers.js";
 import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/regexp-line-terminator-range.js";
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-line-terminator.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
+import { firstSlot } from "./native-slot-carriers.js";
 
 export interface NativeSourceObjectDependencies
   extends
@@ -599,7 +596,7 @@ const ROWS = {
         flatten: flatten.flatten.handle,
         object: regexp.carrier.typeIndex,
         matcher: regexp.matcher.typeIndex,
-        matcherField: REALM_REGEXP_MATCHER_FIELD,
+        matcherField: regexp.matcherField,
         lastIndex: key("lastIndex"),
         source: key(REGEXP_LINE_TERMINATOR_SOURCE),
         test: singleton(REGEXP_TEST_ID),
@@ -707,16 +704,16 @@ const ROWS = {
   },
   "js.object.date-time": {
     signature: { params: [EXTERNREF], results: [F64] },
-    body: ({ date }, tx) => {
+    body: ({ date, layouts }, tx) => {
       if (!date) fail("missing Date storage");
-      return readRealmDateTime(tx.physicalIndex(date));
+      return readRealmDateTime(tx.physicalIndex(date), firstSlot(layouts.object));
     },
   },
   "js.object.set-date-time": {
     signature: { params: [EXTERNREF, F64], results: [F64] },
-    body: ({ date }, tx) => {
+    body: ({ date, layouts }, tx) => {
       if (!date) fail("missing Date storage");
-      return writeRealmDateTime(tx.physicalIndex(date));
+      return writeRealmDateTime(tx.physicalIndex(date), firstSlot(layouts.object));
     },
   },
   ...COLLECTION_STORAGE_ROWS,
@@ -1284,11 +1281,7 @@ const ROWS = {
   },
   "js.object.has-own": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
-    body: ({ layouts, kernel }) =>
-      buildSourceObjectHasOwnDefinition({
-        entryTypeIdx: layouts.propEntry.typeIndex,
-        findOwn: kernel.functions.findOwn.handle,
-      }),
+    body: ({ kernel }, tx) => buildSourceObjectHasOwnDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   // (#7692) Each key a realm literal, each held object read once the realm is initialized.
   "js.object.unheld": {
