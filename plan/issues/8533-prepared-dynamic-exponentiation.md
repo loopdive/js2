@@ -69,7 +69,7 @@ harness, on one machine:
 | Files | Base | Branch |
 | --- | --- | --- |
 | ES2016, all 124 | 83 pass | 108 pass, none lost |
-| The other files outside `import-defer`, Temporal and `intl402` whose text uses `**` (104 listed, 90 run) | 27 pass | 27 pass, none lost |
+| The other files outside `import-defer`, Temporal and `intl402` whose text uses `**` (104 listed, 90 run: the other 14 are in `staging`, which the runner counts as proposals and skips) | 27 pass | 27 pass, none lost |
 
 In the second row seven `exponentiation/bigint-*` files moved from the `**` refusal to `BigIntLiteral` (#8335).
 
