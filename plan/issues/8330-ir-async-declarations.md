@@ -149,6 +149,12 @@ declaration whose parameter binding can throw (8, #8333's rule, below), a captur
 the realm's missing `Array.fromAsync` (3). 2 files that failed before timed out compiling in the after run; both
 took 16 s and 18 s in the before run, against a nominal limit of 10 s, so this is the load.
 
+### Bytes
+
+2026-12-22, #8333 at `7cb90dc9e2` against this branch: `scripts/prepared-byte-identity.mts`, 805 proving programs, no
+difference (748 binaries, 57 same refusals); `scripts/byte-diff-corpus.mts`, sample corpus with `STRIDE=150` (410
+compiles, the JS-host and WASI lanes), 336 identical binaries and 0 rows that differ.
+
 ### Tests
 
 `tests/issue-8330-ir-async-declarations.test.ts`, 4 rows, the first three against node by printed lines: a call by
