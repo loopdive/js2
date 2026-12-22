@@ -99,6 +99,7 @@ export interface NativeReceiverSlots {
   readonly grow: number;
   readonly initializers: readonly number[];
   readonly arrayCreate?: number;
+  readonly arrayDefine?: number;
   readonly sourceCallProbe?: {
     readonly probe: number;
     readonly initFunction: number;
@@ -111,7 +112,13 @@ export interface NativeReceiverSlots {
     readonly delete: number;
     readonly pop?: number;
   };
-  readonly arrayProof?: { readonly frontier: number; readonly receiver: number; readonly links: readonly Instr[] };
+  readonly arrayProof?: {
+    readonly frontier: number;
+    readonly indexKey: number;
+    readonly absences: readonly Instr[];
+    readonly receiver: number;
+    readonly links: readonly Instr[];
+  };
   readonly arrayPush?: {
     readonly function: number;
     readonly indexKey: number;

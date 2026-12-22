@@ -30,6 +30,7 @@ import { forwardI32SwitchCalls } from "./i32-switch-calls.js";
 import { outlineBuiltinArms } from "./cold-branches.js";
 import { inlineProfiledMethods } from "./profiled-method-inlining.js";
 import { inlineGuardedMethods, type InlinedGuardSite } from "./inline-guarded-methods.js";
+import { stackTail } from "./packed-arrays.js";
 import { specializeArrayMethodReads } from "./array-method-reads.js";
 import { inlineGuardedArrayTails } from "./inline-array-tail.js";
 import { forwardAsciiWordValues } from "./ascii-word-values.js";
@@ -508,7 +509,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage & { invocation
     const tails = inlineGuardedArrayTails(
       source,
       layout,
-      receivers?.tailLayout,
+      receivers?.tailLayout && { ...receivers.tailLayout, packed: result.compactFields?.layout.packed },
       moved?.direct,
       arrayTail === undefined ? undefined : moved?.cursors.get(arrayTail),
       projectedDispatch,
@@ -544,12 +545,18 @@ export function fusePropertyReads<M extends PhysicalModuleStorage & { invocation
     const proven = inlineHeat && new WeakMap<Instr, InlinedGuardSite>();
     const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat);
     const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
-    return specializeArrayMethodReads(
+    const resultArray = specializeArrayMethodReads(
       outlineBuiltinArms(inlined, builtinIdentity),
       layout,
       helper,
       result.compactFields?.layout.packed?.type,
     );
+    const p = result.compactFields?.layout.packed;
+    if (!layout || arrayTail === undefined || !p) return resultArray;
+    const functions = [...resultArray.functions];
+    const tailBody = moved?.cursors.get(arrayTail) ?? arrayTail;
+    functions[tailBody] = stackTail(functions[tailBody]!, layout, p);
+    return { ...resultArray, functions };
   };
   if (!training) return inlineSites(withSlots);
   const profiled = profileOwnDataReads(

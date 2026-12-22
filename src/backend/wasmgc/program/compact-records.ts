@@ -11,7 +11,16 @@ import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { planPacked, packedType, packedAllocation, packedPush, expandPacked } from "./packed-arrays.js";
+import {
+  stackGet,
+  stackDefine,
+  stackPop,
+  planPacked,
+  packedType,
+  packedAllocation,
+  packedPush,
+  expandPacked,
+} from "./packed-arrays.js";
 import { registerRecordFactory } from "./realm-state.js";
 import { specializeConstructors } from "./record-construction.js";
 import { specializeRecordAllocations } from "./compact-record-sites.js";
@@ -208,14 +217,34 @@ export function compactRecords<M extends PhysicalModuleStorage>(
     },
   );
   if (packed) {
-    types.push(packedType(parent, slots), {
-      kind: "func",
-      params: [nullable(packed.type)],
-      results: [nullable(d.propMap)],
-    });
+    const inline = packedType(parent, slots);
+    types.push(
+      inline,
+      {
+        kind: "func",
+        params: [nullable(packed.type)],
+        results: [nullable(d.propMap)],
+      },
+      { kind: "array", name: "$ArrayElements", element: { kind: "anyref" }, mutable: true },
+      {
+        kind: "struct",
+        name: "$DenseArray",
+        final: true,
+        superTypeIdx: packed.type,
+        fields: [...inline.fields, { name: "elements", type: nullable(packed.vector), mutable: true }],
+      },
+    );
   }
   const ids = canonicalTypes(types, new Map(), { id: 0 });
-  for (const i of [shape, record, d.object, d.propMap, d.propEntry, d.hashedString, ...(packed ? [packed.type] : [])]) {
+  for (const i of [
+    shape,
+    record,
+    d.object,
+    d.propMap,
+    d.propEntry,
+    d.hashedString,
+    ...(packed ? [packed.type, packed.dense] : []),
+  ]) {
     if (ids.indexOf(ids[i]!) !== ids.lastIndexOf(ids[i]!)) return old;
   }
   for (const i of readers) {
@@ -232,12 +261,17 @@ export function compactRecords<M extends PhysicalModuleStorage>(
     const push = packed.push.function;
     functions[push] = packedPush(functions[push]!, slots, packed);
     functions.push(expandPacked(slots, packed));
+    functions[getter] = stackGet(functions[getter]!, slots, packed);
+    if (slots.arrayDefine !== undefined)
+      functions[slots.arrayDefine] = stackDefine(functions[slots.arrayDefine]!, slots, packed);
+    const pop = slots.descriptorWriters?.pop;
+    if (pop !== undefined) functions[pop] = stackPop(functions[pop]!, slots, packed);
   }
   const globals = [...mod.globals];
   const initialShape = installRecordShapes(
     d,
     { types, globals, functions },
-    record + (packed ? 5 : 3),
+    record + (packed ? 7 : 3),
     string.fields.length,
   );
   const cache =

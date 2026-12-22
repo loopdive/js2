@@ -85,6 +85,7 @@ function pushPrefix(
     const bail: Instr = { op: "br_if", depth: 1 };
     return {
       receiver: receiver.index,
+      indexKey: save.index,
       start: i + 2,
       end: i + 2 + expected.length,
       length,
@@ -187,5 +188,5 @@ export function installArrayPushAbsence(
     children,
     bindings,
   );
-  return { frontier, links: plan.links, receiver: plan.receiver };
+  return { frontier, links: plan.links, receiver: plan.receiver, indexKey: plan.indexKey, absences: plan.absences };
 }

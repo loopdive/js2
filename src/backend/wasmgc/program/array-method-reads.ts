@@ -9,8 +9,11 @@ import {
   localSlotTable,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { proveHashedOwnAbsence } from "../../../runtime/wasmgc/values/hashed-own-absence.js";
-import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
+import {
+  maskOwnDataEntryFlags,
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+} from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { EQ_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
@@ -143,7 +146,22 @@ export function specializeArrayMethodReads<M extends PhysicalModuleStorage>(
               { op: "i32.ne" },
               miss,
               ...chain,
-              ...result,
+              // A stale slot hint is not a reason to give up packed storage.
+              // We proved the array has no own method. Probe the actual prototype
+              // and let the original Get handle accessors and inherited cases.
+              { op: "block", blockType: { kind: "empty" }, body: result },
+              get(at.parent),
+              { op: "ref.as_non_null" },
+              get(1),
+              { op: "call", funcIdx: s.findOwn },
+              tee(at.cell),
+              { op: "ref.is_null" },
+              miss,
+              ...maskOwnDataEntryFlags(s.propEntry, at.cell),
+              miss,
+              get(at.cell),
+              { op: "struct.get", typeIdx: s.propEntry, fieldIdx: PROP_ENTRY_FIELD.value },
+              { op: "return" },
             ],
           },
         ];

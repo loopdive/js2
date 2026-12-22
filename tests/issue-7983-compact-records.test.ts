@@ -945,6 +945,65 @@ it("preserves short arrays across overflow, aliases and reentrant prototype muta
   expect((exports.expansions as WebAssembly.Global).value).toBeGreaterThanOrEqual(5);
 }, 180_000);
 
+it("keeps a dense stack through repeated appends and pops and resumes at the first observable operation", async () => {
+  const { captured } = await run(`
+    ${arraySetup}
+    var warm=[];for(var j=0;j<8;++j) warm.push(j);
+    function Cursor() {this.group=[1];}
+    Cursor.prototype.peek = function(){return this.group[this.group.length - 1];};
+    var cursor=new Cursor();note(cursor.peek());cursor.group.push(41);note(cursor.peek());note(cursor.group.pop());note(cursor.peek());
+    cursor.group.push(null); note(cursor.peek() === null);
+    var reads = 0, other = new Cursor();
+    Object.defineProperty(other, "group", {get: function() { reads++; return reads === 1 ? [12, 14] : [21]; }});
+    note(other.peek()); note(reads);
+    var a=[42], alias=a;note(a.push(3));note(a.pop());note(a.pop());note(a.length);note(a.push(void 0));note(a.push(null));note(a.pop());note(a.pop());
+    note(a.length);note(alias.hasOwnProperty("0"));
+    var gap=new Array(1);note(gap.length);note(gap.hasOwnProperty("0"));note(gap.push("x"));note(gap[1]);note(gap.length);
+    var big=[0];for(var k=1;k<18;k++)note(big.push(k));note(big[0]);note(big[15]);note(big[16]);note(big[17]);note(big.length);
+    var c=[5];c.push(6);c.push(c);note(c.pop()===c);keys(c);note(c[1]);note(c.length);
+    var d=[1], hits=0;Object.defineProperty(Array.prototype,"1",{configurable:true,set:function(x){hits++;this[0]=x;}});
+    note(d.push(8)); delete Array.prototype["1"];note(hits);note(d[0]);note(d.length);note(d.hasOwnProperty("1"));
+    var f=[1];f.push(2);Object.defineProperty(f,"1",{get:function(){hits++;return 13;},configurable:true});
+    note(f.pop());note(hits);note(f.length);
+    var frozen=[1];frozen.push(2);Object.defineProperty(frozen,"length",{writable:false});
+    try { frozen.push(9); } catch(e) {note(e instanceof TypeError);}
+    note(frozen.length);note(frozen[1]);
+    var replaced=[1],original=Array.prototype.pop;
+    Object.defineProperty(Array.prototype,"pop",{configurable:true,get:function(){hits++;this[0]=99;return original;}});
+    var popped=replaced.pop();
+    Object.defineProperty(Array.prototype,"pop",{configurable:true,writable:true,value:original});
+    note(popped);note(hits);note(replaced.length);
+  `);
+  const mod = structuredClone(captured);
+  const vector = indexPhysicalTypes(mod.types).entries.find(({ definition }) => definition.name === "$ArrayElements");
+  if (!vector) throw Error("missing array vector");
+  const sites = [
+    ["try-array-push-one", "array.set"],
+    ["try-array-pop", "array.set"],
+    ["array-define", "array.new_default"],
+    ["try-array-tail-read", "array.get"],
+  ] as const;
+  for (const [name, op] of sites) {
+    const targets = mod.functions.filter((f) => f.name.endsWith(name) || f.name.endsWith(name + "__views"));
+    expect(targets.length, name).toBeGreaterThan(0);
+    const witness = counter(mod, name);
+    function inject(xs: Instr[]) {
+      for (let j = xs.length - 1; j >= 0; --j) {
+        const item = xs[j]!;
+        if (item.op === op && item.typeIdx === vector!.typeIndex) xs.splice(j, 0, ...witness.increment);
+        else walkChildren(item, inject);
+      }
+    }
+    for (const target of targets) inject(target.body);
+  }
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod))));
+  (exports.__module_init as () => void)();
+  for (const [name] of sites)
+    expect((exports[name] as WebAssembly.Global).value, name).toBeGreaterThanOrEqual(
+      name === "try-array-tail-read" ? 3 : 1,
+    );
+}, 180_000);
+
 it("shares only a contiguous missing index range for the live Array.push prototype pair", async () => {
   const body = `
     ${arraySetup}

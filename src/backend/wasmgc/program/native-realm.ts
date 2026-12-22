@@ -1350,6 +1350,7 @@ export function requireCompletedNativeRuntimeSlots(
           insert: tx.physicalIndex(k.storage.insert),
           grow: tx.physicalIndex(k.storage.grow),
           arrayCreate: k.arrays && tx.physicalIndex(k.arrays.create),
+          arrayDefine: k.arrays && tx.physicalIndex(k.arrays.define),
           ...(sourceCallProbe !== undefined &&
             sourceInitFunction !== undefined &&
             callKey?.op === "global.get" && {
