@@ -59,15 +59,16 @@ import {
 } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import {
-  deleteNamed,
+  constantIndex,
+  deleteBy,
+  getBy,
   getIndex,
-  hasNamed,
-  integerIndexOf,
-  setNamed,
+  hasBy,
+  setBy,
   whereIndex,
   type PropertyName,
 } from "./dynamic-index-operations.js";
-import { carried, numberConst } from "./dynamic-value-types.js";
+import { carried } from "./dynamic-value-types.js";
 import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
 import {
   isStringOwnKey,
@@ -301,10 +302,10 @@ function constantProperty(
   b: MemberAccessBuilders,
   { name, prelude, key }: ConstantKey,
 ): { readonly property: PropertyName; readonly instrs: IrInstr[] } {
-  const position = integerIndexOf(name);
-  if (position === undefined) return { property: { key }, instrs: prelude };
-  const index = b.fresh();
-  return { property: { index }, instrs: [numberConst(position, index)] };
+  const element = constantIndex(b, name);
+  return element
+    ? { property: { index: element.index }, instrs: element.instrs }
+    : { property: { key }, instrs: prelude };
 }
 
 /**
@@ -442,13 +443,11 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     },
   };
   const site = memberSite(instr);
-  const position = integerIndexOf(name);
-  if (position !== undefined) {
+  const element = constantIndex(b, name);
+  if (element) {
     // (#8552) Only a primitive's realm object reads an element by its key: the primitive is the receiver.
-    const index = b.fresh();
-    const element: Arm = (r) => [getIndex(instr.recv, index, r)];
-    const elements = { ...access, object: element, function: element };
-    return [numberConst(position, index), ...memberAccess(b, site, elements, result)];
+    const read: Arm = (r) => [getIndex(instr.recv, element.index, r)];
+    return [...element.instrs, ...memberAccess(b, site, { ...access, object: read, function: read }, result)];
   }
   const kinds = b.kindsOf(instr.recv);
   // Use one Get only when every possible base takes that same operation. The function arguments check remains part
@@ -543,7 +542,7 @@ function putValue(
   result: IrValueId,
   throwTypeError: ThrowTypeError,
 ): IrInstr[] {
-  const ordinary: Arm = (r) => [setNamed(recv, property, value, r)];
+  const ordinary: Arm = (r) => [setBy(recv, property, value, r)];
   const set: Arm = (r) =>
     b.typedArrayWrite && b.kindsOf(value).some((kind) => kind !== "number")
       ? b.typedArrayWrite(instr, recv, property, value, ordinary, r)
@@ -607,7 +606,7 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string, 
         b.abort(instr, `${access.operation} of ${article(kind)} whose prototype chain holds the key`, s);
       return [
         ...b.realmIntrinsic(prototype, base),
-        hasNamed(base, property, found),
+        hasBy(base, property, found),
         b.branch(found, held, absent, r, b.carrier),
       ];
     },
@@ -703,10 +702,10 @@ function ordinaryMemberDelete(
   result: IrValueId,
   throwTypeError: ThrowTypeError,
 ): IrInstr[] {
-  if (!strict) return [deleteNamed(recv, property, result)];
+  if (!strict) return [deleteBy(recv, property, result)];
   const deleted = b.fresh();
   return [
-    deleteNamed(recv, property, deleted),
+    deleteBy(recv, property, deleted),
     b.branch(
       deleted,
       (r) => [booleanConst(true, r)],
@@ -775,8 +774,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
             throwTypeError,
           );
         case "read":
-          if ("index" in property) return [getIndex(recv, property.index, s)];
-          return [realmCall("js.object.get", [recv, property.key, mode.receiver ?? recv], s)];
+          return [getBy(recv, property, mode.receiver ?? recv, s)];
       }
     };
     const bySymbol = (name: WellKnownSymbolName | undefined) => (s: IrValueId) =>

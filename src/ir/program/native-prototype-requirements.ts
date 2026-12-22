@@ -92,7 +92,7 @@ function chainReader(
         return { creations, end: { kind: "null" } };
       if (instruction?.kind !== "call") return { creations, end: { kind: "unresolved", value } };
       const feature = irOrdinaryObjectCallableDeclaration(instruction.target)?.feature;
-      if (!feature?.startsWith("js.object.create-")) return { creations, end: { kind: "unresolved", value } };
+      if (!createsObject(feature)) return { creations, end: { kind: "unresolved", value } };
       creations.push(definition!.occurrence);
       if (feature === "js.object.create-null") return { creations, end: { kind: "null" } };
       if (feature === "js.object.create-default")

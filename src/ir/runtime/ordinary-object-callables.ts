@@ -430,9 +430,14 @@ const ACCESSOR_DEFINING: ReadonlySet<string> = new Set<OrdinaryObjectRuntimeFeat
 ]);
 export const definesAccessors = (symbol: string): boolean => ACCESSOR_DEFINING.has(symbol);
 
-/** Whether `feature` answers a new object. (`js.object.create-index` creates a property of an object it is given.) */
-export const createsObject = (feature: OrdinaryObjectRuntimeFeature): boolean =>
-  feature.startsWith("js.object.create-") && DECLARATIONS[feature].results.length > 0;
+/** The operations that answer a new object. (`js.object.create-index` creates a property of an object it is given.) */
+const OBJECT_CREATING: ReadonlySet<string> = new Set(
+  Object.values(DECLARATIONS)
+    .filter(({ feature, results }) => feature.startsWith("js.object.create-") && results.length > 0)
+    .map(({ feature }) => feature),
+);
+export const createsObject = (feature: string | undefined): boolean =>
+  feature !== undefined && OBJECT_CREATING.has(feature);
 
 /** Exact semantic binding only; neither display names nor runtime aliases qualify. */
 export function irOrdinaryObjectCallableDeclaration(ref: IrFuncRef): IrRuntimeCallableDeclaration | undefined {
