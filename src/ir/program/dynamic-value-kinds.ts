@@ -445,19 +445,6 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
 }
 
 /**
- * (#7354 L0a) The contracts that answer the dynamic value itself: the realm's [[Get]] a carrier of any kind, (#8400)
- * its functions of a string a string it made (a number `parseInt` answers is no carrier, and has its kind by type).
- */
-const DYNAMIC_ANSWERS: ReadonlySet<string> = new Set([
-  "js.object.get",
-  "js.object.scan-ascii-word",
-  "js.object.try-array-index-read",
-  "js.object.try-element-field-read",
-  "js.object.try-array-tail-read",
-  ...Object.values(REALM_STRING_FUNCTIONS),
-]);
-
-/**
  * (#7354 M1, C2) The one answer to "which kind does the carrier hold `value` as". Without `boxTag`, `value` is in
  * carrier form (the coercion and throw rules); with it, `value` is the operand of a box to the dynamic value with that
  * tag refinement (the box arm, and the kind a box proves to the chains). The rules, in order: a Boolean (its tag or
@@ -488,7 +475,17 @@ export function carrierKindOf(
   const feature =
     definition?.kind === "call" ? irOrdinaryObjectCallableDeclaration(definition.target)?.feature : undefined;
   if (feature === "js.object.create-default" || feature === "js.object.create-error") return "object";
-  if (feature !== undefined && DYNAMIC_ANSWERS.has(feature)) return "dynamic";
+  // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
+  if (
+    feature === "js.object.get" ||
+    feature === "js.object.scan-ascii-word" ||
+    feature === "js.object.try-array-index-read" ||
+    feature === "js.object.try-element-field-read" ||
+    feature === "js.object.try-array-tail-read"
+  )
+    return "dynamic";
+  // (#8400) So is the string a realm function makes (`escape`, `encodeURI`); a number has its kind by type, above.
+  if (Object.values(REALM_STRING_FUNCTIONS).some((contract) => contract === feature)) return "dynamic";
   const projected = functionValueOperand(definition);
   if (projected !== undefined) return carrierKindOf(projected, types, definitions);
   return definition?.kind === "coerce.to_externref" ? carrierKindOf(definition.value, types, definitions) : undefined;

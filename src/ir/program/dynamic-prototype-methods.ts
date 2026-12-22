@@ -321,12 +321,6 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         return algorithm === undefined ? [] : [identityRung(id, algorithm, { name, thisless: true })];
       }),
     ),
-    // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`).
-    ...(holdsFamily(program, "globalFunction")
-      ? HELD_STRING_FUNCTION_NAMES.map((name) =>
-          identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
-        )
-      : []),
     // (#8142) The wrapper constructors called through a value (`[].map(String)`).
     ...heldConstructorRungs(program),
     // (#7732) `BigInt` called through a value (`var f = BigInt; f(s)`).
@@ -337,6 +331,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             thisless: true,
           }),
         ]
+      : []),
+    // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`).
+    ...(holdsFamily(program, "globalFunction")
+      ? HELD_STRING_FUNCTION_NAMES.map((name) =>
+          identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
+        )
       : []),
     // (#7934) `Symbol` called through a value.
     ...(holdsFamily(program, "symbol")
