@@ -66,6 +66,10 @@ import {
   TYPED_ARRAY_ROW_IDS,
   TYPED_ARRAY_STATIC_LENGTHS,
   TYPED_ARRAY_STATICS,
+  UINT8_ARRAY_METHOD_LENGTHS,
+  UINT8_ARRAY_METHODS,
+  UINT8_ARRAY_STATIC_LENGTHS,
+  UINT8_ARRAY_STATICS,
   bufferGetterId,
   ARRAY_BUFFER_IS_VIEW,
   type BufferAccessorOwner,
@@ -593,6 +597,8 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   ArrayBuffer: [ARRAY_BUFFER_IS_VIEW],
   TypedArray: TYPED_ARRAY_STATICS,
   "TypedArray.prototype": TYPED_ARRAY_METHODS,
+  Uint8Array: UINT8_ARRAY_STATICS,
+  "Uint8Array.prototype": UINT8_ARRAY_METHODS,
   GeneratorPrototype: GENERATOR_METHODS,
   ArrayIteratorPrototype: ITERATOR_OBJECT_METHODS,
   MapIteratorPrototype: ITERATOR_OBJECT_METHODS,
@@ -1774,11 +1780,19 @@ const typedArrayStatics: readonly Method[] = TYPED_ARRAY_STATICS.map((name) => [
   TYPED_ARRAY_STATIC_LENGTHS[name],
   ["IsConstructor", "TypedArrayCreate"],
 ]);
+/** (#8332) §23.3: the statics and the prototype methods only Uint8Array has, its bytes' base64 and hex forms. */
+const textForms = (lengths: Readonly<Record<string, number>>, receiver: readonly string[]): readonly Method[] =>
+  Object.entries(lengths).map(([name, length]) => {
+    const decoding = name.startsWith("to") ? [] : [name.endsWith("Hex") ? "FromHex" : "FromBase64"];
+    return [name, length, [...receiver, ...(name.endsWith("Base64") ? ["GetOptionsObject"] : []), ...decoding]];
+  });
+const uint8ArrayStatics = textForms(UINT8_ARRAY_STATIC_LENGTHS, []);
+const uint8ArrayMethods = textForms(UINT8_ARRAY_METHOD_LENGTHS, ["ValidateUint8Array"]);
 /**
  * (#7978) §23.2.1-8: %TypedArray% (length 0, no global name; (#8098) its statics `from` and `of`; (#8108) its
  * @@species, `withSymbolKeys`) with its prototype's rows ((#8070) its methods' too), then each constructor (length 3,
  * [[Prototype]] %TypedArray%) and its prototype ([[Prototype]] %TypedArray.prototype%), both with `BYTES_PER_ELEMENT`
- * {!w, !e, !c}.
+ * {!w, !e, !c}; (#8332) Uint8Array's and its prototype's own functions too.
  */
 const typedArrayRows = (): NativeRealmIntrinsic[] => [
   ...bufferRows(
@@ -1791,14 +1805,22 @@ const typedArrayRows = (): NativeRealmIntrinsic[] => [
     const size = data("BYTES_PER_ELEMENT", { kind: "number", value: ELEMENT_SIZE[element] }, false, false);
     const [id, prototype] = [intrinsicId(name), reference("prototype", `%${name}.prototype%`, false, false)];
     const requires = ["AllocateTypedArray", "ToIndex", "IsDetachedBuffer"];
+    const [statics, methods] = name === "Uint8Array" ? [uint8ArrayStatics, uint8ArrayMethods] : [[], []];
     // (#8098) Not identity-only: these are all its own keys, so a key it lacks is read on %TypedArray% (`from`).
-    const ctor = callable(id, name, 3, name, requires, [prototype, size], true, "native");
+    const own = [prototype, size, ...methodProperties(name, statics)];
+    const ctor = callable(id, name, 3, name, requires, own, true, "native");
     return [
       { ...ctor, aliases: [id, name], prototype: TYPED_ARRAY_ID },
       {
-        ...familyPrototype(name, {}, [reference("constructor", intrinsicId(name)), size]),
+        ...familyPrototype(name, {}, [
+          reference("constructor", intrinsicId(name)),
+          size,
+          ...methodProperties(`${name}.prototype`, methods),
+        ]),
         prototype: TYPED_ARRAY_PROTOTYPE_ID,
       },
+      ...members(`${name}.prototype`, methods),
+      ...members(name, statics),
     ].map((row) => ({ ...row, heldWith: row.id }));
   }),
 ];
