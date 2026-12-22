@@ -8,8 +8,8 @@ import { toZeroPaddedDecimalString } from "./iso-format.js";
 import { abs, floor, modulo } from "./mathematical.js";
 import { type RoundingMode, roundNumberToIncrement } from "./rounding.js";
 import { type TimeDuration, addTimeDuration, createTimeDuration, negateTimeDuration } from "./time-duration.js";
-import { NANOSECONDS_PER_DAY, type TimeRecord, nanosecondsSinceMidnight } from "./time-record.js";
-import { SECONDS_PER_DAY, type TimeUnit, nanosecondsPerUnit } from "./units.js";
+import { type TimeRecord, nanosecondsSinceMidnight } from "./time-record.js";
+import { NANOSECONDS_PER_DAY, SECONDS_PER_DAY, type TimeUnit, nanosecondsPerUnit } from "./units.js";
 
 export type EpochNanoseconds = TimeDuration;
 
@@ -79,12 +79,6 @@ export function addInstant(epoch: EpochNanoseconds, duration: TimeDuration): Epo
 /** TimeDurationFromEpochNanosecondsDifference. */
 export function timeDurationFromEpochDifference(one: EpochNanoseconds, two: EpochNanoseconds): TimeDuration {
   return addTimeDuration(one, negateTimeDuration(two));
-}
-
-/** CompareEpochNanoseconds. */
-export function compareEpochNanoseconds(one: EpochNanoseconds, two: EpochNanoseconds): number {
-  const difference = timeDurationFromEpochDifference(one, two);
-  return Math.sign(difference.seconds + difference.nanoseconds) + 0;
 }
 
 /**

@@ -48,7 +48,7 @@ export function toZeroPaddedDecimalString(value: number, minimumLength: number):
 }
 
 /** FormatFractionalSeconds. */
-function formatFractionalSeconds(subSecondNanoseconds: number, precision: SecondsPrecision): string {
+export function formatFractionalSeconds(subSecondNanoseconds: number, precision: SecondsPrecision): string {
   if (precision === 0 || (precision === AUTO_PRECISION && subSecondNanoseconds === 0)) return "";
   const digits = toZeroPaddedDecimalString(subSecondNanoseconds, 9);
   let length = precision === AUTO_PRECISION ? 9 : precision;

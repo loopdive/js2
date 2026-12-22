@@ -72,7 +72,7 @@ export function getRoundingModeOption(options: PropertyBag, fallback: RoundingMo
 }
 
 /** GetRoundingIncrementOption. */
-function getRoundingIncrementOption(options: PropertyBag): number {
+export function getRoundingIncrementOption(options: PropertyBag): number {
   const value = options.roundingIncrement;
   if (value === undefined) return 1;
   const increment = toIntegerWithTruncation(value);
@@ -156,20 +156,29 @@ export interface RoundSettings {
   readonly roundingIncrement: number;
 }
 
-/**
- * The steps that a `round` method for time units begins with. A string is the smallestUnit and leaves the other options
- * absent. The caller validates the increment.
- */
+/** The options object of a method that takes a unit in its place: a string leaves all other options absent. */
+export function getOptionsUnlessUnit(optionsOrUnit: unknown): PropertyBag {
+  if (optionsOrUnit === undefined) throw new TypeError("options or a unit are required");
+  return getOptionsObject(typeof optionsOrUnit === "string" ? undefined : optionsOrUnit);
+}
+
+/** The option `key` of the same method, which such a string is. */
+export function getUnitOrOption(
+  optionsOrUnit: unknown,
+  options: PropertyBag,
+  key: string,
+): TemporalUnit | "auto" | undefined {
+  return typeof optionsOrUnit === "string"
+    ? toTemporalUnitValue(optionsOrUnit, key)
+    : getTemporalUnitValuedOption(options, key);
+}
+
+/** The steps that a `round` method for time units begins with. The caller validates the increment. */
 export function getTimeRoundSettings(roundTo: unknown): RoundSettings {
-  if (roundTo === undefined) throw new TypeError("options or a smallest unit are required");
-  const options = getOptionsObject(typeof roundTo === "string" ? undefined : roundTo);
+  const options = getOptionsUnlessUnit(roundTo);
   const roundingIncrement = getRoundingIncrementOption(options);
   const roundingMode = getRoundingModeOption(options, "halfExpand");
-  const smallestOption =
-    typeof roundTo === "string"
-      ? toTemporalUnitValue(roundTo, "smallestUnit")
-      : getTemporalUnitValuedOption(options, "smallestUnit");
-  const smallestUnit = validateTimeUnitValue(smallestOption);
+  const smallestUnit = validateTimeUnitValue(getUnitOrOption(roundTo, options, "smallestUnit"));
   if (smallestUnit === undefined) throw new RangeError("smallestUnit is required");
   return { smallestUnit, roundingMode, roundingIncrement };
 }

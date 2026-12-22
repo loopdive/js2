@@ -3,7 +3,7 @@
 // #8504 — Temporal.Instant: results that a single number cannot hold, the limits of the time line, and a program with
 // the library in front on the standalone Prepared path.
 import { describe, expect, it } from "vitest";
-import { balanceTimeDifference } from "../src/stdlib/temporal/duration-record.js";
+import { balanceTimeDifference } from "../src/stdlib/temporal/duration-balance.js";
 import { epochDaysToISODate, isoDateToEpochDays } from "../src/stdlib/temporal/iso-calendar.js";
 import { Instant } from "../src/stdlib/temporal/instant.js";
 import { abortBodies, agreesWithNode, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";

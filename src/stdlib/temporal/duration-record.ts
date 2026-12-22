@@ -1,16 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8375 — the ten components of a duration: reading them from a property bag and checking them.
+// #8375 — the ten components of a duration: reading and checking them, and
+// what follows from their signs.
 import { type PropertyBag, readField, toIntegerIfIntegral, valueOr } from "./abstract-ops.js";
-import { abs, truncate } from "./mathematical.js";
-import { getOptionsObject, getTimeDifferenceSettings } from "./options.js";
-import {
-  type TimeDuration,
-  negateTimeDuration,
-  roundTimeDuration,
-  timeDurationFromComponents,
-} from "./time-duration.js";
-import type { TimeUnit } from "./units.js";
+import { abs } from "./mathematical.js";
+import { timeDurationWith24HourDays } from "./time-duration.js";
+import { type TemporalUnit, UNITS_BY_MAGNITUDE } from "./units.js";
 
 export interface DurationRecord {
   readonly years: number;
@@ -25,23 +20,34 @@ export interface DurationRecord {
   readonly nanoseconds: number;
 }
 
+/** The components from the largest unit to the smallest, the order of the table of units. */
+function durationComponents(duration: DurationRecord): number[] {
+  const { years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds } = duration;
+  return [years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds];
+}
+
 /** Whether no component has the opposite sign of another. */
 function hasOneSign(duration: DurationRecord): boolean {
-  const { years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds } = duration;
-  const components = [years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds];
+  const components = durationComponents(duration);
   return !(components.some((component) => component < 0) && components.some((component) => component > 0));
 }
 
 /** IsValidDuration. */
-export function isValidDuration(duration: DurationRecord): boolean {
+function isValidDuration(duration: DurationRecord): boolean {
   if (!hasOneSign(duration)) return false;
-  const { years, months, weeks, days } = duration;
+  const { years, months, weeks } = duration;
   if (abs(years) >= 2 ** 32 || abs(months) >= 2 ** 32 || abs(weeks) >= 2 ** 32) return false;
-  return abs(timeDurationFromComponents(duration).seconds + days * 86400) < 2 ** 53;
+  return abs(timeDurationWith24HourDays(duration).seconds) < 2 ** 53;
 }
 
-/** ToTemporalPartialDurationRecord with every absent component set to 0, as ToTemporalDuration uses it. */
-export function toDurationRecord(bag: PropertyBag): DurationRecord {
+/** The duration if it is valid. */
+export function requireValidDuration(duration: DurationRecord): DurationRecord {
+  if (!isValidDuration(duration)) throw new RangeError("duration is out of range or has mixed signs");
+  return duration;
+}
+
+/** ToTemporalPartialDurationRecord, with every absent component taken from `base`. */
+export function toDurationRecord(bag: PropertyBag, base: DurationRecord): DurationRecord {
   const days = readField(bag, "days", toIntegerIfIntegral);
   const hours = readField(bag, "hours", toIntegerIfIntegral);
   const microseconds = readField(bag, "microseconds", toIntegerIfIntegral);
@@ -57,95 +63,63 @@ export function toDurationRecord(bag: PropertyBag): DurationRecord {
     throw new TypeError("expected an object with at least one duration property");
   }
   return {
-    years: valueOr(years, 0),
-    months: valueOr(months, 0),
-    weeks: valueOr(weeks, 0),
-    days: valueOr(days, 0),
-    hours: valueOr(hours, 0),
-    minutes: valueOr(minutes, 0),
-    seconds: valueOr(seconds, 0),
-    milliseconds: valueOr(milliseconds, 0),
-    microseconds: valueOr(microseconds, 0),
-    nanoseconds: valueOr(nanoseconds, 0),
+    years: valueOr(years, base.years),
+    months: valueOr(months, base.months),
+    weeks: valueOr(weeks, base.weeks),
+    days: valueOr(days, base.days),
+    hours: valueOr(hours, base.hours),
+    minutes: valueOr(minutes, base.minutes),
+    seconds: valueOr(seconds, base.seconds),
+    milliseconds: valueOr(milliseconds, base.milliseconds),
+    microseconds: valueOr(microseconds, base.microseconds),
+    nanoseconds: valueOr(nanoseconds, base.nanoseconds),
   };
 }
 
-function createTimeOnlyDuration(
-  hours: number,
-  minutes: number,
-  seconds: number,
-  milliseconds: number,
-  microseconds: number,
-  nanoseconds: number,
-): DurationRecord {
+/** ZeroDateDuration, and the base of a duration that is read from an object. */
+export const ZERO_DURATION: DurationRecord = {
+  years: 0,
+  months: 0,
+  weeks: 0,
+  days: 0,
+  hours: 0,
+  minutes: 0,
+  seconds: 0,
+  milliseconds: 0,
+  microseconds: 0,
+  nanoseconds: 0,
+};
+
+/** CreateNegatedTemporalDuration. The constructor turns -0 into 0. */
+export function negateDuration(duration: DurationRecord): DurationRecord {
   return {
-    years: 0,
-    months: 0,
-    weeks: 0,
-    days: 0,
-    hours,
-    minutes,
-    seconds,
-    milliseconds,
-    microseconds,
-    nanoseconds,
+    years: -duration.years,
+    months: -duration.months,
+    weeks: -duration.weeks,
+    days: -duration.days,
+    hours: -duration.hours,
+    minutes: -duration.minutes,
+    seconds: -duration.seconds,
+    milliseconds: -duration.milliseconds,
+    microseconds: -duration.microseconds,
+    nanoseconds: -duration.nanoseconds,
   };
 }
 
-/**
- * `seconds` × `perSecond` + `rest` as the nearest Number. The two summands of the last addition are exact, because
- * `perSecond` is a power of ten up to 10^9 and has at most 21 significant bits.
- */
-function inUnitsOfSecond(seconds: number, perSecond: number, rest: number): number {
-  const low = seconds % 2 ** 21;
-  return (seconds - low) * perSecond + (low * perSecond + rest);
+/** DurationSign, for a valid duration. */
+export function durationSign(duration: DurationRecord): number {
+  const component = durationComponents(duration).find((value) => value !== 0);
+  return component === undefined ? 0 : Math.sign(component);
 }
 
-/** TemporalDurationFromInternal without a date part, up to the creation of the object. */
-function balanceTimeDuration(duration: TimeDuration, largestUnit: TimeUnit): DurationRecord {
-  const { seconds, nanoseconds: fraction } = duration;
-  const milliseconds = truncate(fraction / 1e6);
-  const microseconds = truncate(fraction / 1e3);
-  const nanosecond = fraction % 1e3;
-  const microsecond = microseconds % 1e3;
-  if (largestUnit === "hour") {
-    const hours = truncate(seconds / 3600);
-    const minutes = truncate(seconds / 60) % 60;
-    return createTimeOnlyDuration(hours, minutes, seconds % 60, milliseconds, microsecond, nanosecond);
-  }
-  if (largestUnit === "minute") {
-    const minutes = truncate(seconds / 60);
-    return createTimeOnlyDuration(0, minutes, seconds % 60, milliseconds, microsecond, nanosecond);
-  }
-  if (largestUnit === "second") {
-    return createTimeOnlyDuration(0, 0, seconds, milliseconds, microsecond, nanosecond);
-  }
-  if (largestUnit === "millisecond") {
-    return createTimeOnlyDuration(0, 0, 0, inUnitsOfSecond(seconds, 1e3, milliseconds), microsecond, nanosecond);
-  }
-  if (largestUnit === "microsecond") {
-    return createTimeOnlyDuration(0, 0, 0, 0, inUnitsOfSecond(seconds, 1e6, microseconds), nanosecond);
-  }
-  return createTimeOnlyDuration(0, 0, 0, 0, 0, inUnitsOfSecond(seconds, 1e9, fraction));
+/** DefaultTemporalLargestUnit. */
+export function defaultTemporalLargestUnit(duration: DurationRecord): TemporalUnit {
+  const index = durationComponents(duration).findIndex((value) => value !== 0);
+  return index < 0 ? "nanosecond" : UNITS_BY_MAGNITUDE[index];
 }
 
-/**
- * The steps that DifferenceTemporalPlainTime and DifferenceTemporalInstant share, from the options to the duration, for
- * the exact `difference` from the receiver to the other operand.
- */
-export function balanceTimeDifference(
-  operation: "since" | "until",
-  difference: TimeDuration,
-  options: unknown,
-  smallestLargestDefaultUnit: TimeUnit,
-): DurationRecord {
-  const settings = getTimeDifferenceSettings(operation, getOptionsObject(options), smallestLargestDefaultUnit);
-  const { roundingIncrement, smallestUnit, roundingMode } = settings;
-  const rounded = roundTimeDuration(difference, roundingIncrement, smallestUnit, roundingMode);
-  return balanceTimeDuration(operation === "since" ? negateTimeDuration(rounded) : rounded, settings.largestUnit);
-}
-
-/** Whether DefaultTemporalLargestUnit is a date unit. */
-export function hasDatePart(duration: DurationRecord): boolean {
-  return duration.years !== 0 || duration.months !== 0 || duration.weeks !== 0 || duration.days !== 0;
+/** Whether every component of `one` equals that of `two`. */
+export function hasSameComponents(one: DurationRecord, two: DurationRecord): boolean {
+  const others = durationComponents(two);
+  return durationComponents(one).every((value, index) => value === others[index]);
 }

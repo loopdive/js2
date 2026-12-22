@@ -10,7 +10,7 @@ import {
   valueOr,
 } from "./abstract-ops.js";
 import { Duration, createTemporalDuration, toTemporalDurationRecord } from "./duration.js";
-import { balanceTimeDifference } from "./duration-record.js";
+import { balanceTimeDifference } from "./duration-balance.js";
 import { AUTO_PRECISION, timeRecordToString } from "./iso-format.js";
 import { parseTemporalTimeString } from "./iso-parse.js";
 import {

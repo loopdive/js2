@@ -3,11 +3,11 @@
 // #8504 — Temporal.Instant.
 import { isObject, toIntegerIfIntegral, toPrimitive } from "./abstract-ops.js";
 import { Duration, createTemporalDuration, toTemporalDurationRecord } from "./duration.js";
-import { balanceTimeDifference, hasDatePart } from "./duration-record.js";
+import { balanceTimeDifference } from "./duration-balance.js";
+import { defaultTemporalLargestUnit } from "./duration-record.js";
 import {
   type EpochNanoseconds,
   addInstant,
-  compareEpochNanoseconds,
   epochMillisecondsToNanoseconds,
   epochNanosecondsToBigInt,
   epochNanosecondsToMilliseconds,
@@ -28,15 +28,19 @@ import {
   validateTemporalRoundingIncrement,
 } from "./options.js";
 import { instantSlots, zonedDateTimeSlots } from "./slots.js";
-import { type TimeDuration, negateTimeDuration, timeDurationFromComponents } from "./time-duration.js";
-import { NANOSECONDS_PER_DAY } from "./time-record.js";
+import {
+  type TimeDuration,
+  compareTimeDuration,
+  negateTimeDuration,
+  timeDurationFromComponents,
+} from "./time-duration.js";
 import {
   formatOffsetTimeZoneIdentifier,
   getISODateTimeFor,
   getOffsetNanosecondsFor,
   toTemporalTimeZoneIdentifier,
 } from "./time-zone.js";
-import { nanosecondsPerUnit } from "./units.js";
+import { NANOSECONDS_PER_DAY, nanosecondsPerUnit, temporalUnitCategory } from "./units.js";
 import { ZonedDateTime, createTemporalZonedDateTime } from "./zoned-date-time.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalInstant]]), answering the slot [[EpochNanoseconds]]. */
@@ -63,7 +67,8 @@ function toTemporalInstant(item: unknown): EpochNanoseconds {
 /** The duration that AddDurationToInstant adds: a day has no fixed length here, so no date unit is allowed. */
 function toInstantOffset(temporalDurationLike: unknown): TimeDuration {
   const duration = toTemporalDurationRecord(temporalDurationLike);
-  if (hasDatePart(duration)) throw new RangeError("an instant takes no years, months, weeks or days");
+  if (temporalUnitCategory(defaultTemporalLargestUnit(duration)) === "date")
+    throw new RangeError("an instant takes no years, months, weeks or days");
   return timeDurationFromComponents(duration);
 }
 
@@ -105,7 +110,7 @@ export class Instant {
 
   static compare(one: unknown, two: unknown): number {
     const oneEpoch = toTemporalInstant(one);
-    return compareEpochNanoseconds(oneEpoch, toTemporalInstant(two));
+    return compareTimeDuration(oneEpoch, toTemporalInstant(two));
   }
 
   get epochMilliseconds(): number {
@@ -148,7 +153,7 @@ export class Instant {
 
   equals(other: unknown): boolean {
     const epoch = requireInstant(this);
-    return compareEpochNanoseconds(epoch, toTemporalInstant(other)) === 0;
+    return compareTimeDuration(epoch, toTemporalInstant(other)) === 0;
   }
 
   toString(options: unknown = undefined): string {

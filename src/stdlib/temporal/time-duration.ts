@@ -3,8 +3,9 @@
 // #8375 — time durations: up to 2^53 seconds in nanoseconds, which one number cannot hold. A duration is a pair of whole
 // seconds and nanoseconds within the second, both of the duration's sign.
 import type { DurationRecord } from "./duration-record.js";
+import { abs } from "./mathematical.js";
 import { type RoundingMode, roundNumberToIncrement } from "./rounding.js";
-import { type TimeUnit, nanosecondsPerUnit } from "./units.js";
+import { NANOSECONDS_PER_DAY, SECONDS_PER_DAY, type TimeUnit, nanosecondsPerUnit } from "./units.js";
 
 export interface TimeDuration {
   readonly seconds: number;
@@ -30,6 +31,12 @@ export function negateTimeDuration(duration: TimeDuration): TimeDuration {
   return { seconds: -duration.seconds, nanoseconds: -duration.nanoseconds };
 }
 
+/** CompareTimeDuration, and CompareEpochNanoseconds for two exact times. */
+export function compareTimeDuration(one: TimeDuration, two: TimeDuration): number {
+  const difference = addTimeDuration(one, negateTimeDuration(two));
+  return Math.sign(difference.seconds + difference.nanoseconds) + 0;
+}
+
 /**
  * The whole seconds in `amount` units of which `perSecond` make one. `amount` can be far beyond 2^53, where
  * `amount / perSecond` may round to the next integer. Both remainders and both divisions here are exact for a result
@@ -41,18 +48,25 @@ function wholeSecondsIn(amount: number, perSecond: number): number {
   return ((amount - rest) / block) * 2 ** 21 + (rest - (rest % perSecond)) / perSecond;
 }
 
-/** TimeDurationFromComponents. The components have one sign, as in every valid duration. */
-export function timeDurationFromComponents(duration: DurationRecord): TimeDuration {
-  const { hours, minutes, seconds, milliseconds, microseconds, nanoseconds } = duration;
+/** TimeDurationFromComponents for the components from seconds down. They have one sign, as in every valid duration. */
+export function timeDurationOfSeconds(duration: DurationRecord): TimeDuration {
+  const { seconds, milliseconds, microseconds, nanoseconds } = duration;
   return createTimeDuration(
-    hours * 3600 +
-      minutes * 60 +
-      seconds +
-      wholeSecondsIn(milliseconds, 1e3) +
-      wholeSecondsIn(microseconds, 1e6) +
-      wholeSecondsIn(nanoseconds, 1e9),
+    seconds + wholeSecondsIn(milliseconds, 1e3) + wholeSecondsIn(microseconds, 1e6) + wholeSecondsIn(nanoseconds, 1e9),
     (milliseconds % 1e3) * 1e6 + (microseconds % 1e6) * 1e3 + (nanoseconds % 1e9),
   );
+}
+
+/** TimeDurationFromComponents. */
+export function timeDurationFromComponents(duration: DurationRecord): TimeDuration {
+  const { seconds, nanoseconds } = timeDurationOfSeconds(duration);
+  return createTimeDuration(duration.hours * 3600 + duration.minutes * 60 + seconds, nanoseconds);
+}
+
+/** The [[Time]] of ToInternalDurationRecordWith24HourDays. */
+export function timeDurationWith24HourDays(duration: DurationRecord): TimeDuration {
+  const time = timeDurationFromComponents(duration);
+  return createTimeDuration(time.seconds + duration.days * SECONDS_PER_DAY, time.nanoseconds);
 }
 
 /**
@@ -69,4 +83,62 @@ export function roundTimeDuration(
   const rest = duration.seconds % (2 * Math.max(1, divisor / 1e9));
   const rounded = roundNumberToIncrement(rest * 1e9 + duration.nanoseconds, divisor, roundingMode);
   return createTimeDuration(duration.seconds - rest, rounded);
+}
+
+/**
+ * RoundTimeDuration for days, of which `increment` can be up to 10^9, in days. Rounding only compares the part of a day
+ * with nothing and with one half, so a quarter stands for every smaller part and three quarters for every larger one.
+ */
+export function roundTimeDurationToDays(duration: TimeDuration, increment: number, roundingMode: RoundingMode): number {
+  const restSeconds = duration.seconds % SECONDS_PER_DAY;
+  const days = (duration.seconds - restSeconds) / SECONDS_PER_DAY;
+  const rest = restSeconds * 1e9 + duration.nanoseconds;
+  const part = (2 + Math.sign(abs(rest) - NANOSECONDS_PER_DAY / 2)) / 4;
+  return roundNumberToIncrement(days + Math.sign(rest) * part, increment, roundingMode);
+}
+
+/**
+ * `seconds` × `perSecond` + `rest` as the nearest Number. The two summands of the last addition are exact, because
+ * `perSecond` is a power of ten up to 10^9 and has at most 21 significant bits.
+ */
+export function inUnitsOfSecond(seconds: number, perSecond: number, rest: number): number {
+  const low = seconds % 2 ** 21;
+  return (seconds - low) * perSecond + (low * perSecond + rest);
+}
+
+/**
+ * `whole` + `rest` / `divisor` as the nearest Number, for `whole` below 2^53 and `rest` below `divisor`. The quotient is
+ * extended bit by bit to the 53 that a Number holds; what is left then decides the only rounding.
+ */
+function nearestQuotient(whole: number, rest: number, divisor: number): number {
+  let quotient = whole;
+  let scale = 1;
+  while (rest !== 0 && quotient < 2 ** 52) {
+    const bit = 2 * rest >= divisor ? 1 : 0;
+    quotient = 2 * quotient + bit;
+    rest = 2 * rest - bit * divisor;
+    scale *= 2;
+  }
+  const isUp = 2 * rest > divisor || (2 * rest === divisor && quotient % 2 === 1);
+  return (isUp ? quotient + 1 : quotient) / scale;
+}
+
+/** The total of a time duration that is not negative. */
+function totalMagnitude(seconds: number, nanoseconds: number, divisor: number): number {
+  if (divisor >= 1e9) {
+    const restSeconds = seconds % (divisor / 1e9);
+    return nearestQuotient((seconds - restSeconds) / (divisor / 1e9), restSeconds * 1e9 + nanoseconds, divisor);
+  }
+  const rest = nanoseconds % divisor;
+  const units = (nanoseconds - rest) / divisor;
+  const whole = inUnitsOfSecond(seconds, 1e9 / divisor, units);
+  if (whole < 2 ** 53) return nearestQuotient(whole, rest, divisor);
+  // Numbers are whole here, and so are the midpoints between them: any part of a unit does what one half does.
+  return inUnitsOfSecond(seconds, 1e9 / divisor, rest === 0 ? units : units + 0.5);
+}
+
+/** TotalTimeDuration. */
+export function totalTimeDuration(duration: TimeDuration, unit: TimeUnit | "day"): number {
+  const magnitude = totalMagnitude(abs(duration.seconds), abs(duration.nanoseconds), nanosecondsPerUnit(unit));
+  return duration.seconds < 0 || duration.nanoseconds < 0 ? -magnitude : magnitude;
 }

@@ -7,6 +7,7 @@ import type { Overflow } from "./options.js";
 import { type RoundingMode, roundNumberToIncrement } from "./rounding.js";
 import { type TimeDuration, createTimeDuration } from "./time-duration.js";
 import {
+  NANOSECONDS_PER_DAY,
   SECONDS_PER_DAY,
   type TimeUnit,
   maximumTemporalDurationRoundingIncrement,
@@ -22,8 +23,6 @@ export interface TimeRecord {
   readonly microsecond: number;
   readonly nanosecond: number;
 }
-
-export const NANOSECONDS_PER_DAY = 8.64e13;
 
 function isBetween(value: number, minimum: number, maximum: number): boolean {
   return value >= minimum && value <= maximum;

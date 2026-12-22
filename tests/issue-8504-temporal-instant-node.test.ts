@@ -6,19 +6,9 @@ import { expect, it } from "vitest";
 import { failingTemporalFiles } from "./helpers/temporal-test262.js";
 
 it.skipIf(!existsSync(new URL("../test262/harness/assert.js", import.meta.url)))(
-  "passes every Instant file but those that need a missing method of Duration",
+  "passes every Instant file",
   () => {
-    const { count, failures } = failingTemporalFiles("Instant");
-    expect(count).toBe(465);
-    // They call `negated`, `total` and `toString` of the duration that `since` and `until` return.
-    expect(Object.keys(failures)).toEqual([
-      "prototype/since/add-subtract.js",
-      "prototype/since/argument-zoneddatetime.js",
-      "prototype/since/float64-representable-integer.js",
-      "prototype/until/add-subtract.js",
-      "prototype/until/argument-zoneddatetime.js",
-      "prototype/until/float64-representable-integer.js",
-    ]);
+    expect(failingTemporalFiles("Instant")).toEqual({ count: 465, failures: {} });
   },
   120_000,
 );

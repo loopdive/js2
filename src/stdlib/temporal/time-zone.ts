@@ -9,8 +9,8 @@ import { MINUTE_PRECISION, timeRecordToString } from "./iso-format.js";
 import { parseTimeZoneOfDateTimeString } from "./iso-parse.js";
 import { abs, floor } from "./mathematical.js";
 import { zonedDateTimeSlots } from "./slots.js";
-import { NANOSECONDS_PER_DAY, type TimeRecord, balanceTime } from "./time-record.js";
-import { SECONDS_PER_DAY } from "./units.js";
+import { type TimeRecord, balanceTime } from "./time-record.js";
+import { NANOSECONDS_PER_DAY, SECONDS_PER_DAY } from "./units.js";
 
 /** GetAvailableNamedTimeZoneIdentifier: every zone here is UTC, and each name keeps its own spelling. */
 function getAvailableNamedTimeZoneIdentifier(name: string): string {
