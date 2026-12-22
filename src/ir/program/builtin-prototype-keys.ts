@@ -19,7 +19,11 @@ import {
   type GlobalObjectEnumeration,
 } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
-import { EAGER_ITERATOR_HELPERS, LAZY_ITERATOR_HELPERS } from "../../shared/contracts/iterator-members.js";
+import {
+  EAGER_ITERATOR_HELPERS,
+  HELPER_OBJECT_KINDS,
+  LAZY_ITERATOR_HELPERS,
+} from "../../shared/contracts/iterator-members.js";
 import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
 import {
   KEYED_COLLECTIONS,
@@ -274,8 +278,8 @@ export const ITERATOR_OBJECT_FAMILIES = {
   String: "stringIterator",
 } as const satisfies Record<IteratorObjectKind, string>;
 type IteratorObjectFamily = (typeof ITERATOR_OBJECT_FAMILIES)[IteratorObjectKind];
-const LAZY_ITERATOR_NAMES: ReadonlySet<string> = new Set([...LAZY_ITERATOR_HELPERS, "from"]);
-/** (#8371) Whether `name` is that of a method making an iterator over another: a lazy helper's or Iterator.from's. */
+const LAZY_ITERATOR_NAMES: ReadonlySet<string> = new Set([...HELPER_OBJECT_KINDS, "from"]);
+/** (#8371) Whether `name` is that of a method making an iterator over another: a lazy helper's or a static of %Iterator%. */
 export const isLazyIteratorName = (name: string): boolean => LAZY_ITERATOR_NAMES.has(name);
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's

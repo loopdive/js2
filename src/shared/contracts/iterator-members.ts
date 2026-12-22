@@ -8,13 +8,19 @@ import type { RealmMethod as Member } from "./realm-method.js";
 
 /** %Iterator%, `constructor` of %IteratorPrototype%. */
 export const ITERATOR_ID = "%Iterator%";
-export const ITERATOR_STATICS: readonly Member[] = [["from", 1, ["GetIteratorFlattenable", "OrdinaryHasInstance"]]];
+export const ITERATOR_STATICS: readonly Member[] = [
+  ["from", 1, ["GetIteratorFlattenable", "OrdinaryHasInstance"]],
+  ["concat", 0, ["GetMethod", "GetIteratorDirect"]],
+];
 
 /** The helpers that consume their iterator before they answer. */
 export const EAGER_ITERATOR_HELPERS = ["every", "find", "forEach", "reduce", "some", "toArray"] as const;
-/** (#8371) The helpers that answer an iterator over theirs; a helper's index is its object's kind. */
+/** (#8371) The helpers that answer an iterator over theirs. */
 export const LAZY_ITERATOR_HELPERS = ["map", "filter", "take", "drop", "flatMap"] as const;
 export type LazyIteratorHelper = (typeof LAZY_ITERATOR_HELPERS)[number];
+/** (#8361) What makes a helper object, whose kind is its index: a lazy helper, or Iterator.concat. */
+export const HELPER_OBJECT_KINDS = [...LAZY_ITERATOR_HELPERS, "concat"] as const;
+export type HelperObjectKind = (typeof HELPER_OBJECT_KINDS)[number];
 export type EagerIteratorHelper = (typeof EAGER_ITERATOR_HELPERS)[number];
 /** (#8121) %IteratorPrototype%'s methods (§27.1.4.2-13); each takes one argument but `toArray`. */
 export const ITERATOR_HELPERS: readonly Member[] = [...EAGER_ITERATOR_HELPERS, ...LAZY_ITERATOR_HELPERS]

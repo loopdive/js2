@@ -523,14 +523,15 @@ const holdsNamedIterators = (families: ReadonlySet<RealmFamily>, methodValues: R
   families.has("generator") || ITERATION_KINDS.some((kind) => methodValues.has(kind));
 
 /**
- * (#8371) A lazy iterator helper or Iterator.from makes an iterator over one the source holds; flatMap and from iterate
- * an object, which an array answers with an array iterator and a String object with a string iterator, and from a
- * string too.
+ * (#8371) A lazy iterator helper or a static of %Iterator% makes an iterator over one the source holds; flatMap, concat
+ * and from iterate an object, which an array answers with an array iterator and a String object with a string iterator,
+ * and from a string too.
  */
 function holdLazyIterators(realmFamilies: Set<RealmFamily>, names: ReadonlySet<string>, stringObjects: boolean): void {
   if (names.size === 0 || !(realmFamilies.has("generator") || holdsIteratorObjects(realmFamilies))) return;
   realmFamilies.add("lazyIterator").add("array").add("arrayIterator");
-  if (names.has("from") || (names.has("flatMap") && stringObjects)) realmFamilies.add("stringIterator");
+  if (names.has("from") || (stringObjects && (names.has("flatMap") || names.has("concat"))))
+    realmFamilies.add("stringIterator");
 }
 
 function reserveArrayWrappers(

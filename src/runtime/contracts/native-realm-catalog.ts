@@ -2038,8 +2038,10 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("ArrayBuffer.prototype", "slice"),
   // (#8358) Appended, so no earlier selector moves.
   ITERATOR_ID,
-  ...ITERATOR_STATIC_IDS,
+  realmMethodId("Iterator", "from"),
   ...LAZY_ITERATOR_IDS,
+  // (#8361) Appended, so no earlier selector moves.
+  realmMethodId("Iterator", "concat"),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

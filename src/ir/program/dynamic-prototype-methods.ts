@@ -11,7 +11,7 @@ import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
 import { iteratorHelper, type Helper } from "./dynamic-iterator-helper-calls.js";
 import { EAGER_HELPERS } from "./dynamic-iterator-helpers.js";
 import { WRAPPER_METHODS, iteratorFrom } from "./dynamic-iterator-from.js";
-import { HELPER_METHODS, LAZY_HELPERS } from "./dynamic-lazy-iterators.js";
+import { HELPER_METHODS, LAZY_HELPERS, iteratorConcat } from "./dynamic-lazy-iterators.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { bufferSlice } from "./dynamic-buffer-slice.js";
@@ -177,8 +177,11 @@ const iteratorHelperRung = (name: string, helper: Helper, named: Pick<BuiltinRun
     named,
   );
 
+/** %Iterator%'s statics. */
+const ITERATOR_STATIC_ALGORITHMS = { from: iteratorFrom, concat: iteratorConcat };
+
 /**
- * (#8371) The rungs of the lazy helpers and Iterator.from the source may reach, and of the methods of what they make.
+ * (#8371) The rungs of the lazy helpers and %Iterator%'s statics the source may reach, and of the methods of what they make.
  * They have no name, so only the realm's caller holds their bodies: `map`, `filter` and `from` are most often an
  * Array's, whose sites would each hold one.
  */
@@ -188,7 +191,9 @@ function lazyIteratorRungs({ lazyIteratorNames, methodValues }: ProgramObjects):
     ...Object.entries(LAZY_HELPERS).flatMap(([name, helper]) =>
       reached(name) ? [iteratorHelperRung(name, helper, {})] : [],
     ),
-    ...(reached("from") ? [identityRung(realmMethodId("Iterator", "from"), iteratorFrom, {})] : []),
+    ...Object.entries(ITERATOR_STATIC_ALGORITHMS).flatMap(([name, algorithm]) =>
+      reached(name) ? [identityRung(realmMethodId("Iterator", name), algorithm, {})] : [],
+    ),
     ...LAZY_ITERATOR_METHODS.flatMap((method) => [
       identityRung(lazyIteratorMethodId("helper", method), HELPER_METHODS[method], {}),
       identityRung(lazyIteratorMethodId("wrapper", method), WRAPPER_METHODS[method], {}),
