@@ -474,10 +474,13 @@ export function carrierKindOf(
   const feature =
     definition?.kind === "call" ? irOrdinaryObjectCallableDeclaration(definition.target)?.feature : undefined;
   if (feature === "js.object.create-default" || feature === "js.object.create-error") return "object";
-  // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
+  // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself; (#8400) so is a string the
+  // realm answers as a carrier (`escape` / `unescape`).
   if (
     feature === "js.object.get" ||
     feature === "js.object.scan-ascii-word" ||
+    feature === "js.object.escape" ||
+    feature === "js.object.unescape" ||
     feature === "js.object.try-array-index-read" ||
     feature === "js.object.try-element-field-read" ||
     feature === "js.object.try-array-tail-read"

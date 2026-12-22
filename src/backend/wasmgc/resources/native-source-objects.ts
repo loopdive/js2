@@ -5,10 +5,11 @@
  * here, whose signature is the contract's and whose algorithm is the realm's own. A row either
  *   - adapts the realm (`create-default`, `get`, (#7354 O3) `set`, (#7354 O2b) `has`, (#7354 F1b) `init-function`,
  *     (#7354 C2) `create-with-prototype`, `inherits`, (#7377) `for-in-keys` and its list's `key-list-length`,
- *     `key-list-get`, (#7697) `parse-int`, `parse-float`):
+ *     `key-list-get`, (#7697) `parse-int`, `parse-float`, (#8400) `escape`, `unescape`):
  *     a function this module reserves, with the contract's signature and a body (`source-object-bodies.ts`,
  *     `source-function-object-bodies.ts`, `own-key-walk-bodies.ts`, `argument-vector-bodies.ts`,
- *     `parse-number-bodies.ts`) over the realm's storage, kernel, descriptor and string-number packs; or
+ *     `parse-number-bodies.ts`, `escape-bodies.ts`) over the realm's storage, kernel, descriptor and string-number
+ *     packs; or
  *   - binds a realm function as it is (`define-data`, (#7354 O2) `define-accessor`: the descriptor pack's public
  *     defines; (#7354 O4)
  *     `create-type-error`: the invocation substrate's TypeError constructor; (#7354 O1) `create-null`: the storage's
@@ -127,8 +128,8 @@ import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatte
 import {
   buildParseFloatDefinition,
   buildParseIntDefinition,
-  type ParseNumberBindings,
 } from "../../../runtime/wasmgc/values/parse-number-bodies.js";
+import { buildEscapeDefinition, buildUnescapeDefinition } from "../../../runtime/wasmgc/values/escape-bodies.js";
 import {
   builtinTypeError,
   hasSourceClosureLayout,
@@ -292,11 +293,8 @@ function wrapperKinds({ values, kernel, wrappers }: NativeSourceObjectDependenci
     kinds: wrappers ? realmWrapperKinds(tx, wrappers) : [],
   };
 }
-/** (#7697) The parse bodies' string: param 0, which the IR has already converted (ToString). */
-function parseNumberBindings(
-  { kernel, flatten }: NativeSourceObjectDependencies,
-  tx: PhysicalModuleReservations,
-): ParseNumberBindings {
+/** (#7697, #8400) A string body's string: param 0, which the IR has already converted (ToString). */
+function flatStringBindings({ kernel, flatten }: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
   const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
   const flat = neutralToGc(flattenStringParam(layout.anyStrTypeIdx, flatten.flatten.handle));
   return {
@@ -920,17 +918,26 @@ const ROWS = {
   },
   "js.object.parse-int": {
     signature: { params: [EXTERNREF, F64], results: [F64] },
-    body: (dependencies, tx) => buildParseIntDefinition(parseNumberBindings(dependencies, tx)),
+    body: (dependencies, tx) => buildParseIntDefinition(flatStringBindings(dependencies, tx)),
   },
   "js.object.parse-float": {
     signature: { params: [EXTERNREF], results: [F64] },
     body: (dependencies, tx) => {
       const { powerArray, powerGlobal } = dependencies.scanner;
       return buildParseFloatDefinition({
-        ...parseNumberBindings(dependencies, tx),
+        ...flatStringBindings(dependencies, tx),
         powerResources: { arrayTypeIndex: powerArray.typeIndex, globalIndex: tx.physicalIndex(powerGlobal) },
       });
     },
+  },
+  // (#8400) Annex B escape / unescape of a string the IR has already converted (ToString).
+  "js.object.escape": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: (dependencies, tx) => buildEscapeDefinition(flatStringBindings(dependencies, tx)),
+  },
+  "js.object.unescape": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: (dependencies, tx) => buildUnescapeDefinition(flatStringBindings(dependencies, tx)),
   },
   "js.object.bind-argument": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
