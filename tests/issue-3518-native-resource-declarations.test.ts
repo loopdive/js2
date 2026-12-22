@@ -235,6 +235,7 @@ it("actual issued-plan scanner/value producers match their complete recipes", ()
     values.functions.boxNumber,
     values.functions.unboxNumber,
     values.functions.isNumber,
+    values.functions.unboxNumberRest,
   ];
   const declarations = [
     ...declareNativeStringNumberResources(plan.anchor).declarations,
@@ -381,6 +382,7 @@ it("retains scanner function/type/global order and values explicit intern cache 
     "intern-signature",
     "intern-signature",
     "intern-signature",
+    "reserve",
     "reserve",
     "reserve",
     "reserve",

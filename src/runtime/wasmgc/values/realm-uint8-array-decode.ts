@@ -10,7 +10,7 @@
  * chunk by chunk, so those before an error stay written, and [[Read]] moves only past a whole chunk.
  */
 import type { Instr } from "../../../wasm/model/instructions.js";
-import { LAST_CHUNK_HANDLINGS, type LastChunkHandling } from "../../contracts/realm-buffer-family.js";
+import { LAST_CHUNK_HANDLINGS, type LastChunkHandling } from "../../../shared/contracts/uint8-array-text.js";
 import {
   f64Const as f64,
   equals,

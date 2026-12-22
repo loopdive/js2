@@ -97,6 +97,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7354 G1) the Error family: the constructors and Error.prototype.toString
       "%Error%",
       "%Error.prototype.toString%",
+      // (#8353) Error.isError
+      "%Error.isError%",
       "%EvalError%",
       "%RangeError%",
       "%ReferenceError%",
