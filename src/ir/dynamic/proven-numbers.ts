@@ -7,6 +7,7 @@
 import type { TypeOracle } from "../../checker/oracle.js";
 import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
 
 /** A function's own variable that no read sees before its initializer is stored. */
 export type InitializedLocal = ts.VariableDeclaration & {
@@ -16,7 +17,7 @@ export type InitializedLocal = ts.VariableDeclaration & {
 
 export interface NumberSources {
   readonly oracle: TypeOracle;
-  /** The value may be the dynamic value (`source-dynamic-provenance.ts`). */
+  /** The value may be the dynamic value (`source-dynamic-provenance.ts`), whatever its user takes. */
   readonly carries: (expression: ts.Expression) => boolean;
   /**
    * The stores into a local other than its declaration's, or `undefined` when they are unknown or one always stores the
@@ -47,8 +48,8 @@ export function provenNumbers(sources: NumberSources): ProvenNumbers {
     if (oracle.typeFactOf(node).kind !== "number") return false;
     if (isMemberRead(node)) return holdsNumbers(node.expression);
     if (ts.isConditionalExpression(node)) return isNumber(node.whenTrue) && isNumber(node.whenFalse);
-    if (ts.isBinaryExpression(node) && ADDITIONS.has(node.operatorToken.kind))
-      return isNumber(node.left) && isNumber(node.right);
+    if (yieldsRight(node)) return isNumber(node.right);
+    if (yieldsOperandOrSum(node)) return isNumber(node.left) && isNumber(node.right);
     const local = ts.isIdentifier(node) ? oracle.variableDeclarationOf(node) : undefined;
     return local && isInitializedLocal(local) ? onlyHoldsNumbers(local) : isTypedNumber(node);
   };
@@ -62,8 +63,6 @@ export function provenNumbers(sources: NumberSources): ProvenNumbers {
   };
   return { isTypedNumber, isNumber, onlyHoldsNumbers };
 }
-
-const ADDITIONS: ReadonlySet<ts.SyntaxKind> = new Set([ts.SyntaxKind.PlusToken, ts.SyntaxKind.PlusEqualsToken]);
 
 /** An element or the `length` of an array. */
 export function isMemberRead(node: ts.Expression): node is ts.ElementAccessExpression | ts.PropertyAccessExpression {

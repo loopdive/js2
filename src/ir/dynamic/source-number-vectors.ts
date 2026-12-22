@@ -37,7 +37,7 @@ import { type InitializedLocal, isMemberRead, type NumberSources, provenNumbers 
 export interface SourceNumberVectors {
   /** `expression` is a number vector: the literal that allocates it, or a name every value of which is one. */
   readonly isVector: (expression: ts.Expression) => boolean;
-  /** `node` reads a number out of a number vector: an element or its `length`. */
+  /** `node` reads a number out of a number vector: an element, its `length`, or the length a `push` answers. */
   readonly readsNumber: (node: ts.Expression) => boolean;
   /** The value is a number, perhaps one computed from numbers out of a number vector. */
   readonly isNumber: (value: ts.Expression) => boolean;
@@ -243,6 +243,8 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     isVector,
     readsNumber: (expression) => {
       const node = skipOuterExpressions(expression);
+      if (ts.isCallExpression(node))
+        return ts.isPropertyAccessExpression(node.expression) && isVector(node.expression.expression);
       return isMemberRead(node) && isVector(node.expression);
     },
     isNumber: (value) => prove(() => isNumber(value)),

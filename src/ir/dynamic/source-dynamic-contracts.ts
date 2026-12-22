@@ -80,7 +80,6 @@ import {
 } from "../functions/function-body-shape.js";
 import { someReturnedValue } from "../functions/function-returns.js";
 import {
-  type ReturnedValues,
   sourceDynamicProvenance,
   sourceFunctionCallee,
   type SourceDynamicProvenance,
@@ -231,7 +230,7 @@ function sourceDynamicResult(
   checker: ts.TypeChecker,
   policy: LanePolicy,
   declaration: ts.FunctionDeclaration,
-  { carries, mixesResult }: ReturnedValues,
+  carries: Carries,
 ): IrType | undefined {
   if (!nativeContractLane(policy, declaration)) return undefined;
   const signature = checker.getSignatureFromDeclaration(declaration);
@@ -241,7 +240,7 @@ function sourceDynamicResult(
   const annotation = syntacticAnnotation(declaration);
   const dynamic = annotation
     ? annotatedAny(checker, annotation) && resultIsAny
-    : uncheckedResult(declaration.body!, resultIsAny, carries) || mixesResult(declaration);
+    : uncheckedResult(declaration.body!, resultIsAny, carries);
   return dynamic ? { kind: "dynamic" } : undefined;
 }
 
@@ -398,6 +397,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly resolveDynamic?: () => ValType;
     readonly dynamicCarrierIsExternref?: () => boolean;
     readonly localNeedsDynamicCarrier?: (declaration: ts.VariableDeclaration) => boolean;
+    readonly vectorNumberStaysDynamic?: (expression: ts.Expression) => boolean;
     readonly withFallbackIsGlobalProperty?: (id: ts.Identifier, outer: ts.WithStatement) => boolean;
     readonly unboundGlobalName?: (node: ts.Identifier) => UnboundGlobalName | undefined;
     /** (#7354 Fa) The all-dynamic signature of an unannotated function expression, if the lane admits one. */
@@ -677,7 +677,7 @@ export function programDynamicContracts(
     input.inventoryOptions?.resolvedDependencies,
     input.entrySource,
     (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
-    (declaration, returned) => sourceDynamicResult(checker, policy, declaration, returned) !== undefined,
+    (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     // (#8049) A closure's parameter holds the dynamic value under its all-dynamic signature.
     (declaration, parameter) =>
       ts.isFunctionDeclaration(declaration)
@@ -716,6 +716,7 @@ export function programDynamicContracts(
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
+          vectorNumberStaysDynamic: provenance.vectorNumberStaysDynamic,
           withFallbackIsGlobalProperty: (id, outer) => {
             if (
               !scriptReceiverWrites ||
@@ -772,7 +773,7 @@ export function programDynamicContracts(
         }
       : {},
     result: (declaration) =>
-      sourceDynamicResult(checker, policy, declaration, provenance) ??
+      sourceDynamicResult(checker, policy, declaration, provenance.carries) ??
       sourceBooleanResult(checker, policy, declaration),
     propagatedResult: (declaration, propagated) => {
       if (propagated || !irFunctionBodyReturnsValue(declaration.body!)) return propagated ?? null;

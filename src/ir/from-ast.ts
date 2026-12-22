@@ -58,6 +58,7 @@ import {
 import { lowerArrayTailRead } from "./arrays/array-tail-lowering.js";
 import { carrierOperand } from "./functions/function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./dynamic/conditional-carrier-join.js";
+import { vectorNumberForUser, type VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 import { abortBody, owningRefusals } from "./control-flow/abort-bodies.js";
 import { expressionIsDefinitelyBoolean } from "./numeric/definitely-boolean-expression.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
@@ -246,10 +247,9 @@ import {
   checkedParameterValue,
 } from "./functions/parameter-entry-bindings.js";
 import {
-  denseArrayReductionPlan,
   allocatedFill,
-  denseFillPlanForLiteral,
-  denseFillPlanForLoop,
+  allocatedFillOfLoop,
+  denseArrayReductionPlan,
   isNestedBitwiseResult,
 } from "./arrays/dense-array-plans.js";
 import type { IrSiteId } from "./core/nodes.js";
@@ -1000,6 +1000,7 @@ export interface IrFromAstResolver
   ensureNativeMapStorageType?(): IrType | undefined;
   /** Shared binding inference, settled before the initializer is lowered. */
   localNeedsDynamicCarrier?(declaration: ts.VariableDeclaration): boolean;
+  vectorNumberStaysDynamic?: VectorNumberResolver["vectorNumberStaysDynamic"];
   /**
    * The backend's plan for a `String.prototype` call (`string-method-surface.ts`),
    * the helper picked for the receiver's proven encoding. `null`: the backend
@@ -2450,9 +2451,9 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
 /**
  * (#7354 L0c) A block's entry on the Prepared lane (its statements, or a case block's clauses together): each function
  * declaration of function code is a fresh cell of the block shadowing the outer name, valued like a body's. An Annex B
- * one (B.3.3.1) records its function's var binding, which its evaluation assigns (`evaluateBlockFunctionCell`). One
- * whose var binding a catch parameter of the name shadows refuses. A block function of global code is the script's
- * (`annexb-block-function-lowering.ts`).
+ * one (B.3.3.1) records its function's var binding, which its evaluation assigns (`evaluateBlockFunctionCell`). A simple
+ * catch parameter can hide that binding from ordinary reads without changing the Annex B target.
+ * A block function of global code is the script's (`annexb-block-function-lowering.ts`).
  */
 function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx): void {
   if (!functionObjects.onPreparedDynamicLane(cx.resolver)) return;
@@ -2472,9 +2473,10 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
     if (outer?.kind === "local" && outer.blockFunction?.scope === scope) continue;
     let varBinding: HoistedVarBinding | undefined;
     if (!cx.resolver?.isLexicalEvalBlockFunction?.(declaration) && hoisting.annexBApplies(declaration)) {
-      if ((outer?.kind !== "local" && outer?.kind !== "slot") || outer.bodyVar !== body)
+      const target = outer?.kind === "slot" ? (outer.catchBodyVar ?? outer) : outer;
+      if ((target?.kind !== "local" && target?.kind !== "slot") || target.bodyVar !== body)
         demoteToLegacy("body-shape-rejected", `ir/from-ast: the var binding of block function ${name} is shadowed`);
-      varBinding = outer;
+      varBinding = target;
     }
     bindHoistedCell(name, { blockFunction: { scope, ...(varBinding ? { varBinding } : {}) } }, cx);
   }
@@ -3139,6 +3141,8 @@ export type ScopeBinding =
        */
       i32Storage?: true;
       stringEncoding?: Encoding;
+      /** The body var hidden by this simple catch parameter, for Annex B assignment only. */
+      catchBodyVar?: HoistedVarBinding;
       /** (#7354 L0c) As a `local`'s: a hoisted `var` no function names. */
       bodyVar?: ts.Block;
     };
@@ -5047,9 +5051,9 @@ function lowerAwaitExpression(expr: ts.AwaitExpression, cx: LowerCtx, hint: IrTy
 function lowerExpr(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerExpr(expr, cx, hint));
-  if (cx.logicalVectorTypes === undefined) return lowerExprUnchecked(expr, cx, hint);
+  const value = vectorNumberForUser(lowerExprUnchecked(expr, cx, hint), expr, cx);
+  if (cx.logicalVectorTypes === undefined) return value;
   const fact = cx.logicalVectorTypes.get(expr);
-  const value = lowerExprUnchecked(expr, cx, hint);
   const actual = cx.builder.typeOf(value);
   if (fact !== undefined || actual.kind === "vec") {
     if (!fact || !irTypeEquals(actual, fact))
@@ -5479,7 +5483,7 @@ function lowerArrayLiteral(expr: ts.ArrayLiteralExpression, cx: LowerCtx, hint: 
     if (countedPush) {
       return cx.builder.emitVecNewFixed([], hintElemIr, vecResultType, countedPush.capacity);
     }
-    const denseFill = allocatedFill(denseFillPlanForLiteral(expr), cx);
+    const denseFill = allocatedFill(expr, cx);
     if (denseFill && vecValueType.kind !== "i32") {
       if (denseFill.length !== undefined) return emitVecToFill(cx.builder, hintElemIr, vecResultType, denseFill.length);
       const bound = lowerExpr(denseFill.bound, cx, irVal({ kind: "f64" }));
@@ -11819,7 +11823,7 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   // cx (immutable copy → no leak to siblings; nested loops accumulate outward).
   const provenPair = detectCountedLoopSafeIndex(stmt);
   const fixedLiteralPairs = detectFixedLiteralLoopSafeIndexes(stmt, loopCx.checker);
-  const denseFill = allocatedFill(denseFillPlanForLoop(stmt), cx);
+  const denseFill = allocatedFillOfLoop(stmt, cx);
   const denseFillPair = denseFill ? `${denseFill.arrayName}:${denseFill.indexName}` : null;
   // #2952 slice 2 — the loop's label; the body cx carries it as the
   // innermost break/continue target (a continue jumps to the update).
@@ -14698,22 +14702,16 @@ function addsAsObject(operand: ts.Expression, cx: LowerCtx): boolean {
 }
 
 /**
- * (#3758) Emit `e` — the caller MUST have already verified
- * `isI32PureExprIR(e, cx.i32PureNames)`, or (#8382) that `int32ExactRange`
- * answers for it — as a genuine i32-typed IrValueId.
- * `+`/`-`/guarded-`*` compositions use REAL native `i32.add`/`i32.sub`/
- * `i32.mul` (added in `ir/nodes.ts`), which wrap modulo 2^32 exactly like
- * ECMA-262 ToInt32 — never `i32.trunc_sat_f64_s` as a substitute for
- * arithmetic (that conflation is exactly what made a prior version of this
- * fast path unsound and reverted — see `ir/numeric/i32-pure-bitwise.ts`'s header
- * comment). Leaves (a proven-pure identifier, an in-range literal, or a
- * nested bitwise/shift sub-expression — always int32-range by spec
- * regardless of ITS OWN operands) are lowered via the existing, UNCHANGED
- * general path and then narrowed via the cheap `i32.trunc_sat_f64_s`,
- * which is exact here because each leaf's value is independently proven
- * bounded, not inferred from composing other values. (#8382) A leaf held in
- * the dynamic carrier (a `var` counter read after its loop) is that number
- * boxed, so ToNumber reads it.
+ * (#3758) Emit `e` — the caller MUST have already verified `isI32PureExprIR(e, cx.i32PureNames)`, or (#8382) that
+ * `int32ExactRange` answers for it — as a genuine i32-typed IrValueId. `+`/`-`/guarded-`*` compositions use REAL native
+ * `i32.add`/`i32.sub`/`i32.mul` (added in `ir/nodes.ts`), which wrap modulo 2^32 exactly like ECMA-262 ToInt32 — never
+ * `i32.trunc_sat_f64_s` as a substitute for arithmetic (that conflation is exactly what made a prior version of this
+ * fast path unsound and reverted — see `ir/numeric/i32-pure-bitwise.ts`'s header comment). Leaves (a proven-pure
+ * identifier, an in-range literal, or a nested bitwise/shift sub-expression — always int32-range by spec regardless of
+ * ITS OWN operands) are lowered via the existing, UNCHANGED general path and then narrowed via the cheap
+ * `i32.trunc_sat_f64_s`, which is exact here because each leaf's value is independently proven bounded, not inferred
+ * from composing other values. (#8382) A leaf held in the dynamic carrier (a `var` counter read after its loop) is that
+ * number boxed, so ToNumber reads it.
  */
 function emitI32PureExpr(e: ts.Expression, cx: LowerCtx): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== e)
@@ -16934,12 +16932,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
         for (const bound of collectPatternBindingNames(pattern)) catchScope.delete(bound);
         lowerBindingPattern(pattern, cx.builder.emitSlotReadAs(payloadSlot, irDynamic()), false, catchCx);
       } else if (name && ts.isIdentifier(name)) {
-        catchScope.set(name.text, {
-          kind: "slot",
-          slotIndex: payloadSlot,
-          type: irVal({ kind: "externref" }),
-          ...(catchIsCarrier ? { asType: irDynamic() } : {}),
-        });
+        catchScope.set(name.text, hoisting.catchParameterSlot(catchScope.get(name.text), payloadSlot, catchIsCarrier));
       }
       lowerBlockStatements(stmt.catchClause!.block.statements, catchCx);
     });

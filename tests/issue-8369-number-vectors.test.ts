@@ -72,6 +72,17 @@ const VECTORS: Record<string, string> = {
   "a sum of a length whose local later takes another value": `const a = []; a.push(1); const n = a.length; let m = n + 1; for (const v of [7, 8]) m = v; return m;`,
   "a length stored second into a local that takes other values": `const a = []; a.push(1); let n = 0; n = a.length; for (const v of [7, 8]) n = v; return n;`,
   "elements that locals pass around": `const a = []; a.push(3); let x = a[0]; let y = 1; for (let i = 0; i < 5; i++) { const t = x + y; x = y; y = t; } return x * 100 + y;`,
+  "a push's result in a local that takes other values": `const a = []; let n = a.push(5); for (const v of [7, 8]) n = v; return n;`,
+  "a push's result behind a comma": `const a = []; let n = (a.push(1), a.push(5)); for (const v of [7, 8]) n = v; return n;`,
+  "a length an object passes on": `const a = []; a.push(5); const o = { k: a.length }; let n = o.k; n = n || "none"; return n;`,
+  "a length destructured out of an array": `const a = []; a.push(5); let [n] = [a.length]; for (const v of [7, 8]) n = v; return n;`,
+  "a length or an object by a condition": `const a = []; a.push(5); const p = [1][0]; const x = p ? { q: 3 } : a.length; return x.q;`,
+  "a length behind a constant condition": `const a = []; a.push(5); const n = true || a.length; const m = false || a.length; return n === true ? m : 2;`,
+  "a property of a length": `const a = []; a.push(5); const n = a.length; return n.length === undefined ? 1 : 2;`,
+  "a length thrown and caught": `const a = []; a.push(5); try { throw a.length; } catch (e) { return e; }`,
+  "arguments of Math functions": `const a = []; a.push(5); a.push(2); const x = a[0], y = a[1]; return Math.max(x, y) * 10 + Math.sqrt(x - 1);`,
+  "two arrays of one name in sibling blocks": `const b = []; const c = []; b.push(5); { const x = b; x.length; } { const x = c; x.push(1); x.push(2); } return b[1] * 1 === 1 ? 1 : b.length * 10 + c.length;`,
+  "a counter that steps by a fraction": `const a = []; for (let i = 1; i < 5; i++) a.push(i); let s = 0; for (let i = 0; i < 4; i += 0.5) { const y = a[i] * 2; if (y !== y) s++; } return s;`,
 };
 
 /** Programs whose functions return a number of a vector, and elsewhere another value; then what `run` does with it. */
@@ -103,6 +114,18 @@ const RESULTS: Record<string, readonly [functions: string, body: string]> = {
   "a length, for a local that takes other values": [
     `function f() { const a = []; a.push(5); return a.length; }`,
     `let n = f(); for (const v of [7, 8]) n = v; return n;`,
+  ],
+  "a length or an object": [
+    `function f(p) { const a = []; a.push(5); return p ? a.length : { q: 3 }; }`,
+    `return f(1) + f(0).q;`,
+  ],
+  "a length, for a typed global": [
+    `function f() { const a = []; a.push(5); return a.length; } const N = f();`,
+    `return N * 3;`,
+  ],
+  "an element and a length in an object": [
+    `function f() { const a = []; a.push(5); a.push(6); const low = a[0]; return { low, count: a.length }; }`,
+    `const { low, count } = f(); return low * 10 + count;`,
   ],
 };
 
@@ -159,6 +182,7 @@ const REALM_ARRAYS: Record<string, string> = {
   "a string key that names the length": `const a = []; a.push(1); let s = 0; for (let i = 0; i < a["length"]; i++) s += a[i]; return s;`,
   "a string key that names an element": `const a = []; a.push(4); return a["0"] + 0;`,
   "a store that leaves a gap of millions": `const a = []; a.push(1); a[16000000] = 1; return a.length;`,
+  "a missing element, where another array of the name has one": `const b = []; const c = []; b.push(5); { const x = b; x.length; } { const x = c; x.push(1); x.push(2); } return b[1] === undefined ? 1 : 2;`,
 };
 
 const program = (body: string) => `export function run() { ${body} }\n`;

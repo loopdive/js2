@@ -9,8 +9,9 @@
 // `f64.convert_i32_s` of the read, which is the identity on an int32. A user
 // that truncates it back to `i32` (an element index) takes the read itself.
 //
-// (#8382) A counter the front end already stores as `i32` (#3741: `i++`)
-// arrives here widened. Its comparisons are rewritten the same way.
+// (#8382) An `i32` the front end already has (a counter it stores as one,
+// #3741: `i++`; a length) arrives here widened. Its comparisons are rewritten
+// the same way.
 //
 // The `f64` step and constants it replaces are left in place and die in the
 // following hygiene round.
@@ -42,7 +43,7 @@ export function narrowCounters(fn: IrFunction): IrFunction {
   const fresh = (): IrValueId => asValueId(valueCount++);
   /** The `i32` value of each rewritten counter read, keyed by the read's original `f64` result. */
   const narrowed = new Map<IrValueId, IrValueId>();
-  /** The `i32` that `value` widens: a rewritten counter read, or a slot the front end stores as `i32` itself (#3741). */
+  /** The `i32` that `value` widens: a rewritten counter read, or any `i32` the front end widened itself. */
   const wordOf = (value: IrValueId): IrValueId | undefined => {
     const def = defs.get(value);
     return narrowed.get(value) ?? (def?.kind === "unary" && def.op === "f64.convert_i32_s" ? def.rand : undefined);

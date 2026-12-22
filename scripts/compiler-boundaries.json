@@ -18817,12 +18817,12 @@
       "nextBoundary": "Checker-and-source proof of which values and locals are numbers and nothing else (#8369); moves with source-number-vectors.ts under frontend/ts."
     },
     {
-      "path": "src/ir/dynamic/vector-fed-places.ts",
+      "path": "src/ir/dynamic/vector-number-uses.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8369",
-      "nextBoundary": "Checker-and-source answer which locals and function results a number vector feeds together with other values (#8369); moves with source-number-vectors.ts under frontend/ts."
+      "nextBoundary": "Checker-and-source answer which users of a number out of a number vector take a number (#8369); moves with source-number-vectors.ts under frontend/ts."
     },
     {
       "path": "src/ir/dynamic/number-vector-elements.ts",
