@@ -63,3 +63,7 @@ vectors, whose element index asks this set, so there it would turn correct progr
   `for (var i = 0; i < 4; i++) …; i = 4294967297; (i + 1) | 0` is still wrong on the ordinary pipeline. The Prepared
   pipeline has no such path.
 - `for (let i = 2147483640; i <= 2147483647; i++)` does not end, because the counter's own slot is i32.
+  For the same reason a counter that a store in the body takes past 2^31 (`i += 1500000000`) wraps.
+- `let x;` read before its first store is `undefined`, which `| 0` makes 0. On the ordinary pipeline
+  `let x: number; const y = ((x! as number) + 1) | 0; x = 5 | 0;` gives `y` the value 1, as on main; the Prepared
+  pipeline refuses the untyped form.
