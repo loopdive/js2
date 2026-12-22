@@ -1,9 +1,10 @@
 ---
 id: 8359
 title: "Math.sumPrecise on the Prepared path"
-status: in-progress
+status: done
+completed: 2026-12-22
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 priority: medium
 horizon: m
 feasibility: hard
@@ -49,8 +50,9 @@ an array with a replaced `@@iterator`, `assert.throws` and a BigInt literal (`th
 Three layers, each in the module its siblings are in:
 
 - **Exact sum, runtime** (`src/runtime/wasmgc/values/sum-precise-bodies.ts`, new): the state of one call and three
-  bodies over it: a new state, `add(state, x)`, `result(state)`. The state is one `f64` array: the count of partials,
-  the overflow count, the non-finite state and the partials themselves. The sum is Shewchuk's grow-expansion with an
+  bodies over it: a new state, `add(state, x)`, `result(state)`. The state is a box around one `f64` array: the count
+  of partials, the overflow count, the non-finite state and the partials themselves; `add` replaces a full array by
+  one twice as long. The sum is Shewchuk's grow-expansion with an
   overflow counter in units of 2^1024, so no intermediate overflow loses the result; the final rounding handles the
   tie at the largest finite double.
 - **Reservation** (`src/backend/wasmgc/resources/native-realm-sum-precise.ts`, new, in the shape of
@@ -58,11 +60,14 @@ Three layers, each in the module its siblings are in:
   `native-source-objects.ts`' rows; declared in `ordinary-object-callables.ts` and the manifest.
 - **Algorithm, IR** (`src/ir/program/builtin-method-algorithms.ts`, next to `mathFixed` and `mathExtrema`):
   `mathSumPrecise`: `forEachIterated` (GetIterator, IteratorStepValue, IteratorClose on a throw), a TypeError for a
-  value that is no Number, `add` for each, then `result`, boxed. One entry in `REALM_OBJECT_ALGORITHMS`; the name
-  joins `REALM_MATH_ALGORITHMS`.
+  value that is no Number, `add` for each, then `result`, boxed. One entry in `REALM_OBJECT_ALGORITHMS`. The name
+  does not join `REALM_MATH_ALGORITHMS`: that list is also an early block of the selector table and the Math
+  family's base, so every program that holds Math would hold the function. The catalog marks it native next to that
+  list, and the program holds it where it reads it.
 - **Front end** (`src/ir/from-ast.ts`, `lowerAmbientMathCall`): a Math method the realm answers as a function object
   and that has no numeric intrinsic is left to the call through the realm's value. Today that is the name `pow`
-  spelled out; it becomes "is one of `REALM_MATH_ALGORITHMS`", which covers `pow` and `sumPrecise` with one test.
+  spelled out; it becomes one predicate beside the Math names (`realmAnswersMathCall`,
+  `src/shared/contracts/math-methods.ts`), which covers `pow` and `sumPrecise` with one test.
 
 Reuse: `forEachIterated`, `typeErrorAnswer`, `realmCall`, the `REALM_OBJECT_ALGORITHMS` rung. No new iteration code.
 
@@ -77,6 +82,7 @@ Reuse: `forEachIterated`, `typeErrorAnswer`, `realmCall`, the `REALM_OBJECT_ALGO
 - The algorithm is checked outside the compiler first: a JavaScript transcription against an exact BigInt sum on
   1.5 million random inputs weighted to the overflow boundary (0 mismatches), then the Wasm bodies against the same
   test262 vectors.
+- No bound is assumed on the number of partials.
 - Not modelled: the RangeError at 2^53 values, which no program reaches.
 
 ### Quality criteria
@@ -88,3 +94,44 @@ Reuse: `forEachIterated`, `typeErrorAnswer`, `realmCall`, the `REALM_OBJECT_ALGO
 ### Tests
 
 `tests/issue-8359-math-sum-precise.test.ts`, compiled on the Prepared path.
+
+## Result
+
+Measured 2026-12-22, standalone, `TEST262_COMPILER_PATH=ir`, `POOL=1`, CI settings, the 10 files of
+`test/built-ins/Math/sumPrecise`:
+
+| Run | Sources | Pass |
+| --- | --- | --- |
+| `sum-base` | main `14342e0bf5` | 4 / 10 |
+| `sum-final` | this branch merged with main `14342e0bf5` | 8 / 10 |
+
+No file goes from pass to not pass. The four new passes are `sum.js`, `sum-is-NaN.js`, `sum-is-infinite.js` and
+`sum-is-minus-zero.js`.
+
+What still fails, and who has it:
+
+- `throws-on-non-number.js`: a BigInt literal (`[0n]`), refused by the front end. Session C's open PR 8397.
+- `takes-iterable.js`: `Math.sumPrecise(1, 2)`. GetIterator of a Number is the run-time abort of the shared
+  iteration (`byIterableKind`, `dynamic-for-of.ts`), where the specification asks for a TypeError; `for (v of 1)`
+  stops the same way. The rest of the file (an array, a generator, an array with a replaced `@@iterator`, no
+  argument, `{}`) answers correctly when that one assertion is taken out of a copy. No owner yet: reported to the
+  lead.
+
+Size (same date, programs compiled on the Prepared path with both source trees):
+
+- Four programs that use Math, generators, `for-of` and a Set but do not read `Math.sumPrecise` are byte-identical
+  (same SHA-1), one of them with an object key spelled `sumPrecise`.
+- `typeof Math.sumPrecise` alone: 32,124 -> 39,289 bytes. Before, the function was a catalog row without an
+  algorithm; now a program that reads it holds the iteration and the three bodies.
+- The ordinary pipeline (`--target` default, standalone and wasi; three programs, one calling `Math.sumPrecise`):
+  byte-identical.
+
+Found while finishing, and fixed before the first push: the first layout was a fixed array of 45 partials, on the
+belief that partials are at least 53 binary places apart. They are not: values whose exponents rise by two keep one
+partial each (1,019 values, 1,019 partials, measured with the JavaScript transcription), which would have trapped.
+The state is now a box whose array doubles when full, and the test sums two such ladders. The ladder test was not
+run against the fixed layout.
+
+Tests: `tests/issue-8359-math-sum-precise.test.ts` (2 programs, 162 sums against an exact BigInt sum), and the
+pinned list in `tests/issue-3518-native-realm-requirements.test.ts` (the new row, and the four rows main lacks,
+with the same lines as PR 8399 and PR 8409 so they merge as one edit).

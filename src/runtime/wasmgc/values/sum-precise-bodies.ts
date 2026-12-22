@@ -10,11 +10,20 @@
  * leaves the finite range and returns is still exact. `result` adds the partials from the largest down and rounds
  * once, to nearest, ties to even.
  *
- * The state is one array of f64: three header slots, then the partials. Two partials that do not overlap are at
- * least 53 binary places apart, so the 2098 places of the finite doubles hold at most 41 of them.
+ * The state is a box around one array of f64: three header slots, then the partials. The box is what the caller
+ * holds, because the array is replaced when it is full: values whose exponents rise by two each keep one partial
+ * each (a tie bit is lost at every step), so only the count of finite doubles' bit positions bounds the partials.
  */
 import type { Instr, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
+import {
+  f64Const as f64,
+  i32Const as i32,
+  ifEmpty,
+  localGet as get,
+  localSet as set,
+  whileLoopInstrs,
+} from "./emit-idioms.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
 
@@ -23,7 +32,14 @@ const COUNT = 0;
 const OVERFLOW = 1;
 const STATE = 2;
 const PARTIALS = 3;
-export const SUM_PRECISE_STATE_LENGTH = PARTIALS + 45;
+/** A new state's array: room for the partials of ordinary sums, which are a few. */
+const INITIAL_LENGTH = PARTIALS + 13;
+
+/** The state's two types: the array of header and partials, and the box the caller holds. */
+export interface SumPreciseTypes {
+  readonly partials: TypeHandle;
+  readonly box: TypeHandle;
+}
 
 /**
  * What the values so far decide (§21.3.2.34 step 3's `state`, in the order a later value can raise it): nothing but
@@ -36,24 +52,13 @@ const TWO_1023 = 2 ** 1023;
 const HALF_MAX_ULP = 2 ** 970;
 
 const F64: ValType = { kind: "f64" };
-const EMPTY = { kind: "empty" } as const;
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const f64 = (value: number): Instr => ({ op: "f64.const", value });
-const i32 = (value: number): Instr => ({ op: "i32.const", value });
-const when = (then: Instr[], otherwise?: Instr[]): Instr => ({
-  op: "if",
-  blockType: EMPTY,
-  then,
-  ...(otherwise ? { else: otherwise } : {}),
-});
 /** `copysign(magnitude, sign)`, the stack's `sign` being the instructions `sign`. */
 const signed = (magnitude: number, sign: Instr[]): Instr[] => [f64(magnitude), ...sign, { op: "f64.copysign" }];
 const sameSign = (a: Instr[], b: Instr[]): Instr[] => [...signed(1, a), ...signed(1, b), { op: "f64.eq" }];
 const isInfinite = (value: Instr[]): Instr[] => [...value, { op: "f64.abs" }, f64(Infinity), { op: "f64.eq" }];
 
 /** The reads and writes of a state held in local `state`, and of its partial at the i32 local `index`. */
-function stateAccess(type: TypeHandle, state: number) {
+function stateAccess({ partials: type, box }: SumPreciseTypes, state: number) {
   const slot = (index: Instr[]) => [get(state), ...index];
   const partialIndex = (index: number): Instr[] => [get(index), i32(PARTIALS), { op: "i32.add" }];
   const read = (index: Instr[]): Instr[] => [...slot(index), { op: "array.get", typeIdx: type }];
@@ -64,7 +69,14 @@ function stateAccess(type: TypeHandle, state: number) {
   ];
   return {
     /** The state param 0 (an externref) into its local. */
-    open: [get(0), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: type }, set(state)] as Instr[],
+    box: [get(0), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: box }] as Instr[],
+    open: [
+      get(0),
+      { op: "any.convert_extern" },
+      { op: "ref.cast", typeIdx: box },
+      { op: "struct.get", typeIdx: box, fieldIdx: 0 },
+      set(state),
+    ] as Instr[],
     header: (index: number) => read([i32(index)]),
     setHeader: (index: number, value: Instr[]) => write([i32(index)], value),
     partial: (index: number) => read(partialIndex(index)),
@@ -73,10 +85,15 @@ function stateAccess(type: TypeHandle, state: number) {
 }
 
 /** `() -> externref`: a new state, which holds no value. */
-export function buildSumPreciseNewDefinition(type: TypeHandle): Definition {
+export function buildSumPreciseNewDefinition({ partials, box }: SumPreciseTypes): Definition {
   return {
     locals: [],
-    body: [i32(SUM_PRECISE_STATE_LENGTH), { op: "array.new_default", typeIdx: type }, { op: "extern.convert_any" }],
+    body: [
+      i32(INITIAL_LENGTH),
+      { op: "array.new_default", typeIdx: partials },
+      { op: "struct.new", typeIdx: box },
+      { op: "extern.convert_any" },
+    ],
   };
 }
 
@@ -95,9 +112,38 @@ const twoSum = (x: number, y: number, hi: number, lo: number): Instr[] => [
 ];
 
 /** `(externref, f64) -> ()`: the state param 0 with the Number param 1 added. */
-export function buildSumPreciseAddDefinition(type: TypeHandle): Definition {
-  const [X, STATE_REF, COUNT_LOCAL, READ, WRITE, Y, HI, LO, SWAP] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
-  const s = stateAccess(type, STATE_REF);
+export function buildSumPreciseAddDefinition(types: SumPreciseTypes): Definition {
+  const [X, STATE_REF, COUNT_LOCAL, READ, WRITE, Y, HI, LO, SWAP, GROWN] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  const type = types.partials;
+  const s = stateAccess(types, STATE_REF);
+  const length: Instr[] = [get(STATE_REF), { op: "array.len" }];
+  /** A pass keeps at most every partial and the value: a full array gives way to one twice as long. */
+  const grown: Instr[] = [
+    get(COUNT_LOCAL),
+    i32(PARTIALS),
+    { op: "i32.add" },
+    ...length,
+    { op: "i32.ge_s" },
+    ifEmpty([
+      ...length,
+      i32(2),
+      { op: "i32.mul" },
+      { op: "array.new_default", typeIdx: type },
+      set(GROWN),
+      get(GROWN),
+      i32(0),
+      get(STATE_REF),
+      i32(0),
+      ...length,
+      { op: "array.copy", dstTypeIdx: type, srcTypeIdx: type },
+      ...s.box,
+      get(GROWN),
+      { op: "ref.as_non_null" },
+      { op: "struct.set", typeIdx: types.box, fieldIdx: 0 },
+      get(GROWN),
+      set(STATE_REF),
+    ]),
+  ];
   const decide = (state: number): Instr[] => [...s.setHeader(STATE, [f64(state)]), { op: "return" }];
   const stateIs = (state: number): Instr[] => [...s.header(STATE), f64(state), { op: "f64.eq" }];
   /** An infinity of one sign decides the sum, unless the other sign was seen: then it is NaN. */
@@ -105,7 +151,7 @@ export function buildSumPreciseAddDefinition(type: TypeHandle): Definition {
     get(X),
     f64(value),
     { op: "f64.eq" },
-    when([...stateIs(other), when(decide(SUM.notANumber)), ...decide(own)]),
+    ifEmpty([...stateIs(other), ifEmpty(decide(SUM.notANumber)), ...decide(own)]),
   ];
   /** The larger magnitude of `x` and `y` into `x`: two-sum's precondition. */
   const order: Instr[] = [
@@ -114,7 +160,7 @@ export function buildSumPreciseAddDefinition(type: TypeHandle): Definition {
     get(Y),
     { op: "f64.abs" },
     { op: "f64.lt" },
-    when([get(X), set(SWAP), get(Y), set(X), get(SWAP), set(Y)]),
+    ifEmpty([get(X), set(SWAP), get(Y), set(X), get(SWAP), set(Y)]),
   ];
   const lowerByTwo1023: Instr[] = [...signed(TWO_1023, [get(HI)]), { op: "f64.sub" }];
   return {
@@ -127,90 +173,82 @@ export function buildSumPreciseAddDefinition(type: TypeHandle): Definition {
       { name: "hi", type: F64 },
       { name: "lo", type: F64 },
       { name: "swap", type: F64 },
+      { name: "grown", type: { kind: "ref_null", typeIdx: type } },
     ],
     body: [
       ...s.open,
       ...stateIs(SUM.notANumber),
-      when([{ op: "return" }]),
+      ifEmpty([{ op: "return" }]),
       get(X),
       get(X),
       { op: "f64.ne" },
-      when(decide(SUM.notANumber)),
+      ifEmpty(decide(SUM.notANumber)),
       ...infinity(Infinity, SUM.plusInfinity, SUM.minusInfinity),
       ...infinity(-Infinity, SUM.minusInfinity, SUM.plusInfinity),
       ...s.header(STATE),
       f64(SUM.finite),
       { op: "f64.gt" },
-      when([{ op: "return" }]),
+      ifEmpty([{ op: "return" }]),
       // A zero adds nothing; `+0` alone makes the sum of zeros `+0`.
       get(X),
       f64(0),
       { op: "f64.eq" },
-      when([...signed(1, [get(X)]), f64(0), { op: "f64.gt" }, when(decide(SUM.finite)), { op: "return" }]),
+      ifEmpty([...signed(1, [get(X)]), f64(0), { op: "f64.gt" }, ifEmpty(decide(SUM.finite)), { op: "return" }]),
       ...s.setHeader(STATE, [f64(SUM.finite)]),
       ...s.header(COUNT),
       { op: "i32.trunc_sat_f64_s" },
       set(COUNT_LOCAL),
-      {
-        op: "block",
-        blockType: EMPTY,
-        body: [
-          {
-            op: "loop",
-            blockType: EMPTY,
-            body: [
-              get(READ),
-              get(COUNT_LOCAL),
-              { op: "i32.ge_s" },
-              { op: "br_if", depth: 1 },
-              ...s.partial(READ),
-              set(Y),
-              ...order,
-              ...twoSum(X, Y, HI, LO),
-              ...isInfinite([get(HI)]),
-              when([
-                ...s.setHeader(OVERFLOW, [...s.header(OVERFLOW), ...signed(1, [get(HI)]), { op: "f64.add" }]),
-                // 2^1024 lower, in two exact steps.
-                get(X),
-                ...lowerByTwo1023,
-                ...lowerByTwo1023,
-                set(X),
-                ...order,
-                ...twoSum(X, Y, HI, LO),
-              ]),
-              get(LO),
-              f64(0),
-              { op: "f64.ne" },
-              when([...s.setPartial(WRITE, [get(LO)]), get(WRITE), i32(1), { op: "i32.add" }, set(WRITE)]),
-              get(HI),
-              set(X),
-              get(READ),
-              i32(1),
-              { op: "i32.add" },
-              set(READ),
-              { op: "br", depth: 0 },
-            ],
-          },
-        ],
-      },
+      ...grown,
+      ...whileLoopInstrs([
+        get(READ),
+        get(COUNT_LOCAL),
+        { op: "i32.ge_s" },
+        { op: "br_if", depth: 1 },
+        ...s.partial(READ),
+        set(Y),
+        ...order,
+        ...twoSum(X, Y, HI, LO),
+        ...isInfinite([get(HI)]),
+        ifEmpty([
+          ...s.setHeader(OVERFLOW, [...s.header(OVERFLOW), ...signed(1, [get(HI)]), { op: "f64.add" }]),
+          // 2^1024 lower, in two exact steps.
+          get(X),
+          ...lowerByTwo1023,
+          ...lowerByTwo1023,
+          set(X),
+          ...order,
+          ...twoSum(X, Y, HI, LO),
+        ]),
+        get(LO),
+        f64(0),
+        { op: "f64.ne" },
+        ifEmpty([...s.setPartial(WRITE, [get(LO)]), get(WRITE), i32(1), { op: "i32.add" }, set(WRITE)]),
+        get(HI),
+        set(X),
+        get(READ),
+        i32(1),
+        { op: "i32.add" },
+        set(READ),
+      ]),
       get(X),
       f64(0),
       { op: "f64.ne" },
-      when([...s.setPartial(WRITE, [get(X)]), get(WRITE), i32(1), { op: "i32.add" }, set(WRITE)]),
+      ifEmpty([...s.setPartial(WRITE, [get(X)]), get(WRITE), i32(1), { op: "i32.add" }, set(WRITE)]),
       ...s.setHeader(COUNT, [get(WRITE), { op: "f64.convert_i32_s" }]),
     ],
   };
 }
 
 /** `(externref) -> f64`: the sum of the values the state param 0 was given. */
-export function buildSumPreciseResultDefinition(type: TypeHandle): Definition {
+export function buildSumPreciseResultDefinition(types: SumPreciseTypes): Definition {
+  const type = types.partials;
   const [STATE_REF, TOP, HI, LO, X, Y, OVER] = [1, 2, 3, 4, 5, 6, 7];
-  const s = stateAccess(type, STATE_REF);
+  const s = stateAccess(types, STATE_REF);
   const answer = (state: number, value: number): Instr[] => [
     ...s.header(STATE),
     f64(state),
     { op: "f64.eq" },
-    when([f64(value), { op: "return" }]),
+    ifEmpty([f64(value), { op: "return" }]),
   ];
   const overflow = [get(OVER)];
   const has = [get(TOP), i32(0), { op: "i32.ge_s" }] as Instr[];
@@ -242,10 +280,10 @@ export function buildSumPreciseResultDefinition(type: TypeHandle): Definition {
       get(OVER),
       f64(0),
       { op: "f64.ne" },
-      when([
+      ifEmpty([
         // The largest partial, halved, against the overflow, halved: their sum is finite.
         ...has,
-        when([...s.partial(TOP), set(Y)]),
+        ifEmpty([...s.partial(TOP), set(Y)]),
         ...lower,
         get(OVER),
         { op: "f64.abs" },
@@ -257,7 +295,7 @@ export function buildSumPreciseResultDefinition(type: TypeHandle): Definition {
         ...sameSign([get(Y)], overflow),
         { op: "i32.and" },
         { op: "i32.or" },
-        when(toward(Infinity)),
+        ifEmpty(toward(Infinity)),
         get(OVER),
         f64(TWO_1023),
         { op: "f64.mul" },
@@ -272,7 +310,7 @@ export function buildSumPreciseResultDefinition(type: TypeHandle): Definition {
         { op: "f64.mul" },
         set(LO),
         ...isInfinite([get(HI), f64(2), { op: "f64.mul" }]),
-        when([
+        ifEmpty([
           // Exactly half way between the largest finite double and 2^1024: the rest of the sum decides.
           get(HI),
           ...signed(TWO_1023, overflow),
@@ -284,49 +322,38 @@ export function buildSumPreciseResultDefinition(type: TypeHandle): Definition {
           { op: "i32.and" },
           ...has,
           { op: "i32.and" },
-          when([...sameSign(s.partial(TOP), overflow), { op: "i32.eqz" }, when(toward(Number.MAX_VALUE))]),
+          ifEmpty([...sameSign(s.partial(TOP), overflow), { op: "i32.eqz" }, ifEmpty(toward(Number.MAX_VALUE))]),
           ...toward(Infinity),
         ]),
         get(LO),
         f64(0),
         { op: "f64.ne" },
-        when([get(TOP), i32(1), { op: "i32.add" }, set(TOP), ...s.setPartial(TOP, [get(LO)]), f64(0), set(LO)]),
+        ifEmpty([get(TOP), i32(1), { op: "i32.add" }, set(TOP), ...s.setPartial(TOP, [get(LO)]), f64(0), set(LO)]),
         get(HI),
         f64(2),
         { op: "f64.mul" },
         set(HI),
       ]),
-      {
-        op: "block",
-        blockType: EMPTY,
-        body: [
-          {
-            op: "loop",
-            blockType: EMPTY,
-            body: [
-              ...has,
-              { op: "i32.eqz" },
-              { op: "br_if", depth: 1 },
-              get(HI),
-              set(X),
-              ...s.partial(TOP),
-              set(Y),
-              ...lower,
-              ...twoSum(X, Y, HI, LO),
-              get(LO),
-              f64(0),
-              { op: "f64.ne" },
-              { op: "br_if", depth: 1 },
-              { op: "br", depth: 0 },
-            ],
-          },
-        ],
-      },
+      ...whileLoopInstrs([
+        ...has,
+        { op: "i32.eqz" },
+        { op: "br_if", depth: 1 },
+        get(HI),
+        set(X),
+        ...s.partial(TOP),
+        set(Y),
+        ...lower,
+        ...twoSum(X, Y, HI, LO),
+        get(LO),
+        f64(0),
+        { op: "f64.ne" },
+        { op: "br_if", depth: 1 },
+      ]),
       // A half-way `hi` whose error and the next partial point the same way rounds away from `hi`.
       ...has,
-      when([
+      ifEmpty([
         ...sameSign([get(LO)], s.partial(TOP)),
-        when([
+        ifEmpty([
           get(LO),
           f64(2),
           { op: "f64.mul" },
@@ -340,7 +367,7 @@ export function buildSumPreciseResultDefinition(type: TypeHandle): Definition {
           get(HI),
           { op: "f64.sub" },
           { op: "f64.eq" },
-          when([get(X), set(HI)]),
+          ifEmpty([get(X), set(HI)]),
         ]),
       ]),
       get(HI),
@@ -348,10 +375,17 @@ export function buildSumPreciseResultDefinition(type: TypeHandle): Definition {
   };
 }
 
-/** The state's type: a mutable array of f64. */
-export const createSumPreciseStateType = (): TypeDef => ({
+/** The array of a state's header and partials. */
+export const createSumPrecisePartialsType = (): TypeDef => ({
   kind: "array",
-  name: "__sum_precise_state",
+  name: "__sum_precise_partials",
   element: F64,
   mutable: true,
+});
+
+/** The box a caller holds: its array, which `add` replaces when it is full. */
+export const createSumPreciseStateType = (partials: TypeHandle): TypeDef => ({
+  kind: "struct",
+  name: "__sum_precise_state",
+  fields: [{ name: "partials", type: { kind: "ref", typeIdx: partials }, mutable: true }],
 });

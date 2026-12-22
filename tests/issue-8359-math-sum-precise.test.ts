@@ -89,12 +89,19 @@ function boundaryVectors(count: number): number[][] {
   return Array.from({ length: count }, () => Array.from({ length: 1 + Math.floor(random() * 9) }, one));
 }
 
+/**
+ * Values whose exponents rise by two and whose lowest bit is set: each addition loses one tie bit, so the exact sum
+ * needs a partial per value. `sign` alternates or not.
+ */
+const ladder = (sign: (index: number) => number): number[] =>
+  Array.from({ length: 1019 }, (_, index) => sign(index) * (2 ** 52 + 1) * 2 ** (2 * index - 1070));
+
 const literal = (value: number): string => (Object.is(value, -0) ? "-0" : String(value));
 
 it(
-  "rounds once, exactly: sums through overflow and back, and ties at the largest finite double",
+  "rounds once, exactly: sums through overflow and back, ties at the largest finite double, a partial per value",
   async () => {
-    const vectors = boundaryVectors(160);
+    const vectors = [...boundaryVectors(160), ladder(() => 1), ladder((index) => (index % 3 ? 1 : -1))];
     const expected = vectors.map(exactSum);
     // The generator reaches what the test is for.
     expect(expected.filter((sum) => Math.abs(sum) === Number.MAX_VALUE).length).toBeGreaterThan(3);
