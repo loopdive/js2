@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { prebuildSrc, testsOnSource } from "../scripts/lib/prebuilt-src.mjs";
+import { prebuildSrc, prebuiltSrc, testsOnSource } from "../scripts/lib/prebuilt-src.mjs";
 
 const require = createRequire(import.meta.url);
 let root: string;
@@ -60,6 +60,18 @@ describe("prebuilt src", () => {
     rmSync(join(root, "src/main.ts"));
     expect((await prebuildSrc(root)).names).toEqual(["inner/value.ts"]);
     expect(existsSync(join(root, ".test-src/main.js"))).toBe(false);
+  });
+
+  it("redirects a test's imports of src/, also the ones only the project root resolves", async () => {
+    const plugin = prebuiltSrc(root);
+    await plugin.configResolved({});
+    const importer = join(root, "tests", "a.test.ts");
+    const main = join(root, ".test-src", "main.js");
+    expect(plugin.resolveId("../src/main.js", importer)).toBe(main);
+    expect(plugin.resolveId("./src/main.js", importer)).toBe(main);
+    expect(plugin.resolveId("../src/main", importer)).toBe(main);
+    expect(plugin.resolveId("./helper.js", importer)).toBe(null);
+    expect(plugin.resolveId("./inner/value.js", join(root, "src", "main.ts"))).toBe(null);
   });
 
   it("leaves test files that mock modules on the sources", () => {

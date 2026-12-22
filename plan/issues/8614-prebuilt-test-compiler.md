@@ -42,9 +42,24 @@ The file left out of the root sample is `issue-8083-prepared-array-from`, which 
 Loading the compiler is 161 of the 556 CPU s of the equivalence shard and 160 of the 514 CPU s of the root sample; the
 transform in vitest's main process adds 43 and 70.
 
-Verdicts per test: no difference on the 389 and 385 tests above, neither with the prebuilt compiler nor with one process
-for several files. Still to run: the other equivalence shards, a larger root sample, and a paired old/new timing of this
-implementation.
+The table's last column is a prototype. The implementation, on main 7220feeb, old and new alternating, median of three:
+
+| Case                         | Old, CPU / wall | New, CPU / wall | CPU  | Wall |
+| ---------------------------- | --------------- | --------------- | ---- | ---- |
+| Equivalence shard 1/8        | 569.8 / 181.6   | 505.9 / 137.2   | -11% | -24% |
+| Root sample (44 files)       | 575.7 / 192.3   | 490.0 / 145.7   | -15% | -24% |
+
+The CPU of the same run varied by up to 23% (new shard 1: 413 to 509), so the CPU gain is approximate.
+
+Verdicts per test, old against new:
+
+- equivalence shard 1: 389 tests, none differ. Shards 2 to 8: the gate finds no new regression in any of them.
+- the 44 root files: 385 tests, none differ.
+- 168 more root files, with the 37 that stay on the sources: one differs, `issue-1389.test.ts`. It imports `./src/index.js`,
+  which exists only because vite falls back to the project root, and the plugin did not follow that. Fixed; the 46 files
+  that import `src/` that way or without an extension: 427 tests, none differ.
+
+The root suite has 5,315 files; the others are not compared.
 
 ## Implementation Plan
 
