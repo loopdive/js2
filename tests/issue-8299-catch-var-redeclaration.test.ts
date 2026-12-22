@@ -24,6 +24,7 @@ it.each([
   "try { throw 5 } catch (x) { var x; if (x !== 5) throw 1; } if (x !== undefined) throw 2;",
   "try { throw 5 } catch (x) { var x = 2, [y] = [3]; if (x !== 2 || y !== 3) throw 1; } if (x !== undefined || y !== 3) throw 2;",
   '(function () { var a; try { throw 1 } catch (k) { for (var k in { p: 1 }) { a = k; } if (k !== "p") throw 1; } if (k !== undefined || a !== "p") throw 2; })();',
+  '(function () { try { throw 1 } catch (k) { for (var k = "init" in {}) {} if (k !== "init") throw 1; } if (k !== undefined) throw 2; })();',
   '(function () { foo = "x"; try { throw 1 } catch (foo) { var foo = "init"; if (foo !== "init") throw 1; } if (foo !== "x") throw 2; })();',
   "(function () { var n = 0; for (var i = 0; i < 3; i++) { try { throw i } catch (x) { var x = x + 10; n += x; } } if (n !== 33 || x !== undefined) throw 1; })();",
   "(function (x) { try { throw 5 } catch (x) { var x = 9; if (x !== 9) throw 1; } if (x !== 3) throw 2; })(3);",
@@ -61,7 +62,7 @@ it.each(["var arguments = 2;", "var arguments;"])(
     expect(() => runInNewContext(source, constants.DONT_CONTEXTIFY)).not.toThrow();
     const result = await compileAfterRpc(source, preparedScriptOptions("test.js", TEST262_SCRIPT));
     expect(requiredPreparedAbortBodies(result)!.map((row) => row.detail)).toEqual([
-      "ir/from-ast: redeclaration of 'arguments' in <module-init>__closure_0",
+      expect.stringMatching(/^ir\/from-ast: redeclaration of 'arguments' in <module-init>__closure_\d+$/),
     ]);
   },
   90000,

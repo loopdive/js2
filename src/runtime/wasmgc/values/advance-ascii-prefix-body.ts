@@ -25,6 +25,8 @@ import {
 import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import { ASCII_METHOD_IDENTITY_FIELD } from "./source-function-object-bodies.js";
 import type { NativeStringLayout } from "./string-layouts.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
+import { localGet } from "./emit-idioms.js";
 import { buildFlatStringView } from "./string-substring-body.js";
 
 import { buildTriviaOptionGuards, buildTriviaStep } from "./scan-proven-trivia.js";
@@ -687,7 +689,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
               ? [
                   ...verifyStringMethod(d, property, checkDescriptor, mode.sliceKey, mode.slice),
                   ...publish,
-                  ...buildFlatStringView(nativeStrTypeIdx, start, cursor, offset, [get(data)]),
+                  ...neutralToGc(buildFlatStringView(nativeStrTypeIdx, start, cursor, offset, [localGet(data)])),
                   { op: "extern.convert_any" } as const,
                 ]
               : [],

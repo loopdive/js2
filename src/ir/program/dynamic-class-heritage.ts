@@ -88,7 +88,7 @@ export function superConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] 
     const answer = f.fresh();
     const isObject = f.holds(instr, answer, f.objects);
     return [
-      closureCall(IR_CLOSURE_PUBLISH_CONSTRUCT, [parent], null),
+      closureCall(IR_CLOSURE_PUBLISH_CONSTRUCT, [parent, parent], null),
       closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [parent, receiver, list], answer),
       ...isObject.instrs,
       f.branch(

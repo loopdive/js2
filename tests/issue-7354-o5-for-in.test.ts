@@ -170,6 +170,12 @@ describe("#7377 — refusals by name", () => {
   );
 });
 
+it(
+  "stores the enumerated key in a mutable script binding",
+  () => agreesWithNode('var o = { a: 1 }; let k = ""; for (k in o) {} var out = k;', true, runnerOptions()),
+  SLOW,
+);
+
 describe("#7377 — function-local heads", () => {
   it(
     "shares each live key with the function var, a closure and a parameter",
@@ -227,13 +233,13 @@ describe("#7377 — the script-var model", () => {
     "try {} catch ([y]) { var y; } try {} catch (z) { var [z] = o; for (var [z] of o) {} }",
   ].join("\n");
 
-  it("answers alike on every list but a loop head, a `with` body's and (#8299) a simple catch parameter's redeclaration", () => {
+  it("admits the non-loop var inside with, and (#8299) a simple catch parameter's redeclaration, only in the Prepared model", () => {
     const rows = answers(SOURCE).filter((row) => !row.loopHead);
     expect(rows.length).toBeGreaterThan(7);
-    const differing = rows.filter(
+    const differences = rows.filter(
       (row) => row.answer["with-for-in-of-heads"] !== row.answer["statement-and-for-heads"],
     );
-    expect(differing.map((row) => [row.text, row.answer["with-for-in-of-heads"]])).toEqual([
+    expect(differences.map((row) => [row.text, row.answer["with-for-in-of-heads"]])).toEqual([
       ["var q", true],
       ["var s", true],
     ]);

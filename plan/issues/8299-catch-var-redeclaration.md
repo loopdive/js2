@@ -152,6 +152,13 @@ for a binding no function body marks, which a catch parameter's is. #8269
 also models `var arguments`, but under `catch (arguments)` it keeps the
 refusal here; whether the exclusion is still needed was not measured.
 
+After merging main b8631823f1 (2026-12-22): `forInHead` asks
+`matchingVarBinding` before the hoisted-var branch that main's #8325 gave an
+initializer write, so the bare merge dropped `for (var k = init in o)`'s
+initializer (three cases of `tests/issue-8325-for-in-initializer.test.ts`
+failed). The write now stands once, before both branches, and reaches a
+catch parameter too (one new row in the focused test, 19 cases).
+
 Edition: `catch-redeclared-var-statement`, `-var-statement-captured` and
 `-for-of-var` are ES5; `-for-in-var` and `-for-var` are ES2015.
 
