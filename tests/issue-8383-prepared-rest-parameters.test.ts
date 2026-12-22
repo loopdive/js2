@@ -4,8 +4,8 @@
 // 26): on function expressions, arrows, object-literal methods, function declarations and class members. The
 // function's `length` stops at it, and a call reaches it directly, through the dispatcher, through `apply`, `bind`,
 // `new` and a built-in's callback. Each compile takes seconds, so sub-checks are batched.
-import { afterEach, it, vi } from "vitest";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { afterEach, expect, it, vi } from "vitest";
+import { abortBodies, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -77,5 +77,41 @@ class C {
 }
 var out = [new C(1, 2, 3).len, new C().len, new C(1).m(1, 2, 3), C.s(1, 2), C.s.length, C.length,
   C.prototype.m.length].join("|");`),
+  SLOW,
+);
+
+it(
+  "`arguments` keeps its length beside a rest parameter, and a `var` of its name leaves the rest Array alone",
+  async () =>
+    agrees(`
+function counted(a, ...r) { return arguments.length + ":" + r.length; }
+function declared(...r) { var arguments; return r.length; }
+function initialized(...r) { var arguments = 3; return r.length; }
+function outer(...r) { var f = function (a) { arguments = r; return arguments.length; }; return f(1); }
+var out = [counted(1, 2, 3), declared(1, 2), initialized(1), outer(1, 2, 3)].join("|");`),
+  SLOW,
+);
+
+it(
+  "any other use of `arguments` beside a rest parameter is a run-time abort of that function",
+  async () => {
+    const aborts = await abortBodies(
+      `
+function element(a, ...r) { return arguments[1]; }
+function escapes(...r) { return arguments; }
+function rebound(a, ...r) { arguments = r; return arguments.length; }
+element(1, 2); escapes(1); rebound(1);`,
+      runnerOptions(),
+    );
+    const reason = (name: string) => `${name}: ir/from-ast: arguments object beyond arguments.length (${name})`;
+    expect(aborts).toEqual(["element", "escapes", "rebound"].map(reason));
+  },
+  SLOW,
+);
+
+it.each(["class C { set v(...r) {} }", "class C { static set v(...[a]) {} }", "var o = { set v(...r) {} };"])(
+  "a setter takes no rest parameter: %s",
+  async (source) =>
+    expect(await refusal(source, runnerOptions())).toBe("Setter must have exactly one formal parameter"),
   SLOW,
 );

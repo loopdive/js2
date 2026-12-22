@@ -4,7 +4,7 @@ title: "Prepared: rest parameters"
 status: done
 completed: 2026-12-21
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 priority: high
 horizon: s
 feasibility: hard
@@ -67,8 +67,8 @@ takes both as one argument vector (`entryArgumentsObject`, #8151). A rest parame
 
 | Module                                        | Change                                                                                                                            |
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `src/ir/functions/arguments-object.ts`        | `entryArguments` (count and vector, extracted from `entryArgumentsObject`), `entryRestArray`; an object frame keeps its vector     |
-| `src/ir/functions/parameter-entry-bindings.ts` | `endsExpectedArguments`, `withRestArray`; a rest parameter binds in the entry; the class refusal no longer names it                |
+| `src/ir/functions/arguments-object.ts`        | `entryArguments` (count and vector, extracted from `entryArgumentsObject`), `takeEntry` (the rest Array); an object frame keeps its vector     |
+| `src/ir/functions/parameter-entry-bindings.ts` | `endsExpectedArguments`; a rest parameter binds in the entry; the class refusal no longer names it                |
 | `src/ir/dynamic/source-dynamic-contracts.ts`  | the all-dynamic contract admits a rest parameter; a program with one publishes the count at direct closure calls                   |
 | `src/ir/functions/source-closure-invocation.ts` | `fixedClosureParameters` counts the rest slot and takes the public length from `endsExpectedArguments`                            |
 | `src/ir/functions/direct-call-arity.ts`       | a direct call of a declaration with a rest parameter publishes the count and the extras                                           |
@@ -115,8 +115,8 @@ The gain is small because a test that declares a rest parameter usually uses som
 files that still do not pass, by first cause (run `r3`): spread in a call or an array literal 20, a `super` reference
 9, async literals 8, a built-in the realm cannot call yet (`getOrInsertComputed`, a `Promise` subclass) 8, compile
 timeout 4, `arguments` next to a rest parameter 5, a closure capture gap of the backend 5, a class in a block 3,
-others 3, one skipped proposal file. The 33 files that moved from compile error to fail now compile and stop at run
-time at one of those.
+others 3, one skipped proposal file. Of the 71 compile errors 33 are gone: 10 files pass, 21 compile and stop at run
+time at one of those causes (each a named abort), and 2 now reach the compile timeout.
 
 The two files named in the task:
 
@@ -128,14 +128,22 @@ The two files named in the task:
 `harness/deepEqual.js` is blocked before and after by `closure capture closure needs its actual native carrier owner`;
 a copy of the harness without its three rest parameters stops there too (probe), so that gap is independent.
 
-Tests: `tests/issue-8383-prepared-rest-parameters.test.ts` (4 batched programs against Node). Two rows that pinned
+Tests: `tests/issue-8383-prepared-rest-parameters.test.ts` (5 batched programs against Node, the abort bodies, the
+setter rule). Two rows that pinned
 the old class refusal of a rest parameter were removed from `tests/issue-7844-prepared-new-target.test.ts` and
 `tests/issue-7961-prepared-class-elements.test.ts`.
 
+A setter takes exactly one parameter that is not a rest parameter (§15.4 PropertySetParameterList). The early-error
+check for setters, one rule for classes and object literals (`early-errors/node-checks.ts`), did not look at the rest
+token; `class C { set v(...r) {} }` was refused only because no rest parameter compiled. The rule now names it.
+
 ## Not covered
 
-- **`arguments` beyond `arguments.length` in a function with a rest parameter** (`rest-parameters/no-alias-arguments.js`,
-  `arguments-object/unmapped/via-params-rest.js`). The entry builds an arguments object only for a simple parameter
+- **`arguments` beyond `arguments.length` in a function with a rest parameter**, `arguments[i]` and a rebinding of
+  `arguments` (#8269) included (`rest-parameters/no-alias-arguments.js`, `arguments-object/unmapped/via-params-rest.js`).
+  The function compiles and aborts at run time when it is called; a test row pins each form. A direct call that passes
+  more arguments than the function has parameters is refused at compile time instead (`call to f has 3 args, expected
+  1`), as for a function without a rest parameter. The entry builds an arguments object only for a simple parameter
   list (`mappedArgumentNames`); a default or a pattern has the same limit today.
 - **`new C(...args)`, `f(...args)` through a value, `[...args]`**: spread, the other direction (#8316, #8337).
 - **Async literals and async methods** with a rest parameter: they have no all-dynamic contract yet (async lane).

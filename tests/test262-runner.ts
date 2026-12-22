@@ -31,6 +31,7 @@ import {
   safeStringifyThrown as sharedSafeStringifyThrown,
 } from "../scripts/lib/wasm-exn-render.mjs";
 import { isModuleGoal, isScriptGoal } from "../scripts/test262-module-goal.mjs";
+import { frontmatterList } from "../scripts/test262-frontmatter.mjs";
 // (#5353) ONE Temporal gate + ONE cache-dir rule, shared with the sharded lane.
 import {
   temporalCacheDir,
@@ -371,25 +372,9 @@ export function parseMeta(source: string): Test262Meta {
   const infoMatch = yaml.match(/^info:\s*\|?\s*\n([\s\S]*?)(?=^\w|\Z)/m);
   if (infoMatch) meta.info = infoMatch[1]!.trim();
 
-  const parseList = (name: string): string[] | undefined => {
-    const inline = yaml.match(new RegExp(`^${name}:\\s*\\[([^\\]]*)\\]`, "m"));
-    if (inline) {
-      return inline[1]!
-        .split(",")
-        .map((value) => value.trim())
-        .filter(Boolean);
-    }
-    const block = yaml.match(new RegExp(`^${name}:\\s*\\n((?:[ \\t]+-\\s*.*(?:\\n|$))+)`, "m"));
-    if (!block) return undefined;
-    return block[1]!
-      .split("\n")
-      .map((line) => line.replace(/^\s*-\s*/, "").trim())
-      .filter(Boolean);
-  };
-
-  meta.features = parseList("features");
-  meta.flags = parseList("flags");
-  meta.includes = parseList("includes");
+  meta.features = frontmatterList(yaml, "features");
+  meta.flags = frontmatterList(yaml, "flags");
+  meta.includes = frontmatterList(yaml, "includes");
 
   if (yaml.includes("negative:")) {
     const phaseMatch = yaml.match(/phase:\s*(\w+)/);
