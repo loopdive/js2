@@ -76,6 +76,7 @@ import { bindLexicalForInKey, forInDeclaration, type LexicalForInHead } from "./
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
+  updatedIdentifier,
   isCommaExpression,
   isLexicalBindingWrite,
   isNonReferenceName,
@@ -2444,9 +2445,9 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
 /**
  * (#7354 L0c) A block's entry on the Prepared lane (its statements, or a case block's clauses together): each function
  * declaration of function code is a fresh cell of the block shadowing the outer name, valued like a body's. An Annex B
- * one (B.3.3.1) records its function's var binding, which its evaluation assigns (`evaluateBlockFunctionCell`). One
- * whose var binding a catch parameter of the name shadows refuses. A block function of global code is the script's
- * (`annexb-block-function-lowering.ts`).
+ * one (B.3.3.1) records its function's var binding, which its evaluation assigns (`evaluateBlockFunctionCell`). A simple
+ * catch parameter can hide that binding from ordinary reads without changing the Annex B target.
+ * A block function of global code is the script's (`annexb-block-function-lowering.ts`).
  */
 function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx): void {
   if (!functionObjects.onPreparedDynamicLane(cx.resolver)) return;
@@ -2466,9 +2467,10 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
     if (outer?.kind === "local" && outer.blockFunction?.scope === scope) continue;
     let varBinding: HoistedVarBinding | undefined;
     if (!cx.resolver?.isLexicalEvalBlockFunction?.(declaration) && hoisting.annexBApplies(declaration)) {
-      if ((outer?.kind !== "local" && outer?.kind !== "slot") || outer.bodyVar !== body)
+      const target = outer?.kind === "slot" ? (outer.catchBodyVar ?? outer) : outer;
+      if ((target?.kind !== "local" && target?.kind !== "slot") || target.bodyVar !== body)
         demoteToLegacy("body-shape-rejected", `ir/from-ast: the var binding of block function ${name} is shadowed`);
-      varBinding = outer;
+      varBinding = target;
     }
     bindHoistedCell(name, { blockFunction: { scope, ...(varBinding ? { varBinding } : {}) } }, cx);
   }
@@ -3133,6 +3135,8 @@ export type ScopeBinding =
        */
       i32Storage?: true;
       stringEncoding?: Encoding;
+      /** The body var hidden by this simple catch parameter, for Annex B assignment only. */
+      catchBodyVar?: HoistedVarBinding;
       /** (#7354 L0c) As a `local`'s: a hoisted `var` no function names. */
       bodyVar?: ts.Block;
     };
@@ -3497,12 +3501,10 @@ function collectPotentialStringEncodingWrites(root: ts.Node): readonly Potential
       return;
     }
 
-    if (
-      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-      ts.isIdentifier(node.operand) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
-    ) {
-      writes.push({ name: node.operand.text, append: false });
+    const updated =
+      ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node) ? updatedIdentifier(node) : undefined;
+    if (updated) {
+      writes.push({ name: updated.text, append: false });
       return;
     }
 
@@ -10535,7 +10537,8 @@ function lowerUpdateTarget(
   cx: LowerCtx,
 ): UpdatedValues | null {
   if (expr.operator !== ts.SyntaxKind.PlusPlusToken && expr.operator !== ts.SyntaxKind.MinusMinusToken) return null;
-  if (ts.isIdentifier(expr.operand)) return lowerIncrementDecrement(expr.operand, expr, cx);
+  const operand = peelParensExpr(expr.operand);
+  if (ts.isIdentifier(operand)) return lowerIncrementDecrement(operand, expr, cx);
   return lowerMemberCompound(expr.operand, expr.operator, null, cx);
 }
 
@@ -12636,6 +12639,7 @@ function objectEnvironmentHost(cx: LowerCtx): objectEnvironments.ObjectEnvironme
     demoteToLegacy("body-shape-rejected", `ir/from-ast: ${reason} in ${cx.funcName}`);
   return {
     builder: cx.builder,
+    strict: cx.functionCodeStrict === true,
     lower: (expr, scope) => lowerDynamicStoreOperand(expr, past(scope)),
     put: (name, value, scope) => {
       // A write in a conditional arm cannot rebind an SSA value the code after the statement reads.
@@ -16925,12 +16929,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
         for (const bound of collectPatternBindingNames(pattern)) catchScope.delete(bound);
         lowerBindingPattern(pattern, cx.builder.emitSlotReadAs(payloadSlot, irDynamic()), false, catchCx);
       } else if (name && ts.isIdentifier(name)) {
-        catchScope.set(name.text, {
-          kind: "slot",
-          slotIndex: payloadSlot,
-          type: irVal({ kind: "externref" }),
-          ...(catchIsCarrier ? { asType: irDynamic() } : {}),
-        });
+        catchScope.set(name.text, hoisting.catchParameterSlot(catchScope.get(name.text), payloadSlot, catchIsCarrier));
       }
       lowerBlockStatements(stmt.catchClause!.block.statements, catchCx);
     });

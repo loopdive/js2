@@ -904,7 +904,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
  * iterator): a descriptor above one cannot answer a read or intercept a write, and own properties on the receiver
  * remain usable. A key known only at run time is taken as any of them.
  */
-function accessSymbolKey(
+export function accessSymbolKey(
   b: MemberAccessBuilders,
   site: MemberSite,
   name: WellKnownSymbolName | undefined,
@@ -1037,7 +1037,7 @@ export function keyPathReaches(
  * (#7692) `then`, but `unpinned` where a member the realm left out would answer the string `key` on `object`'s chain
  * before any property the chain holds (`js.object.unheld`, by the access).
  */
-function unlessUnpinned(
+export function unlessUnpinned(
   b: MemberAccessBuilders,
   object: IrValueId,
   key: IrValueId,

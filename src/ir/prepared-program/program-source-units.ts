@@ -113,6 +113,7 @@ export interface SourceUnitLowering {
   readonly literalCode: Pick<
     LiteralDynamicCodeReceipt,
     | "evalCalls"
+    | "privateEvalSites"
     | "syntaxErrorEvalSites"
     | "syntaxErrorFunctionSites"
     | "functionSites"
@@ -216,7 +217,13 @@ function lowerUnitOnce(
     readsScriptVarProperty: (node) =>
       dynamicContracts.evalGlobalNames.has(node.text) || dynamicContracts.scriptVarProperties?.resolves(node) === true,
     readsEvalGlobalProperty: (node) => dynamicContracts.evalGlobalNames.has(node.text),
-    ownsEvalVar: (node) => lowering.literalCode.publishingEvalSources.has(node.getSourceFile()),
+    // A single eval can contain both private lexical declarations and Annex B
+    // copies. Only declarations in the publication plan own a global cell.
+    ownsEvalVar: (node) =>
+      (ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node)) &&
+      !!node.name &&
+      ts.isIdentifier(node.name) &&
+      lowering.literalCode.publishingEvalSources.get(node.getSourceFile())?.has(node.name.text) === true,
     scriptPropertyMayBeAbsent: dynamicContracts.scriptVarProperties?.mayBeAbsent,
     scriptVarModel: () => "with-for-in-of-heads",
     restrictedGlobal: () =>
@@ -243,6 +250,8 @@ function lowerUnitOnce(
       };
     },
     literalEvalCalledInit: (call) => {
+      const outcome = lowering.literalCode.privateEvalSites.get(call);
+      if (outcome) return { init: null, completion: false, tdz: outcome === "tdz" };
       const called = lowering.literalCode.evalCalls.get(call);
       if (!called) return undefined;
       const unitId = identity.moduleInitUnitIdBySourceFile.get(called);

@@ -18868,6 +18868,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-bound-construction.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-function-operations.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19079,6 +19084,11 @@
     },
     {
       "path": "src/ir/program/dynamic-buffer.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-buffer-slice.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -19996,6 +20006,11 @@
     },
     {
       "path": "src/ir/program/dynamic-proxy.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-proxy-invocation.ts",
       "state": "clean",
       "layer": "ir-program"
     },

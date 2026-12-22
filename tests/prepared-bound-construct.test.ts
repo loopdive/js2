@@ -30,12 +30,33 @@ it("new on a bound non-constructor is a TypeError", () =>
     try { new accessor(); } catch (e) { out += e instanceof TypeError; }
   `));
 
-it("new on a bound function whose target is bound is the run-time abort", () =>
-  abortsAtRunTime(
-    `function F() {} var B = F.bind(null).bind(null); var out = new B();`,
-    runnerOptions(),
-    "new on a bound function whose target is bound",
-  ));
+it("walks nested bindings in argument order and substitutes only a matching new.target", () =>
+  agrees(`
+    function A(a,b,c,d) { this.args = "" + a + b + c + d; this.target = new.target === A; }
+    var B = A.bind({}, 1), C = B.bind(null, 2), D = C.bind(null, 3);
+    var x = new D(4), y = Reflect.construct(D, [5], B), z = Reflect.construct(D, [6], A);
+    var out = [x.args, y.args, z.args, x.target, y.target, z.target, Object.getPrototypeOf(y) === A.prototype].join(",");
+  `));
+
+it("keeps a distinct bound newTarget even when both bindings wrap the same constructor", () =>
+  agrees(`
+    function A(x) { this.x = x; }
+    var B = A.bind(null, 7), other = A.bind(null, 8);
+    other.prototype = { tag: "other" };
+    var result = Reflect.construct(B, [], other);
+    var out = [result.x, result.tag, Object.getPrototypeOf(result) === other.prototype].join(",");
+  `));
+
+it("validates a bound target and newTarget before reading the arguments", () =>
+  agrees(`
+    var count = 0, out = "";
+    var list = {get length() { count++; return 0; }};
+    var bad = Object.getOwnPropertyDescriptor({get x() {}}, "x").get.bind(null).bind(null);
+    function F() {}
+    try { Reflect.construct(bad, list); } catch (e) { out += e instanceof TypeError; }
+    try { Reflect.construct(F.bind(null), list, bad); } catch (e) { out += e instanceof TypeError; }
+    out += count;
+  `));
 
 it("new on a bound built-in function is the run-time abort", () =>
   abortsAtRunTime(
