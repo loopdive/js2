@@ -58,7 +58,7 @@ import type { SourceClosureInvocationPlan } from "../functions/source-closure-in
 import { prepareOrdinaryObjectAccessResolver } from "../../frontend/builtins/prepare-ordinary-object-access.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
-import { prepareObjectCreateResolver } from "../../frontend/builtins/prepare-object-create.js";
+import type { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import { prepareNativeStringOutputResolver } from "../../frontend/builtins/prepare-string-output.js";
 import type { NativeAsyncSourceFamilies } from "./program-native-async-source.js";
 import type { IrPromiseDelayLoweringPlan, IrPromiseDelayLoweringPlans } from "../async/promise-delay-lowering.js";
@@ -78,6 +78,8 @@ export interface SourceUnitLowering {
   readonly identity: ReturnType<typeof buildIrPlanningIdentityContext>;
   readonly allocations: AllocSiteRegistry;
   readonly dynamicContracts: ProgramDynamicContracts;
+  /** (#8372) The program's one `Object.create(null)` source proof, on the native dynamic lane. */
+  readonly objectCreate: ReturnType<typeof prepareObjectCreateProof> | undefined;
   readonly signatures: ReadonlyMap<
     IrUnitId,
     { readonly params: readonly IrType[]; readonly returnType: IrType | null }
@@ -116,6 +118,7 @@ export interface SourceUnitLowering {
     | "privateEvalSites"
     | "syntaxErrorEvalSites"
     | "syntaxErrorFunctionSites"
+    | "guardedCalls"
     | "functionSites"
     | "completionSources"
     | "lexicalBlockEvalSources"
@@ -217,7 +220,13 @@ function lowerUnitOnce(
     readsScriptVarProperty: (node) =>
       dynamicContracts.evalGlobalNames.has(node.text) || dynamicContracts.scriptVarProperties?.resolves(node) === true,
     readsEvalGlobalProperty: (node) => dynamicContracts.evalGlobalNames.has(node.text),
-    ownsEvalVar: (node) => lowering.literalCode.publishingEvalSources.has(node.getSourceFile()),
+    // A single eval can contain both private lexical declarations and Annex B
+    // copies. Only declarations in the publication plan own a global cell.
+    ownsEvalVar: (node) =>
+      (ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node)) &&
+      !!node.name &&
+      ts.isIdentifier(node.name) &&
+      lowering.literalCode.publishingEvalSources.get(node.getSourceFile())?.has(node.name.text) === true,
     scriptPropertyMayBeAbsent: dynamicContracts.scriptVarProperties?.mayBeAbsent,
     scriptVarModel: () => "with-for-in-of-heads",
     restrictedGlobal: () =>
@@ -244,7 +253,8 @@ function lowerUnitOnce(
       };
     },
     literalEvalCalledInit: (call) => {
-      if (lowering.literalCode.privateEvalSites.has(call)) return { init: null, completion: false };
+      const outcome = lowering.literalCode.privateEvalSites.get(call);
+      if (outcome) return { init: null, completion: false, tdz: outcome === "tdz" };
       const called = lowering.literalCode.evalCalls.get(call);
       if (!called) return undefined;
       const unitId = identity.moduleInitUnitIdBySourceFile.get(called);
@@ -280,6 +290,7 @@ function lowerUnitOnce(
       if (ts.isCallExpression(site) && syntaxErrorEvalSites.has(site)) return "Invalid eval source";
       return syntaxErrorFunctionSites.has(site) ? "Invalid function source" : undefined;
     },
+    guardFunctionCall: (site) => lowering.literalCode.guardedCalls?.has(site) === true,
     literalFunctionUnit: (site) => {
       const source = lowering.literalCode.functionSites.get(site);
       return source && sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source));
@@ -308,7 +319,7 @@ function lowerUnitOnce(
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
   const sourceRoots = population ?? declaration;
   const home = ts.isFunctionDeclaration(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
-  Object.assign(resolver, prepareSourceBuiltinResolvers(input, sourceRoots, dynamicContracts));
+  Object.assign(resolver, prepareSourceBuiltinResolvers(lowering, sourceRoots));
   const signature = lowering.signatures.get(unit.id);
   const lowered = lowerFunctionAstToIr(declaration, {
     booleanReturnBoundary: sourceBooleanAnyResult(input.checker, declaration) ? declaration : undefined,
@@ -444,9 +455,8 @@ const PREPARED_LANE_CAPABILITIES: ReadonlySet<IrBackendTargetCapability> = new S
 
 /** Combine source-owned call/read plans; no physical provider is selected here. */
 function prepareSourceBuiltinResolvers(
-  input: SourceUnitLowering["input"],
+  { input, dynamicContracts: provenance, objectCreate }: SourceUnitLowering,
   roots: ts.FunctionLikeDeclaration | readonly ts.Statement[],
-  provenance: Pick<ProgramDynamicContracts, "carries" | "localNeedsDynamicCarrier">,
 ) {
   return {
     ...prepareConversionResolvers(
@@ -460,9 +470,9 @@ function prepareSourceBuiltinResolvers(
       needsDynamicCarrier: provenance.localNeedsDynamicCarrier,
       realmOwnsLiterals: nativeDynamicLane(input.policy),
     }),
-    ...(input.policy.target === "standalone" && input.policy.backend === "wasmgc"
+    ...(objectCreate
       ? {
-          ...prepareObjectCreateResolver(input.checker, input.sourceFiles, roots),
+          ...objectCreate.resolver(roots),
           // The lane capabilities this path binds, through the backend legality rule; every other one stays
           // unanswered. (#7354 T) The native number formatter (Str2-c): a `+` of a string and a number converts the
           // number like a template does. (#7375) ToNumber of a boxed boolean / string compound right-hand side.

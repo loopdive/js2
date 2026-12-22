@@ -21,6 +21,7 @@
  */
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import { counterLoopInstrs } from "./emit-idioms.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
 import { nativeStringBoundsInstrs } from "./string-layouts.js";
 
@@ -105,7 +106,7 @@ function cEq(code: number): Instr[] {
 function flatStringPreamble(b: JsonBodyBindings): Instr[] {
   const strTypeIdx = b.nativeStrTypeIdx;
   return [
-    ...flattenStringParam(b.anyStrTypeIdx, b.flattenHandle),
+    ...neutralToGc(flattenStringParam(b.anyStrTypeIdx, b.flattenHandle)),
     { op: "ref.cast", typeIdx: strTypeIdx },
     { op: "local.set", index: L_FLAT },
     ...nativeStringBoundsInstrs(strTypeIdx, L_FLAT, L_DATA, L_OFF, L_END),

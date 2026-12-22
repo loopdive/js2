@@ -54,6 +54,8 @@ import {
   NATIVE_REALM_CATALOG,
   OBJECT_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
+  REGEXP_EXEC_METHOD,
+  REGEXP_TEST_METHOD,
   FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHODS,
   ARRAY_ITERATOR_PROTOTYPE_ID,
@@ -316,6 +318,7 @@ export {
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   STRING_ITERATOR_ID,
+  REGEXP_SPLIT_ID,
   REGEXP_EXEC_ID,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
@@ -658,6 +661,7 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
   ["symbol", SYMBOL_STATICS],
   ["date", DATE_FIELD_METHODS],
+  ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD]],
 ];
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain

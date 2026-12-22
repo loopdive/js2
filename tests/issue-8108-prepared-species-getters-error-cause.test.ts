@@ -138,3 +138,20 @@ var r=a.slice(1);var out=calls+"|"+(r.constructor === Int8Array)+"|"+r.length;`,
     ),
   SLOW,
 );
+
+it(
+  "observes deletion and restoration of own species accessors on constructors",
+  async () =>
+    printsAsNode(`var ctors = [Array, ArrayBuffer, Map, Promise, RegExp, Set, Object.getPrototypeOf(Int8Array)];
+for (var i = 0; i < ctors.length; i++) {
+  var c = ctors[i];
+  var d = Object.getOwnPropertyDescriptor(c, Symbol.species);
+  print(Object.prototype.hasOwnProperty.call(c, Symbol.species));
+  print(delete c[Symbol.species]);
+  print(Object.prototype.hasOwnProperty.call(c, Symbol.species));
+  print(Object.getOwnPropertyDescriptor(c, Symbol.species) === undefined);
+  Object.defineProperty(c, Symbol.species, d);
+  print(Object.prototype.hasOwnProperty.call(c, Symbol.species));
+}`),
+  SLOW,
+);
