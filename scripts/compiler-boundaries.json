@@ -12975,6 +12975,14 @@
       "nextBoundary": "Pure: no TypeScript or codegen import. It moves to ir-core with the selector's other option modules."
     },
     {
+      "path": "src/ir/async/frame-pattern-leaves.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8412",
+      "nextBoundary": "Reads from-ast's scope binding type, as generator-closures.ts does; clean once from-ast's scope types live in their own module."
+    },
+    {
       "path": "src/ir/async-semantic-runtime.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
