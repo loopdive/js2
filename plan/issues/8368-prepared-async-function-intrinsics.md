@@ -63,6 +63,15 @@ this 62, 0 lost. The one file is `AsyncFunctionPrototype-is-not-callable.js`; th
 were silently wrong. The guard of 330 related passing files keeps 330. Of 14 fixed programs only the two with an async
 function change bytes.
 
+**Bound functions (review of PR 8490).** BoundFunctionCreate (§10.4.1.3) gives a bound function its target's
+[[Prototype]]; `bind` always left %Function.prototype%, so `Object.getPrototypeOf(f.bind(null)) === Object.getPrototypeOf(f)`,
+the inherited `constructor`, `instanceof` it and the tag were silently wrong for every kind of function with a prototype of
+its own. `bind` now links the target's, where the program can hold such a function (`holdsOtherFunctionPrototypes`, the
+one place that says so): the three kinds, a derived class, an Error constructor (`TypeError.bind(null)`: %Error%), which a
+`catch` or a promise's rejection reaches too, and a TypedArray's (%TypedArray%). Other programs with `bind` keep their
+bytes; one with an ordinary function that names an Error constructor, catches or uses promises pays about 500 bytes. A Proxy as the target stays the run-time abort "call of a Proxy" it was, so its `getPrototypeOf` trap is not
+skipped silently.
+
 **What still stops.** 9 of the 18 files in `built-ins/AsyncFunction` read `.constructor` straight off a function literal, which
 the Prepared path refuses for every kind of function. In a program that names `Symbol`, `Object.prototype.toString.call(f)`
 is a run-time abort, as for generator functions, until #8350 reads the live tag.

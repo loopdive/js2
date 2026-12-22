@@ -36,3 +36,53 @@ print([C.prototype.m, C.s, o.x].every(function (f) { return Object.getPrototypeO
 var f = async function (a) { print(this.k + a); };
 f.call({ k: 1 }, 2); f.apply({ k: 2 }, [3]); f.bind({ k: 5 })(5); print(f.length + f.name);`,
 );
+
+// §10.4.1.3 BoundFunctionCreate: a bound function's [[Prototype]] is its target's, whatever function that is.
+agrees(
+  "a bound function has its target's prototype and tag",
+  `function check(f) { var b = f.bind(null), twice = b.bind(null); var P = Object.getPrototypeOf(f);
+  print(Object.getPrototypeOf(b) === P); print(Object.getPrototypeOf(twice) === P); print(P === Function.prototype);
+  print(Object.prototype.toString.call(b)); print(b instanceof Function); }
+class C { async m() {} static async s() {} static *g() {} }
+[async function () {}, async () => 1, function* () {}, async function* () {}, function () {}, C, C.prototype.m, C.s, C.g,
+  { async m() {} }.m].forEach(check);`,
+);
+
+for (const fn of ["async function () {}", "function* () {}", "async function* () {}", "function () {}"])
+  agrees(
+    `a bound function has its target's constructor: ${fn}`,
+    `var f = ${fn}, b = f.bind(null); print(f.constructor === Function); print(b.constructor === f.constructor);
+print(b instanceof f.constructor); print(b instanceof Function);`,
+  );
+
+agrees(
+  "a bound derived class has its parent as prototype, and constructs",
+  `class A { constructor(x) { this.x = x; } static s() { return 7; } } class B extends A {}
+var b = B.bind(null, 5), c = b.bind(null); print(Object.getPrototypeOf(b) === A); print(Object.getPrototypeOf(c) === A);
+print(Object.getPrototypeOf(A.bind(null)) === Function.prototype); print(b.s() + c.s()); print(new b().x);`,
+);
+
+agrees(
+  "a bound built-in constructor has its target's prototype",
+  `var G = Object.getPrototypeOf(function* () {}).constructor;
+print(Object.getPrototypeOf(TypeError.bind(null)) === Error); print(Object.getPrototypeOf(Error.bind(null)) === Error);
+print(Object.getPrototypeOf(Uint8Array.bind(null)) === Object.getPrototypeOf(Uint8Array));
+print(Object.getPrototypeOf(G.bind(null)) === Function);`,
+);
+
+// Neither program names an Error constructor.
+for (const [how, program] of [
+  ["a catch", "try { null.x; } catch (e) { check(e.constructor); }"],
+  ["a rejection", "new Promise(function () { null.x; }).then(null, function (e) { check(e.constructor); });"],
+] as const)
+  agrees(
+    `a bound Error constructor reached through ${how} has its target's prototype`,
+    `function check(T) { print(Object.getPrototypeOf(T.bind(null)) === Object.getPrototypeOf(T)); print(T.name); } ${program}`,
+  );
+
+agrees(
+  "a bound async function keeps its own properties and its call",
+  `var o = { k: 4, async m(x, y) { return this.k + x; } }; var b = o.m.bind(o, 2);
+print(Object.prototype.hasOwnProperty.call(b, "prototype")); print(b.length); print(b.name); print(delete b.name);
+print(b.name === ""); try { new b(); } catch (e) { print(e instanceof TypeError); } b().then(print);`,
+);

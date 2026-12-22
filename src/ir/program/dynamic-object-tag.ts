@@ -98,9 +98,9 @@ export function objectTagOf(
 }
 
 /**
- * (#8038) A function's tag where the program holds generator functions: (#8130, #8386) a generator or async generator
- * function's is its [[Prototype]]'s @@toStringTag, unless (#7934) the program can redefine that (the
- * run-time abort); every other function has none.
+ * (#8038) A function's tag where the program holds a kind with a tag of its own ({@link FUNCTION_KINDS}): (#8130, #8386,
+ * #8368) a function of such a kind's is its [[Prototype]]'s @@toStringTag, unless (#7934) the program can redefine that
+ * (the run-time abort); every other function has none.
  */
 function functionTag(
   b: ChainBuilders,
@@ -114,19 +114,19 @@ function functionTag(
   const tagged = FUNCTION_KINDS.filter(({ family }) => holdsFamily(program, family)).reduce<Arm>(
     (otherwise, { prototype: id, tag }) =>
       (r) => {
-        const [functionPrototype, generator] = [b.fresh(), b.fresh()];
-        const generatorTag: Arm = b.admitted.includes("symbol")
+        const [kindPrototype, ofKind] = [b.fresh(), b.fresh()];
+        const kindTag: Arm = b.admitted.includes("symbol")
           ? (s) =>
               b.abortText(
                 instr,
-                "Object.prototype.toString of a generator function in a program that names 'Symbol'",
+                `Object.prototype.toString of a function with the tag ${tag} in a program that names 'Symbol'`,
                 s,
               )
           : (s) => [b.text(`[object ${tag}]`, s)];
         return [
-          ...b.realmIntrinsic(id, functionPrototype),
-          b.intrinsic(instr, "js.value.strict_eq", [prototype, functionPrototype], generator),
-          b.branch(generator, generatorTag, otherwise, r),
+          ...b.realmIntrinsic(id, kindPrototype),
+          b.intrinsic(instr, "js.value.strict_eq", [prototype, kindPrototype], ofKind),
+          b.branch(ofKind, kindTag, otherwise, r),
         ];
       },
     untagged,

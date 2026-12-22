@@ -38,7 +38,13 @@ import {
 } from "./dynamic-realm-calls.js";
 import { readArrayLikeLength } from "./dynamic-array-like.js";
 import { nonNegative } from "./dynamic-number-steps.js";
-import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import {
+  holdsOtherFunctionPrototypes,
+  IS_OBJECT,
+  MEMBER_ACCESS_ARM,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
 import { FUNCTION_CONSTRUCTOR_KIND } from "../../shared/contracts/function-constructor-kind.js";
 
@@ -192,10 +198,19 @@ function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId):
 /**
  * §20.2.3.2 Function.prototype.bind(thisArg, ...args): BoundFunctionCreate of `this` with the call's arguments, whose
  * own `length` (steps 4–6) and `name` (steps 7–9) the realm seeds ({@link seedBoundFunction}; a bound function has
- * no [[Construct]] of its own here).
+ * no [[Construct]] of its own here). (#8368) Its [[Prototype]] is its target's (§10.4.1.3): the realm's
+ * default for a function, unless the program holds another.
  */
 function bind(b: ObjectStaticBuilders, call: CallerCall, result: IrValueId): IrInstr[] {
   const { argumentVector: vector } = call;
+  const targetPrototype = (bound: IrValueId): IrInstr[] => {
+    if (!holdsOtherFunctionPrototypes(b.program)) return [];
+    const prototype = b.fresh();
+    return [
+      realmCall("js.object.get-prototype-of", [call.receiver], prototype),
+      realmCall("js.object.link-constructor-heritage", [bound, prototype]),
+    ];
+  };
   const create: Arm = (r) => {
     const [bound, length, name, nameValue] = Array.from({ length: 4 }, b.fresh);
     return [
@@ -204,6 +219,7 @@ function bind(b: ObjectStaticBuilders, call: CallerCall, result: IrValueId): IrI
       ...boundName(b, call, name),
       carried(name, nameValue),
       ...seedBoundFunction(b, bound, nameValue, length),
+      ...targetPrototype(bound),
       carried(bound, r),
     ];
   };
