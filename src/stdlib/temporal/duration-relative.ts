@@ -215,7 +215,7 @@ export function roundRelativeDuration(
   return bubbleRelativeDuration(direction, nudged, origin, largestUnit, startUnit);
 }
 
-/** CalendarDateUntil, then RoundRelativeDuration unless every whole `finestUnit` counts. */
+/** CalendarDateUntil, then RoundRelativeDuration, unless rounding to a whole `finestUnit` changes nothing. */
 export function differenceISODateWithRounding(
   calendar: string,
   one: ISODate,
@@ -225,7 +225,7 @@ export function differenceISODateWithRounding(
 ): DurationRecord {
   const { largestUnit, smallestUnit, roundingIncrement } = settings;
   const date = calendarDateUntil(calendar, one, two, largestUnit);
-  if (compareISODate(one, two) === 0 || (smallestUnit === finestUnit && roundingIncrement === 1)) return date;
+  if (smallestUnit === finestUnit && roundingIncrement === 1) return date;
   const origin = { isoDate: one, time: MIDNIGHT, calendar };
   const destination = getUTCEpochNanoseconds(two, MIDNIGHT);
   return roundRelativeDuration({ date, time: NO_TIME }, destination, origin, largestUnit, settings).date;

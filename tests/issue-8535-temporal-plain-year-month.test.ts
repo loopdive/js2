@@ -29,6 +29,7 @@ r.push(Month.compare(leap, late), Month.compare(late, "2030-11"), leap.equals("2
 // differences
 r.push(leap.until(late).toString(), leap.since(late).toString(), late.since(leap, { largestUnit: "months" }).toString(), leap.until(late, { smallestUnit: "year", roundingMode: "ceil" }).toString());
 r.push(leap.since(late, { roundingIncrement: 5, roundingMode: "halfExpand", largestUnit: "month" }).toString(), leap.until(leap, { smallestUnit: "year" }).toString(), attempt(() => leap.until(late, { largestUnit: "week" })), attempt(() => leap.until(late, { smallestUnit: "day" })), attempt(() => leap.until(new Month(2024, 2, "gregory"))));
+r.push(attempt(() => new Month(275760, 9).until(new Month(275760, 9, "iso8601", 2), { smallestUnit: "year" })));
 // conversions
 r.push(leap.toPlainDate({ day: 31 }).toString(), attempt(() => leap.toPlainDate({})), attempt(() => leap.toPlainDate(1)), new Temporal.PlainDate(2024, 2, 29).toPlainYearMonth().toString({ calendarName: "always" }));
 var out = r.join();`;
@@ -43,7 +44,7 @@ const ANSWER =
   "RangeError,RangeError,RangeError,TypeError,iso8601,2024,2,M02,,,366,29,12,true,false,30,gregory," +
   "2024-05-06[u-ca=gregory],2024-05-06,2024-02-01[!u-ca=iso8601],2024-02,2026-01,2019-12,RangeError,RangeError," +
   "RangeError,RangeError,2024-12,2000-02,TypeError,TypeError,-1,0,true,false,false,TypeError,P6Y9M,-P6Y9M,P81M," +
-  "P7Y,-P80M,PT0S,RangeError,RangeError,RangeError,2024-02-29,TypeError,TypeError,2024-02-01[u-ca=iso8601]";
+  "P7Y,-P80M,PT0S,RangeError,RangeError,RangeError,RangeError,2024-02-29,TypeError,TypeError,2024-02-01[u-ca=iso8601]";
 
 describe("with the library in front", () => {
   it("answers as the specification says, in node", () => {

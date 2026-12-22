@@ -87,8 +87,8 @@ function toFirstDay({ isoDate, calendar }: PlainDateSlots): ISODate {
   return calendarDateFromFields(calendar, { year: isoDate.year, month: isoDate.month, day: 1 }, "constrain");
 }
 
-/** AddDurationToYearMonth. */
-function addDurationToYearMonth(yearMonth: PlainDateSlots, duration: DurationRecord, options: unknown): PlainYearMonth {
+/** AddDurationToYearMonth, up to the creation of the year and month. */
+function addDurationToYearMonth(yearMonth: PlainDateSlots, duration: DurationRecord, options: unknown): ISODate {
   const { calendar } = yearMonth;
   const overflow = getTemporalOverflowOption(getOptionsObject(options));
   if (duration.weeks !== 0 || timeDurationSign(timeDurationWith24HourDays(duration)) !== 0) {
@@ -96,20 +96,20 @@ function addDurationToYearMonth(yearMonth: PlainDateSlots, duration: DurationRec
   }
   const months = createDateDuration(duration.years, duration.months, 0, 0);
   const added = calendarDateAdd(calendar, toFirstDay(yearMonth), months, overflow);
-  return createTemporalYearMonth(calendarYearMonthFromFields(calendar, added, overflow), calendar);
+  return calendarYearMonthFromFields(calendar, added, overflow);
 }
 
-/** DifferenceTemporalPlainYearMonth. */
+/** DifferenceTemporalPlainYearMonth, up to the creation of the duration. */
 function differenceTemporalPlainYearMonth(
   operation: "since" | "until",
   yearMonth: PlainDateSlots,
   other: PlainDateSlots,
   options: unknown,
-): Duration {
+): DurationRecord {
   const { calendar } = yearMonth;
   if (calendar !== other.calendar) throw new RangeError("the calendars differ");
   const settings = getDifferenceSettings(operation, getOptionsObject(options), "year-month", "year");
-  if (compareISODate(yearMonth.isoDate, other.isoDate) === 0) return createTemporalDuration(ZERO_DURATION);
+  if (compareISODate(yearMonth.isoDate, other.isoDate) === 0) return ZERO_DURATION;
   const difference = differenceISODateWithRounding(
     calendar,
     toFirstDay(yearMonth),
@@ -117,7 +117,7 @@ function differenceTemporalPlainYearMonth(
     "month",
     settings,
   );
-  return createTemporalDuration(operation === "since" ? negateDuration(difference) : difference);
+  return operation === "since" ? negateDuration(difference) : difference;
 }
 
 export class PlainYearMonth {
@@ -188,12 +188,14 @@ export class PlainYearMonth {
 
   add(temporalDurationLike: unknown, options: unknown = undefined): PlainYearMonth {
     const yearMonth = requirePlainYearMonth(this);
-    return addDurationToYearMonth(yearMonth, toTemporalDurationRecord(temporalDurationLike), options);
+    const duration = toTemporalDurationRecord(temporalDurationLike);
+    return createTemporalYearMonth(addDurationToYearMonth(yearMonth, duration, options), yearMonth.calendar);
   }
 
   subtract(temporalDurationLike: unknown, options: unknown = undefined): PlainYearMonth {
     const yearMonth = requirePlainYearMonth(this);
-    return addDurationToYearMonth(yearMonth, negateDuration(toTemporalDurationRecord(temporalDurationLike)), options);
+    const duration = negateDuration(toTemporalDurationRecord(temporalDurationLike));
+    return createTemporalYearMonth(addDurationToYearMonth(yearMonth, duration, options), yearMonth.calendar);
   }
 
   with(temporalYearMonthLike: unknown, options: unknown = undefined): PlainYearMonth {
@@ -209,12 +211,24 @@ export class PlainYearMonth {
 
   until(other: unknown, options: unknown = undefined): Duration {
     const yearMonth = requirePlainYearMonth(this);
-    return differenceTemporalPlainYearMonth("until", yearMonth, toTemporalYearMonth(other, undefined), options);
+    const difference = differenceTemporalPlainYearMonth(
+      "until",
+      yearMonth,
+      toTemporalYearMonth(other, undefined),
+      options,
+    );
+    return createTemporalDuration(difference);
   }
 
   since(other: unknown, options: unknown = undefined): Duration {
     const yearMonth = requirePlainYearMonth(this);
-    return differenceTemporalPlainYearMonth("since", yearMonth, toTemporalYearMonth(other, undefined), options);
+    const difference = differenceTemporalPlainYearMonth(
+      "since",
+      yearMonth,
+      toTemporalYearMonth(other, undefined),
+      options,
+    );
+    return createTemporalDuration(difference);
   }
 
   equals(other: unknown): boolean {

@@ -50,7 +50,8 @@ PlainYearMonth, PlainDate, PlainTime and Duration.
 Reused as they are: `prepareCalendarFields`, `mergeCalendarFields`, `calendarDateFromFields`, `calendarDateAdd`.
 
 The difference of two months needs both as dates. The specification takes day 1 of each, so April of the year -271821,
-whose first day is out of range, throws a RangeError in `add`, `subtract`, `since` and `until`.
+whose first day is out of range, throws a RangeError in `add` and `subtract`, and in `since` and `until` unless both are
+equal.
 
 ### Verification
 
@@ -80,7 +81,7 @@ Measured on 2026-12-22 on e016032f7d with this change. Node runs the library's s
 | --- | --- |
 | PlainYearMonth files in Node, sloppy and strict | 503 of 509 |
 | PlainDate files in Node | 633 of 652, before 625: `toPlainYearMonth` |
-| 600,000 random calls against the polyfill | every difference has the cause below |
+| 600,000 random calls against the polyfill, about 99,000 of them `since` and `until` | 38 differences, all in `add` and `subtract` at the limits |
 | Program of `tests/issue-8535-temporal-plain-year-month.test.ts` on the Prepared path | no abort body, Node's answer |
 
 The six failing files need `Temporal.PlainMonthDay` (five) or `Temporal.PlainDateTime.from` (one).
@@ -93,6 +94,9 @@ and in `subtract`). The three such loops of the library count now.
 
 ### Where the polyfill differs
 
+The random calls name no other calendar than iso8601 and leave out the first two points below. A string with a full date
+and another calendar, such as `2024-02-29[u-ca=gregory]`, is a RangeError here: only iso8601 has arithmetic.
+
 The js-temporal polyfill 0.5.1 has an older text of AddDurationToYearMonth, in three points:
 
 - It accepts units below the month and drops what makes no month. Now they are a RangeError.
@@ -100,3 +104,9 @@ The js-temporal polyfill 0.5.1 has an older text of AddDurationToYearMonth, in t
   month is shorter. Now the count starts at day 1.
 - For the same reason the two differ at the limits. From September 275760, whose last day is out of range, the polyfill
   throws for every negative duration. A result in April -271821, whose first day is out of range, throws here.
+
+### Review
+
+A review with fresh context found one defect: `since` and `until` returned a zero duration for two values of one month
+with different reference days, where rounding must throw for a window past the limits. The comparison now stands in the
+two operations, as in the specification, and not in their shared helper. The helpers of both types have one shape.
