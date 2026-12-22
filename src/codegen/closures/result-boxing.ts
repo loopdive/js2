@@ -25,6 +25,7 @@ import { buildClosureResultBody } from "../../runtime/wasmgc/values/closure-resu
 import type { Instr, ValType } from "../../ir/types.js";
 import type { CodegenContext } from "../context/types.js";
 import { ensureAnyToExternHelper, isAnyValue, undefinedExternInstrs } from "../any-helpers.js";
+import { gcFragment, neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 
 /** Context acquisition remains conditional and at the legacy call site. */
 export function buildClosureResultBoxing(
@@ -32,19 +33,26 @@ export function buildClosureResultBoxing(
   returnType: ValType | null,
   boxNumberIdx: number | undefined,
 ): Instr[] {
-  if (!returnType) return buildClosureResultBody({ kind: "void", undefinedValue: undefinedExternInstrs(ctx) });
+  if (!returnType) {
+    const undefinedValue = undefinedExternInstrs(ctx);
+    return neutralToGc(
+      buildClosureResultBody({ kind: "void", undefinedValue: undefinedValue && gcFragment(undefinedValue) }),
+    );
+  }
   if (isAnyValue(returnType, ctx))
-    return buildClosureResultBody({ kind: "native-any", anyToExtern: ensureAnyToExternHelper(ctx) });
+    return neutralToGc(buildClosureResultBody({ kind: "native-any", anyToExtern: ensureAnyToExternHelper(ctx) }));
   if (returnType.kind === "i32") {
     const boxSymbol = ctx.funcMap.get("__box_symbol");
     if (returnType.symbol === true && boxSymbol !== undefined)
-      return buildClosureResultBody({ kind: "value", returnType, boxNumber: boxNumberIdx, boxSymbol });
+      return neutralToGc(buildClosureResultBody({ kind: "value", returnType, boxNumber: boxNumberIdx, boxSymbol }));
     const boxBoolean = ctx.funcMap.get("__box_boolean");
-    return buildClosureResultBody({ kind: "value", returnType, boxNumber: boxNumberIdx, boxSymbol, boxBoolean });
+    return neutralToGc(
+      buildClosureResultBody({ kind: "value", returnType, boxNumber: boxNumberIdx, boxSymbol, boxBoolean }),
+    );
   }
   if (returnType.kind === "i64") {
     const boxBigInt = ctx.funcMap.get("__box_bigint");
-    return buildClosureResultBody({ kind: "value", returnType, boxNumber: boxNumberIdx, boxBigInt });
+    return neutralToGc(buildClosureResultBody({ kind: "value", returnType, boxNumber: boxNumberIdx, boxBigInt }));
   }
-  return buildClosureResultBody({ kind: "value", returnType, boxNumber: boxNumberIdx });
+  return neutralToGc(buildClosureResultBody({ kind: "value", returnType, boxNumber: boxNumberIdx }));
 }

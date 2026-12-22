@@ -16,6 +16,7 @@ import {
   buildDrainBody,
   type PreparedNativeMicrotaskReservations,
 } from "../src/runtime/wasmgc/async/microtask-queue-bodies.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 const resources: PreparedNativeMicrotaskReservations = {
   types: {
@@ -274,10 +275,10 @@ describe("native Wasm foundation", () => {
   it("returns the exact queue locals and instructions without changing the resource snapshot", () => {
     const before = structuredClone(resources);
     expect(buildGrowLocals(resources)).toEqual(expectedGrowLocals);
-    expect(buildGrowBody(resources)).toEqual(expectedGrowBody);
-    expect(buildEnqueueBody(resources)).toEqual(expectedEnqueueBody);
+    expect(neutralToGc(buildGrowBody(resources))).toEqual(expectedGrowBody);
+    expect(neutralToGc(buildEnqueueBody(resources))).toEqual(expectedEnqueueBody);
     expect(buildDrainLocals()).toEqual(expectedDrainLocals);
-    expect(buildDrainBody(resources)).toEqual(expectedDrainBody);
+    expect(neutralToGc(buildDrainBody(resources))).toEqual(expectedDrainBody);
     expect(resources).toEqual(before);
   });
 

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import {
@@ -195,7 +195,7 @@ export function buildNativePrototypeSeedDescriptorTails(
   expectedRequirements: NativePrototypeRequirements,
   expectedDependencies: NativePrototypeSeederBindingDependencies,
   descriptors: readonly NativePrototypeSeedDescriptor[],
-): Instr[][] {
+): NeutralInstr[][] {
   const copied = copyDescriptors(descriptors);
   requireNativePrototypeSeederBindings(tx, pack, expectedRequirements, expectedDependencies);
   requireCompletedNativeObjectDescriptors(
@@ -218,7 +218,7 @@ export function buildNativePrototypeSeedDescriptorTail(
   expectedRequirements: NativePrototypeRequirements,
   expectedDependencies: NativePrototypeSeederBindingDependencies,
   descriptor: NativePrototypeSeedDescriptor,
-): Instr[] {
+): NeutralInstr[] {
   return buildNativePrototypeSeedDescriptorTails(tx, pack, expectedRequirements, expectedDependencies, [
     descriptor,
   ])[0]!;

@@ -33,6 +33,7 @@ import { allocLocal } from "./context/locals.js";
 import { ensureNativeStringHelpers } from "./native-strings.js";
 import { nativeStringRepr } from "./builtin-scaffold.js";
 import { ensureAnyFromExternHelper, ensureAnyHelpers } from "./any-helpers.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /**
  * Builtin statics reified with the #2933 VARIADIC value-closure convention
@@ -135,7 +136,7 @@ export function emitStringFromCharCodeValueBody(
     { op: "array.get", typeIdx: arrTypeIdx },
     { op: "call", funcIdx: fromExternIdx },
     { op: "call", funcIdx: toF64Idx },
-    ...toUint16Body(codeLocal),
+    ...neutralToGc(toUint16Body(codeLocal)),
     // one-char native string, widened to $AnyString for __str_concat
     { op: "call", funcIdx: fromCharIdx },
     { op: "ref.cast", typeIdx: anyStrTypeIdx },

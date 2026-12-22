@@ -4,17 +4,18 @@
  * ({@link regExpFlagSet}) and AdvanceStringIndex ({@link advanceStringIndexInstrs}, which the codegen exec, split and
  * replace protocols import).
  */
-import type { Instr, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { i32Const as int, localGet as get } from "./emit-idioms.js";
 import { RE_FIELD_FLAGS } from "./regexp-carrier-layouts.js";
 
 const I32 = { kind: "i32" } as const;
 
 /** `[] → [i32]`: whether the matcher in the local `regexp` has a flag of `mask`. */
-export function regExpFlagSet(regexp: number, carrier: TypeHandle, mask: number): Instr[] {
+export function regExpFlagSet(regexp: number, carrier: TypeHandle, mask: number): NeutralInstr[] {
   return [
     get(regexp),
-    { op: "struct.get", typeIdx: carrier, fieldIdx: RE_FIELD_FLAGS },
+    { op: "record.get", type: carrier, field: RE_FIELD_FLAGS },
     int(mask),
     { op: "i32.and" },
     int(0),
@@ -35,20 +36,20 @@ export function advanceStringIndexInstrs(
   flatLocal: number,
   idxLocal: number,
   unicodeLocal: number,
-): Instr[] {
-  const next1: Instr[] = [get(idxLocal), int(1), { op: "i32.add" }];
-  const unit = (offset: number): Instr[] => [
+): NeutralInstr[] {
+  const next1: NeutralInstr[] = [get(idxLocal), int(1), { op: "i32.add" }];
+  const unit = (offset: number): NeutralInstr[] => [
     get(flatLocal),
-    { op: "struct.get", typeIdx: layout.nativeStr, fieldIdx: 2 },
+    { op: "record.get", type: layout.nativeStr, field: 2 },
     get(flatLocal),
-    { op: "struct.get", typeIdx: layout.nativeStr, fieldIdx: 1 },
+    { op: "record.get", type: layout.nativeStr, field: 1 },
     get(idxLocal),
     { op: "i32.add" },
     int(offset),
     { op: "i32.add" },
-    { op: "array.get_u", typeIdx: layout.dataTypeIdx },
+    { op: "sequence.get_unsigned", type: layout.dataTypeIdx },
   ];
-  const isSurrogate = (offset: number, lo: number): Instr[] => [
+  const isSurrogate = (offset: number, lo: number): NeutralInstr[] => [
     ...unit(offset),
     int(0xfc00),
     { op: "i32.and" },
@@ -64,7 +65,7 @@ export function advanceStringIndexInstrs(
         // index + 1 >= len ⇒ there is no trail unit to pair with.
         ...next1,
         get(flatLocal),
-        { op: "struct.get", typeIdx: layout.nativeStr, fieldIdx: 0 },
+        { op: "record.get", type: layout.nativeStr, field: 0 },
         { op: "i32.ge_s" },
         {
           op: "if",

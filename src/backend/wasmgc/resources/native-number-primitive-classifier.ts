@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { isPrivatelyCopiedFrozenArray } from "../../../wasm/physical/owned-function-data.js";
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type { NativeResourceRecipe } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
 import type { NativeValueResourcePlan } from "../../../ir/program/native-value-resources.js";
@@ -375,8 +376,8 @@ export function requireNativeNumberPrimitiveClassifierReservations(
   return pack;
 }
 
-function carrierTest(typeIdx: number): Instr[] {
-  return [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "ref.test", typeIdx }];
+function carrierTest(typeIdx: number): NeutralInstr[] {
+  return [{ op: "local.get", index: 0 }, { op: "value.to_object" }, { op: "object.is", type: typeIdx }];
 }
 export function fillNativeNumberPrimitiveClassifierResources(
   tx: PhysicalModuleReservations,
@@ -389,7 +390,7 @@ export function fillNativeNumberPrimitiveClassifierResources(
   if (tx.state !== "filling" || owner.filled) fail("invalid phase or duplicate canonical fill");
   const d = owner.dependencies;
   requireCompletedDependencies(tx, d);
-  const definitions = deriveDefinitions(d, pack);
+  const definitions = deriveDefinitions(tx, d, pack);
   const expectedDefinitions = Object.freeze(structuredClone(definitions));
   owner.functions.forEach((token, index) => tx.fillOwnedFunction(token, definitions[index]!));
   owner.filledDefinitions = Object.freeze(captureLiveDefinitions(owner));
@@ -398,26 +399,27 @@ export function fillNativeNumberPrimitiveClassifierResources(
 }
 
 function deriveDefinitions(
+  tx: PhysicalModuleReservations,
   d: NativeNumberPrimitiveClassifierDependencies,
   pack: NativeNumberPrimitiveClassifierReservations,
 ): { locals: LocalDef[]; body: Instr[] }[] {
-  const isNullish: { locals: LocalDef[]; body: Instr[] } = {
+  const isNullish: NeutralFunction = {
     locals: [],
     body: [
       { op: "local.get", index: 0 },
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       ...buildClosureUndefinedTest(0, d.values.types.anyValue.typeIndex),
       { op: "i32.or" },
     ],
   };
-  const isSymbol = { locals: [], body: carrierTest(d.symbols.types.symbol.typeIndex) };
-  const isPrimitive: { locals: LocalDef[]; body: Instr[] } = {
+  const isSymbol: NeutralFunction = { locals: [], body: carrierTest(d.symbols.types.symbol.typeIndex) };
+  const isPrimitive: NeutralFunction = {
     locals: [],
     body: [
       { op: "local.get", index: 0 },
       { op: "call", funcIdx: pack.isNullish.handle },
       ...[d.values.functions.isNumber, d.booleans.isBoolean, d.bigints.isBigInt, pack.isSymbol].flatMap(
-        (predicate): Instr[] => [
+        (predicate): NeutralInstr[] => [
           { op: "local.get", index: 0 },
           { op: "call", funcIdx: predicate.handle },
           { op: "i32.or" },
@@ -427,7 +429,7 @@ function deriveDefinitions(
       { op: "i32.or" },
     ],
   };
-  return [isPrimitive, isSymbol, isNullish];
+  return [isPrimitive, isSymbol, isNullish].map(({ locals, body }) => ({ locals, body: tx.storedBody(body) }));
 }
 
 export function requireCompletedNativeNumberPrimitiveClassifier(
@@ -440,7 +442,7 @@ export function requireCompletedNativeNumberPrimitiveClassifier(
   const owner = owners.get(pack)!;
   if (!owner.filled) fail("missing canonical fill");
   requireCompletedDependencies(tx, owner.dependencies);
-  const canonical = deriveDefinitions(owner.dependencies, pack);
+  const canonical = deriveDefinitions(tx, owner.dependencies, pack);
   const live = captureLiveDefinitions(owner);
   if (!owner.definitions || !owner.filledDefinitions || preparedIrDataMismatch(owner.definitions, canonical))
     fail("changed canonical definitions");

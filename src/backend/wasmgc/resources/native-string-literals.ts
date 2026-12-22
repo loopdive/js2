@@ -6,7 +6,6 @@ import type {
   GlobalReservation,
   FunctionReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { RecordRoles } from "../../../wasm/model/record-roles.js";
 import {
@@ -442,7 +441,7 @@ export function nativeStringLiteralInstrs(
   tx: PhysicalModuleReservations,
   pack: NativeStringLiteralReservations,
   text: string,
-): Instr[] {
+): NeutralInstr[] {
   const token = requireNativeStringLiteral(tx, pack, text);
   return [
     token.kind === "global"

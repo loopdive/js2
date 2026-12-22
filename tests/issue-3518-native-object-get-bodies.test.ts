@@ -4,6 +4,7 @@ import { createEmptyModule, type Instr, type LocalDef, type ValType } from "../s
 import { emitBinary } from "../src/emit/binary.js";
 import * as arms from "../src/runtime/wasmgc/values/object-get-arms.js";
 import { buildObjectGetBody, type ObjectGetBindings } from "../src/runtime/wasmgc/values/object-get-bodies.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 const E = { kind: "externref" } as const,
   I = { kind: "i32" } as const,
@@ -297,7 +298,7 @@ function executable(opts: RuntimeOptions = {}, mutate?: (body: Instr[], d: Objec
     getterMiss: [{ op: "global.get", index: 2 }],
     terminalMiss: [{ op: "global.get", index: 2 }],
   };
-  const body = buildObjectGetBody(d);
+  const body = neutralToGc(buildObjectGetBody(d));
   mutate?.(body, d);
   const locals: LocalDef[] = [
     { name: "o", type: nullable(2) },

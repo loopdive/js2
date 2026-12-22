@@ -9,6 +9,7 @@ import {
   type AccessorCallBindings,
   type AccessorDispatchBinding,
 } from "../src/runtime/wasmgc/values/accessor-call-bodies.js";
+import { gcFragment, neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 const adapter = readFileSync(new URL("../src/codegen/accessor-driver.ts", import.meta.url), "utf8");
 function functionSpan(source: string) {
   const sf = ts.createSourceFile("accessor-driver.ts", source, ts.ScriptTarget.Latest, true);
@@ -66,6 +67,8 @@ function runTrace(source: string, options: TraceOptions) {
     "ensureArgcGlobal",
     "undefinedExternInstrs",
     "buildAccessorCallBody",
+    "gcFragment",
+    "neutralToGc",
     `${js}\nreturn buildAccessorCall;`,
   )(
     (actual: TraceContext) => {
@@ -86,6 +89,8 @@ function runTrace(source: string, options: TraceOptions) {
       return options.singleton === false ? undefined : [shared, { op: "extern.convert_any" }];
     },
     buildAccessorCallBody,
+    gcFragment,
+    neutralToGc,
   ) as LegacyBuilder;
   const argumentLocals = Object.freeze(options.actual === 0 ? [] : [2]);
   const result = build(ctx, options.actual, 0, 1, argumentLocals);
@@ -160,8 +165,9 @@ function execute(actual: 0 | 1, declared: number, deps = bindings(actual), mutat
     { module: "control", name: "undefinedValue", desc: { kind: "global", type: extern, mutable: false } },
   );
   const built = buildAccessorCallBody(actual, 0, 1, actual === 0 ? [] : [2], deps);
-  mutate?.(built.body);
-  const body = actual === 0 ? built.body : [...built.body, { op: "drop" } as const];
+  const call = neutralToGc(built.body);
+  mutate?.(call);
+  const body = actual === 0 ? call : [...call, { op: "drop" } as const];
   module.types.push({
     kind: "func",
     params: Array.from({ length: actual + 2 }, () => extern),

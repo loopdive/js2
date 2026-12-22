@@ -263,12 +263,12 @@ function completedBodies(tx: PhysicalModuleReservations, pack: NativeInvocationS
   for (const token of [v.newVector, v.push]) tx.assertCompletedReservation(token);
   same(
     { locals: v.newVector.object.locals, body: v.newVector.object.body },
-    { locals: [], body: buildArgumentVectorNewBody(v.layout) },
+    { locals: [], body: tx.storedBody(buildArgumentVectorNewBody(v.layout)) },
     "noncanonical argument-vector new definition",
   );
   same(
     { locals: v.push.object.locals, body: v.push.object.body },
-    { locals: buildArgumentVectorPushLocals(v.layout), body: buildArgumentVectorPushBody(v.layout) },
+    { locals: buildArgumentVectorPushLocals(v.layout), body: tx.storedBody(buildArgumentVectorPushBody(v.layout)) },
     "noncanonical argument-vector push definition",
   );
   requireCompletedNativeErrors(tx, pack.errors, pack.errorRequirements, pack.errorDependencies);

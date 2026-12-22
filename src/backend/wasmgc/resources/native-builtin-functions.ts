@@ -4,7 +4,8 @@ import { TYPED_ARRAY_ID } from "../../../runtime/contracts/native-realm-catalog.
 import { COLLECTION_FIELD } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { REALM_REGEXP_MATCHER_FIELD } from "./native-realm-regexp.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   PhysicalModuleReservations,
   FunctionReservation,
@@ -651,12 +652,15 @@ function completedDependencies(
   const vector = input.arguments;
   same(
     { locals: vector.newVector.object.locals, body: vector.newVector.object.body },
-    { locals: [], body: buildArgumentVectorNewBody(vector.layout) },
+    { locals: [], body: tx.storedBody(buildArgumentVectorNewBody(vector.layout)) },
     "noncanonical argument-vector new definition",
   );
   same(
     { locals: vector.push.object.locals, body: vector.push.object.body },
-    { locals: buildArgumentVectorPushLocals(vector.layout), body: buildArgumentVectorPushBody(vector.layout) },
+    {
+      locals: buildArgumentVectorPushLocals(vector.layout),
+      body: tx.storedBody(buildArgumentVectorPushBody(vector.layout)),
+    },
     "noncanonical argument-vector push definition",
   );
   const tag = tx.physicalIndex(pack.exception);
@@ -695,9 +699,9 @@ function operands(
     if (!metadataTypes.has(key)) metadataTypes.set(key, type.typeIndex);
     return metadataTypes.get(key)!;
   };
-  const literal = (text: string, external = true): Instr[] => [
+  const literal = (text: string, external = true): NeutralInstr[] => [
     ...nativeStringLiteralInstrs(tx, input.strings, text),
-    ...(external ? [{ op: "extern.convert_any" } as Instr] : []),
+    ...(external ? [{ op: "value.from_object" } as NeutralInstr] : []),
   ];
   return {
     rootTypeIdx: owner.dependencies.closures.root.typeIndex,
@@ -780,7 +784,7 @@ function operands(
         )
           keys.add(member.initialName);
       }
-      const misses: (readonly Instr[])[] = Array.from(keys, (key) => literal(key));
+      const misses: (readonly NeutralInstr[])[] = Array.from(keys, (key) => literal(key));
       // %TypedArray% inherits @@hasInstance from Function.prototype. Its own storage
       // has already been checked, including any getter installed by the program.
       if (row.id === TYPED_ARRAY_ID)
@@ -864,11 +868,11 @@ export function fillNativeBuiltinFunctionResources(
   completedDependencies(tx, pack, owner);
   const d = operands(tx, pack, owner),
     lookup = owner.dependencies.descriptorDependencies.storageDependencies.lookupDependencies;
-  tx.fillGlobal(pack.globals.realm, [{ op: "ref.null", typeIdx: pack.realmType.typeIndex }]);
-  tx.fillGlobal(pack.globals.objectPrototype, [{ op: "ref.null.extern" }]);
+  tx.fillGlobal(pack.globals.realm, [{ op: "object.null", type: pack.realmType.typeIndex }]);
+  tx.fillGlobal(pack.globals.objectPrototype, [{ op: "value.null" }]);
   tx.fillGlobal(pack.globals.state, [{ op: "i32.const", value: 0 }]);
   tx.fillGlobal(pack.globals.realmReady, [{ op: "i32.const", value: 0 }]);
-  for (const { global } of pack.objects) tx.fillGlobal(global, [{ op: "ref.null.extern" }]);
+  for (const { global } of pack.objects) tx.fillGlobal(global, [{ op: "value.null" }]);
   for (const { abort } of pack.unmodelled?.rows ?? [])
     tx.fillFunction(abort, { locals: [], body: [{ op: "unreachable" }] });
   if (pack.errorCreate) tx.fillFunction(pack.errorCreate, buildErrorCreateDefinition(errorCreateOperands(d)));
@@ -883,7 +887,7 @@ export function fillNativeBuiltinFunctionResources(
       nativeBuiltinFunctionRequestDependencies(tx, pack.requests).strings.layout.anyStrTypeIdx,
     );
   pack.entries.forEach((entry, index) => {
-    tx.fillGlobal(entry.singleton, [{ op: "ref.null", typeIdx: entry.type.typeIndex }]);
+    tx.fillGlobal(entry.singleton, [{ op: "object.null", type: entry.type.typeIndex }]);
     const wrapper = kinds.find((row) => entry.id === realmMethodId(row.kind + ".prototype", "valueOf"));
     tx.fillFunction(
       entry.algorithm,
@@ -914,7 +918,7 @@ export function fillNativeBuiltinFunctionResources(
   });
   fill("realmIdentity", {
     locals: [],
-    body: [...readBuiltinRealmGlobal(d, d.realm), { op: "ref.as_non_null" }, { op: "extern.convert_any" }],
+    body: [...readBuiltinRealmGlobal(d, d.realm), { op: "object.non_null" }, { op: "value.from_object" }],
   });
   if (pack.unmodelled) tx.fillFunction(pack.unmodelled.dispatch, buildUnmodelledDispatch(d));
   fill("findOwn", buildBuiltinFunctionFindOwn(d));

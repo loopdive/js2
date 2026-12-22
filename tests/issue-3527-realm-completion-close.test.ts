@@ -5,6 +5,7 @@ import {
   fillNativeRealmObjectLayouts,
   requireCompletedNativeRealmObjectLayouts,
 } from "../src/backend/wasmgc/resources/native-realm-object-layouts.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 // The layout audit runs at the seal (#7354 Perf4): a global altered during the canonical comparison is reported there,
 // so only an unsealed ledger can still report it.
@@ -21,7 +22,7 @@ for (const sealed of [false, true]) {
           token === pack.sourceInitializer
             ? {
                 ...definition,
-                body: new Proxy(definition.body, {
+                body: new Proxy(neutralToGc(definition.body), {
                   ownKeys(target) {
                     if (armed && visits === 0) {
                       visits++;

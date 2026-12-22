@@ -18,6 +18,7 @@ import {
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 
 export interface ReceiverReadTargets {
@@ -138,7 +139,7 @@ function resolveEntry(
           ...find,
           parentMiss,
         ]),
-    ...(getter ? [] : [...maskOwnDataEntryFlags(propEntry, at.entry), miss]),
+    ...(getter ? [] : [...neutralToGc(maskOwnDataEntryFlags(propEntry, at.entry)), miss]),
     ...layout,
     get(3),
     get(at.entry),

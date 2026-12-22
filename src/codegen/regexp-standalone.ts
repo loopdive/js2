@@ -148,6 +148,7 @@ import {
   TOKEN_UNSUPPORTED,
 } from "./regexp-dynamic-pattern.js";
 import { wellKnownSymbolId } from "../runtime/contracts/well-known-symbols.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 export const STANDALONE_REGEXP_ABI_VERSION = 1;
 
@@ -2390,7 +2391,7 @@ function emitStandaloneRegExpStruct(
 
   const typeIdx = ensureStandaloneRegExpStruct(ctx);
   const created = emitNativeRegExpCreation(typeIdx, compiled, {
-    emit: (...instructions) => fctx.body.push(...instructions),
+    emit: (...instructions) => fctx.body.push(...neutralToGc(instructions)),
     words: (field) => pushRegexI32Array(ctx, fctx, field === "prog" ? compiled.prog : compiled.classTable, field),
     source: () => !!compileStringLiteral(ctx, fctx, escapeRegExpPattern(pattern), node),
   });
@@ -4607,7 +4608,7 @@ function buildRegexNamesTableInstrs(ctx: CodegenContext, reExpr: ts.Expression):
     values.push(name.length); // name length (UTF-16 code units)
     for (let k = 0; k < name.length; k++) values.push(name.charCodeAt(k));
   }
-  return regExpI32ArrayInstrs(regexI32ArrayType(ctx), values);
+  return neutralToGc(regExpI32ArrayInstrs(regexI32ArrayType(ctx), values));
 }
 
 /**

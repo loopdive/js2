@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import { type NeutralInstr, type PlainInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
 import { entryField, type BuiltinFunctionPropertyOperands } from "./builtin-function-property-bodies.js";
 import {
@@ -13,7 +14,6 @@ import {
 } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { maskOwnDataEntryFlags } from "./ordinary-object-descriptor-common.js";
-import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import { RE_FIELD_FLAGS, RE_FIELD_SOURCE } from "./regexp-carrier-layouts.js";
 import {
   NATIVE_STR_FIELD_DATA,
@@ -25,7 +25,7 @@ import { C_CR, C_LF, C_LS } from "./string-number-grammar.js";
 
 interface BuiltinMethod {
   readonly prototype: number;
-  readonly key: readonly Instr[];
+  readonly key: readonly NeutralInstr[];
   readonly singleton: number;
 }
 
@@ -39,22 +39,29 @@ export interface RegExpLineTerminatorOperands {
   readonly object: number;
   readonly matcher: number;
   readonly matcherField: number;
-  readonly lastIndex: readonly Instr[];
-  readonly source: readonly Instr[];
+  readonly lastIndex: readonly NeutralInstr[];
+  readonly source: readonly NeutralInstr[];
   readonly test: number;
   readonly exec: BuiltinMethod;
   readonly slice: BuiltinMethod;
 }
 
-const miss: Instr = { op: "br_if", depth: 0 };
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
 const i32 = { kind: "i32" } as const;
-const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
-const cast = (typeIdx: number): Instr => ({ op: "ref.cast", typeIdx });
-const test = (typeIdx: number): Instr => ({ op: "ref.test", typeIdx });
-const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
+const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
+  op: "record.get",
+  type: typeIdx,
+  field: fieldIdx,
+});
+const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
+const test = (typeIdx: number): NeutralInstr => ({ op: "object.is", type: typeIdx });
+const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
 
 /** Search the original storage after proving that the omitted slice and match have no observable effects. */
-export function buildRegExpLineTerminatorRange(d: RegExpLineTerminatorOperands): { locals: LocalDef[]; body: Instr[] } {
+export function buildRegExpLineTerminatorRange(d: RegExpLineTerminatorOperands): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   const kernel = d.kernel;
   const object = kernel.objectTypeIdx;
   const str = d.strings.anyStrTypeIdx;
@@ -76,7 +83,7 @@ export function buildRegExpLineTerminatorRange(d: RegExpLineTerminatorOperands):
     end: { name: "end", type: i32 },
     unit: { name: "unit", type: i32 },
   });
-  const guard = (value: readonly Instr[], typeIdx: number): Instr[] => [
+  const guard = (value: readonly NeutralInstr[], typeIdx: number): NeutralInstr[] => [
     ...value,
     tee(at.raw),
     test(typeIdx),
@@ -85,40 +92,40 @@ export function buildRegExpLineTerminatorRange(d: RegExpLineTerminatorOperands):
     get(at.raw),
     cast(typeIdx),
   ];
-  const prototype = (global: number): Instr[] => [
+  const prototype = (global: number): NeutralInstr[] => [
     { op: "global.get", index: global },
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     cast(object),
   ];
-  const find = (owner: readonly Instr[], key: readonly Instr[]): Instr[] => [
+  const find = (owner: readonly NeutralInstr[], key: readonly NeutralInstr[]): NeutralInstr[] => [
     ...owner,
     ...key,
     call(kernel.findOrdinary),
   ];
-  const objectAt = (local: number): Instr[] => [get(local), { op: "ref.as_non_null" }];
-  const ownData = (owner: readonly Instr[], key: readonly Instr[]): Instr[] => [
+  const objectAt = (local: number): NeutralInstr[] => [get(local), { op: "object.non_null" }];
+  const ownData = (owner: readonly NeutralInstr[], key: readonly NeutralInstr[]): NeutralInstr[] => [
     ...find(owner, key),
     tee(at.entry),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     miss,
     ...maskOwnDataEntryFlags(kernel.entryTypeIdx, at.entry),
     miss,
     ...entryField(kernel, at.entry, PROP_ENTRY_FIELD.value),
   ];
-  const equal = (): Instr[] => [call(kernel.sameValue), { op: "i32.eqz" }, miss];
+  const equal = (): NeutralInstr[] => [call(kernel.sameValue), { op: "i32.eqz" }, miss];
   // The initializer guard establishes these live singleton slots. A closure reference is its identity.
-  const checkBuiltin = (value: readonly Instr[], singleton: number): Instr[] => [
+  const checkBuiltin = (value: readonly NeutralInstr[], singleton: number): NeutralInstr[] => [
     ...guard(value, kernel.rootTypeIdx),
     { op: "global.get", index: singleton },
-    { op: "ref.eq" },
+    { op: "object.same" },
     { op: "i32.eqz" },
     miss,
   ];
-  const builtin = (method: BuiltinMethod): Instr[] =>
+  const builtin = (method: BuiltinMethod): NeutralInstr[] =>
     checkBuiltin(ownData(prototype(method.prototype), method.key), method.singleton);
-  const bound = (key: number, slot: number): Instr[] => [
-    ...guard(ownData(objectAt(at.receiver), [get(key)]), I31_HEAP_TYPE),
-    { op: "i31.get_s" },
+  const bound = (key: number, slot: number): NeutralInstr[] => [
+    ...guard(ownData(objectAt(at.receiver), [get(key)]), SMALL_INTEGER),
+    { op: "integer.unbox" },
     tee(slot),
     get(at.len),
     { op: "i32.gt_u" },
@@ -132,7 +139,7 @@ export function buildRegExpLineTerminatorRange(d: RegExpLineTerminatorOperands):
       get(at.offset),
       get(at.start),
       { op: "i32.add" },
-      { op: "array.get_u", typeIdx: units },
+      { op: "sequence.get_unsigned", type: units },
       tee(at.unit),
       n(C_LF),
       { op: "i32.eq" },
@@ -150,13 +157,13 @@ export function buildRegExpLineTerminatorRange(d: RegExpLineTerminatorOperands):
       { op: "if", blockType: { kind: "empty" }, then: [n(1), { op: "return" }] },
     ],
   });
-  const guards: Instr[] = [
+  const guards: NeutralInstr[] = [
     { op: "global.get", index: kernel.state },
     n(BUILTIN_REALM_INITIALIZED),
     { op: "i32.ne" },
     miss,
-    ...checkBuiltin([get(1), { op: "any.convert_extern" }], d.test),
-    ...guard([get(0), { op: "any.convert_extern" }], d.object),
+    ...checkBuiltin([get(1), { op: "value.to_object" }], d.test),
+    ...guard([get(0), { op: "value.to_object" }], d.object),
     tee(at.regexp),
     field(d.object, d.matcherField),
     tee(at.matcher),
@@ -164,10 +171,10 @@ export function buildRegExpLineTerminatorRange(d: RegExpLineTerminatorOperands):
     miss,
     get(at.matcher),
     field(d.matcher, RE_FIELD_SOURCE),
-    { op: "extern.convert_any" },
+    { op: "value.from_object" },
     ...d.source,
     ...equal(),
-    ...guard([get(2), { op: "any.convert_extern" }], object),
+    ...guard([get(2), { op: "value.to_object" }], object),
     tee(at.receiver),
     field(object, OBJECT_FIELD.flags),
     miss,
@@ -185,17 +192,17 @@ export function buildRegExpLineTerminatorRange(d: RegExpLineTerminatorOperands):
     get(at.regexp),
     field(object, OBJECT_FIELD.proto),
     ...prototype(d.exec.prototype),
-    { op: "ref.eq" },
+    { op: "object.same" },
     { op: "i32.eqz" },
     miss,
     ...find(objectAt(at.regexp), d.exec.key),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "i32.eqz" },
     miss,
     ...builtin(d.exec),
     // RegExpBuiltinExec still converts lastIndex on a non-global, non-sticky matcher.
     ...ownData(objectAt(at.regexp), d.lastIndex),
-    test(I31_HEAP_TYPE),
+    test(SMALL_INTEGER),
     { op: "i32.eqz" },
     miss,
   ];

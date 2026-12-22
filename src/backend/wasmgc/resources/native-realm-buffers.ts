@@ -58,7 +58,8 @@ import {
   buildTypedArrayKeyDefinition,
   type TypedArrayKeyOperands,
 } from "../../../runtime/wasmgc/values/realm-typed-array-keys.js";
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
@@ -264,7 +265,7 @@ export function fillNativeRealmBuffers(
     throwTypeError: (message) => builtinTypeError(d, d.text(message)),
     throwRangeError: realmRangeError(d, kernel),
   };
-  const fill = (handle: FunctionReservation | undefined, definition: { locals: LocalDef[]; body: Instr[] }) =>
+  const fill = (handle: FunctionReservation | undefined, definition: { locals: LocalDef[]; body: NeutralInstr[] }) =>
     tx.fillFunction(handle!, definition);
   for (const name of BUFFER_CONTRACTS) fill(buffers.contracts[name], BUFFER_BODIES[name](operands));
   for (const { id, brand, slot } of gettersOf(["ArrayBuffer", "DataView", "TypedArray"]))
@@ -317,8 +318,8 @@ export function fillNativeRealmBuffers(
 export function withTypedArrayAccessOf(
   { buffers, values }: { readonly buffers?: NativeRealmBuffers; readonly values: NativeValueReservations },
   feature: OrdinaryObjectRuntimeFeature,
-  definition: { locals: LocalDef[]; body: Instr[] },
-): { locals: LocalDef[]; body: Instr[] } {
+  definition: { locals: LocalDef[]; body: NeutralInstr[] },
+): { locals: LocalDef[]; body: NeutralInstr[] } {
   const access = TYPED_ARRAY_ACCESS[feature];
   const typed = buffers?.typedArrays;
   if (!typed || !access) return definition;

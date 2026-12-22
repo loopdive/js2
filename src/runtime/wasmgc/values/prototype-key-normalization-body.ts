@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 export interface PrototypeKeyNormalizationResources {
   readonly anyStr: number;
   readonly boxNumTypeIdx: number;
@@ -7,15 +7,15 @@ export interface PrototypeKeyNormalizationResources {
   readonly unboxNumberIdx: number;
   readonly numberToStringIdx: number;
 }
-export function buildPrototypeKeyNormalizationBody(deps: PrototypeKeyNormalizationResources): Instr[] {
+export function buildPrototypeKeyNormalizationBody(deps: PrototypeKeyNormalizationResources): NeutralInstr[] {
   const { anyStr, boxNumTypeIdx, symbolTypeIdx } = deps;
   // locals: 1=any(anyref)
-  const miss = (): Instr[] => [{ op: "ref.null.extern" }, { op: "return" }];
+  const miss = (): NeutralInstr[] => [{ op: "value.null" }, { op: "return" }];
   return [
     { op: "local.get", index: 0 },
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     { op: "local.tee", index: 1 },
-    { op: "ref.test", typeIdx: anyStr },
+    { op: "object.is", type: anyStr },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -24,20 +24,20 @@ export function buildPrototypeKeyNormalizationBody(deps: PrototypeKeyNormalizati
     ...(symbolTypeIdx >= 0
       ? ([
           { op: "local.get", index: 1 },
-          { op: "ref.test", typeIdx: symbolTypeIdx },
+          { op: "object.is", type: symbolTypeIdx },
           {
             op: "if",
             blockType: { kind: "empty" },
             then: [{ op: "local.get", index: 0 }, { op: "return" }],
           },
-        ] satisfies Instr[])
+        ] satisfies NeutralInstr[])
       : []),
     ...(boxNumTypeIdx >= 0
       ? ([
           { op: "local.get", index: 1 },
-          { op: "ref.test", typeIdx: boxNumTypeIdx },
+          { op: "object.is", type: boxNumTypeIdx },
           { op: "local.get", index: 1 },
-          { op: "ref.test", typeIdx: -20 },
+          { op: "object.is", type: SMALL_INTEGER },
           { op: "i32.or" },
           {
             op: "if",
@@ -49,7 +49,7 @@ export function buildPrototypeKeyNormalizationBody(deps: PrototypeKeyNormalizati
               { op: "return" },
             ],
           },
-        ] satisfies Instr[])
+        ] satisfies NeutralInstr[])
       : []),
     ...miss().slice(0, 1), // bare null-extern in tail position
   ];

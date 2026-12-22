@@ -8,6 +8,7 @@ import {
   buildPrototypeSeedEntry,
   type PrototypeSeedEntry,
 } from "../src/runtime/wasmgc/values/prototype-seeder-bodies.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 interface Observation {
   kind: string;
@@ -116,7 +117,7 @@ async function executableSeeder(offset: boolean, poison?: "flags" | "remove" | "
     { kind: "accessor", target, key: "stack", value: getter, setter, flags: 52 },
     { kind: "data", target, key: Symbol.toStringTag, value: "Example", flags: 188 },
   ];
-  const body = buildPrototypeSeederBody(poison === "remove" ? entries.slice(1) : entries);
+  const body = neutralToGc(buildPrototypeSeederBody(poison === "remove" ? entries.slice(1) : entries));
   if (poison === "flags") {
     const instruction = body.find((instruction) => instruction.op === "f64.const" && instruction.value === 184);
     if (!instruction || instruction.op !== "f64.const") throw Error("poison target missing");

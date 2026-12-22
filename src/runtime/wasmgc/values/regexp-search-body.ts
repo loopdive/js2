@@ -6,7 +6,8 @@
  * `src/codegen/regex/vm.ts`.
  */
 import { REGEX_ANCHORED_LITERAL_ALTS_MARKER, ReOp } from "../../contracts/regexp-bytecode.js";
-import type { FuncHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REGEXP_RUN_BUDGET_EXHAUSTED, type RegExpVmBody } from "./regexp-vm-bodies.js";
 
 export interface RegExpSearchOperands {
@@ -21,13 +22,13 @@ export interface RegExpSearchOperands {
    */
   linearSearchFuncIdx: FuncHandle | undefined;
   /** Throws for a poisoned program (`nSlots == 0`); must not fall through. */
-  poisonThrow: readonly Instr[];
+  poisonThrow: readonly NeutralInstr[];
   /**
    * The matcher for the indexed literal-alternation representation, which only
    * the runtime pattern compiler produces. It runs ahead of every generic path
    * and owns the locals that follow the scan's own (`altBodyLen` is the last).
    */
-  indexedLiteralAlt: { readonly locals: readonly LocalDef[]; readonly body: readonly Instr[] };
+  indexedLiteralAlt: { readonly locals: readonly LocalDef[]; readonly body: readonly NeutralInstr[] };
 }
 type Operands = Readonly<RegExpSearchOperands>;
 
@@ -52,7 +53,7 @@ const ALT_POS = 12,
 const EXTENSION_LOCAL = ALT_BODY_LEN + 1;
 
 /** Returns from the function when `prog` is the raw literal-alternation representation. */
-function rawLiteralAltSearch(operands: Operands): Instr[] {
+function rawLiteralAltSearch(operands: Operands): NeutralInstr[] {
   const { i32ArrayTypeIdx: i32Arr, strDataTypeIdx: strDataIdx } = operands;
   return [
     // Runtime-compiled `^(?:literal|literal|...)$` with no flags. Acorn builds
@@ -60,7 +61,7 @@ function rawLiteralAltSearch(operands: Operands): Instr[] {
     // the subject directly against each literal instead of interpreting a
     // SPLIT/JMP/CHAR backtracking program for every identifier.
     { op: "local.get", index: PROG },
-    { op: "array.len" },
+    { op: "sequence.length" },
     { op: "i32.const", value: 3 },
     { op: "i32.ge_s" },
     {
@@ -69,7 +70,7 @@ function rawLiteralAltSearch(operands: Operands): Instr[] {
       then: [
         { op: "local.get", index: PROG },
         { op: "i32.const", value: 0 },
-        { op: "array.get", typeIdx: i32Arr },
+        { op: "sequence.get", type: i32Arr },
         { op: "i32.const", value: REGEX_ANCHORED_LITERAL_ALTS_MARKER },
         { op: "i32.eq" },
         {
@@ -88,7 +89,7 @@ function rawLiteralAltSearch(operands: Operands): Instr[] {
             },
             { op: "local.get", index: PROG },
             { op: "i32.const", value: 1 },
-            { op: "array.get", typeIdx: i32Arr },
+            { op: "sequence.get", type: i32Arr },
             { op: "local.set", index: ALT_BODY_LEN },
             { op: "i32.const", value: 0 },
             { op: "local.set", index: ALT_POS },
@@ -124,7 +125,7 @@ function rawLiteralAltSearch(operands: Operands): Instr[] {
                             { op: "i32.add" },
                             { op: "local.get", index: ALT_INDEX },
                             { op: "i32.add" },
-                            { op: "array.get", typeIdx: i32Arr },
+                            { op: "sequence.get", type: i32Arr },
                             { op: "i32.const", value: 0x7c },
                             { op: "i32.eq" },
                             { op: "br_if", depth: 1 },
@@ -148,14 +149,14 @@ function rawLiteralAltSearch(operands: Operands): Instr[] {
                                     { op: "local.get", index: SOFF },
                                     { op: "local.get", index: ALT_INDEX },
                                     { op: "i32.add" },
-                                    { op: "array.get_u", typeIdx: strDataIdx },
+                                    { op: "sequence.get_unsigned", type: strDataIdx },
                                     { op: "local.get", index: PROG },
                                     { op: "i32.const", value: 3 },
                                     { op: "local.get", index: ALT_POS },
                                     { op: "i32.add" },
                                     { op: "local.get", index: ALT_INDEX },
                                     { op: "i32.add" },
-                                    { op: "array.get", typeIdx: i32Arr },
+                                    { op: "sequence.get", type: i32Arr },
                                     { op: "i32.ne" },
                                     {
                                       op: "if",
@@ -190,11 +191,11 @@ function rawLiteralAltSearch(operands: Operands): Instr[] {
                         { op: "local.get", index: CAPS },
                         { op: "i32.const", value: 0 },
                         { op: "i32.const", value: 0 },
-                        { op: "array.set", typeIdx: i32Arr },
+                        { op: "sequence.set", type: i32Arr },
                         { op: "local.get", index: CAPS },
                         { op: "i32.const", value: 1 },
                         { op: "local.get", index: SLEN },
-                        { op: "array.set", typeIdx: i32Arr },
+                        { op: "sequence.set", type: i32Arr },
                         { op: "i32.const", value: 1 },
                         { op: "return" },
                       ],
@@ -226,7 +227,7 @@ function rawLiteralAltSearch(operands: Operands): Instr[] {
 }
 
 /** Reads the first non-SAVE instruction into `STICKY` (anchored head) and `LEADCH` (literal head). */
-function detectLeadingOp(operands: Operands): Instr[] {
+function detectLeadingOp(operands: Operands): NeutralInstr[] {
   const { i32ArrayTypeIdx: i32Arr } = operands;
   return [
     // (#3673 round 20) Start-anchored fast-out: when the program's first
@@ -255,12 +256,12 @@ function detectLeadingOp(operands: Operands): Instr[] {
             { op: "i32.const", value: 2 },
             { op: "i32.add" },
             { op: "local.get", index: PROG },
-            { op: "array.len" },
+            { op: "sequence.length" },
             { op: "i32.ge_s" },
             { op: "br_if", depth: 1 },
             { op: "local.get", index: PROG },
             { op: "local.get", index: PC },
-            { op: "array.get", typeIdx: i32Arr },
+            { op: "sequence.get", type: i32Arr },
             { op: "i32.const", value: ReOp.SAVE },
             { op: "i32.ne" },
             { op: "br_if", depth: 1 },
@@ -277,7 +278,7 @@ function detectLeadingOp(operands: Operands): Instr[] {
     { op: "i32.const", value: 1 },
     { op: "i32.add" },
     { op: "local.get", index: PROG },
-    { op: "array.len" },
+    { op: "sequence.length" },
     { op: "i32.lt_s" },
     {
       op: "if",
@@ -285,14 +286,14 @@ function detectLeadingOp(operands: Operands): Instr[] {
       then: [
         { op: "local.get", index: PROG },
         { op: "local.get", index: PC },
-        { op: "array.get", typeIdx: i32Arr },
+        { op: "sequence.get", type: i32Arr },
         { op: "i32.const", value: ReOp.BOL },
         { op: "i32.eq" },
         { op: "local.get", index: PROG },
         { op: "local.get", index: PC },
         { op: "i32.const", value: 1 },
         { op: "i32.add" },
-        { op: "array.get", typeIdx: i32Arr },
+        { op: "sequence.get", type: i32Arr },
         { op: "i32.eqz" }, // operand a == 0 ⇒ not multiline
         { op: "i32.and" },
         {
@@ -314,7 +315,7 @@ function detectLeadingOp(operands: Operands): Instr[] {
         // every other program keeps the exact round-20 behavior.
         { op: "local.get", index: PROG },
         { op: "local.get", index: PC },
-        { op: "array.get", typeIdx: i32Arr },
+        { op: "sequence.get", type: i32Arr },
         { op: "i32.const", value: ReOp.CHAR },
         { op: "i32.eq" },
         {
@@ -325,7 +326,7 @@ function detectLeadingOp(operands: Operands): Instr[] {
             { op: "local.get", index: PC },
             { op: "i32.const", value: 1 },
             { op: "i32.add" },
-            { op: "array.get", typeIdx: i32Arr },
+            { op: "sequence.get", type: i32Arr },
             { op: "local.set", index: LEADCH },
           ],
         },
@@ -340,7 +341,7 @@ function detectLeadingOp(operands: Operands): Instr[] {
  * the rest of the scan (start = the failed attempt's position); otherwise leave
  * the result for the match test.
  */
-function linearFallback(operands: Operands, runResult: number): Instr[] {
+function linearFallback(operands: Operands, runResult: number): NeutralInstr[] {
   const { linearSearchFuncIdx } = operands;
   if (linearSearchFuncIdx === undefined) return [];
   return [
@@ -352,7 +353,9 @@ function linearFallback(operands: Operands, runResult: number): Instr[] {
       op: "if",
       blockType: { kind: "empty" },
       then: [
-        ...[PROG, CTAB, NSLOTS, SDATA, SOFF, SLEN, I, STICKY, CAPS].map((index): Instr => ({ op: "local.get", index })),
+        ...[PROG, CTAB, NSLOTS, SDATA, SOFF, SLEN, I, STICKY, CAPS].map(
+          (index): PlainInstr => ({ op: "local.get", index }),
+        ),
         { op: "call", funcIdx: linearSearchFuncIdx },
         { op: "return" },
       ],
@@ -362,7 +365,7 @@ function linearFallback(operands: Operands, runResult: number): Instr[] {
 }
 
 /** One `__regex_run` attempt per start position, returning 1 on the first match. */
-function scanPositions(operands: Operands, runResult: number): Instr[] {
+function scanPositions(operands: Operands, runResult: number): NeutralInstr[] {
   const { i32ArrayTypeIdx: i32Arr, strDataTypeIdx: strDataIdx, runFuncIdx: runIdx } = operands;
   return [
     // i = max(0, start)
@@ -431,7 +434,7 @@ function scanPositions(operands: Operands, runResult: number): Instr[] {
                         { op: "local.get", index: SOFF },
                         { op: "local.get", index: I },
                         { op: "i32.add" },
-                        { op: "array.get_u", typeIdx: strDataIdx },
+                        { op: "sequence.get_unsigned", type: strDataIdx },
                         { op: "local.get", index: LEADCH },
                         { op: "i32.eq" },
                         { op: "br_if", depth: 1 },
@@ -451,7 +454,7 @@ function scanPositions(operands: Operands, runResult: number): Instr[] {
             { op: "i32.const", value: 0 },
             { op: "i32.const", value: -1 },
             { op: "local.get", index: NSLOTS },
-            { op: "array.fill", typeIdx: i32Arr },
+            { op: "sequence.fill", type: i32Arr },
             // if __regex_run(... entryPc=0, dir=+1) at i: return 1
             { op: "local.get", index: PROG },
             { op: "local.get", index: CTAB },

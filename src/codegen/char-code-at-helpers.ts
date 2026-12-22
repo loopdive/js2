@@ -38,6 +38,7 @@
  * them for any string usage); returns `null` otherwise so the caller can
  * demote with a clear message.
  */
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 import { buildStringCharCodeAtDefinition } from "../runtime/wasmgc/values/string-char-code-at-body.js";
 import { JSSTR_CHARCODEAT_FN, NATIVE_CHARCODEAT_FN } from "../ir/runtime-symbols.js";
 import type { Instr, ValType, WasmFunction } from "../ir/types.js";
@@ -242,10 +243,12 @@ export function ensureNativeCharCodeAtHelper(ctx: CodegenContext): number | null
   const funcIdx = mintDefinedFunc(ctx);
 
   const layout = { anyStrTypeIdx, nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx };
+  const { locals, body } = buildStringCharCodeAtDefinition(layout, flattenIdx);
   const fn: WasmFunction = {
     name: NATIVE_CHARCODEAT_FN,
     typeIdx: sigIdx,
-    ...buildStringCharCodeAtDefinition(layout, flattenIdx),
+    locals,
+    body: neutralToGc(body),
     exported: false,
   };
   pushDefinedFunc(ctx, funcIdx, fn);

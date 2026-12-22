@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, GlobalHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Existing $PropEntry/$Object encoding; these bits are not descriptor presence bits. */
 export const ORDINARY_OBJECT_READ_ENCODING = Object.freeze({ accessor: 0x08, tombstone: 0x80, nullPrototype: 0x80 });
@@ -19,7 +20,7 @@ export interface OrdinaryObjectLookupBindings {
  */
 export function buildOrdinaryObjectLookupDefinition(d: OrdinaryObjectLookupBindings): {
   locals: LocalDef[];
-  body: Instr[];
+  body: NeutralInstr[];
 } {
   return {
     locals: [
@@ -35,11 +36,11 @@ export function buildOrdinaryObjectLookupDefinition(d: OrdinaryObjectLookupBindi
         blockType: { kind: "empty" },
         body: [
           { op: "local.get", index: 2 },
-          { op: "ref.as_non_null" },
+          { op: "object.non_null" },
           { op: "local.get", index: 1 },
           { op: "call", funcIdx: d.findOwnIdx },
           { op: "local.tee", index: 3 },
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "i32.eqz" },
           {
             op: "if",
@@ -51,10 +52,10 @@ export function buildOrdinaryObjectLookupDefinition(d: OrdinaryObjectLookupBindi
             ],
           },
           { op: "local.get", index: 2 },
-          { op: "ref.as_non_null" },
-          { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
+          { op: "object.non_null" },
+          { op: "record.get", type: d.objectTypeIdx, field: 0 },
           { op: "local.tee", index: 4 },
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           {
             op: "if",
             blockType: { kind: "empty" },
@@ -62,8 +63,8 @@ export function buildOrdinaryObjectLookupDefinition(d: OrdinaryObjectLookupBindi
               // Only the final actual prototype node decides whether its null
               // link represents explicit null or the omitted implicit terminal.
               { op: "local.get", index: 2 },
-              { op: "ref.as_non_null" },
-              { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
+              { op: "object.non_null" },
+              { op: "record.get", type: d.objectTypeIdx, field: 4 },
               { op: "i32.const", value: ORDINARY_OBJECT_READ_ENCODING.nullPrototype },
               { op: "i32.and" },
               {
@@ -72,7 +73,7 @@ export function buildOrdinaryObjectLookupDefinition(d: OrdinaryObjectLookupBindi
                 then: [{ op: "i32.const", value: ORDINARY_OBJECT_READ_STATUS.absent }],
                 else: [{ op: "i32.const", value: ORDINARY_OBJECT_READ_STATUS.needsImplicitPrototype }],
               },
-              { op: "ref.null", typeIdx: d.propEntryTypeIdx },
+              { op: "object.null", type: d.propEntryTypeIdx },
               { op: "return" },
             ],
           },
@@ -87,7 +88,7 @@ export function buildOrdinaryObjectLookupDefinition(d: OrdinaryObjectLookupBindi
 }
 
 /** Has never reads the value slot and never invokes a getter. */
-export function buildOrdinaryObjectHasDefinition(lookupIdx: FuncHandle): { locals: LocalDef[]; body: Instr[] } {
+export function buildOrdinaryObjectHasDefinition(lookupIdx: FuncHandle): { locals: LocalDef[]; body: NeutralInstr[] } {
   return {
     locals: [],
     body: [
@@ -105,8 +106,8 @@ export interface OrdinaryObjectGetBindings {
   readonly getterDispatchIdx: FuncHandle;
   readonly undefinedGlobalIdx: GlobalHandle;
 }
-function undefinedValue(index: GlobalHandle): Instr[] {
-  return [{ op: "global.get", index }, { op: "extern.convert_any" }];
+function undefinedValue(index: GlobalHandle): NeutralInstr[] {
+  return [{ op: "global.get", index }, { op: "value.from_object" }];
 }
 
 /**
@@ -114,7 +115,10 @@ function undefinedValue(index: GlobalHandle): Instr[] {
  * A non-present status is internal: its undefined operand is not a public miss answer.
  * method0 owns real callable selection, declared-arity padding and receiver restoration.
  */
-export function buildOrdinaryObjectGetDefinition(d: OrdinaryObjectGetBindings): { locals: LocalDef[]; body: Instr[] } {
+export function buildOrdinaryObjectGetDefinition(d: OrdinaryObjectGetBindings): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   return {
     locals: [
       { name: "entry", type: { kind: "ref_null", typeIdx: d.propEntryTypeIdx } },
@@ -135,8 +139,8 @@ export function buildOrdinaryObjectGetDefinition(d: OrdinaryObjectGetBindings): 
         then: [{ op: "local.get", index: 4 }, ...undefinedValue(d.undefinedGlobalIdx), { op: "return" }],
       },
       { op: "local.get", index: 3 },
-      { op: "ref.as_non_null" },
-      { op: "struct.get", typeIdx: d.propEntryTypeIdx, fieldIdx: 2 },
+      { op: "object.non_null" },
+      { op: "record.get", type: d.propEntryTypeIdx, field: 2 },
       { op: "i32.const", value: ORDINARY_OBJECT_READ_ENCODING.accessor },
       { op: "i32.and" },
       {
@@ -144,10 +148,10 @@ export function buildOrdinaryObjectGetDefinition(d: OrdinaryObjectGetBindings): 
         blockType: { kind: "empty" },
         then: [
           { op: "local.get", index: 3 },
-          { op: "ref.as_non_null" },
-          { op: "struct.get", typeIdx: d.propEntryTypeIdx, fieldIdx: 4 },
+          { op: "object.non_null" },
+          { op: "record.get", type: d.propEntryTypeIdx, field: 4 },
           { op: "local.tee", index: 5 },
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           {
             op: "if",
             blockType: { kind: "empty" },
@@ -160,16 +164,16 @@ export function buildOrdinaryObjectGetDefinition(d: OrdinaryObjectGetBindings): 
           { op: "i32.const", value: ORDINARY_OBJECT_READ_STATUS.present },
           { op: "local.get", index: 2 },
           { op: "local.get", index: 5 },
-          { op: "extern.convert_any" },
+          { op: "value.from_object" },
           { op: "call", funcIdx: d.getterDispatchIdx },
           { op: "return" },
         ],
       },
       { op: "i32.const", value: ORDINARY_OBJECT_READ_STATUS.present },
       { op: "local.get", index: 3 },
-      { op: "ref.as_non_null" },
-      { op: "struct.get", typeIdx: d.propEntryTypeIdx, fieldIdx: 1 },
-      { op: "extern.convert_any" },
+      { op: "object.non_null" },
+      { op: "record.get", type: d.propEntryTypeIdx, field: 1 },
+      { op: "value.from_object" },
     ],
   };
 }

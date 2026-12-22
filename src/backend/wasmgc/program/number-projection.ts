@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { I31_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
+import { SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -39,14 +39,14 @@ const bit = (value: number): Instr => ({ op: "i32.const", value });
 function projectionBody(box: number): Instr[] {
   return [
     get(0),
-    { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+    { op: "ref.test", typeIdx: SMALL_INTEGER },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         bit(1),
         get(0),
-        { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
+        { op: "ref.cast", typeIdx: SMALL_INTEGER },
         { op: "i31.get_s" },
         { op: "f64.convert_i32_s" },
         { op: "return" },

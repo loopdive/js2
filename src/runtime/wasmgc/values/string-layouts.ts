@@ -2,10 +2,9 @@
 
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { FieldDef, ArrayTypeDef } from "../../../wasm/model/module-records.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { RecordRoles } from "../../../wasm/model/record-roles.js";
-import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 
 type StringScalar = Exclude<ValType, { kind: "ref" | "ref_null" }>;
 interface StringStructShape<R, P> {
@@ -150,9 +149,9 @@ export function nativeStringBoundsInstrs(
   data: number,
   start: number,
   end: number,
-): Instr[] {
+): NeutralInstr[] {
   const field = (index: number) => flatStringField(flat, nativeStrTypeIdx, index);
-  return neutralToGc([
+  return [
     ...field(NATIVE_STR_FIELD_DATA),
     { op: "local.set", index: data },
     ...field(NATIVE_STR_FIELD_OFF),
@@ -161,7 +160,7 @@ export function nativeStringBoundsInstrs(
     { op: "local.get", index: start },
     { op: "i32.add" },
     { op: "local.set", index: end },
-  ]);
+  ];
 }
 
 export function createConsStringType(layout: NativeStringLayout): TypeDef {

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralFunction, NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { buildStandardTryTable, type StandardEhHandler } from "../../../wasm/physical/exception-control.js";
 import { ext, RESUME_MODE } from "../../../shared/contracts/frame-auxiliaries.js";
@@ -18,12 +19,12 @@ import type {
 const empty = { kind: "empty" } as const;
 /** The resume mode that delivers an abrupt throw; the frame's mode field (2) holds it. */
 export const THROW_MODE = RESUME_MODE.throw;
-export const get = (index: number): Instr => ({ op: "local.get", index });
-export const set = (index: number): Instr => ({ op: "local.set", index });
-export const constant = (value: number): Instr => ({ op: "i32.const", value });
+export const get = (index: number): PlainInstr => ({ op: "local.get", index });
+export const set = (index: number): PlainInstr => ({ op: "local.set", index });
+export const constant = (value: number): PlainInstr => ({ op: "i32.const", value });
 
 /** `if (read == value) then`, the shape of every state and mode test. */
-export function whenEquals(read: readonly Instr[], value: number, then: Instr[]): Instr[] {
+export function whenEquals(read: readonly NeutralInstr[], value: number, then: NeutralInstr[]): NeutralInstr[] {
   return [...read, constant(value), { op: "i32.eq" }, { op: "if", blockType: empty, then }];
 }
 
@@ -60,9 +61,9 @@ export function bindFrame(r: PreparedFrameCommonResources, functions: readonly P
     tag,
     functionIndex: checkedIndex,
     functions: functions.map((fn) => [fn.target, indices.get(fn)!] as const),
-    call: (h: PreparedFrameFunction): Instr => ({ op: "call", funcIdx: checkedIndex(h) }),
-    field: (index: number): Instr => ({ op: "struct.get", typeIdx: frame, fieldIdx: index }),
-    store: (index: number): Instr => ({ op: "struct.set", typeIdx: frame, fieldIdx: index }),
+    call: (h: PreparedFrameFunction): PlainInstr => ({ op: "call", funcIdx: checkedIndex(h) }),
+    field: (index: number): NeutralInstr => ({ op: "record.get", type: frame, field: index }),
+    store: (index: number): NeutralInstr => ({ op: "record.set", type: frame, field: index }),
   };
 }
 export type BoundFrame = ReturnType<typeof bindFrame>;
@@ -176,15 +177,15 @@ export function newFrame(
   plan: FramePlan,
   r: PreparedFrameCommonResources,
   frame: number,
-  slots: ReadonlyMap<number, Instr>,
-): Instr[] {
+  slots: ReadonlyMap<number, NeutralInstr>,
+): NeutralInstr[] {
   const fields = r.frame.target.fields;
   return [
     ...fields.map((field, i) => {
       const param = plan.values.find((v) => v.param !== undefined && 5 + v.param === i);
       return slots.get(i) ?? (param ? get(param.param!) : defaultSpillInstr(field.type));
     }),
-    { op: "struct.new", typeIdx: frame },
+    { op: "record.new", type: frame },
   ];
 }
 
@@ -199,15 +200,15 @@ export interface FrameKind<S extends PreparedFrameSuspendEdge> {
   readonly scratch: readonly LocalDef[];
   bind(scope: FrameScope): {
     /** Where the dispatch reads and `goto`/`branch` write the current state. */
-    readonly cell: { readonly read: readonly Instr[]; write(id: number): Instr[] };
+    readonly cell: { readonly read: readonly NeutralInstr[]; write(id: number): NeutralInstr[] };
     /** Runs after parameter hydration, before the `try_table`. */
-    readonly prologue: readonly Instr[];
+    readonly prologue: readonly NeutralInstr[];
     /** Completes abruptly with the reason in `scope.reason`. */
-    readonly reject: readonly Instr[];
+    readonly reject: readonly NeutralInstr[];
     /** Handlers after the shared tag catch. */
-    readonly catches: readonly StandardEhHandler[];
+    readonly catches: readonly StandardEhHandler<NeutralInstr>[];
     /** `park` stores the resume state and the live spills in the frame. */
-    suspend(term: S, e: PreparedFrameEmission, park: readonly Instr[]): void;
+    suspend(term: S, e: PreparedFrameEmission, park: readonly NeutralInstr[]): void;
     resolve(value: PreparedFrameOperation, e: PreparedFrameEmission): void;
   };
 }
@@ -220,7 +221,7 @@ export function emitFrameDispatch<S extends PreparedFrameSuspendEdge>(
   /** The resume function's parameters: the frame, then the kind's own. */
   resumeParams: 1 | 3,
   kind: FrameKind<S>,
-): Pick<WasmFunction, "locals" | "body"> {
+): NeutralFunction {
   const { field, store } = bound;
   const locals: LocalDef[] = [];
   const alloc = (local: LocalDef): number => {
@@ -236,11 +237,11 @@ export function emitFrameDispatch<S extends PreparedFrameSuspendEdge>(
     if (index === undefined) throw new Error(`prepared frame lost value ${id}`);
     return index;
   };
-  const operationCall = (h: PreparedFrameFunction): Instr => {
+  const operationCall = (h: PreparedFrameFunction): NeutralInstr => {
     if (!r.operations.includes(h)) throw new Error("prepared frame operation uses an unaccepted callable");
     return bound.call(h);
   };
-  const operation = (body: Instr[]): PreparedFrameEmission => ({
+  const operation = (body: NeutralInstr[]): PreparedFrameEmission => ({
     body,
     local,
     call: operationCall,
@@ -259,18 +260,18 @@ export function emitFrameDispatch<S extends PreparedFrameSuspendEdge>(
       body.push(operationCall(r.undefinedSource.target));
     },
   });
-  const hydrate = (id: number): Instr[] => [get(0), field(fieldOf(planValue(plan, id)!)), set(local(id))];
-  const spill = (ids: readonly number[]): Instr[] =>
+  const hydrate = (id: number): NeutralInstr[] => [get(0), field(fieldOf(planValue(plan, id)!)), set(local(id))];
+  const spill = (ids: readonly number[]): NeutralInstr[] =>
     ids.flatMap((id) => {
       const value = planValue(plan, id)!;
       return value.param === undefined ? [get(0), get(local(id)), store(fieldOf(value))] : [];
     });
-  const throwTag: Instr = { op: "throw", tagIdx: bound.tag };
+  const throwTag: NeutralInstr = { op: "throw", tagIdx: bound.tag };
   const caught = plan.states.filter((state) => state.catchTo !== undefined);
   // (#8137) With handlers, a delivered throw is thrown inside the dispatch, so that the catch below routes it.
   const delivered = caught.length ? [get(0), field(4), throwTag] : [get(0), field(4), set(reason), ...k.reject];
   const arms = plan.states.map((state) => {
-    const body: Instr[] = state.restore.flatMap(hydrate);
+    const body: NeutralInstr[] = state.restore.flatMap(hydrate);
     if (state.resume) {
       body.push(...whenEquals([get(0), field(2)], THROW_MODE, delivered));
       state.resume(operation(body));
@@ -291,7 +292,7 @@ export function emitFrameDispatch<S extends PreparedFrameSuspendEdge>(
     } else k.suspend(term, operation(body), [get(0), constant(term.next), store(0), ...spill(term.live)]);
     return whenEquals(k.cell.read, state.id, body);
   });
-  const dispatch: Instr[] = [{ op: "loop", blockType: empty, body: [...arms.flat(), { op: "unreachable" }] }];
+  const dispatch: NeutralInstr[] = [{ op: "loop", blockType: empty, body: [...arms.flat(), { op: "unreachable" }] }];
   // (#8137) A throw in a protected state re-enters the dispatch at its catch entry, which reads the value as its
   // resume.
   const routes = caught.flatMap((state) =>

@@ -3,25 +3,45 @@
 // (#8379) The WasmGC form of a neutral body: each object operation is one GC instruction, in place.
 
 import type { Instr } from "../model/instructions.js";
-import { ANY_OBJECT, COMPARABLE_OBJECT, type LoweredInstr } from "../model/neutral-instructions.js";
+import { ANY_OBJECT, COMPARABLE_OBJECT, type LoweredInstr, type NeutralInstr } from "../model/neutral-instructions.js";
 
-/** A body without neutral operations is returned as it is, not copied. */
-export function neutralToGc(body: readonly LoweredInstr[]): Instr[] {
-  const resolved = body.map(instruction);
-  return resolved.every((instr, index) => instr === body[index]) ? (body as Instr[]) : resolved;
+/** What one conversion has written. A list or an instruction that a body uses twice stays one object in its GC form. */
+interface Written {
+  readonly lists: Map<readonly LoweredInstr[], Instr[]>;
+  readonly instructions: Map<LoweredInstr, Instr>;
 }
 
-function instruction(instr: LoweredInstr): Instr {
+/** A body without neutral operations is returned as it is, not copied. */
+export const neutralToGc = (body: readonly LoweredInstr[]): Instr[] =>
+  list(body, { lists: new Map(), instructions: new Map() });
+
+/** GC instructions that GC code hands into a neutral body. They pass `neutralToGc` as they are. */
+export const gcFragment = (code: readonly Instr[]): NeutralInstr[] => code as NeutralInstr[];
+
+function list(body: readonly LoweredInstr[], written: Written): Instr[] {
+  const known = written.lists.get(body);
+  if (known) return known;
+  const instructions = body.map((instr) => {
+    const gc = written.instructions.get(instr) ?? instruction(instr, written);
+    written.instructions.set(instr, gc);
+    return gc;
+  });
+  const result = instructions.every((instr, index) => instr === body[index]) ? (body as Instr[]) : instructions;
+  written.lists.set(body, result);
+  return result;
+}
+
+function instruction(instr: LoweredInstr, written: Written): Instr {
   switch (instr.op) {
     case "block":
     case "loop":
     case "try_table": {
-      const body = neutralToGc(instr.body);
+      const body = list(instr.body, written);
       return body === instr.body ? (instr as Instr) : { ...instr, body };
     }
     case "if": {
       const { then, else: otherwise, ...rest } = instr;
-      const arms = { then: neutralToGc(then), ...(otherwise && { else: neutralToGc(otherwise) }) };
+      const arms = { then: list(then, written), ...(otherwise && { else: list(otherwise, written) }) };
       return arms.then === then && arms.else === otherwise ? (instr as Instr) : { ...rest, ...arms };
     }
     case "record.new":

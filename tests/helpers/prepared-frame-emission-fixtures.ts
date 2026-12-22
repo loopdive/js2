@@ -8,6 +8,7 @@ import type { PreparedIrProgram } from "../../src/ir/prepared-program/program.js
 import { createEmptyModule, type Import, type StructTypeDef, type WasmFunction } from "../../src/ir/types.js";
 import type { IrBindingId, IrUnitId } from "../../src/ir/identity.js";
 import type { Instr, ValType } from "../../src/wasm/model/instructions.js";
+import { neutralToGc } from "../../src/wasm/physical/neutral-to-gc.js";
 import { emitPreparedFrame } from "../../src/runtime/wasmgc/async/prepared-async-frame-engine.js";
 import type {
   PreparedFrameFunction,
@@ -232,7 +233,7 @@ export function hostPreparedFrameModule() {
     out: PreparedFrameOutput = emitPreparedFrame(item.plan, item.resources),
   ) => {
     for (const key of ["entry", "resume", "fulfillStep", "rejectStep"] as const)
-      Object.assign(item.resources[key].target, out[key]);
+      Object.assign(item.resources[key].target, { ...out[key], body: neutralToGc(out[key].body) });
     for (const [name, h] of [
       [exportName, item.resources.entry],
       [item.resources.fulfillStep.target.name, item.resources.fulfillStep],

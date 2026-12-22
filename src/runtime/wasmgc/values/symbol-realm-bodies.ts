@@ -7,9 +7,10 @@
  */
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "../../contracts/well-known-symbols.js";
 import type { BuiltinFunctionPropertyOperands } from "./builtin-function-property-bodies.js";
-import type { FuncHandle, GlobalHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 
-type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
+type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 
 const WELL_KNOWN_NAMES = Object.keys(WELL_KNOWN_SYMBOL_IDS) as readonly WellKnownSymbolName[];
 /** The id the realm's count of new Symbols starts after. */
@@ -25,7 +26,7 @@ const DESCRIPTION_FIELD = 1;
 export function buildIsSymbolDefinition(symbol: TypeHandle): Definition {
   return {
     locals: [],
-    body: [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "ref.test", typeIdx: symbol }],
+    body: [{ op: "local.get", index: 0 }, { op: "value.to_object" }, { op: "object.is", type: symbol }],
   };
 }
 
@@ -44,10 +45,10 @@ export function buildSymbolCreateDefinition(
       { op: "global.set", index: lastId },
       { op: "global.get", index: lastId },
       { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
-      { op: "ref.cast_null", typeIdx: anyString },
-      { op: "struct.new", typeIdx: symbol },
-      { op: "extern.convert_any" },
+      { op: "value.to_object" },
+      { op: "object.as", type: anyString, nullable: true },
+      { op: "record.new", type: symbol },
+      { op: "value.from_object" },
     ],
   };
 }
@@ -59,14 +60,14 @@ export function buildSymbolCreateDefinition(
 export function buildSymbolDescriptionDefinition(
   symbol: TypeHandle,
   anyString: TypeHandle,
-  literal: (text: string) => Instr[],
-  absent: Instr[] = [{ op: "ref.null.extern" }],
+  literal: (text: string) => NeutralInstr[],
+  absent: NeutralInstr[] = [{ op: "value.null" }],
 ): Definition {
   const SYMBOL = 1;
   const DESCRIPTION = 2;
-  const named = WELL_KNOWN_NAMES.flatMap((name): Instr[] => [
+  const named = WELL_KNOWN_NAMES.flatMap((name): NeutralInstr[] => [
     { op: "local.get", index: SYMBOL },
-    { op: "struct.get", typeIdx: symbol, fieldIdx: ID_FIELD },
+    { op: "record.get", type: symbol, field: ID_FIELD },
     { op: "i32.const", value: WELL_KNOWN_SYMBOL_IDS[name] },
     { op: "i32.eq" },
     {
@@ -82,17 +83,17 @@ export function buildSymbolDescriptionDefinition(
     ],
     body: [
       { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: symbol },
+      { op: "value.to_object" },
+      { op: "object.as", type: symbol },
       { op: "local.tee", index: SYMBOL },
-      { op: "struct.get", typeIdx: symbol, fieldIdx: DESCRIPTION_FIELD },
+      { op: "record.get", type: symbol, field: DESCRIPTION_FIELD },
       { op: "local.tee", index: DESCRIPTION },
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       {
         op: "if",
         blockType: { kind: "val", type: { kind: "externref" } },
         then: [...named, ...absent],
-        else: [{ op: "local.get", index: DESCRIPTION }, { op: "extern.convert_any" }],
+        else: [{ op: "local.get", index: DESCRIPTION }, { op: "value.from_object" }],
       },
     ],
   };
@@ -106,17 +107,17 @@ export function buildSymbolDescriptionDefinition(
 export function buildSymbolDescriptionGetterDefinition(
   symbol: TypeHandle,
   anyString: TypeHandle,
-  literal: (text: string) => Instr[],
-  undefinedValue: Instr[],
-  incompatible: Instr[],
+  literal: (text: string) => NeutralInstr[],
+  undefinedValue: NeutralInstr[],
+  incompatible: NeutralInstr[],
 ): Definition {
   const description = buildSymbolDescriptionDefinition(symbol, anyString, literal, undefinedValue);
   return {
     locals: description.locals,
     body: [
       { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
-      { op: "ref.test", typeIdx: symbol },
+      { op: "value.to_object" },
+      { op: "object.is", type: symbol },
       { op: "i32.eqz" },
       { op: "if", blockType: { kind: "empty" }, then: incompatible },
       ...description.body,
@@ -136,11 +137,11 @@ const TABLE = 1,
   INDEX = 2,
   ENTRY = 3,
   GROWN = 4;
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
 const empty = { kind: "empty" } as const;
 
-function registryScan(d: Registry, matches: Instr[], result: Instr[]): Definition {
+function registryScan(d: Registry, matches: NeutralInstr[], result: NeutralInstr[]): Definition {
   return {
     locals: [
       { name: "registry", type: { kind: "ref_null", typeIdx: d.table } },
@@ -155,7 +156,7 @@ function registryScan(d: Registry, matches: Instr[], result: Instr[]): Definitio
         blockType: empty,
         body: [
           get(TABLE),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "br_if", depth: 0 },
           {
             op: "loop",
@@ -163,14 +164,14 @@ function registryScan(d: Registry, matches: Instr[], result: Instr[]): Definitio
             body: [
               get(INDEX),
               get(TABLE),
-              { op: "array.len" },
+              { op: "sequence.length" },
               { op: "i32.eq" },
               { op: "br_if", depth: 1 },
               get(TABLE),
               get(INDEX),
-              { op: "array.get", typeIdx: d.table },
+              { op: "sequence.get", type: d.table },
               { op: "local.tee", index: ENTRY },
-              { op: "ref.is_null" },
+              { op: "object.is_null" },
               { op: "br_if", depth: 1 },
               ...matches,
               { op: "if", blockType: empty, then: [...result, { op: "return" }] },
@@ -187,16 +188,16 @@ function registryScan(d: Registry, matches: Instr[], result: Instr[]): Definitio
   };
 }
 
-function ensureRegistryCapacity(d: Registry): Instr[] {
+function ensureRegistryCapacity(d: Registry): NeutralInstr[] {
   return [
     get(TABLE),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: empty,
       then: [
         { op: "i32.const", value: 8 },
-        { op: "array.new_default", typeIdx: d.table },
+        { op: "sequence.new_default", type: d.table },
         set(TABLE),
         get(TABLE),
         { op: "global.set", index: d.global },
@@ -204,7 +205,7 @@ function ensureRegistryCapacity(d: Registry): Instr[] {
       else: [
         get(INDEX),
         get(TABLE),
-        { op: "array.len" },
+        { op: "sequence.length" },
         { op: "i32.eq" },
         {
           op: "if",
@@ -213,14 +214,14 @@ function ensureRegistryCapacity(d: Registry): Instr[] {
             get(INDEX),
             { op: "i32.const", value: 2 },
             { op: "i32.mul" },
-            { op: "array.new_default", typeIdx: d.table },
+            { op: "sequence.new_default", type: d.table },
             set(GROWN),
             get(GROWN),
             { op: "i32.const", value: 0 },
             get(TABLE),
             { op: "i32.const", value: 0 },
             get(INDEX),
-            { op: "array.copy", dstTypeIdx: d.table, srcTypeIdx: d.table },
+            { op: "sequence.copy", to: d.table, from: d.table },
             get(GROWN),
             set(TABLE),
             get(TABLE),
@@ -243,14 +244,14 @@ export function buildSymbolForDefinition(
     d,
     [
       get(ENTRY),
-      { op: "struct.get", typeIdx: d.symbol, fieldIdx: DESCRIPTION_FIELD },
-      { op: "ref.as_non_null" },
+      { op: "record.get", type: d.symbol, field: DESCRIPTION_FIELD },
+      { op: "object.non_null" },
       get(0),
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: anyString },
+      { op: "value.to_object" },
+      { op: "object.as", type: anyString },
       { op: "call", funcIdx: equals },
     ],
-    [get(ENTRY), { op: "extern.convert_any" }],
+    [get(ENTRY), { op: "value.from_object" }],
   );
   return {
     locals: [...scan.locals, { name: "grown", type: { kind: "ref_null", typeIdx: d.table } }],
@@ -261,12 +262,12 @@ export function buildSymbolForDefinition(
       get(INDEX),
       get(0),
       { op: "call", funcIdx: create },
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: d.symbol },
+      { op: "value.to_object" },
+      { op: "object.as", type: d.symbol },
       { op: "local.tee", index: ENTRY },
-      { op: "array.set", typeIdx: d.table },
+      { op: "sequence.set", type: d.table },
       get(ENTRY),
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
     ],
   };
 }
@@ -277,16 +278,16 @@ export function buildSymbolKeyForDefinition(d: Registry): Definition {
     d,
     [
       get(ENTRY),
-      { op: "struct.get", typeIdx: d.symbol, fieldIdx: ID_FIELD },
+      { op: "record.get", type: d.symbol, field: ID_FIELD },
       get(0),
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: d.symbol },
-      { op: "struct.get", typeIdx: d.symbol, fieldIdx: ID_FIELD },
+      { op: "value.to_object" },
+      { op: "object.as", type: d.symbol },
+      { op: "record.get", type: d.symbol, field: ID_FIELD },
       { op: "i32.eq" },
     ],
-    [get(ENTRY), { op: "struct.get", typeIdx: d.symbol, fieldIdx: DESCRIPTION_FIELD }, { op: "extern.convert_any" }],
+    [get(ENTRY), { op: "record.get", type: d.symbol, field: DESCRIPTION_FIELD }, { op: "value.from_object" }],
   );
-  return { locals: scan.locals, body: [...scan.body, { op: "ref.null.extern" }] };
+  return { locals: scan.locals, body: [...scan.body, { op: "value.null" }] };
 }
 
 /** An initial built-in property can only have a string or well-known Symbol key.
@@ -296,19 +297,19 @@ export function symbolStorageIsComplete(
   d: Pick<BuiltinFunctionPropertyOperands, "propertySymbolType" | "partialObjectShapes" | "sameValue">,
   owner: number,
   key: number,
-): Instr[] {
-  const get = (index: number): Instr => ({ op: "local.get", index });
-  const n = (value: number): Instr => ({ op: "i32.const", value });
+): NeutralInstr[] {
+  const get = (index: number): PlainInstr => ({ op: "local.get", index });
+  const n = (value: number): PlainInstr => ({ op: "i32.const", value });
   const symbol = d.propertySymbolType;
-  const value: Instr[] = [get(key), { op: "any.convert_extern" }];
-  const symbolId = (): Instr[] => [
+  const value: NeutralInstr[] = [get(key), { op: "value.to_object" }];
+  const symbolId = (): NeutralInstr[] => [
     ...structuredClone(value),
-    { op: "ref.cast", typeIdx: symbol },
-    { op: "struct.get", typeIdx: symbol, fieldIdx: ID_FIELD },
+    { op: "object.as", type: symbol },
+    { op: "record.get", type: symbol, field: ID_FIELD },
   ];
   return [
     ...value,
-    { op: "ref.test", typeIdx: symbol },
+    { op: "object.is", type: symbol },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
@@ -317,14 +318,14 @@ export function symbolStorageIsComplete(
         n(LAST_WELL_KNOWN_SYMBOL_ID),
         { op: "i32.gt_u" },
         n(0),
-        ...d.partialObjectShapes.flatMap(({ singleton }): Instr[] => [
+        ...d.partialObjectShapes.flatMap(({ singleton }): NeutralInstr[] => [
           get(owner),
           { op: "global.get", index: singleton },
           { op: "call", funcIdx: d.sameValue },
           { op: "i32.or" },
         ]),
         { op: "i32.and" },
-        ...d.partialObjectShapes.flatMap(({ singleton, absentSymbolId }): Instr[] =>
+        ...d.partialObjectShapes.flatMap(({ singleton, absentSymbolId }): NeutralInstr[] =>
           absentSymbolId !== undefined
             ? [
                 get(owner),

@@ -97,7 +97,9 @@ function runtime() {
     body: buildOwnPropertyBody({
       objectTypeIdx: layouts.object.typeIndex,
       findOwnIdx: pack.findOwn.handle,
-      nonObjectArm: { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+      nonObjectArm: [
+        { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+      ],
     }),
   });
   tx.fillFunction(enumerable, {

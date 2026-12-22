@@ -7,6 +7,7 @@ import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { ensureNativeStringHelpers } from "./native-strings.js";
 import { nativeStringLayoutOf } from "./native-strings-shared.js";
 import { addFuncType } from "./registry/types.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 function pushFunction(
   ctx: CodegenContext,
@@ -34,7 +35,7 @@ export function emitNativeBigIntFormat(ctx: CodegenContext, which: ReadonlySet<s
   if (radixIdx === undefined) {
     const { locals, body } = buildI64ToStringRadixDefinition(nativeStringLayoutOf(ctx));
     const typeIdx = addFuncType(ctx, [i64, i32], [extern]);
-    radixIdx = pushFunction(ctx, "bigint_toString_radix", typeIdx, locals, body);
+    radixIdx = pushFunction(ctx, "bigint_toString_radix", typeIdx, locals, neutralToGc(body));
   }
 
   if (which.has("bigint_toString") && !ctx.funcMap.has("bigint_toString")) {

@@ -28,7 +28,7 @@ import {
   collectionSizeGetterId,
   type KeyedCollection,
 } from "../../../shared/contracts/keyed-collections.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
@@ -127,7 +127,7 @@ export const COLLECTION_STORAGE_ROWS = {
         KEYED_COLLECTIONS.flatMap(({ name }, selector) => {
           const prototype = objects.find(({ id }) => id === `%${name}.prototype%`);
           if (!prototype) return [];
-          const held: Instr[] = [
+          const held: NeutralInstr[] = [
             { op: "call", funcIdx: initializer },
             { op: "global.get", index: prototype.global },
           ];

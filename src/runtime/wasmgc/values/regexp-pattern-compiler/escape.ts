@@ -107,13 +107,10 @@ export function buildRegExpEscapeSourceBody(d: RegExpEscapeSourceOperands): RegE
   const walkLocals = { index: L.add("index"), unit: L.add("unit"), inClass: L.add("inClass") };
   const [LENGTH, CHANGED] = [L.add("length"), L.add("changed")];
   const OUT = L.add("out", { kind: "ref_null", typeIdx: d.stringDataTypeIdx });
-  const flat = (field: number): X => [
-    ...get(FLAT),
-    { op: "struct.get", typeIdx: d.flatStringTypeIdx, fieldIdx: field },
-  ];
+  const flat = (field: number): X => [...get(FLAT), { op: "record.get", type: d.flatStringTypeIdx, field: field }];
   const pattern: Pattern = {
     length: () => flat(0),
-    unitAt: (index) => [...flat(2), ...add(flat(1), index), { op: "array.get_u", typeIdx: d.stringDataTypeIdx }],
+    unitAt: (index) => [...flat(2), ...add(flat(1), index), { op: "sequence.get_unsigned", type: d.stringDataTypeIdx }],
   };
   const count = (out: X[], changed: boolean): X => [...inc(LENGTH, out.length), ...(changed ? set(CHANGED, c(1)) : [])];
   const write = (out: X[]): X =>
@@ -121,30 +118,27 @@ export function buildRegExpEscapeSourceBody(d: RegExpEscapeSourceOperands): RegE
       ...get(OUT),
       ...get(LENGTH),
       ...unit,
-      { op: "array.set", typeIdx: d.stringDataTypeIdx },
+      { op: "sequence.set", type: d.stringDataTypeIdx },
       ...inc(LENGTH),
     ]);
   const body: X = [
     ...set(
       FLAT,
-      call(d.flattenFuncIdx, [
-        ...get(REGEXP),
-        { op: "struct.get", typeIdx: d.regexpTypeIdx, fieldIdx: RE_FIELD_SOURCE },
-      ]),
+      call(d.flattenFuncIdx, [...get(REGEXP), { op: "record.get", type: d.regexpTypeIdx, field: RE_FIELD_SOURCE }]),
     ),
     ...escapeWalk(pattern, walkLocals, count),
     // A pattern that is already its own escape keeps its string.
     ...if_(eqz(get(CHANGED)), ret(get(REGEXP))),
-    ...set(OUT, [...get(LENGTH), { op: "array.new_default", typeIdx: d.stringDataTypeIdx }]),
+    ...set(OUT, [...get(LENGTH), { op: "sequence.new_default", type: d.stringDataTypeIdx }]),
     ...set(LENGTH, c(0)),
     ...escapeWalk(pattern, walkLocals, write),
     ...get(REGEXP),
     ...get(LENGTH),
     ...c(0),
     ...get(OUT),
-    { op: "ref.as_non_null" },
-    { op: "struct.new", typeIdx: d.flatStringTypeIdx },
-    { op: "struct.set", typeIdx: d.regexpTypeIdx, fieldIdx: RE_FIELD_SOURCE },
+    { op: "object.non_null" },
+    { op: "record.new", type: d.flatStringTypeIdx },
+    { op: "record.set", type: d.regexpTypeIdx, field: RE_FIELD_SOURCE },
     ...get(REGEXP),
   ];
   return { locals: L.defs, body: resolveLabels(body) };

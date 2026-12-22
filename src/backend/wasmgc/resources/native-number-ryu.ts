@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   PhysicalModuleReservations,
   TypeReservation,
@@ -181,13 +181,13 @@ export function requireNativeRyuReservations(
  * only these tell them apart (the Prepared provider census, #7354 Str2 review 2).
  */
 export function nativeRyuTableInitializers(tableTypeIdx: number): {
-  readonly inverse: Instr[];
-  readonly powers: Instr[];
+  readonly inverse: NeutralInstr[];
+  readonly powers: NeutralInstr[];
 } {
   const tables = buildRyuPowerTables();
-  const initializer = (values: readonly bigint[]): Instr[] => [
-    ...values.map((value): Instr => ({ op: "i64.const", value })),
-    { op: "array.new_fixed", typeIdx: tableTypeIdx, length: values.length },
+  const initializer = (values: readonly bigint[]): NeutralInstr[] => [
+    ...values.map((value): PlainInstr => ({ op: "i64.const", value })),
+    { op: "sequence.new_fixed", type: tableTypeIdx, length: values.length },
   ];
   return { inverse: initializer(tables.inverse), powers: initializer(tables.powers) };
 }

@@ -48,6 +48,7 @@
  * named captures) — with the literal runs between substitutions copied as
  * O(1) substring views.
  */
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 import type { Instr, ValType } from "../ir/types.js";
 import { canonicalUndefinedExternInstrs } from "./any-helpers.js";
 import { advanceStringIndexInstrs } from "../runtime/wasmgc/values/regexp-shared-instrs.js";
@@ -720,7 +721,7 @@ function buildCollectLoop(st: ReplaceState, R: ReplaceLocals, builtinArm: Instr[
         { op: "local.get", index: st.numLocal },
         { op: "i32.trunc_sat_f64_s" },
         { op: "local.set", index: idxLocal },
-        ...advanceStringIndexInstrs(st.loop, R.flatS, idxLocal, R.unicode),
+        ...neutralToGc(advanceStringIndexInstrs(st.loop, R.flatS, idxLocal, R.unicode)),
         { op: "f64.convert_i32_s" },
       ],
       else: [{ op: "local.get", index: st.numLocal }, { op: "f64.const", value: 1 }, { op: "f64.add" }],

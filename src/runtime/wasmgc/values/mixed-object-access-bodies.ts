@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
-import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 
 /** Internal results, not a scalar JavaScript Get/Has ABI. */
 export const MIXED_ACCESS_STATUS = Object.freeze({ absent: 0, present: 1, unready: 2, unsupported: 3 });
@@ -34,7 +34,7 @@ export interface MixedObjectAccessOperands {
   readonly findOrdinary: FuncHandle;
   readonly findString: FuncHandle;
 }
-export type MixedObjectDefinition = { locals: LocalDef[]; body: Instr[] };
+export type MixedObjectDefinition = { locals: LocalDef[]; body: NeutralInstr[] };
 function data(input: unknown, required: readonly string[], optional: readonly string[] = []): Record<string, unknown> {
   if (
     !input ||
@@ -119,48 +119,51 @@ function operands(input: MixedObjectAccessOperands): MixedObjectAccessOperands {
     throw Error("mixed object bodies: String family must precede storage");
   return { ...d, carriers, metadataTypes } as unknown as MixedObjectAccessOperands;
 }
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const n = (value: number): Instr => ({ op: "i32.const", value });
-const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
-const global = (index: number): Instr => ({ op: "global.get", index });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
 const ext = { kind: "externref" } as const,
   i32 = { kind: "i32" } as const,
   empty = { kind: "empty" } as const;
-const ret = (...body: Instr[]): Instr[] => [...body, { op: "return" }];
-const when = (condition: Instr[], then: Instr[]): Instr[] => [...condition, { op: "if", blockType: empty, then }];
-const cast = (local: number, typeIdx: number): Instr[] => [
+const ret = (...body: NeutralInstr[]): NeutralInstr[] => [...body, { op: "return" }];
+const when = (condition: NeutralInstr[], then: NeutralInstr[]): NeutralInstr[] => [
+  ...condition,
+  { op: "if", blockType: empty, then },
+];
+const cast = (local: number, typeIdx: number): NeutralInstr[] => [
   get(local),
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx },
+  { op: "value.to_object" },
+  { op: "object.as", type: typeIdx },
 ];
-const field = (local: number, typeIdx: number, fieldIdx: number): Instr[] => [
+const field = (local: number, typeIdx: number, fieldIdx: number): NeutralInstr[] => [
   ...cast(local, typeIdx),
-  { op: "struct.get", typeIdx, fieldIdx },
+  { op: "record.get", type: typeIdx, field: fieldIdx },
 ];
-const state = (d: MixedObjectAccessOperands, c: MixedObjectCarrier, local = 0): Instr[] =>
+const state = (d: MixedObjectAccessOperands, c: MixedObjectCarrier, local = 0): NeutralInstr[] =>
   field(local, c.typeIdx, c.stateField!);
-const gap = (local: number): Instr[] => [
+const gap = (local: number): NeutralInstr[] => [
   get(local),
   n(-2),
   { op: "i32.eq" },
   { op: "if", blockType: { kind: "val", type: i32 }, then: [n(2)], else: [n(3)] },
 ];
-const missing = (d: MixedObjectAccessOperands, status: Instr[]): Instr[] =>
-  ret(...status, { op: "ref.null", typeIdx: d.entryTypeIdx });
-const identity = (a: Instr[], b: Instr[]): Instr[] => [
+const missing = (d: MixedObjectAccessOperands, status: NeutralInstr[]): NeutralInstr[] =>
+  ret(...status, { op: "object.null", type: d.entryTypeIdx });
+const identity = (a: NeutralInstr[], b: NeutralInstr[]): NeutralInstr[] => [
   ...a,
-  { op: "any.convert_extern" },
-  { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
+  { op: "value.to_object" },
+  { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
   ...b,
-  { op: "any.convert_extern" },
-  { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
-  { op: "ref.eq" },
+  { op: "value.to_object" },
+  { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
+  { op: "object.same" },
 ];
-function carrierArm(local: number, ordinal: number, body: Instr[]): Instr[] {
+function carrierArm(local: number, ordinal: number, body: NeutralInstr[]): NeutralInstr[] {
   return when([get(local), n(ordinal + 1), { op: "i32.eq" }], body);
 }
-function ownBag(d: MixedObjectAccessOperands, c: MixedObjectCarrier): Instr[] {
+function ownBag(d: MixedObjectAccessOperands, c: MixedObjectCarrier): NeutralInstr[] {
   return c.kind === "native" || c.kind === "source" ? field(0, c.typeIdx, 2) : [get(0)];
 }
 
@@ -170,8 +173,8 @@ export function buildMixedObjectClassify(input: MixedObjectAccessOperands): Mixe
   const native = d.carriers.filter((c) => c.kind === "native"),
     other = d.carriers.filter((c) => c.kind !== "native" && c.kind !== "source"),
     source = d.carriers.filter((c) => c.kind === "source");
-  const arm = (c: MixedObjectCarrier): Instr[] => {
-    let checks: Instr[];
+  const arm = (c: MixedObjectCarrier): NeutralInstr[] => {
+    let checks: NeutralInstr[];
     if (c.kind === "native") {
       const e = c.native!;
       checks = [
@@ -180,49 +183,46 @@ export function buildMixedObjectClassify(input: MixedObjectAccessOperands): Mixe
         { op: "i32.eq" },
         ...field(0, c.typeIdx, 6),
         global(d.realm),
-        { op: "ref.eq" },
+        { op: "object.same" },
         { op: "i32.and" },
         ...cast(0, c.typeIdx),
         global(e.singleton),
         ...(e.singletonExtern
-          ? ([{ op: "any.convert_extern" }, { op: "ref.cast_null", typeIdx: c.typeIdx }] as Instr[])
+          ? ([{ op: "value.to_object" }, { op: "object.as", type: c.typeIdx, nullable: true }] as NeutralInstr[])
           : []),
-        { op: "ref.eq" },
+        { op: "object.same" },
         { op: "i32.and" },
         ...field(0, c.typeIdx, 0),
-        { op: "ref.test", typeIdx: e.liftedTypeIdx },
+        { op: "object.is", type: e.liftedTypeIdx },
         { op: "i32.and" },
       ];
     } else if (c.kind === "object-prototype") {
-      checks = [...cast(0, c.typeIdx), global(d.objectPrototype), { op: "ref.eq" }];
+      checks = [...cast(0, c.typeIdx), global(d.objectPrototype), { op: "object.same" }];
     } else {
       checks = [
         ...state(d, c),
-        { op: "struct.get", typeIdx: d.stateTypeIdx, fieldIdx: 1 },
+        { op: "record.get", type: d.stateTypeIdx, field: 1 },
         global(d.realm),
-        { op: "ref.eq" },
+        { op: "object.same" },
       ];
     }
     const matched = when(checks, ret(n(c.kind === "source" ? -2 : d.carriers.indexOf(c) + 1)));
     return when(
-      [get(0), { op: "any.convert_extern" }, { op: "ref.test", typeIdx: c.typeIdx }],
+      [get(0), { op: "value.to_object" }, { op: "object.is", type: c.typeIdx }],
       c.native?.singletonExtern
-        ? when(
-            [global(c.native.singleton), { op: "any.convert_extern" }, { op: "ref.test", typeIdx: c.typeIdx }],
-            matched,
-          )
+        ? when([global(c.native.singleton), { op: "value.to_object" }, { op: "object.is", type: c.typeIdx }], matched)
         : matched,
     );
   };
   return {
     locals: [],
     body: [
-      ...when([global(d.realm), { op: "ref.is_null" }], ret(n(-2))),
+      ...when([global(d.realm), { op: "object.is_null" }], ret(n(-2))),
       ...other.flatMap(arm),
       ...native.flatMap(arm),
       // Never let an unknown builtin metadata subtype become a source function.
       ...d.metadataTypes.flatMap((typeIdx) =>
-        when([get(0), { op: "any.convert_extern" }, { op: "ref.test", typeIdx }], ret(n(0))),
+        when([get(0), { op: "value.to_object" }, { op: "object.is", type: typeIdx }], ret(n(0))),
       ),
       ...source.flatMap(arm),
       n(0),
@@ -249,11 +249,11 @@ export function buildMixedObjectOwn(input: MixedObjectAccessOperands): MixedObje
       ...when(
         [
           get(1),
-          { op: "any.convert_extern" },
-          { op: "ref.test", typeIdx: d.anyStringTypeIdx },
+          { op: "value.to_object" },
+          { op: "object.is", type: d.anyStringTypeIdx },
           get(1),
-          { op: "any.convert_extern" },
-          { op: "ref.test", typeIdx: d.symbolTypeIdx },
+          { op: "value.to_object" },
+          { op: "object.is", type: d.symbolTypeIdx },
           { op: "i32.or" },
           { op: "i32.eqz" },
         ],
@@ -263,9 +263,9 @@ export function buildMixedObjectOwn(input: MixedObjectAccessOperands): MixedObje
         carrierArm(2, ordinal, [
           ...ownBag(d, c),
           set(3),
-          ...when([get(3), { op: "ref.is_null" }], missing(d, [n(2)])),
+          ...when([get(3), { op: "object.is_null" }], missing(d, [n(2)])),
           ...when(
-            [get(3), { op: "any.convert_extern" }, { op: "ref.test", typeIdx: d.objectTypeIdx }, { op: "i32.eqz" }],
+            [get(3), { op: "value.to_object" }, { op: "object.is", type: d.objectTypeIdx }, { op: "i32.eqz" }],
             missing(d, [n(3)]),
           ),
           ...cast(3, d.objectTypeIdx),
@@ -273,7 +273,7 @@ export function buildMixedObjectOwn(input: MixedObjectAccessOperands): MixedObje
           call(c.kind === "string" ? d.findString : d.findOrdinary),
           set(4),
           ...when(
-            [get(4), { op: "ref.is_null" }],
+            [get(4), { op: "object.is_null" }],
             missing(d, [n(["native", "source", "object-prototype"].includes(c.kind) ? 2 : 0)]),
           ),
           ...ret(n(1), get(4)),
@@ -295,7 +295,7 @@ export function buildMixedObjectGetPrototype(input: MixedObjectAccessOperands): 
       { op: "local.tee", index: 1 },
       n(0),
       { op: "i32.le_s" },
-      { op: "if", blockType: empty, then: ret(...gap(1), { op: "ref.null", typeIdx: -17 }) },
+      { op: "if", blockType: empty, then: ret(...gap(1), { op: "value.null" }) },
       ...d.carriers.flatMap((c, ordinal) =>
         carrierArm(
           1,
@@ -303,10 +303,10 @@ export function buildMixedObjectGetPrototype(input: MixedObjectAccessOperands): 
           ret(
             n(1),
             ...(c.kind === "object-prototype"
-              ? ([{ op: "ref.null", typeIdx: -17 }] as Instr[])
+              ? ([{ op: "value.null" }] as NeutralInstr[])
               : c.kind === "native"
                 ? field(0, c.typeIdx, 5)
-                : ([...state(d, c), { op: "struct.get", typeIdx: d.stateTypeIdx, fieldIdx: 0 }] as Instr[])),
+                : ([...state(d, c), { op: "record.get", type: d.stateTypeIdx, field: 0 }] as NeutralInstr[])),
           ),
         ),
       ),
@@ -321,8 +321,8 @@ function advanceSlow(
   slow: number,
   ticks: number,
   status: number,
-  failure: Instr[],
-): Instr[] {
+  failure: NeutralInstr[],
+): NeutralInstr[] {
   return [
     get(ticks),
     n(1),
@@ -373,7 +373,7 @@ export function buildMixedObjectLookup(input: MixedObjectAccessOperands): MixedO
           set(2),
           set(4),
           ...when([get(4), n(1), { op: "i32.ne" }], failed),
-          ...when([get(2), { op: "ref.is_null" }], missing(d, [n(0)])),
+          ...when([get(2), { op: "object.is_null" }], missing(d, [n(0)])),
           get(2),
           call(d.classify),
           { op: "local.tee", index: 4 },
@@ -399,10 +399,10 @@ export function buildMixedObjectHas(input: MixedObjectAccessOperands): MixedObje
 export function buildMixedObjectSetPrototype(input: MixedObjectAccessOperands): MixedObjectDefinition {
   const d = operands(input);
   const failed = ret(get(5));
-  const mutation = (c: MixedObjectCarrier): Instr[] =>
+  const mutation = (c: MixedObjectCarrier): NeutralInstr[] =>
     c.kind === "native"
-      ? [...cast(0, c.typeIdx), get(1), { op: "struct.set", typeIdx: c.typeIdx, fieldIdx: 5 }]
-      : [...state(d, c), get(1), { op: "struct.set", typeIdx: d.stateTypeIdx, fieldIdx: 0 }];
+      ? [...cast(0, c.typeIdx), get(1), { op: "record.set", type: c.typeIdx, field: 5 }]
+      : [...state(d, c), get(1), { op: "record.set", type: d.stateTypeIdx, field: 0 }];
   return {
     locals: [
       { name: "family", type: i32 },
@@ -425,15 +425,15 @@ export function buildMixedObjectSetPrototype(input: MixedObjectAccessOperands): 
       set(5),
       ...when([get(5), n(1), { op: "i32.ne" }], failed),
       // Authenticated parents are internal references/null. Unknown stored links are refused by the walk below.
-      ...when([get(3), { op: "ref.is_null" }], when([get(1), { op: "ref.is_null" }], ret(n(1)))),
+      ...when([get(3), { op: "object.is_null" }], when([get(1), { op: "object.is_null" }], ret(n(1)))),
       ...when(
         [
           get(3),
-          { op: "any.convert_extern" },
-          { op: "ref.test", typeIdx: EQ_HEAP_TYPE },
+          { op: "value.to_object" },
+          { op: "object.is", type: COMPARABLE_OBJECT },
           get(1),
-          { op: "any.convert_extern" },
-          { op: "ref.test", typeIdx: EQ_HEAP_TYPE },
+          { op: "value.to_object" },
+          { op: "object.is", type: COMPARABLE_OBJECT },
           { op: "i32.and" },
         ],
         when(identity([get(3)], [get(1)]), ret(n(1))),
@@ -447,14 +447,9 @@ export function buildMixedObjectSetPrototype(input: MixedObjectAccessOperands): 
             : [
                 ...ownBag(d, c),
                 set(4),
-                ...when([get(4), { op: "ref.is_null" }], ret(n(2))),
+                ...when([get(4), { op: "object.is_null" }], ret(n(2))),
                 ...when(
-                  [
-                    get(4),
-                    { op: "any.convert_extern" },
-                    { op: "ref.test", typeIdx: d.objectTypeIdx },
-                    { op: "i32.eqz" },
-                  ],
+                  [get(4), { op: "value.to_object" }, { op: "object.is", type: d.objectTypeIdx }, { op: "i32.eqz" }],
                   ret(n(3)),
                 ),
                 ...when([...field(4, d.objectTypeIdx, 4), n(flags.nonExtensible), { op: "i32.and" }], ret(n(0))),
@@ -474,7 +469,7 @@ export function buildMixedObjectSetPrototype(input: MixedObjectAccessOperands): 
             blockType: empty,
             body: [
               get(3),
-              { op: "ref.is_null" },
+              { op: "object.is_null" },
               { op: "br_if", depth: 1 },
               get(3),
               call(d.classify),
@@ -489,7 +484,7 @@ export function buildMixedObjectSetPrototype(input: MixedObjectAccessOperands): 
               set(5),
               ...when([get(5), n(1), { op: "i32.ne" }], failed),
               get(3),
-              { op: "ref.is_null" },
+              { op: "object.is_null" },
               { op: "br_if", depth: 1 },
               ...advanceSlow(d, 6, 7, 5, failed),
               // Validate the next carrier before using GC identity (externrefs can be foreign values).
@@ -533,11 +528,11 @@ export function buildMixedObjectGet(input: MixedObjectGetOperands): MixedObjectD
     "call",
   ]) as unknown as MixedObjectGetOperands;
   Object.values(d).forEach(coordinate);
-  const undefinedValue: Instr[] = [global(d.undefinedGlobal), { op: "extern.convert_any" }];
-  const read = (fieldIdx: number): Instr[] => [
+  const undefinedValue: NeutralInstr[] = [global(d.undefinedGlobal), { op: "value.from_object" }];
+  const read = (fieldIdx: number): NeutralInstr[] => [
     get(3),
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx },
+    { op: "object.non_null" },
+    { op: "record.get", type: d.entryTypeIdx, field: fieldIdx },
   ];
   return {
     locals: [
@@ -556,24 +551,24 @@ export function buildMixedObjectGet(input: MixedObjectGetOperands): MixedObjectD
         [...read(2), n(flags.accessor), { op: "i32.and" }],
         [
           ...read(4),
-          { op: "extern.convert_any" },
+          { op: "value.from_object" },
           { op: "local.tee", index: 5 },
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "if", blockType: empty, then: ret(n(1), ...undefinedValue) },
           ...ret(
             n(1),
             get(5),
             get(2),
             call(d.newVector),
-            { op: "any.convert_extern" },
-            { op: "ref.cast", typeIdx: d.vectorTypeIdx },
+            { op: "value.to_object" },
+            { op: "object.as", type: d.vectorTypeIdx },
             call(d.call),
           ),
         ],
       ),
       n(1),
       ...read(1),
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
     ],
   };
 }

@@ -32,6 +32,7 @@ import type { IrFuncRef } from "../ir/core/value-references.js";
 import { NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS } from "../ir/runtime/native-async-callables.js";
 import type { RuntimeProviderDefinition } from "../ir/runtime/contracts/manifest.js";
 import { nativeNumberFormatResourceInput } from "../backend/wasmgc/program/native-number-format.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 import { declareNativeNumberFormatResources } from "../backend/wasmgc/resources/native-number-format.js";
 import { nativeRyuTableInitializers } from "../backend/wasmgc/resources/native-number-ryu.js";
 import type { NativeStringValueDeclaration } from "../runtime/wasmgc/values/native-resource-declaration-types.js";
@@ -192,7 +193,7 @@ function ryuTablesJoin(emission: EmittedPreparedIrProgram, slots: readonly Forma
   const slotOf = (role: string) => slots.find((slot) => same(slot.declaration.role, ["number-ryu", role]));
   const initializers = nativeRyuTableInitializers(slotOf("table-type")?.index ?? -1);
   return (["inverse", "powers"] as const).every((role) =>
-    same(emission.module.globals[slotOf(role)?.index ?? -1]?.init, initializers[role]),
+    same(emission.module.globals[slotOf(role)?.index ?? -1]?.init, neutralToGc(initializers[role])),
   );
 }
 

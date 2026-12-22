@@ -5,7 +5,8 @@
  * the kernel's [[OwnPropertyKeys]] order; neither re-derives the order or the attribute. (#7710) The own-key lists
  * (`realm-array-bodies.ts`) walk it too, reading the attribute only for EnumerableOwnProperties.
  */
-import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { argumentVectorEach, argumentVectorElement, type ArgumentVectorTypes } from "./argument-vector-bodies.js";
 import { ordinaryParent, type BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
@@ -37,13 +38,13 @@ export interface OwnKeyWalkLocals {
  */
 export function eachOwnKey(
   d: OwnKeyWalkOperands,
-  object: readonly Instr[],
+  object: readonly NeutralInstr[],
   locals: OwnKeyWalkLocals,
-  body: readonly Instr[],
-  list: readonly Instr[] = [...object, { op: "call", funcIdx: d.ownKeys }],
-): Instr[] {
+  body: readonly NeutralInstr[],
+  list: readonly NeutralInstr[] = [...object, { op: "call", funcIdx: d.ownKeys }],
+): NeutralInstr[] {
   const { keys, index, key, word } = locals;
-  const attribute: Instr[] =
+  const attribute: NeutralInstr[] =
     word === undefined
       ? []
       : [
@@ -70,7 +71,7 @@ export function eachOwnKey(
 
 /** (#7739) A held receiver whose own keys the realm does not hold all of, with its catalog row's named abort. */
 export interface PartialOwnKeyReceiver {
-  readonly receiver: readonly Instr[];
+  readonly receiver: readonly NeutralInstr[];
   readonly abort: FuncHandle;
 }
 
@@ -81,9 +82,9 @@ export interface PartialOwnKeyReceiver {
 export function abortAtPartialReceivers(
   sameValue: FuncHandle,
   receivers: readonly PartialOwnKeyReceiver[],
-  object: readonly Instr[],
-): Instr[] {
-  return receivers.flatMap(({ receiver, abort }): Instr[] => [
+  object: readonly NeutralInstr[],
+): NeutralInstr[] {
+  return receivers.flatMap(({ receiver, abort }): NeutralInstr[] => [
     ...object,
     ...receiver,
     { op: "call", funcIdx: sameValue },
@@ -126,10 +127,10 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
   const [result, seen, cursor, next, keys, index, key, word, probe, hidden, atGlobal] = [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
   ];
-  const get = (local: number): Instr => ({ op: "local.get", index: local });
-  const set = (local: number): Instr => ({ op: "local.set", index: local });
-  const push = (list: number): Instr[] => [get(list), get(key), { op: "call", funcIdx: d.push }];
-  const isSeen: Instr[] = [
+  const get = (local: number): PlainInstr => ({ op: "local.get", index: local });
+  const set = (local: number): PlainInstr => ({ op: "local.set", index: local });
+  const push = (list: number): NeutralInstr[] => [get(list), get(key), { op: "call", funcIdx: d.push }];
+  const isSeen: NeutralInstr[] = [
     { op: "i32.const", value: 0 },
     set(hidden),
     ...argumentVectorEach(d, [get(seen)], probe, 1, [
@@ -146,10 +147,10 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
   ]);
   const global = globalLevel(d, { result, seen, cursor, key, atGlobal }, push, objectList);
   // A string key not seen on the way: it hides any later one of its name, and is listed when enumerable.
-  const visit: Instr[] = [
+  const visit: NeutralInstr[] = [
     get(key),
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: d.anyStrTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.is", type: d.anyStrTypeIdx },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -172,7 +173,7 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
     },
   ];
   // A function's [[Prototype]] is the kernel's; an ordinary object's is its link.
-  const link: Instr[] = [
+  const link: NeutralInstr[] = [
     get(cursor),
     { op: "call", funcIdx: d.match },
     {
@@ -188,7 +189,7 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
       ]),
     },
   ];
-  const empty: Instr[] = [get(result), { op: "return" }];
+  const empty: NeutralInstr[] = [get(result), { op: "return" }];
   return {
     locals: [
       ...["result", "seen", "cursor", "next", "keys"].map((name) => ({ name, type: { kind: "externref" } as const })),
@@ -201,11 +202,11 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
       { op: "call", funcIdx: d.newVector },
       set(result),
       get(0),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       { op: "if", blockType: { kind: "empty" }, then: empty },
       get(0),
       { op: "global.get", index: d.undefinedGlobal },
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
       { op: "call", funcIdx: d.sameValue },
       { op: "if", blockType: { kind: "empty" }, then: empty },
       // (#7354 O2b convention) Run-time abort, never a wrong answer: a primitive or an unknown carrier is no object
@@ -213,8 +214,8 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
       get(0),
       { op: "call", funcIdx: d.match },
       get(0),
-      { op: "any.convert_extern" },
-      { op: "ref.test", typeIdx: d.objectTypeIdx },
+      { op: "value.to_object" },
+      { op: "object.is", type: d.objectTypeIdx },
       { op: "i32.or" },
       { op: "i32.eqz" },
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
@@ -229,7 +230,7 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
           ...eachOwnKey(d, [get(cursor)], { keys, index, key, word }, visit, global.ownKeyList),
           ...link,
           get(next),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "if", blockType: { kind: "empty" }, then: empty },
           get(next),
           set(cursor),
@@ -250,10 +251,10 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
 function shapeLevel(
   d: ForInKeysOperands,
   { cursor, key }: { readonly cursor: number; readonly key: number },
-  markSeen: () => Instr[],
-  otherwise: readonly Instr[],
-): Instr[] {
-  return d.partialObjectShapes.reduceRight<Instr[]>(
+  markSeen: () => NeutralInstr[],
+  otherwise: readonly NeutralInstr[],
+): NeutralInstr[] {
+  return d.partialObjectShapes.reduceRight<NeutralInstr[]>(
     (rest, { singleton, hiddenKeys, whole }) =>
       whole
         ? rest
@@ -265,7 +266,7 @@ function shapeLevel(
               op: "if",
               blockType: { kind: "val", type: { kind: "externref" } },
               then: [
-                ...hiddenKeys.flatMap((hidden): Instr[] => [
+                ...hiddenKeys.flatMap((hidden): NeutralInstr[] => [
                   ...structuredClone(hidden),
                   { op: "local.set", index: key },
                   ...markSeen(),
@@ -296,17 +297,17 @@ function globalLevel(
     readonly key: number;
     readonly atGlobal: number;
   },
-  push: (list: number) => Instr[],
-  objectList: readonly Instr[],
-): { readonly ownKeyList: Instr[]; readonly storedKey: Instr[]; readonly locals: readonly string[] } {
+  push: (list: number) => NeutralInstr[],
+  objectList: readonly NeutralInstr[],
+): { readonly ownKeyList: NeutralInstr[]; readonly storedKey: NeutralInstr[]; readonly locals: readonly string[] } {
   const { result, seen, cursor, key, atGlobal } = locals;
-  const get = (local: number): Instr => ({ op: "local.get", index: local });
-  const ownKeys = (funcIdx: FuncHandle): Instr[] => [get(cursor), { op: "call", funcIdx }];
+  const get = (local: number): PlainInstr => ({ op: "local.get", index: local });
+  const ownKeys = (funcIdx: FuncHandle): NeutralInstr[] => [get(cursor), { op: "call", funcIdx }];
   const enumerated = enumeratedGlobal(d);
   if (!enumerated) return { ownKeyList: [...objectList], storedKey: [], locals: [] };
-  const listed = (names: readonly string[], lists: readonly number[]): Instr[] =>
+  const listed = (names: readonly string[], lists: readonly number[]): NeutralInstr[] =>
     names.flatMap((name) => [...d.text(name), { op: "local.set", index: key }, ...lists.flatMap(push)]);
-  const atLevel = (flag: number): Instr[] => [
+  const atLevel = (flag: number): NeutralInstr[] => [
     { op: "i32.const", value: flag },
     { op: "local.set", index: atGlobal },
   ];

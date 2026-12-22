@@ -180,7 +180,7 @@ export function fillNativeSymbolCarrierResources(
     internArrTypeIdx,
     internGlobalIdx: tx.physicalIndex(pack.globals.internTable),
   });
-  tx.fillGlobal(pack.globals.internTable, [{ op: "ref.null", typeIdx: internArrTypeIdx }]);
+  tx.fillGlobal(pack.globals.internTable, [{ op: "object.null", type: internArrTypeIdx }]);
   tx.fillFunction(pack.functions.box, definition);
   owner.filled = true;
 }

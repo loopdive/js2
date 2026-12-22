@@ -22,6 +22,7 @@ import type { Instr, ValType } from "../ir/types.js";
 import { addFuncType, getOrRegisterArrayType, getOrRegisterVecType } from "./registry/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import type { NativeStrShared } from "./native-strings-shared.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /**
  * `__str_getSubstitution` — expand `$$` / `$&` / `` $` `` / `$'` patterns in a
@@ -869,7 +870,7 @@ export function emitStrConstructHelpers(shared: NativeStrShared): void {
       name: "__str_fromCharCode",
       typeIdx,
       locals: [],
-      body: stringFromCharCodeBody({ nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx }),
+      body: neutralToGc(stringFromCharCodeBody({ nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx })),
       exported: false,
     });
   }

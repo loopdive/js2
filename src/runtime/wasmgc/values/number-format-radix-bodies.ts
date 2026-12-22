@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeNumberFormatBody } from "./number-format-bodies.js";
 
 export interface NumberFormatStringTypes {
@@ -7,20 +8,20 @@ export interface NumberFormatStringTypes {
   readonly nativeStringTypeIdx: number;
   readonly anyStringTypeIdx: number;
 }
-const L = (i: number): Instr => ({ op: "local.get", index: i });
-const TRUNC: Instr = { op: "i32.trunc_sat_f64_s" };
+const L = (i: number): PlainInstr => ({ op: "local.get", index: i });
+const TRUNC: NeutralInstr = { op: "i32.trunc_sat_f64_s" };
 
 export function buildNumberFormatNewBody(types: NumberFormatStringTypes): NativeNumberFormatBody {
-  return { locals: [], body: [L(0), TRUNC, { op: "array.new_default", typeIdx: types.dataTypeIdx }] };
+  return { locals: [], body: [L(0), TRUNC, { op: "sequence.new_default", type: types.dataTypeIdx }] };
 }
 export function buildNumberFormatGetBody(types: NumberFormatStringTypes): NativeNumberFormatBody {
   return {
     locals: [],
-    body: [L(0), L(1), TRUNC, { op: "array.get_u", typeIdx: types.dataTypeIdx }, { op: "f64.convert_i32_u" }],
+    body: [L(0), L(1), TRUNC, { op: "sequence.get_unsigned", type: types.dataTypeIdx }, { op: "f64.convert_i32_u" }],
   };
 }
 export function buildNumberFormatSetBody(types: NumberFormatStringTypes): NativeNumberFormatBody {
-  return { locals: [], body: [L(0), L(1), TRUNC, L(2), TRUNC, { op: "array.set", typeIdx: types.dataTypeIdx }] };
+  return { locals: [], body: [L(0), L(1), TRUNC, L(2), TRUNC, { op: "sequence.set", type: types.dataTypeIdx }] };
 }
 export function buildNumberFormatTrapBody(): NativeNumberFormatBody {
   return { locals: [], body: [{ op: "unreachable" }] };
@@ -45,7 +46,7 @@ export function buildNumberFormatFinBody(types: NumberFormatStringTypes): Native
       TRUNC,
       { op: "local.set", index: L_LEN },
       L(L_LEN),
-      { op: "array.new_default", typeIdx: strDataTypeIdx },
+      { op: "sequence.new_default", type: strDataTypeIdx },
       { op: "local.set", index: L_OUT },
       { op: "i32.const", value: 0 },
       { op: "local.set", index: L_I },
@@ -62,12 +63,12 @@ export function buildNumberFormatFinBody(types: NumberFormatStringTypes): Native
               { op: "i32.ge_s" },
               { op: "br_if", depth: 1 },
               L(L_OUT),
-              { op: "ref.as_non_null" },
+              { op: "object.non_null" },
               L(L_I),
               L(L_BUF),
               L(L_I),
-              { op: "array.get_u", typeIdx: strDataTypeIdx },
-              { op: "array.set", typeIdx: strDataTypeIdx },
+              { op: "sequence.get_unsigned", type: strDataTypeIdx },
+              { op: "sequence.set", type: strDataTypeIdx },
               L(L_I),
               { op: "i32.const", value: 1 },
               { op: "i32.add" },
@@ -80,11 +81,11 @@ export function buildNumberFormatFinBody(types: NumberFormatStringTypes): Native
       L(L_LEN),
       { op: "i32.const", value: 0 },
       L(L_OUT),
-      { op: "ref.as_non_null" },
-      { op: "struct.new", typeIdx: strTypeIdx },
+      { op: "object.non_null" },
+      { op: "record.new", type: strTypeIdx },
     ],
   };
 }
 export function buildNumberFormatRadixThunkBody(radixBody: FuncHandle): NativeNumberFormatBody {
-  return { locals: [], body: [L(0), L(1), { op: "call", funcIdx: radixBody }, { op: "extern.convert_any" }] };
+  return { locals: [], body: [L(0), L(1), { op: "call", funcIdx: radixBody }, { op: "value.from_object" }] };
 }

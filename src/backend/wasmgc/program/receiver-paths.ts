@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { EQ_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
+import { COMPARABLE_OBJECT } from "../../../wasm/model/neutral-instructions.js";
 import { walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
@@ -82,15 +82,15 @@ export function readIdentityComparison(
   const get = (index: number): Instr => ({ op: "local.get", index });
   const identity: Instr[] = [
     get(0),
-    { op: "ref.test", typeIdx: EQ_HEAP_TYPE },
+    { op: "ref.test", typeIdx: COMPARABLE_OBJECT },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
       then: [
         get(0),
-        { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
+        { op: "ref.cast", typeIdx: COMPARABLE_OBJECT },
         get(1),
-        { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
+        { op: "ref.cast", typeIdx: COMPARABLE_OBJECT },
         { op: "ref.eq" },
       ],
       else: [{ op: "i32.const", value: 0 }],

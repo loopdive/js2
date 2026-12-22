@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
-import type { Instr, TypeHandle } from "../../../wasm/model/instructions.js";
+
+import type { TypeHandle } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   advanceObjectPropertyProbe,
   buildObjectKeyClassification,
@@ -33,10 +34,14 @@ export { NATIVE_OBJECT_INITIAL_CAPACITY };
 export const ORDINARY_OBJECT_COUNT_FIELD = 2;
 
 /** Initialize the storage fields shared by ordinary objects and their native subtypes. */
-export function ordinaryObjectStorageFields(propMapTypeIdx: TypeHandle, initialCapacity: number, flags = 0): Instr[] {
+export function ordinaryObjectStorageFields(
+  propMapTypeIdx: TypeHandle,
+  initialCapacity: number,
+  flags = 0,
+): NeutralInstr[] {
   return [
     { op: "i32.const", value: initialCapacity },
-    { op: "array.new_default", typeIdx: propMapTypeIdx },
+    { op: "sequence.new_default", type: propMapTypeIdx },
     { op: "i32.const", value: 0 }, // count
     { op: "i32.const", value: 0 }, // tombstones
     { op: "i32.const", value: flags }, // flags
@@ -51,22 +56,22 @@ export function ordinaryObjectStorageFields(propMapTypeIdx: TypeHandle, initialC
 export const nativeObjectHeader = (
   objectTypeIdx: number,
   propMapTypeIdx: TypeHandle,
-  prototype: readonly Instr[],
+  prototype: readonly NeutralInstr[],
   brand = 0,
-): Instr[] => [
+): NeutralInstr[] => [
   ...prototype,
   ...asOrdinaryObject(objectTypeIdx),
   ...ordinaryObjectStorageFields(propMapTypeIdx, NATIVE_OBJECT_INITIAL_CAPACITY, brand),
 ];
 
 /** Canonical storage construction; the compatibility caller keeps the default prototype encoding. */
-export function buildOrdinaryObjectCreateBody(resources: OrdinaryObjectCreateResources): Instr[] {
+export function buildOrdinaryObjectCreateBody(resources: OrdinaryObjectCreateResources): NeutralInstr[] {
   const { objectTypeIdx, propMapTypeIdx, initialCapacity } = resources;
   return [
-    { op: "ref.null", typeIdx: objectTypeIdx },
+    { op: "object.null", type: objectTypeIdx },
     ...ordinaryObjectStorageFields(propMapTypeIdx, initialCapacity),
-    { op: "struct.new", typeIdx: objectTypeIdx },
-    { op: "extern.convert_any" },
+    { op: "record.new", type: objectTypeIdx },
+    { op: "value.from_object" },
   ];
 }
 
@@ -74,7 +79,7 @@ export function buildOrdinaryObjectCreateBody(resources: OrdinaryObjectCreateRes
 export function buildOrdinaryObjectInsertBody(
   resources: OrdinaryObjectInsertResources,
   prepared?: { firstDeletedSlot: number },
-): Instr[] {
+): NeutralInstr[] {
   const firstDeletedSlot = prepared?.firstDeletedSlot;
   const {
     objectTypeIdx,
@@ -86,16 +91,16 @@ export function buildOrdinaryObjectInsertBody(
     tombstoneFlag: FLAG_TOMBSTONE,
   } = resources;
   const keyMatches = buildObjectKeyMatch(resources, 9, 13, 14, 10);
-  const isLive: Instr[] = [
+  const isLive: NeutralInstr[] = [
     { op: "local.get", index: 9 },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
+    { op: "object.non_null" },
+    { op: "record.get", type: propEntryTypeIdx, field: 2 },
     { op: "i32.const", value: FLAG_TOMBSTONE },
     { op: "i32.and" },
     { op: "i32.eqz" },
   ];
   // Zero means no deleted slot. Store slot + 1 so bucket zero is reusable.
-  const occupiedMatch: Instr[] =
+  const occupiedMatch: NeutralInstr[] =
     firstDeletedSlot === undefined
       ? [...keyMatches, ...isLive, { op: "i32.and" }]
       : [
@@ -122,7 +127,7 @@ export function buildOrdinaryObjectInsertBody(
           },
         ];
   // Finding an empty bucket proves that no live entry with this key is further along the probe chain.
-  const reuseDeletedSlot: Instr[] =
+  const reuseDeletedSlot: NeutralInstr[] =
     firstDeletedSlot === undefined
       ? []
       : [
@@ -137,10 +142,10 @@ export function buildOrdinaryObjectInsertBody(
               { op: "local.set", index: 8 },
               { op: "local.get", index: 0 },
               { op: "local.get", index: 0 },
-              { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 3 },
+              { op: "record.get", type: objectTypeIdx, field: 3 },
               { op: "i32.const", value: 1 },
               { op: "i32.sub" },
-              { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: 3 },
+              { op: "record.set", type: objectTypeIdx, field: 3 },
             ],
           },
         ];
@@ -151,9 +156,9 @@ export function buildOrdinaryObjectInsertBody(
     ...buildObjectKeyClassification(resources, 1, 12, 13, 14, 10),
     // arr = o.props ; cap = arr.len ; mask = cap - 1
     { op: "local.get", index: 0 },
-    { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: objectTypeIdx, field: 1 },
     { op: "local.tee", index: 5 },
-    { op: "array.len" },
+    { op: "sequence.length" },
     { op: "local.tee", index: 6 },
     { op: "i32.const", value: 1 },
     { op: "i32.sub" },
@@ -172,7 +177,7 @@ export function buildOrdinaryObjectInsertBody(
             // e = arr[i]
             { op: "local.get", index: 5 },
             { op: "local.get", index: 8 },
-            { op: "array.get", typeIdx: propMapTypeIdx },
+            { op: "sequence.get", type: propMapTypeIdx },
             { op: "local.tee", index: 9 },
             // empty slot → create new entry here, UNLESS the object is
             // non-extensible (#1472 Phase B Blocker A Half 2). A
@@ -181,14 +186,14 @@ export function buildOrdinaryObjectInsertBody(
             // (strict throw deferred to #1473). Updates of existing keys are
             // unaffected (they take the update-in-place branch below). Grows
             // relocate entries without this gate (#7821, #8043).
-            { op: "ref.is_null" },
+            { op: "object.is_null" },
             {
               op: "if",
               blockType: { kind: "empty" },
               then: [
                 // if o.flags & NON_EXTENSIBLE → refuse new key (return)
                 { op: "local.get", index: 0 },
-                { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 4 },
+                { op: "record.get", type: objectTypeIdx, field: 4 },
                 { op: "i32.const", value: OBJ_FLAG_NONEXTENSIBLE },
                 { op: "i32.and" },
                 { op: "if", blockType: { kind: "empty" }, then: [{ op: "return" }] },
@@ -199,21 +204,21 @@ export function buildOrdinaryObjectInsertBody(
                 { op: "local.get", index: 5 },
                 { op: "local.get", index: 8 },
                 { op: "local.get", index: 12 },
-                ...(prepared ? [{ op: "ref.cast" as const, typeIdx: EQ_HEAP_TYPE }] : []),
+                ...(prepared ? [{ op: "object.as" as const, type: COMPARABLE_OBJECT }] : []),
                 { op: "local.get", index: 2 },
                 { op: "local.get", index: 3 },
                 { op: "local.get", index: 4 }, // seq (#1837)
-                { op: "ref.null", typeIdx: NONE_HEAP }, // get (#1888 S5) — data path: null
-                { op: "ref.null", typeIdx: NONE_HEAP }, // set (#1888 S5) — data path: null
-                { op: "struct.new", typeIdx: propEntryTypeIdx },
-                { op: "array.set", typeIdx: propMapTypeIdx },
+                { op: "object.null", type: NONE_HEAP }, // get (#1888 S5) — data path: null
+                { op: "object.null", type: NONE_HEAP }, // set (#1888 S5) — data path: null
+                { op: "record.new", type: propEntryTypeIdx },
+                { op: "sequence.set", type: propMapTypeIdx },
                 // o.count++
                 { op: "local.get", index: 0 },
                 { op: "local.get", index: 0 },
-                { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: ORDINARY_OBJECT_COUNT_FIELD },
+                { op: "record.get", type: objectTypeIdx, field: ORDINARY_OBJECT_COUNT_FIELD },
                 { op: "i32.const", value: 1 },
                 { op: "i32.add" },
-                { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: ORDINARY_OBJECT_COUNT_FIELD },
+                { op: "record.set", type: objectTypeIdx, field: ORDINARY_OBJECT_COUNT_FIELD },
                 { op: "return" },
               ],
             },
@@ -226,13 +231,13 @@ export function buildOrdinaryObjectInsertBody(
                 // e.value = value ; e.flags = flags ; return (update in place,
                 // seq untouched — first-insertion order preserved per #1837)
                 { op: "local.get", index: 9 },
-                { op: "ref.as_non_null" },
+                { op: "object.non_null" },
                 { op: "local.get", index: 2 },
-                { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 1 },
+                { op: "record.set", type: propEntryTypeIdx, field: 1 },
                 { op: "local.get", index: 9 },
-                { op: "ref.as_non_null" },
+                { op: "object.non_null" },
                 { op: "local.get", index: 3 },
-                { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
+                { op: "record.set", type: propEntryTypeIdx, field: 2 },
                 { op: "return" },
               ],
             },
@@ -253,8 +258,8 @@ export function scanLivePropertyEntries(
     propEntryTypeIdx,
     tombstoneFlag: FLAG_TOMBSTONE,
   }: Pick<OrdinaryObjectGrowResources, "propMapTypeIdx" | "propEntryTypeIdx" | "tombstoneFlag">,
-  liveEntry: Instr[],
-): Instr[] {
+  liveEntry: NeutralInstr[],
+): NeutralInstr[] {
   return [
     // for i in 0..oldLen: replay live entries
     { op: "i32.const", value: 0 },
@@ -274,18 +279,18 @@ export function scanLivePropertyEntries(
             // e = old[i]
             { op: "local.get", index: 1 },
             { op: "local.get", index: 3 },
-            { op: "array.get", typeIdx: propMapTypeIdx },
+            { op: "sequence.get", type: propMapTypeIdx },
             { op: "local.tee", index: 5 },
             // if e != null && !(e.flags & TOMBSTONE): re-insert
-            { op: "ref.is_null" },
+            { op: "object.is_null" },
             { op: "i32.eqz" },
             {
               op: "if",
               blockType: { kind: "empty" },
               then: [
                 { op: "local.get", index: 5 },
-                { op: "ref.as_non_null" },
-                { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
+                { op: "object.non_null" },
+                { op: "record.get", type: propEntryTypeIdx, field: 2 },
                 { op: "i32.const", value: FLAG_TOMBSTONE },
                 { op: "i32.and" },
                 { op: "i32.eqz" },

@@ -61,6 +61,7 @@ import { dynamicClassKeyGlobalKey, dynamicClassMemberOrdinal } from "./class-dyn
 import { symbolMemberKeyId } from "../runtime/contracts/well-known-symbols.js";
 import { buildPrototypeSeedSymbolKey } from "../runtime/wasmgc/values/prototype-seeder-bodies.js";
 import { wellKnownSymbolKeyOf } from "./literals.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /** The `__priv_` prefix `resolveClassMemberName` gives `#private` element names. */
 const PRIVATE_NAME_PREFIX = "__priv_";
@@ -190,7 +191,7 @@ export function emitClassMemberKeyOperand(
   if (symbolId !== undefined) {
     const boxSymbolIdx = ctx.funcMap.get("__box_symbol");
     if (boxSymbolIdx === undefined) return false;
-    fctx.body.push(...buildPrototypeSeedSymbolKey(symbolId, boxSymbolIdx));
+    fctx.body.push(...neutralToGc(buildPrototypeSeedSymbolKey(symbolId, boxSymbolIdx)));
     return true;
   }
   const ordinal = dynamicClassMemberOrdinal(memberName);

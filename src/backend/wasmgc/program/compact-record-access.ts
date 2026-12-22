@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   i32Const as n,
@@ -29,6 +30,7 @@ import {
   loadValue,
   storeValue,
 } from "./compact-record-storage.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 
 const test = (typeIdx: number): Instr => ({ op: "ref.test", typeIdx });
 const cast = (typeIdx: number): Instr => ({ op: "ref.cast", typeIdx });
@@ -66,8 +68,8 @@ function parentGuard(
   at: ReturnType<typeof parentLocals>["at"],
 ): Instr[] {
   const types = { entryTypeIdx: d.propEntry, mapTypeIdx: d.propMap, hashedStringType: d.hashedString };
-  const block = (body: Instr[]): Instr => ({ op: "block", blockType: { kind: "empty" }, body });
-  const checkAt = (index: number, fullLookup: Instr[]): Instr[] => {
+  const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: { kind: "empty" }, body });
+  const checkAt = (index: number, fullLookup: NeutralInstr[]): NeutralInstr[] => {
     const hash = keys[index]!.keyHash;
     return [
       get(hash),
@@ -75,11 +77,13 @@ function parentGuard(
       block([block([proveHashedOwnAbsence(types, { ...at, hash }, 2), { op: "br", depth: 1 }]), ...fullLookup]),
     ];
   };
-  return guardRecordPrototypes(
-    { objectType: d.object, findOwn: d.findOwn, stringWrapperType: d.stringWrapper },
-    keys.map(({ key }) => key),
-    { object, cursor: at.cursor, next: at.next, depth: at.depth },
-    { map: at.map, checkAt },
+  return neutralToGc(
+    guardRecordPrototypes(
+      { objectType: d.object, findOwn: d.findOwn, stringWrapperType: d.stringWrapper },
+      keys.map(({ key }) => key),
+      { object, cursor: at.cursor, next: at.next, depth: at.depth },
+      { map: at.map, checkAt },
+    ),
   );
 }
 

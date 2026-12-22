@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { DESCRIPTOR_WORD } from "../../../shared/contracts/descriptor-word.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
@@ -32,62 +33,62 @@ export const ORDINARY_OBJECT_DESCRIPTOR_ENCODING = Object.freeze({
 });
 
 /** Descriptor bits that can refuse a verified nonnull own data entry. */
-export function maskOwnDataEntryFlags(entryTypeIdx: TypeHandle, entry: number, writable = false): Instr[] {
+export function maskOwnDataEntryFlags(entryTypeIdx: TypeHandle, entry: number, writable = false): NeutralInstr[] {
   const { accessor, tombstone, writable: writableBit } = ORDINARY_OBJECT_DESCRIPTOR_ENCODING;
   return [
     { op: "local.get", index: entry },
-    { op: "struct.get", typeIdx: entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.flags },
+    { op: "record.get", type: entryTypeIdx, field: PROP_ENTRY_FIELD.flags },
     { op: "i32.const", value: accessor | tombstone | (writable ? writableBit : 0) },
     { op: "i32.and" },
   ];
 }
 
 /** Update a checked own writable data entry and return success. Only the value changes. */
-export function storeOwnDataValue(entryTypeIdx: TypeHandle, entry: number, value: number): Instr[] {
+export function storeOwnDataValue(entryTypeIdx: TypeHandle, entry: number, value: number): NeutralInstr[] {
   return [
     { op: "local.get", index: entry },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "local.get", index: value },
-    { op: "any.convert_extern" },
-    { op: "struct.set", typeIdx: entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.value },
+    { op: "value.to_object" },
+    { op: "record.set", type: entryTypeIdx, field: PROP_ENTRY_FIELD.value },
     { op: "i32.const", value: 1 },
   ];
 }
 
 /** The `$Object` of the externref on the stack. */
-export const asOrdinaryObject = (objectTypeIdx: number): Instr[] => [
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx: objectTypeIdx },
+export const asOrdinaryObject = (objectTypeIdx: number): NeutralInstr[] => [
+  { op: "value.to_object" },
+  { op: "object.as", type: objectTypeIdx },
 ];
 /** The own flags word (`OBJECT_FIELD.flags`) of the object whose externref `object` pushes. */
-export function objectFlags(objectTypeIdx: number, object: readonly Instr[]): Instr[] {
+export function objectFlags(objectTypeIdx: number, object: readonly NeutralInstr[]): NeutralInstr[] {
   return [
     ...object,
     ...asOrdinaryObject(objectTypeIdx),
-    { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+    { op: "record.get", type: objectTypeIdx, field: OBJECT_FIELD.flags },
   ];
 }
 /** (#7354 G1, A1) `bit` (a realm brand) set in the flags of the object whose externref `object` pushes. */
-export function markObjectFlag(objectTypeIdx: number, object: readonly Instr[], bit: number): Instr[] {
+export function markObjectFlag(objectTypeIdx: number, object: readonly NeutralInstr[], bit: number): NeutralInstr[] {
   return updateObjectFlags(objectTypeIdx, object, bit, "i32.or");
 }
 /** (#8130) `bit` cleared in the flags of the object whose externref `object` pushes. */
-export function clearObjectFlag(objectTypeIdx: number, object: readonly Instr[], bit: number): Instr[] {
+export function clearObjectFlag(objectTypeIdx: number, object: readonly NeutralInstr[], bit: number): NeutralInstr[] {
   return updateObjectFlags(objectTypeIdx, object, ~bit, "i32.and");
 }
 function updateObjectFlags(
   objectTypeIdx: number,
-  object: readonly Instr[],
+  object: readonly NeutralInstr[],
   operand: number,
   op: "i32.or" | "i32.and",
-): Instr[] {
+): NeutralInstr[] {
   return [
     ...object,
     ...asOrdinaryObject(objectTypeIdx),
     ...objectFlags(objectTypeIdx, object),
     { op: "i32.const", value: operand },
     { op },
-    { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+    { op: "record.set", type: objectTypeIdx, field: OBJECT_FIELD.flags },
   ];
 }
 /**
@@ -96,11 +97,11 @@ function updateObjectFlags(
  */
 export function ifArrayBrand(
   objectTypeIdx: number,
-  object: readonly Instr[],
-  blockType: Extract<Instr, { op: "if" }>["blockType"],
-  array: Instr[],
-  ordinary: Instr[],
-): Instr[] {
+  object: readonly NeutralInstr[],
+  blockType: Extract<NeutralInstr, { op: "if" }>["blockType"],
+  array: NeutralInstr[],
+  ordinary: NeutralInstr[],
+): NeutralInstr[] {
   return [
     ...objectFlags(objectTypeIdx, object),
     { op: "i32.const", value: ORDINARY_OBJECT_DESCRIPTOR_ENCODING.arrayExotic },
@@ -122,7 +123,7 @@ export interface OrdinaryDescriptorErrors {
   readonly constructorIdx: FuncHandle;
   readonly tagIdx: number;
   /** Pre-acquired string literal operands, in the donor's evaluation order. */
-  readonly messages: readonly (readonly Instr[])[];
+  readonly messages: readonly (readonly NeutralInstr[])[];
   /**
    * (#6770 S4) The define-REJECTION channel: when present, every
    * ValidateAndApplyPropertyDescriptor rejection parks its TypeError in this
@@ -150,7 +151,7 @@ export interface OrdinaryAccessorNonExtensible {
   readonly errors: OrdinaryDescriptorErrors;
 }
 
-export function descriptorFlagBit(local: number, bit: number): Instr[] {
+export function descriptorFlagBit(local: number, bit: number): NeutralInstr[] {
   return [
     { op: "local.get", index: local },
     { op: "i32.const", value: bit },
@@ -159,10 +160,10 @@ export function descriptorFlagBit(local: number, bit: number): Instr[] {
     { op: "i32.ne" },
   ];
 }
-export function descriptorTypeError(d: OrdinaryDescriptorErrors, ordinal: number): Instr[] {
+export function descriptorTypeError(d: OrdinaryDescriptorErrors, ordinal: number): NeutralInstr[] {
   const literal = d.messages[ordinal];
   if (!literal) throw new Error("ordinary descriptor: missing error literal " + ordinal);
-  const park: Instr[] =
+  const park: NeutralInstr[] =
     d.rejectionGlobal === undefined
       ? []
       : [

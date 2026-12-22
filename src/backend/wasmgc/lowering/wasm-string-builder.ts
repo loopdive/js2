@@ -8,7 +8,7 @@
  * (#1580). Each emitter is pure: the caller owns local allocation and passes
  * the slot indices in, so both front-ends emit the same bytes.
  */
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 export interface StringBuilderSlots {
   readonly buf: number;
@@ -65,10 +65,14 @@ export interface StringBuilderPresize {
 export const STRING_BUILDER_INITIAL_CAP = 16;
 
 /** Empty doubling builder: `buf = new i16[cap]`, `len = 0`, `mat = null`. */
-export function stringBuilderInitInstrs(t: StringBuilderTypes, sb: StringBuilderSlots, initialCap: number): Instr[] {
+export function stringBuilderInitInstrs(
+  t: StringBuilderTypes,
+  sb: StringBuilderSlots,
+  initialCap: number,
+): NeutralInstr[] {
   return [
     { op: "i32.const", value: initialCap },
-    { op: "array.new_default", typeIdx: t.data },
+    { op: "sequence.new_default", type: t.data },
     { op: "local.set", index: sb.buf },
     { op: "i32.const", value: initialCap },
     { op: "local.set", index: sb.cap },
@@ -77,11 +81,11 @@ export function stringBuilderInitInstrs(t: StringBuilderTypes, sb: StringBuilder
 }
 
 /** `len = 0`, `mat = null`: the tail of every init, presized or not. */
-export function stringBuilderResetInstrs(t: StringBuilderTypes, sb: StringBuilderSlots): Instr[] {
+export function stringBuilderResetInstrs(t: StringBuilderTypes, sb: StringBuilderSlots): NeutralInstr[] {
   return [
     { op: "i32.const", value: 0 },
     { op: "local.set", index: sb.len },
-    { op: "ref.null", typeIdx: t.any },
+    { op: "object.null", type: t.any },
     { op: "local.set", index: sb.mat },
   ];
 }
@@ -91,7 +95,7 @@ export function stringBuilderResetInstrs(t: StringBuilderTypes, sb: StringBuilde
  * the loop runs `ceil(bound)` times, so `2.5` runs 3 (truncating gave 2 and
  * the presized buffer overflowed). NaN saturates to 0.
  */
-export const STRING_BUILDER_TRIP_COUNT_OF_F64_BOUND: readonly Instr[] = [
+export const STRING_BUILDER_TRIP_COUNT_OF_F64_BOUND: readonly NeutralInstr[] = [
   { op: "f64.ceil" },
   { op: "i32.trunc_sat_f64_s" },
 ];
@@ -101,7 +105,7 @@ export function stringBuilderPresizedInitInstrs(
   t: StringBuilderTypes,
   sb: StringBuilderSlots,
   presize: StringBuilderPresize,
-): Instr[] {
+): NeutralInstr[] {
   return [
     { op: "local.get", index: presize.bound },
     ...STRING_BUILDER_TRIP_COUNT_OF_F64_BOUND,
@@ -119,7 +123,7 @@ export function stringBuilderPresizedAllocInstrs(
   sb: StringBuilderSlots,
   boundTmp: number,
   unitsPerIter: number,
-): Instr[] {
+): NeutralInstr[] {
   return [
     { op: "local.set", index: boundTmp },
     { op: "local.get", index: boundTmp },
@@ -128,10 +132,10 @@ export function stringBuilderPresizedAllocInstrs(
     { op: "i32.const", value: 0 },
     { op: "i32.gt_s" },
     { op: "select" },
-    ...(unitsPerIter !== 1 ? ([{ op: "i32.const", value: unitsPerIter }, { op: "i32.mul" }] as Instr[]) : []),
+    ...(unitsPerIter !== 1 ? ([{ op: "i32.const", value: unitsPerIter }, { op: "i32.mul" }] as NeutralInstr[]) : []),
     { op: "local.set", index: sb.cap },
     { op: "local.get", index: sb.cap },
-    { op: "array.new_default", typeIdx: t.data },
+    { op: "sequence.new_default", type: t.data },
     { op: "local.set", index: sb.buf },
   ];
 }
@@ -145,14 +149,14 @@ export function stringBuilderAppendStringInstrs(
   sb: StringBuilderSlots,
   scratch: Pick<StringBuilderScratch, "needed" | "oldBuf" | "rhs" | "rhsLen">,
   helpers: StringBuilderHelpers,
-): Instr[] {
+): NeutralInstr[] {
   const { rhs, rhsLen, needed } = scratch;
   return [
     { op: "call", funcIdx: helpers.flatten },
     { op: "local.set", index: rhs },
     { op: "local.get", index: rhs },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: t.flat, fieldIdx: 0 },
+    { op: "object.non_null" },
+    { op: "record.get", type: t.flat, field: 0 },
     { op: "local.set", index: rhsLen },
     { op: "local.get", index: sb.len },
     { op: "local.get", index: rhsLen },
@@ -160,16 +164,16 @@ export function stringBuilderAppendStringInstrs(
     { op: "local.set", index: needed },
     ...stringBuilderGrowInstrs(t, sb, scratch, helpers.nextCap),
     { op: "local.get", index: sb.buf },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "local.get", index: sb.len },
     { op: "local.get", index: rhs },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: t.flat, fieldIdx: 2 },
+    { op: "object.non_null" },
+    { op: "record.get", type: t.flat, field: 2 },
     { op: "local.get", index: rhs },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: t.flat, fieldIdx: 1 },
+    { op: "object.non_null" },
+    { op: "record.get", type: t.flat, field: 1 },
     { op: "local.get", index: rhsLen },
-    { op: "array.copy", dstTypeIdx: t.data, srcTypeIdx: t.data },
+    { op: "sequence.copy", to: t.data, from: t.data },
     ...stringBuilderCommitInstrs(t, sb, needed),
   ];
 }
@@ -183,7 +187,7 @@ export function stringBuilderAppendCodeUnitInstrs(
   sb: StringBuilderSlots,
   scratch: Pick<StringBuilderScratch, "needed" | "oldBuf" | "cu">,
   nextCap: number,
-): Instr[] {
+): NeutralInstr[] {
   const { cu, needed } = scratch;
   return [
     { op: "local.set", index: cu },
@@ -193,10 +197,10 @@ export function stringBuilderAppendCodeUnitInstrs(
     { op: "local.set", index: needed },
     ...stringBuilderGrowInstrs(t, sb, scratch, nextCap),
     { op: "local.get", index: sb.buf },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "local.get", index: sb.len },
     { op: "local.get", index: cu },
-    { op: "array.set", typeIdx: t.data },
+    { op: "sequence.set", type: t.data },
     ...stringBuilderCommitInstrs(t, sb, needed),
   ];
 }
@@ -211,28 +215,28 @@ export function stringBuilderAppendCharAtInstrs(
   sb: StringBuilderSlots,
   scratch: Pick<StringBuilderScratch, "needed" | "oldBuf" | "cu" | "receiver" | "receiverAny" | "index">,
   helpers: StringBuilderHelpers,
-): Instr[] {
+): NeutralInstr[] {
   const { receiver, receiverAny, index } = scratch;
-  const field = (fieldIdx: number): Instr[] => [
+  const field = (fieldIdx: number): NeutralInstr[] => [
     { op: "local.get", index: receiver },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: t.flat, fieldIdx },
+    { op: "object.non_null" },
+    { op: "record.get", type: t.flat, field: fieldIdx },
   ];
   return [
     { op: "local.set", index },
     // An already-flat receiver (a string literal, usually) skips the flatten call.
     { op: "local.tee", index: receiverAny },
-    { op: "ref.test", typeIdx: t.flat },
+    { op: "object.is", type: t.flat },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "ref", typeIdx: t.flat } },
       then: [
         { op: "local.get", index: receiverAny },
-        { op: "ref.cast", typeIdx: t.flat },
+        { op: "object.as", type: t.flat },
       ],
       else: [
         { op: "local.get", index: receiverAny },
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "call", funcIdx: helpers.flatten },
       ],
     },
@@ -248,7 +252,7 @@ export function stringBuilderAppendCharAtInstrs(
         ...field(1),
         { op: "local.get", index },
         { op: "i32.add" },
-        { op: "array.get_u", typeIdx: t.data },
+        { op: "sequence.get_unsigned", type: t.data },
         ...stringBuilderAppendCodeUnitInstrs(t, sb, scratch, helpers.nextCap),
       ],
     },
@@ -259,10 +263,10 @@ export function stringBuilderAppendCharAtInstrs(
  * (#1580) Pushes `ref $NativeString` for the current contents, materialising
  * it into `mat` only when an append has cleared the cache.
  */
-export function stringBuilderReadInstrs(t: StringBuilderTypes, sb: StringBuilderSlots): Instr[] {
+export function stringBuilderReadInstrs(t: StringBuilderTypes, sb: StringBuilderSlots): NeutralInstr[] {
   return [
     { op: "local.get", index: sb.mat },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -270,13 +274,13 @@ export function stringBuilderReadInstrs(t: StringBuilderTypes, sb: StringBuilder
         { op: "local.get", index: sb.len },
         { op: "i32.const", value: 0 },
         { op: "local.get", index: sb.buf },
-        { op: "ref.as_non_null" },
-        { op: "struct.new", typeIdx: t.flat },
+        { op: "object.non_null" },
+        { op: "record.new", type: t.flat },
         { op: "local.set", index: sb.mat },
       ],
     },
     { op: "local.get", index: sb.mat },
-    { op: "ref.cast", typeIdx: t.flat },
+    { op: "object.as", type: t.flat },
   ];
 }
 
@@ -286,7 +290,7 @@ function stringBuilderGrowInstrs(
   sb: StringBuilderSlots,
   scratch: Pick<StringBuilderScratch, "needed" | "oldBuf">,
   nextCap: number,
-): Instr[] {
+): NeutralInstr[] {
   if (sb.presized) return [];
   const { needed, oldBuf } = scratch;
   return [
@@ -305,27 +309,27 @@ function stringBuilderGrowInstrs(
         { op: "local.get", index: sb.buf },
         { op: "local.set", index: oldBuf! },
         { op: "local.get", index: sb.cap },
-        { op: "array.new_default", typeIdx: t.data },
+        { op: "sequence.new_default", type: t.data },
         { op: "local.set", index: sb.buf },
         { op: "local.get", index: sb.buf },
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "i32.const", value: 0 },
         { op: "local.get", index: oldBuf! },
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "i32.const", value: 0 },
         { op: "local.get", index: sb.len },
-        { op: "array.copy", dstTypeIdx: t.data, srcTypeIdx: t.data },
+        { op: "sequence.copy", to: t.data, from: t.data },
       ],
     },
   ];
 }
 
 /** `len = needed`, `mat = null`: a reader must re-materialise. */
-function stringBuilderCommitInstrs(t: StringBuilderTypes, sb: StringBuilderSlots, needed: number): Instr[] {
+function stringBuilderCommitInstrs(t: StringBuilderTypes, sb: StringBuilderSlots, needed: number): NeutralInstr[] {
   return [
     { op: "local.get", index: needed },
     { op: "local.set", index: sb.len },
-    { op: "ref.null", typeIdx: t.any },
+    { op: "object.null", type: t.any },
     { op: "local.set", index: sb.mat },
   ];
 }

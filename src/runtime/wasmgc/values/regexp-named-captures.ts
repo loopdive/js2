@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { i32Const as i32, localGet as get, localSet as put } from "./emit-idioms.js";
 import { REGEXP_PREPARED_NAMES_FIELD } from "./regexp-carrier-layouts.js";
 import type { RegExpResultOperands } from "./realm-regexp-result.js";
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-function loopUntil(done: Instr[], step: Instr[]): Instr {
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+function loopUntil(done: NeutralInstr[], step: NeutralInstr[]): NeutralInstr {
   const blockType = { kind: "empty" } as const;
   return {
     op: "block",
@@ -20,16 +21,16 @@ function loopUntil(done: Instr[], step: Instr[]): Instr {
   };
 }
 
-function increment(slot: number, amount: Instr[] = [i32(1)]): Instr[] {
+function increment(slot: number, amount: NeutralInstr[] = [i32(1)]): NeutralInstr[] {
   return [get(slot), ...amount, { op: "i32.add" }, put(slot)];
 }
 
 export function namedRegExpCaptures(
   d: RegExpResultOperands,
   group: number,
-  capture: Instr[],
+  capture: NeutralInstr[],
   local: (name: string, type: ValType) => number,
-): Instr[] {
+): NeutralInstr[] {
   const num = { kind: "i32" } as const;
   const table = local("capture-names", { kind: "ref", typeIdx: d.words });
   const output = local("named-captures", { kind: "externref" });
@@ -39,14 +40,14 @@ export function namedRegExpCaptures(
   const backing = local("name-storage", { kind: "ref", typeIdx: d.units });
   const flat = d.flatString,
     i16Array = d.units;
-  const names: Instr[] = [
+  const names: NeutralInstr[] = [
     get(d.regexp),
-    { op: "struct.get", typeIdx: d.carrier, fieldIdx: REGEXP_PREPARED_NAMES_FIELD },
+    { op: "record.get", type: d.carrier, field: REGEXP_PREPARED_NAMES_FIELD },
   ];
-  const at = (offset: Instr[]): Instr[] => [get(table), ...offset, { op: "array.get", typeIdx: d.words }];
-  const key: Instr[] = [
+  const at = (offset: NeutralInstr[]): NeutralInstr[] => [get(table), ...offset, { op: "sequence.get", type: d.words }];
+  const key: NeutralInstr[] = [
     get(size),
-    { op: "array.new_default", typeIdx: i16Array },
+    { op: "sequence.new_default", type: i16Array },
     put(backing),
     i32(0),
     put(index),
@@ -56,15 +57,15 @@ export function namedRegExpCaptures(
         get(backing),
         get(index),
         ...at([get(position), get(index), { op: "i32.add" }]),
-        { op: "array.set", typeIdx: i16Array },
+        { op: "sequence.set", type: i16Array },
         ...increment(index),
       ],
     ),
     get(size),
     i32(0),
     get(backing),
-    { op: "struct.new", typeIdx: flat },
-    { op: "extern.convert_any" },
+    { op: "record.new", type: flat },
+    { op: "value.from_object" },
   ];
   return [
     ...names,

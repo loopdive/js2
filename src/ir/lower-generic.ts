@@ -100,8 +100,8 @@ import { parseIrDateSnapshotGetter } from "./date-runtime.js";
 import { placeNestedValues, stackifyMovableNestedValues } from "./nested-stackification.js";
 import { createIrDynamicScratchLocals } from "./lowering-dynamic-scratch.js";
 import { IR_STRING_ITERATOR_CHAR_AT_FN } from "./string-runtime.js";
-import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
-import type { BlockType, Instr, LocalDef, ValType } from "./types.js";
+import type { LoweredInstr, NeutralInstr } from "../wasm/model/neutral-instructions.js";
+import type { BlockType, LocalDef, ValType } from "./types.js";
 
 /**
  * #1373b — Sentinel values for `$Promise.state`. Mirrors the constants
@@ -3430,15 +3430,15 @@ export function lowerIrFunctionBody<S, Slot>(
               logicalType: { kind: "val", val: { kind: "externref" } },
             });
           }
-          const promise = (): Instr[] => [
+          const promise = (): NeutralInstr[] => [
             { op: "local.get", index: rejectedScratchPromiseIdx! },
-            { op: "any.convert_extern" },
-            { op: "ref.cast", typeIdx: promiseTypeIdx },
+            { op: "value.to_object" },
+            { op: "object.as", type: promiseTypeIdx },
           ];
           emitter.emitLocalSet(rejectedScratchPromiseIdx, out);
           for (const instruction of buildPromiseRejectionEvent(dispatch, 0, promise(), [
             ...promise(),
-            { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 1 },
+            { op: "record.get", type: promiseTypeIdx, field: 1 },
           ]))
             // pushraw-ok(#4376): native WasmGC rejection-event resolver fragment; async.throw is rejected by other backends.
             emitter.pushRaw(out, instruction);
@@ -3491,22 +3491,22 @@ export function lowerIrFunctionBody<S, Slot>(
         }
         wasmOut.push({ op: "local.set", index: awaitScratchPromiseIdx });
         wasmOut.push({ op: "local.get", index: awaitScratchPromiseIdx });
-        wasmOut.push({ op: "any.convert_extern" });
-        wasmOut.push({ op: "ref.test", typeIdx: promiseTypeIdx });
+        wasmOut.push({ op: "value.to_object" });
+        wasmOut.push({ op: "object.is", type: promiseTypeIdx });
         const dispatch = resolver.resolvePromiseRejectionDispatcher?.();
         const buildPromiseReactionHandled = resolver.buildPromiseReactionHandled;
         if (dispatch !== undefined && !buildPromiseReactionHandled) {
           throw new Error("ir/lower: rejection dispatcher requires resolver.buildPromiseReactionHandled");
         }
-        const handled: Instr[] =
+        const handled: NeutralInstr[] =
           dispatch !== undefined
             ? buildPromiseReactionHandled!(dispatch, promiseTypeIdx, awaitScratchPromiseIdx, "extern")
             : [
                 { op: "local.get", index: awaitScratchPromiseIdx },
-                { op: "any.convert_extern" },
-                { op: "ref.cast", typeIdx: promiseTypeIdx },
+                { op: "value.to_object" },
+                { op: "object.as", type: promiseTypeIdx },
                 { op: "i32.const", value: 1 },
-                { op: "struct.set", typeIdx: promiseTypeIdx, fieldIdx: 4 },
+                { op: "record.set", type: promiseTypeIdx, field: 4 },
               ];
         wasmOut.push({
           op: "if",
@@ -3515,10 +3515,10 @@ export function lowerIrFunctionBody<S, Slot>(
             ...handled,
             ...rejectedAwaitThrow(awaitScratchPromiseIdx, promiseTypeIdx, resolver.ensureExnTag?.(), func.name),
             { op: "local.get", index: awaitScratchPromiseIdx },
-            { op: "any.convert_extern" },
-            { op: "ref.cast", typeIdx: promiseTypeIdx },
+            { op: "value.to_object" },
+            { op: "object.as", type: promiseTypeIdx },
             // $Promise field 1 = `value` (externref). See getOrRegisterPromiseType.
-            { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 1 },
+            { op: "record.get", type: promiseTypeIdx, field: 1 },
           ],
           else: [{ op: "local.get", index: awaitScratchPromiseIdx }],
         });
@@ -4287,23 +4287,23 @@ function rejectedAwaitThrow(
   promiseTypeIdx: number,
   exnTag: number | undefined,
   fn: string,
-): Instr[] {
+): NeutralInstr[] {
   if (exnTag === undefined) throw new Error(`ir/lower: resolver cannot resolve __exn tag for await (${fn}) (#6995)`);
-  const asPromise: Instr[] = [
+  const asPromise: NeutralInstr[] = [
     { op: "local.get", index: scratchIdx },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: promiseTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: promiseTypeIdx },
   ];
   // $Promise field 0 = `state` (2 = REJECTED, settlement-bodies.ts); field 1 = `value`.
   return [
     ...asPromise,
-    { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: promiseTypeIdx, field: 0 },
     { op: "i32.const", value: 2 },
     { op: "i32.eq" },
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: [...asPromise, { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 1 }, { op: "throw", tagIdx: exnTag }],
+      then: [...asPromise, { op: "record.get", type: promiseTypeIdx, field: 1 }, { op: "throw", tagIdx: exnTag }],
     },
   ];
 }

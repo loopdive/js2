@@ -7,6 +7,7 @@ import type { CodegenContext, FunctionContext } from "../context/types.js";
 import { allocLocal } from "../context/locals.js";
 import { regexI32ArrayType } from "../native-regex.js";
 import { regExpI32ArrayInstrs } from "../../runtime/wasmgc/values/regexp-carrier-layouts.js";
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 
 /** Leave one non-null i32 array on the operand stack. */
 export function pushRegexI32Array(
@@ -17,8 +18,10 @@ export function pushRegexI32Array(
 ): void {
   const i32Arr = regexI32ArrayType(ctx);
   fctx.body.push(
-    ...regExpI32ArrayInstrs(i32Arr, values, () =>
-      allocLocal(fctx, `__regex_${label}_${fctx.locals.length}`, { kind: "ref", typeIdx: i32Arr }),
+    ...neutralToGc(
+      regExpI32ArrayInstrs(i32Arr, values, () =>
+        allocLocal(fctx, `__regex_${label}_${fctx.locals.length}`, { kind: "ref", typeIdx: i32Arr }),
+      ),
     ),
   );
 }

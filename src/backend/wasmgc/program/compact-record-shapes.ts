@@ -126,7 +126,7 @@ function transition(d: RecordLayout, edges: number, literals: number, bits: numb
           get(1),
           { op: "ref.eq" },
           { op: "i32.and" },
-          ifEmpty([get(at.candidate), { op: "return" }]),
+          { op: "if", blockType: { kind: "empty" }, then: [get(at.candidate), { op: "return" }], else: [] },
         ],
         d.shape,
       ),

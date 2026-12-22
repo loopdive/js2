@@ -11,7 +11,8 @@
  * receiver); these bodies own the steps on the slots, and throw the RangeErrors of ToIndex and of a window past its
  * buffer.
  */
-import type { BlockType, FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { BlockType, FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import {
   DATA_VIEW_ELEMENTS,
@@ -24,7 +25,7 @@ import { OBJECT_FIELD } from "./object-layouts.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 
 /** A realm buffer-family function body: its locals after the parameters, and its instructions. */
-export type Definition = { locals: LocalDef[]; body: Instr[] };
+export type Definition = { locals: LocalDef[]; body: NeutralInstr[] };
 
 /** The carrier's fields after the ordinary object's. */
 export const BUFFER_FIELD = Object.freeze({
@@ -65,8 +66,8 @@ export interface RealmBufferOperands {
   readonly initializer: FuncHandle;
   readonly prototypes: { readonly arrayBuffer: number; readonly dataView: number };
   readonly boxNumber: FuncHandle;
-  readonly throwTypeError: (message: string) => Instr[];
-  readonly throwRangeError: (message: string) => Instr[];
+  readonly throwTypeError: (message: string) => NeutralInstr[];
+  readonly throwRangeError: (message: string) => NeutralInstr[];
 }
 
 const empty = { kind: "empty" } as const;
@@ -77,52 +78,56 @@ const I64: ValType = { kind: "i64" };
 export type CarrierOperands = Pick<RealmBufferOperands, "bufferTypeIdx">;
 
 /** The carrier the externref in `local` is, as a non-null reference. */
-export const carrierOf = (d: CarrierOperands, local: number): Instr[] => [
+export const carrierOf = (d: CarrierOperands, local: number): NeutralInstr[] => [
   get(local),
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx: d.bufferTypeIdx },
+  { op: "value.to_object" },
+  { op: "object.as", type: d.bufferTypeIdx },
 ];
-export const field = (d: CarrierOperands, fieldIdx: number): Instr => ({
-  op: "struct.get",
-  typeIdx: d.bufferTypeIdx,
-  fieldIdx,
+export const field = (d: CarrierOperands, fieldIdx: number): NeutralInstr => ({
+  op: "record.get",
+  type: d.bufferTypeIdx,
+  field: fieldIdx,
 });
 export const carrierLocal = (d: CarrierOperands, name: string): LocalDef => ({
   name,
   type: { kind: "ref_null", typeIdx: d.bufferTypeIdx },
 });
 /** The RangeError `message` where the i32 `test` pushes is not zero. */
-export const rangeErrorWhere = (d: RealmBufferOperands, test: Instr[], message: string): Instr[] => [
+export const rangeErrorWhere = (d: RealmBufferOperands, test: NeutralInstr[], message: string): NeutralInstr[] => [
   ...test,
   { op: "if", blockType: empty, then: d.throwRangeError(message) },
 ];
 /** (#8168) IsDetachedBuffer (an i32) of the ArrayBuffer carrier `buffer` pushes: its bytes are cleared. */
-const detached = (d: CarrierOperands, buffer: Instr[]): Instr[] => [
+const detached = (d: CarrierOperands, buffer: NeutralInstr[]): NeutralInstr[] => [
   ...buffer,
   field(d, BUFFER_FIELD.data),
-  { op: "ref.is_null" },
+  { op: "object.is_null" },
 ];
 /** (#8168) IsDetachedBuffer (an i32) of the [[ViewedArrayBuffer]] of the view carrier `view` pushes. */
-export const viewDetached = (d: CarrierOperands, view: Instr[]): Instr[] =>
+export const viewDetached = (d: CarrierOperands, view: NeutralInstr[]): NeutralInstr[] =>
   detached(d, [
     ...view,
     field(d, BUFFER_FIELD.buffer),
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.bufferTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: d.bufferTypeIdx },
   ]);
 /** (#8168) The TypeError of an operation on a detached buffer, where the i32 `test` pushes is not zero. */
-export const detachedTypeErrorWhere = (d: RealmBufferOperands, test: Instr[]): Instr[] => [
+export const detachedTypeErrorWhere = (d: RealmBufferOperands, test: NeutralInstr[]): NeutralInstr[] => [
   ...test,
   { op: "if", blockType: empty, then: d.throwTypeError(REALM_BUFFER_LITERALS.detached) },
 ];
 /** The RangeError `message` where the f64 `local` exceeds the i32 `limit` pushes. */
-const rangeErrorAbove = (d: RealmBufferOperands, local: number, limit: Instr[], message: string): Instr[] =>
-  rangeErrorWhere(d, [get(local), ...limit, { op: "f64.convert_i32_s" }, { op: "f64.gt" }], message);
+const rangeErrorAbove = (
+  d: RealmBufferOperands,
+  local: number,
+  limit: NeutralInstr[],
+  message: string,
+): NeutralInstr[] => rangeErrorWhere(d, [get(local), ...limit, { op: "f64.convert_i32_s" }, { op: "f64.gt" }], message);
 /** Whether (an i32) the externref in `local` is a carrier with `brand`. */
-export const isBranded = (d: CarrierOperands, local: number, brand: number): Instr[] => [
+export const isBranded = (d: CarrierOperands, local: number, brand: number): NeutralInstr[] => [
   get(local),
-  { op: "any.convert_extern" },
-  { op: "ref.test", typeIdx: d.bufferTypeIdx },
+  { op: "value.to_object" },
+  { op: "object.is", type: d.bufferTypeIdx },
   {
     op: "if",
     blockType: value({ kind: "i32" }),
@@ -137,18 +142,18 @@ export const isBranded = (d: CarrierOperands, local: number, brand: number): Ins
  */
 export function allocate(
   d: RealmBufferOperands,
-  prototype: Instr[],
+  prototype: NeutralInstr[],
   brand: number,
-  slots: Instr[],
-  element: Instr[] = [i32(0)],
-): Instr[] {
+  slots: NeutralInstr[],
+  element: NeutralInstr[] = [i32(0)],
+): NeutralInstr[] {
   return [
     { op: "call", funcIdx: d.initializer },
     ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, prototype, brand),
     ...slots,
     ...element,
-    { op: "struct.new", typeIdx: d.bufferTypeIdx },
-    { op: "extern.convert_any" },
+    { op: "record.new", type: d.bufferTypeIdx },
+    { op: "value.from_object" },
   ];
 }
 
@@ -180,11 +185,11 @@ export function buildToIndexDefinition(d: RealmBufferOperands): Definition {
 }
 
 /** A fresh, zero-filled ArrayBuffer of the i32 byte length `byteLength` pushes, which it pushes twice. */
-export const arrayBufferOf = (d: RealmBufferOperands, byteLength: Instr[]): Instr[] =>
+export const arrayBufferOf = (d: RealmBufferOperands, byteLength: NeutralInstr[]): NeutralInstr[] =>
   allocate(d, [{ op: "global.get", index: d.prototypes.arrayBuffer }], REALM_BRAND.arrayBuffer, [
     ...byteLength,
-    { op: "array.new_default", typeIdx: d.bytesTypeIdx },
-    { op: "ref.null.extern" },
+    { op: "sequence.new_default", type: d.bytesTypeIdx },
+    { op: "value.null" },
     i32(0),
     ...byteLength,
   ]);
@@ -215,11 +220,11 @@ export function buildArrayBufferDetachDefinition(d: RealmBufferOperands): Defini
       ...carrierOf(d, 0),
       set(buffer),
       get(buffer),
-      { op: "ref.null", typeIdx: d.bytesTypeIdx },
-      { op: "struct.set", typeIdx: d.bufferTypeIdx, fieldIdx: BUFFER_FIELD.data },
+      { op: "object.null", type: d.bytesTypeIdx },
+      { op: "record.set", type: d.bufferTypeIdx, field: BUFFER_FIELD.data },
       get(buffer),
       i32(0),
-      { op: "struct.set", typeIdx: d.bufferTypeIdx, fieldIdx: BUFFER_FIELD.byteLength },
+      { op: "record.set", type: d.bufferTypeIdx, field: BUFFER_FIELD.byteLength },
     ],
   };
 }
@@ -269,7 +274,7 @@ export function buildDataViewLengthDefinition(d: RealmBufferOperands): Definitio
       get(view),
       get(1),
       { op: "i32.trunc_sat_f64_s" },
-      { op: "struct.set", typeIdx: d.bufferTypeIdx, fieldIdx: BUFFER_FIELD.byteLength },
+      { op: "record.set", type: d.bufferTypeIdx, field: BUFFER_FIELD.byteLength },
     ],
   };
 }
@@ -278,16 +283,16 @@ export function buildDataViewLengthDefinition(d: RealmBufferOperands): Definitio
 export interface ElementLayout {
   readonly size: 1 | 2 | 4 | 8;
   /** The f64 of the zero-extended raw bits (an i64) on the stack. */
-  readonly decode: Instr[];
+  readonly decode: NeutralInstr[];
   /** The raw bits (an i64, any bits above the element's ignored) of the f64 in the local `number`. */
-  readonly encode: (number: number) => Instr[];
+  readonly encode: (number: number) => NeutralInstr[];
 }
 
 /**
  * The integer `number` modulo 2^64 as an i64, whose low bits are ToInt8 … ToUint32 of it (§7.1.6-11): truncation
  * where it fits an i64, +0 for NaN and the infinities, and above 2^63 the remainder by 2^32, exact there.
  */
-function modularBits(number: number): Instr[] {
+function modularBits(number: number): NeutralInstr[] {
   return [
     get(number),
     { op: "f64.abs" },
@@ -339,7 +344,7 @@ function integerLayout(
             { op: "i64.shl" },
             { op: "i64.const", value: unused },
             { op: "i64.shr_s" },
-          ] as Instr[])
+          ] as NeutralInstr[])
         : []),
       { op: "f64.convert_i64_s" },
     ],
@@ -391,13 +396,13 @@ const ELEMENT_LAYOUTS: Readonly<Record<TypedArrayElement, ElementLayout>> = {
  * arm is given the type's layout and name.
  */
 export function byElement(
-  selector: Instr[],
+  selector: NeutralInstr[],
   blockType: BlockType,
   elements: readonly TypedArrayElement[] = DATA_VIEW_ELEMENTS,
 ) {
-  return (arm: (layout: ElementLayout, element: TypedArrayElement) => Instr[]): Instr[] =>
+  return (arm: (layout: ElementLayout, element: TypedArrayElement) => NeutralInstr[]): NeutralInstr[] =>
     elements.reduceRight(
-      (otherwise: Instr[], element, index): Instr[] =>
+      (otherwise: NeutralInstr[], element, index): NeutralInstr[] =>
         index === elements.length - 1
           ? arm(ELEMENT_LAYOUTS[element], element)
           : [
@@ -416,7 +421,7 @@ const LOG2_SIZES = Object.values(ELEMENT_SIZE).reduce(
   0,
 );
 /** The element size in bytes (an i32) of the TypedArray element type `selector` pushes: `1 << log2size`. */
-export const elementSize = (selector: Instr[]): Instr[] => [
+export const elementSize = (selector: NeutralInstr[]): NeutralInstr[] => [
   i32(1),
   i32(LOG2_SIZES),
   ...selector,
@@ -429,7 +434,7 @@ export const elementSize = (selector: Instr[]): Instr[] => [
 ];
 
 /** (#7978) [[ArrayLength]] (an i32) of the TypedArray carrier `view` pushes: its window over its element size. */
-export const elementCount = (d: CarrierOperands, view: Instr[]): Instr[] => [
+export const elementCount = (d: CarrierOperands, view: NeutralInstr[]): NeutralInstr[] => [
   ...view,
   field(d, BUFFER_FIELD.byteLength),
   ...elementSize([...view, field(d, BUFFER_FIELD.element)]),
@@ -441,7 +446,7 @@ export const elementCount = (d: CarrierOperands, view: Instr[]): Instr[] => [
  * TypeError where its buffer is detached and the RangeError where it ends past the view (§25.3.1.5 steps 9-11), else
  * the view into `view` and the window's first byte in its byte array into `start`.
  */
-function viewWindow(d: RealmBufferOperands, index: number, size: number, view: number, start: number): Instr[] {
+function viewWindow(d: RealmBufferOperands, index: number, size: number, view: number, start: number): NeutralInstr[] {
   return [
     ...carrierOf(d, 0),
     set(view),
@@ -464,7 +469,7 @@ function viewWindow(d: RealmBufferOperands, index: number, size: number, view: n
 }
 
 /** The i64 shift of byte `at` of a `size`-byte element: its position from the low end where `little` pushes 1. */
-const byteShift = (at: number, size: number, little: Instr[]): Instr[] => [
+const byteShift = (at: number, size: number, little: NeutralInstr[]): NeutralInstr[] => [
   i32(8 * at),
   i32(8 * (size - 1 - at)),
   ...little,
@@ -476,22 +481,22 @@ const byteShift = (at: number, size: number, little: Instr[]): Instr[] => [
  * The raw bits (an i64) of the `size` bytes from the index in the i32 local `start` of the carrier in the local
  * `view`'s byte array, in the order `little` pushes.
  */
-export function readBits(d: RealmBufferOperands, view: number, start: number, size: number, little: Instr[]) {
+export function readBits(d: RealmBufferOperands, view: number, start: number, size: number, little: NeutralInstr[]) {
   return [
     { op: "i64.const", value: 0n },
-    ...Array.from({ length: size }, (_, at): Instr[] => [
+    ...Array.from({ length: size }, (_, at): NeutralInstr[] => [
       get(view),
       field(d, BUFFER_FIELD.data),
       get(start),
       i32(at),
       { op: "i32.add" },
-      { op: "array.get_u", typeIdx: d.bytesTypeIdx },
+      { op: "sequence.get_unsigned", type: d.bytesTypeIdx },
       { op: "i64.extend_i32_u" },
       ...byteShift(at, size, little),
       { op: "i64.shl" },
       { op: "i64.or" },
     ]).flat(),
-  ] satisfies Instr[];
+  ] satisfies NeutralInstr[];
 }
 
 /** {@link readBits}' inverse: the low `size` bytes of the i64 local `bits`, written in the order `little` pushes. */
@@ -501,9 +506,9 @@ export function writeBits(
   start: number,
   size: number,
   bits: number,
-  little: Instr[],
-): Instr[] {
-  return Array.from({ length: size }, (_, at): Instr[] => [
+  little: NeutralInstr[],
+): NeutralInstr[] {
+  return Array.from({ length: size }, (_, at): NeutralInstr[] => [
     get(view),
     field(d, BUFFER_FIELD.data),
     get(start),
@@ -513,7 +518,7 @@ export function writeBits(
     ...byteShift(at, size, little),
     { op: "i64.shr_u" },
     { op: "i32.wrap_i64" },
-    { op: "array.set", typeIdx: d.bytesTypeIdx },
+    { op: "sequence.set", type: d.bytesTypeIdx },
   ]).flat();
 }
 
@@ -563,9 +568,9 @@ export type BufferSlot = "buffer" | "byteLength" | "byteOffset" | "length";
  * (#8168) What a view's getter of a number answers where its buffer is detached: a DataView's throws the TypeError
  * (§25.3.4.2-3), a TypedArray's answers 0 (§23.2.3.2-3, §23.2.3.21); an ArrayBuffer's own byte length is 0 then.
  */
-function detachedView(d: RealmBufferOperands, brand: number, slot: BufferSlot, carrier: number): Instr[] {
+function detachedView(d: RealmBufferOperands, brand: number, slot: BufferSlot, carrier: number): NeutralInstr[] {
   if (slot === "buffer" || brand === REALM_BRAND.arrayBuffer) return [];
-  const zero: Instr[] = [f64(0), { op: "call", funcIdx: d.boxNumber }, { op: "return" }];
+  const zero: NeutralInstr[] = [f64(0), { op: "call", funcIdx: d.boxNumber }, { op: "return" }];
   const answer = brand === REALM_BRAND.dataView ? d.throwTypeError(REALM_BUFFER_LITERALS.detached) : zero;
   return [...viewDetached(d, [get(carrier)]), { op: "if", blockType: empty, then: answer }];
 }
@@ -586,7 +591,9 @@ export function buildBufferGetterDefinition(d: RealmBufferOperands, brand: numbe
       set(carrier),
       ...detachedView(d, brand, slot, carrier),
       ...(slot === "length" ? elementCount(d, [get(carrier)]) : [get(carrier), field(d, BUFFER_FIELD[slot])]),
-      ...(slot === "buffer" ? [] : ([{ op: "f64.convert_i32_s" }, { op: "call", funcIdx: d.boxNumber }] as Instr[])),
+      ...(slot === "buffer"
+        ? []
+        : ([{ op: "f64.convert_i32_s" }, { op: "call", funcIdx: d.boxNumber }] as NeutralInstr[])),
     ],
   };
 }

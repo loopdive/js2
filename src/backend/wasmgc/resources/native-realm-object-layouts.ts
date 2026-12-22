@@ -261,8 +261,8 @@ export function fillNativeRealmObjectLayouts(
   requireNativeRealmObjectLayouts(tx, pack);
   const owner = owners.get(pack)!;
   if (tx.state !== "filling" || owner.filled) fail("invalid phase or duplicate canonical fill");
-  tx.fillGlobal(pack.anchors.realm, [{ op: "ref.null", typeIdx: pack.types.identity.typeIndex }]);
-  tx.fillGlobal(pack.anchors.functionPrototype, [{ op: "ref.null.extern" }]);
+  tx.fillGlobal(pack.anchors.realm, [{ op: "object.null", type: pack.types.identity.typeIndex }]);
+  tx.fillGlobal(pack.anchors.functionPrototype, [{ op: "value.null" }]);
   tx.fillFunction(pack.sourceInitializer, initializer(tx, pack));
   owner.filled = true;
 }
@@ -276,14 +276,16 @@ export function requireCompletedNativeRealmObjectLayouts(
   if (!owners.get(pack)!.filled) fail("missing canonical initializer fill");
   for (const token of [pack.anchors.realm, pack.anchors.functionPrototype, pack.sourceInitializer])
     tx.assertCompletedReservation(token);
+  const { locals, body } = initializer(tx, pack);
   if (
-    preparedIrDataMismatch(pack.anchors.realm.object.init, [
-      { op: "ref.null", typeIdx: pack.types.identity.typeIndex },
-    ]) ||
-    preparedIrDataMismatch(pack.anchors.functionPrototype.object.init, [{ op: "ref.null.extern" }]) ||
+    preparedIrDataMismatch(
+      pack.anchors.realm.object.init,
+      tx.storedBody([{ op: "object.null", type: pack.types.identity.typeIndex }]),
+    ) ||
+    preparedIrDataMismatch(pack.anchors.functionPrototype.object.init, tx.storedBody([{ op: "value.null" }])) ||
     preparedIrDataMismatch(
       { locals: pack.sourceInitializer.object.locals, body: pack.sourceInitializer.object.body },
-      initializer(tx, pack),
+      { locals, body: tx.storedBody(body) },
     )
   )
     fail("noncanonical anchor or initializer completion");

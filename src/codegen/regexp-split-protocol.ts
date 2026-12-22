@@ -104,6 +104,7 @@ import { compileExpression } from "./shared.js";
 import { prepareStandaloneExternrefToNumberProviders } from "./tonumber-fast-paths.js";
 import { coerceType } from "./type-coercion.js";
 import { wellKnownSymbolId } from "../runtime/contracts/well-known-symbols.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 const EXTERNREF: ValType = { kind: "externref" };
 const I32: ValType = { kind: "i32" };
@@ -586,7 +587,10 @@ function atLimitInstrs(w: SplitWalk): Instr[] {
 
 /** `q = AdvanceStringIndex(S, q, unicodeMatching)`. */
 function advanceQInstrs(w: SplitWalk): Instr[] {
-  return [...advanceStringIndexInstrs(w.loop, w.flatSLocal, w.qLocal, w.uLocal), { op: "local.set", index: w.qLocal }];
+  return [
+    ...neutralToGc(advanceStringIndexInstrs(w.loop, w.flatSLocal, w.qLocal, w.uLocal)),
+    { op: "local.set", index: w.qLocal },
+  ];
 }
 
 /**

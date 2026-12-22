@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   RYU_I32 as I32,
   RYU_I64 as I64,
@@ -41,23 +41,23 @@ const L_TMP = 14;
 const DIG_SCRATCH = 200;
 
 // write digit char (value 0-9 already in L_TMP) at P_POS, advance P_POS
-const writeDigitFromTmp = (strDataTypeIdx: number): Instr[] => [
+const writeDigitFromTmp = (strDataTypeIdx: number): NeutralInstr[] => [
   { op: "local.get", index: P_BUF },
   { op: "local.get", index: P_POS },
   { op: "i32.const", value: C_ZERO },
   { op: "local.get", index: L_TMP },
   { op: "i32.add" },
-  { op: "array.set", typeIdx: strDataTypeIdx },
+  { op: "sequence.set", type: strDataTypeIdx },
   { op: "local.get", index: P_POS },
   { op: "i32.const", value: 1 },
   { op: "i32.add" },
   { op: "local.set", index: P_POS },
 ];
-const writeChar = (code: number, strDataTypeIdx: number): Instr[] => [
+const writeChar = (code: number, strDataTypeIdx: number): NeutralInstr[] => [
   { op: "local.get", index: P_BUF },
   { op: "local.get", index: P_POS },
   { op: "i32.const", value: code },
-  { op: "array.set", typeIdx: strDataTypeIdx },
+  { op: "sequence.set", type: strDataTypeIdx },
   { op: "local.get", index: P_POS },
   { op: "i32.const", value: 1 },
   { op: "i32.add" },
@@ -66,13 +66,13 @@ const writeChar = (code: number, strDataTypeIdx: number): Instr[] => [
 
 // emit dig[idxExpr] (a stored digit value 0-9) → write as char.
 // idxExpr leaves an i32 (0-based index into DIG_SCRATCH, MSB-first via k-1-j).
-const writeStoredDigit = (idxExpr: Instr[], strDataTypeIdx: number): Instr[] => [
+const writeStoredDigit = (idxExpr: NeutralInstr[], strDataTypeIdx: number): NeutralInstr[] => [
   // L_TMP = buf[DIG_SCRATCH + idx]
   { op: "local.get", index: P_BUF },
   { op: "i32.const", value: DIG_SCRATCH },
   ...idxExpr,
   { op: "i32.add" },
-  { op: "array.get_u", typeIdx: strDataTypeIdx },
+  { op: "sequence.get_unsigned", type: strDataTypeIdx },
   { op: "local.set", index: L_TMP },
   ...writeDigitFromTmp(strDataTypeIdx),
 ];
@@ -80,7 +80,7 @@ const writeStoredDigit = (idxExpr: Instr[], strDataTypeIdx: number): Instr[] => 
 // loop: emit a run of MSB-first stored digits for j in [startExpr, endExpr).
 // We implement specific loops inline rather than a generic helper.
 
-function buildPrologue(resources: RyuToBufferResources): Instr[] {
+function buildPrologue(resources: RyuToBufferResources): NeutralInstr[] {
   const { digits: digitsIdx, stringDataTypeIdx: strDataTypeIdx } = resources;
   return [
     // (digits, exp) = __num_ryu_digits(value)
@@ -110,7 +110,7 @@ function buildPrologue(resources: RyuToBufferResources): Instr[] {
             { op: "i64.const", value: 10n },
             { op: "i64.rem_u" },
             { op: "i32.wrap_i64" },
-            { op: "array.set", typeIdx: strDataTypeIdx },
+            { op: "sequence.set", type: strDataTypeIdx },
             // w /= 10 ; k++
             { op: "local.get", index: L_W },
             { op: "i64.const", value: 10n },
@@ -144,7 +144,7 @@ function buildPrologue(resources: RyuToBufferResources): Instr[] {
   ];
 }
 
-function buildCaseA(strDataTypeIdx: number): Instr[] {
+function buildCaseA(strDataTypeIdx: number): NeutralInstr[] {
   // --- case selection (§6.1.6.1.13) ---
   // Each case writes its output and `return`s P_POS, so the four `if`s execute
   // as a sequential dispatch; the last (exponential) is the fallthrough.
@@ -229,7 +229,7 @@ function buildCaseA(strDataTypeIdx: number): Instr[] {
   ];
 }
 
-function buildCaseB(strDataTypeIdx: number): Instr[] {
+function buildCaseB(strDataTypeIdx: number): NeutralInstr[] {
   // case B condition: (n > 0) && (n <= 21)  → fixed with point inside digits
   return [
     { op: "local.get", index: L_N },
@@ -319,7 +319,7 @@ function buildCaseB(strDataTypeIdx: number): Instr[] {
   ];
 }
 
-function buildCaseC(strDataTypeIdx: number): Instr[] {
+function buildCaseC(strDataTypeIdx: number): NeutralInstr[] {
   // case C condition: (n > -6) && (n <= 0)  → "0." (-n zeros) digits
   return [
     { op: "local.get", index: L_N },
@@ -403,7 +403,7 @@ function buildCaseC(strDataTypeIdx: number): Instr[] {
   ];
 }
 
-function buildCaseD(strDataTypeIdx: number): Instr[] {
+function buildCaseD(strDataTypeIdx: number): NeutralInstr[] {
   // case D (fallthrough): exponential.  digits[0] ['.' digits[1..]] 'e' sign |e|, e=n-1
   return [
     // first digit (MSB) = dig[k-1]

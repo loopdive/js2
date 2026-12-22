@@ -6,7 +6,8 @@
  * iteration kind (its selector). A collection iterator's index is that of the next entry of the collection's storage
  * it reads; a String iterator's, the code unit its next code point starts at.
  */
-import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
@@ -29,13 +30,13 @@ export interface IteratorCreateOperands extends IteratorOperands {
   readonly brand: number;
 }
 
-const get = (index: number): Instr => ({ op: "local.get", index });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
 
 /** The iterator in param 0, cast. */
-const iterator = (d: IteratorOperands): Instr[] => [
+const iterator = (d: IteratorOperands): NeutralInstr[] => [
   get(0),
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx: d.iteratorTypeIdx },
+  { op: "value.to_object" },
+  { op: "object.as", type: d.iteratorTypeIdx },
 ];
 
 /** `(object, kind) -> iterator`: CreateArrayIterator (§23.1.5.1) or CreateMapIterator / CreateSetIterator, index 0. */
@@ -48,8 +49,8 @@ export function buildIteratorCreate(d: IteratorCreateOperands): SourceObjectDefi
       get(0),
       { op: "f64.const", value: 0 },
       get(1),
-      { op: "struct.new", typeIdx: d.iteratorTypeIdx },
-      { op: "extern.convert_any" },
+      { op: "record.new", type: d.iteratorTypeIdx },
+      { op: "value.from_object" },
     ],
   };
 }
@@ -60,7 +61,7 @@ export const buildIteratorField = (
   field: keyof typeof ITERATOR_FIELD,
 ): SourceObjectDefinition => ({
   locals: [],
-  body: [...iterator(d), { op: "struct.get", typeIdx: d.iteratorTypeIdx, fieldIdx: ITERATOR_FIELD[field] }],
+  body: [...iterator(d), { op: "record.get", type: d.iteratorTypeIdx, field: ITERATOR_FIELD[field] }],
 });
 
 /** `(iterator, object, index)`: the iterator's [[IteratedObject]] and next index written. */
@@ -70,10 +71,10 @@ export function buildIteratorAdvance(d: IteratorOperands): SourceObjectDefinitio
     body: [
       ...iterator(d),
       get(1),
-      { op: "struct.set", typeIdx: d.iteratorTypeIdx, fieldIdx: ITERATOR_FIELD.object },
+      { op: "record.set", type: d.iteratorTypeIdx, field: ITERATOR_FIELD.object },
       ...iterator(d),
       get(2),
-      { op: "struct.set", typeIdx: d.iteratorTypeIdx, fieldIdx: ITERATOR_FIELD.index },
+      { op: "record.set", type: d.iteratorTypeIdx, field: ITERATOR_FIELD.index },
     ],
   };
 }

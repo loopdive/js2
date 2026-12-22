@@ -40,7 +40,8 @@ import {
   buildNumberFormatTrapBody,
   buildNumberFormatRadixThunkBody,
 } from "../runtime/wasmgc/values/number-format-radix-bodies.js";
-import { numberFormatSignatures } from "../runtime/wasmgc/values/number-format-bodies.js";
+import { type NativeNumberFormatBody, numberFormatSignatures } from "../runtime/wasmgc/values/number-format-bodies.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 function emitFunc(
   ctx: CodegenContext,
@@ -73,9 +74,9 @@ function ensureNumFmtBufKernels(ctx: CodegenContext): void {
   const emit = (
     name: string,
     signature: { params: ValType[]; results: ValType[] },
-    built: { locals: LocalDef[]; body: Instr[] },
+    built: NativeNumberFormatBody,
   ): void => {
-    emitFunc(ctx, name, signature.params, signature.results, built.locals, built.body);
+    emitFunc(ctx, name, signature.params, signature.results, built.locals, neutralToGc(built.body));
   };
   // __nfd_new(cap) -> fresh zero-filled scratch buffer
   emit("__nfd_new", signatures.new, buildNumberFormatNewBody(types));
@@ -110,5 +111,5 @@ export function emitSelfHostedToStringRadix(ctx: CodegenContext): void {
     anyString: { kind: "ref", typeIdx: ctx.anyStrTypeIdx },
   }).radixThunk;
   const built = buildNumberFormatRadixThunkBody(shIdx);
-  emitFunc(ctx, "number_toString_radix", signature.params, signature.results, built.locals, built.body);
+  emitFunc(ctx, "number_toString_radix", signature.params, signature.results, built.locals, neutralToGc(built.body));
 }

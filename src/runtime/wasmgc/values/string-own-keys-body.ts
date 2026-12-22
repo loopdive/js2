@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { PRIMITIVE_WRAPPER_DATA_FIELD } from "./primitive-wrapper-layouts.js";
 
 export interface StringKeyOrderBindings {
@@ -16,9 +17,9 @@ export interface StringOwnKeysBindings extends StringKeyOrderBindings {
   readonly indexKey: number;
   readonly entryBefore: number;
 }
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const n = (value: number): Instr => ({ op: "i32.const", value });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
 const empty = { kind: "empty" } as const;
 function checked<T extends object>(input: T, keys: readonly (keyof T)[]): T {
   const fields = Object.getOwnPropertyDescriptors(input);
@@ -35,15 +36,18 @@ function checked<T extends object>(input: T, keys: readonly (keyof T)[]): T {
   ) as T;
 }
 const orderKeys = ["propEntryType", "symbolType", "arrayIndex"] as const;
-const seqLess = (d: StringKeyOrderBindings): Instr[] => [
+const seqLess = (d: StringKeyOrderBindings): NeutralInstr[] => [
   get(0),
-  { op: "struct.get", typeIdx: d.propEntryType, fieldIdx: 3 },
+  { op: "record.get", type: d.propEntryType, field: 3 },
   get(1),
-  { op: "struct.get", typeIdx: d.propEntryType, fieldIdx: 3 },
+  { op: "record.get", type: d.propEntryType, field: 3 },
   { op: "i32.lt_u" },
 ];
 /** Array indices first, then other strings, then symbols; creation sequence breaks non-index ties. */
-export function buildStringKeyOrderDefinition(input: StringKeyOrderBindings): { locals: LocalDef[]; body: Instr[] } {
+export function buildStringKeyOrderDefinition(input: StringKeyOrderBindings): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   const d = checked(input, orderKeys);
   return {
     locals: [
@@ -53,14 +57,14 @@ export function buildStringKeyOrderDefinition(input: StringKeyOrderBindings): { 
     ],
     body: [
       get(0),
-      { op: "struct.get", typeIdx: d.propEntryType, fieldIdx: 0 },
+      { op: "record.get", type: d.propEntryType, field: 0 },
       { op: "local.tee", index: 2 },
-      { op: "ref.test", typeIdx: d.symbolType },
+      { op: "object.is", type: d.symbolType },
       set(4),
       get(1),
-      { op: "struct.get", typeIdx: d.propEntryType, fieldIdx: 0 },
+      { op: "record.get", type: d.propEntryType, field: 0 },
       { op: "local.tee", index: 3 },
-      { op: "ref.test", typeIdx: d.symbolType },
+      { op: "object.is", type: d.symbolType },
       set(5),
       get(4),
       get(5),
@@ -69,11 +73,11 @@ export function buildStringKeyOrderDefinition(input: StringKeyOrderBindings): { 
       get(4),
       { op: "if", blockType: empty, then: [...seqLess(d), { op: "return" }] },
       get(2),
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
       { op: "call", funcIdx: d.arrayIndex },
       set(6),
       get(3),
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
       { op: "call", funcIdx: d.arrayIndex },
       set(7),
       get(6),
@@ -103,14 +107,14 @@ export function buildStringKeyOrderDefinition(input: StringKeyOrderBindings): { 
     ],
   };
 }
-function collect(d: StringOwnKeysBindings): Instr[] {
+function collect(d: StringOwnKeysBindings): NeutralInstr[] {
   return [
     get(0),
-    { op: "struct.get", typeIdx: d.objectType, fieldIdx: 1 },
+    { op: "record.get", type: d.objectType, field: 1 },
     { op: "local.tee", index: 1 },
-    { op: "array.len" },
+    { op: "sequence.length" },
     { op: "local.tee", index: 2 },
-    { op: "array.new_default", typeIdx: d.propMapType },
+    { op: "sequence.new_default", type: d.propMapType },
     set(6),
     n(0),
     set(7),
@@ -130,17 +134,17 @@ function collect(d: StringOwnKeysBindings): Instr[] {
             { op: "br_if", depth: 1 },
             get(1),
             get(8),
-            { op: "array.get", typeIdx: d.propMapType },
+            { op: "sequence.get", type: d.propMapType },
             { op: "local.tee", index: 3 },
-            { op: "ref.is_null" },
+            { op: "object.is_null" },
             { op: "i32.eqz" },
             {
               op: "if",
               blockType: empty,
               then: [
                 get(3),
-                { op: "ref.as_non_null" },
-                { op: "struct.get", typeIdx: d.propEntryType, fieldIdx: 2 },
+                { op: "object.non_null" },
+                { op: "record.get", type: d.propEntryType, field: 2 },
                 n(128),
                 { op: "i32.and" },
                 { op: "i32.eqz" },
@@ -149,9 +153,9 @@ function collect(d: StringOwnKeysBindings): Instr[] {
                   blockType: empty,
                   then: [
                     get(3),
-                    { op: "ref.as_non_null" },
-                    { op: "struct.get", typeIdx: d.propEntryType, fieldIdx: 0 },
-                    { op: "extern.convert_any" },
+                    { op: "object.non_null" },
+                    { op: "record.get", type: d.propEntryType, field: 0 },
+                    { op: "value.from_object" },
                     { op: "call", funcIdx: d.arrayIndex },
                     { op: "local.tee", index: 4 },
                     { op: "i64.const", value: -1n },
@@ -168,7 +172,7 @@ function collect(d: StringOwnKeysBindings): Instr[] {
                         get(6),
                         get(7),
                         get(3),
-                        { op: "array.set", typeIdx: d.propMapType },
+                        { op: "sequence.set", type: d.propMapType },
                         get(7),
                         n(1),
                         { op: "i32.add" },
@@ -190,7 +194,7 @@ function collect(d: StringOwnKeysBindings): Instr[] {
     },
   ];
 }
-function sort(d: StringOwnKeysBindings): Instr[] {
+function sort(d: StringOwnKeysBindings): NeutralInstr[] {
   return [
     n(1),
     set(8),
@@ -208,7 +212,7 @@ function sort(d: StringOwnKeysBindings): Instr[] {
             { op: "br_if", depth: 1 },
             get(6),
             get(8),
-            { op: "array.get", typeIdx: d.propMapType },
+            { op: "sequence.get", type: d.propMapType },
             set(9),
             get(8),
             set(10),
@@ -227,19 +231,19 @@ function sort(d: StringOwnKeysBindings): Instr[] {
                     get(10),
                     n(1),
                     { op: "i32.sub" },
-                    { op: "array.get", typeIdx: d.propMapType },
+                    { op: "sequence.get", type: d.propMapType },
                     set(11),
                     get(9),
-                    { op: "ref.as_non_null" },
+                    { op: "object.non_null" },
                     get(11),
-                    { op: "ref.as_non_null" },
+                    { op: "object.non_null" },
                     { op: "call", funcIdx: d.entryBefore },
                     { op: "i32.eqz" },
                     { op: "br_if", depth: 1 },
                     get(6),
                     get(10),
                     get(11),
-                    { op: "array.set", typeIdx: d.propMapType },
+                    { op: "sequence.set", type: d.propMapType },
                     get(10),
                     n(1),
                     { op: "i32.sub" },
@@ -252,7 +256,7 @@ function sort(d: StringOwnKeysBindings): Instr[] {
             get(6),
             get(10),
             get(9),
-            { op: "array.set", typeIdx: d.propMapType },
+            { op: "sequence.set", type: d.propMapType },
             get(8),
             n(1),
             { op: "i32.add" },
@@ -264,7 +268,7 @@ function sort(d: StringOwnKeysBindings): Instr[] {
     },
   ];
 }
-function append(d: StringOwnKeysBindings): Instr[] {
+function append(d: StringOwnKeysBindings): NeutralInstr[] {
   return [
     get(5),
     { op: "i64.extend_i32_u" },
@@ -277,7 +281,7 @@ function append(d: StringOwnKeysBindings): Instr[] {
     { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
     get(13),
     { op: "i32.wrap_i64" },
-    { op: "array.new_default", typeIdx: d.listType },
+    { op: "sequence.new_default", type: d.listType },
     set(12),
     n(0),
     set(8),
@@ -297,7 +301,7 @@ function append(d: StringOwnKeysBindings): Instr[] {
             get(8),
             get(8),
             { op: "call", funcIdx: d.indexKey },
-            { op: "array.set", typeIdx: d.listType },
+            { op: "sequence.set", type: d.listType },
             get(8),
             n(1),
             { op: "i32.add" },
@@ -327,11 +331,11 @@ function append(d: StringOwnKeysBindings): Instr[] {
             { op: "i32.add" },
             get(6),
             get(8),
-            { op: "array.get", typeIdx: d.propMapType },
-            { op: "ref.as_non_null" },
-            { op: "struct.get", typeIdx: d.propEntryType, fieldIdx: 0 },
-            { op: "extern.convert_any" },
-            { op: "array.set", typeIdx: d.listType },
+            { op: "sequence.get", type: d.propMapType },
+            { op: "object.non_null" },
+            { op: "record.get", type: d.propEntryType, field: 0 },
+            { op: "value.from_object" },
+            { op: "sequence.set", type: d.listType },
             get(8),
             n(1),
             { op: "i32.add" },
@@ -345,7 +349,10 @@ function append(d: StringOwnKeysBindings): Instr[] {
   ];
 }
 /** Complete String [[OwnPropertyKeys]]; only the newly allocated scratch/list are written. */
-export function buildStringOwnKeysDefinition(input: StringOwnKeysBindings): { locals: LocalDef[]; body: Instr[] } {
+export function buildStringOwnKeysDefinition(input: StringOwnKeysBindings): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   const d = checked(input, [
     ...orderKeys,
     "objectType",
@@ -375,8 +382,8 @@ export function buildStringOwnKeysDefinition(input: StringOwnKeysBindings): { lo
     ],
     body: [
       get(0),
-      { op: "struct.get", typeIdx: d.stringType, fieldIdx: PRIMITIVE_WRAPPER_DATA_FIELD },
-      { op: "struct.get", typeIdx: d.anyStringType, fieldIdx: 0 },
+      { op: "record.get", type: d.stringType, field: PRIMITIVE_WRAPPER_DATA_FIELD },
+      { op: "record.get", type: d.anyStringType, field: 0 },
       set(5),
       ...collect(d),
       ...sort(d),

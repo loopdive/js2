@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import {
   literalString as litStr,
   readResidualBoxTypes,
@@ -10,7 +11,7 @@ import { createAnyToStringObjectArms } from "./any-to-string-object-bodies.js";
 import { createAnyToStringRecoveryArms } from "./any-to-string-recovery-bodies.js";
 
 /** Construction recipe only; bindings are not issued provider authority. */
-export function* buildAnyToStringBody(bindings: AnyToStringBindings): AnyToStringSteps<Instr[]> {
+export function* buildAnyToStringBody(bindings: AnyToStringBindings): AnyToStringSteps<NeutralInstr[]> {
   const { anyStrTypeIdx, anyValueTypeIdx } = bindings;
   const strRef: ValType = { kind: "ref", typeIdx: anyStrTypeIdx };
   const L_V = 0,
@@ -18,15 +19,15 @@ export function* buildAnyToStringBody(bindings: AnyToStringBindings): AnyToStrin
     L_RECOVER = 2;
   const { numberArm, objectOrErrorTag } = createAnyToStringObjectArms(bindings);
   const { recoverNonStringExtern } = createAnyToStringRecoveryArms(bindings);
-  const tagEq = (tag: number): Instr[] => [
+  const tagEq = (tag: number): NeutralInstr[] => [
     { op: "local.get", index: L_BOX },
-    { op: "struct.get", typeIdx: anyValueTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: anyValueTypeIdx, field: 0 },
     { op: "i32.const", value: tag },
     { op: "i32.eq" },
   ];
 
   // tag dispatch as a nested if/else chain producing `ref $AnyString`.
-  const boxDispatch: Instr[] = [
+  const boxDispatch: NeutralInstr[] = [
     ...tagEq(0),
     {
       op: "if",
@@ -45,7 +46,7 @@ export function* buildAnyToStringBody(bindings: AnyToStringBindings): AnyToStrin
               blockType: { kind: "val", type: strRef },
               then: yield* numberArm([
                 { op: "local.get", index: L_BOX },
-                { op: "struct.get", typeIdx: anyValueTypeIdx, fieldIdx: 1 },
+                { op: "record.get", type: anyValueTypeIdx, field: 1 },
                 { op: "f64.convert_i32_s" },
               ]),
               else: [
@@ -55,7 +56,7 @@ export function* buildAnyToStringBody(bindings: AnyToStringBindings): AnyToStrin
                   blockType: { kind: "val", type: strRef },
                   then: yield* numberArm([
                     { op: "local.get", index: L_BOX },
-                    { op: "struct.get", typeIdx: anyValueTypeIdx, fieldIdx: 2 },
+                    { op: "record.get", type: anyValueTypeIdx, field: 2 },
                   ]),
                   else: [
                     ...tagEq(4),
@@ -65,9 +66,9 @@ export function* buildAnyToStringBody(bindings: AnyToStringBindings): AnyToStrin
                       then: [
                         { op: "local.get", index: L_BOX },
                         {
-                          op: "struct.get",
-                          typeIdx: anyValueTypeIdx,
-                          fieldIdx: 1,
+                          op: "record.get",
+                          type: anyValueTypeIdx,
+                          field: 1,
                         },
                         {
                           op: "if",
@@ -93,23 +94,23 @@ export function* buildAnyToStringBody(bindings: AnyToStringBindings): AnyToStrin
                           then: [
                             { op: "local.get", index: L_BOX },
                             {
-                              op: "struct.get",
-                              typeIdx: anyValueTypeIdx,
-                              fieldIdx: 4,
+                              op: "record.get",
+                              type: anyValueTypeIdx,
+                              field: 4,
                             },
-                            { op: "any.convert_extern" },
+                            { op: "value.to_object" },
                             { op: "local.tee", index: L_RECOVER },
-                            { op: "ref.test", typeIdx: anyStrTypeIdx },
+                            { op: "object.is", type: anyStrTypeIdx },
                             {
                               op: "if",
                               blockType: { kind: "val", type: strRef },
                               then: [
                                 { op: "local.get", index: L_RECOVER },
-                                { op: "ref.cast", typeIdx: anyStrTypeIdx },
+                                { op: "object.as", type: anyStrTypeIdx },
                               ],
                               else: yield* recoverNonStringExtern([
                                 { op: "local.get", index: L_RECOVER },
-                                { op: "extern.convert_any" },
+                                { op: "value.from_object" },
                               ]),
                             },
                           ],
@@ -117,7 +118,7 @@ export function* buildAnyToStringBody(bindings: AnyToStringBindings): AnyToStrin
                           // "Name: message" (#2962), else "[object Object]"
                           else: yield* objectOrErrorTag([
                             { op: "local.get", index: L_BOX },
-                            { op: "struct.get", typeIdx: anyValueTypeIdx, fieldIdx: 3 },
+                            { op: "record.get", type: anyValueTypeIdx, field: 3 },
                           ]),
                         },
                       ],
@@ -152,48 +153,48 @@ export function* buildAnyToStringBody(bindings: AnyToStringBindings): AnyToStrin
   // hazard; the only func index baked in is `numToStrIdx`, which this helper
   // already bakes for tag 2/3.
   const { boxNumIdx, boxBoolIdx } = yield* readResidualBoxTypes();
-  const residualArm: Instr[] =
+  const residualArm: NeutralInstr[] =
     boxNumIdx >= 0 && boxBoolIdx >= 0
       ? [
           // $__box_number_struct (or #3673 i31 small int)? → number_toString(value)
           { op: "local.get", index: L_V },
-          { op: "ref.test", typeIdx: boxNumIdx },
+          { op: "object.is", type: boxNumIdx },
           { op: "local.get", index: L_V },
-          { op: "ref.test", typeIdx: -20 },
+          { op: "object.is", type: SMALL_INTEGER },
           { op: "i32.or" },
           {
             op: "if",
             blockType: { kind: "val", type: strRef },
             then: yield* numberArm([
               { op: "local.get", index: L_V },
-              { op: "ref.test", typeIdx: -20 },
+              { op: "object.is", type: SMALL_INTEGER },
               {
                 op: "if",
                 blockType: { kind: "val", type: { kind: "f64" } },
                 then: [
                   { op: "local.get", index: L_V },
-                  { op: "ref.cast", typeIdx: -20 },
-                  { op: "i31.get_s" },
+                  { op: "object.as", type: SMALL_INTEGER },
+                  { op: "integer.unbox" },
                   { op: "f64.convert_i32_s" },
                 ],
                 else: [
                   { op: "local.get", index: L_V },
-                  { op: "ref.cast", typeIdx: boxNumIdx },
-                  { op: "struct.get", typeIdx: boxNumIdx, fieldIdx: 0 },
+                  { op: "object.as", type: boxNumIdx },
+                  { op: "record.get", type: boxNumIdx, field: 0 },
                 ],
               },
             ]),
             else: [
               // $__box_boolean_struct? → "true" / "false"
               { op: "local.get", index: L_V },
-              { op: "ref.test", typeIdx: boxBoolIdx },
+              { op: "object.is", type: boxBoolIdx },
               {
                 op: "if",
                 blockType: { kind: "val", type: strRef },
                 then: [
                   { op: "local.get", index: L_V },
-                  { op: "ref.cast", typeIdx: boxBoolIdx },
-                  { op: "struct.get", typeIdx: boxBoolIdx, fieldIdx: 0 },
+                  { op: "object.as", type: boxBoolIdx },
+                  { op: "record.get", type: boxBoolIdx, field: 0 },
                   {
                     op: "if",
                     blockType: { kind: "val", type: strRef },
@@ -212,27 +213,27 @@ export function* buildAnyToStringBody(bindings: AnyToStringBindings): AnyToStrin
         // (#2962) before the "[object Object]" terminal.
         yield* objectOrErrorTag([{ op: "local.get", index: L_V }]);
 
-  const stringArmAndBelow: Instr[] = [
+  const stringArmAndBelow: NeutralInstr[] = [
     // if (v is a $AnyString) return it directly
     { op: "local.get", index: L_V },
-    { op: "ref.test", typeIdx: anyStrTypeIdx },
+    { op: "object.is", type: anyStrTypeIdx },
     {
       op: "if",
       blockType: { kind: "val", type: strRef },
       then: [
         { op: "local.get", index: L_V },
-        { op: "ref.cast", typeIdx: anyStrTypeIdx },
+        { op: "object.as", type: anyStrTypeIdx },
       ],
       else: [
         // else if (v is a $AnyValue) dispatch on its tag
         { op: "local.get", index: L_V },
-        { op: "ref.test", typeIdx: anyValueTypeIdx },
+        { op: "object.is", type: anyValueTypeIdx },
         {
           op: "if",
           blockType: { kind: "val", type: strRef },
           then: [
             { op: "local.get", index: L_V },
-            { op: "ref.cast", typeIdx: anyValueTypeIdx },
+            { op: "object.as", type: anyValueTypeIdx },
             { op: "local.set", index: L_BOX },
             ...boxDispatch,
           ],
@@ -264,9 +265,9 @@ export function* buildAnyToStringBody(bindings: AnyToStringBindings): AnyToStrin
   // instead of "[object Object]" — both are wrong for that sentinel, and the
   // spec-correct answer for the value this arm actually exists to serve is
   // "null".
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     { op: "local.get", index: L_V },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "val", type: strRef },

@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 
 const TIME_CLIP_LIMIT = 8.64e15;
 export const INVALID_DATE_TIME = -(1n << 63n);
 
-const get = (index: number): Instr => ({ op: "local.get", index });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
 
-export function dateTimeIsInvalid(time: number, firstRead: Instr = get(time)): Instr[] {
+export function dateTimeIsInvalid(time: number, firstRead: NeutralInstr = get(time)): NeutralInstr[] {
   return [
     firstRead,
     get(time),
@@ -19,11 +19,11 @@ export function dateTimeIsInvalid(time: number, firstRead: Instr = get(time)): I
   ];
 }
 
-const truncatedDateTime = (time: number): Instr[] => [get(time), { op: "i64.trunc_sat_f64_s" }];
-const invalidDateTime = (): Instr => ({ op: "i64.const", value: INVALID_DATE_TIME });
+const truncatedDateTime = (time: number): NeutralInstr[] => [get(time), { op: "i64.trunc_sat_f64_s" }];
+const invalidDateTime = (): PlainInstr => ({ op: "i64.const", value: INVALID_DATE_TIME });
 
 /** Consume an f64 and leave the clipped signed millisecond slot value. */
-export function dateTimeClip(time: number): Instr[] {
+export function dateTimeClip(time: number): NeutralInstr[] {
   return [
     ...dateTimeIsInvalid(time, { op: "local.tee", index: time }),
     {
@@ -42,8 +42,8 @@ export function storeDateTimeClip(
   time: number,
   clipped: number,
   fieldIdx = 0,
-): Instr[] {
-  const store: Instr = { op: "struct.set", typeIdx: dateTypeIdx, fieldIdx };
+): NeutralInstr[] {
+  const store: NeutralInstr = { op: "record.set", type: dateTypeIdx, field: fieldIdx };
   return [
     ...dateTimeIsInvalid(time),
     {
@@ -63,7 +63,7 @@ export function storeDateTimeClip(
 }
 
 /** Decode the private integer slot as an ECMAScript Number. */
-export function dateTimeValue(clipped: number): Instr[] {
+export function dateTimeValue(clipped: number): NeutralInstr[] {
   return [
     get(clipped),
     { op: "i64.const", value: INVALID_DATE_TIME },

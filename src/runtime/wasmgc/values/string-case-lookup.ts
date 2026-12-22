@@ -1,16 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 const i32: ValType = { kind: "i32" };
 /** Build an i32 WasmGC array from a constant number list via array.new_fixed. */
-export function buildConstI32Array(table: readonly number[], arrTypeIdx: number): Instr[] {
-  const out: Instr[] = [];
+export function buildConstI32Array(table: readonly number[], arrTypeIdx: number): NeutralInstr[] {
+  const out: NeutralInstr[] = [];
   for (const v of table) out.push({ op: "i32.const", value: v });
-  out.push({ op: "array.new_fixed", typeIdx: arrTypeIdx, length: table.length });
+  out.push({ op: "sequence.new_fixed", type: arrTypeIdx, length: table.length });
   return out;
 }
 
 /** Binary-search Unicode simple case runs by code point. */
-export function buildCaseSimpleDefinition(i32ArrTypeIdx: number): { locals: LocalDef[]; body: Instr[] } {
+export function buildCaseSimpleDefinition(i32ArrTypeIdx: number): { locals: LocalDef[]; body: NeutralInstr[] } {
   // params: ch(0), runs(1)
   // locals: lo(2), hi(3), mid(4), midBase(5), start(6), count(7), stride(8),
   //         delta(9), off(10), n(11 = runs.len)
@@ -26,18 +27,18 @@ export function buildCaseSimpleDefinition(i32ArrTypeIdx: number): { locals: Loca
     DELTA = 9,
     OFF = 10,
     N = 11;
-  const get = (i: number): Instr => ({ op: "local.get", index: i });
-  const set = (i: number): Instr => ({ op: "local.set", index: i });
-  const c = (value: number): Instr => ({ op: "i32.const", value });
-  const runsGet = (idxInstrs: Instr[]): Instr[] => [
+  const get = (i: number): PlainInstr => ({ op: "local.get", index: i });
+  const set = (i: number): PlainInstr => ({ op: "local.set", index: i });
+  const c = (value: number): PlainInstr => ({ op: "i32.const", value });
+  const runsGet = (idxInstrs: NeutralInstr[]): NeutralInstr[] => [
     get(RUNS),
     ...idxInstrs,
-    { op: "array.get", typeIdx: i32ArrTypeIdx },
+    { op: "sequence.get", type: i32ArrTypeIdx },
   ];
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     // n = runs.len / 4
     get(RUNS),
-    { op: "array.len" },
+    { op: "sequence.length" },
     c(2),
     { op: "i32.shr_u" }, // /4 via >>2
     set(N),
@@ -178,7 +179,7 @@ export function buildCaseSimpleDefinition(i32ArrTypeIdx: number): { locals: Loca
 }
 
 /** Search sorted inclusive Unicode code-point ranges. */
-export function buildCaseRangeDefinition(i32ArrTypeIdx: number): { locals: LocalDef[]; body: Instr[] } {
+export function buildCaseRangeDefinition(i32ArrTypeIdx: number): { locals: LocalDef[]; body: NeutralInstr[] } {
   // params: ch(0), ranges(1); locals: lo(2), hi(3), mid(4), base(5),
   // start(6), end(7)
   const CH = 0,
@@ -189,19 +190,19 @@ export function buildCaseRangeDefinition(i32ArrTypeIdx: number): { locals: Local
     BASE = 5,
     START = 6,
     END = 7;
-  const get = (i: number): Instr => ({ op: "local.get", index: i });
-  const set = (i: number): Instr => ({ op: "local.set", index: i });
-  const c = (value: number): Instr => ({ op: "i32.const", value });
-  const rangeGet = (idxInstrs: Instr[]): Instr[] => [
+  const get = (i: number): PlainInstr => ({ op: "local.get", index: i });
+  const set = (i: number): PlainInstr => ({ op: "local.set", index: i });
+  const c = (value: number): PlainInstr => ({ op: "i32.const", value });
+  const rangeGet = (idxInstrs: NeutralInstr[]): NeutralInstr[] => [
     get(RANGES),
     ...idxInstrs,
-    { op: "array.get", typeIdx: i32ArrTypeIdx },
+    { op: "sequence.get", type: i32ArrTypeIdx },
   ];
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     c(0),
     set(LO),
     get(RANGES),
-    { op: "array.len" },
+    { op: "sequence.length" },
     c(1),
     { op: "i32.shr_u" },
     set(HI),

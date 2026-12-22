@@ -15,7 +15,8 @@ import type { IrAsyncPlan, IrAsyncSuspendTerminator } from "../../../ir/core/asy
 import { irCallableBindingKey } from "../../../ir/core/callable-bindings.js";
 import { irTypeEquals } from "../../../ir/core/types.js";
 import type { IrInstr } from "../../../ir/core/nodes.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { emitPreparedFrame } from "../../../runtime/wasmgc/async/prepared-async-frame-engine.js";
 import { emitPreparedGeneratorFrame } from "../../../runtime/wasmgc/frame/prepared-generator-frame-engine.js";
 import type {
@@ -150,7 +151,7 @@ function frameInstruction(m: FrameValues, resources: IrFrameResources, instr: Ir
         e.body.push({ op: "local.set", index: e.local(id) });
       };
     }
-    let op: Instr;
+    let op: NeutralInstr;
     let type: ValType;
     switch (instr.value.kind) {
       case "f64":
@@ -174,7 +175,7 @@ function frameInstruction(m: FrameValues, resources: IrFrameResources, instr: Ir
         type = { kind: "i32" };
         break;
       case "null":
-        op = { op: "ref.null.extern" };
+        op = { op: "value.null" };
         type = ext;
         break;
       default:

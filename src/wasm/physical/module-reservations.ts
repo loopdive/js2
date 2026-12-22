@@ -892,14 +892,14 @@ export class PhysicalModuleReservations {
     if (this.#keepsNeutral) assertNeutralInstructions(this.#module, name, neutralBody(body));
   }
 
-  /** A GC body without neutral operations stays the caller's own array. */
-  #stored(written: LoweredInstr[]): Instr[] {
+  /** `written` as this module keeps it. A GC body without neutral operations stays the caller's own array. */
+  storedBody(written: LoweredInstr[]): Instr[] {
     return this.#keepsNeutral ? (written as Instr[]) : neutralToGc(written);
   }
 
   fillFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
-    const { locals, body } = this.#check(() => ({ locals: definition.locals, body: this.#stored(definition.body) }));
+    const { locals, body } = this.#check(() => ({ locals: definition.locals, body: this.storedBody(definition.body) }));
     this.#validateFunctionDefinition(token.object.name, { locals, body });
     token.object.locals = locals;
     token.object.body = body;
@@ -915,10 +915,11 @@ export class PhysicalModuleReservations {
    * Copy callbacks cannot carry authority across phases: recheck before and
    * after publication. Legacy fillFunction retains live caller-data semantics.
    */
-  fillOwnedFunction(token: FunctionReservation, definition: { locals: LocalDef[]; body: Instr[] }): void {
+  fillOwnedFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
     try {
-      const data = copyOwnedFunctionDefinition(definition);
+      const { locals, body } = definition;
+      const data = copyOwnedFunctionDefinition({ locals, body: this.storedBody(body) });
       // Capture may invoke proxy traps: do not carry reservation authority across it.
       this.#requireFunctionFill(token);
       this.#validateFunctionDefinition(token.object.name, data);
@@ -943,7 +944,7 @@ export class PhysicalModuleReservations {
     if (token.kind !== "global") this.#fail("global fill requires a defined-global token");
     if (this.#filledGlobals.has(token)) this.#fail(`duplicate global fill ${token.key}`);
     if (written.length === 0) this.#fail(`global initializer is empty ${token.key}`);
-    const initializer = this.#check(() => this.#stored(written));
+    const initializer = this.#check(() => this.storedBody(written));
     this.#check(() => this.#assertBody(token.object.name, initializer));
     token.object.init = initializer;
     this.#filledGlobals.set(token, { init: initializer, text: this.#snapshot(initializer) });

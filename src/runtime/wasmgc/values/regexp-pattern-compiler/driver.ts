@@ -10,7 +10,8 @@
  * every `ERR_UNSUPPORTED` bail), which the caller turns into its own refusal.
  */
 import { ReOp, RE_FLAG_I, RE_FLAG_M, RE_FLAG_S, RE_FLAG_U, RE_FLAG_V } from "../../../contracts/regexp-bytecode.js";
-import type { FuncHandle, Instr, TypeHandle } from "../../../../wasm/model/instructions.js";
+import type { FuncHandle, TypeHandle } from "../../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../../wasm/model/neutral-instructions.js";
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
 import { indexPlainWordAlternatives } from "./indexed-alternatives.js";
 import { defineCoreHelpers } from "./core.js";
@@ -86,9 +87,9 @@ export interface RegExpPatternCompilerDriverOperands {
   /** Flattens the pattern string (param 0) into `flatStringTypeIdx`. */
   flattenFuncIdx: FuncHandle;
   /** Constructs and throws `SyntaxError("Invalid regular expression")`. */
-  throwSyntax: Instr[];
+  throwSyntax: NeutralInstr[];
   /** Applied to the new carrier on the stack, leaving it there (the JS host's #6978 registration, or nothing). */
-  afterCreate: Instr[];
+  afterCreate: NeutralInstr[];
 }
 
 /** Hand every helper the driver calls to `E.define`, in the order both linking modules register them. */
@@ -111,18 +112,18 @@ export function buildRegExpPatternCompilerDriverBody(
   const ROOT = L.add("root");
   const PROG = L.add("prog", { kind: "ref", typeIdx: E.arr });
   const CTAB = L.add("ctab", { kind: "ref", typeIdx: E.arr });
-  const field = (index: number): X => [...get(STATE), { op: "struct.get", typeIdx: E.st, fieldIdx: index }];
+  const field = (index: number): X => [...get(STATE), { op: "record.get", type: E.st, field: index }];
   const setField = (index: number, value: X): X => [
     ...get(STATE),
     ...value,
-    { op: "struct.set", typeIdx: E.st, fieldIdx: index },
+    { op: "record.set", type: E.st, field: index },
   ];
   const helper = (name: RxFnName, ...args: X[]): X => call(E.fn[name], get(STATE), ...args);
-  const newArr = (len: number): X => [...c(len), { op: "array.new_default", typeIdx: E.arr }];
+  const newArr = (len: number): X => [...c(len), { op: "sequence.new_default", type: E.arr }];
   const flag = (bit: number): X => ne(and(get(FBITS), c(bit)), c(0));
   const flat = (index: number): X => [
     ...get(FLAT),
-    { op: "struct.get", typeIdx: operands.flatStringTypeIdx, fieldIdx: index },
+    { op: "record.get", type: operands.flatStringTypeIdx, field: index },
   ];
   const init: X[] = Array.from({ length: STATE_FIELD_COUNT }, () => c(0));
   init[F_SRC] = flat(2);
@@ -143,22 +144,22 @@ export function buildRegExpPatternCompilerDriverBody(
   init[F_PDOTALL] = flag(RE_FLAG_S);
   init[F_PROPS] = c(E.propertySpans !== null ? 1 : 0);
   const trimmed = (target: number, source: number, len: X): X => [
-    ...set(target, [...len, { op: "array.new_default", typeIdx: E.arr }]),
+    ...set(target, [...len, { op: "sequence.new_default", type: E.arr }]),
     ...get(target),
     ...c(0),
     ...field(source),
     ...c(0),
     ...len,
-    { op: "array.copy", dstTypeIdx: E.arr, srcTypeIdx: E.arr },
+    { op: "sequence.copy", to: E.arr, from: E.arr },
   ];
-  const nullResult: X = [{ op: "ref.null", typeIdx: operands.regexpTypeIdx }];
+  const nullResult: X = [{ op: "object.null", type: operands.regexpTypeIdx }];
   const compile: X = [
     ...helper("scanGroups"),
     ...set(ROOT, helper("parseAlt")),
     // Input left over after a complete Disjunction can only be a stray `)`.
     ...if_(lt(field(F_POS), field(F_SLEN)), [
       ...setField(F_ERR, c(ERR_SYNTAX)),
-      { op: "ref.null.extern" },
+      { op: "value.null" },
       { op: "throw", tagIdx: E.tag },
     ]),
     // Scratch (PROGRESS) slots live after the 2 * nGroups capture slots.
@@ -174,7 +175,7 @@ export function buildRegExpPatternCompilerDriverBody(
     ...if_(flag(RE_FLAG_V), ret(nullResult)),
     ...set(FLAT, call(operands.flattenFuncIdx, get(PATTERN))),
     ...init.flat(),
-    { op: "struct.new", typeIdx: E.st },
+    { op: "record.new", type: E.st },
     { op: "local.set", index: STATE },
     // Every bail throws out of the helper stack; nothing else can throw here
     // (no user code runs), so a catch-all is exactly "compile failed". Standard
@@ -201,11 +202,11 @@ export function buildRegExpPatternCompilerDriverBody(
     ...get(PATTERN),
     ...field(F_NSCR),
     { op: "f64.const", value: 0 },
-    { op: "ref.null.extern" },
+    { op: "value.null" },
     ...c(0),
     ...c(0),
     ...(operands.preparedFields ? [...replacementNameTable(E, L, field), ...get(PATTERN)] : []),
-    { op: "struct.new", typeIdx: operands.regexpTypeIdx },
+    { op: "record.new", type: operands.regexpTypeIdx },
     ...operands.afterCreate,
   ];
   return { locals: L.defs, body: resolveLabels(body) };
@@ -232,7 +233,7 @@ function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) =
     },
   ];
   return [
-    ...set(table, [...capacity, { op: "array.new_default", typeIdx: E.arr }]),
+    ...set(table, [...capacity, { op: "sequence.new_default", type: E.arr }]),
     ...if_(field(F_HASNAMES), [
       ...set(pos, c(1)),
       ...set(group, c(1)),
@@ -245,7 +246,7 @@ function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) =
           ...set(offset, add(field(F_SOFF), span(mul(get(group), c(2))))),
           ...set(char, c(0)),
           ...whileLoop("replacementNameChars", lt(get(char), get(length)), [
-            ...write([...field(F_SRC), ...add(get(offset), get(char)), { op: "array.get_u", typeIdx: E.sdata }]),
+            ...write([...field(F_SRC), ...add(get(offset), get(char)), { op: "sequence.get_unsigned", type: E.sdata }]),
             ...inc(char),
           ]),
         ]),

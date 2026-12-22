@@ -155,7 +155,7 @@ import {
   type PreparedIrProgram,
   type PreparedIrProgramRuntimeProjection,
 } from "./program.js";
-import { createEmptyModule, type Instr, type ValType, type WasmFunction } from "../types.js";
+import { createEmptyModule, type ValType, type WasmFunction } from "../types.js";
 import type { LoweredInstr, NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 
 // ---------------------------------------------------------------------------
@@ -943,7 +943,7 @@ function fillStartupAdapter(
   reservations: PhysicalModuleReservations,
 ): void {
   if (!startAdapter) return;
-  const body = plan.startup.units.map((unitId): Instr => {
+  const body = plan.startup.units.map((unitId): NeutralInstr => {
     const target = slots.get(unitId);
     if (!target) emissionFailed(`startup unit ${unitId} has no reserved slot`);
     return { op: "call", funcIdx: target.handle };

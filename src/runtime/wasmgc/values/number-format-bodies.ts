@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NumberFormatStringTypes } from "./number-format-radix-bodies.js";
 
 export interface NativeNumberFormatBody {
   readonly locals: LocalDef[];
-  readonly body: Instr[];
+  readonly body: NeutralInstr[];
 }
 
 /** One reference-parameterized signature owner for recipes and legacy adapters. */
@@ -34,12 +35,12 @@ const C_PLUS = 43; // '+'
 const C_DOT = 46; // '.'
 const C_LC_E = 101; // 'e'
 
-function putConst(strDataTypeIdx: number, bufLocal: number, posLocal: number, code: number): Instr[] {
+function putConst(strDataTypeIdx: number, bufLocal: number, posLocal: number, code: number): NeutralInstr[] {
   return [
     { op: "local.get", index: bufLocal },
     { op: "local.get", index: posLocal },
     { op: "i32.const", value: code },
-    { op: "array.set", typeIdx: strDataTypeIdx },
+    { op: "sequence.set", type: strDataTypeIdx },
     { op: "local.get", index: posLocal },
     { op: "i32.const", value: 1 },
     { op: "i32.add" },
@@ -56,9 +57,9 @@ function emitNonFinitePrologue(
   tmpLocal: number,
   negLocal: number,
   absLocal: number,
-): Instr[] {
-  const writeWord = (w: string): Instr[] => {
-    const out: Instr[] = [];
+): NeutralInstr[] {
+  const writeWord = (w: string): NeutralInstr[] => {
+    const out: NeutralInstr[] = [];
     for (const ch of w) out.push(...putConst(strDataTypeIdx, bufLocal, posLocal, ch.charCodeAt(0)));
     out.push(
       { op: "local.get", index: bufLocal },
@@ -72,7 +73,7 @@ function emitNonFinitePrologue(
   return [
     // buf = array.new_default(BUF_CAP); pos = 0
     { op: "i32.const", value: BUF_CAP },
-    { op: "array.new_default", typeIdx: strDataTypeIdx },
+    { op: "sequence.new_default", type: strDataTypeIdx },
     { op: "local.set", index: bufLocal },
     { op: "i32.const", value: 0 },
     { op: "local.set", index: posLocal },
@@ -126,7 +127,7 @@ function emitIntegerDigits(
   tmpLocal: number,
   powLocal: number,
   digitLocal: number,
-): Instr[] {
+): NeutralInstr[] {
   return [
     // if (int < 1) { write '0' } else { ... }
     { op: "local.get", index: intLocal },
@@ -190,7 +191,7 @@ function emitIntegerDigits(
                 { op: "local.get", index: digitLocal },
                 { op: "i32.trunc_f64_s" },
                 { op: "i32.add" },
-                { op: "array.set", typeIdx: strDataTypeIdx },
+                { op: "sequence.set", type: strDataTypeIdx },
                 { op: "local.get", index: posLocal },
                 { op: "i32.const", value: 1 },
                 { op: "i32.add" },
@@ -230,10 +231,10 @@ export function buildNumberFormatFinalizeBody(types: NumberFormatStringTypes): N
   const L_OUT = 2;
   const L_I = 3;
 
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     // out = array.new_default(len)
     { op: "local.get", index: L_LEN },
-    { op: "array.new_default", typeIdx: strDataTypeIdx },
+    { op: "sequence.new_default", type: strDataTypeIdx },
     { op: "local.set", index: L_OUT },
     // i = 0
     { op: "i32.const", value: 0 },
@@ -255,8 +256,8 @@ export function buildNumberFormatFinalizeBody(types: NumberFormatStringTypes): N
             { op: "local.get", index: L_I },
             { op: "local.get", index: L_BUF },
             { op: "local.get", index: L_I },
-            { op: "array.get_u", typeIdx: strDataTypeIdx },
-            { op: "array.set", typeIdx: strDataTypeIdx },
+            { op: "sequence.get_unsigned", type: strDataTypeIdx },
+            { op: "sequence.set", type: strDataTypeIdx },
             // i++
             { op: "local.get", index: L_I },
             { op: "i32.const", value: 1 },
@@ -271,8 +272,8 @@ export function buildNumberFormatFinalizeBody(types: NumberFormatStringTypes): N
     { op: "local.get", index: L_LEN },
     { op: "i32.const", value: 0 },
     { op: "local.get", index: L_OUT },
-    { op: "struct.new", typeIdx: strTypeIdx },
-    { op: "extern.convert_any" },
+    { op: "record.new", type: strTypeIdx },
+    { op: "value.from_object" },
     { op: "return" },
   ];
 
@@ -326,7 +327,7 @@ export function buildNumberFormatToStringBody(resources: {
   // rollback; disabled output retains the former post-prologue guard.
   const integerBeforeScratch = resources.integerBeforeScratch;
 
-  const safeIntegerReturn = (integerValue: Instr[], magnitude: Instr[]): Instr[] => [
+  const safeIntegerReturn = (integerValue: NeutralInstr[], magnitude: NeutralInstr[]): NeutralInstr[] => [
     ...integerValue,
     ...integerValue,
     { op: "f64.floor" },
@@ -347,20 +348,20 @@ export function buildNumberFormatToStringBody(resources: {
     },
   ];
 
-  const preScratchIntegerReturn = (): Instr[] =>
+  const preScratchIntegerReturn = (): NeutralInstr[] =>
     safeIntegerReturn([{ op: "local.get", index: L_VALUE }], [{ op: "local.get", index: L_VALUE }, { op: "f64.abs" }]);
 
-  const postScratchIntegerReturn = (): Instr[] =>
+  const postScratchIntegerReturn = (): NeutralInstr[] =>
     safeIntegerReturn([{ op: "local.get", index: L_ABS }], [{ op: "local.get", index: L_ABS }]);
 
-  const finalizeReturn = (): Instr[] => [
+  const finalizeReturn = (): NeutralInstr[] => [
     { op: "local.get", index: L_BUF },
     { op: "local.get", index: L_POS },
     { op: "call", funcIdx: finalizeIdx },
     { op: "return" },
   ];
 
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     ...(integerBeforeScratch ? preScratchIntegerReturn() : []),
     ...emitNonFinitePrologue(finalizeIdx, strDataTypeIdx, L_VALUE, L_BUF, L_POS, L_TMP, L_NEG, L_ABS),
 
@@ -439,7 +440,7 @@ export function buildNumberFormatToFixedBody(resources: {
   // emitter and prints a bogus 22-digit integer. number_toString is guaranteed
   // emitted alongside toFixed (see emitNumberFormatHelpers).
   const numToStrIdx = resources.toString;
-  const toStringFallback: Instr[] =
+  const toStringFallback: NeutralInstr[] =
     numToStrIdx !== undefined
       ? [
           { op: "local.get", index: L_ABS },
@@ -453,7 +454,7 @@ export function buildNumberFormatToFixedBody(resources: {
         ]
       : [];
 
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     ...emitNonFinitePrologue(finalizeIdx, strDataTypeIdx, L_VALUE, L_BUF, L_POS, L_TMP, L_NEG, L_ABS),
     // §21.1.3.3 step 5: |x| >= 1e21 → ToString(x) (defers to number_toString).
     ...toStringFallback,
@@ -562,7 +563,7 @@ export function buildNumberFormatToFixedBody(resources: {
                 { op: "local.get", index: L_DIGIT },
                 { op: "i32.trunc_f64_s" },
                 { op: "i32.add" },
-                { op: "array.set", typeIdx: strDataTypeIdx },
+                { op: "sequence.set", type: strDataTypeIdx },
                 { op: "local.get", index: L_POS },
                 { op: "i32.const", value: 1 },
                 { op: "i32.add" },
@@ -647,7 +648,7 @@ export function buildNumberFormatToExponentialBody(resources: {
   const L_K = 14;
   const L_NOARG = 15;
 
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     ...emitNonFinitePrologue(finalizeIdx, strDataTypeIdx, L_VALUE, L_BUF, L_POS, L_TMP, L_NEG, L_ABS),
     // noarg = (digits != digits)   [NaN sentinel]
     { op: "local.get", index: L_DIGITS },
@@ -750,7 +751,7 @@ export function buildNumberFormatToExponentialBody(resources: {
     { op: "f64.floor" },
     { op: "i32.trunc_f64_s" },
     { op: "i32.add" },
-    { op: "array.set", typeIdx: strDataTypeIdx },
+    { op: "sequence.set", type: strDataTypeIdx },
     { op: "local.get", index: L_POS },
     { op: "i32.const", value: 1 },
     { op: "i32.add" },
@@ -804,7 +805,7 @@ export function buildNumberFormatToExponentialBody(resources: {
                 { op: "local.get", index: L_DIGIT },
                 { op: "i32.trunc_f64_s" },
                 { op: "i32.add" },
-                { op: "array.set", typeIdx: strDataTypeIdx },
+                { op: "sequence.set", type: strDataTypeIdx },
                 { op: "local.get", index: L_POS },
                 { op: "i32.const", value: 1 },
                 { op: "i32.add" },
@@ -922,7 +923,7 @@ export function buildNumberFormatToPrecisionBody(resources: {
   const L_RSCALE = 12;
   const L_RK = 13;
 
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     ...emitNonFinitePrologue(finalizeIdx, strDataTypeIdx, L_VALUE, L_BUF, L_POS, L_TMP, L_NEG, L_ABS),
     // noarg = precision != precision
     { op: "local.get", index: L_PRECISION },
@@ -1158,7 +1159,7 @@ export function buildNumberFormatToPrecisionBody(resources: {
   };
 }
 
-function buildExponentialNormalization(L_MANT: number, L_EXP: number): Instr[] {
+function buildExponentialNormalization(L_MANT: number, L_EXP: number): NeutralInstr[] {
   return [
     // if mant != 0: normalize to [1,10)
     { op: "local.get", index: L_MANT },
@@ -1230,7 +1231,7 @@ export function buildNumberFormatNativeAdapterBody(resources: {
   readonly arrayIndexKey?: FuncHandle;
   readonly anyStringTypeIdx: number;
 }): NativeNumberFormatBody {
-  const general: Instr[] = [
+  const general: NeutralInstr[] = [
     { op: "local.get", index: 0 },
     { op: "call", funcIdx: resources.toString },
   ];
@@ -1238,7 +1239,7 @@ export function buildNumberFormatNativeAdapterBody(resources: {
   if (indexKey === undefined)
     return {
       locals: [],
-      body: [...general, { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: resources.anyStringTypeIdx }],
+      body: [...general, { op: "value.to_object" }, { op: "object.as", type: resources.anyStringTypeIdx }],
     };
   // Saturation is used only to form a candidate. The round trip admits exactly
   // uint32 integers and -0, whose decimal representation is also "0".
@@ -1260,8 +1261,8 @@ export function buildNumberFormatNativeAdapterBody(resources: {
         ],
         else: general,
       },
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: resources.anyStringTypeIdx },
+      { op: "value.to_object" },
+      { op: "object.as", type: resources.anyStringTypeIdx },
     ],
   };
 }

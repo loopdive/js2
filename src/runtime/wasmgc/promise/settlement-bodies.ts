@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { FuncHandle, TypeHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, TypeHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildRegistrationOrderedCallbacks } from "./reaction-order-bodies.js";
 import { buildPromiseRejectionEvent } from "./rejection-event-bodies.js";
 
@@ -8,7 +9,7 @@ export type PromiseHookResources =
   | undefined
   | {
       readonly dispatchFuncIdx: FuncHandle;
-      readonly parentExternInstrs: readonly Instr[];
+      readonly parentExternInstrs: readonly NeutralInstr[];
     };
 
 export interface PromiseSettleResources {
@@ -64,13 +65,13 @@ export function buildDenoPromiseHookCall(
     | typeof DENO_PROMISE_HOOK_BEFORE
     | typeof DENO_PROMISE_HOOK_AFTER
     | typeof DENO_PROMISE_HOOK_RESOLVE,
-  promiseInstrs: Instr[],
-): Instr[] {
+  promiseInstrs: NeutralInstr[],
+): NeutralInstr[] {
   if (resources === undefined) return [];
   return [
     { op: "f64.const", value: kind },
     ...promiseInstrs,
-    { op: "extern.convert_any" },
+    { op: "value.from_object" },
     ...resources.parentExternInstrs,
     { op: "call", funcIdx: resources.dispatchFuncIdx },
   ];
@@ -88,7 +89,7 @@ export function buildPromiseSettleLocals(callbackTypeIdx: TypeHandle): LocalDef[
 export function buildPromiseSettleBody(
   state: PromiseSettleResources,
   settledState: typeof PROMISE_STATE_FULFILLED | typeof PROMISE_STATE_REJECTED,
-): Instr[] {
+): NeutralInstr[] {
   const { promiseTypeIdx, callbackTypeIdx } = state;
   const promiseLocal = 0;
   const valueLocal = 1;
@@ -108,7 +109,7 @@ export function buildPromiseSettleBody(
     // same chained promise again, return the attempted value and leave the
     // original state/value intact.
     { op: "local.get", index: promiseLocal },
-    { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: promiseTypeIdx, field: 0 },
     { op: "i32.const", value: PROMISE_STATE_PENDING },
     { op: "i32.ne" },
     {
@@ -129,15 +130,15 @@ export function buildPromiseSettleBody(
     // promise.state = fulfilled/rejected; promise.value = value
     { op: "local.get", index: promiseLocal },
     { op: "i32.const", value: settledState },
-    { op: "struct.set", typeIdx: promiseTypeIdx, fieldIdx: 0 },
+    { op: "record.set", type: promiseTypeIdx, field: 0 },
     { op: "local.get", index: promiseLocal },
     { op: "local.get", index: valueLocal },
-    { op: "struct.set", typeIdx: promiseTypeIdx, fieldIdx: 1 },
+    { op: "record.set", type: promiseTypeIdx, field: 1 },
 
     ...(settledState === PROMISE_STATE_REJECTED && state.rejectionDispatchFuncIdx !== undefined
       ? ([
           { op: "local.get", index: promiseLocal },
-          { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 4 },
+          { op: "record.get", type: promiseTypeIdx, field: 4 },
           { op: "i32.eqz" },
           {
             op: "if",
@@ -149,17 +150,17 @@ export function buildPromiseSettleBody(
               [{ op: "local.get", index: valueLocal }],
             ),
           },
-        ] satisfies Instr[])
+        ] satisfies NeutralInstr[])
       : []),
 
     // Detach callbacks before enqueueing so re-entrant `.then` calls append to
     // the settled promise's normal immediate-enqueue path.
     { op: "local.get", index: promiseLocal },
-    { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 2 },
+    { op: "record.get", type: promiseTypeIdx, field: 2 },
     { op: "local.set", index: callbacksLocal },
     { op: "local.get", index: promiseLocal },
-    { op: "ref.null.extern" },
-    { op: "struct.set", typeIdx: promiseTypeIdx, fieldIdx: 2 },
+    { op: "value.null" },
+    { op: "record.set", type: promiseTypeIdx, field: 2 },
 
     // (#2958) A REJECTED settle with NO detached callbacks means no reaction was
     // attached before the promise rejected — record it as (so-far) unhandled so
@@ -169,9 +170,9 @@ export function buildPromiseSettleBody(
     ...(settledState === PROMISE_STATE_REJECTED && state.unhandledHeadGlobalIdx >= 0
       ? ([
           { op: "local.get", index: callbacksLocal },
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "local.get", index: promiseLocal },
-          { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 4 },
+          { op: "record.get", type: promiseTypeIdx, field: 4 },
           { op: "i32.eqz" },
           { op: "i32.and" },
           {
@@ -179,7 +180,7 @@ export function buildPromiseSettleBody(
             blockType: { kind: "empty" },
             then: buildNoteUnhandledRejection(state, [{ op: "local.get", index: promiseLocal }]),
           },
-        ] satisfies Instr[])
+        ] satisfies NeutralInstr[])
       : []),
 
     ...buildRegistrationOrderedCallbacks(callbackTypeIdx, callbacksLocal, callbackLocal, 4),
@@ -192,23 +193,23 @@ export function buildPromiseSettleBody(
           blockType: { kind: "empty" },
           body: [
             { op: "local.get", index: callbacksLocal },
-            { op: "ref.is_null" },
+            { op: "object.is_null" },
             { op: "br_if", depth: 1 },
 
             { op: "local.get", index: callbacksLocal },
-            { op: "any.convert_extern" },
-            { op: "ref.cast", typeIdx: callbackTypeIdx },
+            { op: "value.to_object" },
+            { op: "object.as", type: callbackTypeIdx },
             { op: "local.set", index: callbackLocal },
 
             { op: "local.get", index: callbackLocal },
-            { op: "struct.get", typeIdx: callbackTypeIdx, fieldIdx: fnFieldIdx },
+            { op: "record.get", type: callbackTypeIdx, field: fnFieldIdx },
             { op: "local.get", index: callbackLocal },
-            { op: "struct.get", typeIdx: callbackTypeIdx, fieldIdx: capsFieldIdx },
+            { op: "record.get", type: callbackTypeIdx, field: capsFieldIdx },
             { op: "local.get", index: valueLocal },
             { op: "call", funcIdx: state.enqueueFuncIdx },
 
             { op: "local.get", index: callbackLocal },
-            { op: "struct.get", typeIdx: callbackTypeIdx, fieldIdx: 4 },
+            { op: "record.get", type: callbackTypeIdx, field: 4 },
             { op: "local.set", index: callbacksLocal },
             { op: "br", depth: 0 },
           ],
@@ -228,24 +229,24 @@ export function buildIdentityWrapperLocals(capsTypeIdx: TypeHandle): LocalDef[] 
   ];
 }
 
-export function buildIdentityWrapperBody(resources: IdentityReactionResources): Instr[] {
+export function buildIdentityWrapperBody(resources: IdentityReactionResources): NeutralInstr[] {
   const { capsTypeIdx, settleFuncIdx } = resources;
   const rawCapsLocal = 0;
   const valueLocal = 1;
   const capsLocal = 2;
   const resultLocal = 3;
-  const chainedPromise = (): Instr[] => [
+  const chainedPromise = (): NeutralInstr[] => [
     { op: "local.get", index: capsLocal },
-    { op: "struct.get", typeIdx: capsTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: capsTypeIdx, field: 1 },
   ];
   return [
     { op: "local.get", index: rawCapsLocal },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: capsTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: capsTypeIdx },
     { op: "local.set", index: capsLocal },
     ...buildDenoPromiseHookCall(resources.beforeHook, DENO_PROMISE_HOOK_BEFORE, chainedPromise()),
     { op: "local.get", index: capsLocal },
-    { op: "struct.get", typeIdx: capsTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: capsTypeIdx, field: 1 },
     { op: "local.get", index: valueLocal },
     { op: "call", funcIdx: settleFuncIdx },
     { op: "local.set", index: resultLocal },
@@ -262,16 +263,16 @@ export function buildIdentityWrapperBody(resources: IdentityReactionResources): 
  */
 export function buildNoteUnhandledRejection(
   state: { readonly unhandledHeadGlobalIdx: number; readonly unhandledNodeTypeIdx: number },
-  promiseOnStack: Instr[],
-): Instr[] {
+  promiseOnStack: NeutralInstr[],
+): NeutralInstr[] {
   if (state.unhandledHeadGlobalIdx < 0 || state.unhandledNodeTypeIdx < 0) return [];
   return [
     // node = $__unhandled_node{ promise: <p>, next: __unhandled_head, handled: 0 }
     ...promiseOnStack,
     { op: "global.get", index: state.unhandledHeadGlobalIdx },
     { op: "i32.const", value: 0 },
-    { op: "struct.new", typeIdx: state.unhandledNodeTypeIdx },
-    { op: "extern.convert_any" },
+    { op: "record.new", type: state.unhandledNodeTypeIdx },
+    { op: "value.from_object" },
     { op: "global.set", index: state.unhandledHeadGlobalIdx },
   ];
 }

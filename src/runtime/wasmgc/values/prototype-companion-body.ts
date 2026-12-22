@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 export interface PrototypeCompanionSeedCall {
   readonly offset: number;
@@ -15,7 +15,7 @@ export interface PrototypeCompanionBodyResources {
 }
 
 /** Publish the table, then the companion slot, before invoking its seeder. */
-export function buildPrototypeCompanionBody(d: PrototypeCompanionBodyResources): Instr[] {
+export function buildPrototypeCompanionBody(d: PrototypeCompanionBodyResources): NeutralInstr[] {
   return [
     // (#2175 V2-S3b-1) A brand with a SEEDER always materializes its companion,
     // even on a pure read. Both read probes (`__protoidx_get_k` /
@@ -32,7 +32,7 @@ export function buildPrototypeCompanionBody(d: PrototypeCompanionBodyResources):
     { op: "global.get", index: d.tableGlobalIdx },
     { op: "local.set", index: 2 },
     { op: "local.get", index: 2 },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -42,10 +42,10 @@ export function buildPrototypeCompanionBody(d: PrototypeCompanionBodyResources):
         {
           op: "if",
           blockType: { kind: "empty" },
-          then: [{ op: "ref.null.extern" }, { op: "return" }],
+          then: [{ op: "value.null" }, { op: "return" }],
         },
         { op: "i32.const", value: d.brandCount },
-        { op: "array.new_default", typeIdx: d.tableArrTypeIdx },
+        { op: "sequence.new_default", type: d.tableArrTypeIdx },
         { op: "local.set", index: 2 },
         { op: "local.get", index: 2 },
         { op: "global.set", index: d.tableGlobalIdx },
@@ -53,13 +53,13 @@ export function buildPrototypeCompanionBody(d: PrototypeCompanionBodyResources):
     },
     // c = arr[whichOff]
     { op: "local.get", index: 2 },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "local.get", index: 0 },
-    { op: "array.get", typeIdx: d.tableArrTypeIdx },
+    { op: "sequence.get", type: d.tableArrTypeIdx },
     { op: "local.set", index: 3 },
     // absent && create → mint a plain $Object companion into the slot
     { op: "local.get", index: 3 },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "local.get", index: 1 },
     { op: "i32.and" },
     {
@@ -69,10 +69,10 @@ export function buildPrototypeCompanionBody(d: PrototypeCompanionBodyResources):
         { op: "call", funcIdx: d.newPlainObjectIdx },
         { op: "local.set", index: 3 },
         { op: "local.get", index: 2 },
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "local.get", index: 0 },
         { op: "local.get", index: 3 },
-        { op: "array.set", typeIdx: d.tableArrTypeIdx },
+        { op: "sequence.set", type: d.tableArrTypeIdx },
         // (#2175 V2-S3b-1) Seed the fresh companion with the brand's BUILTIN
         // own members, so a `$NativeProto` flowing as a runtime value answers
         // `p.exec` / `TypedArray.prototype.find` through the ordinary consult.
@@ -88,8 +88,8 @@ export function buildPrototypeCompanionBody(d: PrototypeCompanionBodyResources):
   ];
 }
 
-function buildForceCreateArms(offsets: readonly number[], whichOffLocal: number, createLocal: number): Instr[] {
-  const arms: Instr[] = [];
+function buildForceCreateArms(offsets: readonly number[], whichOffLocal: number, createLocal: number): NeutralInstr[] {
+  const arms: NeutralInstr[] = [];
   for (const off of offsets) {
     arms.push(
       { op: "local.get", index: whichOffLocal },
@@ -112,8 +112,8 @@ function buildSeedArms(
   seeders: readonly PrototypeCompanionSeedCall[],
   whichOffLocal: number,
   companionLocal: number,
-): Instr[] {
-  const arms: Instr[] = [];
+): NeutralInstr[] {
+  const arms: NeutralInstr[] = [];
   for (const { offset: off, functionIndex: funcIdx } of seeders) {
     arms.push(
       { op: "local.get", index: whichOffLocal },

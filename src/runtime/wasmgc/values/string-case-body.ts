@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 const i32: ValType = { kind: "i32" };
 /**
  * Emit the two Final_Sigma context scans used by `__str_toLowerCase_uni`.
@@ -12,7 +13,7 @@ const i32: ValType = { kind: "i32" };
  */
 function buildFinalSigmaScans(o: {
   /** Emits the source code unit at an instruction-computed index. */
-  srcCharAt: (idxInstrs: Instr[]) => Instr[];
+  srcCharAt: (idxInstrs: NeutralInstr[]) => NeutralInstr[];
   /** funcIdx of `__case_in_ranges(cp, ranges) -> i32`. */
   inRangesIdx: number;
   LEN: number;
@@ -24,16 +25,16 @@ function buildFinalSigmaScans(o: {
   NEXTCASED: number;
   CASED: number;
   IGNORABLE: number;
-}): { scanPreviousCased: () => Instr[]; scanNextCased: () => Instr[] } {
-  const get = (index: number): Instr => ({ op: "local.get", index });
-  const set = (index: number): Instr => ({ op: "local.set", index });
-  const c = (value: number): Instr => ({ op: "i32.const", value });
-  const inRanges = (cpLocal: number, rangesLocal: number): Instr[] => [
+}): { scanPreviousCased: () => NeutralInstr[]; scanNextCased: () => NeutralInstr[] } {
+  const get = (index: number): PlainInstr => ({ op: "local.get", index });
+  const set = (index: number): PlainInstr => ({ op: "local.set", index });
+  const c = (value: number): PlainInstr => ({ op: "i32.const", value });
+  const inRanges = (cpLocal: number, rangesLocal: number): NeutralInstr[] => [
     get(cpLocal),
     get(rangesLocal),
     { op: "call", funcIdx: o.inRangesIdx },
   ];
-  const between = (local: number, lo: number, hi: number): Instr[] => [
+  const between = (local: number, lo: number, hi: number): NeutralInstr[] => [
     get(local),
     c(lo),
     { op: "i32.ge_u" },
@@ -42,7 +43,7 @@ function buildFinalSigmaScans(o: {
     { op: "i32.le_u" },
     { op: "i32.and" },
   ];
-  const combineSurrogates = (highLocal: number, lowLocal: number): Instr[] => [
+  const combineSurrogates = (highLocal: number, lowLocal: number): NeutralInstr[] => [
     get(highLocal),
     c(0xd800),
     { op: "i32.sub" },
@@ -56,7 +57,7 @@ function buildFinalSigmaScans(o: {
     { op: "i32.add" },
     set(o.CP),
   ];
-  const scanPreviousCased = (): Instr[] => [
+  const scanPreviousCased = (): NeutralInstr[] => [
     c(0),
     set(o.PREVCASED),
     get(o.I),
@@ -115,7 +116,7 @@ function buildFinalSigmaScans(o: {
       ],
     },
   ];
-  const scanNextCased = (): Instr[] => [
+  const scanNextCased = (): NeutralInstr[] => [
     c(0),
     set(o.NEXTCASED),
     get(o.I),
@@ -201,15 +202,15 @@ function buildAsciiFastPath(o: {
   /** true for `toLowerCase` (fold `A-Z` +32), false for `toUpperCase` (fold `a-z` -32). */
   toLower: boolean;
   /** Emits the source code unit at an instruction-computed index. */
-  srcChar: (idxLocal: number) => Instr[];
+  srcChar: (idxLocal: number) => NeutralInstr[];
   LEN: number;
   I: number;
   CH: number;
   OUTARR: number;
-}): Instr[] {
-  const get = (index: number): Instr => ({ op: "local.get", index });
-  const set = (index: number): Instr => ({ op: "local.set", index });
-  const c = (value: number): Instr => ({ op: "i32.const", value });
+}): NeutralInstr[] {
+  const get = (index: number): PlainInstr => ({ op: "local.get", index });
+  const set = (index: number): PlainInstr => ({ op: "local.set", index });
+  const c = (value: number): PlainInstr => ({ op: "i32.const", value });
   const lo = o.toLower ? 65 : 97;
   const hi = o.toLower ? 90 : 122;
   const delta = o.toLower ? 32 : -32;
@@ -220,7 +221,7 @@ function buildAsciiFastPath(o: {
       blockType: { kind: "empty" },
       body: [
         get(o.LEN),
-        { op: "array.new_default", typeIdx: o.strDataTypeIdx },
+        { op: "sequence.new_default", type: o.strDataTypeIdx },
         set(o.OUTARR),
         c(0),
         set(o.I),
@@ -257,7 +258,7 @@ function buildAsciiFastPath(o: {
                   then: [get(o.CH), c(delta), { op: "i32.add" }],
                   else: [get(o.CH)],
                 },
-                { op: "array.set", typeIdx: o.strDataTypeIdx },
+                { op: "sequence.set", type: o.strDataTypeIdx },
                 get(o.I),
                 c(1),
                 { op: "i32.add" },
@@ -271,7 +272,7 @@ function buildAsciiFastPath(o: {
         get(o.LEN),
         c(0),
         get(o.OUTARR),
-        { op: "struct.new", typeIdx: o.strTypeIdx },
+        { op: "record.new", type: o.strTypeIdx },
         { op: "return" },
       ],
     },
@@ -316,26 +317,26 @@ const S = 0,
   NEXTCASED = 20,
   CASED = 21,
   IGNORABLE = 22;
-const get = (i: number): Instr => ({ op: "local.get", index: i });
-const set = (i: number): Instr => ({ op: "local.set", index: i });
-const tee = (i: number): Instr => ({ op: "local.tee", index: i });
-const c = (value: number): Instr => ({ op: "i32.const", value });
+const get = (i: number): PlainInstr => ({ op: "local.get", index: i });
+const set = (i: number): PlainInstr => ({ op: "local.set", index: i });
+const tee = (i: number): PlainInstr => ({ op: "local.tee", index: i });
+const c = (value: number): PlainInstr => ({ op: "i32.const", value });
 
 function caseOperations({ strDataTypeIdx, i32ArrTypeIdx, simpleIdx, sigma }: CaseBindings) {
-  const specGet = (idxInstrs: Instr[]): Instr[] => [
+  const specGet = (idxInstrs: NeutralInstr[]): NeutralInstr[] => [
     get(SPEC),
     ...idxInstrs,
-    { op: "array.get", typeIdx: i32ArrTypeIdx },
+    { op: "sequence.get", type: i32ArrTypeIdx },
   ];
   // Source code unit at an instruction-computed index (i16, unsigned).
-  const srcCharAt = (idxInstrs: Instr[]): Instr[] => [
+  const srcCharAt = (idxInstrs: NeutralInstr[]): NeutralInstr[] => [
     get(DATA),
     get(OFF),
     ...idxInstrs,
     { op: "i32.add" },
-    { op: "array.get_u", typeIdx: strDataTypeIdx },
+    { op: "sequence.get_unsigned", type: strDataTypeIdx },
   ];
-  const srcChar = (idxLocal: number): Instr[] => srcCharAt([get(idxLocal)]);
+  const srcChar = (idxLocal: number): NeutralInstr[] => srcCharAt([get(idxLocal)]);
   const scans =
     sigma &&
     buildFinalSigmaScans({
@@ -351,10 +352,10 @@ function caseOperations({ strDataTypeIdx, i32ArrTypeIdx, simpleIdx, sigma }: Cas
       CASED,
       IGNORABLE,
     });
-  const simpleMapped = (): Instr[] => [get(CH), get(RUNS), { op: "call", funcIdx: simpleIdx }];
+  const simpleMapped = (): NeutralInstr[] => [get(CH), get(RUNS), { op: "call", funcIdx: simpleIdx }];
   const finalSigmaMapped =
     scans &&
-    ((): Instr[] => [
+    ((): NeutralInstr[] => [
       ...scans.scanPreviousCased(),
       ...scans.scanNextCased(),
       get(PREVCASED),
@@ -371,7 +372,7 @@ function caseOperations({ strDataTypeIdx, i32ArrTypeIdx, simpleIdx, sigma }: Cas
   // Find special entry index for ch (linear scan over specN entries of 5 i32);
   // sets SPECHIT = base index (entry*5) or -1. Special tables are tiny
   // (≤102), a linear scan is fine and avoids a second binary search.
-  const findSpecial = (): Instr[] => [
+  const findSpecial = (): NeutralInstr[] => [
     c(-1),
     set(SPECHIT),
     c(0),
@@ -427,7 +428,7 @@ function writeMappedUnits(
   strDataTypeIdx: number,
   simpleIdx: number,
   ASTRAL: number,
-): Instr[] {
+): NeutralInstr[] {
   const { srcChar, srcCharAt, specGet, findSpecial, simpleMapped, finalSigmaMapped } = ops;
   const AFLAG = ASTRAL + 1,
     ACP = ASTRAL + 2,
@@ -484,7 +485,7 @@ function writeMappedUnits(
                         get(OUTARR),
                         get(M),
                         ...specGet([get(SPECBASE), c(2), { op: "i32.add" }, get(OUTLEN), { op: "i32.add" }]),
-                        { op: "array.set", typeIdx: strDataTypeIdx },
+                        { op: "sequence.set", type: strDataTypeIdx },
                         get(M),
                         c(1),
                         { op: "i32.add" },
@@ -567,7 +568,7 @@ function writeMappedUnits(
                     { op: "i32.shr_u" },
                     c(0xd800),
                     { op: "i32.add" },
-                    { op: "array.set", typeIdx: strDataTypeIdx },
+                    { op: "sequence.set", type: strDataTypeIdx },
                     get(OUTARR),
                     get(M),
                     c(1),
@@ -577,7 +578,7 @@ function writeMappedUnits(
                     { op: "i32.and" },
                     c(0xdc00),
                     { op: "i32.add" },
-                    { op: "array.set", typeIdx: strDataTypeIdx },
+                    { op: "sequence.set", type: strDataTypeIdx },
                     get(M),
                     c(2),
                     { op: "i32.add" },
@@ -597,16 +598,16 @@ function writeMappedUnits(
                       ? [
                           get(CH),
                           c(0x03a3),
-                          { op: "i32.eq" } as Instr,
+                          { op: "i32.eq" } as NeutralInstr,
                           {
                             op: "if",
                             blockType: { kind: "val", type: i32 },
                             then: finalSigmaMapped(),
                             else: simpleMapped(),
-                          } as Instr,
+                          } as NeutralInstr,
                         ]
                       : simpleMapped()),
-                    { op: "array.set", typeIdx: strDataTypeIdx },
+                    { op: "sequence.set", type: strDataTypeIdx },
                     get(M),
                     c(1),
                     { op: "i32.add" },
@@ -628,7 +629,7 @@ function writeMappedUnits(
 }
 
 /** Full Unicode case conversion of a UTF-16 string, including expansions and final sigma. */
-export function buildStringCaseDefinition(bindings: CaseBindings): { locals: LocalDef[]; body: Instr[] } {
+export function buildStringCaseDefinition(bindings: CaseBindings): { locals: LocalDef[]; body: NeutralInstr[] } {
   const {
     strTypeIdx,
     strDataTypeIdx,
@@ -647,10 +648,10 @@ export function buildStringCaseDefinition(bindings: CaseBindings): { locals: Loc
   const ASTRAL = finalSigma ? 23 : 21;
   const ops = caseOperations(bindings);
   const { srcChar, specGet, findSpecial } = ops;
-  const flattenPrelude: Instr[] =
+  const flattenPrelude: NeutralInstr[] =
     flattenIdx === undefined
-      ? [get(S), { op: "ref.cast", typeIdx: strTypeIdx }, set(FS)]
-      : [get(S), { op: "call", funcIdx: flattenIdx }, { op: "ref.cast", typeIdx: strTypeIdx }, set(FS)];
+      ? [get(S), { op: "object.as", type: strTypeIdx }, set(FS)]
+      : [get(S), { op: "call", funcIdx: flattenIdx }, { op: "object.as", type: strTypeIdx }, set(FS)];
 
   // (#3900) ASCII fast path. One fused scan+map pass over the flattened
   // backing array: while every code unit is < 0x80 we write the ASCII-folded
@@ -675,17 +676,17 @@ export function buildStringCaseDefinition(bindings: CaseBindings): { locals: Loc
     OUTARR,
   });
 
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     ...flattenPrelude,
     // len = fs.len ; sOff = fs.off ; srcData = fs.data
     get(FS),
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: strTypeIdx, field: 0 },
     set(LEN),
     get(FS),
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: strTypeIdx, field: 1 },
     set(OFF),
     get(FS),
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
+    { op: "record.get", type: strTypeIdx, field: 2 },
     set(DATA),
     ...asciiFastPath,
     // ── full Unicode path ──
@@ -697,7 +698,7 @@ export function buildStringCaseDefinition(bindings: CaseBindings): { locals: Loc
     set(ASTRAL),
     { op: "global.get", index: specGlobal },
     tee(SPEC),
-    { op: "array.len" },
+    { op: "sequence.length" },
     c(5),
     { op: "i32.div_u" },
     set(SPECN),
@@ -707,7 +708,7 @@ export function buildStringCaseDefinition(bindings: CaseBindings): { locals: Loc
           set(CASED),
           { op: "global.get", index: sigma.ignorableGlobal },
           set(IGNORABLE),
-        ] as Instr[])
+        ] as NeutralInstr[])
       : []),
     // ── pass 1: outLen ──
     c(0),
@@ -753,14 +754,14 @@ export function buildStringCaseDefinition(bindings: CaseBindings): { locals: Loc
     },
     // outArr = array.new_default(outLen)
     get(OUTLEN),
-    { op: "array.new_default", typeIdx: strDataTypeIdx },
+    { op: "sequence.new_default", type: strDataTypeIdx },
     set(OUTARR),
     ...writeMappedUnits(ops, strDataTypeIdx, simpleIdx, ASTRAL),
     // return struct.new(outLen=M, off=0, outArr)
     get(M),
     c(0),
     get(OUTARR),
-    { op: "struct.new", typeIdx: strTypeIdx },
+    { op: "record.new", type: strTypeIdx },
   ];
   return {
     locals: [

@@ -4,37 +4,38 @@
  * component a position in `DATE_COMPONENTS`. Local time is UTC, as for every native Date (`date-parse-native.ts`):
  * no realm holds a time-zone capability, so LocalTime is the identity and the offset is 0.
  */
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { DATE_COMPONENTS, type DateComponent } from "../../../shared/contracts/date-components.js";
 import { emitPackedMmdd, emitPackedYear } from "./date-calendar-bodies.js";
 
 const MS_PER_DAY = 86_400_000n;
 const [TIME, COMPONENT, MS, DAYS, PACKED, YEAR] = [0, 1, 2, 3, 4, 5];
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const i64 = (value: bigint): Instr => ({ op: "i64.const", value });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const i64 = (value: bigint): PlainInstr => ({ op: "i64.const", value });
 
 /** The civil date of the time's day, packed (`buildDateCivilFromDays`). */
-const civil = (civilFromDays: FuncHandle): Instr[] => [get(DAYS), { op: "call", funcIdx: civilFromDays }];
+const civil = (civilFromDays: FuncHandle): NeutralInstr[] => [get(DAYS), { op: "call", funcIdx: civilFromDays }];
 
 /** The month (1-12) and day (1-31) of the civil date, packed `month * 100 + day`. */
-function monthDay(civilFromDays: FuncHandle): Instr[] {
+function monthDay(civilFromDays: FuncHandle): NeutralInstr[] {
   const out = civil(civilFromDays);
   emitPackedMmdd(out, PACKED, YEAR);
   return out;
 }
 
 /** `(ms / unit) % modulus` of the time within its day. */
-const ofDay = (unit: bigint, modulus?: bigint): Instr[] => [
+const ofDay = (unit: bigint, modulus?: bigint): NeutralInstr[] => [
   get(MS),
   i64(unit),
   { op: "i64.div_s" },
-  ...(modulus === undefined ? [] : [i64(modulus), { op: "i64.rem_s" } as Instr]),
+  ...(modulus === undefined ? [] : [i64(modulus), { op: "i64.rem_s" } as NeutralInstr]),
 ];
 
 /** Each component's i64 value, over the time's day number in DAYS and its time within the day in MS. */
-function componentValue(component: DateComponent, civilFromDays: FuncHandle): Instr[] {
+function componentValue(component: DateComponent, civilFromDays: FuncHandle): NeutralInstr[] {
   switch (component) {
     case "year": {
       const out = civil(civilFromDays);
@@ -61,7 +62,10 @@ function componentValue(component: DateComponent, civilFromDays: FuncHandle): In
   }
 }
 
-export function buildDateComponent(civilFromDays: FuncHandle): { readonly locals: LocalDef[]; readonly body: Instr[] } {
+export function buildDateComponent(civilFromDays: FuncHandle): {
+  readonly locals: LocalDef[];
+  readonly body: NeutralInstr[];
+} {
   return {
     locals: [
       { name: "ms", type: { kind: "i64" } },
@@ -96,7 +100,7 @@ export function buildDateComponent(civilFromDays: FuncHandle): { readonly locals
       { op: "i64.mul" },
       { op: "i64.sub" },
       set(MS),
-      ...DATE_COMPONENTS.flatMap((component, index): Instr[] => [
+      ...DATE_COMPONENTS.flatMap((component, index): NeutralInstr[] => [
         get(COMPONENT),
         { op: "i32.const", value: index },
         { op: "i32.eq" },

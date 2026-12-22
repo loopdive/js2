@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { gcFragment } from "../wasm/physical/neutral-to-gc.js";
 import { buildJsonParseBodies, createJsonParseCursorType } from "../runtime/wasmgc/values/json-parse-bodies.js";
 /**
  * Pure-Wasm dynamic JSON codec for standalone / WASI targets — #1599 Phase 2
@@ -2086,7 +2087,7 @@ export function emitJsonParseText(ctx: CodegenContext): number {
     flattenIdx,
     valueFuncIdx,
     strParseFuncIdx,
-    throwSyntaxError,
+    throwSyntaxError: (message) => gcFragment(throwSyntaxError(message)),
   });
   pushDefinedFunc(ctx, valueFuncIdx, {
     name: "__json_parse_value",

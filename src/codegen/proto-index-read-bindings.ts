@@ -2,6 +2,7 @@
 import type { Instr } from "../ir/types.js";
 import { buildProtoIndexRead, type ProtoIndexReadBinding } from "../runtime/wasmgc/values/object-get-arms.js";
 import type { CodegenContext } from "./context/types.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 const PROTOIDX_GET_R = "__protoidx_get_r";
 const PROTOIDX_GET_K = "__protoidx_get_k";
@@ -21,7 +22,8 @@ export function protoIndexRecvGetMissInstrs(
   keyLocal: number,
   accessorRecvLocal?: number,
 ): Instr[] | undefined {
-  return buildProtoIndexRead(captureProtoIndexReadBinding(ctx, recvLocal, keyLocal, accessorRecvLocal));
+  const read = buildProtoIndexRead(captureProtoIndexReadBinding(ctx, recvLocal, keyLocal, accessorRecvLocal));
+  return read && neutralToGc(read);
 }
 
 export function captureProtoIndexReadBinding(

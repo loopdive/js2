@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { I31_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
+import { SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import { signedNumberComparison } from "../../../shared/contracts/dynamic-operator-helpers.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -181,13 +181,13 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage>(
               const comparison = signedComparison(ops[i + 1], ops[i + 2]);
               out.push(
                 input,
-                { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+                { op: "ref.test", typeIdx: SMALL_INTEGER },
                 {
                   op: "if",
                   blockType: comparison ? { kind: "val", type: { kind: "i32" } } : op.blockType,
                   then: [
                     input,
-                    { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
+                    { op: "ref.cast", typeIdx: SMALL_INTEGER },
                     { op: "i31.get_s" },
                     ...(comparison ?? [{ op: "f64.convert_i32_s" } as const]),
                   ],

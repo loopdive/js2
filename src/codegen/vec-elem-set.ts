@@ -38,6 +38,7 @@ import { f64HolesActive } from "./vec-f64-hole-presence.js";
 import { HOLE_F64_BITS } from "./value-tags.js";
 
 import { VEC_ELEM_SET_PREFIX } from "../shared/contracts/vector-store-helper.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 export const VEC_NEW_SIZED_PREFIX = "__vec_new_sized_";
 export const HOLEY_ARRAY_NEW = "__holey_array_new";
 
@@ -218,7 +219,7 @@ export function ensureVecElemSet(ctx: CodegenContext, vecTypeIdx: number): numbe
     name,
     typeIdx: sigIdx,
     locals,
-    body,
+    body: neutralToGc(body),
     exported: false,
   };
   pushDefinedFunc(ctx, funcIdx, fn);

@@ -22,11 +22,12 @@ import { buildInstallableClosureReceiver } from "../../runtime/wasmgc/values/clo
 import type { Instr } from "../../ir/types.js";
 import { ensureAnyValueType, undefinedSingletonActive } from "../any-helpers.js";
 import type { CodegenContext } from "../context/types.js";
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 
 /** The externref to install for the thisArg held in `localIdx`. */
 export function installableReceiverInstrs(ctx: CodegenContext, localIdx: number): Instr[] {
-  if (!undefinedSingletonActive(ctx)) return buildInstallableClosureReceiver(localIdx);
+  if (!undefinedSingletonActive(ctx)) return neutralToGc(buildInstallableClosureReceiver(localIdx));
   if (ctx.anyValueTypeIdx < 0) ensureAnyValueType(ctx);
   const t = ctx.anyValueTypeIdx;
-  return buildInstallableClosureReceiver(localIdx, t < 0 ? undefined : t);
+  return neutralToGc(buildInstallableClosureReceiver(localIdx, t < 0 ? undefined : t));
 }

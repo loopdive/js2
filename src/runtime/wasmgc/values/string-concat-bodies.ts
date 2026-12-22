@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { FuncHandle, Instr, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Already resolved index spaces, not resource-admission authority. */
 export interface StringConcatLayout {
@@ -19,7 +20,7 @@ export interface StringBatchedConcatResources {
   readonly flattenIdx: FuncHandle;
   readonly concatIdx: FuncHandle;
   /** One independently produced literal sequence per original null guard. */
-  readonly undefinedLiterals: readonly (readonly Instr[])[];
+  readonly undefinedLiterals: readonly (readonly NeutralInstr[])[];
 }
 
 const FLAT_CONCAT_LIMIT = 64;
@@ -28,21 +29,21 @@ const FLAT_CONCAT_LIMIT = 64;
 export function buildStringConcatDefinition(
   layout: StringConcatLayout,
   resources: StringConcatResources,
-): { locals: LocalDef[]; body: Instr[] } {
+): { locals: LocalDef[]; body: NeutralInstr[] } {
   const { strTypeIdx, strDataTypeIdx, anyStrTypeIdx, consStrTypeIdx } = layout;
   const { flattenIdx, emptyIdentity } = resources;
   const strRef: ValType = { kind: "ref", typeIdx: anyStrTypeIdx };
   // params: a(0), b(1)
   // locals: lenA(2), lenB(3), newLen(4), newArr(5), flatA(6), flatB(7)
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     // lenA = a.len (field 0 of AnyString)
     { op: "local.get", index: 0 },
-    { op: "struct.get", typeIdx: anyStrTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: anyStrTypeIdx, field: 0 },
     { op: "local.set", index: 2 }, // lenA
 
     // lenB = b.len (field 0 of AnyString)
     { op: "local.get", index: 1 },
-    { op: "struct.get", typeIdx: anyStrTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: anyStrTypeIdx, field: 0 },
     { op: "local.set", index: 3 }, // lenB
 
     // Empty strings are the identity element for concatenation. Returning
@@ -87,7 +88,7 @@ export function buildStringConcatDefinition(
         { op: "local.get", index: 4 }, // len = newLen
         { op: "local.get", index: 0 }, // left = a
         { op: "local.get", index: 1 }, // right = b
-        { op: "struct.new", typeIdx: consStrTypeIdx },
+        { op: "record.new", type: consStrTypeIdx },
       ],
       else: [
         // Short string: flatten both sides and copy
@@ -103,49 +104,49 @@ export function buildStringConcatDefinition(
 
         // newArr = array.new_default(newLen)
         { op: "local.get", index: 4 },
-        { op: "array.new_default", typeIdx: strDataTypeIdx },
+        { op: "sequence.new_default", type: strDataTypeIdx },
         { op: "local.set", index: 5 },
 
         // array.copy(newArr, 0, flatA.data, flatA.off, lenA)
         { op: "local.get", index: 5 }, // dst
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "i32.const", value: 0 }, // dstOffset
         { op: "local.get", index: 6 }, // flatA
-        { op: "ref.as_non_null" },
-        { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 }, // flatA.data
+        { op: "object.non_null" },
+        { op: "record.get", type: strTypeIdx, field: 2 }, // flatA.data
         { op: "local.get", index: 6 }, // flatA
-        { op: "ref.as_non_null" },
-        { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 }, // flatA.off
+        { op: "object.non_null" },
+        { op: "record.get", type: strTypeIdx, field: 1 }, // flatA.off
         { op: "local.get", index: 2 }, // lenA
         {
-          op: "array.copy",
-          dstTypeIdx: strDataTypeIdx,
-          srcTypeIdx: strDataTypeIdx,
+          op: "sequence.copy",
+          to: strDataTypeIdx,
+          from: strDataTypeIdx,
         },
 
         // array.copy(newArr, lenA, flatB.data, flatB.off, lenB)
         { op: "local.get", index: 5 }, // dst
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "local.get", index: 2 }, // dstOffset = lenA
         { op: "local.get", index: 7 }, // flatB
-        { op: "ref.as_non_null" },
-        { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 }, // flatB.data
+        { op: "object.non_null" },
+        { op: "record.get", type: strTypeIdx, field: 2 }, // flatB.data
         { op: "local.get", index: 7 }, // flatB
-        { op: "ref.as_non_null" },
-        { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 }, // flatB.off
+        { op: "object.non_null" },
+        { op: "record.get", type: strTypeIdx, field: 1 }, // flatB.off
         { op: "local.get", index: 3 }, // lenB
         {
-          op: "array.copy",
-          dstTypeIdx: strDataTypeIdx,
-          srcTypeIdx: strDataTypeIdx,
+          op: "sequence.copy",
+          to: strDataTypeIdx,
+          from: strDataTypeIdx,
         },
 
         // result = struct.new $NativeString(newLen, 0, newArr)
         { op: "local.get", index: 4 }, // len = newLen
         { op: "i32.const", value: 0 }, // off = 0
         { op: "local.get", index: 5 }, // data = newArr
-        { op: "ref.as_non_null" },
-        { op: "struct.new", typeIdx: strTypeIdx },
+        { op: "object.non_null" },
+        { op: "record.new", type: strTypeIdx },
       ],
     },
   ];
@@ -168,7 +169,7 @@ export function buildStringBatchedConcatDefinition(
   layout: Pick<StringConcatLayout, "strTypeIdx" | "strDataTypeIdx" | "anyStrTypeIdx">,
   arity: number,
   resources: StringBatchedConcatResources,
-): { locals: LocalDef[]; body: Instr[] } {
+): { locals: LocalDef[]; body: NeutralInstr[] } {
   if (!Number.isInteger(arity) || arity < 2 || resources.undefinedLiterals.length !== arity)
     throw new Error("native batched concat: literal population must match arity");
   for (let index = 0; index < arity; index++)
@@ -182,7 +183,7 @@ export function buildStringBatchedConcatDefinition(
   const totalLenLocal = arity;
   const outputLocal = arity + 1;
   const offsetLocal = arity + 2;
-  const body: Instr[] = [];
+  const body: NeutralInstr[] = [];
   // (#4394) Null-carrier ToString guard. A statically-string-typed operand can
   // carry the null $AnyString sentinel at runtime — the JS `undefined` of a
   // missing property/param that flowed through a string-typed slot (the #3548
@@ -194,7 +195,7 @@ export function buildStringBatchedConcatDefinition(
   for (let index = 0; index < arity; index++) {
     body.push(
       { op: "local.get", index },
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       {
         op: "if",
         blockType: { kind: "empty" },
@@ -204,7 +205,7 @@ export function buildStringBatchedConcatDefinition(
   }
   body.push({ op: "i32.const", value: 0 });
   for (let index = 0; index < arity; index++) {
-    body.push({ op: "local.get", index }, { op: "struct.get", typeIdx: anyStrTypeIdx, fieldIdx: 0 }, { op: "i32.add" });
+    body.push({ op: "local.get", index }, { op: "record.get", type: anyStrTypeIdx, field: 0 }, { op: "i32.add" });
   }
   body.push(
     { op: "local.tee", index: totalLenLocal },
@@ -212,11 +213,11 @@ export function buildStringBatchedConcatDefinition(
     { op: "i32.lt_u" },
   );
 
-  const flatArm: Instr[] = [];
+  const flatArm: NeutralInstr[] = [];
   for (let index = 0; index < arity; index++) {
     flatArm.push(
       { op: "local.get", index },
-      { op: "ref.test", typeIdx: strTypeIdx },
+      { op: "object.is", type: strTypeIdx },
       { op: "i32.eqz" },
       {
         op: "if",
@@ -231,7 +232,7 @@ export function buildStringBatchedConcatDefinition(
   }
   flatArm.push(
     { op: "local.get", index: totalLenLocal },
-    { op: "array.new_default", typeIdx: strDataTypeIdx },
+    { op: "sequence.new_default", type: strDataTypeIdx },
     { op: "local.set", index: outputLocal },
     { op: "i32.const", value: 0 },
     { op: "local.set", index: offsetLocal },
@@ -239,23 +240,23 @@ export function buildStringBatchedConcatDefinition(
   for (let index = 0; index < arity; index++) {
     flatArm.push(
       { op: "local.get", index: outputLocal },
-      { op: "ref.as_non_null" },
+      { op: "object.non_null" },
       { op: "local.get", index: offsetLocal },
       { op: "local.get", index },
-      { op: "ref.cast", typeIdx: strTypeIdx },
-      { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
+      { op: "object.as", type: strTypeIdx },
+      { op: "record.get", type: strTypeIdx, field: 2 },
       { op: "local.get", index },
-      { op: "ref.cast", typeIdx: strTypeIdx },
-      { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
+      { op: "object.as", type: strTypeIdx },
+      { op: "record.get", type: strTypeIdx, field: 1 },
       { op: "local.get", index },
-      { op: "struct.get", typeIdx: anyStrTypeIdx, fieldIdx: 0 },
-      { op: "array.copy", dstTypeIdx: strDataTypeIdx, srcTypeIdx: strDataTypeIdx },
+      { op: "record.get", type: anyStrTypeIdx, field: 0 },
+      { op: "sequence.copy", to: strDataTypeIdx, from: strDataTypeIdx },
     );
     if (index + 1 < arity) {
       flatArm.push(
         { op: "local.get", index: offsetLocal },
         { op: "local.get", index },
-        { op: "struct.get", typeIdx: anyStrTypeIdx, fieldIdx: 0 },
+        { op: "record.get", type: anyStrTypeIdx, field: 0 },
         { op: "i32.add" },
         { op: "local.set", index: offsetLocal },
       );
@@ -265,13 +266,13 @@ export function buildStringBatchedConcatDefinition(
     { op: "local.get", index: totalLenLocal },
     { op: "i32.const", value: 0 },
     { op: "local.get", index: outputLocal },
-    { op: "ref.as_non_null" },
-    { op: "struct.new", typeIdx: strTypeIdx },
+    { op: "object.non_null" },
+    { op: "record.new", type: strTypeIdx },
   );
 
   // Preserve the exact existing left-associated concat/rope behaviour for
   // longer results. Only the short-string allocation path changes.
-  const pairwiseArm: Instr[] = [
+  const pairwiseArm: NeutralInstr[] = [
     { op: "local.get", index: 0 },
     { op: "local.get", index: 1 },
     { op: "call", funcIdx: concatIdx },

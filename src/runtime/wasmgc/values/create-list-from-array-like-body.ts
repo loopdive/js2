@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ArgumentVectorLayout } from "./argument-vector-bodies.js";
 
 /** Semantic dependencies only. Coordinates do not authenticate resource ownership.
@@ -17,8 +18,8 @@ export interface CreateListFromArrayLikeBindings {
   readonly push: FuncHandle;
   readonly typeError: FuncHandle;
   readonly exceptionTag: number;
-  readonly lengthKey: readonly Instr[];
-  readonly errorMessage: readonly Instr[];
+  readonly lengthKey: readonly NeutralInstr[];
+  readonly errorMessage: readonly NeutralInstr[];
   readonly isPropertyKey?: FuncHandle;
 }
 export type CreateListElementTypes = "all" | "property-key";
@@ -45,7 +46,7 @@ export function captureInvokerVector(input: unknown): ArgumentVectorLayout {
   };
 }
 /** Clone plain instruction data recursively, rejecting nested accessors, cycles and holes. */
-export function cloneInvokerOperand(input: unknown, key: string): Instr[] {
+export function cloneInvokerOperand(input: unknown, key: string): NeutralInstr[] {
   const active = new Set<object>();
   const clone = (value: unknown): unknown => {
     if (value === null || ["string", "number", "boolean", "bigint"].includes(typeof value)) return value;
@@ -82,7 +83,7 @@ export function cloneInvokerOperand(input: unknown, key: string): Instr[] {
   if (!Array.isArray(result) || result.length === 0) fail("missing operand " + key);
   for (const instruction of result)
     if (typeof invokerBodyOwnData(instruction, "op") !== "string") fail("invalid instruction " + key);
-  return result as Instr[];
+  return result as NeutralInstr[];
 }
 
 /** ECMA-262 2026 §7.3.19. Parameter 0 is obj; result is the authentic (ref V).
@@ -92,7 +93,7 @@ export function cloneInvokerOperand(input: unknown, key: string): Instr[] {
 export function buildCreateListFromArrayLikeDefinition(
   input: CreateListFromArrayLikeBindings,
   elementTypes: CreateListElementTypes = "all",
-): { locals: LocalDef[]; body: Instr[] } {
+): { locals: LocalDef[]; body: NeutralInstr[] } {
   if (elementTypes !== "all" && elementTypes !== "property-key") throw new Error("CreateList body: unknown mode");
   const roles = [
     "isObject",
@@ -115,7 +116,7 @@ export function buildCreateListFromArrayLikeDefinition(
     propertyField || elementTypes === "property-key"
       ? invokerBodyCoordinate(invokerBodyOwnData(input, "isPropertyKey"), "isPropertyKey")
       : undefined;
-  const error = (): Instr[] => [
+  const error = (): NeutralInstr[] => [
     ...cloneInvokerOperand(errorMessage, "errorMessage"),
     { op: "call", funcIdx: d.typeError },
     { op: "throw", tagIdx: d.exceptionTag },
@@ -166,7 +167,7 @@ export function buildCreateListFromArrayLikeDefinition(
                     { op: "call", funcIdx: isPropertyKey! },
                     { op: "i32.eqz" },
                     { op: "if", blockType: { kind: "empty" }, then: error() },
-                  ] as Instr[])
+                  ] as NeutralInstr[])
                 : []),
               { op: "local.get", index: 3 },
               { op: "local.get", index: 4 },
@@ -181,8 +182,8 @@ export function buildCreateListFromArrayLikeDefinition(
         ],
       },
       { op: "local.get", index: 3 },
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: vector.objVecTypeIdx },
+      { op: "value.to_object" },
+      { op: "object.as", type: vector.objVecTypeIdx },
     ],
   };
 }

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 
 export const C_TAB = 9;
 export const C_LF = 10;
@@ -47,11 +47,11 @@ export const C_LC_Z = 122;
  * the EN-QUAD..HAIR-SPACE range (U+2000–U+200A), NARROW/MEDIUM/IDEOGRAPHIC space.
  * Leaves i32 bool. Operand: the code unit is consumed via a local.
  */
-export function isWsBody(cLocal: number): Instr[] {
-  const get = (): Instr => ({ op: "local.get", index: cLocal });
-  const eq = (code: number): Instr[] => [get(), { op: "i32.const", value: code }, { op: "i32.eq" }];
+export function isWsBody(cLocal: number): NeutralInstr[] {
+  const get = (): PlainInstr => ({ op: "local.get", index: cLocal });
+  const eq = (code: number): NeutralInstr[] => [get(), { op: "i32.const", value: code }, { op: "i32.eq" }];
   // c >= lo && c <= hi  (the contiguous Zs run U+2000..U+200A).
-  const inRange = (lo: number, hi: number): Instr[] => [
+  const inRange = (lo: number, hi: number): NeutralInstr[] => [
     get(),
     { op: "i32.const", value: lo },
     { op: "i32.ge_u" },
@@ -103,15 +103,15 @@ export function emitInfinityExact(
   L_DATA: number,
   L_SIGN: number,
   strDataTypeIdx: number,
-): Instr[] {
+): NeutralInstr[] {
   const word = "Infinity";
-  const charChecks: Instr[] = [];
+  const charChecks: NeutralInstr[] = [];
   for (let k = 0; k < word.length; k++) {
     charChecks.push({ op: "local.get", index: L_DATA });
     charChecks.push({ op: "local.get", index: L_I });
     charChecks.push({ op: "i32.const", value: k });
     charChecks.push({ op: "i32.add" });
-    charChecks.push({ op: "array.get_u", typeIdx: strDataTypeIdx });
+    charChecks.push({ op: "sequence.get_unsigned", type: strDataTypeIdx });
     charChecks.push({ op: "i32.const", value: word.charCodeAt(k) });
     charChecks.push({ op: "i32.eq" });
     if (k > 0) charChecks.push({ op: "i32.and" });
@@ -161,18 +161,18 @@ export function emitRadixPrefixParse(
   L_RESULT: number,
   L_SAW: number,
   strDataTypeIdx: number,
-): Instr[] {
+): NeutralInstr[] {
   // Build a single prefix arm. Self-conditioned: it reads data[i+1] and uses
   // the (== lc || == uc) test as its own `if` condition, so multiple arms can
   // be sequenced inside the shared `0`-prefix guard — a non-matching arm is a
   // no-op and control falls through to the next arm.
-  const buildArm = (lc: number, uc: number, radix: number): Instr[] => [
+  const buildArm = (lc: number, uc: number, radix: number): NeutralInstr[] => [
     // second char is lc/uc?
     { op: "local.get", index: L_DATA },
     { op: "local.get", index: L_I },
     { op: "i32.const", value: 1 },
     { op: "i32.add" },
-    { op: "array.get_u", typeIdx: strDataTypeIdx },
+    { op: "sequence.get_unsigned", type: strDataTypeIdx },
     { op: "local.tee", index: L_C },
     { op: "i32.const", value: lc },
     { op: "i32.eq" },
@@ -218,9 +218,9 @@ export function emitRadixPrefixParse(
                 ...([
                   { op: "local.get", index: L_DATA },
                   { op: "local.get", index: L_I },
-                  { op: "array.get_u", typeIdx: strDataTypeIdx },
+                  { op: "sequence.get_unsigned", type: strDataTypeIdx },
                   { op: "local.set", index: L_C },
-                ] satisfies Instr[]),
+                ] satisfies NeutralInstr[]),
                 ...emitDigitValue(L_C, L_DIG),
                 // invalid digit or >= radix → NaN
                 { op: "local.get", index: L_DIG },
@@ -273,7 +273,7 @@ export function emitRadixPrefixParse(
     { op: "i32.and" },
     { op: "local.get", index: L_DATA },
     { op: "local.get", index: L_I },
-    { op: "array.get_u", typeIdx: strDataTypeIdx },
+    { op: "sequence.get_unsigned", type: strDataTypeIdx },
     { op: "i32.const", value: C_ZERO },
     { op: "i32.eq" },
     { op: "i32.and" },
@@ -296,19 +296,19 @@ export function emitInfinityCheck(
   L_C: number,
   L_SIGN: number,
   strDataTypeIdx: number,
-): Instr[] {
+): NeutralInstr[] {
   const word = "Infinity";
   // The array reads must be guarded by the length check FIRST — Wasm `i32.and`
   // does not short-circuit, so reading data[i+k] before confirming i+8<=len
   // would trap (array OOB). Structure: if (i+8<=len) { chained char compare; if
   // (allMatch) return sign*Infinity }.
-  const charChecks: Instr[] = [];
+  const charChecks: NeutralInstr[] = [];
   for (let k = 0; k < word.length; k++) {
     charChecks.push({ op: "local.get", index: L_DATA });
     charChecks.push({ op: "local.get", index: L_I });
     charChecks.push({ op: "i32.const", value: k });
     charChecks.push({ op: "i32.add" });
-    charChecks.push({ op: "array.get_u", typeIdx: strDataTypeIdx });
+    charChecks.push({ op: "sequence.get_unsigned", type: strDataTypeIdx });
     charChecks.push({ op: "i32.const", value: word.charCodeAt(k) });
     charChecks.push({ op: "i32.eq" });
     if (k > 0) charChecks.push({ op: "i32.and" });
@@ -349,8 +349,8 @@ export function emitExponent(
   L_EXP: number,
   L_EXPSIGN: number,
   strDataTypeIdx: number,
-  getC: Instr[],
-): Instr[] {
+  getC: NeutralInstr[],
+): NeutralInstr[] {
   return [
     { op: "local.get", index: L_I },
     { op: "local.get", index: L_LEN },
@@ -432,7 +432,7 @@ export function emitExponent(
                     { op: "br_if", depth: 1 },
                     { op: "local.get", index: L_DATA },
                     { op: "local.get", index: L_I },
-                    { op: "array.get_u", typeIdx: strDataTypeIdx },
+                    { op: "sequence.get_unsigned", type: strDataTypeIdx },
                     { op: "local.set", index: L_C },
                     { op: "local.get", index: L_C },
                     { op: "i32.const", value: C_ZERO },
@@ -470,7 +470,7 @@ export function emitExponent(
  * Map code unit in L_C to its digit value in L_DIG: '0'-'9' → 0-9,
  * 'A'-'Z'/'a'-'z' → 10-35, else -1.
  */
-export function emitDigitValue(L_C: number, L_DIG: number): Instr[] {
+export function emitDigitValue(L_C: number, L_DIG: number): NeutralInstr[] {
   return [
     { op: "i32.const", value: -1 },
     { op: "local.set", index: L_DIG },

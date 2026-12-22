@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../contracts/well-known-symbols.js";
 import { buildAccessorCall, type BuiltinFunctionPropertyOperands } from "./builtin-function-property-bodies.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
@@ -15,24 +16,24 @@ type Slots = Record<
   "writable" | "value" | "method" | "answer" | "length" | "newLength" | "lengthEntry" | "obj",
   number
 >;
-const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
+const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
 const empty = { kind: "empty" } as const;
-const f64 = (value: number): Instr => ({ op: "f64.const", value });
-const test = (index: number, typeIdx: number): Instr[] => [
+const f64 = (value: number): PlainInstr => ({ op: "f64.const", value });
+const test = (index: number, typeIdx: number): NeutralInstr[] => [
   get(index),
-  { op: "any.convert_extern" },
-  { op: "ref.test", typeIdx },
+  { op: "value.to_object" },
+  { op: "object.is", type: typeIdx },
 ];
 
 // OrdinaryToPrimitive with number hint. Re-read each method after any
 // observable effect. Unrepresented carriers must not become NaN.
-function convert(d: RealmArrayOperands, l: Slots): Instr[] {
+function convert(d: RealmArrayOperands, l: Slots): NeutralInstr[] {
   const k = d.kernel;
   if (k.boxFamilySymbol === undefined) return [{ op: "unreachable" }];
-  const lookup = (key: Instr[]) => kernelGetInto(d.read, [get(l.value), ...key, get(l.value)], l.method);
-  const primitive = (): Instr[] => [
+  const lookup = (key: NeutralInstr[]) => kernelGetInto(d.read, [get(l.value), ...key, get(l.value)], l.method);
+  const primitive = (): NeutralInstr[] => [
     get(l.answer),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     ...buildClosureUndefinedTest(l.answer, d.anyValueTypeIdx),
     { op: "i32.or" },
     get(l.answer),
@@ -43,7 +44,7 @@ function convert(d: RealmArrayOperands, l: Slots): Instr[] {
     ...test(l.answer, d.anyStringTypeIdx),
     { op: "i32.or" },
   ];
-  const attempt = (name: string): Instr[] => [
+  const attempt = (name: string): NeutralInstr[] => [
     ...lookup(k.text(name)),
     get(l.method),
     call(k.match),
@@ -67,7 +68,7 @@ function convert(d: RealmArrayOperands, l: Slots): Instr[] {
   return [
     ...lookup([n(WELL_KNOWN_SYMBOL_IDS.toPrimitive), call(k.boxFamilySymbol)]),
     get(l.method),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     ...buildClosureUndefinedTest(l.method, d.anyValueTypeIdx),
     { op: "i32.or" },
     { op: "i32.eqz" },
@@ -104,7 +105,7 @@ function convert(d: RealmArrayOperands, l: Slots): Instr[] {
 
 // ArraySetLength compares ToUint32(value) with a fresh ToNumber(value).
 // The temporary length holds the first answer until both calls finish.
-export function objectLength(d: RealmArrayOperands, l: Slots): Instr[] {
+export function objectLength(d: RealmArrayOperands, l: Slots): NeutralInstr[] {
   if (!d.kernel.accessorCalls && !d.kernel.wrapperAllocation) return [{ op: "unreachable" }];
   return [
     ...test(l.value, d.objectTypeIdx),

@@ -34,6 +34,7 @@ import { emitThrowRangeError, emitThrowTypeError } from "./helpers.js";
 import { isStaticNaN, tryStaticToNumber } from "./misc.js";
 import { sourceOverridesMethodOnReceiver } from "./member-override-scan.js";
 import { objectCoercionPreservesDate } from "../object-ctor-primitive-receiver.js";
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 
 // ── Builtins ─────────────────────────────────────────────────────────
 
@@ -176,7 +177,7 @@ export function ensureDateCivilHelper(ctx: CodegenContext): number {
     name: "__date_civil_from_days",
     typeIdx: funcTypeIdx,
     locals,
-    body,
+    body: neutralToGc(body),
     exported: false,
   };
   pushDefinedFunc(ctx, funcIdx, func);
@@ -206,7 +207,7 @@ export function ensureDateDaysFromCivilHelper(ctx: CodegenContext): number {
     name: "__date_days_from_civil",
     typeIdx: funcTypeIdx,
     locals,
-    body,
+    body: neutralToGc(body),
     exported: false,
   });
 
@@ -1567,7 +1568,7 @@ function compileDateMethodCall(
       fctx.body.push({ op: "local.set", index: tempArg });
 
       const clipped = allocTempLocal(fctx, { kind: "i64" });
-      fctx.body.push(...storeDateTimeClip(dateTypeIdx, tempRef, tempArg, clipped));
+      fctx.body.push(...neutralToGc(storeDateTimeClip(dateTypeIdx, tempRef, tempArg, clipped)));
       releaseTempLocal(fctx, clipped);
       releaseTempLocal(fctx, tempArg);
     } else {

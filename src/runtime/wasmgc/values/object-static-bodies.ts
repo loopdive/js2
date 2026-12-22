@@ -5,7 +5,8 @@
  * primitive, the run-time abort for a kind the kernel does not serve) and taken ToPropertyKey, in the specification's
  * order; these bodies continue from there over the Property Descriptor record (`descriptor-record-bodies.ts`).
  */
-import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import { type NeutralInstr, type PlainInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import { argumentVectorEach, argumentVectorElement } from "./argument-vector-bodies.js";
 import {
   definePropertyOrThrow,
@@ -18,7 +19,6 @@ import {
 } from "./descriptor-record-bodies.js";
 import { CREATE_DATA_PROPERTY, type SourceObjectDefinition } from "./source-object-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
-import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import {
   abortAtPartialReceivers,
   eachOwnKey,
@@ -31,10 +31,10 @@ export interface ObjectStaticOperands extends DescriptorRecordOperands, OwnKeyWa
   readonly push: FuncHandle;
 }
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const n = (value: number): Instr => ({ op: "i32.const", value });
-const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
 const EXTERNREF = { kind: "externref" } as const;
 
 /** Only the array length descriptor has a complete non-throwing rejection path.
@@ -91,11 +91,11 @@ export function buildDescriptorsDefineDefinition(
   const [keys, list, index, key, field] = [2, 3, 4, 5, 6];
   const record = descriptorRecordLocals(7);
   const [word, value, getter, setter] = record.slots as [number, number, number, number];
-  const element = (offset: number): Instr[] =>
+  const element = (offset: number): NeutralInstr[] =>
     argumentVectorElement(d, [get(list)], offset ? [get(index), n(offset), { op: "i32.add" }] : [get(index)]);
-  const push = (value: Instr[]): Instr[] => [get(list), ...value, call(d.push)];
+  const push = (value: NeutralInstr[]): NeutralInstr[] => [get(list), ...value, call(d.push)];
   // Only the attribute word of [[GetOwnProperty]] decides: an absent key's word is 0, not enumerable.
-  const collect: Instr[] = [
+  const collect: NeutralInstr[] = [
     get(word),
     n(flags.enumerable),
     { op: "i32.and" },
@@ -111,11 +111,11 @@ export function buildDescriptorsDefineDefinition(
         ...push([get(value)]),
         ...push([get(getter)]),
         ...push([get(setter)]),
-        ...push([get(word), { op: "ref.i31" }, { op: "extern.convert_any" }]),
+        ...push([get(word), { op: "integer.box" }, { op: "value.from_object" }]),
       ],
     },
   ];
-  const apply: Instr[] = [
+  const apply: NeutralInstr[] = [
     ...element(0),
     set(key),
     ...element(1),
@@ -125,9 +125,9 @@ export function buildDescriptorsDefineDefinition(
     ...element(3),
     set(setter),
     ...element(4),
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
-    { op: "i31.get_s" },
+    { op: "value.to_object" },
+    { op: "object.as", type: SMALL_INTEGER },
+    { op: "integer.unbox" },
     set(word),
     ...definePropertyOrThrow(d, [get(0)], [get(key)], record.slots),
   ];
@@ -150,7 +150,7 @@ export function buildDescriptorsDefineDefinition(
 /** CreateDataProperty(the object in `object`, `name`, the value) through the descriptor pack's public define. */
 const dataField =
   (d: ObjectStaticOperands, defineOwn: FuncHandle, object: number) =>
-  (name: string, fieldValue: Instr[]): Instr[] => [
+  (name: string, fieldValue: NeutralInstr[]): NeutralInstr[] => [
     get(object),
     ...d.key(name),
     ...fieldValue,
@@ -187,7 +187,7 @@ export function buildDescriptorFieldsDefinition(
  */
 export function buildOwnDescriptorDefinition(
   d: ObjectStaticOperands,
-  create: readonly Instr[],
+  create: readonly NeutralInstr[],
   defineOwn: FuncHandle,
 ): SourceObjectDefinition {
   const [entryFlags, value, getter, setter, result] = [2, 3, 4, 5, 6];
@@ -237,7 +237,7 @@ const INTEGRITY_LOCALS: SourceObjectDefinition["locals"] = [
  * clears: `configurable`, and `writable` too where the level is frozen (an accessor has no `writable`). Zero where the
  * property already has that level.
  */
-const attributesAboveLevel = (): Instr[] => [
+const attributesAboveLevel = (): NeutralInstr[] => [
   get(INTEGRITY_KEYS.word),
   n(flags.configurable | flags.writable),
   n(flags.configurable),
@@ -251,7 +251,7 @@ export function buildTestIntegrityDefinition(
   d: IntegrityOperands & { readonly isExtensible: FuncHandle },
 ): SourceObjectDefinition {
   const object = [get(INTEGRITY_OBJECT)];
-  const returnFalse: Instr = { op: "if", blockType: { kind: "empty" }, then: [n(0), { op: "return" }] };
+  const returnFalse: NeutralInstr = { op: "if", blockType: { kind: "empty" }, then: [n(0), { op: "return" }] };
   return {
     locals: [...INTEGRITY_LOCALS],
     body: [
@@ -279,7 +279,7 @@ interface SetIntegrityOperands extends IntegrityOperands {
 export function buildSetIntegrityDefinition(d: SetIntegrityOperands): SourceObjectDefinition {
   const object = INTEGRITY_OBJECT;
   const { key, word } = INTEGRITY_KEYS;
-  const define: Instr[] = [
+  const define: NeutralInstr[] = [
     get(INTEGRITY_FROZEN),
     get(word),
     n(flags.accessor),
@@ -292,7 +292,7 @@ export function buildSetIntegrityDefinition(d: SetIntegrityOperands): SourceObje
       then: [
         get(object),
         get(key),
-        { op: "ref.null.extern" },
+        { op: "value.null" },
         { op: "f64.const", value: flags.configurableSpecified | flags.writableSpecified },
         call(d.defineData),
       ],
@@ -300,7 +300,7 @@ export function buildSetIntegrityDefinition(d: SetIntegrityOperands): SourceObje
     },
     { op: "drop" },
   ];
-  const visit: Instr[] = [...attributesAboveLevel(), { op: "if", blockType: { kind: "empty" }, then: define }];
+  const visit: NeutralInstr[] = [...attributesAboveLevel(), { op: "if", blockType: { kind: "empty" }, then: define }];
   return {
     locals: [...INTEGRITY_LOCALS],
     body: [

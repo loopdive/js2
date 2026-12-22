@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { isPrivatelyCopiedFrozenArray } from "../../../wasm/physical/owned-function-data.js";
+import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type { NativeResourceRecipe } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
@@ -51,7 +52,7 @@ interface Owner {
   readonly functions: readonly FunctionReservation[];
   readonly functionObjects: readonly FunctionReservation["object"][];
   filledDefinitions?: readonly LiveDefinition[];
-  definitions?: readonly ReturnType<typeof buildBigIntToNumberDefinition>[];
+  definitions?: readonly { locals: LocalDef[]; body: Instr[] }[];
   filled: boolean;
 }
 const owners = new WeakMap<NativeBigIntNumberReservations, Owner>();
@@ -235,12 +236,13 @@ function captureDependencies(input: NativeBigIntNumberDependencies): NativeBigIn
   auditPlan(d.bigintPlan);
   return Object.freeze(d) as unknown as NativeBigIntNumberDependencies;
 }
-function deriveDefinition(d: NativeBigIntNumberDependencies) {
-  return buildBigIntToNumberDefinition({
+function deriveDefinition(tx: PhysicalModuleReservations, d: NativeBigIntNumberDependencies) {
+  const { locals, body } = buildBigIntToNumberDefinition({
     narrow: d.bigint.type.typeIndex,
     limbs: d.bigint.limbs.typeIndex,
     wide: d.bigint.wide.typeIndex,
   });
+  return { locals, body: tx.storedBody(body) };
 }
 
 /** Authenticate the existing carrier issuer and full plan before allocating any slot. */
@@ -313,7 +315,7 @@ export function fillNativeBigIntNumberResources(
   if (tx.state !== "filling" || owner.filled) fail("invalid phase or duplicate canonical fill");
   const { bigint, bigintPlan } = owner.dependencies;
   requireCompletedNativeBigInt(tx, bigint, bigintPlan);
-  const definition = deriveDefinition(owner.dependencies);
+  const definition = deriveDefinition(tx, owner.dependencies);
   const definitions = Object.freeze([structuredClone(definition)]);
   tx.fillOwnedFunction(owner.functions[0]!, definition);
   owner.filledDefinitions = Object.freeze(captureLiveDefinitions(owner));
@@ -331,7 +333,7 @@ export function requireCompletedNativeBigIntNumber(
   const owner = owners.get(pack)!;
   if (!owner.filled) fail("missing canonical fill");
   requireCompletedNativeBigInt(tx, owner.dependencies.bigint, owner.dependencies.bigintPlan);
-  const canonical = deriveDefinition(owner.dependencies);
+  const canonical = deriveDefinition(tx, owner.dependencies);
   const live = captureLiveDefinitions(owner)[0]!;
   if (
     !owner.definitions ||

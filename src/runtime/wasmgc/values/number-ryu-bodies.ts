@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { RYU_I32 as I32, RYU_I64 as I64, type NativeRyuBody } from "./number-ryu-signatures.js";
 export { buildRyuDigitsBody } from "./number-ryu-digits.js";
 export { buildRyuToBufferBody } from "./number-ryu-to-buffer.js";
@@ -35,7 +35,7 @@ export function buildRyuMulShiftBody(): NativeRyuBody {
   const M32 = 0xffffffffn;
 
   // umul128(aLocal, bLocal) → {hi → hiOut, lo → loOut}
-  const umul128 = (aLocal: number, bLocal: number, hiOut: number, loOut: number): Instr[] => [
+  const umul128 = (aLocal: number, bLocal: number, hiOut: number, loOut: number): NeutralInstr[] => [
     { op: "local.get", index: aLocal },
     { op: "i64.const", value: M32 },
     { op: "i64.and" },
@@ -113,7 +113,7 @@ export function buildRyuMulShiftBody(): NativeRyuBody {
     { op: "local.set", index: hiOut },
   ];
 
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     ...umul128(P_M, P_FLO, L_B0_HI, L_B0_LO),
     ...umul128(P_M, P_FHI, L_B2_HI, L_B2_LO),
     // midLo = b0.hi + b2.lo

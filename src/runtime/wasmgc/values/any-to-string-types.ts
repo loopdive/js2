@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Captured recipe operands, not native provider admission/completion evidence. */
 export interface AnyToStringBindings {
@@ -26,13 +26,13 @@ export type AnyToStringRequest =
   | { readonly kind: "object-type" }
   | { readonly kind: "residual-box-types" };
 export type AnyToStringResponse =
-  | { readonly kind: "literal"; readonly value: AnyToStringLiteral; readonly instructions: Instr[] }
+  | { readonly kind: "literal"; readonly value: AnyToStringLiteral; readonly instructions: NeutralInstr[] }
   | { readonly kind: "arguments-brand"; readonly index: number | undefined }
   | { readonly kind: "object-type"; readonly index: number }
   | { readonly kind: "residual-box-types"; readonly boxNumIdx: number; readonly boxBoolIdx: number };
 export type AnyToStringSteps<T> = Generator<AnyToStringRequest, T, AnyToStringResponse>;
 
-export function* literalString(value: AnyToStringLiteral): AnyToStringSteps<Instr[]> {
+export function* literalString(value: AnyToStringLiteral): AnyToStringSteps<NeutralInstr[]> {
   const response = yield { kind: "literal", value };
   if (response.kind !== "literal" || response.value !== value) throw new Error("AnyToString: wrong literal response");
   return structuredClone(response.instructions);

@@ -34,6 +34,8 @@
  * accessor protocol requires. The `__extern_get`/`__extern_set` arms pass their
  * original `obj` param (local 0), NOT the proto-walk cursor, as `recv`.
  */
+import type { NeutralInstr } from "../wasm/model/neutral-instructions.js";
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 import type { Instr, WasmFunction } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import { undefinedExternInstrs } from "./any-helpers.js";
@@ -90,14 +92,12 @@ function buildAccessorCall(
   const bindAtArity = (dispatchArity: number): AccessorDispatchBinding => {
     const target = ctx.funcMap.get(`__call_fn_method_${dispatchArity}`);
     if (target === undefined) return { kind: "legacy-missing" };
-    const undefinedArguments = new Map<number, readonly Instr[] | undefined>();
+    const undefinedArguments = new Map<number, readonly NeutralInstr[] | undefined>();
     for (let arg = 0; arg < dispatchArity; arg++) {
       if (argumentLocals[arg] === undefined) {
         // Snapshot at the donor's acquisition point, before another reservation.
-        undefinedArguments.set(
-          arg,
-          undefinedExternInstrs(ctx)?.map((instr) => ({ ...instr })),
-        );
+        const absent = undefinedExternInstrs(ctx);
+        undefinedArguments.set(arg, absent && gcFragment(absent.map((instr) => ({ ...instr }))));
       }
     }
     return { kind: "resolved", target, undefinedArguments };
@@ -107,12 +107,13 @@ function buildAccessorCall(
     dispatches.set(declared, bindAtArity(declared));
   }
   const withoutArity = closureArityIdx === undefined ? bindAtArity(actualArity) : undefined;
-  return buildAccessorCallBody(actualArity, receiverLocal, callableLocal, argumentLocals, {
+  const { locals, body } = buildAccessorCallBody(actualArity, receiverLocal, callableLocal, argumentLocals, {
     closureArity: closureArityIdx,
     argcGlobal: argcGlobalIdx,
     dispatches,
     withoutArity,
   });
+  return { locals, body: neutralToGc(body) };
 }
 
 /**

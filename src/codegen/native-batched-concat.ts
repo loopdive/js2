@@ -18,6 +18,7 @@ import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { addFuncType } from "./registry/types.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js"; // (#4394) null-carrier ToString
 import { STRING_CONCAT_MANY_NATIVE_ARITY } from "../ir/runtime-manifest.js";
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 // (#3526 F2-S6) The bound is the NATIVE provider row's, imported rather than
 // copied. It used to live here as two literals, with a third copy of the max
@@ -76,13 +77,13 @@ export function ensureNativeBatchedConcat(ctx: CodegenContext, arity: number): n
   const definition = buildStringBatchedConcatDefinition({ strTypeIdx, strDataTypeIdx, anyStrTypeIdx }, arity, {
     flattenIdx,
     concatIdx,
-    undefinedLiterals,
+    undefinedLiterals: undefinedLiterals.map(gcFragment),
   });
   pushDefinedFunc(ctx, funcIdx, {
     name: helperName,
     typeIdx,
     locals: definition.locals,
-    body: definition.body,
+    body: neutralToGc(definition.body),
     exported: false,
   });
   return funcIdx;

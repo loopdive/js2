@@ -86,6 +86,7 @@ import { classArmClaimInstrs } from "./class-arm-tag-guard.js"; // (#6608) nomin
 import { arraySubclassOwnMethodShadowTest } from "./array-subclass-receiver.js"; // (#2917)
 import { standaloneDispatchArityPads } from "./zero-arg-method-pad.js"; // (#6693) JS call arity
 import { readEnv } from "../env.js";
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /**
  * (#2583) The callback-free, argument-taking array search/predicate methods
@@ -2116,7 +2117,7 @@ export function fillPromiseThenableHelpers(ctx: CodegenContext): void {
       externFieldIdx: 4,
     });
     peelFn.locals = peel.locals;
-    peelFn.body = peel.body;
+    peelFn.body = neutralToGc(peel.body);
   }
   // Collect at the original finalization point, after all wrapper registrations.
   const methodTypeIdxs = collectMethodEntries(ctx, "then", null).map((entry) => entry.typeIdx);
@@ -2145,7 +2146,7 @@ export function fillPromiseThenableHelpers(ctx: CodegenContext): void {
         ? {
             typeIdx: objectTypeIdx,
             externGetFuncIdx: externGetIdx,
-            thenStringInstrs: stringConstantExternrefInstrs(ctx, "then"),
+            thenStringInstrs: gcFragment(stringConstantExternrefInstrs(ctx, "then")),
           }
         : null,
     // (#5197 r3 Step 3) only when the module may install `Array.prototype.then`.

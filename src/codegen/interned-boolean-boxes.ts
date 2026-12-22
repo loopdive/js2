@@ -4,6 +4,7 @@ import { buildBoxBooleanBody, buildBooleanBoxInitializer } from "../runtime/wasm
 import type { Instr } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import { readEnv } from "../env.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /**
  * (#3780) `__box_boolean`'s body, with the two carriers INTERNED rather than
@@ -31,7 +32,7 @@ import { readEnv } from "../env.js";
  */
 export function boxBooleanBody(ctx: CodegenContext, boxBoolStructIdx: number): Instr[] {
   if (readEnv("JS2WASM_INTERNED_BOOL_BOXES") === "0")
-    return buildBoxBooleanBody({ mode: "allocating", typeIndex: boxBoolStructIdx });
+    return neutralToGc(buildBoxBooleanBody({ mode: "allocating", typeIndex: boxBoolStructIdx }));
 
   const carrier = (value: 0 | 1): number => {
     const globalIdx = ctx.numImportGlobals + ctx.mod.globals.length;
@@ -39,11 +40,11 @@ export function boxBooleanBody(ctx: CodegenContext, boxBoolStructIdx: number): I
       name: value === 1 ? "__box_boolean_true" : "__box_boolean_false",
       type: { kind: "ref", typeIdx: boxBoolStructIdx },
       mutable: false,
-      init: buildBooleanBoxInitializer(boxBoolStructIdx, value),
+      init: neutralToGc(buildBooleanBoxInitializer(boxBoolStructIdx, value)),
     });
     return globalIdx;
   };
   const trueIdx = carrier(1);
   const falseIdx = carrier(0);
-  return buildBoxBooleanBody({ mode: "interned", trueGlobalIndex: trueIdx, falseGlobalIndex: falseIdx });
+  return neutralToGc(buildBoxBooleanBody({ mode: "interned", trueGlobalIndex: trueIdx, falseGlobalIndex: falseIdx }));
 }

@@ -20,6 +20,7 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 import { literalPropertyKey } from "./literal-property-key.js";
 import { inspectReceiverSites, literalLocals, savedReceiver } from "./receiver-helper-sites.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 
 type Children = (op: Instr, rewrite: (ops: Instr[]) => Instr[]) => Instr;
 const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
@@ -83,7 +84,7 @@ function writeBody(
           tee(at.entry),
           { op: "ref.is_null" },
           miss,
-          ...maskOwnDataEntryFlags(slots.propEntry, at.entry, true),
+          ...neutralToGc(maskOwnDataEntryFlags(slots.propEntry, at.entry, true)),
           n(flags.writable),
           { op: "i32.ne" },
           miss,

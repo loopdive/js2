@@ -1,5 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { Instr } from "../../wasm/model/instructions.js";
+import { closureBagInitInstr as closureBagInit } from "../../runtime/wasmgc/values/closure-layouts.js";
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
+
+/** The runtime's operand for an empty `$bag`, for a GC body. */
+export const closureBagInitInstr = (): Instr => neutralToGc([closureBagInit()])[0]!;
+
 // Compatibility facade; canonical layout, documentation and predicates live below.
 export {
   CLOSURE_FUNC_FIELD_IDX,
@@ -9,7 +16,6 @@ export {
   INSTANCE_BAG_FIELD,
   closureArityField,
   closureBagField,
-  closureBagInitInstr,
   hasClosureHeaderPrefix,
   isCanonicalClosureHeader,
   closureSubtypeFieldCount,

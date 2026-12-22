@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
-import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
+import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
 import { trimStringBounds } from "./string-whitespace.js";
 import { type NativeStringLayout, nativeStringBoundsInstrs } from "./string-layouts.js";
@@ -48,17 +48,17 @@ const L_INTDROP = 18; // i32: integer digits dropped past the ~18-digit cap (man
 // sign=+1); this flag distinguishes "no sign" from "explicit +".
 const L_SAWSIGN = 19;
 /** Complete scanner through exponent/full-match rejection; no power allocation. */
-export function buildStringToNumberPrelude(layout: NativeStringLayout, flattenHandle: FuncHandle): Instr[] {
+export function buildStringToNumberPrelude(layout: NativeStringLayout, flattenHandle: FuncHandle): NeutralInstr[] {
   const strDataTypeIdx = layout.nativeStrDataTypeIdx;
-  const getC: Instr[] = [
+  const getC: NeutralInstr[] = [
     { op: "local.get", index: L_DATA },
     { op: "local.get", index: L_I },
-    { op: "array.get_u", typeIdx: strDataTypeIdx },
+    { op: "sequence.get_unsigned", type: strDataTypeIdx },
     { op: "local.set", index: L_C },
   ];
   return [
     // flat = flatten(s); data = flat.data; i = flat.off; end = off + len
-    ...neutralToGc(flattenStringParam(layout.anyStrTypeIdx, flattenHandle)),
+    ...flattenStringParam(layout.anyStrTypeIdx, flattenHandle),
     { op: "local.set", index: L_FLAT },
     ...nativeStringBoundsInstrs(layout.nativeStrTypeIdx, L_FLAT, L_DATA, L_I, L_END),
 
@@ -145,7 +145,7 @@ export function buildStringToNumberPrelude(layout: NativeStringLayout, flattenHa
     { op: "local.get", index: L_I },
     { op: "i32.const", value: 1 },
     { op: "i32.sub" },
-    { op: "array.get_u", typeIdx: strDataTypeIdx },
+    { op: "sequence.get_unsigned", type: strDataTypeIdx },
     { op: "local.set", index: L_C },
     { op: "local.get", index: L_C },
     { op: "i32.const", value: C_LC_E },
@@ -179,7 +179,7 @@ export function buildStringToNumberPrelude(layout: NativeStringLayout, flattenHa
   ];
 }
 /** The legacy caller constructs the lazy power table immediately before this tail. */
-export function buildStringToNumberResult(powerResources: DecimalPowerResources): Instr[] {
+export function buildStringToNumberResult(powerResources: DecimalPowerResources): NeutralInstr[] {
   return [
     // (#2654) result = sign * mant * 10^(expSign*exp + intDrop - fracCount),
     // applied as a single correctly-rounded multiply/divide (see
@@ -244,7 +244,7 @@ export interface DecimalMantissaLocals {
  * ~18 digits, the rest counted in `intDrop`), fraction digits counted in `fracCount`, `saw` set on any digit.
  * The caller zeroes `mant` and `saw` first.
  */
-export function buildDecimalMantissa(locals: DecimalMantissaLocals, getC: readonly Instr[]): Instr[] {
+export function buildDecimalMantissa(locals: DecimalMantissaLocals, getC: readonly NeutralInstr[]): NeutralInstr[] {
   return [
     // --- decimal mantissa ---
     // integer digits

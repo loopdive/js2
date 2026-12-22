@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { IrBindingId, IrUnitId } from "../../../shared/contracts/ir-identity.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { Import, StructTypeDef, TagDef, WasmFunction } from "../../../wasm/model/module-records.js";
 
 /** Process-local, post-acceptance authority. Never part of PreparedIrProgram. */
@@ -18,9 +19,9 @@ export interface PreparedFrameAllocator {
 }
 
 export interface PreparedFrameEmission {
-  readonly body: Instr[];
+  readonly body: NeutralInstr[];
   local(value: number): number;
-  call(target: PreparedFrameFunction): Instr;
+  call(target: PreparedFrameFunction): NeutralInstr;
   convert(from: ValType, to: ValType): void;
   undefinedValue(): void;
   /** Push the delivered externref from this frame; conversion remains explicit. */
@@ -146,7 +147,7 @@ export interface PreparedFrameResources extends PreparedFrameCommonResources {
 
 export interface PreparedGeneratorFrameResources extends PreparedFrameCommonResources {
   /** `construct (externref) → externref`; `message` pushes the re-entrancy message as an externref. */
-  readonly typeError: { readonly construct: PreparedFrameFunction; readonly message: readonly Instr[] };
+  readonly typeError: { readonly construct: PreparedFrameFunction; readonly message: readonly NeutralInstr[] };
   /** (#8038) The frame's step `(anyref, i32, externref) → (externref, i32)`, its resume over an untyped frame. */
   readonly step: PreparedFrameHandle<WasmFunction>;
   /**
@@ -157,16 +158,16 @@ export interface PreparedGeneratorFrameResources extends PreparedFrameCommonReso
 }
 
 export interface PreparedGeneratorFrameOutput {
-  readonly entry: Pick<WasmFunction, "body" | "locals">;
-  readonly resume: Pick<WasmFunction, "body" | "locals">;
-  readonly step: Pick<WasmFunction, "body" | "locals">;
+  readonly entry: NeutralFunction;
+  readonly resume: NeutralFunction;
+  readonly step: NeutralFunction;
 }
 
 export interface PreparedFrameOutput {
-  readonly entry: Pick<WasmFunction, "body" | "locals">;
-  readonly resume: Pick<WasmFunction, "body" | "locals">;
-  readonly fulfillStep: Pick<WasmFunction, "body" | "locals">;
-  readonly rejectStep: Pick<WasmFunction, "body" | "locals">;
+  readonly entry: NeutralFunction;
+  readonly resume: NeutralFunction;
+  readonly fulfillStep: NeutralFunction;
+  readonly rejectStep: NeutralFunction;
 }
 
 /** C's process-local, accepted IR-to-physical mapping; never serialized. */

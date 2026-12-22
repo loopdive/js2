@@ -36,8 +36,8 @@ import {
   requireNativeRealmSourceClosureCallables,
   type NativeRealmSourceClosureCallables,
 } from "../../backend/wasmgc/resources/native-source-closure-callables.js";
-import type { Instr, ValType } from "../../wasm/model/instructions.js";
-import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
+import type { ValType } from "../../wasm/model/instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import { lowerIrFunctionBody } from "../lower-generic.js";
 import { wasmValueTypeConverter } from "../backend/wasm-lowering.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
@@ -267,9 +267,9 @@ export function requireCompletedNativeSourceClosures(
 export function bindRealmReads(
   plan: PhysicalSetupPlan["nativeSourceObjects"],
   realm: NativeRealmRequirements | undefined,
-  values: ReadonlyMap<number, readonly Instr[]> | undefined,
-): (call: IrInstrCall) => readonly Instr[] | undefined {
-  const reads = new Map<IrInstrCall, readonly Instr[]>();
+  values: ReadonlyMap<number, readonly NeutralInstr[]> | undefined,
+): (call: IrInstrCall) => readonly NeutralInstr[] | undefined {
+  const reads = new Map<IrInstrCall, readonly NeutralInstr[]>();
   for (const { occurrence, selector } of plan?.constantRealmReads ?? []) {
     const call = realm?.access.demands.occurrences[occurrence]?.instruction;
     if (call?.kind !== "call") {

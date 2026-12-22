@@ -49,6 +49,7 @@ import { nativeStrHelperHandle } from "./func-space.js";
 import { nativeStringBuilderTypes } from "./native-strings.js";
 import { isFunctionScopeBoundary } from "../ir/analysis/ast-scope.js";
 import { planStringBuilderPresize, type StringBuilderPresizeInfo } from "../ir/analysis/string-builder-presize.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 export type { StringBuilderPresizeInfo } from "../ir/analysis/string-builder-presize.js";
 
@@ -356,7 +357,9 @@ export function compileStringBuilderInit(
   const presized = presize !== undefined && emitPresizedBufferAlloc(ctx, fctx, presize, { ...slots, presized: true });
   const sb: StringBuilderSlots = { ...slots, presized };
   fctx.body.push(
-    ...(presized ? stringBuilderResetInstrs(t, sb) : stringBuilderInitInstrs(t, sb, STRING_BUILDER_INITIAL_CAP)),
+    ...neutralToGc(
+      presized ? stringBuilderResetInstrs(t, sb) : stringBuilderInitInstrs(t, sb, STRING_BUILDER_INITIAL_CAP),
+    ),
   );
   if (!fctx.stringBuilders) fctx.stringBuilders = new Map();
   fctx.stringBuilders.set(name, sb);
@@ -381,14 +384,14 @@ function emitPresizedBufferAlloc(
   const integerLiteral = ts.isNumericLiteral(presize.boundExpr) && Number.isInteger(Number(presize.boundExpr.text));
   const boundType = compileExpression(ctx, fctx, presize.boundExpr, { kind: integerLiteral ? "i32" : "f64" });
   if (boundType?.kind === "f64") {
-    fctx.body.push(...STRING_BUILDER_TRIP_COUNT_OF_F64_BOUND);
+    fctx.body.push(...neutralToGc(STRING_BUILDER_TRIP_COUNT_OF_F64_BOUND));
   } else if (boundType?.kind !== "i32") {
     rollbackSpeculative(ctx, fctx, snap);
     return false;
   }
   const boundTmp = allocLocal(fctx, `__sb_bound_${fctx.locals.length}`, { kind: "i32" });
   fctx.body.push(
-    ...stringBuilderPresizedAllocInstrs(nativeStringBuilderTypes(ctx), sb, boundTmp, presize.unitsPerIter),
+    ...neutralToGc(stringBuilderPresizedAllocInstrs(nativeStringBuilderTypes(ctx), sb, boundTmp, presize.unitsPerIter)),
   );
   return true;
 }
@@ -409,11 +412,13 @@ export function compileStringBuilderAppend(ctx: CodegenContext, fctx: FunctionCo
   const needed = allocLocal(fctx, `__sb_needed_${fctx.locals.length}`, { kind: "i32" });
   const oldBuf = sb.presized ? undefined : allocOldBuf(ctx, fctx, "__sb_oldBuf_");
   fctx.body.push(
-    ...stringBuilderAppendStringInstrs(
-      nativeStringBuilderTypes(ctx),
-      sb,
-      { rhs, rhsLen, needed, oldBuf },
-      { flatten, nextCap },
+    ...neutralToGc(
+      stringBuilderAppendStringInstrs(
+        nativeStringBuilderTypes(ctx),
+        sb,
+        { rhs, rhsLen, needed, oldBuf },
+        { flatten, nextCap },
+      ),
     ),
   );
 }
@@ -438,13 +443,15 @@ export function emitStringBuilderAppendCodeUnit(
   const needed = allocLocal(fctx, `__sb_needed1_${fctx.locals.length}`, { kind: "i32" });
   const oldBuf = sb.presized ? undefined : allocOldBuf(ctx, fctx, "__sb_oldBuf1_");
   fctx.body.push(
-    ...stringBuilderAppendCodeUnitInstrs(nativeStringBuilderTypes(ctx), sb, { cu, needed, oldBuf }, nextCap),
+    ...neutralToGc(
+      stringBuilderAppendCodeUnitInstrs(nativeStringBuilderTypes(ctx), sb, { cu, needed, oldBuf }, nextCap),
+    ),
   );
 }
 
 /** #1580 — push the builder's contents as `ref $NativeString`, cached in `mat`. */
 export function emitStringBuilderRead(ctx: CodegenContext, fctx: FunctionContext, sb: StringBuilderSlots): ValType {
-  fctx.body.push(...stringBuilderReadInstrs(nativeStringBuilderTypes(ctx), sb));
+  fctx.body.push(...neutralToGc(stringBuilderReadInstrs(nativeStringBuilderTypes(ctx), sb)));
   return { kind: "ref", typeIdx: ctx.nativeStrTypeIdx };
 }
 

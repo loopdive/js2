@@ -20,6 +20,7 @@ import { literalPropertyKey } from "./literal-property-key.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
 const miss: Instr = { op: "br_if", depth: 0 },
   eqz: Instr = { op: "i32.eqz" };
@@ -107,7 +108,7 @@ export function planGroups(
         tee(cell),
         { op: "ref.is_null" },
         miss,
-        ...maskOwnDataEntryFlags(propEntry, cell, writable),
+        ...neutralToGc(maskOwnDataEntryFlags(propEntry, cell, writable)),
         n(writable ? flags.writable : 0),
         { op: "i32.ne" },
         miss,

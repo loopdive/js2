@@ -73,6 +73,7 @@ import { nativeStringLayoutOf } from "./native-strings-shared.js";
 import { addFuncType } from "./registry/types.js";
 import { addUnionImports } from "./registry/imports.js";
 import { wideTypes } from "./registry/bigint-carrier-types.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 const I64_MIN = -(1n << 63n);
 const I64_MAX = (1n << 63n) - 1n;
@@ -555,7 +556,7 @@ function ensureWideFormatter(ctx: CodegenContext): number | undefined {
     [{ kind: "anyref" }, { kind: "i32" }],
     [{ kind: "externref" }],
     locals,
-    body,
+    neutralToGc(body),
   );
 }
 
@@ -658,7 +659,7 @@ function ensureCarrierPairHelper(
   const types = wideTypes(ctx);
   if (types === undefined) return undefined;
   const { locals, body } = build(types);
-  return pushHelper(ctx, name, [{ kind: "anyref" }, { kind: "anyref" }], [{ kind: "i32" }], locals, body);
+  return pushHelper(ctx, name, [{ kind: "anyref" }, { kind: "anyref" }], [{ kind: "i32" }], locals, neutralToGc(body));
 }
 
 /**

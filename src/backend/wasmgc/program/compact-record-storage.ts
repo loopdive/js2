@@ -14,6 +14,7 @@ import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordina
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 
 // Nine logical fields keep a record compact past the initial table capacity.
 // A table with twice the initial capacity still has room below the growth threshold.
@@ -168,7 +169,7 @@ function copySlot(d: RecordLayout, i: number): Instr[] {
     n(capacity - 1),
     { op: "i32.and" },
     set(2),
-    ...findVacantPropertySlot(propMap, 1, 2, n(capacity - 1)),
+    ...neutralToGc(findVacantPropertySlot(propMap, 1, 2, n(capacity - 1))),
     get(1),
     get(2),
     get(0),

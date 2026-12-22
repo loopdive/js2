@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Exact legacy descriptor encodings; accessor flags use a distinct word. */
 export const PROTOTYPE_SEED_FLAGS = Object.freeze({
@@ -12,7 +12,7 @@ export const PROTOTYPE_SEED_FLAGS = Object.freeze({
 });
 
 /** An already resolved value operand, never a complete descriptor operation. */
-export type PrototypeSeedOperand = readonly Instr[];
+export type PrototypeSeedOperand = readonly NeutralInstr[];
 export type PrototypeSeedKey =
   | { readonly kind: "string"; readonly literal: PrototypeSeedOperand }
   | { readonly kind: "symbol"; readonly symbolId: number; readonly boxSymbolIdx: number };
@@ -61,27 +61,27 @@ export type PrototypeSeedEntry =
     };
 
 /** Reused nested literal/singleton graphs must not be remapped twice by later passes. */
-export function copyPrototypeSeedOperand(operand: PrototypeSeedOperand): Instr[] {
-  return structuredClone(operand) as Instr[];
+export function copyPrototypeSeedOperand(operand: PrototypeSeedOperand): NeutralInstr[] {
+  return structuredClone(operand) as NeutralInstr[];
 }
 
 /** Kept separate so a legacy adapter can append this before acquiring a literal. */
-export function buildPrototypeSeedReceiver(): Instr[] {
+export function buildPrototypeSeedReceiver(): NeutralInstr[] {
   return [{ op: "local.get", index: 0 }];
 }
 
-export function buildPrototypeSeedSymbolKey(symbolId: number, boxSymbolIdx: number): Instr[] {
+export function buildPrototypeSeedSymbolKey(symbolId: number, boxSymbolIdx: number): NeutralInstr[] {
   return [
     { op: "i32.const", value: symbolId },
     { op: "call", funcIdx: boxSymbolIdx },
   ];
 }
 
-export function buildPrototypeSeedCallableValue(singleton: PrototypeSeedOperand): Instr[] {
-  return [...copyPrototypeSeedOperand(singleton), { op: "extern.convert_any" }];
+export function buildPrototypeSeedCallableValue(singleton: PrototypeSeedOperand): NeutralInstr[] {
+  return [...copyPrototypeSeedOperand(singleton), { op: "value.from_object" }];
 }
 
-export function buildPrototypeSeedNumberValue(value: number, boxNumberIdx: number): Instr[] {
+export function buildPrototypeSeedNumberValue(value: number, boxNumberIdx: number): NeutralInstr[] {
   return [
     { op: "f64.const", value },
     { op: "call", funcIdx: boxNumberIdx },
@@ -89,11 +89,11 @@ export function buildPrototypeSeedNumberValue(value: number, boxNumberIdx: numbe
 }
 
 /** The actual descriptor target returns the receiver. A void provider is not this ABI. */
-export function buildPrototypeSeedDataTail(defineValueIdx: number, defineFlags: number): Instr[] {
+export function buildPrototypeSeedDataTail(defineValueIdx: number, defineFlags: number): NeutralInstr[] {
   return [{ op: "f64.const", value: defineFlags }, { op: "call", funcIdx: defineValueIdx }, { op: "drop" }];
 }
 
-export function buildPrototypeSeedAccessorTail(defineAccessorIdx: number): Instr[] {
+export function buildPrototypeSeedAccessorTail(defineAccessorIdx: number): NeutralInstr[] {
   return buildPrototypeSeedDataTail(defineAccessorIdx, PROTOTYPE_SEED_FLAGS.accessor);
 }
 
@@ -102,18 +102,22 @@ export function buildPrototypeSeedMemberValue(
   kind: "method" | "getter",
   defineIdx: number,
   singleton: PrototypeSeedOperand,
-): Instr[] {
+): NeutralInstr[] {
   return [...copyPrototypeSeedOperand(singleton), ...buildPrototypeSeedMemberTail(member, kind, defineIdx)];
 }
 
 /** Append after a separately acquired callable, preserving borrowed compiler nodes. */
-export function buildPrototypeSeedMemberTail(member: string, kind: "method" | "getter", defineIdx: number): Instr[] {
+export function buildPrototypeSeedMemberTail(
+  member: string,
+  kind: "method" | "getter",
+  defineIdx: number,
+): NeutralInstr[] {
   return [
-    { op: "extern.convert_any" },
+    { op: "value.from_object" },
     ...(kind === "getter"
       ? [
           // This is the descriptor helper's absent-setter slot, not JavaScript undefined.
-          { op: "ref.null.extern" } as Instr,
+          { op: "value.null" } as NeutralInstr,
           ...buildPrototypeSeedAccessorTail(defineIdx),
         ]
       : buildPrototypeSeedDataTail(
@@ -128,21 +132,21 @@ export function buildPrototypeSeedMemberTail(member: string, kind: "method" | "g
   ];
 }
 
-export function buildPrototypeSeedDataPropertyTail(kind: "string" | "number", defineValueIdx: number): Instr[] {
+export function buildPrototypeSeedDataPropertyTail(kind: "string" | "number", defineValueIdx: number): NeutralInstr[] {
   return buildPrototypeSeedDataTail(
     defineValueIdx,
     kind === "number" ? PROTOTYPE_SEED_FLAGS.constant : PROTOTYPE_SEED_FLAGS.method,
   );
 }
 
-function keyOperand(key: PrototypeSeedKey): Instr[] {
+function keyOperand(key: PrototypeSeedKey): NeutralInstr[] {
   return key.kind === "string"
     ? copyPrototypeSeedOperand(key.literal)
     : buildPrototypeSeedSymbolKey(key.symbolId, key.boxSymbolIdx);
 }
 
 /** One actual installation; constructor/alias selection and missing obligations are not inferred here. */
-export function buildPrototypeSeedEntry(entry: PrototypeSeedEntry): Instr[] {
+export function buildPrototypeSeedEntry(entry: PrototypeSeedEntry): NeutralInstr[] {
   const receiver = buildPrototypeSeedReceiver();
   if (entry.kind === "symbol-tag")
     return [
@@ -180,6 +184,6 @@ export function buildPrototypeSeedEntry(entry: PrototypeSeedEntry): Instr[] {
 }
 
 /** Preserve supplied order, including constructor first. An empty list proves no provider completeness. */
-export function buildPrototypeSeederBody(entries: readonly PrototypeSeedEntry[]): Instr[] {
+export function buildPrototypeSeederBody(entries: readonly PrototypeSeedEntry[]): NeutralInstr[] {
   return entries.flatMap(buildPrototypeSeedEntry);
 }

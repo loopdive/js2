@@ -37,7 +37,11 @@ export function indexPlainWordAlternatives(
   const cursor = locals.add("altCursor");
   const unit = locals.add("altUnit");
   const separators = locals.add("altSeparators");
-  const read = (index: X): X => [...get(data), ...add(get(offset), index), { op: "array.get_u", typeIdx: E.sdata }];
+  const read = (index: X): X => [
+    ...get(data),
+    ...add(get(offset), index),
+    { op: "sequence.get_unsigned", type: E.sdata },
+  ];
   const characterIs = (index: X, ch: string): X => eq(read(index), c(ch.charCodeAt(0)));
   const reject = (condition: X) => brIf("notWordAlternatives", condition);
   return block("notWordAlternatives", [

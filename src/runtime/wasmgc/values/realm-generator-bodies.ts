@@ -8,7 +8,8 @@
  * per-function type, which only the step can cast to.
  */
 import { STEP_COMPLETION } from "../../../shared/contracts/frame-auxiliaries.js";
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { kernelGetInto } from "./kernel-get-body.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
@@ -34,17 +35,17 @@ export interface GeneratorCreateOperands extends GeneratorOperands {
   /** The kernel's [[Get]] `(object, key, receiver) -> (status, value)`, its `match`, and the key `prototype`. */
   readonly get: FuncHandle;
   readonly match: FuncHandle;
-  readonly prototypeKey: readonly Instr[];
+  readonly prototypeKey: readonly NeutralInstr[];
 }
 
-const get = (index: number): Instr => ({ op: "local.get", index });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
 const GENERATOR = 0;
 
 /** The generator object in param 0, cast. */
-const generator = (d: GeneratorOperands): Instr[] => [
+const generator = (d: GeneratorOperands): NeutralInstr[] => [
   get(GENERATOR),
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx: d.generatorTypeIdx },
+  { op: "value.to_object" },
+  { op: "object.as", type: d.generatorTypeIdx },
 ];
 
 /**
@@ -55,10 +56,10 @@ const generator = (d: GeneratorOperands): Instr[] => [
  */
 export function buildGeneratorCreate(d: GeneratorCreateOperands): SourceObjectDefinition {
   const PROTOTYPE = 3;
-  const object = (value: readonly Instr[]): Instr[] => [
+  const object = (value: readonly NeutralInstr[]): NeutralInstr[] => [
     ...value,
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: d.objectTypeIdx },
   ];
   return {
     locals: [{ name: "prototype", type: { kind: "externref" } }],
@@ -66,8 +67,8 @@ export function buildGeneratorCreate(d: GeneratorCreateOperands): SourceObjectDe
       { op: "call", funcIdx: d.initializer },
       ...kernelGetInto(d.get, [get(0), ...structuredClone(d.prototypeKey), get(0)], PROTOTYPE),
       get(PROTOTYPE),
-      { op: "any.convert_extern" },
-      { op: "ref.test", typeIdx: d.objectTypeIdx },
+      { op: "value.to_object" },
+      { op: "object.is", type: d.objectTypeIdx },
       {
         op: "if",
         blockType: { kind: "val", type: { kind: "ref", typeIdx: d.objectTypeIdx } },
@@ -83,8 +84,8 @@ export function buildGeneratorCreate(d: GeneratorCreateOperands): SourceObjectDe
       get(1),
       get(2),
       { op: "i32.const", value: 0 },
-      { op: "struct.new", typeIdx: d.generatorTypeIdx },
-      { op: "extern.convert_any" },
+      { op: "record.new", type: d.generatorTypeIdx },
+      { op: "value.from_object" },
     ],
   };
 }
@@ -100,25 +101,25 @@ export function buildGeneratorResume(d: GeneratorOperands): SourceObjectDefiniti
     locals,
     body: [
       ...generator(d),
-      { op: "struct.get", typeIdx: d.generatorTypeIdx, fieldIdx: GENERATOR_FIELD.frame },
+      { op: "record.get", type: d.generatorTypeIdx, field: GENERATOR_FIELD.frame },
       get(2),
       get(1),
       ...generator(d),
-      { op: "struct.get", typeIdx: d.generatorTypeIdx, fieldIdx: GENERATOR_FIELD.step },
-      { op: "call_ref", typeIdx: d.stepTypeIdx },
+      { op: "record.get", type: d.generatorTypeIdx, field: GENERATOR_FIELD.step },
+      { op: "function.call", type: d.stepTypeIdx },
       { op: "local.set", index: DONE },
       { op: "local.set", index: VALUE },
       ...generator(d),
       get(DONE),
-      { op: "struct.set", typeIdx: d.generatorTypeIdx, fieldIdx: GENERATOR_FIELD.done },
+      { op: "record.set", type: d.generatorTypeIdx, field: GENERATOR_FIELD.done },
       get(VALUE),
     ],
   };
 }
 
-const completion = (d: GeneratorOperands): Instr[] => [
+const completion = (d: GeneratorOperands): NeutralInstr[] => [
   ...generator(d),
-  { op: "struct.get", typeIdx: d.generatorTypeIdx, fieldIdx: GENERATOR_FIELD.done },
+  { op: "record.get", type: d.generatorTypeIdx, field: GENERATOR_FIELD.done },
 ];
 
 /**

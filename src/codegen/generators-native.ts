@@ -153,6 +153,7 @@ import {
   lowerNestedYieldStatement,
   type NestedYieldHost,
 } from "./generator-yield-nested.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 const MAX_NATIVE_GENERATOR_STATES = 256;
 
@@ -6243,7 +6244,7 @@ export function compileNativeGeneratorFunction(
         if (!pureWiden) coerceType(ctx, fctx, localType, spillType);
       }
     } else {
-      fctx.body.push(defaultSpillInstr(spillType));
+      fctx.body.push(...neutralToGc([defaultSpillInstr(spillType)]));
     }
   }
   // (#2170) `yield*` delegation slots start null — the inner generator is

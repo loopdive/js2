@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 /** Construction data only; a native owner must authenticate every layout/provider. */
 export interface PrototypeChainSeed {
   readonly startIdx: number | undefined;
@@ -23,7 +24,7 @@ function hopStructLinks(
   okIdx: number | undefined,
   protoSlot: number,
   objectTypeIdx: number,
-): Instr[] {
+): NeutralInstr[] {
   if (okIdx === undefined) return [];
   return [
     { op: "local.get", index: protoSlot },
@@ -43,11 +44,11 @@ function hopStructLinks(
                 { op: "local.get", index: protoSlot },
                 { op: "call", funcIdx: startIdx },
                 { op: "local.tee", index: protoSlot },
-                { op: "ref.is_null" },
+                { op: "object.is_null" },
                 { op: "br_if", depth: 1 },
                 { op: "local.get", index: protoSlot },
-                { op: "any.convert_extern" },
-                { op: "ref.test", typeIdx: objectTypeIdx },
+                { op: "value.to_object" },
+                { op: "object.is", type: objectTypeIdx },
                 { op: "br_if", depth: 1 },
                 { op: "br", depth: 0 },
               ],
@@ -59,76 +60,76 @@ function hopStructLinks(
   ];
 }
 
-function buildFnctorPrototypeSeed(d: PrototypeChainSeed): Instr[] {
+function buildFnctorPrototypeSeed(d: PrototypeChainSeed): NeutralInstr[] {
   const { startIdx, objectTypeIdx, curSlot, targetSlot, protoSlot } = d;
   if (startIdx === undefined) return [];
-  const compareFirstLink: Instr[] = [
+  const compareFirstLink: NeutralInstr[] = [
     { op: "local.get", index: protoSlot },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: objectTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: objectTypeIdx },
     { op: "local.tee", index: curSlot },
     { op: "local.get", index: targetSlot },
-    { op: "ref.eq" },
+    { op: "object.same" },
     { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 1 }, { op: "return" }] },
   ];
-  const seedFromLadder: Instr[] = [
+  const seedFromLadder: NeutralInstr[] = [
     { op: "local.get", index: 1 },
     { op: "call", funcIdx: startIdx },
     { op: "local.set", index: protoSlot },
     ...hopStructLinks(startIdx, d.structHopOkIdx, protoSlot, objectTypeIdx),
     { op: "local.get", index: protoSlot },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "i32.eqz" },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: protoSlot },
-        { op: "any.convert_extern" },
-        { op: "ref.test", typeIdx: objectTypeIdx },
+        { op: "value.to_object" },
+        { op: "object.is", type: objectTypeIdx },
         { op: "if", blockType: { kind: "empty" }, then: compareFirstLink },
       ],
     },
   ];
   return [
     { op: "local.get", index: curSlot },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "if", blockType: { kind: "empty" }, then: seedFromLadder },
   ];
 }
 
-function buildClassPrototypeSeed(d: PrototypeChainSeed): Instr[] {
+function buildClassPrototypeSeed(d: PrototypeChainSeed): NeutralInstr[] {
   const { startIdx: getPrototypeOfIdx, objectTypeIdx, curSlot, targetSlot, protoSlot, candidateSlot } = d;
   if (getPrototypeOfIdx === undefined) return [];
-  const compareFirstLink: Instr[] = [
+  const compareFirstLink: NeutralInstr[] = [
     { op: "local.get", index: protoSlot },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: objectTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: objectTypeIdx },
     { op: "local.tee", index: curSlot },
     { op: "local.get", index: targetSlot },
-    { op: "ref.eq" },
+    { op: "object.same" },
     { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 1 }, { op: "return" }] },
   ];
-  const seedFromGetPrototypeOf: Instr[] = [
+  const seedFromGetPrototypeOf: NeutralInstr[] = [
     { op: "local.get", index: candidateSlot },
     { op: "call", funcIdx: getPrototypeOfIdx },
     { op: "local.tee", index: protoSlot },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "i32.eqz" },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: protoSlot },
-        { op: "any.convert_extern" },
-        { op: "ref.test", typeIdx: objectTypeIdx },
+        { op: "value.to_object" },
+        { op: "object.is", type: objectTypeIdx },
         { op: "if", blockType: { kind: "empty" }, then: compareFirstLink },
       ],
     },
   ];
   return [
     { op: "local.get", index: curSlot },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "if", blockType: { kind: "empty" }, then: seedFromGetPrototypeOf },
   ];
 }
@@ -142,7 +143,7 @@ export interface PrototypeChainBindings {
   readonly classInstance: PrototypeChainSeed;
 }
 /** Full legacy walk and seeds. Unsupported candidate carriers retain the donor's zero result. */
-export function buildIsPrototypeOfBody(d: PrototypeChainBindings): Instr[] {
+export function buildIsPrototypeOfBody(d: PrototypeChainBindings): NeutralInstr[] {
   const { objectTypeIdx, objRefNull } = d;
   return [
     // target = (obj is $Object ? cast : null); if null → 0
@@ -152,11 +153,11 @@ export function buildIsPrototypeOfBody(d: PrototypeChainBindings): Instr[] {
     // Deliberately only the RECEIVER: `x.isPrototypeOf(f)` walks a function's
     // OWN chain, which this issue does not model, and keeps today's `0`.
     { op: "local.get", index: 0 },
-    ...(d.proxyGetTargetIdx === undefined ? [] : [{ op: "call", funcIdx: d.proxyGetTargetIdx } as Instr]),
-    ...(d.protoFromFunctionIdx === undefined ? [] : [{ op: "call", funcIdx: d.protoFromFunctionIdx } as Instr]),
-    { op: "any.convert_extern" },
+    ...(d.proxyGetTargetIdx === undefined ? [] : [{ op: "call", funcIdx: d.proxyGetTargetIdx } as NeutralInstr]),
+    ...(d.protoFromFunctionIdx === undefined ? [] : [{ op: "call", funcIdx: d.protoFromFunctionIdx } as NeutralInstr]),
+    { op: "value.to_object" },
     { op: "local.tee", index: 4 },
-    { op: "ref.test", typeIdx: objectTypeIdx },
+    { op: "object.is", type: objectTypeIdx },
     { op: "i32.eqz" },
     {
       op: "if",
@@ -164,21 +165,21 @@ export function buildIsPrototypeOfBody(d: PrototypeChainBindings): Instr[] {
       then: [{ op: "i32.const", value: 0 }, { op: "return" }],
     },
     { op: "local.get", index: 4 },
-    { op: "ref.cast", typeIdx: objectTypeIdx },
+    { op: "object.as", type: objectTypeIdx },
     { op: "local.set", index: 2 },
     // cur = (candidate is $Object ? cast : null)
     { op: "local.get", index: 1 },
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     { op: "local.tee", index: 4 },
-    { op: "ref.test", typeIdx: objectTypeIdx },
+    { op: "object.is", type: objectTypeIdx },
     {
       op: "if",
       blockType: { kind: "val", type: objRefNull },
       then: [
         { op: "local.get", index: 4 },
-        { op: "ref.cast", typeIdx: objectTypeIdx },
+        { op: "object.as", type: objectTypeIdx },
       ],
-      else: [{ op: "ref.null", typeIdx: objectTypeIdx }],
+      else: [{ op: "object.null", type: objectTypeIdx }],
     },
     { op: "local.set", index: 3 },
     ...buildFnctorPrototypeSeed(d.fnctor), // (#4643) cur=3, target=2, scratch=5
@@ -198,21 +199,21 @@ export function buildIsPrototypeOfBody(d: PrototypeChainBindings): Instr[] {
           body: [
             // if cur == null break (candidate had no [[Prototype]])
             { op: "local.get", index: 3 },
-            { op: "ref.is_null" },
+            { op: "object.is_null" },
             { op: "br_if", depth: 1 },
             // cur = cur.$proto
             { op: "local.get", index: 3 },
-            { op: "ref.as_non_null" },
-            { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 0 },
+            { op: "object.non_null" },
+            { op: "record.get", type: objectTypeIdx, field: 0 },
             { op: "local.set", index: 3 },
             // if cur == null break (reached end of chain)
             { op: "local.get", index: 3 },
-            { op: "ref.is_null" },
+            { op: "object.is_null" },
             { op: "br_if", depth: 1 },
             // if ref.eq(cur, target) → 1
             { op: "local.get", index: 3 },
             { op: "local.get", index: 2 },
-            { op: "ref.eq" },
+            { op: "object.same" },
             {
               op: "if",
               blockType: { kind: "empty" },

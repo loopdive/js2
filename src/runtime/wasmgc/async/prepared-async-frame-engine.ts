@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { assertNativePromiseShape, createNativePromiseShape } from "../promise/promise-layout.js";
 import {
   assertDistinctMachinery,
@@ -91,7 +92,7 @@ function promiseFrameKind(
       { name: "suspended", type: { kind: "i32" } },
     ],
     bind({ scratch: [result, awaited, pending, suspended], reason }) {
-      const reject: Instr[] = [get(result), get(reason), call(rt.reject), { op: "drop" }, { op: "return" }];
+      const reject: NeutralInstr[] = [get(result), get(reason), call(rt.reject), { op: "drop" }, { op: "return" }];
       return {
         cell: { read: [get(0), field(0)], write: (id) => [get(0), constant(id), store(0)] },
         prologue: [
@@ -139,8 +140,8 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
     locals: [{ name: "frame", type: frameType }],
     body: [
       get(0),
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: bound.frame },
+      { op: "value.to_object" },
+      { op: "object.as", type: bound.frame },
       set(2),
       get(2),
       get(1),
@@ -148,7 +149,7 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
       ...(rejected ? [get(2), get(1), store(4), get(2), constant(THROW_MODE), store(2)] : []),
       get(2),
       call(r.resume),
-      { op: "ref.null.extern" },
+      { op: "value.null" },
     ],
   });
   const output: PreparedFrameOutput = {
@@ -169,15 +170,15 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
   return output;
 }
 
-function entryBody(plan: PreparedFramePlan, r: PreparedFrameResources, bound: BoundPromiseFrame): Instr[] {
+function entryBody(plan: PreparedFramePlan, r: PreparedFrameResources, bound: BoundPromiseFrame): NeutralInstr[] {
   const { call } = bound;
   const paramCount = plan.values.filter((v) => v.param !== undefined).length;
-  const entryBody: Instr[] =
+  const entryBody: NeutralInstr[] =
     r.runtime.kind === "host"
       ? [call(r.runtime.create)]
       : [
           ...createNativePromiseShape().fields.map((field) => defaultSpillInstr(field.type)),
-          { op: "struct.new", typeIdx: bound.promise },
+          { op: "record.new", type: bound.promise },
         ];
   entryBody.push(
     set(paramCount),
@@ -187,7 +188,7 @@ function entryBody(plan: PreparedFramePlan, r: PreparedFrameResources, bound: Bo
     call(r.resume),
     get(paramCount),
   );
-  if (r.runtime.kind === "native") entryBody.push({ op: "extern.convert_any" });
+  if (r.runtime.kind === "native") entryBody.push({ op: "value.from_object" });
   entryBody.push({ op: "return" });
   return entryBody;
 }
@@ -203,21 +204,21 @@ function assertAllocatorUnchanged(plan: PreparedFramePlan, r: PreparedFrameResou
 
 function suspendHost(
   rt: Extract<PreparedFrameRuntime, { kind: "host" }>,
-  call: (h: PreparedFrameFunction) => Instr,
+  call: (h: PreparedFrameFunction) => NeutralInstr,
   awaited: number,
   pending: number,
-  park: readonly Instr[],
-): Instr[] {
+  park: readonly NeutralInstr[],
+): NeutralInstr[] {
   return [
     get(awaited),
     call(rt.resolve),
     set(pending),
     ...park,
     get(pending),
-    ...[rt.fulfillCallback.id, rt.rejectCallback.id].flatMap((id): Instr[] => [
+    ...[rt.fulfillCallback.id, rt.rejectCallback.id].flatMap((id): NeutralInstr[] => [
       constant(id),
       get(0),
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
       call(rt.wrap),
     ]),
     call(rt.react),
@@ -233,8 +234,8 @@ function suspendNative(
   awaited: number,
   pending: number,
   suspended: number,
-  park: readonly Instr[],
-): Instr[] {
+  park: readonly NeutralInstr[],
+): NeutralInstr[] {
   return [
     ...buildNativeAwaitClassification({
       alwaysAsync: true,
@@ -244,7 +245,7 @@ function suspendNative(
           ...createNativePromiseShape().fields.map((field) =>
             field.name === "$handled" ? constant(1) : defaultSpillInstr(field.type),
           ),
-          { op: "struct.new", typeIdx: bound.promise },
+          { op: "record.new", type: bound.promise },
         ],
       },
       awaitedLocal: awaited,
@@ -264,17 +265,17 @@ function suspendNative(
     ...park,
     ...whenEquals([get(suspended)], 1, [
       get(pending),
-      { op: "ref.func", funcIdx: bound.functionIndex(r.fulfillStep) },
+      { op: "function.value", function: bound.functionIndex(r.fulfillStep) },
       get(0),
-      { op: "extern.convert_any" },
-      { op: "ref.func", funcIdx: bound.functionIndex(r.rejectStep) },
+      { op: "value.from_object" },
+      { op: "function.value", function: bound.functionIndex(r.rejectStep) },
       get(0),
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
       get(pending),
-      { op: "struct.get", typeIdx: bound.promise, fieldIdx: 2 },
-      { op: "struct.new", typeIdx: bound.reaction },
-      { op: "extern.convert_any" },
-      { op: "struct.set", typeIdx: bound.promise, fieldIdx: 2 },
+      { op: "record.get", type: bound.promise, field: 2 },
+      { op: "record.new", type: bound.reaction },
+      { op: "value.from_object" },
+      { op: "record.set", type: bound.promise, field: 2 },
     ]),
     { op: "return" },
   ];

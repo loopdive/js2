@@ -50,7 +50,8 @@
  * space, so no already-emitted `call` immediate shifts (the #6642/S59 Fix 1
  * hazard) and no module that does not reach `__bigint_ctor` moves a byte.
  */
-import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { trimStringBounds } from "./string-whitespace.js";
 import { type NativeStringLayout, nativeStringBoundsInstrs } from "./string-layouts.js";
 import { counterLoopInstrs, localSlotTable } from "./emit-idioms.js";
@@ -111,29 +112,29 @@ export function buildStringToBigIntBody(
   flattenHandle: FuncHandle,
   anyLocal: number,
   base: number,
-  onInvalid: Instr[],
-): Instr[] {
+  onInvalid: NeutralInstr[],
+): NeutralInstr[] {
   const dataTypeIdx = layout.nativeStrDataTypeIdx;
   const { FLAT, DATA, END, I, C, NEG, ACC, RADIX, DIG, OK, SAWDIGIT, SAWSIGN } = stringToBigIntSlots(layout, base).at;
-  const get = (index: number): Instr => ({ op: "local.get", index });
-  const set = (index: number): Instr => ({ op: "local.set", index });
-  const i32c = (value: number): Instr => ({ op: "i32.const", value });
+  const get = (index: number): PlainInstr => ({ op: "local.get", index });
+  const set = (index: number): PlainInstr => ({ op: "local.set", index });
+  const i32c = (value: number): PlainInstr => ({ op: "i32.const", value });
 
   /** `c = data[i]` */
-  const getC: Instr[] = [get(DATA), get(I), { op: "array.get_u", typeIdx: dataTypeIdx }, set(C)];
+  const getC: NeutralInstr[] = [get(DATA), get(I), { op: "sequence.get_unsigned", type: dataTypeIdx }, set(C)];
   /** `data[i + k]` on the stack. */
-  const charAt = (k: number): Instr[] => [
+  const charAt = (k: number): NeutralInstr[] => [
     get(DATA),
     get(I),
     i32c(k),
     { op: "i32.add" },
-    { op: "array.get_u", typeIdx: dataTypeIdx },
+    { op: "sequence.get_unsigned", type: dataTypeIdx },
   ];
   /** `i += k` */
-  const advance = (k: number): Instr[] => [get(I), i32c(k), { op: "i32.add" }, set(I)];
+  const advance = (k: number): NeutralInstr[] => [get(I), i32c(k), { op: "i32.add" }, set(I)];
 
   /** One `0<p>` radix-prefix arm; `elseArm` chains the next letter pair. */
-  const radixArm = (upper: number, lower: number, radix: number, elseArm: Instr[]): Instr[] => [
+  const radixArm = (upper: number, lower: number, radix: number, elseArm: NeutralInstr[]): NeutralInstr[] => [
     ...charAt(1),
     i32c(upper),
     { op: "i32.eq" },
@@ -151,9 +152,9 @@ export function buildStringToBigIntBody(
 
   // flatten; data/i/end over the logical string (a flat string may carry a
   // nonzero `off`, exactly as the StringToNumber prelude handles).
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     { op: "local.get", index: anyLocal },
-    { op: "ref.cast", typeIdx: layout.anyStrTypeIdx },
+    { op: "object.as", type: layout.anyStrTypeIdx },
     { op: "call", funcIdx: flattenHandle },
     set(FLAT),
     ...nativeStringBoundsInstrs(layout.nativeStrTypeIdx, FLAT, DATA, I, END),
@@ -219,7 +220,7 @@ export function buildStringToBigIntBody(
           then: [
             get(DATA),
             get(I),
-            { op: "array.get_u", typeIdx: dataTypeIdx },
+            { op: "sequence.get_unsigned", type: dataTypeIdx },
             i32c(C_ZERO),
             { op: "i32.eq" },
             {

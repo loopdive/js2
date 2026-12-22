@@ -12,7 +12,7 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { maskOwnDataEntryFlags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { I31_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
+import { SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import { buildObjectHintedIndex, buildExactObjectKeyMatch } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
@@ -22,6 +22,7 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
@@ -67,12 +68,14 @@ export function hintedPropertyCell(
 ): Instr[] {
   return [
     get(at.map),
-    ...buildObjectHintedIndex(hashedString, key, [get(at.map), { op: "array.len" }, n(1), { op: "i32.sub" }]),
+    ...neutralToGc(
+      buildObjectHintedIndex(hashedString, key, [get(at.map), { op: "sequence.length" }, n(1), { op: "i32.sub" }]),
+    ),
     { op: "array.get", typeIdx: propMap },
     tee(at.cell),
     { op: "ref.is_null" },
     miss,
-    ...buildExactObjectKeyMatch(propEntry, at.cell, key),
+    ...neutralToGc(buildExactObjectKeyMatch(propEntry, at.cell, key)),
     eqz,
     miss,
   ];
@@ -82,7 +85,7 @@ export function liveField(s: NativeReceiverSlots, at: { map: number; cell: numbe
   const { propEntry } = s;
   return [
     ...hintedPropertyCell(s, at, key),
-    ...maskOwnDataEntryFlags(propEntry, at.cell),
+    ...neutralToGc(maskOwnDataEntryFlags(propEntry, at.cell)),
     miss,
     get(at.cell),
     field(propEntry, PROP_ENTRY_FIELD.value),
@@ -179,7 +182,7 @@ function savedConsumer(ops: Instr[], i: number, truth: (op: Instr | undefined) =
     store?.op === "local.set" &&
     read?.op === "local.get" &&
     (read.index === store.index || (save?.op === "local.tee" && read.index === save.index)) &&
-    (truth(use) || (use?.op === "ref.test" && use.typeIdx === I31_HEAP_TYPE))
+    (truth(use) || (use?.op === "ref.test" && use.typeIdx === SMALL_INTEGER))
   );
 }
 

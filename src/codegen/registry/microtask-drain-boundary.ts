@@ -8,6 +8,7 @@ import {
   buildDrainLocals,
   type PreparedNativeMicrotaskReservations,
 } from "../../runtime/wasmgc/async/microtask-queue-bodies.js";
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 
 /** Same Wasm-owned queue, but return after one job so a host can interleave
  * graphs with its native queue. Empty queues are a no-op, not a fabricated job.
@@ -40,7 +41,7 @@ export function exportOneMicrotaskDrain(
     name,
     typeIdx: addFuncType(ctx, [], [], "$__mt_drain_one_type"),
     locals: buildDrainLocals(),
-    body: buildDrainBody(resources, true),
+    body: neutralToGc(buildDrainBody(resources, true)),
     exported: true,
   });
   ctx.mod.exports.push({ name, desc: { kind: "func", index } });

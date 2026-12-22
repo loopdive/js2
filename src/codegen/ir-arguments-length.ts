@@ -22,6 +22,7 @@ import { allocLocal } from "./context/locals.js";
 import { addFuncType } from "./registry/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { ensureArgcGlobal, ensureExtrasArgvGlobal } from "./statements/nested-declarations.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 export const IR_ARGUMENTS_LENGTH_HELPER = "__ir_arguments_length";
 
@@ -57,7 +58,7 @@ export function ensureIrArgumentsLengthHelper(ctx: CodegenContext): number | und
     { argc: argcLocal, extras: extrasLocal },
     [{ op: "local.get", index: 0 }],
   );
-  helper.body.push(...body);
+  helper.body.push(...neutralToGc(body));
 
   const typeIdx = addFuncType(ctx, [i32], [f64]);
   const funcIdx = mintDefinedFunc(ctx);

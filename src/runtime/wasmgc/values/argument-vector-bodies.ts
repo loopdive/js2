@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ArrayTypeDef, StructTypeDef } from "../../../wasm/model/module-records.js";
 
 /** Fresh descriptors and instructions; allocation and caching remain with callers. */
@@ -38,14 +39,14 @@ export function createArgumentVectorShape<D, P>(data: D, parent: P) {
   };
 }
 
-export function buildArgumentVectorNewBody({ objVecArrTypeIdx, objVecTypeIdx }: ArgumentVectorLayout): Instr[] {
+export function buildArgumentVectorNewBody({ objVecArrTypeIdx, objVecTypeIdx }: ArgumentVectorLayout): NeutralInstr[] {
   const INITIAL_CAP = 8;
   return [
     { op: "i32.const", value: 0 }, // len
     { op: "i32.const", value: INITIAL_CAP }, // data: array.new_default count
-    { op: "array.new_default", typeIdx: objVecArrTypeIdx },
-    { op: "struct.new", typeIdx: objVecTypeIdx },
-    { op: "extern.convert_any" },
+    { op: "sequence.new_default", type: objVecArrTypeIdx },
+    { op: "record.new", type: objVecTypeIdx },
+    { op: "value.from_object" },
   ];
 }
 
@@ -61,29 +62,29 @@ export function buildArgumentVectorPushLocals({ objVecArrTypeIdx, objVecTypeIdx 
   ];
 }
 
-export function buildArgumentVectorPushBody({ objVecArrTypeIdx, objVecTypeIdx }: ArgumentVectorLayout): Instr[] {
+export function buildArgumentVectorPushBody({ objVecArrTypeIdx, objVecTypeIdx }: ArgumentVectorLayout): NeutralInstr[] {
   return [
     // any = any.convert_extern(vec); if !$ObjVec → return
     { op: "local.get", index: 0 },
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     { op: "local.tee", index: 2 },
-    { op: "ref.test", typeIdx: objVecTypeIdx },
+    { op: "object.is", type: objVecTypeIdx },
     { op: "i32.eqz" },
     { op: "if", blockType: { kind: "empty" }, then: [{ op: "return" }] },
     // v = cast<$ObjVec>(any)
     { op: "local.get", index: 2 },
-    { op: "ref.cast", typeIdx: objVecTypeIdx },
+    { op: "object.as", type: objVecTypeIdx },
     { op: "local.set", index: 3 },
     // arr = v.data ; len = v.len ; cap = arr.len
     { op: "local.get", index: 3 },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: objVecTypeIdx, fieldIdx: 1 },
+    { op: "object.non_null" },
+    { op: "record.get", type: objVecTypeIdx, field: 1 },
     { op: "local.tee", index: 4 },
-    { op: "array.len" },
+    { op: "sequence.length" },
     { op: "local.set", index: 6 },
     { op: "local.get", index: 3 },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: objVecTypeIdx, fieldIdx: 0 },
+    { op: "object.non_null" },
+    { op: "record.get", type: objVecTypeIdx, field: 0 },
     { op: "local.set", index: 5 },
     // if len >= cap → grow: narr = new[cap*2]; copy 0..len; v.data = narr; arr = narr
     { op: "local.get", index: 5 },
@@ -97,7 +98,7 @@ export function buildArgumentVectorPushBody({ objVecArrTypeIdx, objVecTypeIdx }:
         { op: "local.get", index: 6 },
         { op: "i32.const", value: 2 },
         { op: "i32.mul" },
-        { op: "array.new_default", typeIdx: objVecArrTypeIdx },
+        { op: "sequence.new_default", type: objVecArrTypeIdx },
         { op: "local.set", index: 7 },
         // i = 0; while i < len: narr[i] = arr[i]; i++
         { op: "i32.const", value: 0 },
@@ -116,13 +117,13 @@ export function buildArgumentVectorPushBody({ objVecArrTypeIdx, objVecTypeIdx }:
                 { op: "br_if", depth: 1 },
                 // narr[i] = arr[i]
                 { op: "local.get", index: 7 },
-                { op: "ref.as_non_null" },
+                { op: "object.non_null" },
                 { op: "local.get", index: 8 },
                 { op: "local.get", index: 4 },
-                { op: "ref.as_non_null" },
+                { op: "object.non_null" },
                 { op: "local.get", index: 8 },
-                { op: "array.get", typeIdx: objVecArrTypeIdx },
-                { op: "array.set", typeIdx: objVecArrTypeIdx },
+                { op: "sequence.get", type: objVecArrTypeIdx },
+                { op: "sequence.set", type: objVecArrTypeIdx },
                 // i++
                 { op: "local.get", index: 8 },
                 { op: "i32.const", value: 1 },
@@ -135,26 +136,26 @@ export function buildArgumentVectorPushBody({ objVecArrTypeIdx, objVecTypeIdx }:
         },
         // v.data = narr ; arr = narr
         { op: "local.get", index: 3 },
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "local.get", index: 7 },
-        { op: "ref.as_non_null" },
-        { op: "struct.set", typeIdx: objVecTypeIdx, fieldIdx: 1 },
+        { op: "object.non_null" },
+        { op: "record.set", type: objVecTypeIdx, field: 1 },
         { op: "local.get", index: 7 },
         { op: "local.set", index: 4 },
       ],
     },
     // arr[len] = elem ; v.len = len + 1
     { op: "local.get", index: 4 },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "local.get", index: 5 },
     { op: "local.get", index: 1 },
-    { op: "array.set", typeIdx: objVecArrTypeIdx },
+    { op: "sequence.set", type: objVecArrTypeIdx },
     { op: "local.get", index: 3 },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "local.get", index: 5 },
     { op: "i32.const", value: 1 },
     { op: "i32.add" },
-    { op: "struct.set", typeIdx: objVecTypeIdx, fieldIdx: 0 },
+    { op: "record.set", type: objVecTypeIdx, field: 0 },
   ];
 }
 
@@ -164,26 +165,26 @@ export interface ArgumentVectorTypes {
   readonly vectorArrayTypeIdx: number;
 }
 
-function argumentVector(d: ArgumentVectorTypes, vector: readonly Instr[]): Instr[] {
-  return [...vector, { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.vectorTypeIdx }];
+function argumentVector(d: ArgumentVectorTypes, vector: readonly NeutralInstr[]): NeutralInstr[] {
+  return [...vector, { op: "value.to_object" }, { op: "object.as", type: d.vectorTypeIdx }];
 }
 
 /** (#7377) The length of the vector whose externref `vector` leaves. */
-export function argumentVectorLength(d: ArgumentVectorTypes, vector: readonly Instr[]): Instr[] {
-  return [...argumentVector(d, vector), { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: 0 }];
+export function argumentVectorLength(d: ArgumentVectorTypes, vector: readonly NeutralInstr[]): NeutralInstr[] {
+  return [...argumentVector(d, vector), { op: "record.get", type: d.vectorTypeIdx, field: 0 }];
 }
 
 /** (#7377) The element at the i32 `index` leaves of the vector whose externref `vector` leaves. */
 export function argumentVectorElement(
   d: ArgumentVectorTypes,
-  vector: readonly Instr[],
-  index: readonly Instr[],
-): Instr[] {
+  vector: readonly NeutralInstr[],
+  index: readonly NeutralInstr[],
+): NeutralInstr[] {
   return [
     ...argumentVector(d, vector),
-    { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: d.vectorTypeIdx, field: 1 },
     ...index,
-    { op: "array.get", typeIdx: d.vectorArrayTypeIdx },
+    { op: "sequence.get", type: d.vectorArrayTypeIdx },
   ];
 }
 
@@ -193,11 +194,11 @@ export function argumentVectorElement(
  */
 export function argumentVectorEach(
   d: ArgumentVectorTypes,
-  vector: readonly Instr[],
+  vector: readonly NeutralInstr[],
   index: number,
   step: number,
-  body: readonly Instr[],
-): Instr[] {
+  body: readonly NeutralInstr[],
+): NeutralInstr[] {
   return [
     { op: "i32.const", value: 0 },
     { op: "local.set", index },

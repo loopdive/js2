@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ArrayTypeDef, StructTypeDef } from "../../../wasm/model/module-records.js";
 
 /** Closed legacy gap initialization choices; no allocating context or callbacks. */
@@ -16,12 +17,12 @@ export interface VectorGrowStoreResources {
   readonly gapFill: VectorGrowStoreGapFill;
 }
 
-function gapFillInstructions(fill: VectorGrowStoreGapFill): Instr[] {
+function gapFillInstructions(fill: VectorGrowStoreGapFill): NeutralInstr[] {
   switch (fill.kind) {
     case "default":
       return [];
     case "hole-global":
-      return [{ op: "global.get", index: fill.globalIndex }, { op: "extern.convert_any" }];
+      return [{ op: "global.get", index: fill.globalIndex }, { op: "value.from_object" }];
     case "f64-hole":
       return [{ op: "i64.const", value: fill.bits }, { op: "f64.reinterpret_i64" }];
     default:
@@ -30,7 +31,10 @@ function gapFillInstructions(fill: VectorGrowStoreGapFill): Instr[] {
 }
 
 /** Exact existing grow/copy/store sequence; allocation and publication stay with the caller. */
-export function buildVectorGrowStoreBody(resources: VectorGrowStoreResources): { locals: LocalDef[]; body: Instr[] } {
+export function buildVectorGrowStoreBody(resources: VectorGrowStoreResources): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   const {
     carrierTypeIndex: carrierTypeIdx,
     arrayTypeIndex: arrTypeIdx,
@@ -49,24 +53,24 @@ export function buildVectorGrowStoreBody(resources: VectorGrowStoreResources): {
   const OCAP = 6;
   const OLEN = 7;
 
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     // ── Null guard (#441 parity): if (vec == null) throw TypeError ─────────
     { op: "local.get", index: VEC },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: [{ op: "ref.null.extern" }, { op: "throw", tagIdx }],
+      then: [{ op: "value.null" }, { op: "throw", tagIdx }],
       else: [],
     },
     // ── data = vec.data ─────────────────────────────────────────────────────
     { op: "local.get", index: VEC },
-    { op: "struct.get", typeIdx: carrierTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: carrierTypeIdx, field: 1 },
     { op: "local.set", index: DATA },
     // ── Grow when idx >= capacity (legacy sequence) ─────────────────────────
     { op: "local.get", index: IDX },
     { op: "local.get", index: DATA },
-    { op: "array.len" },
+    { op: "sequence.length" },
     { op: "i32.ge_s" },
     {
       op: "if",
@@ -74,7 +78,7 @@ export function buildVectorGrowStoreBody(resources: VectorGrowStoreResources): {
       then: [
         // oldCap = array.len(data)
         { op: "local.get", index: DATA },
-        { op: "array.len" },
+        { op: "sequence.length" },
         { op: "local.set", index: OCAP },
         // newCap = idx + 1
         { op: "local.get", index: IDX },
@@ -115,8 +119,8 @@ export function buildVectorGrowStoreBody(resources: VectorGrowStoreResources): {
         ...gapFillInit,
         { op: "local.get", index: NCAP },
         ...(hasGapFill
-          ? ([{ op: "array.new", typeIdx: arrTypeIdx }] satisfies Instr[])
-          : ([{ op: "array.new_default", typeIdx: arrTypeIdx }] satisfies Instr[])),
+          ? ([{ op: "sequence.new", type: arrTypeIdx }] satisfies NeutralInstr[])
+          : ([{ op: "sequence.new_default", type: arrTypeIdx }] satisfies NeutralInstr[])),
         { op: "local.set", index: NDATA },
         // array.copy newData[0..oldCap] = data[0..oldCap]
         { op: "local.get", index: NDATA },
@@ -124,12 +128,12 @@ export function buildVectorGrowStoreBody(resources: VectorGrowStoreResources): {
         { op: "local.get", index: DATA },
         { op: "i32.const", value: 0 },
         { op: "local.get", index: OCAP },
-        { op: "array.copy", dstTypeIdx: arrTypeIdx, srcTypeIdx: arrTypeIdx },
+        { op: "sequence.copy", to: arrTypeIdx, from: arrTypeIdx },
         // vec.data = newData
         { op: "local.get", index: VEC },
         { op: "local.get", index: NDATA },
-        { op: "ref.as_non_null" },
-        { op: "struct.set", typeIdx: carrierTypeIdx, fieldIdx: 1 },
+        { op: "object.non_null" },
+        { op: "record.set", type: carrierTypeIdx, field: 1 },
         // data = newData
         { op: "local.get", index: NDATA },
         { op: "local.set", index: DATA },
@@ -141,7 +145,7 @@ export function buildVectorGrowStoreBody(resources: VectorGrowStoreResources): {
           // capacity. Preserve absence in the full [oldLength, idx) gap for
           // both branded externref and standalone f64 sparse carriers.
           { op: "local.get", index: VEC },
-          { op: "struct.get", typeIdx: carrierTypeIdx, fieldIdx: 0 },
+          { op: "record.get", type: carrierTypeIdx, field: 0 },
           { op: "local.set", index: OLEN },
           { op: "local.get", index: IDX },
           { op: "local.get", index: OLEN },
@@ -156,22 +160,22 @@ export function buildVectorGrowStoreBody(resources: VectorGrowStoreResources): {
               { op: "local.get", index: IDX },
               { op: "local.get", index: OLEN },
               { op: "i32.sub" },
-              { op: "array.fill", typeIdx: arrTypeIdx },
+              { op: "sequence.fill", type: arrTypeIdx },
             ],
           },
-        ] satisfies Instr[])
+        ] satisfies NeutralInstr[])
       : []),
     // ── data[idx] = val ─────────────────────────────────────────────────────
     { op: "local.get", index: DATA },
     { op: "local.get", index: IDX },
     { op: "local.get", index: VAL },
-    { op: "array.set", typeIdx: arrTypeIdx },
+    { op: "sequence.set", type: arrTypeIdx },
     // ── if (idx + 1 > vec.length) vec.length = idx + 1 ─────────────────────
     { op: "local.get", index: IDX },
     { op: "i32.const", value: 1 },
     { op: "i32.add" },
     { op: "local.get", index: VEC },
-    { op: "struct.get", typeIdx: carrierTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: carrierTypeIdx, field: 0 },
     { op: "i32.gt_u" },
     {
       op: "if",
@@ -181,7 +185,7 @@ export function buildVectorGrowStoreBody(resources: VectorGrowStoreResources): {
         { op: "local.get", index: IDX },
         { op: "i32.const", value: 1 },
         { op: "i32.add" },
-        { op: "struct.set", typeIdx: carrierTypeIdx, fieldIdx: 0 },
+        { op: "record.set", type: carrierTypeIdx, field: 0 },
       ],
     },
   ];

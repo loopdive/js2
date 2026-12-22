@@ -46,6 +46,7 @@ import {
   buildBuiltinClosureValueInstrs,
 } from "../runtime/wasmgc/values/closure-layouts.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /**
  * (#4241) Field indices of the meta-typed closure subtype, derived from the
@@ -363,7 +364,7 @@ export function pushBuiltinFnClosureValueInstrs(
       : isMeta
         ? (ctx.builtinFnMetaByTypeIdx?.get(closure.type.typeIdx)?.length ?? 0)
         : (closureInfo?.paramTypes.length ?? 0);
-  return buildBuiltinClosureValueInstrs(closure.type.typeIdx, closure.funcIdx, arity, isMeta);
+  return neutralToGc(buildBuiltinClosureValueInstrs(closure.type.typeIdx, closure.funcIdx, arity, isMeta));
 }
 
 /**

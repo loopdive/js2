@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   buildInstanceRead,
   buildProtoIndexRead,
@@ -40,15 +41,15 @@ export interface ObjectGetBindings {
   readonly missingPrototype: VecOrClosureReadBinding;
   readonly invalidPrototype: VecOrClosureReadBinding | undefined;
   readonly objectProtoMiss: ProtoIndexReadBinding | undefined;
-  readonly getterMiss: readonly Instr[];
-  readonly terminalMiss: Instr[];
+  readonly getterMiss: readonly NeutralInstr[];
+  readonly terminalMiss: NeutralInstr[];
 }
 
-export function buildObjectGetBody(bindings: ObjectGetBindings): Instr[] {
+export function buildObjectGetBody(bindings: ObjectGetBindings): NeutralInstr[] {
   return [...buildGetEntryAndCursor(bindings), ...buildGetPropertyWalk(bindings), ...buildGetTerminalMiss(bindings)];
 }
 
-function buildGetEntryAndCursor(d: ObjectGetBindings): Instr[] {
+function buildGetEntryAndCursor(d: ObjectGetBindings): NeutralInstr[] {
   return [
     // Consume a one-shot explicit receiver. Ordinary [[Get]] calls select
     // their target (param 0). Clearing the bit before any accessor call keeps
@@ -78,18 +79,18 @@ function buildGetEntryAndCursor(d: ObjectGetBindings): Instr[] {
           { op: "local.get", index: 1 },
           { op: "call", funcIdx: d.bfnGetMetaIdx },
           { op: "local.tee", index: 6 },
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "i32.eqz" },
           {
             op: "if",
             blockType: { kind: "empty" },
             then: [{ op: "local.get", index: 6 }, { op: "return" }],
           },
-        ] satisfies Instr[])
+        ] satisfies NeutralInstr[])
       : []),
     // any = any.convert_extern(obj)
     { op: "local.get", index: 0 },
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     { op: "local.tee", index: 4 },
     ...buildTemplateRawRead(d.templateRaw),
     // Plain `$Object` starts its walk at itself. An approved native fnctor
@@ -97,13 +98,13 @@ function buildGetEntryAndCursor(d: ObjectGetBindings): Instr[] {
     // the ORIGINAL instance so an accessor found on that prototype receives
     // the correct `this`. Every other non-object keeps the closure-side-table
     // miss path.
-    { op: "ref.test", typeIdx: d.objectTypeIdx },
+    { op: "object.is", type: d.objectTypeIdx },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: 4 },
-        { op: "ref.cast", typeIdx: d.objectTypeIdx },
+        { op: "object.as", type: d.objectTypeIdx },
         { op: "local.set", index: 2 },
         // Keep the original `$Object` root for the terminal miss below; the
         // cursor in local 2 is overwritten by every prototype hop.
@@ -112,7 +113,7 @@ function buildGetEntryAndCursor(d: ObjectGetBindings): Instr[] {
           : ([
               { op: "local.get", index: 2 },
               { op: "local.set", index: d.nullProtoRootLocal },
-            ] satisfies Instr[])),
+            ] satisfies NeutralInstr[])),
         // (#3673 round 9b) a depth-0 (OWN) data hit on a plain $Object may
         // populate the per-key cache too — covers acorn's per-parse
         // `options.<x>` singleton reads. Same soundness argument as the
@@ -122,7 +123,7 @@ function buildGetEntryAndCursor(d: ObjectGetBindings): Instr[] {
           ? ([
               { op: "i32.const", value: 1 },
               { op: "local.set", index: 9 },
-            ] satisfies Instr[])
+            ] satisfies NeutralInstr[])
           : []),
       ],
       else: [
@@ -162,7 +163,7 @@ function buildGetEntryAndCursor(d: ObjectGetBindings): Instr[] {
               { op: "local.get", index: 0 },
               { op: "call", funcIdx: d.fnctorProtoStartIdx },
               { op: "local.tee", index: 7 },
-              { op: "ref.is_null" },
+              { op: "object.is_null" },
               {
                 op: "if",
                 blockType: { kind: "empty" },
@@ -186,7 +187,7 @@ function buildGetEntryAndCursor(d: ObjectGetBindings): Instr[] {
                         { op: "return" },
                       ],
                     },
-                  ] satisfies Instr[])),
+                  ] satisfies NeutralInstr[])),
               // (#4639/#4637 cross-lane trap, 2026-08-23) TEST before the
               // cast: `__fnctor_proto_start` answers whatever the S2 store
               // holds, and for `G.prototype = P` with `P` a FUNCTION that WAS
@@ -200,8 +201,8 @@ function buildGetEntryAndCursor(d: ObjectGetBindings): Instr[] {
               // graceful answer is this miss arm's `undefined`. Do not restore
               // the naked cast.
               { op: "local.get", index: 7 },
-              { op: "any.convert_extern" },
-              { op: "ref.test", typeIdx: d.objectTypeIdx },
+              { op: "value.to_object" },
+              { op: "object.is", type: d.objectTypeIdx },
               { op: "i32.eqz" },
               {
                 op: "if",
@@ -209,8 +210,8 @@ function buildGetEntryAndCursor(d: ObjectGetBindings): Instr[] {
                 then: buildVecOrClosureRead(d.invalidPrototype!),
               },
               { op: "local.get", index: 7 },
-              { op: "any.convert_extern" },
-              { op: "ref.cast", typeIdx: d.objectTypeIdx },
+              { op: "value.to_object" },
+              { op: "object.as", type: d.objectTypeIdx },
               { op: "local.set", index: 2 },
               // Preserve the actual fnctor `$Object` walk root too. The
               // cursor below is advanced through its chain before the
@@ -221,22 +222,22 @@ function buildGetEntryAndCursor(d: ObjectGetBindings): Instr[] {
                 : ([
                     { op: "local.get", index: 2 },
                     { op: "local.set", index: d.nullProtoRootLocal },
-                  ] satisfies Instr[])),
+                  ] satisfies NeutralInstr[])),
               // (#3673 round 9b) walk starts at a fnctor prototype → a
               // first-proto data hit below may populate the per-key cache.
               ...(d.protoCacheEnabled
                 ? ([
                     { op: "i32.const", value: 1 },
                     { op: "local.set", index: 9 },
-                  ] satisfies Instr[])
+                  ] satisfies NeutralInstr[])
                 : []),
-            ] satisfies Instr[])),
+            ] satisfies NeutralInstr[])),
       ],
     },
   ];
 }
 
-function buildGetPropertyWalk(d: ObjectGetBindings): Instr[] {
+function buildGetPropertyWalk(d: ObjectGetBindings): NeutralInstr[] {
   return [
     // proto-walk loop
     {
@@ -249,16 +250,16 @@ function buildGetPropertyWalk(d: ObjectGetBindings): Instr[] {
           body: [
             // if o == null break
             { op: "local.get", index: 2 },
-            { op: "ref.is_null" },
+            { op: "object.is_null" },
             { op: "br_if", depth: 1 },
             // e = __obj_find(o, key)
             { op: "local.get", index: 2 },
-            { op: "ref.as_non_null" },
+            { op: "object.non_null" },
             { op: "local.get", index: 1 },
             { op: "call", funcIdx: d.objFindIdx },
             { op: "local.tee", index: 3 },
             // if e != null → resolve the property
-            { op: "ref.is_null" },
+            { op: "object.is_null" },
             { op: "i32.eqz" },
             {
               op: "if",
@@ -268,8 +269,8 @@ function buildGetPropertyWalk(d: ObjectGetBindings): Instr[] {
                 // invoke the stored getter with the ORIGINAL receiver (param 0,
                 // §6.2.5.5 Get — NOT the proto-walk cursor) bound as `this`.
                 { op: "local.get", index: 3 },
-                { op: "ref.as_non_null" },
-                { op: "struct.get", typeIdx: d.propEntryTypeIdx, fieldIdx: 2 },
+                { op: "object.non_null" },
+                { op: "record.get", type: d.propEntryTypeIdx, field: 2 },
                 { op: "i32.const", value: d.accessorFlag },
                 { op: "i32.and" },
                 {
@@ -278,12 +279,12 @@ function buildGetPropertyWalk(d: ObjectGetBindings): Instr[] {
                   then: [
                     // getter = extern.convert_any(e.$get)
                     { op: "local.get", index: 3 },
-                    { op: "ref.as_non_null" },
-                    { op: "struct.get", typeIdx: d.propEntryTypeIdx, fieldIdx: 4 },
-                    { op: "extern.convert_any" },
+                    { op: "object.non_null" },
+                    { op: "record.get", type: d.propEntryTypeIdx, field: 4 },
+                    { op: "value.from_object" },
                     { op: "local.tee", index: 5 },
                     // if getter == null → return undefined (§6.2.5.5 step 3)
-                    { op: "ref.is_null" },
+                    { op: "object.is_null" },
                     {
                       op: "if",
                       blockType: { kind: "empty" },
@@ -311,63 +312,63 @@ function buildGetPropertyWalk(d: ObjectGetBindings): Instr[] {
                         blockType: { kind: "empty" },
                         then: [
                           { op: "local.get", index: 1 },
-                          { op: "any.convert_extern" },
-                          { op: "ref.test", typeIdx: d.hashedStringTypeIdx },
+                          { op: "value.to_object" },
+                          { op: "object.is", type: d.hashedStringTypeIdx },
                           {
                             op: "if",
                             blockType: { kind: "empty" },
                             then: [
                               { op: "local.get", index: 1 },
-                              { op: "any.convert_extern" },
-                              { op: "ref.cast", typeIdx: d.hashedStringTypeIdx },
+                              { op: "value.to_object" },
+                              { op: "object.as", type: d.hashedStringTypeIdx },
                               { op: "local.set", index: 8 },
                               { op: "local.get", index: 8 },
-                              { op: "ref.as_non_null" },
+                              { op: "object.non_null" },
                               { op: "local.get", index: 2 },
-                              { op: "ref.as_non_null" },
-                              { op: "struct.set", typeIdx: d.hashedStringTypeIdx, fieldIdx: 5 }, // cacheOwner
+                              { op: "object.non_null" },
+                              { op: "record.set", type: d.hashedStringTypeIdx, field: 5 }, // cacheOwner
                               { op: "local.get", index: 8 },
-                              { op: "ref.as_non_null" },
+                              { op: "object.non_null" },
                               { op: "local.get", index: 3 },
-                              { op: "ref.as_non_null" },
-                              { op: "struct.set", typeIdx: d.hashedStringTypeIdx, fieldIdx: 6 }, // cacheEntry
+                              { op: "object.non_null" },
+                              { op: "record.set", type: d.hashedStringTypeIdx, field: 6 }, // cacheEntry
                               // (#3673 round 21) owner's props array — the
                               // per-object staleness witness (grow replaces it).
                               { op: "local.get", index: 8 },
-                              { op: "ref.as_non_null" },
+                              { op: "object.non_null" },
                               { op: "local.get", index: 2 },
-                              { op: "ref.as_non_null" },
-                              { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 1 }, // props
-                              { op: "struct.set", typeIdx: d.hashedStringTypeIdx, fieldIdx: 7 }, // cacheProps
+                              { op: "object.non_null" },
+                              { op: "record.get", type: d.objectTypeIdx, field: 1 }, // props
+                              { op: "record.set", type: d.hashedStringTypeIdx, field: 7 }, // cacheProps
                               { op: "local.get", index: 8 },
-                              { op: "ref.as_non_null" },
+                              { op: "object.non_null" },
                               { op: "i32.const", value: 1 },
-                              { op: "struct.set", typeIdx: d.hashedStringTypeIdx, fieldIdx: 4 }, // populated
+                              { op: "record.set", type: d.hashedStringTypeIdx, field: 4 }, // populated
                             ],
                           },
                         ],
                       },
-                    ] satisfies Instr[])
+                    ] satisfies NeutralInstr[])
                   : []),
                 // Data property → return extern.convert_any(e.value)
                 { op: "local.get", index: 3 },
-                { op: "ref.as_non_null" },
-                { op: "struct.get", typeIdx: d.propEntryTypeIdx, fieldIdx: 1 },
-                { op: "extern.convert_any" },
+                { op: "object.non_null" },
+                { op: "record.get", type: d.propEntryTypeIdx, field: 1 },
+                { op: "value.from_object" },
                 { op: "return" },
               ],
             },
             // o = o.proto ; loop
             { op: "local.get", index: 2 },
-            { op: "ref.as_non_null" },
-            { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
+            { op: "object.non_null" },
+            { op: "record.get", type: d.objectTypeIdx, field: 0 },
             { op: "local.set", index: 2 },
             // (#3673 round 9b) left the first prototype — stop cache writes.
             ...(d.protoCacheEnabled
               ? ([
                   { op: "i32.const", value: 0 },
                   { op: "local.set", index: 9 },
-                ] satisfies Instr[])
+                ] satisfies NeutralInstr[])
               : []),
             { op: "br", depth: 0 },
           ],
@@ -377,7 +378,7 @@ function buildGetPropertyWalk(d: ObjectGetBindings): Instr[] {
   ];
 }
 
-function buildGetTerminalMiss(d: ObjectGetBindings): Instr[] {
+function buildGetTerminalMiss(d: ObjectGetBindings): NeutralInstr[] {
   return [
     // not found anywhere → miss (undefined under the S1 regime; legacy null).
     // (#4160, receiver-aware since #4176) Under the store flags the
@@ -404,18 +405,18 @@ function buildGetTerminalMiss(d: ObjectGetBindings): Instr[] {
             then: buildProtoIndexRead(d.objectProtoMiss)!,
             else: d.terminalMiss,
           },
-        ] satisfies Instr[])),
+        ] satisfies NeutralInstr[])),
   ];
 }
 
 /** A boundary/peer read whose `null` answer means "not mine" (local 6 holds the result). */
-function nullMissReadArm(funcIdx: FuncHandle): Instr[] {
+function nullMissReadArm(funcIdx: FuncHandle): NeutralInstr[] {
   return [
     { op: "local.get", index: 0 },
     { op: "local.get", index: 1 },
     { op: "call", funcIdx },
     { op: "local.tee", index: 6 },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "i32.eqz" },
     {
       op: "if",

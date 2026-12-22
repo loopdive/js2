@@ -53,6 +53,7 @@ import {
   type RxFnName,
 } from "../../runtime/wasmgc/values/regexp-pattern-compiler/env.js";
 import { regexPropertySpans } from "./property-table.js";
+import { gcFragment, neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 
 const FULL_COMPILER = "__regex_compile_dynamic_full";
 
@@ -81,7 +82,7 @@ function makeRxEnv(ctx: CodegenContext): RxEnv {
         name: signature.name,
         typeIdx: addFuncType(ctx, signature.params, signature.results),
         locals,
-        body,
+        body: neutralToGc(body),
         exported: false,
       });
     },
@@ -110,14 +111,14 @@ function ensureFullDynamicRegExpCompiler(
     flatStringTypeIdx: ctx.nativeStrTypeIdx,
     regexpTypeIdx: regexpStruct,
     flattenFuncIdx: flattenIdx,
-    throwSyntax,
+    throwSyntax: gcFragment(throwSyntax),
     afterCreate: [],
   });
   pushDefinedFunc(ctx, fnIdx, {
     name: FULL_COMPILER,
     typeIdx: addFuncType(ctx, [nativeStringType(ctx), I32], [{ kind: "ref_null", typeIdx: regexpStruct }]),
     locals,
-    body,
+    body: neutralToGc(body),
     exported: false,
   });
   return fnIdx;

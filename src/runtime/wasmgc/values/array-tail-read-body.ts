@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import { type NeutralInstr, type PlainInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
-import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { tombstoneOwnEntry } from "./builtin-function-property-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
@@ -13,11 +13,11 @@ import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "./ordinary-object-descriptor-common.js";
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const tee = (index: number): Instr => ({ op: "local.tee", index });
-const n = (value: number): Instr => ({ op: "i32.const", value });
-const miss: Instr = { op: "br_if", depth: 0 };
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const tee = (index: number): PlainInstr => ({ op: "local.tee", index });
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
 
 type Operands = Pick<
   BuiltinFunctionPrototypeOperands,
@@ -32,7 +32,7 @@ export function buildArrayTail(
   d: Operands,
   indexKey: FuncHandle,
   mode: TailMode,
-): { locals: LocalDef[]; body: Instr[] } {
+): { locals: LocalDef[]; body: NeutralInstr[] } {
   const popping = mode.kind === "pop";
   const pushing = mode.kind === "push";
   const reading = mode.kind === "read";
@@ -47,29 +47,33 @@ export function buildArrayTail(
     first + 6,
     first + 7,
   ];
-  const index = [get(length), n(1), { op: "i32.sub" }] satisfies Instr[];
-  const objectField = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx });
-  const entryField = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx });
-  const objectGuard: Instr[] = [
+  const index = [get(length), n(1), { op: "i32.sub" }] satisfies NeutralInstr[];
+  const objectField = (fieldIdx: number): NeutralInstr => ({
+    op: "record.get",
+    type: d.objectTypeIdx,
+    field: fieldIdx,
+  });
+  const entryField = (fieldIdx: number): NeutralInstr => ({ op: "record.get", type: d.entryTypeIdx, field: fieldIdx });
+  const objectGuard: NeutralInstr[] = [
     tee(value),
-    { op: "ref.test", typeIdx: d.objectTypeIdx },
+    { op: "object.is", type: d.objectTypeIdx },
     { op: "i32.eqz" },
     miss,
     get(value),
-    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+    { op: "object.as", type: d.objectTypeIdx },
     tee(object),
     objectField(OBJECT_FIELD.flags),
   ];
-  const find = (owner: number, property: readonly Instr[]): Instr[] => [
+  const find = (owner: number, property: readonly NeutralInstr[]): NeutralInstr[] => [
     get(owner),
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     ...property,
     { op: "call", funcIdx: d.findOrdinary },
   ];
-  const ownData = (property: readonly Instr[], writable = false): Instr[] => [
+  const ownData = (property: readonly NeutralInstr[], writable = false): NeutralInstr[] => [
     ...find(object, property),
     tee(entry),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     miss,
     ...maskOwnDataEntryFlags(d.entryTypeIdx, entry, writable),
     ...(writable ? [n(flags.writable), { op: "i32.ne" } as const] : []),
@@ -77,13 +81,13 @@ export function buildArrayTail(
     get(entry),
     entryField(PROP_ENTRY_FIELD.value),
   ];
-  const guardedReceiver: Instr[] = [
+  const guardedReceiver: NeutralInstr[] = [
     { op: "global.get", index: d.state },
     n(BUILTIN_REALM_INITIALIZED),
     { op: "i32.ne" },
     miss,
     get(0),
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     ...objectGuard,
   ];
   const readLocals: LocalDef[] = [
@@ -95,7 +99,7 @@ export function buildArrayTail(
     // Look up only the current own descriptor. A hole, accessor, JS null or
     // other failed proof leaves this single Get to the ordinary path.
     const indexed = mode.kind === "index";
-    const checkedKey: Instr[] = indexed
+    const checkedKey: NeutralInstr[] = indexed
       ? [
           // Saturation cannot trap. Round-trip excludes fractional, negative,
           // infinite and NaN keys, while either signed zero denotes "0".
@@ -126,18 +130,18 @@ export function buildArrayTail(
             { op: "i32.ne" },
             miss,
             ...ownData(checkedKey),
-            { op: "extern.convert_any" },
+            { op: "value.from_object" },
             { op: "return" },
           ],
         },
-        { op: "ref.null.extern" },
+        { op: "value.null" },
       ],
     };
   }
-  const finishPop: Instr[] = popping
+  const finishPop: NeutralInstr[] = popping
     ? [
         tee(value),
-        { op: "ref.is_null" },
+        { op: "object.is_null" },
         miss,
         get(entry),
         entryField(PROP_ENTRY_FIELD.flags),
@@ -150,8 +154,8 @@ export function buildArrayTail(
         ...tombstoneOwnEntry(d, object, entry),
         get(lengthEntry),
         ...index,
-        { op: "ref.i31" },
-        { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.value },
+        { op: "integer.box" },
+        { op: "record.set", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.value },
         get(value),
       ]
     : [];
@@ -190,12 +194,12 @@ export function buildArrayTail(
           ...ownData(d.lengthKey, !reading),
           ...(!reading ? [get(entry), set(lengthEntry)] : []),
           tee(value),
-          { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+          { op: "object.is", type: SMALL_INTEGER },
           { op: "i32.eqz" },
           miss,
           get(value),
-          { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
-          { op: "i31.get_s" },
+          { op: "object.as", type: SMALL_INTEGER },
+          { op: "integer.unbox" },
           tee(length),
           n(pushing ? 0x3fffffff : 0),
           { op: pushing ? "i32.ge_u" : "i32.le_s" },
@@ -211,11 +215,11 @@ export function buildArrayTail(
               )
             : [...ownData([...index, { op: "call", funcIdx: indexKey }]), ...finishPop]),
           // A null value signals a miss; the pop arm checks it before mutating.
-          { op: "extern.convert_any" },
+          { op: "value.from_object" },
           { op: "return" },
         ],
       },
-      { op: "ref.null.extern" },
+      { op: "value.null" },
     ],
   };
 }
@@ -241,21 +245,21 @@ function buildPushTail(
     map: number;
     key: number;
   },
-  objectField: (field: number) => Instr,
-  find: (owner: number, property: readonly Instr[]) => Instr[],
-): Instr[] {
-  const verifyParent = (child: number, prototypeGlobal: number): Instr[] => [
+  objectField: (field: number) => NeutralInstr,
+  find: (owner: number, property: readonly NeutralInstr[]) => NeutralInstr[],
+): NeutralInstr[] {
+  const verifyParent = (child: number, prototypeGlobal: number): NeutralInstr[] => [
     get(child),
     objectField(OBJECT_FIELD.proto),
     { op: "global.get", index: prototypeGlobal },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: d.objectTypeIdx },
     tee(prototype),
-    { op: "ref.eq" },
+    { op: "object.same" },
     { op: "i32.eqz" },
     miss,
     ...find(prototype, [get(key)]),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "i32.eqz" },
     miss,
   ];
@@ -267,7 +271,7 @@ function buildPushTail(
     ...verifyParent(prototype, mode.objectPrototype),
     get(prototype),
     objectField(OBJECT_FIELD.proto),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "i32.eqz" },
     miss,
     // Existing Array indices are strictly below its length. With the
@@ -276,7 +280,7 @@ function buildPushTail(
     objectField(OBJECT_FIELD.props),
     set(map),
     get(object),
-    { op: "extern.convert_any" },
+    { op: "value.from_object" },
     get(key),
     get(1),
     { op: "f64.const", value: FULL_DATA_DESCRIPTOR },
@@ -285,7 +289,7 @@ function buildPushTail(
     get(object),
     objectField(OBJECT_FIELD.props),
     get(map),
-    { op: "ref.eq" },
+    { op: "object.same" },
     { op: "i32.eqz" },
     // Rehashing re-creates entries. The old length still exists and
     // remains writable, since neither the insert nor the grow runs JS.
@@ -294,9 +298,9 @@ function buildPushTail(
     get(length),
     n(1),
     { op: "i32.add" },
-    { op: "ref.i31" },
+    { op: "integer.box" },
     tee(value),
-    { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.value },
+    { op: "record.set", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.value },
     get(value),
   ];
 }

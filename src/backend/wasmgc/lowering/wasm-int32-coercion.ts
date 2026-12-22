@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr } from "../../../wasm/model/instructions.js";
-import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Four reusable i64 locals required by the exact Wasm 32-bit coercion. */
 export interface WasmInt32CoercionScratch {
@@ -39,14 +38,14 @@ export function emitWasmInt32Coercion(out: LoweredInstr[], scratch: WasmInt32Coe
     { op: "local.set", index: scratch.significand },
   );
 
-  const shiftLeft: Instr[] = [
+  const shiftLeft: NeutralInstr[] = [
     { op: "local.get", index: scratch.significand },
     { op: "local.get", index: scratch.exponent },
     { op: "i64.const", value: 52n },
     { op: "i64.sub" },
     { op: "i64.shl" },
   ];
-  const shiftRight: Instr[] = [
+  const shiftRight: NeutralInstr[] = [
     { op: "local.get", index: scratch.significand },
     { op: "i64.const", value: 52n },
     { op: "local.get", index: scratch.exponent },

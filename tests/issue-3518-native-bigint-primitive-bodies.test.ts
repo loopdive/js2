@@ -9,6 +9,7 @@ import {
   buildBoxBigIntBody,
   buildTypeofBigIntBody,
 } from "../src/runtime/wasmgc/values/bigint-primitive-bodies.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 // Expected registrations, written out independently of the extracted builders.
 const donor = {
@@ -57,8 +58,8 @@ describe("signed-i64 BigInt primitive donor", () => {
   it.each([0, 17, 103])("preserves exact donor definitions at relocated type %i", (index) => {
     const original = donorDefinitions(index);
     expect(buildBigIntPrimitiveType()).toEqual(original.layout);
-    expect(buildBoxBigIntBody(index)).toEqual(original.box);
-    expect(buildTypeofBigIntBody(index)).toEqual(original.typeOf);
+    expect(neutralToGc(buildBoxBigIntBody(index))).toEqual(original.box);
+    expect(neutralToGc(buildTypeofBigIntBody(index))).toEqual(original.typeOf);
   });
   it("returns independent mutable instruction and layout graphs", () => {
     const first = buildBigIntPrimitiveType();
@@ -66,7 +67,7 @@ describe("signed-i64 BigInt primitive donor", () => {
     expect(buildBigIntPrimitiveType()).toEqual(donorDefinitions(0).layout);
     const body = buildBoxBigIntBody(0);
     body.pop();
-    expect(buildBoxBigIntBody(0)).toEqual(donorDefinitions(0).box);
+    expect(neutralToGc(buildBoxBigIntBody(0))).toEqual(donorDefinitions(0).box);
   });
 });
 

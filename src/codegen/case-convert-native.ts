@@ -13,6 +13,7 @@ import {
   buildCaseRangeDefinition,
 } from "../runtime/wasmgc/values/string-case-lookup.js";
 import { buildStringCaseDefinition } from "../runtime/wasmgc/values/string-case-body.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 const i32: ValType = { kind: "i32" };
 
@@ -38,7 +39,7 @@ function caseTableGlobal(
     name,
     type: { kind: "ref", typeIdx: arrTypeIdx },
     mutable: false,
-    init: buildConstI32Array(table, arrTypeIdx),
+    init: neutralToGc(buildConstI32Array(table, arrTypeIdx)),
   });
   cache.set(table, globalIdx);
   return globalIdx;
@@ -93,12 +94,8 @@ export function emitNativeCaseConversion(
     const typeIdx = addFuncType(ctx, [i32, i32ArrRef], [i32]);
     const funcIdx = mintDefinedFunc(ctx); // (#1916 S3b) stable-regime handle
     ctx.funcMap.set(name, funcIdx);
-    pushDefinedFunc(ctx, funcIdx, {
-      name,
-      typeIdx,
-      ...buildCaseSimpleDefinition(i32ArrTypeIdx),
-      exported: false,
-    });
+    const { locals, body } = buildCaseSimpleDefinition(i32ArrTypeIdx);
+    pushDefinedFunc(ctx, funcIdx, { name, typeIdx, locals, body: neutralToGc(body), exported: false });
   };
   makeSimple("__case_simple_upper");
   makeSimple("__case_simple_lower");
@@ -111,12 +108,8 @@ export function emitNativeCaseConversion(
     const typeIdx = addFuncType(ctx, [i32, i32ArrRef], [i32]);
     const funcIdx = mintDefinedFunc(ctx);
     ctx.funcMap.set(name, funcIdx);
-    pushDefinedFunc(ctx, funcIdx, {
-      name,
-      typeIdx,
-      ...buildCaseRangeDefinition(i32ArrTypeIdx),
-      exported: false,
-    });
+    const { locals, body } = buildCaseRangeDefinition(i32ArrTypeIdx);
+    pushDefinedFunc(ctx, funcIdx, { name, typeIdx, locals, body: neutralToGc(body), exported: false });
   }
 
   // ── __str_toUpperCase_uni / _lower_uni(s) -> ref $NativeString ────────────
@@ -168,7 +161,7 @@ export function emitNativeCaseConversion(
           ),
         }
       : undefined;
-    const definition = buildStringCaseDefinition({
+    const { locals, body } = buildStringCaseDefinition({
       strTypeIdx,
       strDataTypeIdx,
       i32ArrTypeIdx,
@@ -179,7 +172,7 @@ export function emitNativeCaseConversion(
       astralGlobal,
       flattenIdx: ctx.nativeStrHelpers.get("__str_flatten"),
     });
-    pushDefinedFunc(ctx, funcIdx, { name, typeIdx, ...definition, exported: false });
+    pushDefinedFunc(ctx, funcIdx, { name, typeIdx, locals, body: neutralToGc(body), exported: false });
   };
 
   makeStr("__str_toUpperCase_uni", "__case_simple_upper", caseTables.UPPER_CASE_RUNS, caseTables.UPPER_CASE_SPECIAL);

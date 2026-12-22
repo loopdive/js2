@@ -63,6 +63,7 @@ import { registerEmitWasiErrorConstructor } from "./error-constructor-delegates.
 import { buildErrorSubclassProtoChainArm, intrinsicErrorMessageDefaultArm } from "../error-subclass-proto-chain.js";
 import { isCollectionCarrierClass } from "../classes/standalone-collection-carrier.js"; // (#6754)
 import { userErrorCtorNames, WASI_ERROR_NAMES, type WasiErrorName } from "./error-names.js";
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 
 // (#2962) `getOrRegisterErrorStructType` moved to registry/types.ts so
 // native-strings.ts can import it without an import cycle (this module imports
@@ -282,7 +283,7 @@ function emitErrorStructConstructor(
     name: importName,
     typeIdx,
     locals: [],
-    body,
+    body: neutralToGc(body),
     exported: false,
   });
   // (#6651 cluster C) §20.5.1.1 step 3 — `undefined` defines no `message`.
@@ -315,7 +316,7 @@ export function fillErrorCtorUndefinedMessage(ctx: CodegenContext): void {
     const at = fn.body[1];
     if (at === undefined || at.op !== "local.get" || at.index !== 0) continue;
     fn.locals.push(...slot.locals);
-    fn.body.splice(1, 1, ...slot.instrs);
+    fn.body.splice(1, 1, ...neutralToGc(slot.instrs));
   }
 }
 

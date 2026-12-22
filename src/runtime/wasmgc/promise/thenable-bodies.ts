@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, TypeHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, TypeHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 export interface PromiseAnyValueLayout {
   readonly typeIdx: TypeHandle;
@@ -23,7 +24,7 @@ export interface PromiseThenableInventory {
   readonly openObject: {
     readonly typeIdx: TypeHandle;
     readonly externGetFuncIdx: FuncHandle;
-    readonly thenStringInstrs: readonly Instr[];
+    readonly thenStringInstrs: readonly NeutralInstr[];
   } | null;
   /**
    * (#5197 r3 Step 3) Array carriers whose `then` is a real `Get` — an Array
@@ -33,7 +34,10 @@ export interface PromiseThenableInventory {
   readonly vecTypeIdxs?: readonly TypeHandle[];
 }
 
-export function buildPromisePeelValue(layout: PromiseAnyValueLayout | null): { locals: LocalDef[]; body: Instr[] } {
+export function buildPromisePeelValue(layout: PromiseAnyValueLayout | null): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   if (layout === undefined) throw new Error("Promise AnyValue inventory is missing");
   if (layout === null) return { locals: [], body: [{ op: "local.get", index: 0 }] };
   const anyValueTypeIdx = layout.typeIdx;
@@ -42,27 +46,27 @@ export function buildPromisePeelValue(layout: PromiseAnyValueLayout | null): { l
   const AV_EXT = layout.externFieldIdx;
   const peelAnyLocal = 1;
   const locals: LocalDef[] = [{ name: "__any", type: { kind: "anyref" } }];
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     { op: "local.get", index: 0 },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [{ op: "local.get", index: 0 }, { op: "return" }],
     },
     { op: "local.get", index: 0 },
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     { op: "local.set", index: peelAnyLocal },
     { op: "local.get", index: peelAnyLocal },
-    { op: "ref.test", typeIdx: anyValueTypeIdx },
+    { op: "object.is", type: anyValueTypeIdx },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         // tag 6 (object) → extern.convert_any(refval)
         { op: "local.get", index: peelAnyLocal },
-        { op: "ref.cast", typeIdx: anyValueTypeIdx },
-        { op: "struct.get", typeIdx: anyValueTypeIdx, fieldIdx: AV_TAG },
+        { op: "object.as", type: anyValueTypeIdx },
+        { op: "record.get", type: anyValueTypeIdx, field: AV_TAG },
         { op: "i32.const", value: 6 },
         { op: "i32.eq" },
         {
@@ -70,16 +74,16 @@ export function buildPromisePeelValue(layout: PromiseAnyValueLayout | null): { l
           blockType: { kind: "empty" },
           then: [
             { op: "local.get", index: peelAnyLocal },
-            { op: "ref.cast", typeIdx: anyValueTypeIdx },
-            { op: "struct.get", typeIdx: anyValueTypeIdx, fieldIdx: AV_REF },
-            { op: "extern.convert_any" },
+            { op: "object.as", type: anyValueTypeIdx },
+            { op: "record.get", type: anyValueTypeIdx, field: AV_REF },
+            { op: "value.from_object" },
             { op: "return" },
           ],
         },
         // tag 5 (string/extern payload) → externval
         { op: "local.get", index: peelAnyLocal },
-        { op: "ref.cast", typeIdx: anyValueTypeIdx },
-        { op: "struct.get", typeIdx: anyValueTypeIdx, fieldIdx: AV_TAG },
+        { op: "object.as", type: anyValueTypeIdx },
+        { op: "record.get", type: anyValueTypeIdx, field: AV_TAG },
         { op: "i32.const", value: 5 },
         { op: "i32.eq" },
         {
@@ -87,8 +91,8 @@ export function buildPromisePeelValue(layout: PromiseAnyValueLayout | null): { l
           blockType: { kind: "empty" },
           then: [
             { op: "local.get", index: peelAnyLocal },
-            { op: "ref.cast", typeIdx: anyValueTypeIdx },
-            { op: "struct.get", typeIdx: anyValueTypeIdx, fieldIdx: AV_EXT },
+            { op: "object.as", type: anyValueTypeIdx },
+            { op: "record.get", type: anyValueTypeIdx, field: AV_EXT },
             { op: "return" },
           ],
         },
@@ -101,7 +105,7 @@ export function buildPromisePeelValue(layout: PromiseAnyValueLayout | null): { l
 
 export function buildPromiseThenableClassifier(resources: PromiseThenableInventory): {
   locals: LocalDef[];
-  body: Instr[];
+  body: NeutralInstr[];
 } {
   return buildThenableLookup(resources, false);
 }
@@ -109,7 +113,7 @@ export function buildPromiseThenableClassifier(resources: PromiseThenableInvento
 /** Return (callable, capturedThen); null captures denote compiled-method dispatch. */
 export function buildPromiseThenableLookup(resources: PromiseThenableInventory): {
   locals: LocalDef[];
-  body: Instr[];
+  body: NeutralInstr[];
 } {
   return buildThenableLookup(resources, true);
 }
@@ -119,7 +123,7 @@ function buildThenableLookup(
   capture: boolean,
 ): {
   locals: LocalDef[];
-  body: Instr[];
+  body: NeutralInstr[];
 } {
   if (
     resources.finalized !== true ||
@@ -145,41 +149,45 @@ function buildThenableLookup(
   const anyLocalIdx = 2;
   const thenAnyLocalIdx = 3;
   const capturedThenLocalIdx = 4;
-  const verdict = (callable: 0 | 1, captured = false): Instr[] => [
+  const verdict = (callable: 0 | 1, captured = false): NeutralInstr[] => [
     { op: "i32.const", value: callable },
     ...(capture
-      ? [captured ? ({ op: "local.get", index: capturedThenLocalIdx } as Instr) : ({ op: "ref.null.extern" } as Instr)]
+      ? [
+          captured
+            ? ({ op: "local.get", index: capturedThenLocalIdx } as NeutralInstr)
+            : ({ op: "value.null" } as NeutralInstr),
+        ]
       : []),
     { op: "return" },
   ];
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     // peeled = __promise_peel_value(value) — classify the RAW payload.
     { op: "local.get", index: 0 },
-    ...((peelIdx !== undefined ? [{ op: "call", funcIdx: peelIdx }] : []) satisfies Instr[]),
+    ...((peelIdx !== undefined ? [{ op: "call", funcIdx: peelIdx }] : []) satisfies NeutralInstr[]),
     { op: "local.set", index: peeledLocalIdx },
     // null externref (JS null / absent) → not a thenable.
     { op: "local.get", index: peeledLocalIdx },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: verdict(0),
     },
     { op: "local.get", index: peeledLocalIdx },
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     { op: "local.set", index: anyLocalIdx },
   ];
 
   // Shared tail: test the externref left on the stack against the closure
   // base wrappers; 1 on a hit, else 0.
-  const closureTest = (loadThen: Instr[]): Instr[] => [
+  const closureTest = (loadThen: NeutralInstr[]): NeutralInstr[] => [
     ...loadThen,
-    ...(capture ? [{ op: "local.tee", index: capturedThenLocalIdx } as Instr] : []),
-    { op: "any.convert_extern" },
+    ...(capture ? [{ op: "local.tee", index: capturedThenLocalIdx } as NeutralInstr] : []),
+    { op: "value.to_object" },
     { op: "local.set", index: thenAnyLocalIdx },
-    ...closureWrapperTypeIdxs.flatMap((typeIdx): Instr[] => [
+    ...closureWrapperTypeIdxs.flatMap((typeIdx): NeutralInstr[] => [
       { op: "local.get", index: thenAnyLocalIdx },
-      { op: "ref.test", typeIdx },
+      { op: "object.is", type: typeIdx },
       { op: "if", blockType: { kind: "empty" }, then: verdict(1, true) },
     ]),
     ...verdict(0),
@@ -191,7 +199,7 @@ function buildThenableLookup(
     if (seenMethodType.has(entry.typeIdx)) continue;
     seenMethodType.add(entry.typeIdx);
     body.push({ op: "local.get", index: anyLocalIdx });
-    body.push({ op: "ref.test", typeIdx: entry.typeIdx });
+    body.push({ op: "object.is", type: entry.typeIdx });
     body.push({
       op: "if",
       blockType: { kind: "empty" },
@@ -213,13 +221,13 @@ function buildThenableLookup(
     for (const { typeIdx: structTypeIdx, getGlobal } of accessors) {
       const entry = { getGlobal };
       body.push({ op: "local.get", index: anyLocalIdx });
-      body.push({ op: "ref.test", typeIdx: structTypeIdx });
+      body.push({ op: "object.is", type: structTypeIdx });
       body.push({
         op: "if",
         blockType: { kind: "empty" },
         then: [
           { op: "global.get", index: entry.getGlobal },
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "i32.eqz" },
           {
             op: "if",
@@ -240,14 +248,14 @@ function buildThenableLookup(
   // value is a closure.
   for (const fe of fields) {
     body.push({ op: "local.get", index: anyLocalIdx });
-    body.push({ op: "ref.test", typeIdx: fe.typeIdx });
+    body.push({ op: "object.is", type: fe.typeIdx });
     body.push({
       op: "if",
       blockType: { kind: "empty" },
       then: closureTest([
         { op: "local.get", index: anyLocalIdx },
-        { op: "ref.cast", typeIdx: fe.typeIdx },
-        { op: "struct.get", typeIdx: fe.typeIdx, fieldIdx: fe.fieldIdx },
+        { op: "object.as", type: fe.typeIdx },
+        { op: "record.get", type: fe.typeIdx, field: fe.fieldIdx },
       ]),
     });
   }
@@ -261,7 +269,7 @@ function buildThenableLookup(
   // is observed exactly as on an `$Object`.
   for (const vecTypeIdx of externGetIdx === undefined ? [] : (resources.vecTypeIdxs ?? [])) {
     body.push({ op: "local.get", index: anyLocalIdx });
-    body.push({ op: "ref.test", typeIdx: vecTypeIdx });
+    body.push({ op: "object.is", type: vecTypeIdx });
     body.push({
       op: "if",
       blockType: { kind: "empty" },
@@ -274,7 +282,7 @@ function buildThenableLookup(
   }
   if (externGetIdx !== undefined && objectTypeIdx !== undefined) {
     body.push({ op: "local.get", index: anyLocalIdx });
-    body.push({ op: "ref.test", typeIdx: objectTypeIdx });
+    body.push({ op: "object.is", type: objectTypeIdx });
     body.push({
       op: "if",
       blockType: { kind: "empty" },
@@ -287,7 +295,7 @@ function buildThenableLookup(
   }
 
   body.push({ op: "i32.const", value: 0 });
-  if (capture) body.push({ op: "ref.null.extern" });
+  if (capture) body.push({ op: "value.null" });
   const locals: LocalDef[] = [
     { name: "__peeled", type: { kind: "externref" } },
     { name: "__any", type: { kind: "anyref" } },

@@ -8,6 +8,7 @@
  * string types. Runtime `JSON.parse` text goes through `__json_parse_text`
  * (`json-codec-native.ts`).
  */
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3b) stable-regime minting
 import type { CodegenContext } from "./context/types.js";
 import { ensureNativeStringHelpers, nativeStringType } from "./native-strings.js";
@@ -39,7 +40,7 @@ export function emitJsonQuoteString(ctx: CodegenContext): number {
     name: "__json_quote_string",
     typeIdx,
     locals,
-    body,
+    body: neutralToGc(body),
     exported: false,
   } as unknown as (typeof ctx.mod.functions)[number]);
   return funcIdx;

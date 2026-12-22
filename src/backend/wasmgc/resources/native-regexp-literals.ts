@@ -9,7 +9,7 @@ import {
   regExpI32ArrayInstrs,
 } from "../../../runtime/wasmgc/values/regexp-carrier-layouts.js";
 import { REGEXP_I32_ARRAY_CHUNK, type NativeRegExpLiteralProgram } from "../../../runtime/contracts/regexp-bytecode.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import {
   executeNativeResourceRecipe,
@@ -100,12 +100,12 @@ export function reserveNativeRegExpLiteralResources(
     class_table: requireNativeDeclaredReservation(records, programKey(key, index, "class_table"), "global"),
   }));
 
-  function fill(emitSource: (source: string) => readonly Instr[]) {
-    const body: Instr[] = [];
+  function fill(emitSource: (source: string) => readonly NeutralInstr[]) {
+    const body: NeutralInstr[] = [];
     for (const [index, row] of rows.entries()) {
       tx.fillGlobal(row.prog, regExpI32ArrayInstrs(words.typeIndex, row.program.prog));
       tx.fillGlobal(row.class_table, regExpI32ArrayInstrs(words.typeIndex, row.program.classTable));
-      const arm: Instr[] = [];
+      const arm: NeutralInstr[] = [];
       emitNativeRegExpCreation(carrier.typeIndex, row.program, {
         emit: (...instructions) => arm.push(...instructions),
         words: (field) => arm.push({ op: "global.get", index: tx.physicalIndex(row[field]) }),

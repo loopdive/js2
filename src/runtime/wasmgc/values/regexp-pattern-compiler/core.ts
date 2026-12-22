@@ -102,18 +102,18 @@ export function defineCoreHelpers(E: RxEnv): void {
       const LEN = L.add("len");
       const OUT = L.add("out", ARR);
       return [
-        ...set(LEN, [...get(ARG), { op: "array.len" }]),
+        ...set(LEN, [...get(ARG), { op: "sequence.length" }]),
         ...if_(ge(get(LEN), get(NEED)), ret(get(ARG))),
         ...set(LEN, mul(get(LEN), c(2))),
         ...if_(lt(get(LEN), get(NEED)), set(LEN, get(NEED))),
-        ...set(OUT, [...get(LEN), { op: "array.new_default", typeIdx: E.arr }]),
+        ...set(OUT, [...get(LEN), { op: "sequence.new_default", type: E.arr }]),
         ...get(OUT),
         ...c(0),
         ...get(ARG),
         ...c(0),
         ...get(ARG),
-        { op: "array.len" },
-        { op: "array.copy", dstTypeIdx: E.arr, srcTypeIdx: E.arr },
+        { op: "sequence.length" },
+        { op: "sequence.copy", to: E.arr, from: E.arr },
         ...get(OUT),
       ];
     },
@@ -404,7 +404,7 @@ function defineComplement(E: RxEnv): void {
       ...sg(E, F_RP),
       ...get(END),
       ...sub(sg(E, F_RLEN), get(END)),
-      { op: "array.copy", dstTypeIdx: E.arr, srcTypeIdx: E.arr },
+      { op: "sequence.copy", to: E.arr, from: E.arr },
       ...ss(E, F_RLEN, add(get(START), sub(sg(E, F_RLEN), get(END)))),
     ];
   });

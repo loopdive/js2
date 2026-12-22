@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Predicates and SameValue return i32. NewTarget is canonical undefined for Call.
  * OrdinaryCreate() uses the actual realm Object.prototype. CreateFromConstructor
@@ -15,14 +16,17 @@ export interface ObjectConstructorBindings {
   readonly ordinaryCreate: FuncHandle;
   readonly createFromConstructor: FuncHandle;
   readonly toObject: FuncHandle;
-  readonly activeFunction: readonly Instr[];
+  readonly activeFunction: readonly NeutralInstr[];
 }
 
 /** ECMA-262 §20.1.1.1. Parameters are (value:externref, NewTarget:externref).
  * A different NewTarget takes precedence over value, even an existing object.
  * https://tc39.es/ecma262/multipage/fundamental-objects.html#sec-object-value
  */
-export function buildObjectConstructorDefinition(d: ObjectConstructorBindings): { locals: LocalDef[]; body: Instr[] } {
+export function buildObjectConstructorDefinition(d: ObjectConstructorBindings): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   for (const key of [
     "isUndefined",
     "isNull",

@@ -3,6 +3,7 @@ import type { TemplateRawReadBinding } from "../runtime/wasmgc/values/object-get
 import type { Instr } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import { nativeStringLiteralInstrs } from "./native-strings.js";
+import { gcFragment } from "../wasm/physical/neutral-to-gc.js";
 
 /**
  * Build the dynamic `strings.raw` arm for `__extern_get`.
@@ -28,6 +29,6 @@ export function captureTemplateRawReadBinding(
     vectorType: templateVecTypeIdx,
     flatten: strFlattenIdx,
     equals: strEqualsIdx,
-    rawLiteral,
+    rawLiteral: gcFragment(rawLiteral),
   };
 }

@@ -18,9 +18,7 @@
 // body of GC instructions alike: `I` is the instruction type of the caller.
 
 import type { BlockType, Instr, LocalDef } from "../../../wasm/model/instructions.js";
-import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
-
-type AnyInstr = Instr | NeutralInstr;
+import type { LoweredInstr, NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** `block { loop { … } }` over the instruction type of the caller. */
 type BlockLoop<I> = {
@@ -51,7 +49,7 @@ type BlockLoop<I> = {
  * Returns a single `block` instruction (the whole scaffold), so a call site
  * spreads it: `...counterLoopInstrs({ i, bound, body })`.
  */
-export function counterLoopInstrs<I extends AnyInstr>(opts: {
+export function counterLoopInstrs<I extends LoweredInstr>(opts: {
   i: number;
   bound: I[];
   body: I[];
@@ -75,7 +73,7 @@ export function counterLoopInstrs<I extends AnyInstr>(opts: {
  * `block { loop { body; br 0 } }`: inside `body`, `br_if 1` / `br 1` exit and
  * `br 0` continues. The trailing `br 0` repeats the loop.
  */
-export function whileLoopInstrs<I extends AnyInstr>(body: I[]): BlockLoop<I | PlainInstr>[] {
+export function whileLoopInstrs<I extends LoweredInstr>(body: I[]): BlockLoop<I | PlainInstr>[] {
   return [blockLoop<I | PlainInstr>([...body, { op: "br", depth: 0 }])];
 }
 
@@ -108,7 +106,9 @@ export function clampToLength(position: number, length: number): PlainInstr[] {
 }
 
 /** (#7700) `if (cond) { then } else { otherwise }` over the i32 on the stack, leaving nothing. */
-export function ifEmpty(then: Instr[], otherwise: Instr[] = []): Instr {
+export function ifEmpty(then: NeutralInstr[], otherwise?: NeutralInstr[]): NeutralInstr;
+export function ifEmpty(then: Instr[], otherwise?: Instr[]): Instr;
+export function ifEmpty(then: LoweredInstr[], otherwise: LoweredInstr[] = []): LoweredInstr {
   return { op: "if", blockType: { kind: "empty" }, then, else: otherwise };
 }
 
@@ -116,7 +116,7 @@ export function ifEmpty(then: Instr[], otherwise: Instr[] = []): Instr {
  * The canonical `block { loop { body } }`: in `body`, `br 1` leaves the loop and `br 0` repeats it. One copy for the
  * native runtime bodies and (#3269) the codegen loop drivers (`codegen/statements/shared.ts` re-exports it).
  */
-export function blockLoop<I extends AnyInstr>(body: I[]): BlockLoop<I> {
+export function blockLoop<I extends LoweredInstr>(body: I[]): BlockLoop<I> {
   return { op: "block", blockType: { kind: "empty" }, body: [{ op: "loop", blockType: { kind: "empty" }, body }] };
 }
 
