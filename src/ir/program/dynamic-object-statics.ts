@@ -79,7 +79,7 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly stringOf: Conversion;
   /** The ToString half of ToPropertyKey: an object whose primitive is a Symbol is the run-time abort. */
   readonly keyTextOf: Conversion;
-  readonly toNumber: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
+  readonly toNumber: Conversion;
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
   readonly program: LegalizationProgram;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
