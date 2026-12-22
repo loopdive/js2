@@ -82,11 +82,14 @@ export const isClassFrameMethod = (node: ts.Node): node is ts.MethodDeclaration 
 export const isGeneratorDeclaration = (node: ts.Node): boolean =>
   ts.isFunctionDeclaration(node) && isGeneratorFunction(node);
 
+/** The modifiers its `async` is one of keep a node that is not async from being narrowed away. */
+type AsyncFunction = ts.FunctionLikeDeclaration & { readonly modifiers: ts.NodeArray<ts.ModifierLike> };
+
 /**
  * (#8333) An async function that is no generator: a declaration, expression, arrow or method whose call answers a
  * promise, which the Prepared path admits as a function value over a coroutine (`generator-closures.ts`).
  */
-export const isAsyncFunction = (node: ts.Node): boolean =>
+export const isAsyncFunction = (node: ts.Node): node is AsyncFunction =>
   ts.isFunctionLike(node) && !(node as ts.FunctionLikeDeclaration).asteriskToken && hasAsyncModifier(node);
 
 /** (#8333, #8386) What the frame of `node`'s body runs as (`lowerGeneratorClosureStart`). */
@@ -100,6 +103,4 @@ export const frameKindOf = (node: ts.Node): FrameKind =>
  */
 export const asyncEntryCanThrow = (node: ts.Node): boolean =>
   isAsyncFunction(node) &&
-  (node as ts.FunctionLikeDeclaration).parameters.some(
-    (parameter) => parameter.initializer !== undefined || !ts.isIdentifier(parameter.name),
-  );
+  node.parameters.some((parameter) => parameter.initializer !== undefined || !ts.isIdentifier(parameter.name));

@@ -111,7 +111,12 @@ export function completeStep(
 }
 
 /** AsyncGeneratorEnqueue (§27.6.3.4): append `request` to the queue of `record`. */
-export function enqueue(b: ObjectStaticBuilders, instr: IrInstr, record: IrValueId, request: IrValueId): IrInstr[] {
+export function enqueueRequest(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  record: IrValueId,
+  request: IrValueId,
+): IrInstr[] {
   const f = fields(b, instr);
   const [head, tail] = [argumentOf(b, record, RECORD.head), argumentOf(b, record, RECORD.tail)];
   const empty = b.fresh();

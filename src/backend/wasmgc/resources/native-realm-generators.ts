@@ -22,19 +22,16 @@ import {
 } from "../../../runtime/wasmgc/values/realm-generator-bodies.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
-import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
+import {
+  heldPrototype,
+  nativeBuiltinFunctionOperands,
+  type NativeBuiltinFunctionReservations,
+} from "./native-builtin-functions.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 
 const EXT = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
 const ANY = { kind: "anyref" } as const;
-
-/** The global of the prototype `id`, which a realm that creates its objects holds. */
-function heldPrototype(objects: readonly { readonly id: string; readonly global: number }[], id: string): number {
-  const prototype = objects.find((object) => object.id === id);
-  if (!prototype) throw new Error(`native realm generators: ${id} is not held`);
-  return prototype.global;
-}
 
 /** The carrier over the extensible ordinary `object`, the step type and the creation function. */
 export function reserveNativeRealmGenerators(tx: PhysicalModuleReservations, key: string, object: TypeReservation) {

@@ -16,7 +16,7 @@ language_feature: async-generators
 goal: ir-full-coverage
 sprint: current
 depends_on: [8333, 8364]
-related: [8038, 8139, 8333, 8364, 8368, 8401]
+related: [8038, 8139, 8333, 8364, 8368, 8401, 8412]
 # 2026-12-22 (#8386): from-ast.ts holds the language's `yield`, `await` and `return`: a `yield` that awaits its operand
 # first, a `return` that does, and the frame kind passed on; the driver, queue and objects are modules of their own.
 # native-realm-catalog.ts: the family's catalog rows; the generator family's builder now makes both.
@@ -125,3 +125,22 @@ same bytes on both trees.
 **Known limits, each loud:** two `yield`s of which one yields an object with a self-referencing `then` crash the
 TypeScript checker (5.9.3, `getReturnTypeFromBody`); `instanceof` or `Object.prototype.toString` on a generator in a
 program that also names `Symbol` aborts, as for sync generators.
+
+## Review of `98505fd5a2` (adversarial, fresh context): not met, answered
+
+1. **A call made while a `yield` answers ran the body too early** (silent wrong answer, or `illegal cast`). `resume`
+   entered *suspended-yield* before AsyncGeneratorCompleteStep, whose read of `then` can run the program. The state now
+   stays *executing* until the step is complete (§27.6.3.8). `serve` needs no arm for *executing*: each call of it
+   follows an entry into *suspended-yield* or *draining* with no program code between. Tested with the repro, a second
+   `yield`, two calls behind a waiting request, and a `return`. The last is tested against the specification's order:
+   V8 runs the request inside the getter, before it fulfils the outer promise.
+2. **A class was refused for a nested sync generator's `yield*`.** The refusal asks for the function that owns the
+   `yield*`. A sync generator called in place now runs in an async generator method. The reviewer's program stays refused
+   by two other rules, both by name: a nested *declaration* without a return type, and a closure in a variable of a
+   frame (its cross-suspension captures are #8348).
+3. **One lookup of a held prototype**: `heldPrototype` in `native-builtin-functions.ts` serves the generators, the
+   iterators and the arrays, whose `nativeArrayPrototypeGlobal` was a third copy.
+4. **Small ones**: the doc sentence is rewritten, `isAsyncFunction` is a type predicate again and the cast is gone,
+   `AbstractFunction` is the union of the known built-ins, and the queue's function is `enqueueRequest`.
+
+`for await` in a class method is refused by name, now with a test. `var [c] = yield 1`, broken on main too, is #8412.

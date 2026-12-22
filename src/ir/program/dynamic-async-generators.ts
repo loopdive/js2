@@ -21,7 +21,7 @@ import {
   RECORD,
   REQUEST,
   completeStep,
-  enqueue,
+  enqueueRequest,
   fields,
   numberAt,
 } from "./dynamic-async-generator-queue.js";
@@ -93,8 +93,9 @@ function resume(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: I
             [...completed.instrs, ...drive(b, instr, "settle", [record, completed.value, value])],
             [
               booleanConst(false, thrown),
-              ...f.enter(record, GENERATOR_STATE.suspendedYield),
+              // The generator is still executing while its answer is read, whose `then` can call its methods (§27.6.3.8).
               ...completeStep(b, instr, record, thrown, value, false),
+              ...f.enter(record, GENERATOR_STATE.suspendedYield),
               ...drive(b, instr, "serve", [record]),
             ],
           ),
@@ -262,7 +263,7 @@ export function asyncGeneratorMethod(
       ...sent.instrs,
       f.nothing(none),
       ...vectorOf(b, [mode.value, sent.value, resolving.resolve, resolving.reject, none], queued),
-      ...enqueue(b, instr, record, queued),
+      ...enqueueRequest(b, instr, record, queued),
       ...state.instrs,
       ...f.is(state.value, GENERATOR_STATE.executing, running),
       ...f.is(state.value, GENERATOR_STATE.draining, draining),

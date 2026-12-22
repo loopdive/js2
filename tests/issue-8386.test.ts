@@ -5,7 +5,7 @@
 // the microtask each line falls in, so a missing or an extra await changes the output.
 import { afterEach, expect, it, vi } from "vitest";
 import { refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { printsAsNode } from "./helpers/prepared-print-agreement.js";
+import { preparedLines, printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -152,12 +152,59 @@ var j = new C().m(8); on("cm1", j.next()); on("cm2", j.next()); on("cs", C.s().n
 ticks(20);`,
 );
 
+// The program calls the generator while its answer is read: a `then` getter on Object.prototype runs `reenter` once.
+const reentrant = (body: string, reenter: string, rest = "") => `${TICKS}var never = new Promise(function () {});
+var reads = 0, i;
+Object.defineProperty(Object.prototype, "then", { configurable: true, get: function () {
+  if ("done" in this && reads++ === 0) { ${reenter} }
+  return undefined; } });
+function clean(k) { Promise.resolve().then(function () { if (k) clean(k - 1); else delete Object.prototype.then; }); }
+clean(40); ticks(30);
+async function* g() { ${body} }
+i = g(); on("outer", i.next()); ${rest}`;
+
+it.each([
+  ["the body stops at an await", reentrant(`yield 1; print("resumed"); await never;`, `on("inner", i.next());`)],
+  ["the body yields again", reentrant(`yield 1; print("resumed"); yield 2;`, `on("inner", i.next());`)],
+  [
+    "two calls, behind a request that waits already",
+    reentrant(`yield 1; yield 2; yield 3;`, `on("a", i.next()); on("b", i.next());`, `on("queued", i.next());`),
+  ],
+])("a call made while a `yield` answers waits in the queue: %s", async (_what, program) => printsAsNode(program), SLOW);
+
+// §27.6.3.8 fulfils the outer promise before it takes the queued request; V8 runs the request inside the getter.
+it(
+  "a `return` made while a `yield` answers waits in the queue, by the specification's order",
+  async () => {
+    const program = reentrant(`try { yield 1; } finally { print(tick + " finally"); }`, `on("inner", i.return("R"));`);
+    const lines = (await preparedLines(program)).map((line) => line.replace(/^\d+ /, ""));
+    expect(lines).toEqual(["outer 1:false", "finally", "inner R:true"]);
+  },
+  SLOW,
+);
+
+agrees(
+  "a class's async generator method holds a sync generator that delegates",
+  `class C { async *m() { yield (function* () { yield* [3, 4]; })().next().value; yield "end"; } }
+var i = new C().m(); on("a", i.next()); on("b", i.next()); ticks(10);`,
+);
+
 it.each([
   ["yield* in a declaration", "async function* g() { yield* [1]; } g();", "yield* in an async generator"],
   [
     "yield* in a class method",
     "class C { async *m() { yield* [1]; } } new C().m();",
     "has a `yield*` in an async generator",
+  ],
+  [
+    "yield* in a generator nested in a class method",
+    "class C { m() { return async function* () { yield* [1]; }; } } new C().m();",
+    "has a `yield*` in an async generator",
+  ],
+  [
+    "for await in a class method",
+    "class C { async *m(p) { for await (var x of p) yield x; } } new C().m([]);",
+    "has a `for await`",
   ],
   ["for await", "async function* g(p) { for await (var x of p) yield x; } g([]);", "for await"],
 ])(

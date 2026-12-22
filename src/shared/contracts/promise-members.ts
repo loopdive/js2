@@ -88,10 +88,10 @@ export const ASYNC_GENERATOR_FUNCTIONS = Object.freeze({
   serve: { id: "%AsyncGeneratorServeFunctions%", length: 0 },
 } as const);
 /** An anonymous built-in the realm creates bound functions of. */
-export interface AbstractFunction {
-  readonly id: string;
-  readonly length: number;
-}
+export type AbstractFunction =
+  | (typeof PROMISE_ABSTRACT_FUNCTIONS)[PromiseAbstractFunction]
+  | (typeof AWAIT_FUNCTIONS)[keyof typeof AWAIT_FUNCTIONS]
+  | (typeof ASYNC_GENERATOR_FUNCTIONS)[keyof typeof ASYNC_GENERATOR_FUNCTIONS];
 
 /** (#8071) [[PromiseState]] as the realm stores it, and the state a value that is no promise reads as. */
 export const PROMISE_STATE = Object.freeze({ pending: 0, fulfilled: 1, rejected: 2, none: -1 } as const);

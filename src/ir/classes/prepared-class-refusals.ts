@@ -229,7 +229,7 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
     if (member.parameters.some(isParameterProperty)) return "a parameter property";
   } else {
     if (ts.isPrivateIdentifier(member.name)) return "a private name";
-    if (isAsyncGeneratorFunction(member) && holds(member, isDelegation)) return "a `yield*` in an async generator";
+    if (holds(member, isAsyncDelegation)) return "a `yield*` in an async generator";
     if (asyncEntryCanThrow(member)) return "an async method whose parameter binding can throw";
     if (holds(member, isForAwait)) return "a `for await`";
     // (#8159) The inventory owns a function made in a computed key by the class, which is no unit to lift it in.
@@ -256,8 +256,12 @@ function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   return undefined;
 }
 
-/** (#8386) An async generator's `yield*` delegates by the async protocol, which the sync delegation is not. */
-const isDelegation = (node: ts.Node): boolean => ts.isYieldExpression(node) && node.asteriskToken !== undefined;
+/** (#8386) A `yield*` of an async generator delegates by the async protocol, which the sync delegation is not. */
+function isAsyncDelegation(node: ts.Node): boolean {
+  if (!ts.isYieldExpression(node) || node.asteriskToken === undefined) return false;
+  const owner = ts.findAncestor(node.parent, ts.isFunctionLike);
+  return owner !== undefined && isAsyncGeneratorFunction(owner);
+}
 const isForAwait = (node: ts.Node): boolean => ts.isForOfStatement(node) && node.awaitModifier !== undefined;
 
 /** Whether the member's code, nested functions and arrows included (a nested class's not), holds a node `test` accepts. */

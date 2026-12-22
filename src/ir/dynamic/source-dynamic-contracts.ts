@@ -190,10 +190,9 @@ export const stringTypedOf =
     mayBeString(checker.getTypeAtLocation(node));
 
 /**
- * Whether `declaration`'s contracts are on the native lane, which is for functions no host calls, (#8386) async generators
- * included and async functions not: an
- * `export` modifier (also `export default`) leaves it here, unless (#7833) the export is the declaration's function
- * value or (#8050) the export does not leave the program. A function exported by name (`export { f }`) keeps the
+ * Whether `declaration`'s contracts are on the native lane, which is for functions no host calls. An async function's are
+ * not; (#8386) an async generator's are. An `export` modifier (also `export default`) leaves the lane, unless (#7833) the
+ * export is the declaration's function value or (#8050) the export does not leave the program. A function exported by name (`export { f }`) keeps the
  * native contract, and the presentation's export join refuses it unless its export is its value, since its slots are
  * not the host's.
  */
