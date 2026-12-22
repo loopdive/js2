@@ -5,7 +5,7 @@ import { isObject, toIntegerIfIntegral, toPrimitive } from "./abstract-ops.js";
 import { constructors, createTemporalDuration, createTemporalInstant, createTemporalZonedDateTime } from "./create.js";
 import type { Duration } from "./duration.js";
 import { balanceTimeDifference } from "./duration-balance.js";
-import { defaultTemporalLargestUnit, toTemporalDurationRecord } from "./duration-record.js";
+import { hasDatePart, toTemporalDurationRecord } from "./duration-record.js";
 import {
   type EpochNanoseconds,
   addInstant,
@@ -41,7 +41,7 @@ import {
   getOffsetNanosecondsFor,
   toTemporalTimeZoneIdentifier,
 } from "./time-zone.js";
-import { NANOSECONDS_PER_DAY, nanosecondsPerUnit, temporalUnitCategory } from "./units.js";
+import { NANOSECONDS_PER_DAY, nanosecondsPerUnit } from "./units.js";
 import type { ZonedDateTime } from "./zoned-date-time.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalInstant]]), answering the slot [[EpochNanoseconds]]. */
@@ -68,8 +68,7 @@ function toTemporalInstant(item: unknown): EpochNanoseconds {
 /** The duration that AddDurationToInstant adds: a day has no fixed length here, so no date unit is allowed. */
 function toInstantOffset(temporalDurationLike: unknown): TimeDuration {
   const duration = toTemporalDurationRecord(temporalDurationLike);
-  if (temporalUnitCategory(defaultTemporalLargestUnit(duration)) === "date")
-    throw new RangeError("an instant takes no years, months, weeks or days");
+  if (hasDatePart(duration)) throw new RangeError("an instant takes no years, months, weeks or days");
   return timeDurationFromComponents(duration);
 }
 

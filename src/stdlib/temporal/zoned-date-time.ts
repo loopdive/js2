@@ -86,17 +86,15 @@ function requireZonedDateTime(value: object): ZonedDateTimeSlots {
   return zoned;
 }
 
-/** The local date and time of the receiver. */
-function requireLocalDateTime(value: object): ISODateTime {
-  const { epochNanoseconds, timeZone } = requireZonedDateTime(value);
-  return getISODateTimeFor(timeZone, epochNanoseconds);
+function getLocalDateTime(zoned: ZonedDateTimeSlots): ISODateTime {
+  return getISODateTimeFor(zoned.timeZone, zoned.epochNanoseconds);
 }
 
 /** The local date of the receiver of a getter, whose calendar must have arithmetic. */
 function requireISOLocalDate(value: object): ISODate {
-  const { isoDate } = requireLocalDateTime(value);
-  requireISOCalendar(requireZonedDateTime(value).calendar);
-  return isoDate;
+  const zoned = requireZonedDateTime(value);
+  requireISOCalendar(zoned.calendar);
+  return getLocalDateTime(zoned).isoDate;
 }
 
 /** The receiver with another exact time. */
@@ -124,7 +122,7 @@ function roundZonedDateTime(zoned: ZonedDateTimeSlots, settings: RoundSettings<T
 
 /** The fields of the receiver that Temporal.ZonedDateTime.prototype.with starts from. */
 function toPartialFields(zoned: ZonedDateTimeSlots): CalendarFields {
-  const { isoDate, time } = getISODateTimeFor(zoned.timeZone, zoned.epochNanoseconds);
+  const { isoDate, time } = getLocalDateTime(zoned);
   return {
     year: isoDate.year,
     month: isoDate.month,
@@ -192,27 +190,27 @@ export class ZonedDateTime {
   }
 
   get hour(): number {
-    return requireLocalDateTime(this).time.hour;
+    return getLocalDateTime(requireZonedDateTime(this)).time.hour;
   }
 
   get minute(): number {
-    return requireLocalDateTime(this).time.minute;
+    return getLocalDateTime(requireZonedDateTime(this)).time.minute;
   }
 
   get second(): number {
-    return requireLocalDateTime(this).time.second;
+    return getLocalDateTime(requireZonedDateTime(this)).time.second;
   }
 
   get millisecond(): number {
-    return requireLocalDateTime(this).time.millisecond;
+    return getLocalDateTime(requireZonedDateTime(this)).time.millisecond;
   }
 
   get microsecond(): number {
-    return requireLocalDateTime(this).time.microsecond;
+    return getLocalDateTime(requireZonedDateTime(this)).time.microsecond;
   }
 
   get nanosecond(): number {
-    return requireLocalDateTime(this).time.nanosecond;
+    return getLocalDateTime(requireZonedDateTime(this)).time.nanosecond;
   }
 
   get epochMilliseconds(): number {
@@ -240,7 +238,8 @@ export class ZonedDateTime {
   }
 
   get hoursInDay(): number {
-    requireDayWithinLimits(requireZonedDateTime(this).timeZone, requireLocalDateTime(this).isoDate);
+    const zoned = requireZonedDateTime(this);
+    requireDayWithinLimits(zoned.timeZone, getLocalDateTime(zoned).isoDate);
     return 24;
   }
 
@@ -292,7 +291,7 @@ export class ZonedDateTime {
 
   withPlainTime(plainTimeLike: unknown = undefined): ZonedDateTime {
     const zoned = requireZonedDateTime(this);
-    const { isoDate } = requireLocalDateTime(this);
+    const { isoDate } = getLocalDateTime(zoned);
     const time = plainTimeLike === undefined ? MIDNIGHT : toTemporalTime(plainTimeLike, undefined);
     return createWithEpoch(zoned, getEpochNanosecondsFor(zoned.timeZone, isoDate, time));
   }
@@ -379,7 +378,7 @@ export class ZonedDateTime {
 
   startOfDay(): ZonedDateTime {
     const zoned = requireZonedDateTime(this);
-    const { isoDate } = requireLocalDateTime(this);
+    const { isoDate } = getLocalDateTime(zoned);
     return createWithEpoch(zoned, getEpochNanosecondsFor(zoned.timeZone, isoDate, MIDNIGHT));
   }
 
@@ -397,16 +396,18 @@ export class ZonedDateTime {
   }
 
   toPlainDate(): PlainDate {
-    return createTemporalDate(requireLocalDateTime(this).isoDate, requireZonedDateTime(this).calendar);
+    const zoned = requireZonedDateTime(this);
+    return createTemporalDate(getLocalDateTime(zoned).isoDate, zoned.calendar);
   }
 
   toPlainTime(): PlainTime {
-    return createTemporalTime(requireLocalDateTime(this).time);
+    return createTemporalTime(getLocalDateTime(requireZonedDateTime(this)).time);
   }
 
   toPlainDateTime(): PlainDateTime {
-    const { isoDate, time } = requireLocalDateTime(this);
-    return createTemporalDateTime(isoDate, time, requireZonedDateTime(this).calendar);
+    const zoned = requireZonedDateTime(this);
+    const { isoDate, time } = getLocalDateTime(zoned);
+    return createTemporalDateTime(isoDate, time, zoned.calendar);
   }
 }
 

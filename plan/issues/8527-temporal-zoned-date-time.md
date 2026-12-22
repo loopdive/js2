@@ -23,9 +23,11 @@ assignee: "ttraenkler/temporal-lib-2"
 # Temporal library: Temporal.ZonedDateTime, and one place that creates objects
 
 Step of #8341 on top of #8520. It adds the methods of `Temporal.ZonedDateTime` and the option `relativeTo` with a time zone.
-Time zones are UTC with its aliases and fixed offsets. Any other named zone stays a RangeError: the library holds no time
-zone data without a decision of the project lead. As before, a program sees the library only when the mechanism of #8373
-exists, so no test262 file turns green by this issue.
+Time zones are fixed offsets and UTC with the names UTC, GMT, Etc/UTC and Etc/GMT. Any other name stays a RangeError, also
+further names of UTC such as Zulu, Universal, Etc/UCT, Etc/Greenwich and GMT0: the library holds no time zone data without a
+decision of the project lead. A calendar other than iso8601 is accepted and kept, but it has no arithmetic: the getters of
+its date, `with`, and sums and differences with a date part throw a RangeError. As before, a program sees the library only
+when the mechanism of #8373 exists, so no test262 file turns green by this issue.
 
 The first commits are shared work that PlainDateTime, PlainYearMonth and PlainMonthDay build on. They stand alone.
 
@@ -43,7 +45,7 @@ Node at #8520, 60 wait for this type alone.
 | --- | --- |
 | `create.ts` (new) | the creation of an object of every type, and the record of the constructors |
 | `to-temporal-time.ts` (split from `plain-time.ts`) | ToTemporalTime |
-| `iso-date-time.ts` (new) | a date with a time: the limits, the balance after rounding, the comparison |
+| `iso-date-time.ts` (new) | a date with a time: the type and RoundISODateTime. #8594 moves the comparison, the check of the limits and the sum here, which stand in `duration-relative.ts` and `duration-round.ts` on this branch |
 | `calendar-fields.ts` (grows) | the fields of a time, the offset and a required field; InterpretTemporalDateTimeFields |
 | `options.ts` (grows) | the options `disambiguation`, `offset`, `timeZoneName` and `direction`, the unit group for a date with a time |
 | `time-zone.ts` (grows) | TimeZoneEquals and InterpretISODateTimeOffset |
@@ -114,16 +116,17 @@ RangeError comes before a zone is looked up. `withPlainTime/argument-string-time
 string; there only the form of the annotation is checked. Counter-check: with a failed lookup that throws another error type,
 every count in the table is the same, so no file passes only because a zone is missing.
 
-**Against the polyfill** (js-temporal 0.5.1): 1,020,000 random calls. There are three kinds of difference: Z with
-`offset: "ignore"` (85 calls), the end of the last day (26 calls) and the shifted window of #8520 (2 calls). In the first
-two this library follows the text of ES2026 and the polyfill does not:
+**Against the polyfill** (js-temporal 0.5.1), with random calls: there are three kinds of difference, Z with
+`offset: "ignore"`, the end of the last day and the shifted window of #8520. In the first two this library follows the text of
+ES2026 and the polyfill does not:
 
 1. **Z with `offset: "ignore"`.** `Temporal.ZonedDateTime.from("2020-01-01T00:00Z[+01:00]", { offset: "ignore" })` is
    `2020-01-01T01:00:00+01:00[+01:00]` here. The polyfill drops the Z, reads the wall clock and answers `T00:00:00+01:00`.
    - Text: ToTemporalZonedDateTime sets the offset behaviour to "exact" when the string has a Z, before it looks at the
      option. InterpretISODateTimeOffset then never comes to "ignore".
-   - test262: no file decides it. A run with a trap on this path (Z, "ignore", a zone other than UTC) reached it in none of
-     the ZonedDateTime, Duration, PlainDate, PlainTime and Instant files.
+   - test262: no file decides it. The answers differ only for a zone other than UTC, and with a trap on that path none of
+     the ZonedDateTime, Duration, PlainDate, PlainTime and Instant files reached it. For `[UTC]`, where both answers are
+     the same, `ZonedDateTime/from/argument-string-limits.js` does.
 2. **The end of the last day.** A duration of 0 has no `total({ unit: "days" })` relative to
    `+275760-09-12T00:00:01+00:00[UTC]`: this library throws the RangeError. The polyfill answers 0, but it throws where the
    zone is an offset.
@@ -133,12 +136,24 @@ two this library follows the text of ES2026 and the polyfill does not:
    - test262: `Duration/prototype/total/relativeto-date-limits.js` decides it for days. The polyfill fails that file. For
      hours, `Duration/prototype/round/next-day-out-of-range.js` asks for the same error at the last instant itself.
 
-**Planted faults**: 17 faults in the new code, one at a time. The test262 files or the unit tests find each of them.
+**Planted faults.** The review changed six places and no test noticed. The program of the issue test now asks for each of
+them, and every fault changes an answer (Node, one fault at a time):
+
+| Fault | Call that finds it |
+| --- | --- |
+| `with` takes the offset option "use" when none is given | `with({ offset: "+01:00" })` in GMT keeps the time |
+| `relativeTo` accepts an offset that is not that of the zone | `{ …, offset: "+01:00", timeZone: "UTC" }` is a RangeError |
+| `offset: "use"` drops the seconds of the offset | `from("2020-01-01T00:00+00:00:30[UTC]", { offset: "use" })` |
+| `until` compares the zones after the times, or not at all | the same time in GMT and +01:00 with `largestUnit: "day"` |
+| `until` reads the options before it compares the calendars | two calendars, and a Symbol as `largestUnit` |
+| `daysInWeek` does not ask the calendar | the getter with the calendar gregory |
 
 ### Compiled on the Prepared path
 
 - The program of `tests/issue-8527-temporal-zoned-date-time.test.ts` calls every method of the type. The test compiles it,
   compares the answers with Node and finds no abort body. The pre-push hook runs it.
+- The push of this branch does not compile the programs of the other types. They ran at earlier heads, before the shared
+  modules changed here: PlainTime at 7dea763bf9, Instant, Duration and PlainDate at b14d7f1365.
 - No test262 file was compiled with the library. A value check of 153 calls exists and passes in Node; it was not compiled.
 
 ### Which shared modules each type pulls in
@@ -149,11 +164,11 @@ modules, on the branch of this issue.
 | Type | Modules | Lines |
 | --- | --- | --- |
 | PlainDateTime (as a value only) | 16 | 1,480 |
-| Instant | 21 | 2,271 |
+| Instant | 21 | 2,270 |
 | PlainTime | 22 | 2,304 |
 | PlainDate | 25 | 2,966 |
 | Duration | 30 | 3,328 |
-| ZonedDateTime | 30 | 3,385 |
+| ZonedDateTime | 30 | 3,386 |
 
 14 modules are in every row: `abstract-ops`, `create`, `iso-annotations`, `iso-calendar`, `iso-format`, `iso-parse`,
 `iso-time-parse`, `mathematical`, `rounding`, `slots`, `text-cursor`, `time-duration`, `time-record`, `units`. The numbers do
