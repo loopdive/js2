@@ -5,7 +5,8 @@
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
-import { addBumpAllocator } from "./bump-allocator.js";
+import { addBumpAllocator, type BumpAllocator } from "./bump-allocator.js";
+import type { CallMemory } from "./call-memory.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, i32, i64, loop, op, set, tee, trapIf } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
@@ -27,20 +28,30 @@ export class Heap {
   readonly #sink: ModuleSink;
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
+  readonly #calls: CallMemory;
   readonly #firstFree: number;
-  #allocate: number | undefined;
+  #allocator: BumpAllocator | undefined;
 
-  constructor(sink: ModuleSink, types: DeclaredTypes, layouts: Layouts, firstFree: number) {
+  constructor(sink: ModuleSink, types: DeclaredTypes, layouts: Layouts, calls: CallMemory, firstFree: number) {
     this.#sink = sink;
     this.#types = types;
     this.#layouts = layouts;
+    this.#calls = calls;
     this.#firstFree = firstFree;
   }
 
+  /** Undefined as long as nothing allocates. */
+  get allocator(): BumpAllocator | undefined {
+    return this.#allocator;
+  }
   /** `[payload bytes] -> []`: a new block of `type` in `address`, its header written but for the length of a sequence. */
   #block(type: number, address: number): Instr[] {
-    this.#allocate ??= addBumpAllocator(this.#sink, this.#firstFree);
-    return [call(this.#allocate), set(address), ...header(address, HEADER_TYPE, [i32(this.#types.range(type).first)])];
+    this.#allocator ??= addBumpAllocator(this.#sink, this.#firstFree);
+    return [
+      call(this.#allocator.allocate),
+      set(address),
+      ...header(address, HEADER_TYPE, [i32(this.#types.range(type).first)]),
+    ];
   }
 
   /** `[fields…] -> [address]`. */
@@ -121,6 +132,7 @@ export class Heap {
     const [sequence, start, value, count, at, end] = [0, 1, 2, 3, 4, 5];
     return this.#sink.helper(`__fill_${type}`, [I32, I32, this.#element(type), I32], [], [I32, I32], () => [
       ...checkNonNullRange(sequence, start, count, layout),
+      ...this.#calls.written(sequence, value, this.#types.sequence(type).element),
       ...elementAddress(sequence, start, layout),
       tee(at),
       get(count),
@@ -153,6 +165,8 @@ export class Heap {
     return this.#sink.helper(`__copy_${to}_${from}`, [I32, I32, I32, I32, I32], [], [], () => [
       ...checkNonNullRange(target, targetStart, count, layouts.to),
       ...checkNonNullRange(source, sourceStart, count, layouts.from),
+      // What an older source refers to is older, too, or has been noticed when it was written there.
+      ...(this.#calls.holdsReferences(from) ? this.#calls.written(target, source, { kind: "ref", typeIdx: from }) : []),
       ...elementAddress(target, targetStart, layouts.to),
       ...elementAddress(source, sourceStart, layouts.from),
       get(count),

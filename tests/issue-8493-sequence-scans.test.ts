@@ -51,7 +51,8 @@ function scans(tx: PhysicalModuleReservations): void {
     ["newB", 1, create(1)],
     ["setA", 2, write(a)],
     ["setB", 2, write(b)],
-    ["skip", 1, [get(0), { op: "sequence.new_default", type }, { op: "drop" }]],
+    // It stays in a global, or its memory would be given back.
+    ["skip", 1, create(2)],
     [
       "equal",
       3,
@@ -67,7 +68,7 @@ function scans(tx: PhysicalModuleReservations): void {
       searchLocals,
     ],
   ];
-  const globals = ["a", "b"].map((name) => tx.reserveGlobal(name, name, sequence, true));
+  const globals = ["a", "b", "skipped"].map((name) => tx.reserveGlobal(name, name, sequence, true));
   const functions = bodies.map(([name, parameters, , result]) =>
     tx.reserveFunction(name, name, { params: Array<ValType>(parameters).fill(I32), results: result ? [result] : [] }),
   );

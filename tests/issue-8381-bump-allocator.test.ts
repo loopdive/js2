@@ -11,7 +11,7 @@ interface Heap {
 
 function instantiate(firstFree: number, maxPages?: number): Heap {
   const module = createEmptyModule();
-  const allocate = addBumpAllocator(
+  const { allocate } = addBumpAllocator(
     {
       helper(name, params, results, locals, body) {
         const typeIdx = module.types.push({ kind: "func", params, results }) - 1;

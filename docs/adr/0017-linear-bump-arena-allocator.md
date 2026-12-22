@@ -65,3 +65,16 @@ The field consensus for AOT source→Wasm compilers, captured as recommendation
 - The "one fixed strategy, decided later" stance keeps the door open without
   paying the abstraction tax up front. Revisit only when a concrete workload
   demonstrates the need.
+
+## Amendment 2026-12-22 (#8513): the linear backend under the IR gives back per call
+
+The backend in `src/backend/linear/` uses the same allocator and the same model: no single block is freed. It gives the
+memory of a call from the host back when the call ends, without an option and for each call on its own:
+
+- Blocks lie in the order of their allocation, so one comparison tells whether an object is older than the call.
+- A write of a newer reference into an older object, a global or a result that refers to something new, and an exception that
+  leaves the call keep its memory. Nothing else does.
+- The memory given back is cleared, because the allocator hands out zeros.
+
+So modules with globals and results that are references are not excluded, as they are for `arena-reset`. Reclaiming while a
+call still runs stays deferred.

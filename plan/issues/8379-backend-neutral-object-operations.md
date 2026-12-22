@@ -135,7 +135,8 @@ expectation, not a measurement.
    loops over numbers (#8495, after #8369 and #8394). White space and identifiers gain too little from it: 0.3 % of Acorn
    (#8494, which made `trim` faster on both backends without it).
 3. Small objects stored inside arrays and other objects, where aliasing and lifetime allow it.
-4. Memory released together: when objects provably live only during one call, its end resets the bump pointer (#8513).
+4. Memory released together: the end of a call from the host resets the bump pointer, unless something that stays refers
+   to what the call made (#8513, done).
 5. Threads on a shared memory for loops whose iterations do not depend on each other. Measured first (#8510).
 
 Item 3 gets its own issue with a plan when a measurement supports it; that of item 1 does not.

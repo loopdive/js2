@@ -20106,6 +20106,11 @@
       "layer": "backend-linear"
     },
     {
+      "path": "src/backend/linear/call-memory.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
       "path": "src/backend/linear/declared-types.ts",
       "state": "clean",
       "layer": "backend-linear"

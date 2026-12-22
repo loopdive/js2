@@ -11,6 +11,7 @@ import {
   SMALL_INTEGER,
 } from "../../wasm/model/neutral-instructions.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
+import type { CallMemory } from "./call-memory.js";
 import { type DeclaredTypes, isNeverNull, withoutNull } from "./declared-types.js";
 import { call, get, I32, i32, i64, op, set, tee, trapIf } from "./emit.js";
 import type { FunctionTable } from "./function-table.js";
@@ -27,6 +28,7 @@ export interface ObjectModule {
   readonly types: DeclaredTypes;
   readonly layouts: Layouts;
   readonly heap: Heap;
+  readonly calls: CallMemory;
   readonly scans: SequenceScans;
   readonly tests: TypeTests;
   readonly functions: FunctionTable;
@@ -127,9 +129,8 @@ export class ObjectLowering {
       case "record.set": {
         const { type } = this.#types.record(instr.type).fields[instr.field]!;
         this.popAs(stack, type);
-        const record = this.#unboxBelow(stack);
-        const trap = this.known(record).nonNull ? [] : this.#trapOnNullBelow(type);
-        stack.emit([...trap, ...store(this.#field(instr))]);
+        const { nonNull = false } = this.known(this.#unboxBelow(stack));
+        stack.emit([...this.#beforeWrite(type, nonNull), ...store(this.#field(instr))]);
         break;
       }
       case "sequence.new":
@@ -274,11 +275,14 @@ export class ObjectLowering {
     this.#learn(operand, { nonNull: true });
     return operand;
   }
-  /** `[address, value of `type`] -> [address, value]`. */
-  #trapOnNullBelow(type: ValType): Instr[] {
+  /** `[address, value of `type`] -> [address, value]`: what a write into a record needs. */
+  #beforeWrite(type: ValType, nonNull: boolean): Instr[] {
     const address = this.#locals.scratch("i32");
     const value = this.#locals.scratch(this.#kind(type), 2);
-    return [set(value), tee(address), op("i32.eqz"), trapIf(), get(address), get(value)];
+    const written = this.#module.calls.written(address, value, type);
+    if (nonNull && !written.length) return [];
+    const hold = nonNull ? [set(address)] : [tee(address), op("i32.eqz"), trapIf()];
+    return [set(value), ...hold, ...written, get(address), get(value)];
   }
 
   #compare(stack: OperandStack): void {
@@ -361,11 +365,10 @@ export class ObjectLowering {
 
   /**
    * `[address, index] -> [address the element's offset counts from]`, trapping outside the sequence. Null needs no test:
-   * its length is zero or lies outside of memory.
+   * its length is zero or lies outside of memory. The address of the sequence stays in the local `sequence`.
    */
-  #elementBase(type: number): Instr[] {
+  #elementBase(type: number, sequence = this.#locals.scratch("i32")): Instr[] {
     const { length, elementSize } = this.#module.layouts.sequence(type);
-    const sequence = this.#locals.scratch("i32");
     const index = this.#locals.scratch("i32", 1);
     return [
       set(index),
@@ -393,8 +396,10 @@ export class ObjectLowering {
     const element = this.#element(type);
     for (const operand of [element, I32]) this.popAs(stack, operand);
     this.#unboxBelow(stack);
+    const sequence = this.#locals.scratch("i32");
     const value = this.#locals.scratch(this.#kind(element), 2);
     const { elements } = this.#module.layouts.sequence(type);
-    stack.emit([set(value), ...this.#elementBase(type), get(value), ...store(elements)]);
+    const written = this.#module.calls.written(sequence, value, element);
+    stack.emit([set(value), ...this.#elementBase(type, sequence), ...written, get(value), ...store(elements)]);
   }
 }

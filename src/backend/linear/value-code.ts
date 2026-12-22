@@ -45,6 +45,9 @@ export function hasTag(first: number, last = first): Instr[] {
   return [...tag, i32(first), op("i32.sub"), i32(last - first), op("i32.le_u")];
 }
 
+/** `[jsvalue] -> [i32]`: the payload is the address of an object. The one `undefined` is part of the static data. */
+export const isAddress = (): Instr[] => hasTag(JS_TAG.STRING, -1);
+
 /** For each value without a record: `[field] -> [jsvalue]`, `[jsvalue] -> [field]` and `[jsvalue] -> [i32]`. */
 export const PRIMITIVES: Readonly<Record<Primitive, { box(): Instr[]; unbox(): Instr[]; test(): Instr[] }>> = {
   number: {
