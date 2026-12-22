@@ -64,11 +64,15 @@ One answer for each decision, below the sites.
 - **Is callable.** `callable(instr, value)` beside `holds` in `dynamic-value-chains.ts`: the function test, and where the
   value may be a proxy the new realm contract `js.object.proxy-callable`, which walks to the innermost target. All 17
   sites ask it.
+- **Accessor halves** are tested and called in the realm, not in the IR: ToPropertyDescriptor asks the same contract,
+  and the two tests that let a function through (the definition, the accessor's call) let a proxy through
+  (`orProxyTest`).
 - **What goes away.** The call half of `expandInvocation`, the proxy split in `Function.prototype.call`'s rung and in
   `Reflect.apply`, and the two argument forms of `proxyInvoke`: its call and its construction become two functions over
   one argument vector.
 - **Boundaries.** `src/runtime/wasmgc/values/proxy-realm-bodies.ts` (body), `native-realm-proxies.ts` (row),
-  `closure-method-body.ts` (dispatcher arm).
+  `closure-method-body.ts` (dispatcher arm), `descriptor-record-bodies.ts`, `ordinary-object-descriptor-definitions.ts`
+  and `builtin-function-property-bodies.ts` (accessor halves).
 
 **Left out:** `instanceof` a proxy (its `prototype` read and `@@hasInstance`, issue 8589), a proxy as the
 constructor of a species, `JSON.stringify` with a replacer (missing for every function).
@@ -78,7 +82,7 @@ constructor of a species, `JSON.stringify` with a replacer (missing for every fu
 - Each row of the table agrees with node, or is listed under Result with its reason.
 - A proxy whose target is not callable is a TypeError where a function is required and is ignored where a non-callable
   is ignored (`then`, a reviver).
-- A program with neither `Proxy` nor `JSON.parse` compiles to the same bytes (`JSON.parse` now tests its reviver in the
-  IR, so the realm body no longer does).
+- A program without `Proxy`, `JSON.parse` and `bind` compiles to the same bytes (`JSON.parse` now tests its reviver in
+  the IR, so the realm body no longer does; `bind` and `apply` ask one test instead of an arm per kind).
 - No file that creates a Proxy loses a pass.
 - Quality: no site tests for a proxy to decide whether to call it.
