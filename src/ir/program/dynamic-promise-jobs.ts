@@ -6,17 +6,20 @@
  *
  * A job is an argument vector whose first element is its kind: a reaction job `[state, reaction, argument]` (the state
  * its promise settled in picks the reaction's handler), a thenable job `[THENABLE, promise, thenable, then]`. A
- * reaction is `[resolve, reject, onFulfilled, onRejected]`: its capability's resolving functions and its handlers,
- * `undefined` where the call of `then` passed none that is callable.
+ * reaction is `[resolve, reject, onFulfilled, onRejected]`: its capability's resolving functions (`undefined` where it
+ * has no capability: an Await's, (#8333) `dynamic-async-functions.ts`) and its handlers, `undefined` where the call of
+ * `then` passed none that is callable.
  */
 import {
   PROMISE_ABSTRACT_FUNCTIONS,
   PROMISE_STATE,
+  type AbstractFunction,
   type PromiseAbstractFunction,
 } from "../../shared/contracts/promise-members.js";
 import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_BIND } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { holdsFamily } from "./dynamic-value-kinds.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { seedBoundFunction } from "./dynamic-function-methods.js";
 import {
@@ -53,11 +56,11 @@ export interface ResolvingFunctions {
 export function promiseFunction(
   b: ObjectStaticBuilders,
   instr: IrInstr,
-  kind: PromiseAbstractFunction,
+  kind: PromiseAbstractFunction | AbstractFunction,
   state: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
-  const { id, length } = PROMISE_ABSTRACT_FUNCTIONS[kind];
+  const { id, length } = typeof kind === "string" ? PROMISE_ABSTRACT_FUNCTIONS[kind] : kind;
   const [absent, target, bindings, name, nameValue, count] = Array.from({ length: 6 }, b.fresh);
   return [
     b.intrinsic(instr, "js.value.undefined", [], absent),
@@ -148,7 +151,7 @@ export function settlePromise(
 }
 
 /** Call(`fn`, undefined, «`argument`») for its effects. */
-function callWith(b: ObjectStaticBuilders, instr: IrInstr, fn: IrValueId, argument: IrValueId): IrInstr[] {
+export function callWith(b: ObjectStaticBuilders, instr: IrInstr, fn: IrValueId, argument: IrValueId): IrInstr[] {
   const absent = b.fresh();
   return [
     b.intrinsic(instr, "js.value.undefined", [], absent),
@@ -183,7 +186,8 @@ export function settlement(b: ObjectStaticBuilders, instr: IrInstr, resolve: IrV
 /**
  * NewPromiseReactionJob's job (§27.2.2.1) of a promise settled in the f64 `state`: the handler's result resolves the
  * derived promise and its throw rejects it; without a handler the argument passes through, fulfilling or rejecting as
- * the promise settled. Either way one resolving function is called once, after the handler.
+ * the promise settled. Either way one resolving function is called once, after the handler, where the reaction has a
+ * capability (step 1.f).
  */
 function reactionJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId, state: IrValueId): IrInstr[] {
   const [reaction, argument] = [argumentOf(b, job, 1), argumentOf(b, job, 2)];
@@ -191,6 +195,10 @@ function reactionJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId, st
   const [offset, position, handler, fulfilled, isFulfilled, absent] = Array.from({ length: 6 }, b.fresh);
   const settle = settlement(b, instr, resolve.value, reject.value);
   const unhandled = b.holds(instr, handler, ["undefined"]);
+  // (#8333) Only an Await's reaction has no capability, so only a program with an async function asks.
+  const withoutCapability = holdsFamily(b.program, "asyncFunction")
+    ? b.holds(instr, resolve.value, ["undefined"])
+    : undefined;
   return [
     ...reaction.instrs,
     ...argument.instrs,
@@ -212,7 +220,9 @@ function reactionJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId, st
         settle.completed((r) => callbackCall(b, instr, CALLER, handler, absent, [argument.value], r)),
       ],
     ),
-    ...settle.call,
+    ...(withoutCapability
+      ? [...withoutCapability.instrs, statementIf(withoutCapability.cond, [], settle.call)]
+      : settle.call),
   ];
 }
 
@@ -276,5 +286,31 @@ export function drainJobs(b: ObjectStaticBuilders, instr: IrInstr): IrInstr[] {
       result: null,
       resultType: null,
     },
+  ];
+}
+
+/**
+ * PerformPromiseThen's steps 9-12 (§27.2.5.4.1) for `reaction` on `promise`, which is in the f64 `state`: appended
+ * while the promise is pending, else its job enqueued with the promise's result.
+ */
+export function reactTo(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  promise: IrValueId,
+  state: IrValueId,
+  reaction: IrValueId,
+): IrInstr[] {
+  const [pending, isPending, settledWith] = Array.from({ length: 3 }, b.fresh);
+  return [
+    numberConst(PROMISE_STATE.pending, pending),
+    { kind: "binary", op: "f64.eq", lhs: state, rhs: pending, result: isPending, resultType: BOOLEAN },
+    statementIf(
+      isPending,
+      [realmCall("js.object.promise-react", [promise, reaction])],
+      [
+        realmCall("js.object.promise-result", [promise], settledWith),
+        ...enqueueReactionJob(b, instr, state, reaction, settledWith),
+      ],
+    ),
   ];
 }

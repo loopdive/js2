@@ -3105,6 +3105,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/async-function-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/dynamic-string-call-helper.ts",
       "state": "clean",
       "layer": "foundation"
@@ -13978,6 +13983,142 @@
       "nextBoundary": "Generic implementation no longer selects a concrete emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain; this cycle removal is not pure-IR or whole-compiler closure."
     },
     {
+      "path": "src/ir/lowering/async-instructions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8447",
+      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447) and classified like it: the arms take an injected emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain."
+    },
+    {
+      "path": "src/ir/lowering/binary-instructions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8447",
+      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447) and classified like it: the arms take an injected emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain."
+    },
+    {
+      "path": "src/ir/lowering/body-context.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8447",
+      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447). Declares the per-body lowering context over the injected emitter and resolver contracts and Wasm value types; establish a complete generic lowering contract closure before activation."
+    },
+    {
+      "path": "src/ir/lowering/boxing-instructions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8447",
+      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447) and classified like it: the arms take an injected emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain."
+    },
+    {
+      "path": "src/ir/lowering/buffer-walks.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8447",
+      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447). Walks IR instructions only and imports nothing but the IR nodes; it moves with the generic lowering contract once that is closed."
+    },
+    {
+      "path": "src/ir/lowering/call-instructions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8447",
+      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447) and classified like it: the arms take an injected emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain."
+    },
+    {
+      "path": "src/ir/lowering/closure-instructions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8447",
+      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447) and classified like it: the arms take an injected emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain."
+    },
+    {
+      "path": "src/ir/lowering/control-flow-instructions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8447",
+      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447) and classified like it: the arms take an injected emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain."
+    },
+    {
+      "path": "src/ir/lowering/dynamic-object-instructions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8447",
+      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447) and classified like it: the arms take an injected emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain."
+    },
+    {
+      "path": "src/ir/lowering/dynamic-value-instructions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8447",
+      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447) and classified like it: the arms take an injected emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain."
+    },
+    {
+      "path": "src/ir/lowering/extern-instructions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8447",
+      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447) and classified like it: the arms take an injected emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain."
+    },
+    {
+      "path": "src/ir/lowering/for-of-instructions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8447",
+      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447) and classified like it: the arms take an injected emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain."
+    },
+    {
+      "path": "src/ir/lowering/generator-instructions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8447",
+      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447) and classified like it: the arms take an injected emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain."
+    },
+    {
+      "path": "src/ir/lowering/intrinsic-instructions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8447",
+      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447) and classified like it: the arms take an injected emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain."
+    },
+    {
+      "path": "src/ir/lowering/object-instructions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8447",
+      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447) and classified like it: the arms take an injected emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain."
+    },
+    {
+      "path": "src/ir/lowering/value-types.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8447",
+      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447). Maps IR types to Wasm value types through resolver callbacks; a Wasm-shaped projection that stays with the WasmGC backend."
+    },
+    {
+      "path": "src/ir/lowering/vec-instructions.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "8447",
+      "nextBoundary": "Split out of src/ir/lower-generic.ts (#8447) and classified like it: the arms take an injected emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain."
+    },
+    {
       "path": "src/ir/lowering/resolved-call.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16059,6 +16200,11 @@
       "layer": "wasm-model"
     },
     {
+      "path": "src/wasm/model/neutral-instructions.ts",
+      "state": "clean",
+      "layer": "wasm-model"
+    },
+    {
       "path": "src/wasm/model/module-records.ts",
       "state": "clean",
       "layer": "wasm-model"
@@ -16100,6 +16246,11 @@
     },
     {
       "path": "src/wasm/physical/module-reservations.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
+    },
+    {
+      "path": "src/wasm/physical/neutral-to-gc.ts",
       "state": "clean",
       "layer": "wasm-physical"
     },
@@ -18833,6 +18984,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-regexp-split.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-builtin-methods.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18954,6 +19110,21 @@
     },
     {
       "path": "src/runtime/wasmgc/values/realm-typed-array-keys.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-uint8-array-alphabets.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-uint8-array-decode.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-uint8-array-encode.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -19114,6 +19285,11 @@
     },
     {
       "path": "src/ir/program/dynamic-typed-array-set.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-uint8-array-text.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -19991,6 +20167,11 @@
     },
     {
       "path": "src/ir/program/dynamic-promise-finally.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-async-functions.ts",
       "state": "clean",
       "layer": "ir-program"
     },

@@ -107,7 +107,9 @@ import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buff
 import { constructHeldThroughValue } from "./dynamic-held-constructors.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import { classHeritageAlgorithm, derivedResult, superConstruct } from "./dynamic-class-heritage.js";
+import { argumentArrayCall } from "./dynamic-array-like.js";
 import {
+  ARGUMENT_ARRAY_HELPER,
   CLASS_HERITAGE_HELPER,
   DERIVED_RESULT_HELPER,
   KEY_FUNCTION_NAME_HELPER,
@@ -124,6 +126,8 @@ import { dynamicBuiltinCall, heldNonConstructors } from "./dynamic-builtin-call.
 import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { drainJobs } from "./dynamic-promise-jobs.js";
+import { asyncFunctionStart } from "./dynamic-async-functions.js";
+import { IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
 import { GLOBAL_OBJECT_ID, type RealmConstructor } from "./builtin-prototype-keys.js";
 import {
   CARRIER,
@@ -226,11 +230,13 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
+  [IR_DYN_ASYNC_START, asyncFunctionStart],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
   [SUPER_CONSTRUCT_HELPER, superConstruct],
   [DERIVED_RESULT_HELPER, derivedResult],
+  [ARGUMENT_ARRAY_HELPER, argumentArrayCall],
   [ARRAY_TO_STRING_HELPER, sharedArrayToString],
   [ARRAY_TO_LOCALE_STRING_HELPER, sharedArrayToLocaleString],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],

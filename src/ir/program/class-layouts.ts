@@ -21,10 +21,12 @@ export function assertPreparedIrClassLayouts(program: Pick<PreparedIrProgram, "a
   const visit = (value: unknown): void => {
     if (value === null || typeof value !== "object" || seen.has(value)) return;
     seen.add(value);
-    const descriptors = Object.getOwnPropertyDescriptors(value);
-    for (const descriptor of Object.values(descriptors))
-      if (!("value" in descriptor)) invalid("prepared class graph contains executable accessors");
-    const field = (key: string): unknown => descriptors[key]?.value;
+    const keys = Object.getOwnPropertyNames(value);
+    for (const key of keys)
+      if (!("value" in Object.getOwnPropertyDescriptor(value, key)!))
+        invalid("prepared class graph contains executable accessors");
+    const field = (key: string): unknown =>
+      Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined;
     if (field("kind") === "class") {
       const shape = field("shape");
       // Class ABI intents/references carry an identity rather than a shape.
@@ -44,7 +46,7 @@ export function assertPreparedIrClassLayouts(program: Pick<PreparedIrProgram, "a
       if (declared !== preparedIrClassLayoutKey(shape))
         invalid(`class ${shape.classId} contradicts its declared complete layout`);
     }
-    for (const [key, descriptor] of Object.entries(descriptors)) if (key !== "asyncRuntime") visit(descriptor.value);
+    for (const key of keys) if (key !== "asyncRuntime") visit((value as Record<string, unknown>)[key]);
   };
   visit(program.ir);
   visit(program.abi.entries);

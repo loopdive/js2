@@ -101,6 +101,7 @@ import {
   planNativeNumberFormatStringLayout,
   planNativeNumberFormatPhysical,
 } from "../../backend/wasmgc/program/native-number-format.js";
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 import { buildInlineNativeStringLiteral } from "../../runtime/wasmgc/values/string-literal-bodies.js";
 import {
   deriveNativeNumberFormatRequirements,
@@ -111,7 +112,7 @@ import { numberFormatRadixSupportDeclarations } from "../program/formatter-suppo
 import { prepareIrRuntimeManifest } from "../intrinsic-support.js";
 import type { PreparedIrRuntimeManifest, PreparedIrFunction } from "../runtime/contracts/prepared.js";
 import { compareNativeResourceDeclarationShape } from "../../backend/wasmgc/resources/native-resource-declarations.js";
-import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
+import { indexPhysicalTypes, physicalTypeDefinition } from "../../wasm/physical/type-layout.js";
 import {
   reserveNativeVectorHelper,
   fillNativeVectorHelper,
@@ -861,7 +862,7 @@ function fillFormatterSupport(
       const instruction = uses[0]!.instruction;
       if (Object.hasOwn(instruction, "storage") || Object.hasOwn(instruction, "materializer") || value.length > 10000)
         emissionFailed("formatter inline literal exceeds its accepted construction contract");
-      return buildInlineNativeStringLiteral(pack.strings.layout, value);
+      return neutralToGc(buildInlineNativeStringLiteral(pack.strings.layout, value));
     },
   };
   const lowered = lowerIrFunctionBody<Instr[], ValType>(
@@ -871,7 +872,7 @@ function fillFormatterSupport(
     wasmValueTypeConverter("wasmgc", supportResolver, body.name),
   );
   const reserved = pack.functions["radix-body"];
-  const signature = indexPhysicalTypes(module.types).entries[reserved.object.typeIdx]?.definition;
+  const signature = physicalTypeDefinition(module.types, reserved.object.typeIdx);
   if (
     !signature ||
     signature.kind !== "func" ||

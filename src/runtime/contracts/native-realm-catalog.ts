@@ -13,6 +13,7 @@ import { MATH_METHOD_LENGTHS } from "../../shared/contracts/math-methods.js";
 import {
   NATIVE_PROMISE_METHODS,
   NATIVE_PROMISE_STATICS,
+  AWAIT_FUNCTIONS,
   PROMISE_ABSTRACT_FUNCTIONS,
   PROMISE_FAMILY,
 } from "../../shared/contracts/promise-members.js";
@@ -65,6 +66,10 @@ import {
   TYPED_ARRAY_ROW_IDS,
   TYPED_ARRAY_STATIC_LENGTHS,
   TYPED_ARRAY_STATICS,
+  UINT8_ARRAY_METHOD_LENGTHS,
+  UINT8_ARRAY_METHODS,
+  UINT8_ARRAY_STATIC_LENGTHS,
+  UINT8_ARRAY_STATICS,
   bufferGetterId,
   ARRAY_BUFFER_IS_VIEW,
   type BufferAccessorOwner,
@@ -81,7 +86,12 @@ export type NativeRealmPropertyKey =
   | { readonly kind: "string"; readonly value: string }
   | {
       readonly kind: "symbol";
-      readonly value: "Symbol.hasInstance" | "Symbol.toStringTag" | "Symbol.species" | "Symbol.iterator";
+      readonly value:
+        | "Symbol.hasInstance"
+        | "Symbol.toStringTag"
+        | "Symbol.species"
+        | "Symbol.iterator"
+        | "Symbol.split";
     };
 export type NativeRealmPropertyValue =
   | { readonly kind: "undefined" }
@@ -587,6 +597,8 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   ArrayBuffer: [ARRAY_BUFFER_IS_VIEW],
   TypedArray: TYPED_ARRAY_STATICS,
   "TypedArray.prototype": TYPED_ARRAY_METHODS,
+  Uint8Array: UINT8_ARRAY_STATICS,
+  "Uint8Array.prototype": UINT8_ARRAY_METHODS,
   GeneratorPrototype: GENERATOR_METHODS,
   ArrayIteratorPrototype: ITERATOR_OBJECT_METHODS,
   MapIteratorPrototype: ITERATOR_OBJECT_METHODS,
@@ -625,6 +637,7 @@ export const realmMethodId = (parent: string, name: string) => `%${parent}.${nam
 export const ARRAY_ITERATOR_NEXT_ID = iteratorNextId("Array");
 const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map((name) => realmMethodId("IteratorPrototype", name));
 export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
+export const REGEXP_SPLIT_ID = "%RegExp.prototype[@@split]%";
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
 const regexpMethods: readonly Method[] = [
@@ -822,6 +835,7 @@ const globalValueProperties = [
   data("NaN", { kind: "number", value: NaN }, false, false),
   data("Infinity", { kind: "number", value: Infinity }, false, false),
   data("undefined", { kind: "undefined" }, false, false),
+  reference("Function", "%Function%"),
   reference(JSON_OBJECT.name, intrinsicId(JSON_OBJECT.name)),
 ];
 const globalObjectRow: NativeRealmIntrinsic = {
@@ -1421,11 +1435,21 @@ function intlRows(): NativeRealmIntrinsic[] {
 /** (#8040) §27.2's rows, (#8091) the native statics modelled; (#8071) the anonymous built-ins no property reaches. */
 function promiseRows(): NativeRealmIntrinsic[] {
   const [ctor, ...rows] = familyRows(...PROMISE_FAMILY);
-  const abstract = Object.entries(PROMISE_ABSTRACT_FUNCTIONS).map(([kind, { id, length }]) => ({
-    ...callable(id, kind, length, `Promise ${kind} functions`, [], [], false, "native"),
+  return [
+    { ...ctor!, identityOnly: [...ctor!.identityOnly!, ...NATIVE_PROMISE_STATICS] },
+    ...rows,
+    ...abstractFunctionRows(PROMISE_ABSTRACT_FUNCTIONS, "Promise"),
+  ];
+}
+/** (#8071) The rows of anonymous built-ins no property reaches, (#8333) Await's closures' among them. */
+function abstractFunctionRows(
+  functions: Readonly<Record<string, { readonly id: string; readonly length: number }>>,
+  owner: string,
+): NativeRealmIntrinsic[] {
+  return Object.entries(functions).map(([kind, { id, length }]) => ({
+    ...callable(id, kind, length, `${owner} ${kind} functions`, [], [], false, "native"),
     heldWith: id,
   }));
-  return [{ ...ctor!, identityOnly: [...ctor!.identityOnly!, ...NATIVE_PROMISE_STATICS] }, ...rows, ...abstract];
 }
 /** (#7732) §21.2.1-3: BigInt (length 1) and %BigInt.prototype%. */
 const bigintRows = (): NativeRealmIntrinsic[] =>
@@ -1509,6 +1533,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
       ...familyPrototype("RegExp", {}, [
         reference("constructor", REGEXP_ID),
         ...methodProperties("RegExp.prototype", regexpMethods),
+        symbolKeyed(reference("", REGEXP_SPLIT_ID), "Symbol.split"),
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
       ]),
       identityOnly: keys,
@@ -1519,6 +1544,10 @@ function regexpRows(): NativeRealmIntrinsic[] {
       guarded: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
     ...members("RegExp.prototype", regexpMethods),
+    callable(REGEXP_SPLIT_ID, "[Symbol.split]", 2, "RegExp.prototype [ @@split ]", [
+      "SpeciesConstructor",
+      "RegExpExec",
+    ]),
     ...REGEXP_ACCESSORS.map((name) =>
       callable(
         regexpGetterId(name),
@@ -1751,11 +1780,19 @@ const typedArrayStatics: readonly Method[] = TYPED_ARRAY_STATICS.map((name) => [
   TYPED_ARRAY_STATIC_LENGTHS[name],
   ["IsConstructor", "TypedArrayCreate"],
 ]);
+/** (#8332) §23.3: the statics and the prototype methods only Uint8Array has, its bytes' base64 and hex forms. */
+const textForms = (lengths: Readonly<Record<string, number>>, receiver: readonly string[]): readonly Method[] =>
+  Object.entries(lengths).map(([name, length]) => {
+    const decoding = name.startsWith("to") ? [] : [name.endsWith("Hex") ? "FromHex" : "FromBase64"];
+    return [name, length, [...receiver, ...(name.endsWith("Base64") ? ["GetOptionsObject"] : []), ...decoding]];
+  });
+const uint8ArrayStatics = textForms(UINT8_ARRAY_STATIC_LENGTHS, []);
+const uint8ArrayMethods = textForms(UINT8_ARRAY_METHOD_LENGTHS, ["ValidateUint8Array"]);
 /**
  * (#7978) §23.2.1-8: %TypedArray% (length 0, no global name; (#8098) its statics `from` and `of`; (#8108) its
  * @@species, `withSymbolKeys`) with its prototype's rows ((#8070) its methods' too), then each constructor (length 3,
  * [[Prototype]] %TypedArray%) and its prototype ([[Prototype]] %TypedArray.prototype%), both with `BYTES_PER_ELEMENT`
- * {!w, !e, !c}.
+ * {!w, !e, !c}; (#8332) Uint8Array's and its prototype's own functions too.
  */
 const typedArrayRows = (): NativeRealmIntrinsic[] => [
   ...bufferRows(
@@ -1768,14 +1805,22 @@ const typedArrayRows = (): NativeRealmIntrinsic[] => [
     const size = data("BYTES_PER_ELEMENT", { kind: "number", value: ELEMENT_SIZE[element] }, false, false);
     const [id, prototype] = [intrinsicId(name), reference("prototype", `%${name}.prototype%`, false, false)];
     const requires = ["AllocateTypedArray", "ToIndex", "IsDetachedBuffer"];
+    const [statics, methods] = name === "Uint8Array" ? [uint8ArrayStatics, uint8ArrayMethods] : [[], []];
     // (#8098) Not identity-only: these are all its own keys, so a key it lacks is read on %TypedArray% (`from`).
-    const ctor = callable(id, name, 3, name, requires, [prototype, size], true, "native");
+    const own = [prototype, size, ...methodProperties(name, statics)];
+    const ctor = callable(id, name, 3, name, requires, own, true, "native");
     return [
       { ...ctor, aliases: [id, name], prototype: TYPED_ARRAY_ID },
       {
-        ...familyPrototype(name, {}, [reference("constructor", intrinsicId(name)), size]),
+        ...familyPrototype(name, {}, [
+          reference("constructor", intrinsicId(name)),
+          size,
+          ...methodProperties(`${name}.prototype`, methods),
+        ]),
         prototype: TYPED_ARRAY_PROTOTYPE_ID,
       },
+      ...members(`${name}.prototype`, methods),
+      ...members(name, statics),
     ].map((row) => ({ ...row, heldWith: row.id }));
   }),
 ];
@@ -1905,8 +1950,9 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ),
     ...typedArrayRows(),
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
-    // (#8136) Last, so no earlier row moves.
+    // (#8136) Last, so no earlier row moves; (#8333) Await's closures after it, alike.
     ...intlRows(),
+    ...abstractFunctionRows(AWAIT_FUNCTIONS, "Await"),
   ]);
   return rows.map((row) => ({
     ...row,
@@ -2011,6 +2057,9 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
   realmMethodId("ArrayBuffer.prototype", "slice"),
+  REGEXP_SPLIT_ID,
+  // (#8333) Appended, so no earlier selector moves.
+  ...Object.values(AWAIT_FUNCTIONS).map(({ id }) => id),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

@@ -103,6 +103,7 @@ import { primitiveSignature } from "../../frontend/function-export-signature.js"
 import type { AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "../functions/annexb-block-function-values.js";
 import { materializesStableArguments, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
+import { endsExpectedArguments } from "../functions/parameter-entry-bindings.js";
 import type { CodeStrictness } from "../from-ast.js";
 import {
   literalDynamicCodeCallees,
@@ -276,11 +277,8 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
     !(objectClosure && !nativeContractLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration))) &&
     expression.type === undefined &&
     (expression.asteriskToken === undefined || ts.isFunctionExpression(expression) || objectMember) &&
-    !hasModifier(expression, ts.SyntaxKind.AsyncKeyword) &&
-    expression.parameters.every(
-      (parameter) =>
-        parameter.type === undefined && parameter.dotDotDotToken === undefined && parameter.questionToken === undefined,
-    )
+    !(expression.asteriskToken !== undefined && hasModifier(expression, ts.SyntaxKind.AsyncKeyword)) &&
+    expression.parameters.every((parameter) => parameter.type === undefined && parameter.questionToken === undefined)
   );
 }
 
@@ -289,9 +287,10 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
  * with P's all-dynamic signature on the native lane: every parameter and the result are the dynamic value. Its
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. (#7926) A parameter's default is evaluated in the body's
- * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). A rest
- * parameter, an async literal and a generator other than a function expression or an object method have no such
- * contract; (#8123) a sync generator expression and (#8124) generator method have it (`generator-closures.ts`).
+ * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). (#8383) A rest
+ * parameter has a slot of its own and ends `length` too (`takeEntry`). An async generator and a generator other than a
+ * function expression or an object method have no such contract; (#8123) a sync generator expression, (#8124) a
+ * generator method and (#8333) an async function have it (`generator-closures.ts`).
  * (#7354 O2) Object methods and accessors use the realm's receiver-aware dispatcher. They and function expressions in
  * descriptor literals follow the lane of their enclosing declaration. In an exported function they keep the checker's
  * signature ({@link ownedByDescriptorLiteral}).
@@ -303,7 +302,7 @@ function sourceDynamicClosureSignature(
   if (!allDynamicClosure(policy, expression)) return undefined;
   if (isObjectLiteralMethod(expression) && referencesSuper(expression))
     throw new IrUnsupportedError("body-shape-rejected", "build", "object literal super needs a home-object plan");
-  const defaultParamStart = expression.parameters.findIndex((parameter) => parameter.initializer !== undefined);
+  const defaultParamStart = expression.parameters.findIndex(endsExpectedArguments);
   return {
     params: expression.parameters.map(() => DYNAMIC),
     returnType: DYNAMIC,
@@ -883,6 +882,7 @@ function receiverBindings(
   readonly observesNewTarget: boolean;
   readonly coercesReceiver: boolean;
 } {
+  const receiverFreeEval = new Set([...(code.syntaxErrorEvalSites ?? []), ...(code.privateEvalSites?.keys() ?? [])]);
   const checksEval =
     (code.completionSources?.size ?? 0) > 0 ||
     (literalEvalSites(code).length > 0 &&
@@ -896,6 +896,8 @@ function receiverBindings(
     observesNewTarget ||= isClassDefinition(node) || isNewTargetObserver(node);
     if (checksEval && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
+    // (#8383) A rest parameter's Array is made of the entry's count and extras, an arrow's too.
+    closuresReadArgumentsEntry ||= ts.isParameter(node) && node.dotDotDotToken !== undefined;
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
       closuresReadArgumentsEntry ||=
@@ -907,7 +909,7 @@ function receiverBindings(
         !code.isolatedEvalOwners?.has(node) &&
         functionCodeStrict !== true &&
         readsAmbientThisGlobal(node) &&
-        ownThisEscapes(node, GLOBAL_ALIASES, code.syntaxErrorEvalSites, code.evalCalls);
+        ownThisEscapes(node, GLOBAL_ALIASES, receiverFreeEval, code.evalCalls);
     }
     ts.forEachChild(node, visit);
   };
