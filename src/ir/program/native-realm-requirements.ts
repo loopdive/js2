@@ -615,13 +615,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [ITERATOR_PROTOTYPE_ID, ...ITERATOR_PROTOTYPE_ACCESSOR_IDS, ...iteratorObjectIds(kind)],
     pinned: iteratorHelpers,
   })),
-  // (#8119) %IteratorPrototype%[@@iterator] and (#8129) String.prototype[@@iterator], each where the IR reads it
-  // (`iteratorMethodOf`'s test), as well as where the program reads @@iterator (`heldSymbolKeyedValues`).
-  ...[ITERATOR_PROTOTYPE_ITERATOR_ID, STRING_ITERATOR_ID].map((id) => ({
-    members: [id],
+  // The iterator and native getter identity tests read these functions directly, even when the
+  // corresponding owner is absent. A symbol property on a held owner also retains its value below.
+  {
+    members: [ITERATOR_PROTOTYPE_ITERATOR_ID, STRING_ITERATOR_ID, ...SPECIES_CONSTRUCTORS.map(speciesGetterId)],
     contracts: new Set<string>(),
-    base: [id],
-  })),
+    base: [],
+  },
   // (#8039) Proxy: the constructor and `revocable`, with the carrier its proxies are and the TypeErrors of its traps.
   {
     members: familyIntrinsics(["Proxy"]),
