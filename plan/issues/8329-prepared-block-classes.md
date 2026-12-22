@@ -17,7 +17,7 @@ sprint: current
 parent: 7838
 depends_on: [7840, 7844, 8167]
 related: [7841, 7842, 8316, 8337]
-# 2026-12-21: from-ast.ts +30. The closure lifter (`lowerClosureExpressionWithSignature`, `liftClosureBody`) lives
+# 2026-12-22: from-ast.ts +32. The closure lifter (`lowerClosureExpressionWithSignature`, `liftClosureBody`) lives
 # there, and a member closure is that lifter's: the host's two hooks, the constructor in its code type and the
 # member's leading parameters. The name cell, the parameter rule and the member rule are in their own modules.
 loc-budget-allow:
@@ -209,11 +209,22 @@ rows. `issue-7844`, `issue-7961`, `issue-8124`, `issue-8167` pass unchanged.
   a heritage that is a function's first parameter was linked to nothing (the prototype chain by accident of order,
   the constructor's [[Prototype]] not at all).
 - **A class statement that ends a function body** is a fall-through tail (`isPreparedFallthroughTail`).
-- `from-ast.ts` grows by 30 lines (granted above).
+- `from-ast.ts` grows by 32 lines (granted above).
+
+### Review and the run with #8348 (2026-12-22)
+
+- Adversarial review by lane-async on head `678dbeaef5`: approve with nits, no wrong answer found. Both nits are
+  taken: `sourceCallableUnit` guards the unit lookup instead of asserting it, and `defineNamedClass` binds the name
+  through the host (`bindCell`) instead of writing the scope.
+- JS-host bytes (measured by the lead, `scripts/byte-diff-corpus.mts`, sample corpus, `STRIDE=150`, base
+  `7604be9a0b`): 0 of 336 binaries differ; 74 fail on both sides.
+- With PR 8418 (#8348, head `4b3eb58360`) and main `14342e0bf5` merged into `678dbeaef5` in a scratch copy (run
+  `both1`, the same 433 files): pass 155 → 163, nothing worse. The 8 gained are the 8 classes in a generator whose
+  definition crosses a `yield`; no file moved to a whole-program refusal at the legalization.
 
 ### Follow-ups
 
 - #8337: `new F(...xs)` and `super(...xs)`, on #8316's collector. It is the next stop of all 62 harness rows.
 - Top-level class declarations as closures of the module-init code, which deletes the unit half of the trampoline.
 - Source identity for member closures (finer refusal ownership inside a member).
-- A cell in a generator frame (the 8 generator rows; also `let` captured across a `yield`).
+- A cell in a generator frame: done by #8348 (see above).

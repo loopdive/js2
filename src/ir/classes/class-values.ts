@@ -32,7 +32,6 @@ import {
 } from "../functions/function-declaration-values.js";
 import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-object-lowering.js";
 import { irDynamic, irVal, type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
-import type { ScopeBinding } from "../from-ast.js";
 import type { DynamicPatternHost } from "../dynamic/dynamic-binding-pattern.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
@@ -109,7 +108,8 @@ export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHo
   memberClosure(member: ClassMemberDeclaration, signature: IrClosureSignature): IrValueId;
   /** (#8329) A host over a scope of its own, inside this one. */
   classScope(): ClassValueHost;
-  readonly scope: Map<string, ScopeBinding>;
+  /** (#8329) Binds `name` in scope to `cell`, a cell of a dynamic value. */
+  bindCell(name: string, cell: IrValueId): void;
   readonly resolver?: NonNullable<FunctionValueHost["resolver"]> &
     ClassValueResolver &
     LaneResolver & {
@@ -161,9 +161,8 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
  * the definition, which then initializes it.
  */
 function defineNamedClass(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
-  const inner = irDynamic();
-  const cell = cx.builder.emitRefCellNew(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined), inner);
-  cx.scope.set(node.name!.text, { kind: "local", value: cell, type: { kind: "boxed", inner } });
+  const cell = cx.builder.emitRefCellNew(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined), DYNAMIC);
+  cx.bindCell(node.name!.text, cell);
   const value = defineClass(cx, node, name);
   cx.builder.emitRefCellSet(cell, value);
   return value;

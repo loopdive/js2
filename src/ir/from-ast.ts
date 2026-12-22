@@ -4157,6 +4157,8 @@ const classValueHost = (cx: LowerCtx): ClassValueHost => ({
       ...cx.resolver?.closureCodeStrictness?.(member),
     }),
   classScope: () => classValueHost({ ...cx, scope: new Map(cx.scope) }),
+  bindCell: (name, value) =>
+    void cx.scope.set(name, { kind: "local", value, type: { kind: "boxed", inner: irDynamic() } }),
 });
 
 /** The plan of a pattern selection admitted through `isPhase1BindingPattern`. */

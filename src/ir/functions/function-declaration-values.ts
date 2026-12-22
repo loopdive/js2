@@ -327,7 +327,9 @@ export function sourceCallableUnit(
   declaration: SourceCallableUnit["declaration"],
 ): SourceCallableUnit {
   const code = ts.isClassLike(declaration) ? findConstructorImplementation(declaration) : declaration;
-  const terminal = code && identity.terminalByUnitId.get(identity.unitIdByDeclaration.get(code)!);
+  // A member closure's code has no unit (`isMemberClosure`).
+  const unitId = code && identity.unitIdByDeclaration.get(code);
+  const terminal = unitId === undefined ? undefined : identity.terminalByUnitId.get(unitId);
   const unit = terminal && { id: terminal.id, name: terminal.displayName };
   const contract = unit ? signatures.get(unit.id)! : NO_UNIT;
   if (ts.isFunctionDeclaration(declaration) && contract.params.some((type) => type.kind !== "dynamic"))
