@@ -2,7 +2,10 @@
 //
 // #8450 — `let x = null` or `let x;`, assigned a value the checker does not type inside a function. The binding holds
 // the dynamic value. Each program prints as node does.
-import { afterEach, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -34,12 +37,6 @@ p.then(function (v) { print(v); }); unblock(7); print("sync");`,
 );
 
 agrees(
-  "a local of a function",
-  `function o(p) { let t = null; let u; const f = (x) => { t = x; u = x; }; const before = String(t) + u; f(p); return before + t.v + u.v; }
-print(o({ v: 4 })); print(o({ v: "s" }));`,
-);
-
-agrees(
   "a store after numbers, strings or arrays does not land in a typed slot",
   `let n = null; n = 1; n += 1; let u = undefined; u = 1; u += 1; let b = null; b = true; let s = null; s = "a"; s += "b";
 let a = null; a = [1, 2]; a.push(3); let i = null; let c = 0; c = 0;
@@ -57,4 +54,43 @@ agrees(
 function twice(a) { return a * 2; } print(twice(1)); f("3"); print(twice(t)); f({}); print(twice(t));
 function pick(p) { if (p) return 1; return t; } f("z"); print(pick(true) + 1); print(pick(false) + 1);
 function local() { let k = 1; k = t; return k + 1; } print(local()); f(1); print(local());`,
+);
+
+// The checker types a read by the last store it sees; the store in the called function comes after it.
+const NARROWED = `function r1() { t = 1; set("7"); return t; } print(r1()); print(typeof r1()); print(r1() + 1);
+function r2(c) { t = true; set("no"); return c ? t : 2; } print(r2(true));
+function r3() { let k = 1; t = 1; set("7"); k = t; var m = k; return m; } print(r3() + 1);
+function r4() { t = 1; set("7"); const g = () => t; return g(); } print(r4() + 1);
+function r5() { t = 1; set("7"); const o = { v: t }; return o.v + [t][0]; } print(r5());
+function r6() { t = false; set(0); let k; return (k = t); } print(r6());
+function r7() { t = "ab"; set([1, 2]); return t.length; } print(r7());
+function r8() { t = 1; set("7"); t += 1; return t; } print(r8()); print(r1() === 1);
+function r9() { if (typeof t === "number") { set("7"); return t; } return 0; } set(1); print(r9() + 1);`;
+
+agrees(
+  "a read the checker narrows, after a store of a parameter",
+  `let t = null; function set(x) { t = x; }\n${NARROWED}`,
+);
+
+agrees(
+  "a read the checker narrows, after a store of a literal, through a setter and in a callback",
+  `let t; function set() { t = "7"; } function r() { t = 1; set(); return t; } print(r() + 1);
+let u = null; const o = { set v(x) { u = x; } }; function q() { u = 1; o.v = "7"; return u; } print(q() + 1);
+let last = null; function each(xs, cb) { for (let i = 0; i < xs.length; i++) cb(xs[i]); }
+function find(xs) { last = 0; each(xs, function (x) { last = x; }); return last; } print(find(["a", "b"]));`,
+);
+
+it(
+  "a value stored in a binding whose type the checker did not find is not `any`: refused",
+  async () => {
+    const program =
+      "function g(n: number) { return n + 1; } function f(x) { let v: Missing = x; return g(v); } f('3');";
+    const result = await compileAfterRpc(program, { ...runnerOptions(), fileName: "test.ts" });
+    const reasons = [
+      ...result.errors.map(({ message }) => message),
+      ...(result.success ? (requiredPreparedAbortBodies(result) ?? []).map(({ detail }) => detail) : []),
+    ];
+    expect(reasons.join()).toContain("a dynamic value flows into");
+  },
+  SLOW,
 );

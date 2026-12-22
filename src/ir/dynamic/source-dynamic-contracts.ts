@@ -80,6 +80,7 @@ import {
 } from "../functions/function-body-shape.js";
 import { someReturnedValue } from "../functions/function-returns.js";
 import {
+  isCheckerAny,
   sourceDynamicProvenance,
   sourceFunctionCallee,
   type SourceDynamicProvenance,
@@ -146,9 +147,8 @@ const FOR_IN_PLAN = Object.freeze({
   has: irIntrinsicFuncRef("js.object.has"),
 });
 
-/** Canonical any identity excludes TypeScript's separate error-any recovery type. */
 export function checkerAny(checker: ts.TypeChecker, node: ts.Node): IrType | undefined {
-  return checker.getTypeAtLocation(node) === checker.getAnyType() ? { kind: "dynamic" } : undefined;
+  return isCheckerAny(checker.getTypeAtLocation(node)) ? { kind: "dynamic" } : undefined;
 }
 
 /** The scalar a number, boolean or string checker type lowers to. */
@@ -161,7 +161,7 @@ export function checkerScalar(checker: ts.TypeChecker, node: ts.Node): IrType | 
 }
 
 function annotatedAny(checker: ts.TypeChecker, annotation: ts.TypeNode | undefined): boolean {
-  return annotation !== undefined && checker.getTypeFromTypeNode(annotation) === checker.getAnyType();
+  return annotation !== undefined && isCheckerAny(checker.getTypeFromTypeNode(annotation));
 }
 
 /**
@@ -236,7 +236,7 @@ function sourceDynamicResult(
   if (!nativeContractLane(policy, declaration)) return undefined;
   const signature = checker.getSignatureFromDeclaration(declaration);
   if (!signature) return undefined;
-  const resultIsAny = checker.getReturnTypeOfSignature(signature) === checker.getAnyType();
+  const resultIsAny = isCheckerAny(checker.getReturnTypeOfSignature(signature));
   // The producer refuses a declaration without a body before it asks for a contract.
   const annotation = syntacticAnnotation(declaration);
   const dynamic = annotation
@@ -936,9 +936,7 @@ function receiverBindings(
  * wrote. The Prepared path has no checked unbox yet (a mismatch must convert or
  * throw, never pass), so the flow refuses by name. A store into a binding that
  * itself holds the dynamic value is no such flow, whatever the checker types
- * that binding (`landsInCarrier`). (#8450) `any` is every type with that flag: a `let`
- * or `var` without an annotation that starts at `null`, `undefined` or nothing has the checker's evolving `any`, which
- * is another object than `getAnyType()`. An operator that converts explicitly (`+v`,
+ * that binding (`landsInCarrier`). An operator that converts explicitly (`+v`,
  * `v * 2`, `v === w`) gives its operand no contextual type; the legalization
  * expresses it or refuses it by name.
  */
@@ -969,7 +967,7 @@ function refuseImplicitDynamicFlows(
       const contextual = checker.getContextualType(node) ?? inferredResult(checker, node);
       if (
         contextual !== undefined &&
-        !(contextual.flags & ts.TypeFlags.Any) &&
+        !isCheckerAny(contextual) &&
         !landsInCarrier(node, checker, policy, carries, landingReturns)
       )
         throw ownRefusal(

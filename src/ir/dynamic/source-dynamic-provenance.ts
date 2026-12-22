@@ -46,6 +46,15 @@ import { syntacticAnnotation } from "../functions/effective-type-annotations.js"
 
 type Carries = (expression: ts.Expression) => boolean;
 /**
+ * (#8450) Whether `type` is the checker's `any`: `getAnyType()`, or the evolving `any` of a `let` or `var` without an
+ * annotation that starts at `null`, `undefined` or nothing, which is another object. Not the error type, which has
+ * the same flag and stands for a name the checker did not find.
+ */
+export function isCheckerAny(type: ts.Type): boolean {
+  return (type.flags & ts.TypeFlags.Any) !== 0 && (type as { intrinsicName?: string }).intrinsicName !== "error";
+}
+
+/**
  * What a walk asks of a value: whether it may be the dynamic value. `"may-carry"` answers from the whole program,
  * fail-closed. `"in-function"` answers from the value's function alone: the checker types it `any`; it reads a
  * dynamic parameter ((#8049) a closure's too) or a local the locals' fixpoint widens; it is a member of such a value or
@@ -82,7 +91,6 @@ export function sourceDynamicProvenance(
   resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
   parameterIsDynamic: (declaration: ts.SignatureDeclaration, parameter: ts.ParameterDeclaration) => boolean,
 ): SourceDynamicProvenance {
-  const any = checker.getAnyType();
   const homes = new Map<IrModuleBindingDeclaration, IrScriptVarHome | undefined>();
   const results = new Map<ts.FunctionDeclaration, boolean>();
   // The top-level `var` whose own stores are being answered.
@@ -177,6 +185,9 @@ export function sourceDynamicProvenance(
     // `var` nested in top-level code. Any other variable is a local.
     if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads"))
       return question === "in-function" ? locals.carries(declaration) : localCarries(declaration);
+    // (#8450) A global the checker declares `any` is stored as the dynamic value and needs no home. The checker types
+    // a read by the last store it sees, which a store in a called function follows unseen.
+    if ((checker.getTypeAtLocation(declaration.name).flags & ts.TypeFlags.Any) !== 0) return true;
     return question === "may-carry" && bindingHome(declaration) === "dynamic";
   };
   const callCarries = (call: ts.CallExpression): boolean => {
@@ -216,7 +227,7 @@ export function sourceDynamicProvenance(
     // for a computed generator method's contextual type can recurse through
     // the yield in its key back into the same object literal.
     if (question === "may-carry" && (ts.isObjectLiteralExpression(node) || ts.isYieldExpression(node))) return true;
-    if (!isFunctionOrClassExpression(node) && checker.getTypeAtLocation(node) === any) return true;
+    if (!isFunctionOrClassExpression(node) && isCheckerAny(checker.getTypeAtLocation(node))) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
     if (ts.isBinaryExpression(node)) return binaryCarries(node, question);

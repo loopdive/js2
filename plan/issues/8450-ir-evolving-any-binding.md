@@ -33,14 +33,19 @@ name this refusal first.
 
 ## Implementation Plan
 
-`refuseImplicitDynamicFlows` in `src/ir/dynamic/source-dynamic-contracts.ts` asks the type's flag instead of its
-identity. The storage needs nothing: such a binding is dynamic already, as the module and local rules read the same
-flag or the stores.
+- `isCheckerAny` (`src/ir/dynamic/source-dynamic-provenance.ts`) is the one rule for "the checker's `any`": every type
+  with that flag but the error type, which stands for a name the checker did not find. The four places in
+  `source-dynamic-contracts.ts` and the walk of the provenance that compared with `getAnyType()` ask it.
+- A module binding declared so is stored as the dynamic value, and `bindingCarries` says so for each read. The checker
+  narrows a read to the last store it sees (`t = 1; set("7"); return t` is a number to it), so without this rule a
+  function's result or a local got a typed slot. main had that fault with a literal store in the called function
+  (`function set() { t = "7"; }` printed 8 for 71); the old refusal hid the rest.
 
 #8486 planned a conversion at `await` and `yield` for the async files with this message. It cured none of them (0 of 21
 won), since the expression that carries the value was not the cause.
 
-Quality criterion: no new rule and no list of shapes; the one check becomes right.
+Quality criterion: one predicate for `any`, no list of shapes, no other place compares with `getAnyType()` on this lane's
+contracts.
 
 ## Acceptance
 
@@ -56,6 +61,9 @@ Measured on main 6609241946 with and without the change, 2026-12-22, one job, th
   `windows`, `chunks` or `ShadowRealm` code is missing. None continues with a wrong value.
 - With the async stack below it, 20 of the 21 `for await` and async generator files with this refusal pass.
 - 389 ordinary programs against node: 66 and 66, none changed. They hold no such binding.
+- 85 programs where a typed store is followed by a dynamic store in a called function and then by a read of each kind
+  (result, conditional, local, element, field, argument, closure, generator, compound): 12 → 79 agree with node, the
+  other 6 are refused by name.
 - 47 programs written for it, also about typed slots beside such a binding (numbers, strings, arrays, captured,
   `const`): 13 → 40 agree with node, none lost. The other 7 are refused for another cause: a write to a `const`,
   `??=`, `arguments` as an object, a captured binding, and a typed `let` or `const` of the script that takes the value.
