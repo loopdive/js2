@@ -383,6 +383,7 @@
         "src/backend/wasmgc/program/receiver-layout-bodies.ts",
         "src/backend/wasmgc/program/receiver-layout.ts",
         "src/backend/wasmgc/program/nested-receiver-fields.ts",
+        "src/backend/wasmgc/program/nested-field-proof.ts",
         "src/backend/wasmgc/program/bound-groups.ts",
         "src/backend/wasmgc/program/cursor-method-tags.ts",
         "src/backend/wasmgc/program/method-region.ts",
@@ -2949,6 +2950,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/nested-receiver-fields.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/nested-field-proof.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

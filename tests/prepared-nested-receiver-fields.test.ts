@@ -25,9 +25,10 @@ const script = `
     { length: 10 },
     (_, i) => `C.prototype.check${i} = function() {
     if (this.config.active) note("yes");
-    note(this.config.level);
+    note(this.config.level); note(this.config.level); note(this.config.detail);
   };`,
   ).join("\n")}
+  C.prototype.current = function() { return this.config.level; };
   C.prototype.end = function(x) {
     if (this.config.active) note("first");
     if (this.config.extra) note("second");
@@ -59,6 +60,16 @@ const script = `
   note(host.end(4));
   Object.freeze(stable); host.check0(); note(host.end(5));
   host.config = null; try { host.check0(); } catch(e) { note(e instanceof TypeError); }
+  var mutable=Object.create(parent);
+  mutable.active=false; mutable.extra=false; mutable.level=17;
+  var fresh=new C(mutable);
+  note(fresh.current()); note(fresh.current());
+  mutable.level=18; note(fresh.current());
+  delete mutable.level; note(fresh.current());
+  var rebound={active:false, extra:false, level:19};
+  fresh.config=rebound; note(fresh.current()); note(fresh.current());
+  Object.defineProperty(rebound,"level",{get:function(){note("value-get");return 20;}});
+  note(fresh.current());
   var inherited = new C(child);
   delete inherited.config;
   C.prototype.config = {active:false,level:109};
@@ -100,23 +111,33 @@ it("retains live nested own data across rehash and resumes at the leaf on mutati
     const writes = refill.body.filter((o) => o.op === "struct.set");
     const marker = writes.at(-1);
     if (!marker) throw Error("missing owner marker");
+    const fast = counter(mod, "fast"),
+      slow = counter(mod, "slow");
+    const active = mod.globals.findIndex((g) => g.name === "checkedNestedView");
+    expect(active).toBeGreaterThanOrEqual(0);
     let groups = 0;
     for (const fn of mod.functions)
       for (const op of fn.body) {
         if (
           op.op !== "block" ||
           op.body.at(-1)?.op !== "return" ||
-          !op.body.some((o) => o.op === "ref.eq") ||
-          op.body.some((o) => o.op === "call")
+          !op.body.some((o) => o.op === "global.get" && o.index === active)
         )
           continue;
-        const fields = op.body.filter((o) => o.op === "struct.get" && o.typeIdx === marker.typeIdx);
-        if (fields.length !== 4 || !fields.some((o) => o.op === "struct.get" && o.fieldIdx === marker.fieldIdx))
-          continue;
+        const test = op.body.find((o) => o.op === "if");
+        if (test?.op !== "if") throw Error("missing group test");
+        const fallback = test.else?.[0];
+        if (fallback?.op !== "block") throw Error("missing group fallback");
+        const fields = fallback.body.filter((o) => o.op === "struct.get" && o.typeIdx === marker.typeIdx);
+        expect(fields).toHaveLength(4);
+        expect(fields.some((o) => o.op === "struct.get" && o.fieldIdx === marker.fieldIdx)).toBe(true);
+        test.then.unshift(...fast);
+        fallback.body.unshift(...slow);
         op.body.splice(-1, 0, ...grouped);
         groups++;
       }
     expect(groups).toBeGreaterThan(0);
+    const values = counter(mod, "values");
     const inlineHits = counter(mod, "inlineHits"),
       inlineMisses = counter(mod, "inlineMisses");
     const cold = mod.functions.flatMap((fn, i) => (fn.name?.startsWith("__module_cold_chunk_nested_") ? [i] : []));
@@ -124,6 +145,12 @@ it("retains live nested own data across rehash and resumes at the leaf on mutati
     let inlined = 0;
     for (const fn of mod.functions)
       walkInstructionDag(fn.body, (op) => {
+        if (
+          op.op === "if" &&
+          op.then.some((o) => o.op === "struct.get" && o.typeIdx === marker.typeIdx) &&
+          op.else?.some((o) => o.op === "block" && cold.some((i) => match(o.body.at(-1), i)))
+        )
+          op.then.unshift(...values);
         if (op.op !== "block" || !cold.some((index) => match(op.body.at(-1), index))) return;
         const probe = op.body[0];
         if (probe?.op !== "block") return;
@@ -142,6 +169,9 @@ it("retains live nested own data across rehash and resumes at the leaf on mutati
     const wasm = new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod)));
     const exports = new WebAssembly.Instance(wasm).exports;
     (exports.__module_init as () => void)();
+    expect((exports.values as WebAssembly.Global).value).toBeGreaterThanOrEqual(3);
+    expect((exports.fast as WebAssembly.Global).value).toBeGreaterThan(0);
+    expect((exports.slow as WebAssembly.Global).value).toBeGreaterThan(0);
     expect((exports.grouped as WebAssembly.Global).value).toBe(2);
     expect((exports.inlineHits as WebAssembly.Global).value).toBeGreaterThan(0);
     expect((exports.inlineMisses as WebAssembly.Global).value).toBeGreaterThan(0);

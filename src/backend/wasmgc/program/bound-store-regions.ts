@@ -18,6 +18,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { EQ_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
+import { checkedNestedPredicates } from "./nested-field-proof.js";
 import { nestedFalseFields, type NestedReceiverPlan } from "./nested-receiver-fields.js";
 import { emitFalseFieldTests } from "./literal-field-tests.js";
 import { receiverViewLength, receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -276,7 +277,17 @@ export function combineBoundStores(mod: PhysicalModuleStorage, slots: NativeRece
           : undefined;
       // The copy precedes the option read in JS. Never speculate that
       // read on an alias of the object receiving the first write.
-      if (nested) nested.guard.push(get(option), { op: "ref.cast", typeIdx: object }, get(owner), equal, miss);
+      const optionTests = emitFalseFieldTests(slots, test, scratch, [key.index], nested ?? { distinctFrom: owner });
+      const tested = nested
+        ? [
+            ...checkedNestedPredicates(mod, slots, layout.nestedPlan, view, [key.index], optionTests),
+            get(option),
+            { op: "ref.cast" as const, typeIdx: object },
+            get(owner),
+            equal,
+            miss,
+          ]
+        : optionTests;
       const nonNull = (cell: number, value: number): Instr[] => [
         get(cell),
         field(propEntry, PROP_ENTRY_FIELD.value),
@@ -315,7 +326,7 @@ export function combineBoundStores(mod: PhysicalModuleStorage, slots: NativeRece
         ...readData(read.slot, scratch.cell, option),
         get(option),
         set(scratch.value),
-        ...emitFalseFieldTests(slots, test, scratch, [key.index], nested ?? { distinctFrom: owner }),
+        ...tested,
         ...nonNull(cells[2]!, previous),
         ...store(1, cursor),
         get(cursor),
