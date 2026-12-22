@@ -205,7 +205,7 @@ export class SequenceScans {
   /**
    * `[a, aStart, b, bStart, length, from, last] -> [the first place where the elements of b stand in a, or -1]`. Many
    * searches end within a few characters, so the first eight places are tried one by one, without the start of the
-   * steps, in a function small enough for the engine to inline.
+   * steps.
    */
   search(type: number): number {
     const layout = this.#characters(type);

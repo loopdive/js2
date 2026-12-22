@@ -49,18 +49,18 @@ export type NestedInstr =
   | TryTable<NeutralInstr>;
 
 /**
- * (#8493) A loop over two sequences of one type that only reads them, for a backend that can look at several elements at
- * once. The elements are characters of 16 bits.
+ * (#8493) A loop over two sequences of one type that only reads them, for a backend that can look at several elements
+ * at once. The elements are characters of 16 bits.
  *
- * - `equal`: `[a, aStart, b, bStart, count] -> [i32]`, whether the `count` elements are the same.
+ * - `equal`: `[a, aStart, b, bStart, count] -> [i32]`, whether the `count` elements are the same. `count` is at least zero.
  * - `search`: `[a, aStart, b, bStart, length, from, last] -> [i32]`, the first place between `from` and `last`, both
  *   included and counted from `aStart`, where the `length` elements of `b` stand; -1 when there is none. `length` is at
  *   least one and `from` at least zero.
  *
  * Every element the operands name lies in its sequence; otherwise the scan traps, at the latest where it reads one
- * outside. When there is none to read, because `count` is zero or `from` lies behind `last`, a backend may still trap for
- * a sequence that is null or a start outside of it. `body` defines the result, from the same operands. No branch leaves it, and nothing reads its variables
- * behind it.
+ * outside. When there is none to read, because `count` is zero or `from` lies behind `last`, a backend may still trap
+ * for a sequence that is null or a start outside of it. `body` defines the result, from the same operands. No branch
+ * leaves it, and nothing reads its variables behind it.
  */
 export interface SequenceScan {
   op: "sequence.scan";
