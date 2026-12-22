@@ -32,6 +32,7 @@ import {
 import { reserveNativeRealmGenerators } from "../resources/native-realm-generators.js";
 import { ITERATOR_PROTOTYPE_IDS, reserveNativeRealmIterators } from "../resources/native-realm-iterators.js";
 import { reserveNativeRealmProxies, usesProxies } from "../resources/native-realm-proxies.js";
+import { takesIndex } from "../../../shared/contracts/index-operations.js";
 import { reserveNativeRealmPromises, usesPromises } from "../resources/native-realm-promises.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
@@ -573,11 +574,14 @@ function reserveKernelResources(
   const holdsPromises = usesPromises(features);
   // The descriptor pack delegates array definitions, including length changes, to this resource.
   const holdsArrays = heldRows.some((row) => row.array);
-  // (#7350 B3c) Arrays format their index keys, and so does a for-in over a String object's virtual indices.
+  const takesIndices = features.some(takesIndex);
+  // (#7350 B3c) Arrays format their index keys, and so does a for-in over a String object's virtual indices, and
+  // (#8552) every operation that takes an index.
   const indexKeys =
     holdsArrays ||
+    takesIndices ||
     (features.includes("js.object.for-in-keys") && wrapperKinds.includes(NATIVE_WRAPPER_CONSTRUCTORS.indexOf("String")))
-      ? reserveNativeIndexKeys(tx, key, strings.layout.nativeStrTypeIdx)
+      ? reserveNativeIndexKeys(tx, key, strings.layout.nativeStrTypeIdx, takesIndices)
       : undefined;
   const arrays = holdsArrays && indexKeys ? reserveNativeRealmArrays(tx, key, indexKeys) : undefined;
   const layoutRequirements = {
@@ -778,6 +782,7 @@ function reserveKernelResources(
     bigints,
     ...(wrappers ? { wrappers } : {}),
     ...(arrays ? { arrays } : {}),
+    ...(indexKeys ? { indexKeys } : {}),
     ...(date ? { date } : {}),
     ...(buffers ? { buffers } : {}),
     ...(unheld ? { unheld } : {}),

@@ -60,10 +60,7 @@ import {
   buildDateUTC,
 } from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
 import { buildDateComponent } from "../../../runtime/wasmgc/values/date-component-body.js";
-import {
-  buildBuiltinFunctionGet,
-  buildComputedPropertyKnown,
-} from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
+import { buildComputedPropertyKnown } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   createRealmDate,
   readRealmDateTime,
@@ -79,7 +76,6 @@ import {
   buildSourceObjectSetPrototypeLinkDefinition,
   buildSourceObjectGetPrototypeOfDefinition,
   buildSourceObjectInheritsDefinition,
-  buildSourceObjectSetDefinition,
   buildSourceObjectHasDefinition,
   buildSourceObjectIntrinsicDefinition,
   buildSourceObjectHasOwnDefinition,
@@ -170,6 +166,7 @@ import {
   nativeArrayPrototypeGlobal,
   nativePartialOwnKeyReceivers,
   nativeRealmOwnKeyListDefinition,
+  type NativeIndexKeys,
   type NativeRealmArrays,
 } from "./native-realm-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
@@ -185,6 +182,7 @@ import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./n
 import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
 import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./native-realm-iterators.js";
 import { PROXY_ROWS, type ProxyDependencies } from "./native-realm-proxies.js";
+import { PROPERTY_OPERATION_ROWS } from "./native-property-operations.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
@@ -228,6 +226,8 @@ export interface NativeSourceObjectDependencies
   readonly wrappers?: NativeRealmWrappers;
   /** (#7352) Where the realm holds the Array family: its array creation and define. */
   readonly arrays?: NativeRealmArrays;
+  /** (#8552) Where the realm forms the keys of indices. */
+  readonly indexKeys?: NativeIndexKeys;
   readonly date?: TypeReservation;
   /** (#7932) Where the realm holds the buffer family: the functions serving its contracts. */
   readonly buffers?: NativeRealmBuffers;
@@ -334,7 +334,7 @@ interface OwnHelper {
   readonly name: string;
   readonly signature: Signature;
   readonly body: (dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) => NeutralFunction;
-  readonly servedAs?: string;
+  readonly servedAs?: OrdinaryObjectRuntimeFeature;
 }
 /** An adapter's own helper as reserved: its function, and whether this pack fills it (not a served row's or a pack's). */
 interface OwnReservation {
@@ -987,7 +987,6 @@ const ROWS = {
     body: (dependencies) => buildSourceObjectSetPrototypeLinkDefinition(createOperands(dependencies)),
   },
   "js.object.create-null": { binds: ({ storage }) => storage.createNull },
-  "js.object.define-data": { binds: ({ descriptors }) => descriptors.defineData },
   "js.object.define-accessor": { binds: ({ descriptors }) => descriptors.defineAccessor },
   "js.object.create-type-error": { binds: ({ errors }) => errors.newTypeError },
   // (#7350 B3e) Reserved by the substrate exactly where the program calls this contract (`native-realm.ts`).
@@ -1002,25 +1001,9 @@ const ROWS = {
     binds: ({ realmSymbols }) => realmSymbols.description ?? fail("missing Symbol description"),
     literals: WELL_KNOWN_SYMBOL_DESCRIPTIONS,
   },
-  "js.object.get": {
-    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => buildBuiltinFunctionGet(nativeBuiltinFunctionOperands(tx, kernel), "value"),
-  },
-  "js.object.set": {
-    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
-    body: ({ kernel, arrays, descriptors }, tx) =>
-      buildSourceObjectSetDefinition(
-        nativeBuiltinFunctionOperands(tx, kernel),
-        arrays?.define.handle,
-        nativeDescriptorStringWrapperType(tx, descriptors),
-      ),
-  },
+  ...PROPERTY_OPERATION_ROWS,
   [SHARED_RECORD_INITIALIZER]: freshRecordRow(SHARED_RECORD_INITIALIZER),
   [DISTINCT_RECORD_INITIALIZER]: freshRecordRow(DISTINCT_RECORD_INITIALIZER),
-  "js.object.has": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
-    body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle }),
-  },
   "js.object.has-resolved": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle, requireResolved: true }),
@@ -1301,7 +1284,6 @@ const ROWS = {
       });
     },
   },
-  "js.object.delete": { binds: ({ kernel, buffers }) => buffers?.typedArrays?.delete ?? kernel.functions.deleteOwn },
   "js.object.string-buffer": {
     signature: { params: [F64], results: [EXTERNREF] },
     body: ({ kernel }, tx) =>
@@ -1535,7 +1517,10 @@ export function fillNativeSourceObjectResources(
   if (owner.json) fillJsonParser(tx, owner.json, owner.dependencies);
   for (const [feature, reserved] of owner.own)
     reserved.forEach(({ token, filled }, index) => {
-      if (filled) tx.fillFunction(token, adapterOf(feature)!.own![index]!.body(owner.dependencies, tx));
+      if (!filled) return;
+      const { body, servedAs } = adapterOf(feature)!.own![index]!;
+      const definition = body(owner.dependencies, tx);
+      tx.fillFunction(token, servedAs ? withTypedArrayAccessOf(owner.dependencies, servedAs, definition) : definition);
     });
   const realmValues = new Map<number, readonly NeutralInstr[]>();
   for (const { feature, token } of pack.served) {

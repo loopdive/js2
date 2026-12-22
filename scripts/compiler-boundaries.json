@@ -12869,6 +12869,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/index-operation-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/ir/arrays/array-element-lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -19223,6 +19228,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/index-operations.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/date-components.ts",
       "state": "clean",
       "layer": "foundation"
@@ -20014,6 +20024,11 @@
       "path": "src/runtime/wasmgc/values/proxy-realm-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-property-operations.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
     },
     {
       "path": "src/backend/wasmgc/resources/native-realm-proxies.ts",

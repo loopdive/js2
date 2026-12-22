@@ -9,7 +9,8 @@ import {
   type FreshRecordInitializer,
 } from "../../shared/contracts/ordinary-record-layout.js";
 import { freshOrdinaryRecordSlots } from "./fresh-ordinary-record-plan.js";
-import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
+import { takesIndex } from "../../shared/contracts/index-operations.js";
+import { createsObject, irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { nativeAsyncCallableValueTypes, nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import {
@@ -315,6 +316,12 @@ function getterAllocation(
   };
 }
 
+/** The operand of a [[Get]] that is the `this` of a getter it calls. */
+const GET_RECEIVER: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, number>>> = {
+  "js.object.get": 2,
+  "js.object.get-index": 0,
+};
+
 function calculate(demands: NativeStringValueDemands) {
   const uses: NativeObjectAccessUse[] = [],
     getters: NativeObjectGetterDemand[] = [],
@@ -343,9 +350,7 @@ function calculate(demands: NativeStringValueDemands) {
     const gap = (detail: string) => gaps.push({ occurrence, unitId, detail });
     const mismatch = nativeAsyncCallMismatch(call, declaration, types);
     if (mismatch) fail("ordinary callable differs from canonical declaration: " + mismatch);
-    const creation = feature.startsWith("js.object.create-")
-      ? { instruction: call, occurrence }
-      : original(call.args[0]!, definitions);
+    const creation = createsObject(feature) ? { instruction: call, occurrence } : original(call.args[0]!, definitions);
     const creationOccurrence = createFeature(creation) ? creation!.occurrence : undefined;
     if (creationOccurrence === undefined)
       gap("receiver needs its actual ordinary creation/alias provenance (slots and external flows are unresolved)");
@@ -361,7 +366,8 @@ function calculate(demands: NativeStringValueDemands) {
         fail("accessor descriptor has no explicit getter/setter presence");
     }
     let constantKey: string | undefined;
-    if (!feature.startsWith("js.object.create-")) {
+    // An element index is its own canonical key.
+    if (!createsObject(feature) && !takesIndex(feature)) {
       const binding = feature === "js.object.global-binding-object";
       const key = original(call.args[binding ? 0 : 1]!, definitions)?.instruction;
       if (binding && key?.kind !== "string.const") fail("global binding key requires a literal name");
@@ -406,7 +412,8 @@ function calculate(demands: NativeStringValueDemands) {
     descriptorsByOwner.set(descriptor.ownerUnitId, items);
   }
   for (const use of uses) {
-    if (use.feature !== "js.object.get" || use.creationOccurrence === undefined) continue;
+    const receiver = GET_RECEIVER[use.feature];
+    if (receiver === undefined || use.creationOccurrence === undefined) continue;
     const call = demands.occurrences[use.occurrence]!.instruction as IrInstrCall;
     const { definitions } = ownerData.get(use.ownerUnitId)!;
     const roots = new Set<number>();
@@ -439,7 +446,7 @@ function calculate(demands: NativeStringValueDemands) {
       getters.push({
         getOccurrence: use.occurrence,
         ownerUnitId: use.ownerUnitId,
-        receiver: call.args[2]!,
+        receiver: call.args[receiver]!,
         creationOccurrence: descriptor.creationOccurrence,
         definitionOccurrence: descriptor.occurrence,
         getterValue,
