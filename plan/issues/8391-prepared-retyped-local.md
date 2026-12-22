@@ -34,25 +34,36 @@ of another type was left refused. Of 14 one-function probes, 2 returned node's a
 
 - `src/ir/dynamic/source-dynamic-locals.ts`: one more fact per local, `retyped`, next to `slotlessRewritten`. No new
   resolver hook: from-ast already asks `localNeedsDynamicCarrier`.
-- `src/ir/modules/heterogeneous-module-bindings.ts`: `storesAnotherTypeThanPrimitive`, beside `assignmentWidens`,
-  over the same tag set and `identifierWriteTag`. A value of unknown type is no evidence here, because the locals'
-  fixpoint answers it.
-- Code quality: no second write enumeration and no second type classifier.
+- `storeRetypes` in the same module decides it over the binding oracle's facts and the existing write enumeration
+  (`identifierWriteFact`, `identifierWriteTag`). A union answers by its parts: `c ? "a" : "b"` stores a string,
+  `c ? "one" : 2` may. `any` is no evidence, because the locals' fixpoint answers it.
+- `src/checker/oracle.ts`: `jsTagsOfFact`, beside `jsTagOfFact`. `staticJsTypeOf` keeps answering `mixed` for a
+  union, because the frozen emitter relies on it.
+- `mixed-assignment-carrier.ts` asks a similar question for the frozen emitter's locals
+  (`bindingHasCrossDomainAssignment`). The IR must not import codegen, and that answer does not look into unions.
+- Code quality: no second write enumeration, no second mapping from a type to its tag, no program-wide question.
 
 ## Acceptance Criteria
 
 - [x] The function of the report, `+=`, Boolean, object, branch, copy and loop stores agree with node, without an
       abort body; `typeof` of the call's result is `"string"`.
-- [x] A local whose stores all keep its first type stays in its typed slot.
+- [x] The same for a store, or a first value, the checker types as a union (conditional, `||`, `&&`, nullable).
+- [x] A local whose stores all keep its first type stays in its typed slot, also through `c ? 3 : 4`.
 
 ## Result
 
-13 of the 14 probes return node's answer. Regression test: `tests/issue-8391-prepared-retyped-local.test.ts`. The 805 programs of
-`check:prepared-bytes` compile to identical bytes. The 94 files of the 7354, 7363, 7372, 7831 and 8135 suites fail the
-same 65 tests as main 00ff8cef27.
+13 of the 14 first probes return node's answer, and so do the 12 union programs the review added. Regression test:
+`tests/issue-8391-prepared-retyped-local.test.ts`. Measured 2026-12-22 against the `main` merged into the branch: the
+805 programs of `check:prepared-bytes` compile to identical bytes. The 7337, 7354-d1, 7687, 7831, 8049 and 8135 suites
+pass, except two assertions of `tests/issue-7687-local-storage-join.test.ts` that expect an `externref` slot where
+clean `main` also gives `anyref`; its header still describes a store of another known type as refused.
 
 ## Not covered
 
+- A local stored the result of a function that itself retypes a local (`n = other()`) is refused with
+  `(f64) got dynamic`: only the program shows that result is dynamic. Same on main.
+- A binding element (`let [a] = [1]; a = "s"`): the resolver's question takes a variable declaration. Same on main.
+- A local created with an object and later stored a primitive (`let o = { a: 1 }; o = 5`). Same on main.
 - A nested function declaration that writes a local of its parent (`let a = 1; function w() { a = 2; } w();`) is
   refused with `assignment to undeclared identifier`, whatever the type stored. Same on main.
 - `typeof f()` on the ordinary pipeline folds to `"number"` for the report's `f` (`typeofFold`,

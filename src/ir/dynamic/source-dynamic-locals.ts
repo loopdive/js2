@@ -6,9 +6,9 @@
  * from-ast types a local from the value it is created with (or its syntactic annotation, never a JSDoc tag:
  * `syntacticAnnotation`) unless the resolver hook `localNeedsDynamicCarrier` widens it: a hoisted `var` (read before
  * it is written), a local stored into again whose first value has no typed slot on the lane, a local created with a
- * primitive and later stored a value of another known type (`var n = 0; n = "s"`), and a local a later store of which
- * may be the dynamic value as its function shows (provenance's `in-function` question). (#8049) That
- * covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+` concatenates, so the local must hold the
+ * primitive and later stored a value that is known to be, or on some path is, of another type (`var n = 0; n = "s"`,
+ * `n = c ? "s" : 1`), and a local a later store of which may be the dynamic value as its function shows (provenance's
+ * `in-function` question). (#8049) That covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+` concatenates, so the local must hold the
  * value itself, never its ToNumber); a ToNumeric compound (`-=`, `++`) stores a number and never widens a number. A
  * dynamic store only the program shows (a script `var`'s dynamic home, a function's dynamic result) is still refused
  * by name, by from-ast.
@@ -17,10 +17,11 @@
  * start assumed typed, and one that then may hold the dynamic value leaves the assumption, until none does. A typed
  * copy cycle (`t = a + b; a = b; b = t`) so stays typed, and one dynamic value anywhere in it widens all of it.
  */
+import { identifierWriteFact, identifierWriteTag, jsTagsOfFact, type TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
-import { storesAnotherTypeThanPrimitive } from "../modules/heterogeneous-module-bindings.js";
+import { HETEROGENEOUS_PRIMITIVE_SLOT_TAGS } from "../modules/heterogeneous-module-bindings.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
@@ -39,7 +40,7 @@ interface LocalFacts {
   readonly hoisted: boolean;
   /** Created with a value the lane has no typed slot for, and stored into again (or its stores are unknown). */
   readonly slotlessRewritten: boolean;
-  /** Created with a primitive, and a store is of another known type. */
+  /** Created with a primitive, and a store may be of another known type. */
   readonly retyped: boolean;
   /** The stores other than the declaration's own. A `const` has none that land (each throws). */
   readonly stores: readonly IdentifierWrite[];
@@ -55,6 +56,7 @@ export interface SourceDynamicLocals {
 /** The locals of a program. `initialCarries` answers an initializer, `storeCarries` a store. */
 export function sourceDynamicLocals(
   checker: ts.TypeChecker,
+  oracle: TypeOracle,
   dynamicCarrier: boolean,
   initialCarries: (initializer: ts.Expression) => boolean,
   storeCarries: (write: IdentifierWrite) => boolean,
@@ -73,9 +75,7 @@ export function sourceDynamicLocals(
       declaration,
       hoisted: isHoistedVar(declaration, checker),
       slotlessRewritten: stores?.length !== 0 && slotlessInitializer(checker, declaration),
-      retyped:
-        initializer !== undefined &&
-        stores?.some((write) => storesAnotherTypeThanPrimitive(checker, initializer, write)) === true,
+      retyped: initializer !== undefined && stores?.some((write) => storeRetypes(oracle, initializer, write)) === true,
       stores: stores ?? [],
     };
   };
@@ -133,6 +133,20 @@ export function sourceDynamicLocals(
 function isLoopHead(declaration: ts.VariableDeclaration): boolean {
   const loop = declaration.parent.parent;
   return ts.isForInStatement(loop) || ts.isForOfStatement(loop);
+}
+
+/**
+ * (#8391) `initializer` is of one primitive type, and `write` stores a value known to be of another, on some path at
+ * least. A value of unknown type is no evidence: whether it is the dynamic value is `storeCarries`' question.
+ */
+function storeRetypes(oracle: TypeOracle, initializer: ts.Expression, write: IdentifierWrite): boolean {
+  const [initialTag, ...otherTags] = jsTagsOfFact(oracle.typeFactOf(initializer));
+  if (initialTag === undefined || otherTags.length > 0 || !HETEROGENEOUS_PRIMITIVE_SLOT_TAGS.has(initialTag))
+    return false;
+  const stored = identifierWriteFact(oracle, write);
+  const storedTags =
+    stored === undefined ? [identifierWriteTag(oracle, write, initialTag, false)] : [...jsTagsOfFact(stored)];
+  return storedTags.some((tag) => tag !== "mixed" && tag !== initialTag);
 }
 
 /**

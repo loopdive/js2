@@ -26,20 +26,48 @@ out += show(assigned()) + show(compound()) + show(toBoolean()) + show(toNumber()
 out += show(toObject()) + show(branch(true)) + show(branch(false)) + show(copied()) + show(looped());
 out += typeof assigned();`;
 
+// The checker types these stores (or the first value) as a union, whose parts say what may be stored.
+const UNIONS = `var out = "";
+function show(v) { return typeof v + ":" + v + ","; }
+function oneType(c) { let y = 1; y = c ? "a" : "b"; return y; }
+function nested(c) { let y = 0; y = c === 1 ? "a" : c === 2 ? "b" : "c"; return y; }
+function throughConst(c) { const s = c ? "a" : "b"; let y = 1; y = s; return y; }
+function unionFirst(c) { let y = c ? 1 : 2; y = "s"; return y; }
+function unionStringFirst(c) { let y = c ? "a" : "b"; y = 5; return y; }
+function twoTypes(c) { let y = 1; y = c ? "one" : 2; return y; }
+function orNull(c) { let y = 1; y = c ? null : 5; return y; }
+function orUndefined(c) { let y = 1; y = c ? undefined : 5; return y; }
+function orBoolean(c) { let y = 1; y = c ? true : 5; return y; }
+function logicalOr() { let y = 0; y = y || "d"; return y; }
+function logicalAnd() { let y = 1; y = y && "d"; return y; }
+function unionLocal(c) { let u = c ? "a" : 1; let y = 1; y = u; return y; }
+out += show(oneType(true)) + show(oneType(false)) + show(nested(2)) + show(throughConst(true));
+out += show(unionFirst(true)) + show(unionStringFirst(true)) + show(twoTypes(true)) + show(twoTypes(false));
+out += show(orNull(true)) + show(orNull(false)) + show(orUndefined(true)) + show(orUndefined(false));
+out += show(orBoolean(true)) + show(orBoolean(false)) + show(logicalOr()) + show(logicalAnd());
+out += show(unionLocal(true)) + show(unionLocal(false));`;
+
 describe("#8391 a local stored a value of another known type lives on the dynamic carrier", () => {
   it("keeps the stored value and its type: no abort, agrees with node", async () => {
     expect(await abortBodies(RETYPED, script())).toEqual([]);
     await agreesWithNode(RETYPED, true, script());
   }, 240_000);
 
+  it("widens for a union that holds another type", async () => {
+    expect(await abortBodies(UNIONS, script())).toEqual([]);
+    await agreesWithNode(UNIONS, true, script());
+  }, 240_000);
+
   it("keeps a local typed whose stores all have its first type", async () => {
     await yieldToRpc();
     const source = `function f() { var n = 0; for (var i = 0; i < 3; i++) { n = i * 2; n += 1; } return n; }
       function g() { var r = 0; for (var i = 0; i < 3; i++) { r = i; if (i === 1) r = "s"; } return r; }
-      var out = f() + g();`;
+      function h(c) { let m = c ? 1 : 2; m = c ? 3 : 4; return m; }
+      var out = f() + h(true) + g();`;
     const result = await compile(source, { ...script(), emitWat: true } as Test262CompileOptions);
-    const slots = [...(result.wat ?? "").matchAll(/\(local \$\$slot_([nr]) ([^\n]+)\)/g)].map((m) => [m[1], m[2]]);
+    const slots = [...(result.wat ?? "").matchAll(/\(local \$\$slot_([nmr]) ([^\n]+)\)/g)].map((m) => [m[1], m[2]]);
     expect(slots).toContainEqual(["n", "f64"]);
+    expect(slots).toContainEqual(["m", "f64"]);
     expect(slots.some(([name]) => name === "r")).toBe(true);
     expect(slots).not.toContainEqual(["r", "f64"]);
   }, 120_000);
