@@ -110,6 +110,7 @@ var r = M.difference({
   keys: function () {},
 });
 var out = Array.from(r).join() + " " + Array.from(M).join();`;
-    expect((await runPrepared(source, runnerOptions())).out).toBe("1,2,4 1,3,5");
+    expect(await runPrepared(`${source} if (out !== "1,2,4 1,3,5") throw 1;`, runnerOptions())).toBe("returned");
+    expect(await runPrepared(`${source} if (out === "1,2,4 1,3,5") throw 1;`, runnerOptions())).toBe("threw");
   }, 180_000);
 });
