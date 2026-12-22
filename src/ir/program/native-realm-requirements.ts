@@ -82,7 +82,8 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { forEachInstrDeep } from "../core/nodes.js";
 import { OWN_KEY_LIST_CONTRACTS } from "../runtime/contracts/manifest.js";
 import { irNumberConversionCallableDeclaration } from "../runtime/number-conversion-callable.js";
-import { nativeAsyncCallableValueTypes, nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
+import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
+import { preparedValueTypes } from "./prepared-value-types.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
 import { issuedPacks } from "./issued-packs.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
@@ -178,7 +179,7 @@ function numberUses(access: NativeObjectAccessRequirements): NativeRealmDescript
     const rows = (view: "program" | "projection") => {
       const found = calls.get(callKey(owner.unitId, view)) ?? [];
       if (!found.length) return found;
-      const types = nativeAsyncCallableValueTypes(view === "program" ? owner.programFunction : owner.projectedFunction);
+      const types = preparedValueTypes(view === "program" ? owner.programFunction : owner.projectedFunction);
       for (const { call, declaration } of found) {
         const mismatch = nativeAsyncCallMismatch(call, declaration, types);
         if (mismatch) fail("noncanonical Number callable: " + mismatch);
