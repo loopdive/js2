@@ -158,7 +158,7 @@ SIMD registers.
 
 ### How the proof was attacked
 
-- Random nests from three generators, two of them a reviewer's: on the final state 901 programs with 741 jammed nests, no
+- Random nests from four generators, three of them a reviewer's: on the final state 930 programs with 872 jammed nests, no
   difference to JavaScript. Each generator finds wrong programs when a condition of the proof is switched off.
 - Each condition of the proof was switched off on its own. For each one a test fails; for eleven of them only since
   two reviews found that none did.
