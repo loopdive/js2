@@ -1,0 +1,124 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #8489 — a local that a function inside its own uses and somebody writes after its declaration is one cell both share;
+// one nobody writes is copied. Each program prints as node does; a shape that is not modelled is refused by name.
+import { afterEach, expect, it, vi } from "vitest";
+import { requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { printsAsNode } from "./helpers/prepared-print-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const SLOW = 600_000;
+/** Each body is a function `f<n>` of its own, called once, whose answer is printed. */
+const functions = (bodies: readonly string[]): string =>
+  bodies.map((body, n) => `function f${n}(a, b) { ${body} } print(f${n}(1, 2));`).join("\n");
+const agrees = (what: string, ...bodies: readonly string[]) =>
+  it(what, async () => printsAsNode(functions(bodies)), SLOW);
+
+agrees(
+  "a written `let` a closure reads",
+  "let k = 1; const g = () => k; k = 2; return g();",
+  "let k = 1; k = 2; const g = () => k; return g();",
+  "let k; const g = () => k; k = 2; return g();",
+  "let k = 'a'; const g = () => k; k = 'b'; return g();",
+  "let k = [1]; const g = () => k.length; k = [1, 2]; return g();",
+  "let k = true; const g = () => k; k = false; return g();",
+  "let k = null; const g = () => k; k = { p: 5 }; return g().p;",
+  "let k = function () { return 1; }; const g = () => k(); k = function () { return 2; }; return g();",
+  "let k = 1; const g = () => () => k; const h = g(); k = 3; return h();",
+);
+
+agrees(
+  "a closure that writes",
+  "let k = 1; const g = () => { k++; }; g(); g(); return k;",
+  "let k = 1; const g = () => { k += 10; }; k = 5; g(); return k;",
+  "let k = 1; const g = () => () => { k += 2; }; g()(); return k;",
+  "let k = 0; const g = () => { k += 0.5; }; g(); return k;",
+  "let k = 2147483647; const g = () => { k++; }; g(); return k;",
+  "let k = 1; const o = { get v() { return k; }, set v(n) { k = n; } }; k = 4; const r = o.v; o.v = 6; return r + ',' + k;",
+  "let k = a; const g = () => ++k; const h = () => ++k; return g() + ',' + h() + ',' + k;",
+);
+
+agrees(
+  "every spelling of a write",
+  "let k = 1; const g = () => k; [k] = [7]; return g();",
+  "let k = 1; const g = () => k; ({ k } = { k: 8 }); return g();",
+  "let k = 0; const g = () => k; for (k of [1, 2, 3]) { } return g();",
+  "let k = 1; const g = () => k; try { k = 2; throw 1; } catch (e) { k++; } finally { k *= 10; } return g();",
+  "let k = 3; const g = () => k; k--; --k; return g();",
+  "let k; if (a) k = 1; else k = 2; const g = () => k; k++; return g();",
+);
+
+agrees(
+  "a name from a pattern",
+  "let [x, y] = [1, 2]; const g = () => x + y; x = 5; return g();",
+  "let { x, y: [z] } = { x: 1, y: [2] }; const g = () => { z += x; }; x = 10; g(); return z;",
+  "const fs = []; for (let [x, y] of [[1, 2], [3, 4]]) { fs.push(() => x + y); x = 10; } return fs[0]() + ',' + fs[1]();",
+);
+
+agrees(
+  "a loop body makes one per round",
+  "const fs = []; for (let i = 0; i < 2; i++) { let k = i; fs.push(() => k); k += 10; } return fs[0]() + ',' + fs[1]();",
+  "const fs = []; let n = 0; while (n < 2) { let k = n; fs.push(() => ++k); n++; } return fs[0]() + ',' + fs[0]() + ',' + fs[1]();",
+  "const fs = []; let n = 0; do { let k; fs.push(() => k); if (n === 0) k = 'x'; } while (n++ < 1); return fs[0]() + ',' + fs[1]();",
+  "const fs = []; for (let x of [1, 2]) { fs.push(() => x); x = x * 2; } return fs[0]() + ',' + fs[1]();",
+  "const fs = []; for (let x of [1, 2]) fs.push(() => ++x); return fs[0]() + ',' + fs[0]() + ',' + fs[1]();",
+  "const fs = []; for (let x of 'ab') { fs.push(() => x); x += '!'; } return fs[0]() + fs[1]();",
+  "const fs = []; for (let x in { p: 1, q: 1 }) { fs.push(() => x); x += '!'; } return fs[0]() + fs[1]();",
+  "const fs = []; for (let x in { p: 1, q: 1 }) fs.push(() => x); return fs[0]() + fs[1]();",
+);
+
+agrees(
+  "a caught error",
+  "try { throw 4; } catch (e) { const g = () => e; return g(); }",
+  "try { throw 4; } catch (e) { const g = () => e; e = 5; return g(); }",
+  "try { throw { x: 1, y: [2] }; } catch ({ x, y: [z] }) { const g = () => x + ',' + z; x = 5; z = 6; return g(); }",
+  "const fs = []; for (const v of [1, 2]) { try { throw v; } catch (e) { fs.push(() => e++); } } return fs[0]() + ',' + fs[0]() + ',' + fs[1]();",
+  "try { throw 1; } catch (e) { let g; try { throw 2; } catch (e) { g = () => { e += 10; return e; }; } return g() + ',' + g() + ',' + e; }",
+);
+
+agrees(
+  "a parameter, through `arguments` and a `var` of its name too",
+  "const g = () => a; a = 9; return g();",
+  "const g = () => a; return g();",
+  "const g = () => a; arguments[0] = 9; return g();",
+  "'use strict'; const g = () => a; arguments[0] = 9; return g();",
+  "var a; const g = () => a; a = 7; return g();",
+  "const g = () => a; function a() { } return typeof g();",
+);
+
+agrees(
+  "a write of another binding of the same name",
+  "let r = ''; { let k = 1; const g = () => k; r += g(); } { let k = 5; k = 6; r += k; } return r;",
+  "const g = () => a; const h = () => { let a = 2; a++; return a; }; return g() + ',' + h();",
+);
+
+it(
+  "the script, a class and a parameter pattern",
+  () =>
+    printsAsNode(`{ let k = 1; var g = function () { return k; }; k = 2; } print(g());
+var fs = []; for (let x of [1, 2]) { fs.push(function () { return x; }); x = x * 10; } print(fs[0]() + "," + fs[1]());
+try { throw 1; } catch (e) { var h = () => e; e = 2; } print(h());
+var make = function () { let done = false; return { set: () => { done = true; }, get: () => done }; };
+var one = make(), two = make(); one.set(); print(one.get()); print(two.get());
+class C { constructor() { let k = 1; const g = () => k; k = 2; this.v = g(); } m(n) { const g = () => n++; g(); return n; } }
+print(new C().v); print(new C().m(4));
+var pat = function ({ x }, [y]) { const g = () => x + y; x = 10; return g(); }; print(pat({ x: 1 }, [2]));`),
+  SLOW,
+);
+
+it.each([
+  ["a closure in the head of a `for`", "let g; for (let i = 0, h = () => i; i < 2; i++) g = h; return g();", '"i"'],
+  ["a closure made before the declaration", "const g = () => k; let k = 1; k = 2; return g();", '"k"'],
+  ["a number that becomes a string", "let k = 1; const g = () => k; k = 'a'; return g();", '"k" (f64) got string'],
+])(
+  "refuses %s by name",
+  async (_what, body, named) => {
+    const result = await compileAfterRpc(functions([body]).replace(/print\((.*)\);$/, "$1;"), runnerOptions());
+    expect(result.success).toBe(true);
+    expect((requiredPreparedAbortBodies(result) ?? []).some(({ detail }) => detail.includes(named))).toBe(true);
+  },
+  SLOW,
+);

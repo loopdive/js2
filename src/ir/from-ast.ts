@@ -72,7 +72,7 @@ import {
   type StringMethodResult,
 } from "./strings/string-method-surface.js";
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
-import { bindLexicalForInKey, forInDeclaration, type ForInHead } from "./bindings/for-in-lexical.js";
+import { forInDeclaration, type ForInHead } from "./bindings/for-in-lexical.js";
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
@@ -295,12 +295,14 @@ import {
 import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./realm/ambient-typeof.js";
 import {
   analyseClosureCaptures,
-  bindCapturedLocal,
+  bindSharedLocal,
+  bindSharedParameters,
   declareDynamicSlot,
   heldType,
   mutableCaptureCell,
   isCapturedByOrdinaryDescriptor,
   lowerClosureCaptureBindings,
+  sharedStorageOf,
   type NestedCapture,
 } from "./functions/closure-captures.js";
 import { planArrayLiteralSpread } from "./arrays/array-spread-shape.js";
@@ -2418,7 +2420,7 @@ function lowerStatementSequence(statements: readonly ts.Statement[], cx: LowerCt
  * (#7354 L0c) A function body's entry on the Prepared lane: each name it binds at entry (`hoistedBodyNames`) and each
  * top-level declaration with the all-dynamic contract holds the carrier's `undefined`, in a cell where a function
  * captures it (so it reads a sibling, itself or a `var` at call time) or else a slot, and a captured parameter moves
- * into a cell (`sharesCell`); then the declarations get their values in source order, so a later one of the same name
+ * into a cell (`sharedStorage`); then the declarations get their values in source order, so a later one of the same name
  * wins. Answers the declarations, whose statements need no more lowering.
  */
 function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Statement> {
@@ -2437,8 +2439,7 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
     if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
     else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
   }
-  for (const parameter of (body.parent as ts.FunctionLikeDeclaration).parameters)
-    if (hoisting.sharesCell(parameter, cx.checker!)) bindCapturedLocal((parameter.name as ts.Identifier).text, cx);
+  bindSharedParameters((body.parent as ts.FunctionLikeDeclaration).parameters, cx);
   assignFunctionValues(declarations, cx);
   return hoisting.alreadyHoistedStatements(body, declarations, names, parameters);
 }
@@ -4047,8 +4048,7 @@ function bindOrdinaryDescriptorCapture(
     return withNodeSourceSite(cx, declaration, () =>
       bindOrdinaryDescriptorCapture(declaration, name, value, inferred, cx),
     );
-  if (!cx.mutatedLets.has(name) || !cx.checker || !isCapturedByOrdinaryDescriptor(declaration, cx.checker))
-    return false;
+  if (!cx.mutatedLets.has(name) || !isCapturedByOrdinaryDescriptor(declaration, cx)) return false;
   const scalar = asVal(inferred);
   if (!scalar) demoteToLegacy("body-shape-rejected", "ordinary descriptor capture requires a scalar refcell");
   const cell = cx.builder.emitRefCellNew(value, irVal(scalar));
@@ -4066,10 +4066,6 @@ function lowerVarDecl(stmt: ts.VariableStatement, cx: LowerCtx): void {
     if (cx.sourceMap) withNodeSourceSite(cx, d, () => lowerVariableDeclaration(d, isConst, cx));
     else lowerVariableDeclaration(d, isConst, cx);
   }
-  // (#7354 L0c) A `let` a closure shares gets its cell where it is bound: per iteration in a loop body.
-  if (stmt.declarationList.flags & ts.NodeFlags.Let && functionObjects.onPreparedDynamicLane(cx.resolver))
-    for (const d of stmt.declarationList.declarations)
-      if (hoisting.sharesCell(d, cx.checker!)) bindCapturedLocal((d.name as ts.Identifier).text, cx);
 }
 
 // ---------------------------------------------------------------------------
@@ -4466,6 +4462,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     !widenDynamic &&
     !isConst &&
     cx.mutatedLets.has(name) &&
+    sharedStorageOf(d, cx) === undefined &&
     cx.i32Slots?.has(d) === true &&
     d.initializer !== undefined &&
     isCanonI32Lowerable(d.initializer, promotedI32Probe(cx));
@@ -4637,6 +4634,8 @@ function bindLocalName(
   cx: LowerCtx,
   { widenDynamic = false, promoteI32Slot = false, stringEncoding }: LocalNameStorage = {},
 ): void {
+  // (#8489) A local the functions inside share is bound as they need it, in a loop body once per iteration.
+  if (bindSharedLocal(declaration, name, () => value, cx, stringEncoding)) return;
   const inferred = cx.builder.typeOf(value);
   if (bindOrdinaryDescriptorCapture(declaration, name, value, inferred, cx)) return;
   // Slice 6 part 2 (#1181): mutable `let` bindings whose name is
@@ -11055,7 +11054,7 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
       if (keySlot !== undefined) cx.builder.emitSlotWrite(keySlot, key);
       const live = cx.builder.emitCall(plan.has, [receiver, key], IR_BOOL);
       const liveBody = cx.builder.collectBodyInstrs(() => {
-        if (lexical) bindLexicalForInKey(lexical, head.name.text, key, cx.builder, bodyCx.scope);
+        if (lexical) bindLocalName(lexical.declaration, head.name.text, key, lexical.isConst, bodyCx);
         else if (head.throughRecords) objectEnvironmentPut(head.name, bodyCx)!(key);
         else if (head.target)
           storeIdentifierWrite(head.name, head.target, { source: head.name, lower: () => key }, bodyCx);
@@ -16930,6 +16929,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
         lowerBindingPattern(pattern, cx.builder.emitSlotReadAs(payloadSlot, irDynamic()), false, catchCx);
       } else if (name && ts.isIdentifier(name)) {
         catchScope.set(name.text, hoisting.catchParameterSlot(catchScope.get(name.text), payloadSlot, catchIsCarrier));
+        bindSharedLocal(declaration!, name.text, () => cx.builder.emitSlotReadAs(payloadSlot, irDynamic()), catchCx);
       }
       lowerBlockStatements(stmt.catchClause!.block.statements, catchCx);
     });

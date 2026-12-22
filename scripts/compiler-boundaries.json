@@ -20063,6 +20063,14 @@
       "path": "src/runtime/contracts/iterator-objects.ts",
       "state": "clean",
       "layer": "runtime-contracts"
+    },
+    {
+      "path": "src/ir/functions/shared-bindings.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Pure AST and checker analysis (#8489); moves with the frontend analyses of `src/ir/analysis/ast-scope.ts`, which it asks."
     }
   ]
 }

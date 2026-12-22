@@ -27,6 +27,7 @@ import { isUndefinedCompareOperand } from "../analysis/operand-admissibility.js"
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
+import { sharedStorage } from "./shared-bindings.js";
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
 
@@ -165,12 +166,8 @@ export function alreadyHoistedStatements(
   return hoisted;
 }
 
-/** A binding of a function that a function inside it may share: a `var`, a `let` statement's or a parameter. */
-export type CapturedBinding = ts.VariableDeclaration | ts.ParameterDeclaration;
-
 interface BodyBindings {
   readonly names: ReadonlyMap<string, HoistedStorage>;
-  readonly captured: ReadonlySet<CapturedBinding>;
   /**
    * (#8269) The names whose `var` is the binding the function's entry made before the body's hoisting: `arguments`
    * where the entry builds the object the body rebinds (`rebindsStableArguments`).
@@ -190,17 +187,6 @@ const analysed = new WeakMap<ts.Block, BodyBindings>();
  */
 export function hoistedBodyNames(body: ts.Block, checker: ts.TypeChecker): ReadonlyMap<string, HoistedStorage> {
   return bodyBindings(body, checker).names;
-}
-
-/**
- * Whether a function inside `declaration`'s function reads or writes it, so it lives in one cell that function shares:
- * a parameter's made at entry, a `let` statement's where it is bound (per iteration in a loop body). A `const` (never
- * written) and a loop head's `let` (whose per-iteration copies are not modelled) have none: a closure writing such a
- * binding refuses. A `var`'s cell is a hoisted name (`hoistedBodyNames`).
- */
-export function sharesCell(declaration: CapturedBinding, checker: ts.TypeChecker): boolean {
-  const body = enclosingFunctionBody(declaration);
-  return body !== undefined && ts.isBlock(body) && bodyBindings(body, checker).captured.has(declaration);
 }
 
 function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
@@ -252,26 +238,10 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
       hoisted.add(symbol.name);
   }
   const names = new Map([...hoisted].map((name) => [name, namedInFunction.has(name) ? "cell" : "slot"] as const));
-  const captured = new Set(
-    [...readByFunction].flatMap((symbol) => (symbol.declarations ?? []).filter((d) => isCellBinding(d, body))),
-  );
   const entryBound = new Set(rebindsStableArguments(body.parent) ? ["arguments"] : []);
-  const bindings = { names, captured, entryBound };
+  const bindings = { names, entryBound };
   analysed.set(body, bindings);
   return bindings;
-}
-
-/** A parameter of `body`'s function, or a `let` statement's binding in it. */
-function isCellBinding(declaration: ts.Declaration, body: ts.Block): declaration is CapturedBinding {
-  if (ts.isParameter(declaration)) return declaration.parent === body.parent;
-  const list = declaration.parent;
-  return (
-    ts.isVariableDeclaration(declaration) &&
-    enclosingFunctionBody(declaration) === body &&
-    ts.isVariableDeclarationList(list) &&
-    ts.isVariableStatement(list.parent) &&
-    (list.flags & ts.NodeFlags.Let) !== 0
-  );
 }
 
 /** A function's own name: no reference to the binding the function is assigned to. */
@@ -403,7 +373,7 @@ function bindsName(binding: ts.BindingName, name: string): boolean {
 
 /**
  * The names a function body writes, and which of its parameters need a slot. A parameter a function inside shares
- * lives in its body entry's cell instead (`sharesCell`), when it is written through a mapped arguments index or (#7909)
+ * lives in its body entry's cell instead (`sharedStorage`), when it is written through a mapped arguments index or (#7909)
  * reassigned in a body the Prepared lane hoists (`hoistFunctionBody`, which a class constructor's `_init` body skips).
  */
 export function functionMutations(
@@ -437,7 +407,7 @@ export function functionMutations(
       if (objectMapped && objectMapped.has(name)) return false;
       if (!mapped.has(name) && !mutatedLets.has(name)) return false;
       const inCell = mapped.has(name) || hoistedBody;
-      return !inCell || !options.checker || !sharesCell(parameter, options.checker);
+      return !inCell || !options.checker || sharedStorage(parameter, options.checker) === undefined;
     },
   };
 }

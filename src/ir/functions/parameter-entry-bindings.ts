@@ -93,7 +93,7 @@ const holdsObjectRest = (name: ts.BindingName): boolean =>
 
 /**
  * A closure in the parameter list that names a parameter the function writes. A written parameter a closure shares
- * lives in a cell the body's entry makes (`sharesCell`), after the list is bound, so a closure made in the list has no
+ * lives in a cell the body's entry makes (`sharedStorage`), after the list is bound, so a closure made in the list has no
  * binding to share with the body. By name, as the TDZ rule is: a write of a shadowing binding only costs a refusal.
  */
 function listClosureSharesWrittenParameter(parameters: readonly ts.ParameterDeclaration[], body: ts.Block): boolean {
