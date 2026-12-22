@@ -297,10 +297,7 @@ export function inferFnctorFieldTypeFromCtorParam(
   // argument-to-parameter mapping the call-site scan assumes.
   if (decl.initializer !== undefined || decl.dotDotDotToken !== undefined) return null;
 
-  const paramIndex = funcDecl.parameters.indexOf(decl);
-  if (paramIndex < 0) return null;
-
-  const inferred = inferParamTypeFromCallSites(ctx, name, paramIndex, funcDecl.getSourceFile());
+  const inferred = inferParamTypeFromCallSites(ctx, name, decl, funcDecl.getSourceFile());
   // Legacy single-hop first: a conclusive direct-site agreement keeps exactly
   // its #4117 behaviour (f64 or nothing — a ref/string agreement never touches
   // a field slot here).
@@ -319,6 +316,7 @@ export function inferFnctorFieldTypeFromCtorParam(
   // export boundary is the family's accepted guard for a violating external
   // caller. `i32`/`u32` are numeric subdomains of f64 (propagate.ts lattice)
   // and lower to the same f64 slot.
+  const paramIndex = funcDecl.parameters.indexOf(decl);
   const fact = computeFnctorGraphCtorParamFacts(funcDecl.getSourceFile(), ctx).get(name)?.[paramIndex];
   if (fact !== undefined && (fact.kind === "f64" || fact.kind === "i32" || fact.kind === "u32")) {
     return { kind: "f64" };
