@@ -5,7 +5,12 @@
  * built-in it has no algorithm for ends in an abort with a name (#8501).
  */
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { NUMERIC_MATH_METHODS } from "../src/shared/contracts/math-methods.js";
+import { MATH_EXTREMA_NAMES } from "../src/shared/contracts/math-extrema.js";
+import {
+  MATH_METHOD_LENGTHS,
+  NUMERIC_MATH_METHODS,
+  WRITTEN_FIXED_MATH_METHODS,
+} from "../src/shared/contracts/math-methods.js";
 import { EXACT_MATH_LIBRARY, mathLibraryMember } from "../src/stdlib/math/index.js";
 import {
   abortsAtRunTime,
@@ -67,12 +72,9 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
       "returned",
     ));
 
-  it.each([
-    ["Math.sinh", `Math.sinh(1);`],
-    ["JSON.stringify", `JSON.stringify([1]);`],
-    ["an Array method", `[1].findLast(k);`],
-  ])("aborts by name where the realm has no algorithm: %s", async (_, call) =>
-    expect(await abortsAtRunTime(UNKNOWN_KEY + call)).toBe(ABORT),
+  it.each(["Math.log2(8)", "Math.random()", "Math.hypot(3, 4)"])(
+    "aborts by name where this path cannot write the method: %s",
+    async (call) => expect(await abortsAtRunTime(`${UNKNOWN_KEY}${call};`)).toBe(ABORT),
   );
 
   it("marks as exact the Math plans whose body is in the exact library", () => {
@@ -80,4 +82,20 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
     const exact = EXACT_MATH_LIBRARY.flatMap((fn) => mathLibraryMember(fn) ?? []);
     expect(marked.sort()).toEqual(exact.sort());
   });
+
+  it("leaves out the Math methods without a form this path can write", () => {
+    const answered: readonly string[] = [...WRITTEN_FIXED_MATH_METHODS, ...MATH_EXTREMA_NAMES];
+    const without = Object.keys(MATH_METHOD_LENGTHS).filter((name) => !answered.includes(name));
+    expect(without.sort().join(" ")).toBe(
+      "acosh asinh atanh cbrt cos cosh expm1 f16round hypot log10 log1p log2 random sin sinh sumPrecise tan tanh",
+    );
+  });
+});
+
+describe("#8501 the dispatcher's arm for a built-in without an algorithm", () => {
+  it.each([
+    ["an Array method with a callback", `var k = function (x) { return x; }; [1].findLast(k);`],
+    ["another one", `var k = function (x) { return [x]; }; [1].flatMap(k);`],
+    ["JSON.stringify", `${UNKNOWN_KEY}JSON.stringify([1]);`],
+  ])("is an abort with a name: %s", async (_, source) => expect(await abortsAtRunTime(source)).toBe(ABORT));
 });

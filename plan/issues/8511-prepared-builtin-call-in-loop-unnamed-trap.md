@@ -1,9 +1,10 @@
 ---
 id: 8511
 title: "Prepared IR path: a Math call beside a read with an unknown key traps without a name"
-status: in-progress
+status: done
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
@@ -64,6 +65,23 @@ Math methods, no new branch in the dispatcher.
 ## Limits
 
 - `asinh`, `acosh`, `atanh`, `cbrt`, `sin`, `cos`, `tan`, `sinh`, `cosh`, `tanh`, `expm1`, `log10`, `log1p` and `log2`
-  have no exact library body yet (#7566). A direct call is refused by name; a call through the realm is the named abort.
-  `hypot`, `f16round`, `random` and `sumPrecise` have no numeric intrinsic and end there too.
+  have no exact library body yet (#7566). A direct call is refused by name (a few constant inputs are folded); a call through the realm is the named abort.
+  `hypot`, `f16round`, `random` and `sumPrecise` have no numeric intrinsic: likewise, refused by name or the named
+  abort. A test pins the list of all 18.
 - `JSON.stringify` and the Array methods without an algorithm now abort by name; they still do not run.
+
+## Results (2026-12-22, standalone, `prepared-program-required`)
+
+Main e5731fa4c2 against this change (the source of 8723612340):
+
+| Run | Main | This change |
+| --- | --- | --- |
+| `built-ins/Math`, 327 files | 306 pass | 306 pass, none lost or gained |
+| Guard, 554 files (194 skipped) | 360 pass | 360 pass, none lost |
+| `scripts/prepared-byte-identity.mts`, 805 rows | | 803 identical |
+
+The two changed rows hold a built-in as a value beside a dispatcher: `var g = Math.max;` 33,780 to 33,841 bytes (+61) and
+a program of conversions 58,775 to 58,837 (+62). That is the abort's function with its name.
+
+The fix gains no test262 file in these lists. Its use is ordinary code: any program with one read by an unknown key
+could not call `Math.floor`.
