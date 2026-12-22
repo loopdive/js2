@@ -50,7 +50,7 @@ export const arrayJoin =
 
 /** Each present element is the receiver of its own toLocaleString, even when GetV needs a wrapper. */
 export function arrayToLocaleString(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  if (b.program.sharedToPrimitive)
+  if (b.program.sharesFunctions)
     return [sharedConversionCall(call.instr, ARRAY_TO_LOCALE_STRING_HELPER, call.receiver, result, CARRIER)];
   return localeElements(b, call, result);
 }
@@ -88,7 +88,7 @@ function localeElements(
                 ),
             ]
           : []),
-        ...(b.program.sharedToPrimitive
+        ...(b.program.sharesFunctions
           ? [
               () =>
                 identityTest(b, instr, realmMethodId("Array.prototype", "toLocaleString"), callee, (r) => [
@@ -190,7 +190,7 @@ export function arrayToString(
   ];
   return [
     ...arrayLikeObject(b, instr, receiver, kinds, "Array.prototype.toString receiver", undefined, object),
-    ...(b.program.sharedToPrimitive
+    ...(b.program.sharesFunctions
       ? [sharedConversionCall(instr, ARRAY_TO_STRING_HELPER, object, result, CARRIER)]
       : joinOrTag(b, instr, object, objects, result)),
   ];

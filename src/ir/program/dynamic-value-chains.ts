@@ -417,7 +417,7 @@ const ROOTLESS_CHAIN =
  * hold, `TO_STRING_ARM`), ToNumber (`TO_NUMBER_ARM`) and `+`'s ToPrimitive (`primitiveOf`). The arm of an object and
  * of a function value is its OrdinaryToPrimitive (`ordinary-to-primitive.ts`), whose primitive each conversion
  * finishes in its own way. (#7777) A site calls the variant's helper symbol where the program shares the algorithm
- * (`LegalizationProgram.sharedToPrimitive`), whose function's body is `toPrimitiveBody`; else it writes that in place.
+ * (`LegalizationProgram.sharesFunctions`), whose function's body is `toPrimitiveBody`; else it writes that in place.
  */
 export function conversionBuilders(
   builders: ChainBuilders,
@@ -503,7 +503,7 @@ export function conversionBuilders(
    */
   const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     if (namesUnheldSymbol(program.objects)) gap("ToPrimitive of an object in a program that names 'Symbol'");
-    if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
+    if (!program.sharesFunctions) return toPrimitiveBody(instr, value, variant, result);
     return [sharedConversionCall(instr, toPrimitiveHelper(variant), value, result, CARRIER)];
   };
   const toStringArm = (
@@ -585,7 +585,7 @@ export function conversionBuilders(
   // Leave Symbol protocol checks and shadowed-Symbol refusals in the converting function.
   const slowNumberKinds = admitted.filter((kind) => TO_NUMBER_ARM[kind] !== "unbox");
   const shareNumber =
-    program.sharedToPrimitive &&
+    program.sharesFunctions &&
     !program.objects.namesSymbol &&
     !admitted.includes("symbol") &&
     slowNumberKinds.includes("function") &&

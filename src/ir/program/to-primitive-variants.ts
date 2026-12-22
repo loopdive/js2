@@ -10,6 +10,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { F64 } from "./dynamic-value-types.js";
+import type { SharedFunction } from "./shared-function.js";
 
 /**
  * A receiver of OrdinaryToPrimitive with a hint (§7.1.1: `string` for ToString, `number` for ToNumber, `default` for
@@ -63,13 +64,6 @@ const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(v
 /** The variant a helper symbol converts by, if it is one. */
 export const toPrimitiveVariantOfHelper = (symbol: string): ToPrimitiveVariant | undefined =>
   VARIANT_OF_HELPER.get(symbol);
-
-/** A shared function (`src/ir/objects/shared-functions.ts`): its dynamic parameters, and its result unless dynamic. */
-export interface SharedFunction {
-  readonly name: string;
-  readonly parameters: readonly string[];
-  readonly result?: IrType;
-}
 
 /** The shared conversion a helper symbol names, if it names one. ToNumber's slow arms answer a Number. */
 export function sharedConversionFunction(symbol: string): SharedFunction | undefined {
