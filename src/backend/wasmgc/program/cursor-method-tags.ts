@@ -3,7 +3,6 @@ import {
   CLOSURE_BAG_FIELD_IDX as BAG,
   CLOSURE_CAPTURE_FIELD_BASE as HEADER,
 } from "../../../runtime/wasmgc/values/closure-layouts.js";
-import { ASCII_METHOD_IDENTITY_FIELD as SOURCE } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import { localGet as get, localSet as set, i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import { walkChildren } from "../../../wasm/model/instruction-walk.js";
@@ -228,7 +227,7 @@ export function cursorMethodTags(mod: PhysicalModuleStorage, slots: NativeReceiv
       bagCast.typeIdx !== cursor.methodBag ||
       source?.op !== "struct.get" ||
       source.typeIdx !== cursor.methodBag ||
-      source.fieldIdx !== SOURCE ||
+      source.fieldIdx !== cursor.firstSlot ||
       expected?.op !== "local.get" ||
       expected.index === save.index ||
       call?.op !== "call" ||

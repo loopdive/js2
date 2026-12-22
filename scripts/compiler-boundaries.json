@@ -20275,6 +20275,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-slot-carriers.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/ir/program/dynamic-iterator-objects.ts",
       "state": "clean",
       "layer": "ir-program"
