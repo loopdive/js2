@@ -68,57 +68,74 @@ export class ObjectLowering {
     switch (instr.op) {
       case "record.new":
         for (const field of [...this.#types.record(instr.type).fields].reverse()) this.popAs(stack, field.type);
-        return this.#produce(stack, [call(heap.record(instr.type))], reference(instr.type));
+        this.#produce(stack, [call(heap.record(instr.type))], reference(instr.type));
+        break;
       case "record.get":
         this.#popAddress(stack);
-        return this.#produce(stack, load(this.#field(instr)), this.#types.record(instr.type).fields[instr.field]!.type);
+        this.#produce(stack, load(this.#field(instr)), this.#types.record(instr.type).fields[instr.field]!.type);
+        break;
       case "record.set":
         this.popAs(stack, this.#types.record(instr.type).fields[instr.field]!.type);
         this.#toAddress(stack.pop());
-        return stack.emit(store(this.#field(instr)));
+        stack.emit(store(this.#field(instr)));
+        break;
       case "sequence.new_default":
         this.popAs(stack, I32);
-        return this.#produce(stack, [call(heap.sequence(instr.type))], reference(instr.type));
+        this.#produce(stack, [call(heap.sequence(instr.type))], reference(instr.type));
+        break;
       case "sequence.new_fixed":
-        return this.#fixedSequence(instr.type, instr.length, stack);
+        this.#fixedSequence(instr.type, instr.length, stack);
+        break;
       case "sequence.get":
       case "sequence.get_unsigned":
-        return this.#readElement(instr.type, stack);
+        this.#readElement(instr.type, stack);
+        break;
       case "sequence.set":
-        return this.#writeElement(instr.type, stack);
+        this.#writeElement(instr.type, stack);
+        break;
       case "sequence.length": {
         const { typeIdx } = stack.peek().type as { typeIdx: number };
         this.#popAddress(stack);
-        return this.#produce(stack, load(this.#module.layouts.sequence(typeIdx).length), I32);
+        this.#produce(stack, load(this.#module.layouts.sequence(typeIdx).length), I32);
+        break;
       }
       case "sequence.copy":
         for (const type of [I32, I32]) this.popAs(stack, type);
         this.#toAddress(stack.pop());
         this.popAs(stack, I32);
         this.#toAddress(stack.pop());
-        return stack.emit([call(heap.copy(instr.to, instr.from))]);
+        stack.emit([call(heap.copy(instr.to, instr.from))]);
+        break;
       case "object.null": {
         const type: ValType = instr.type === undefined ? ANY_OBJECT : { kind: "ref_null", typeIdx: instr.type };
-        return this.#produce(stack, [this.#types.isValue(type) ? i64(JS_NULL) : i32(0)], type);
+        this.#produce(stack, [this.#types.isValue(type) ? i64(JS_NULL) : i32(0)], type);
+        break;
       }
       case "object.is_null":
-        return this.#produce(stack, this.#isNull(stack.pop().type), I32);
+        this.#produce(stack, this.#isNull(stack.pop().type), I32);
+        break;
       case "object.non_null": {
         const { type } = stack.pop();
-        return this.#produce(stack, this.#trapOnNull(type), nonNull(type));
+        this.#produce(stack, this.#trapOnNull(type), nonNull(type));
+        break;
       }
       case "object.same":
-        return this.#compare(stack);
+        this.#compare(stack);
+        break;
       case "object.is":
-        return this.#produce(stack, this.#test(this.#popTested(instr.type, stack), instr.type), I32);
+        this.#produce(stack, this.#test(this.#popTested(instr.type, stack), instr.type), I32);
+        break;
       case "object.as":
-        return this.#cast(instr.type, stack);
+        this.#cast(instr.type, stack);
+        break;
       case "value.to_object":
         this.popAs(stack, JS_VALUE);
-        return stack.push(ANY_OBJECT);
+        stack.push(ANY_OBJECT);
+        break;
       case "value.from_object":
         this.popAs(stack, ANY_OBJECT);
-        return stack.push(JS_VALUE);
+        stack.push(JS_VALUE);
+        break;
     }
   }
 
