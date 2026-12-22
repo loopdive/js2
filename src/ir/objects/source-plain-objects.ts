@@ -17,7 +17,7 @@
 import { materializesStableArguments } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
-import { isSyncGeneratorFunction } from "../async/generator-selection.js";
+import { isAsyncFunction, isSyncGeneratorFunction } from "../async/generator-selection.js";
 import {
   isNonReferenceName,
   occurrenceIsWriteTarget,
@@ -203,7 +203,8 @@ function readsDescriptor(
  * object the source spells nowhere, so either one admits the object kind too. `readsScriptProperty`: (#7372 slice 3)
  * a bare name is a property of the global object (`script-var-properties.ts`), so the program reaches that object.
  * `lane.codeStrictness`: the program's code strictness. `lane.generatorObjects`: (#8038) a generator object is a realm
- * object (the native lane's frames), so a sync generator holds the generator family. `lane.stringTyped`: (#8129) whether
+ * object (the native lane's frames), so a sync generator holds its own family and the parent of its constructor,
+ * %Function%. `lane.stringTyped`: (#8129) whether
  * the checker types a value as a string (a String object too), which a String iterator iterates.
  */
 export function programObjects(
@@ -330,7 +331,10 @@ export function programObjects(
     }
     // (#7579) An array literal makes an array, as `Array(…)` does.
     if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
-    if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator");
+    if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
+    // (#8333) An async function's body is a coroutine, a generator frame, and its call answers a promise.
+    if (generatorObjects && isAsyncFunction(node))
+      realmFamilies.add("generator").add("function").add("promise").add("asyncFunction");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
     derivedClasses ||=
       ts.isClassLike(node) && ![undefined, ts.SyntaxKind.NullKeyword].includes(classHeritage(node)?.kind);

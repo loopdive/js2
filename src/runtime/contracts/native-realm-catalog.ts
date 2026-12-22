@@ -13,6 +13,7 @@ import { MATH_METHOD_LENGTHS } from "../../shared/contracts/math-methods.js";
 import {
   NATIVE_PROMISE_METHODS,
   NATIVE_PROMISE_STATICS,
+  AWAIT_FUNCTIONS,
   PROMISE_ABSTRACT_FUNCTIONS,
   PROMISE_FAMILY,
 } from "../../shared/contracts/promise-members.js";
@@ -82,7 +83,12 @@ export type NativeRealmPropertyKey =
   | { readonly kind: "string"; readonly value: string }
   | {
       readonly kind: "symbol";
-      readonly value: "Symbol.hasInstance" | "Symbol.toStringTag" | "Symbol.species" | "Symbol.iterator";
+      readonly value:
+        | "Symbol.hasInstance"
+        | "Symbol.toStringTag"
+        | "Symbol.species"
+        | "Symbol.iterator"
+        | "Symbol.split";
     };
 export type NativeRealmPropertyValue =
   | { readonly kind: "undefined" }
@@ -626,6 +632,7 @@ export const realmMethodId = (parent: string, name: string) => `%${parent}.${nam
 export const ARRAY_ITERATOR_NEXT_ID = iteratorNextId("Array");
 const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map((name) => realmMethodId("IteratorPrototype", name));
 export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
+export const REGEXP_SPLIT_ID = "%RegExp.prototype[@@split]%";
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
 const regexpMethods: readonly Method[] = [
@@ -823,6 +830,7 @@ const globalValueProperties = [
   data("NaN", { kind: "number", value: NaN }, false, false),
   data("Infinity", { kind: "number", value: Infinity }, false, false),
   data("undefined", { kind: "undefined" }, false, false),
+  reference("Function", "%Function%"),
   reference(JSON_OBJECT.name, intrinsicId(JSON_OBJECT.name)),
 ];
 const globalObjectRow: NativeRealmIntrinsic = {
@@ -1424,11 +1432,21 @@ function intlRows(): NativeRealmIntrinsic[] {
 /** (#8040) §27.2's rows, (#8091) the native statics modelled; (#8071) the anonymous built-ins no property reaches. */
 function promiseRows(): NativeRealmIntrinsic[] {
   const [ctor, ...rows] = familyRows(...PROMISE_FAMILY);
-  const abstract = Object.entries(PROMISE_ABSTRACT_FUNCTIONS).map(([kind, { id, length }]) => ({
-    ...callable(id, kind, length, `Promise ${kind} functions`, [], [], false, "native"),
+  return [
+    { ...ctor!, identityOnly: [...ctor!.identityOnly!, ...NATIVE_PROMISE_STATICS] },
+    ...rows,
+    ...abstractFunctionRows(PROMISE_ABSTRACT_FUNCTIONS, "Promise"),
+  ];
+}
+/** (#8071) The rows of anonymous built-ins no property reaches, (#8333) Await's closures' among them. */
+function abstractFunctionRows(
+  functions: Readonly<Record<string, { readonly id: string; readonly length: number }>>,
+  owner: string,
+): NativeRealmIntrinsic[] {
+  return Object.entries(functions).map(([kind, { id, length }]) => ({
+    ...callable(id, kind, length, `${owner} ${kind} functions`, [], [], false, "native"),
     heldWith: id,
   }));
-  return [{ ...ctor!, identityOnly: [...ctor!.identityOnly!, ...NATIVE_PROMISE_STATICS] }, ...rows, ...abstract];
 }
 /** (#7732) §21.2.1-3: BigInt (length 1) and %BigInt.prototype%. */
 const bigintRows = (): NativeRealmIntrinsic[] =>
@@ -1512,6 +1530,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
       ...familyPrototype("RegExp", {}, [
         reference("constructor", REGEXP_ID),
         ...methodProperties("RegExp.prototype", regexpMethods),
+        symbolKeyed(reference("", REGEXP_SPLIT_ID), "Symbol.split"),
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
       ]),
       identityOnly: keys,
@@ -1522,6 +1541,10 @@ function regexpRows(): NativeRealmIntrinsic[] {
       guarded: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
     ...members("RegExp.prototype", regexpMethods),
+    callable(REGEXP_SPLIT_ID, "[Symbol.split]", 2, "RegExp.prototype [ @@split ]", [
+      "SpeciesConstructor",
+      "RegExpExec",
+    ]),
     ...REGEXP_ACCESSORS.map((name) =>
       callable(
         regexpGetterId(name),
@@ -1908,8 +1931,9 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ),
     ...typedArrayRows(),
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
-    // (#8136) Last, so no earlier row moves.
+    // (#8136) Last, so no earlier row moves; (#8333) Await's closures after it, alike.
     ...intlRows(),
+    ...abstractFunctionRows(AWAIT_FUNCTIONS, "Await"),
   ]);
   return rows.map((row) => ({
     ...row,
@@ -2014,6 +2038,9 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
   realmMethodId("ArrayBuffer.prototype", "slice"),
+  REGEXP_SPLIT_ID,
+  // (#8333) Appended, so no earlier selector moves.
+  ...Object.values(AWAIT_FUNCTIONS).map(({ id }) => id),
   // (#8419) Appended, so no earlier selector moves.
   ...DATA_VIEW_FLOAT16_METHODS.map(dataViewMethodId),
 ]);

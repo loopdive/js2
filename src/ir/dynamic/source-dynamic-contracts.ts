@@ -276,7 +276,7 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
     !(objectClosure && !nativeContractLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration))) &&
     expression.type === undefined &&
     (expression.asteriskToken === undefined || ts.isFunctionExpression(expression) || objectMember) &&
-    !hasModifier(expression, ts.SyntaxKind.AsyncKeyword) &&
+    !(expression.asteriskToken !== undefined && hasModifier(expression, ts.SyntaxKind.AsyncKeyword)) &&
     expression.parameters.every(
       (parameter) =>
         parameter.type === undefined && parameter.dotDotDotToken === undefined && parameter.questionToken === undefined,
@@ -290,8 +290,9 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. (#7926) A parameter's default is evaluated in the body's
  * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). A rest
- * parameter, an async literal and a generator other than a function expression or an object method have no such
- * contract; (#8123) a sync generator expression and (#8124) generator method have it (`generator-closures.ts`).
+ * parameter, an async generator and a generator other than a function expression or an object method have no such
+ * contract; (#8123) a sync generator expression, (#8124) a generator method and (#8333) an async function have it
+ * (`generator-closures.ts`).
  * (#7354 O2) Object methods and accessors use the realm's receiver-aware dispatcher. They and function expressions in
  * descriptor literals follow the lane of their enclosing declaration. In an exported function they keep the checker's
  * signature ({@link ownedByDescriptorLiteral}).
@@ -883,6 +884,7 @@ function receiverBindings(
   readonly observesNewTarget: boolean;
   readonly coercesReceiver: boolean;
 } {
+  const receiverFreeEval = new Set([...(code.syntaxErrorEvalSites ?? []), ...(code.privateEvalSites?.keys() ?? [])]);
   const checksEval =
     (code.completionSources?.size ?? 0) > 0 ||
     (literalEvalSites(code).length > 0 &&
@@ -907,7 +909,7 @@ function receiverBindings(
         !code.isolatedEvalOwners?.has(node) &&
         functionCodeStrict !== true &&
         readsAmbientThisGlobal(node) &&
-        ownThisEscapes(node, GLOBAL_ALIASES, code.syntaxErrorEvalSites, code.evalCalls);
+        ownThisEscapes(node, GLOBAL_ALIASES, receiverFreeEval, code.evalCalls);
     }
     ts.forEachChild(node, visit);
   };

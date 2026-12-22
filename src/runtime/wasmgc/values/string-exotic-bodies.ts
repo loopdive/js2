@@ -2,6 +2,7 @@
 import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { PRIMITIVE_WRAPPER_DATA_FIELD } from "./primitive-wrapper-layouts.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
 
 /** Coordinates only; a backend owner must authenticate their actual providers. */
@@ -68,7 +69,7 @@ export function buildStringExoticIndexDefinition(input: StringExoticIndexBinding
       { op: "ref.test", typeIdx: d.anyStrTypeIdx },
       { op: "i32.eqz" },
       { op: "if", blockType: { kind: "empty" }, then: noIndex() },
-      ...flattenStringParam(d.anyStrTypeIdx, d.flattenIdx),
+      ...neutralToGc(flattenStringParam(d.anyStrTypeIdx, d.flattenIdx)),
       set(1),
       get(1),
       { op: "struct.get", typeIdx: d.nativeStrTypeIdx, fieldIdx: 0 },
