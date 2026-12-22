@@ -1,7 +1,8 @@
 ---
 id: 8584
 title: "Keys of physical resources come from their content; the closure root has a type of its own"
-status: in-progress
+status: done
+completed: 2026-12-22
 created: 2026-12-22
 updated: 2026-12-22
 priority: high
@@ -77,16 +78,16 @@ Not in this issue: a check that equal keys have equal content (digest). It has a
 
 ## Result
 
-Measured 2026-12-22, branch against main 1fe6d49b9, Prepared standalone path.
+Measured 2026-12-22, branch against main 6e0105ee7, Prepared standalone path.
 
 | | Before | After |
 |---|---|---|
 | Keys that are the same in all compiles (5 programs, 2 file names each) | 2 of 700 | 190 of 375 |
 | 251 test262 files (language, Array, Object, Function, Promise, String, Map; every 83rd) | 169 pass | the same 169, every other verdict the same |
-| Size of the 169 modules | 23.5 MB | 22.1 MB (-6 %) |
-| Compile time of the 169 | 303 s | 301 s |
+| Size of the 169 modules | 23.6 MB | 22.1 MB (-6 %) |
+| Compile time of the 169 | 288 s | 290 s |
 | 13 example programs on the ordinary path | | byte-identical |
-| 61 test files that use these modules | 40 tests fail | 29 of these 40 fail, no other |
+| 63 test files that use these modules | 40 tests fail | 29 of these 40 fail, no other |
 
 The keys that still differ are string and regular-expression literals, the program's own units and bindings, and resources only some programs need.
 The size falls because the file name was part of the name of every helper function in the name section.
@@ -105,3 +106,7 @@ Eleven tests in the changed files failed on main already and are repaired:
 - One found a gap: a failure that an accessor causes and swallows while a phase closes was overwritten by "sealed". The phase
   now stays failed (`#closePhase` in `module-reservations.ts`).
 - Four expected the async frames to be the first gap of a list; main lists another gap before it.
+
+A review by an agent with fresh context found the counters in the keys of regular expressions and the missing brand in the
+key of a cell. Both are fixed, and the test covers them. It also found that `native-realm:objects:object` is final or open
+depending on the program; the acceptance criterion now says so.
