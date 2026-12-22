@@ -204,6 +204,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Math.max%",
       "%Math.min%",
       "%Math.pow%",
+      "%Math.atan2%",
       "%console.log%",
       "%console.warn%",
       "%console.error%",
@@ -403,6 +404,17 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get RegExp[@@species]%",
       "%get Set[@@species]%",
       "%get TypedArray[@@species]%",
+      // (#8333) the reactions of an await, (#8386) async generators and the functions their requests settle with
+      "%AwaitFulfilledFunctions%",
+      "%AwaitRejectedFunctions%",
+      "%AsyncIteratorPrototype[@@asyncIterator]%",
+      "%AsyncGeneratorFunction%",
+      "%AsyncGeneratorPrototype.next%",
+      "%AsyncGeneratorPrototype.return%",
+      "%AsyncGeneratorPrototype.throw%",
+      "%AsyncGeneratorResumeFunctions%",
+      "%AsyncGeneratorSettleFunctions%",
+      "%AsyncGeneratorServeFunctions%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);
