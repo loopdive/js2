@@ -139,6 +139,9 @@ after is the same base with this change.
   primitive method call, both behind the one `prepared` lane test.
 - Rerun on the merged state (label `d22-targets`): 18 of the 22 target files pass; the 4 others are the C-fnproto
   refusals above.
+- With PR 8420 (main b8631823f1): no conflict. `check:import-cycles` counted `function-object-lowering.ts` as an eighth
+  ir file with a value import of `checker/oracle.ts`. It now takes `checkerOracleOf` from `modules/module-bindings.ts`, whose
+  re-export (#7439) is there for ir modules that hold only a checker. Behaviour is unchanged.
 
 ### Follow-ups (not filed: the id allocator's open-PR scan was unavailable on 2026-12-21)
 

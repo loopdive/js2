@@ -39,7 +39,7 @@ import { describeIrType } from "../describe-ir-type.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { realmIntrinsicRead } from "../bindings/identifier-read.js";
 import { isRawExternrefReceiver } from "../dynamic/dynamic-member-keys.js";
-import { checkerOracleOf } from "../../checker/oracle.js";
+import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
