@@ -106,9 +106,11 @@ import { constructTypedArrayThroughValue, typedArrayElementWrite } from "./dynam
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
 import { constructHeldThroughValue } from "./dynamic-held-constructors.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
+import { literalPrototypeAlgorithm } from "./dynamic-literal-prototype.js";
 import { classHeritageAlgorithm, derivedResult, superConstruct } from "./dynamic-class-heritage.js";
 import {
   CLASS_HERITAGE_HELPER,
+  LITERAL_PROTOTYPE_HELPER,
   DERIVED_RESULT_HELPER,
   KEY_FUNCTION_NAME_HELPER,
   PROPERTY_KEY_HELPER,
@@ -228,6 +230,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
+  [LITERAL_PROTOTYPE_HELPER, literalPrototypeAlgorithm],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
   [SUPER_CONSTRUCT_HELPER, superConstruct],
   [DERIVED_RESULT_HELPER, derivedResult],

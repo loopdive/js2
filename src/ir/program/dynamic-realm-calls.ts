@@ -251,6 +251,8 @@ export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
  */
 export const PROPERTY_KEY_HELPER = "__ir_property_key";
 export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
+/** (#8462) The front end's helper symbol of an object literal's `__proto__: value` (`dynamic-literal-prototype.ts`). */
+export const LITERAL_PROTOTYPE_HELPER = "__ir_literal_prototype";
 /**
  * (#8167) The front end's helper symbols of a derived class (`dynamic-class-heritage.ts`): its heritage's checks and
  * its `prototype`'s link (`class-values.ts`), the parent's [[Construct]] of `super(…)` and the check of a derived
