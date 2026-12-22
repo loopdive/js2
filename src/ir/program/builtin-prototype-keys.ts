@@ -32,6 +32,7 @@ import {
   BIGINT_PROTOTYPE_ID,
   BIGINT_PROTOTYPE_METHODS,
   ARRAY_BUFFER_IS_VIEW,
+  ERROR_IS_ERROR,
   BUFFER_CONSTRUCTORS,
   BUFFER_GETTER_IDS,
   REGEXP_GETTER_IDS,
@@ -42,6 +43,8 @@ import {
   TYPED_ARRAY_STATICS,
   TYPED_ARRAY_PROTOTYPE_ID,
   UNHELD_TYPED_ARRAY_CONSTRUCTORS,
+  UINT8_ARRAY_METHODS,
+  UINT8_ARRAY_STATICS,
   DATA_VIEW_METHODS,
   SYMBOL_PROTOTYPE_ID,
   SYMBOL_PROTOTYPE_METHODS,
@@ -158,6 +161,8 @@ export const NATIVE_STRING_METHOD_NAMES: ReadonlySet<string> = new Set(NATIVE_ST
 /** (#7354 G1) The catalog ids of `%Error%` and of `Error.prototype.toString`. */
 export const ERROR_ID = "%Error%";
 export const ERROR_TO_STRING_ID = realmMethodId("Error.prototype", "toString");
+/** (#8353) The catalog id of `Error.isError`. */
+export const ERROR_IS_ERROR_ID = realmMethodId("Error", ERROR_IS_ERROR);
 /** §23.1.3.36 Array.prototype.toString, a conversion method (`dynamic-builtin-methods.ts`). */
 export const ARRAY_TO_STRING_ID = realmMethodId("Array.prototype", "toString");
 /**
@@ -317,6 +322,7 @@ export {
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   STRING_ITERATOR_ID,
+  REGEXP_SPLIT_ID,
   REGEXP_EXEC_ID,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
@@ -354,6 +360,7 @@ export const WRAPPER_CONVERSIONS = {
  * global names are the realm's constructors (`realmConstructorOf` derives the IR value's answer from it).
  */
 export const realmConstructorId = (name: string): RealmConstructor | undefined => REALM_CONSTRUCTORS.get(name);
+export const REGEXP_ID = realmConstructorId("RegExp")!.id;
 
 const REALM_CONSTRUCTORS_BY_ID: ReadonlyMap<string, RealmConstructor> = new Map(
   [...REALM_CONSTRUCTORS.values()].map((ctor) => [ctor.id, ctor]),
@@ -632,8 +639,11 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   dateTime: DATE_TIME_METHODS,
   dataView: DATA_VIEW_METHODS,
   arrayBufferIsView: ARRAY_BUFFER_IS_VIEW,
+  errorIsError: ERROR_IS_ERROR,
   typedArray: TYPED_ARRAY_METHODS,
   typedArrayStatics: TYPED_ARRAY_STATICS,
+  uint8Array: UINT8_ARRAY_METHODS,
+  uint8ArrayStatics: UINT8_ARRAY_STATICS,
   bigint: "BigInt",
   symbol: "Symbol",
   dateNow: DATE_NOW_METHOD,
