@@ -24,6 +24,7 @@ import {
 import { isArrayLiteralCall, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
+import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, tagAnswer } from "./dynamic-builtin-methods.js";
@@ -446,9 +447,23 @@ export function conversionBuilders(
         ? (method: IrValueId, r: IrValueId) => intrinsic(instr, "js.value.is_function", [method], r)
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
-      // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
-      sourceText: (r: IrValueId) =>
-        hint === "number" ? boxedNaN(instr, r) : builders.abort(instr, SOURCE_TEXT[hint], r),
+      // ToNumber reads any source text as NaN; ToString and `+` need the text itself. (#8631) A built-in's is the
+      // NativeFunction text. A program that may delete Function.prototype's `toString`, which the realm lacks, would
+      // read the next one on the chain.
+      sourceText: (r: IrValueId) => {
+        if (hint === "number") return boxedNaN(instr, r);
+        const unknown: Arm = (s) => builders.abort(instr, SOURCE_TEXT[hint], s);
+        if (program.objects.deletes || holdsFamily(program, "reflect")) return unknown(r);
+        const fromSource = fresh();
+        const native: Arm = (s) => {
+          const string = fresh();
+          return [text(NATIVE_FUNCTION_SOURCE, string), carried(string, s)];
+        };
+        return [
+          realmCall("js.object.has-source-closure-layout", [value], fromSource),
+          branch(fromSource, unknown, native, r, CARRIER),
+        ];
+      },
       unsupported: (r: IrValueId) => builders.abort(instr, DATE_TO_PRIMITIVE, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
         conversionMethodTests(statics(), program, name, {
