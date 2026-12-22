@@ -3,8 +3,8 @@ id: 8346
 title: "A call expression as a sloppy assignment target throws a ReferenceError on the Prepared path (Annex B)"
 status: done
 created: 2026-12-21
-updated: 2026-12-21
-completed: 2026-12-21
+updated: 2026-12-22
+completed: 2026-12-22
 priority: medium
 horizon: s
 feasibility: medium
@@ -13,7 +13,7 @@ area: ir
 language_feature: assignment
 goal: ir-full-coverage
 sprint: current
-related: [7354, 8113, 7377]
+related: [7354, 8113, 7377, 8392, 8393]
 loc-budget-allow:
   - src/ir/from-ast.ts
 assignee: "ttraenkler/claude-es5"
@@ -48,14 +48,17 @@ Structure:
 - New `src/ir/bindings/call-assignment-target.ts` owns the rule, beside
   `assignment-statement-shape.ts`:
   - `webCompatCallTarget(target, cx)`: the CallExpression production (not an
-    optional call, `super(...)` or `import(...)`) in code the lane knows to be
+    optional chain, `ts.isOptionalChain`, so neither `f?.()` nor `a?.b()`;
+    not `super(...)` or `import(...)`) in code the lane knows to be
     non-strict (`functionCodeStrict === false`) on the Prepared lane
-    (`onPreparedDynamicLane`); `undefined` for any other target.
-  - `lowerCallTargetReferenceError(call, cx)`: evaluates the call as a
-    discarded expression and throws through `throwRealmError`
-    (`%ReferenceError%`), the throw the unresolvable read already uses.
-  - `lowerWebCompatCallTarget(target, cx)`: both, for the expression arms;
-    `null` for any other target.
+    (`onPreparedDynamicLane`); `null` for any other target.
+  - `lowerCallTargetReferenceError(call, position, cx)`: evaluates the call
+    as a discarded expression and throws through `throwRealmError`
+    (`%ReferenceError%`), the throw the unresolvable read already uses; the
+    `position` (`assignment`, `prefix`, `postfix`, `for-loop`) names the
+    message, the texts V8 uses.
+  - `lowerWebCompatCallTarget(target, position, cx)`: both, for the
+    expression arms; `null` for any other target.
 - `src/ir/from-ast.ts` asks that module from every simple-target position, in
   the arm that already answers "any other target":
   - `=`: `lowerAssignmentValue`'s last arm (the `null` of a non-pattern
@@ -66,9 +69,10 @@ Structure:
     all three operators take the rule from one place.
   - for-of: `forOfHeadStore`'s non-declaration head, next to the pattern and
     the reference arms.
-  - for-in: `forInHead` answers a `call` head (`ForInHead` becomes a union of
-    the name head and the call head), and the loop's live branch evaluates
-    it where the name heads write their key.
+  - for-in: `forInHead` answers a `kind: "call"` head (`ForInHead` becomes a
+    `kind`-discriminated union of the name head and the call head), and
+    `forInKeyStore` (the shape of `forOfHeadStore`) narrows it once into the
+    live branch's key store: the name's write, or the call's ReferenceError.
 - No new runtime body, builtin or backend change.
 
 Reuse: `stripParens`, `onPreparedDynamicLane`, `throwRealmError`,
@@ -85,11 +89,14 @@ the predicate states the same production and strictness itself, because a
 multi-source `allowJs` compile skips the pass unless asked
 (`runEarlyErrorsOnAllowJs`), and refuses them as before.
 
-`loc-budget-allow` (2026-12-21): `src/ir/from-ast.ts` grows by 30 lines, the
-five dispatch sites (`=`, the shared `op=`/`++`/`--` arm, the for-of head, the
-for-in head kind and its loop step) and the three-line host adapter; the rule
-itself lives in the new module. Splitting the dispatch out of the arms that
-own the other targets would copy their shape, not shorten the file.
+`loc-budget-allow` (2026-12-21, restated 2026-12-22): `src/ir/from-ast.ts`
+grows by 49 lines: the five dispatch sites (`=`, the shared `op=`/`++`/`--`
+arm, the for-of head, the for-in head kind and its loop step), the three-line
+host adapter, the position threaded through the compound arm, and
+`forInKeyStore` (the review's F4: the loop step's key store as its own
+function, the shape of `forOfHeadStore`); the rule itself lives in the new
+module. Splitting the dispatch out of the arms that own the other targets
+would copy their shape, not shorten the file.
 
 Acceptance:
 
@@ -143,3 +150,38 @@ Not in this PR: the strict-code call target reaches the IR only where the
 early-error pass is skipped (a multi-source `allowJs` compile without
 `enforceJsEarlyErrors`); the predicate refuses it there as before, verified
 on the predicate, not through such a compile.
+
+### Review (2026-12-22)
+
+Fresh-context adversarial review of the diff against the plan, eight
+findings, each fixed or rebutted on the branch:
+
+- F1 (major, fixed): `webCompatCallTarget` tested `call.questionDotToken`,
+  which is undefined when the `?.` sits on the callee (`a?.b() = v`), so an
+  OptionalExpression passed as the web-compat production; only an unrelated
+  refusal later in call lowering kept it from compiling. Now
+  `!ts.isOptionalChain(call)` (the flag is on every link, the final call
+  included); `a?.b() = 1` (not web-compat) and `(a?.b)() = 1` (a plain
+  CallExpression, web-compat) are in the predicate table. The early-error
+  pass has the same hole (`hasOptionalChain` does not recurse through a
+  call's callee): #8392.
+- F2 (minor, pre-existing, issue filed): inside `with { try { ... } catch }`
+  the shapes compile and trap where main refused them; the control without a
+  call target (`with (s) { try { f(); throw new ReferenceError() } catch {} }`)
+  traps on main too, so the defect is the with+try lowering: #8393. No guard
+  added here (a branch for another module's defect).
+- F3 (fixed): one answer convention, `null`, for "any other target" in the
+  predicate and both lowerings.
+- F4 (fixed): `ForInHead` carries `kind: "name" | "call"`; `forInKeyStore`
+  narrows it once and the loop step calls the returned store, as
+  `forOfHeadStore` does for for-of.
+- F5 (fixed): `lowerAssignmentValue` decides the pattern arm and the call
+  arm separately.
+- F6 (fixed): the message follows the position (V8's texts, verified against
+  Node in the unit test for all 15 shapes).
+- F7 (fixed): block-bodied for-of arm; module header trimmed to the rule and
+  a pointer.
+- F8 (none): the reviewer's own measurements (57 ES5 probes against Node,
+  426-file test262 sample base 306 / head 314 pass, no pass→not-pass,
+  ordinary-pipeline byte identity on 279 samples) are recorded in the PR
+  body.

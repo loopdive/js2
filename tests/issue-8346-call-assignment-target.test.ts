@@ -21,6 +21,13 @@ const PRELUDE = [
 const throwsAfterTheCall = (statement: string, check = "if (!(caught instanceof ReferenceError)) throw 1;") =>
   `${PRELUDE}\nvar caught; try { ${statement} } catch (e) { caught = e; }\n${check}\nif (!fCalled || fValueOfCalled || gCalled) throw 2;`;
 
+/** The message Node gives the error `statement` throws (the texts V8 uses per position). */
+const nodeMessage = (statement: string): string =>
+  runInNewContext(
+    `${PRELUDE}\nvar caught; try { ${statement} } catch (e) { caught = e; }\ncaught.message`,
+    constants.DONT_CONTEXTIFY,
+  );
+
 it.each([
   "f() = g();",
   "(f()) = g();",
@@ -38,9 +45,13 @@ it.each([
   "(function () { for (f() in [1]) {} })();",
   "(function () { for (f() of [1]) {} })();",
 ])(
-  "evaluates the call target, then throws a ReferenceError: %s",
+  "evaluates the call target, then throws a ReferenceError with Node's message: %s",
   async (statement) => {
-    const source = throwsAfterTheCall(statement);
+    const message = JSON.stringify(nodeMessage(statement));
+    const source = throwsAfterTheCall(
+      statement,
+      `if (!(caught instanceof ReferenceError) || caught.message !== ${message}) throw 1;`,
+    );
     expect(() => runInNewContext(source, constants.DONT_CONTEXTIFY)).not.toThrow();
     expect(await runPreparedScript(source, "test.js", TEST262_SCRIPT)).toBe("returned");
   },
@@ -107,19 +118,19 @@ it.each([
   ["f() = 1", true],
   ["(f()) = 1", true],
   ["f?.() = 1", false],
+  ["a?.b() = 1", false],
+  ["(a?.b)() = 1", true],
   ["super() = 1", false],
   ["import('m') = 1", false],
   ["o.p = 1", false],
 ])("web-compat is the plain CallExpression production only: %s", (statement, webCompat) => {
   const target = assignmentTarget(statement);
-  expect(webCompatCallTarget(target, { resolver: preparedLane, functionCodeStrict: false }) !== undefined).toBe(
-    webCompat,
-  );
+  expect(webCompatCallTarget(target, { resolver: preparedLane, functionCodeStrict: false }) !== null).toBe(webCompat);
 });
 
 it("web-compat needs code the lane knows to be non-strict, on the Prepared lane", () => {
   const target = assignmentTarget("f() = 1");
-  expect(webCompatCallTarget(target, { resolver: preparedLane, functionCodeStrict: true })).toBeUndefined();
-  expect(webCompatCallTarget(target, { resolver: preparedLane })).toBeUndefined();
-  expect(webCompatCallTarget(target, { functionCodeStrict: false })).toBeUndefined();
+  expect(webCompatCallTarget(target, { resolver: preparedLane, functionCodeStrict: true })).toBeNull();
+  expect(webCompatCallTarget(target, { resolver: preparedLane })).toBeNull();
+  expect(webCompatCallTarget(target, { functionCodeStrict: false })).toBeNull();
 });
