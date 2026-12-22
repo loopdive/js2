@@ -54,6 +54,7 @@ import {
   realmConstructorId,
   realmObjectOf,
   familiesOfMethodValue,
+  heldGlobalFunction,
   type FamilyPrimitive,
   type RealmFamily,
   type RealmObject,
@@ -126,6 +127,25 @@ function wrapperUse(node: ts.Identifier, member: string | undefined): "value" | 
   if (!isInertIntrinsicUse(node) || BUILTIN_RUNG_NAMES.call.some((name) => name === member)) return "value";
   const access = node.parent;
   return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "wrapper" : undefined;
+}
+
+/**
+ * (#8572) How `node` names a global function the realm holds as a value: `"value"` a read of the unchanged global that
+ * is no direct call (`encodeURI(v)`, planned without its value); `"key"` a name the global object may be read by.
+ */
+function globalFunctionUse(
+  node: ts.Identifier | ts.StringLiteralLike,
+  isPristine: (identifier: ts.Identifier) => boolean,
+): "value" | "key" | undefined {
+  if (heldGlobalFunction(node.text) === undefined) return undefined;
+  if (!ts.isIdentifier(node) || isNonReferenceName(node)) return "key";
+  const call = node.parent;
+  const planned =
+    ts.isCallExpression(call) &&
+    call.expression === node &&
+    call.questionDotToken === undefined &&
+    !call.arguments.some(ts.isSpreadElement);
+  return !planned && isPristine(node) ? "value" : undefined;
 }
 
 /** The family of the realm constructor `callee` names, if it names one. */
@@ -253,6 +273,7 @@ export function programObjects(
   const methods = methodValueSurvey();
   let computedRead = false;
   let globalObject = false;
+  let namesGlobalFunction = false;
   let argumentsObjects = false;
   const familyPrototypes = new Set<FamilyPrimitive>();
   let deletes = false;
@@ -438,11 +459,15 @@ export function programObjects(
       namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
       if (!valueOfPresenceKeys?.has(node)) methods.note(node);
+      const functionUse = globalFunctionUse(node, globals.isPristineGlobal);
+      if (functionUse === "value") realmFamilies.add("globalFunction");
+      namesGlobalFunction ||= functionUse === "key";
     }
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
   if (mathOwnProperties) realmFamilies.add("math");
+  if (globalObject && namesGlobalFunction) realmFamilies.add("globalFunction");
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
   if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists
   // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its

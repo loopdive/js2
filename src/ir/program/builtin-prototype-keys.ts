@@ -92,6 +92,7 @@ import {
   iteratorPrototypeId,
   type IteratorObjectKind,
 } from "../../runtime/contracts/iterator-objects.js";
+import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import { NATIVE_PROMISE_METHODS, NATIVE_PROMISE_STATICS } from "../../shared/contracts/promise-members.js";
 
 const propertiesOf = (intrinsicIds: readonly string[]): readonly NativeRealmProperty[] =>
@@ -233,6 +234,9 @@ export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
 export const rowsHeldWith = (id: string): readonly string[] =>
   NATIVE_REALM_CATALOG.intrinsics.filter(({ heldWith }) => heldWith === id).map((row) => row.id);
 const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
+/** (#8572) The catalog id of the global function `name`, if the realm holds it as a value. */
+export const heldGlobalFunction = (name: string): string | undefined =>
+  HELD_STRING_FUNCTION_NAMES.some((held) => held === name) ? intrinsicId(name) : undefined;
 /** The realm's plain object the global `name` names, if it names one. */
 export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OBJECTS.get(name);
 /**
@@ -240,9 +244,14 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * `arrayIterator`: %ArrayIteratorPrototype%'s, held where an array or TypedArray program names a method creating one.
  * (#8126) `collectionIterator`: %MapIteratorPrototype%'s and %SetIteratorPrototype%'s, held where a collection
  * program names one or iterates. (#8129) `stringIterator`: %StringIteratorPrototype%'s, held where a string may be
- * iterated.
+ * iterated. (#8572) `globalFunction`: the global functions held as values ({@link heldGlobalFunction}).
  */
-export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "generator" | IteratorObjectFamily;
+export type RealmFamily =
+  | keyof RealmFamilyNames
+  | RealmObject["family"]
+  | "generator"
+  | "globalFunction"
+  | IteratorObjectFamily;
 /**
  * (#8157) The getters whose algorithms the realm runs natively (`NativeBuiltinFunctionDependencies.algorithms`), by
  * the family whose realm holds them: a call of one is the kernel's own call of the built-in.
@@ -662,6 +671,7 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["symbol", SYMBOL_STATICS],
   ["date", DATE_FIELD_METHODS],
   ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD]],
+  ["globalFunction", HELD_STRING_FUNCTION_NAMES],
 ];
 /**
  * The families one of which a program must hold for a value read under `name` to be a built-in: a realm plain

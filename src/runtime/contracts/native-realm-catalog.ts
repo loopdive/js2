@@ -17,6 +17,7 @@ import {
   PROMISE_FAMILY,
 } from "../../shared/contracts/promise-members.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
+import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import type { RealmMethod as Method } from "../../shared/contracts/realm-method.js";
 import {
   INTL_NAMESPACE,
@@ -836,6 +837,7 @@ const globalValueProperties = [
   data("undefined", { kind: "undefined" }, false, false),
   reference("Function", "%Function%"),
   reference(JSON_OBJECT.name, intrinsicId(JSON_OBJECT.name)),
+  ...HELD_STRING_FUNCTION_NAMES.map((name) => reference(name, intrinsicId(name))),
 ];
 const globalObjectRow: NativeRealmIntrinsic = {
   id: GLOBAL_OBJECT_ID,
@@ -850,6 +852,12 @@ const globalObjectRow: NativeRealmIntrinsic = {
   legacy: false,
   properties: globalValueProperties,
 };
+/** (#8572) §19.2.6: the global object's functions of a string, each held alone. */
+const globalFunctionRows = (): NativeRealmIntrinsic[] =>
+  HELD_STRING_FUNCTION_NAMES.map((name) => {
+    const id = intrinsicId(name);
+    return { ...callable(id, name, 1, name, ["ToString"], [], false, "native"), heldWith: id };
+  });
 const ERROR_REQUIRES = [
   "OrdinaryCreateFromConstructor",
   "ToString",
@@ -1941,6 +1949,8 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
     // (#8136) Last, so no earlier row moves.
     ...intlRows(),
+    // (#8572) Appended, so no earlier row moves.
+    ...globalFunctionRows(),
   ]);
   return rows.map((row) => ({
     ...row,
@@ -2046,6 +2056,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
   realmMethodId("ArrayBuffer.prototype", "slice"),
   REGEXP_SPLIT_ID,
+  // (#8572) Appended, so no earlier selector moves.
+  ...globalFunctionRows().map(({ id }) => id),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

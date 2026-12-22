@@ -56,10 +56,12 @@ import {
   realmMethodId,
   REALM_OBJECT_ROWS,
   wrapperMethodId,
+  heldGlobalFunction,
 } from "./builtin-prototype-keys.js";
 import {
   isArray,
   isView,
+  heldStringFunction,
   jsonParse,
   mathFixed,
   objectToLocaleString,
@@ -113,6 +115,7 @@ import { arrayReverse } from "./dynamic-array-reverse.js";
 import { arraySort } from "./dynamic-array-sort.js";
 import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
+import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -318,6 +321,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         return algorithm === undefined ? [] : [identityRung(id, algorithm, { name, thisless: true })];
       }),
     ),
+    // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`).
+    ...(holdsFamily(program, "globalFunction")
+      ? HELD_STRING_FUNCTION_NAMES.map((name) =>
+          identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
+        )
+      : []),
     // (#8142) The wrapper constructors called through a value (`[].map(String)`).
     ...heldConstructorRungs(program),
     // (#7732) `BigInt` called through a value (`var f = BigInt; f(s)`).

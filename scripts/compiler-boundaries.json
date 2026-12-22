@@ -458,6 +458,8 @@
         "src/runtime/wasmgc/values/decimal-scale-bodies.ts",
         "src/runtime/wasmgc/values/parse-number-bodies.ts",
         "src/runtime/wasmgc/values/escape-bodies.ts",
+        "src/runtime/wasmgc/values/string-scan.ts",
+        "src/runtime/wasmgc/values/uri-bodies.ts",
         "src/runtime/wasmgc/values/string-number-bodies.ts",
         "src/runtime/wasmgc/values/string-to-bigint-body.ts",
         "src/runtime/wasmgc/values/bigint-wide-parse-body.ts",
@@ -2835,6 +2837,16 @@
     },
     {
       "path": "src/runtime/wasmgc/values/escape-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/string-scan.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/uri-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -19073,6 +19085,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/realm-string-function-contracts.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-prototype-methods.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19438,6 +19455,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-realm-arrays.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-error-throw.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

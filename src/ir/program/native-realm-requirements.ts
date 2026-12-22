@@ -12,6 +12,8 @@ import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./bui
 import { bindsRealm } from "./startup.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import { HELD_STRING_FUNCTION_CONTRACTS } from "./realm-string-function-contracts.js";
 import {
   BUFFER_CONSTRUCTORS,
   BUFFER_CONTRACTS,
@@ -62,6 +64,7 @@ import {
   type NativeRealmIntrinsic,
   type NativeRealmProperty,
   type UnheldKeys,
+  intrinsicId,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ERROR_ID,
@@ -679,6 +682,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     pinned: pinnedMembers([OBJECT_PROTOTYPE]),
   },
   FUNCTION_FAMILY,
+  // (#8572) The global functions of a string, each alone; a malformed URI throws the realm's URIError.
+  {
+    members: HELD_STRING_FUNCTION_NAMES.map(intrinsicId),
+    contracts: HELD_STRING_FUNCTION_CONTRACTS,
+    base: [],
+    throws: ["%URIError%"],
+  },
 ];
 /**
  * (#7354 G1, #7350 B3a) The family members the realm holds, derived only from what the program's IR emitted: for each

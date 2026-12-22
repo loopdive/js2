@@ -11,7 +11,7 @@
  * that would change a static the realm holds (`NativeRealmIntrinsic.fixed`), whatever route obtained the object.
  * (#7350 B3a) Beside it, a constant a realm constructor holds (`Number.MAX_VALUE`) and the conversion calls of the
  * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`), (#7697, #8400) and those of `parseInt` /
- * `parseFloat` / `escape` / `unescape`.
+ * `parseFloat` / `escape` / `unescape`, (#8572) the URI functions.
  */
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
@@ -34,7 +34,6 @@ import {
 } from "./math-method-table.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { STRING_FROM_CHAR_CODE, SYMBOL_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
@@ -42,6 +41,7 @@ import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-h
 import { foldMathExtrema, mathExtremaPlan } from "../../shared/contracts/math-extrema.js";
 import type { RealmStringFunctionName } from "../../shared/contracts/realm-string-functions.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
+import { REALM_STRING_FUNCTIONS } from "../program/realm-string-function-contracts.js";
 import { objectStaticHelper } from "../program/dynamic-object-statics.js";
 import {
   identityOnlyKeyRefusal,
@@ -176,18 +176,6 @@ export function lowerRealmConversionCall(
   const not = (v: IrValueId) => b.emitUnary("i32.eqz", v, irVal({ kind: "i32", boolean: true }));
   return not(not(b.emitDynTruthy(carried)));
 }
-
-/**
- * (#7697, #8400) The contract each of the realm's global functions of a string (`shared/contracts/realm-string-
- * functions.ts`) calls: `parseInt` / `parseFloat` (§19.2.5, §19.2.4) answer a number, Annex B's `escape` / `unescape`
- * (§B.2.1) a string.
- */
-const REALM_STRING_FUNCTIONS = {
-  parseInt: "js.object.parse-int",
-  parseFloat: "js.object.parse-float",
-  escape: "js.object.escape",
-  unescape: "js.object.unescape",
-} as const satisfies Record<RealmStringFunctionName, OrdinaryObjectRuntimeFeature>;
 
 /**
  * (#7697, #8400) A source-bound call of one of {@link REALM_STRING_FUNCTIONS} (`prepare-number-conversion.ts`): every

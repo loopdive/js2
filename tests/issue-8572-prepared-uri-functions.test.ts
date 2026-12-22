@@ -1,0 +1,84 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8572) `encodeURI`, `encodeURIComponent`, `decodeURI` and `decodeURIComponent` on the Prepared path: direct calls,
+// the functions as values and properties of the global object, and their URIError. The bodies are the ones the legacy
+// standalone natives share (`tests/issue-2500-uri-encoding.test.ts`).
+import { afterEach, describe, it, vi } from "vitest";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const ADD = `var out = "";
+function add(v) { out = out + v + ","; }
+function attempt(f, v) {
+  try { return f(v); } catch (e) { return (e instanceof URIError) + e.name + (e.constructor === URIError); }
+}`;
+
+describe("#8572 the URI functions on the Prepared path", () => {
+  it("Encode: both unescaped sets, every UTF-8 length and the unpaired surrogates agree with node", async () => {
+    await agreesWithNode(`${ADD}
+function uri(v) { return encodeURI(v); }
+function component(v) { return encodeURIComponent(v); }
+var texts = ["azAZ09-_.!~*'()", ";/?:@&=+$,#", " \\"%<>[]^\`{|}\\\\", "\\x00\\x1f\\x7f", "\\x80\\u00e9\\u07ff",
+  "\\u0800\\u20ac\\ud7ff\\ue000\\uffff", "\\ud800\\udc00\\ud834\\udf06\\udbff\\udfff", "",
+  "\\ud800", "a\\udc00", "\\ud800\\ud800", "\\ud800a", "\\udbff"];
+for (var i = 0; i < texts.length; i++) { add(attempt(uri, texts[i])); add(attempt(component, texts[i])); }`);
+  }, 240_000);
+
+  it("Decode: the octet sequences, the preserved set and every malformed form agree with node", async () => {
+    await agreesWithNode(`${ADD}
+function uri(v) { return decodeURI(v); }
+function component(v) { return decodeURIComponent(v); }
+var texts = ["%41%7a%7E", "%3B%2f%3F%3a%40%26%3D%2b%24%2C%23", "%25%20%00", "%C2%80%c3%A9%DF%BF",
+  "%E0%A0%80%E2%82%AC%ED%9F%BF%EE%80%80%EF%BF%BF", "%F0%90%80%80%F0%9D%8C%86%F4%8F%BF%BF", "plain \\u20ac", "",
+  "%", "%4", "%4G", "%G4", "%%41", "%80", "%BF", "%C0%80", "%C1%BF", "%C2", "%C2%", "%C2%8", "%C2%41", "%C2x80",
+  "%E0%9F%BF", "%ED%A0%80", "%ED%BF%BF", "%E2%82", "%F0%8F%BF%BF", "%F4%90%80%80", "%F5%80%80%80", "%F8%80%80%80%80",
+  "%FF", "%:1", "%1:"];
+for (var i = 0; i < texts.length; i++) { add(attempt(uri, texts[i])); add(attempt(component, texts[i])); }`);
+  }, 240_000);
+
+  it("ToString of the first argument, after every argument, agrees with node", async () => {
+    await agreesWithNode(`${ADD}
+var log = "";
+function arg(v, tag) { log = log + tag; return v; }
+var spaced = { toString: function () { log = log + "s"; return "a b"; } };
+var thrower = { toString: function () { throw "thrown"; } };
+add(encodeURI()); add(decodeURIComponent()); add(encodeURIComponent(null)); add(decodeURI(-0)); add(encodeURI(1.5));
+add(encodeURIComponent([1, "x y"])); add(encodeURI(arg(spaced, "1"), arg(0, "2"))); add(log);
+try { decodeURI(thrower); } catch (e) { add(e); }`);
+  }, 240_000);
+
+  it("the functions as values: identity, own properties, call, apply, callbacks and `new` agree with node", async () => {
+    await agreesWithNode(`${ADD}
+var functions = [encodeURI, encodeURIComponent, decodeURI, decodeURIComponent];
+var texts = ["a b/\\u20ac", "a b/\\u20ac", "%41%2F%e2%82%ac", "%41%2F%e2%82%ac"];
+for (var i = 0; i < 4; i++) {
+  var f = functions[i];
+  add(typeof f); add(f.name); add(f.length); add(f.hasOwnProperty("prototype")); add(f(texts[i])); add(f());
+  add(f.call(null, texts[i])); add(f.apply(undefined, [texts[i], 1])); add(attempt(f, i < 2 ? "\\udc00" : "%"));
+}
+add(encodeURI === encodeURIComponent); add(functions[2] === decodeURI); add(["x y", "z"].map(encodeURI).join("|"));
+try { new encodeURI("a"); } catch (e) { add(e instanceof TypeError); }
+add(delete encodeURI.length); add(encodeURI.length); add(encodeURI("a b"));`);
+  }, 240_000);
+
+  it("the global object holds them, writable, configurable and not enumerable, like node's", async () => {
+    await agreesWithNode(
+      `${ADD}
+var names = ["encodeURI", "encodeURIComponent", "decodeURI", "decodeURIComponent"];
+for (var i = 0; i < 4; i++) {
+  var d = Object.getOwnPropertyDescriptor(this, names[i]);
+  add(d.writable); add(d.enumerable); add(d.configurable); add(d.value.name); add(this[names[i]] === d.value);
+}
+add(this.encodeURI === encodeURI); add(this.propertyIsEnumerable("decodeURI")); add(this.decodeURI("%41"));`,
+      true,
+      runnerOptions(),
+    );
+  }, 240_000);
+
+  it("keeps a program's own encodeURI", async () => {
+    await agreesWithNode(`function own(s) { var encodeURI = function (v) { return "mine:" + v; }; return encodeURI(s); }
+function param(decodeURI, s) { return decodeURI(s); }
+var out = own("a b") + param(function (v) { return "p:" + v; }, "%41") + encodeURI("a b");`);
+  }, 240_000);
+});

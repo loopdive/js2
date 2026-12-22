@@ -7,6 +7,7 @@
  * (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
  */
 import { NUMERIC_MATH_METHODS } from "../../shared/contracts/math-methods.js";
+import type { HeldStringFunctionName } from "../../shared/contracts/realm-string-functions.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
@@ -22,6 +23,8 @@ import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-stati
 import { functionChainAnswer } from "./dynamic-function-operations.js";
 import type { RadixArgument } from "./number-to-string-radix.js";
 import { ownPropertyOfKind } from "./own-property-guards.js";
+import { REALM_STRING_FUNCTIONS } from "./realm-string-function-contracts.js";
+import { argumentString } from "./string-operands.js";
 
 export type Call = Extract<IrInstr, { kind: "call" }>;
 
@@ -128,6 +131,14 @@ export function jsonParse(b: ObjectStaticBuilders, { instr, args }: BuiltinCall,
     realmCall("js.object.json-parse", [boxedText, operands[1]!.id], result),
   ];
 }
+
+/** (#8572) A call of the global function `name` through its value: ToString of the first argument, then its contract. */
+export const heldStringFunction =
+  (name: HeldStringFunctionName) =>
+  (b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] => {
+    const string = b.fresh();
+    return [...argumentString(b, instr, args[0], string), realmCall(REALM_STRING_FUNCTIONS[name], [string], result)];
+  };
 
 const constant =
   (answer: boolean) =>

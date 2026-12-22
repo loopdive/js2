@@ -24,6 +24,7 @@ import {
   type FamilyPrimitive,
   type RealmFamily,
 } from "./builtin-prototype-keys.js";
+import { REALM_STRING_FUNCTIONS } from "./realm-string-function-contracts.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 
@@ -444,6 +445,19 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
 }
 
 /**
+ * (#7354 L0a) The contracts that answer the dynamic value itself: the realm's [[Get]] a carrier of any kind, (#8400)
+ * its functions of a string a string it made (a number `parseInt` answers is no carrier, and has its kind by type).
+ */
+const DYNAMIC_ANSWERS: ReadonlySet<string> = new Set([
+  "js.object.get",
+  "js.object.scan-ascii-word",
+  "js.object.try-array-index-read",
+  "js.object.try-element-field-read",
+  "js.object.try-array-tail-read",
+  ...Object.values(REALM_STRING_FUNCTIONS),
+]);
+
+/**
  * (#7354 M1, C2) The one answer to "which kind does the carrier hold `value` as". Without `boxTag`, `value` is in
  * carrier form (the coercion and throw rules); with it, `value` is the operand of a box to the dynamic value with that
  * tag refinement (the box arm, and the kind a box proves to the chains). The rules, in order: a Boolean (its tag or
@@ -474,18 +488,7 @@ export function carrierKindOf(
   const feature =
     definition?.kind === "call" ? irOrdinaryObjectCallableDeclaration(definition.target)?.feature : undefined;
   if (feature === "js.object.create-default" || feature === "js.object.create-error") return "object";
-  // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself; (#8400) so is a string the
-  // realm answers as a carrier (`escape` / `unescape`).
-  if (
-    feature === "js.object.get" ||
-    feature === "js.object.scan-ascii-word" ||
-    feature === "js.object.escape" ||
-    feature === "js.object.unescape" ||
-    feature === "js.object.try-array-index-read" ||
-    feature === "js.object.try-element-field-read" ||
-    feature === "js.object.try-array-tail-read"
-  )
-    return "dynamic";
+  if (feature !== undefined && DYNAMIC_ANSWERS.has(feature)) return "dynamic";
   const projected = functionValueOperand(definition);
   if (projected !== undefined) return carrierKindOf(projected, types, definitions);
   return definition?.kind === "coerce.to_externref" ? carrierKindOf(definition.value, types, definitions) : undefined;
