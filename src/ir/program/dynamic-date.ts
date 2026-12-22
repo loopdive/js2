@@ -21,6 +21,7 @@ import {
   realmCall,
   typeErrorAnswer,
   type RealmConstruction,
+  hasBrand,
 } from "./dynamic-realm-calls.js";
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, numberConst } from "./dynamic-value-types.js";
@@ -109,7 +110,7 @@ export function dynamicDateConstruction(
       if (!isOrdinaryObject(kind)) return unsupported(r);
       const date = b.fresh();
       return [
-        ...b.selectorCall("js.object.has-brand", [input], REALM_BRAND.date, date),
+        ...hasBrand(b, input, REALM_BRAND.date, date),
         b.branch(
           date,
           (s) => [realmCall("js.object.date-time", [input], time), { ...create, result: s }],
@@ -139,10 +140,7 @@ function thisTimeValue(
     (kind, r) => {
       if (!isOrdinaryObject(kind)) return wrongReceiver(r);
       const date = b.fresh();
-      return [
-        ...b.selectorCall("js.object.has-brand", [receiver], REALM_BRAND.date, date),
-        b.branch(date, access, wrongReceiver, r, CARRIER),
-      ];
+      return [...hasBrand(b, receiver, REALM_BRAND.date, date), b.branch(date, access, wrongReceiver, r, CARRIER)];
     },
     receiverKinds(b, receiver, detached),
     CARRIER,

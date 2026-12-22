@@ -22,12 +22,12 @@ import {
   type CollectionOperands,
 } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import {
-  COLLECTION_BRAND,
   KEYED_COLLECTIONS,
   SIZED_COLLECTIONS,
   collectionSizeGetterId,
   type KeyedCollection,
 } from "../../../shared/contracts/keyed-collections.js";
+import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
@@ -83,7 +83,7 @@ export function reserveNativeRealmCollections(
       for (const { name, token } of getters)
         tx.fillFunction(
           token,
-          buildCollectionSize({ collectionTypeIdx }, COLLECTION_BRAND[name], kernel.boxNumber, builtinFailure(kernel)),
+          buildCollectionSize({ collectionTypeIdx }, REALM_BRAND[name], kernel.boxNumber, builtinFailure(kernel)),
         );
     },
   });
@@ -131,7 +131,7 @@ export const COLLECTION_STORAGE_ROWS = {
             { op: "call", funcIdx: initializer },
             { op: "global.get", index: prototype.global },
           ];
-          return [{ selector, create: createRealmCollection(d, held, COLLECTION_BRAND[name]) }];
+          return [{ selector, create: createRealmCollection(d, held, REALM_BRAND[name]) }];
         }),
       );
     },

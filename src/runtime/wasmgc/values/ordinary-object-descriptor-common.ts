@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instructions.js";
 import { DESCRIPTOR_WORD } from "../../../shared/contracts/descriptor-word.js";
-import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
+import {
+  BRAND_NUMBER_BITS,
+  REALM_BRAND,
+  isNumberedBrand,
+  type RealmBrand,
+} from "../../../shared/contracts/realm-brands.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 
 /**
@@ -65,6 +70,17 @@ export function objectFlags(objectTypeIdx: number, object: readonly Instr[]): In
     ...object,
     ...asOrdinaryObject(objectTypeIdx),
     { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+  ];
+}
+/** (#8634) Whether (an i32, not 0) an object whose flags word `flags` pushes has the realm brand `brand`. */
+export function testBrand(flags: readonly Instr[], brand: RealmBrand): Instr[] {
+  if (!isNumberedBrand(brand)) return [...flags, { op: "i32.const", value: brand }, { op: "i32.and" }];
+  return [
+    ...flags,
+    { op: "i32.const", value: BRAND_NUMBER_BITS },
+    { op: "i32.and" },
+    { op: "i32.const", value: brand },
+    { op: "i32.eq" },
   ];
 }
 /** (#7354 G1, A1) `bit` (a realm brand) set in the flags of the object whose externref `object` pushes. */

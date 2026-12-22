@@ -6,6 +6,7 @@
  * `Math.min`, `Math.max` and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their steps
  * (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
  */
+import { anyBrand, type RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { NUMERIC_MATH_METHODS } from "../../shared/contracts/math-methods.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
@@ -14,7 +15,15 @@ import { builtinMethodChain, conversionMethodTests, receiverKinds } from "./dyna
 import { arrayLikeObject } from "./dynamic-array-like.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { TO_OBJECT, argumentCount, callbackCall, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import {
+  TO_OBJECT,
+  argumentCount,
+  callbackCall,
+  namedKey,
+  hasBrand,
+  realmCall,
+  typeErrorAnswer,
+} from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -219,22 +228,22 @@ export function objectToLocaleString(b: ObjectStaticBuilders, call: BuiltinCall,
   ];
 }
 
-/** Whether a carrier of the given kind has one of the realm's brands `brands` (their flag bits). */
-const brandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind, brands: number): Arm =>
-  isOrdinaryObject(kind) ? (r) => b.selectorCall("js.object.has-brand", [value], brands, r) : constant(false);
+/** Whether a carrier of the given kind has the realm brand `brand`. */
+const brandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind, brand: RealmBrand): Arm =>
+  isOrdinaryObject(kind) ? (r) => hasBrand(b, value, brand, r) : constant(false);
 
 /** Whether a carrier of the given kind has the realm's Array brand. */
 export const arrayBrandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind): Arm =>
   brandOfKind(b, value, kind, REALM_BRAND.array);
 
-/** The boxed Boolean of whether the call's first argument is an object with one of the realm's brands `brands`. */
+/** The boxed Boolean of whether the call's first argument is an object with the realm brand `brand`. */
 const argumentBranded =
-  (brands: number) =>
+  (brand: RealmBrand) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
     const argument = call.args[0];
     if (argument === undefined) return boxedBoolean(b, call.instr, constant(false), result);
     const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-      boxedBoolean(b, call.instr, brandOfKind(b, argument, kind, brands), r);
+      boxedBoolean(b, call.instr, brandOfKind(b, argument, kind, brand), r);
     return b.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
   };
 
@@ -245,4 +254,4 @@ export const isArray = argumentBranded(REALM_BRAND.array);
 export const isError = argumentBranded(REALM_BRAND.error);
 
 /** (#8168) §25.1.5.1 ArrayBuffer.isView: whether the call's first argument has a [[ViewedArrayBuffer]]. */
-export const isView = argumentBranded(REALM_BRAND.dataView | REALM_BRAND.typedArray);
+export const isView = argumentBranded(anyBrand(REALM_BRAND.dataView, REALM_BRAND.typedArray));

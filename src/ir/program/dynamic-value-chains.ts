@@ -21,7 +21,7 @@ import {
   toPrimitiveVariantOfHelper,
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
-import { isArrayLiteralCall, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
+import { isArrayLiteralCall, hasBrand, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
@@ -485,8 +485,7 @@ export function conversionBuilders(
         : {}),
       ...(holdsFamily(program, "date")
         ? {
-            isDate: (object: IrValueId, r: IrValueId) =>
-              builders.selectorCall("js.object.has-brand", [object], REALM_BRAND.date, r),
+            isDate: (object: IrValueId, r: IrValueId) => hasBrand(builders, object, REALM_BRAND.date, r),
           }
         : {}),
     };
