@@ -1,7 +1,8 @@
 ---
 id: 8634
 title: "Prepared realm: one table of object brands, with room for the ones that wait"
-status: in-progress
+status: done
+completed: 2026-12-22
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
@@ -20,7 +21,7 @@ related: [7352, 7933, 8038, 8114, 8126, 8129, 8365]
 ## Problem
 
 A brand says which internal slots an object has (`js.object.has-brand`). Each is one bit of the object's flags word. On
-`507b37c4b4` (2026-12-22) three bits are free and the open PRs want nine. The bits stand in two tables, `REALM_BRAND`
+`5b6f098dfe` (2026-12-22) three bits are free and the open PRs want nine. The bits stand in two tables, `REALM_BRAND`
 and `COLLECTION_BRAND`, and an open PR adds a third. Nothing compares them:
 
 - `generatorFunction` and `Map` are both `0x100000`. No answer is wrong today, as the first is only on a function's bag
@@ -83,3 +84,34 @@ Each adds its line to `REALM_BRAND` when it lands, not before.
 | `rawJson` | 17 | 8581 |
 
 The next free number is 18. `sharedArrayBuffer` (8529) is in the table.
+
+## Result
+
+Measured 2026-12-22 against `5b6f098dfe` (8529), self-checks off, on a machine with other work.
+
+| Program | CPU, best of 3 | Bytes |
+|---|--:|--:|
+| `TypedArray/prototype/reverse/name.js` with its harness | 34.9 → 33.3 s | 1,092,736 → 1,092,768 |
+| `Array/prototype/slice/create-species.js` | 5.3 → 5.1 s | 173,364 → 173,395 |
+| `Object/defineProperty/15.2.3.6-4-100.js` | 10.8 → 11.3 s | 334,790 → 334,822 |
+
+The times differ by the noise. The 32 bytes are `js.object.has-brand`, which now tests a number too.
+
+| Loop (median of 7 processes, on `507b37c4b4`) | Change |
+|---|--:|
+| `Array.isArray` | +4.5 % |
+| `for…of` over a Map | +3.5 % |
+| `Set.prototype.has` | −2.4 % |
+| `Map.prototype.get` | −16.1 % |
+| `next` of an array iterator | −28.7 % |
+| `Date.prototype.getTime` | −15.9 % |
+| element of a TypedArray | −1.6 % |
+| no brand (control) | −0.8 % |
+
+The gains are not explained by the change, so they show the noise.
+
+- The ordinary pipeline is byte-identical: 50 outputs of the repository's examples and benchmarks, standalone and WASI.
+  The JS host left main with 8057, so there is no output of it to compare.
+- Of the 805 programs of `scripts/prepared-byte-identity.mts`, 804 are byte-identical. The other holds
+  `js.object.has-brand`.
+- `markBagFlag` was a copy of `markObjectFlag` and is gone.
