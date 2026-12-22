@@ -46,6 +46,24 @@ const PROGRAMS: Record<string, string> = {
   "a counted string append in the loop": `let s = 0; const n = Number('3'); for (let i = 0; i < n; i++) { let t = ""; for (let j = 0; j < 4; j++) t += "ab"; s += t.length; } return s;`,
   "an inner bound that a destructuring stores into": `let s = 0; const ns = [${big}]; for (let i = 0; i < 5; i++) { if (i === 0) [i] = ns; for (let j = 0; j < i; j += 1000000000) { ${LIMITED} } } return s;`,
   "a var counter past its last value as a bound": `let s = 0; for (var i = 0; i <= 1073741823; i += 1073741823); for (let j = 0; j <= i; j += 1000000000) { ${LIMITED} } return s;`,
+  "an array length set past int32": `const a = [1, 2, 3]; a.length = 3000000000; let s = 0; for (let i = 0; i < a.length; i += 1000000000) { ${LIMITED} } return s;`,
+  "an array length set past int32 in the loop": `const a = [1, 2, 3]; let s = 0; for (let i = 0; i < a.length; i += 1000000000) { if (i === 0) a.length = 3000000000; ${LIMITED} } return s;`,
+  "an array length set past int32 through another name": `const a = [1, 2, 3], b = a; let s = 0; for (let i = 0; i < a.length; i += 1000000000) { b.length = 3000000000; ${LIMITED} } return s;`,
+  "an array that grows in the loop over it":
+    "const a = [1, 2, 3]; let s = 0; for (let i = 0; i < a.length; i++) { a[a.length] = i; if (a.length > 9) break; } for (let i = 0; i < a.length; i++) s = s * 3 + a[i]; return s;",
+  "stores by the counter into two arrays":
+    "const a = [1, 2, 3], b = [4, 5]; let s = 0; for (let i = 0; i < a.length; i++) { b[i] = a[i]; if (i < 2) a[i + 3] = 9; s = s * 5 + b[i]; } return s + a.length * 1000 + b.length;",
+  "elements at a Number counter":
+    "const a = [1, 2, 3], o = { n: 3 }; let s = 0; for (let i = 0; i < o.n; i++) { a[i]++; a[i] += i; for (let j = 0; j < o.n; j++) s = s * 3 + a[(i * j) % 3] + a[2 - j]; } return s;",
+  "bounds written before and after the loop":
+    'let n = 3, t = "ab"; const a = [1, 2, 3, 4, 5]; if (a.length > 4) n = 5; t = t + "cde"; let s = 0; for (let i = 0; i < n; i++) s = s * 3 + a[i]; n = 1; for (let i = 0; i < t.length; i++) s = s * 3 + t.charCodeAt(i); t = ""; return s + n + t.length;',
+  "a bound that the loop writes":
+    "let n = 3; const a = [1, 2, 3, 4, 5]; let s = 0; for (let i = 0; i < n; i++) { s = s * 7 + a[i]; if (i === 1) n = 5; } return s;",
+  "a bound that a call in the loop writes":
+    "let n = 3; const a = [1, 2, 3, 4, 5]; const f = () => { n = 5; return 1; }; let s = 0; for (let i = 0; i < n; i++) s = s * 7 + a[i] + f(); return s;",
+  "a bound written to pass int32 after a loop": `const a = [1, 2, 3]; let n = 2, s = 0; for (let i = 0; i < n; i += 500000000) { if (i < 3) s += a[i]; ${LIMITED} } n = 3000000000; for (let i = 0; i < n; i += 500000000) { if (i < 3) s += a[i]; ${LIMITED} } return s;`,
+  "a string bound that the body replaces":
+    'let t = "abc"; let h = 0; for (let i = 0; i < t.length; i++) { if (i === 1) t = t + "xyz"; h = h * 7 + t.length + i; if (i > 20) break; } return h;',
   "a var counter stored into after its loop": "let s = 0; for (var i = 0; i < 4; i++) s += i; i += 0.5; return s + i;",
 };
 
@@ -132,15 +150,37 @@ describe("#3760 the range of a for counter", () => {
     }
   });
 
-  it.each([{}, { experimentalIR: false } as const])("emits no loop more than twice (%o)", async (options) => {
-    const nested = `export function run(n: number): number { let s = 0;
-      for (let i = 0; i < n; i++) { const p = n + i;
-        for (let j = 0; j < p; j++) { const q = p + j;
-          for (let k = 0; k < q; k++) s = (s + k) | 0; } }
-      return s; }`;
-    const { wat } = await ordinary(nested, options);
+  /** The number of loops in `run`, and its text. */
+  async function loopsOf(body: string, options: { experimentalIR?: false }, parameters = "a: number[], n: number") {
+    const { wat } = await ordinary(
+      `export function run(${parameters}): number { let s = 0; ${body} return s; }`,
+      options,
+    );
     const start = wat.indexOf("(func $run ");
-    expect(wat.slice(start, wat.indexOf("(func ", start + 6)).split("(loop").length - 1).toBe(4);
+    const text = wat.slice(start, wat.indexOf("(func ", start + 6));
+    return { count: text.split("(loop").length - 1, text };
+  }
+
+  it.each([{}, { experimentalIR: false } as const])("emits a loop twice where it pays (%o)", async (options) => {
+    const count = async (body: string): Promise<number> => (await loopsOf(body, options)).count;
+    expect(await count("for (let i = 0; i < n; i++) s += a[i];")).toBe(2);
+    expect(await count("for (let i = 0; i < a.length; i++) a[i] = a[i] * 2;")).toBe(2);
+    expect(await count("for (let i = 0; i < n; i++) s += i;")).toBe(1);
+    expect(await count("for (let i = 0; i < 9; i++) s += a[i];")).toBe(1);
+    expect(await count("for (let i = 0; i < a.length; i++) { a.push(i); if (i > 9) break; }")).toBe(1);
+    expect(await count("let m = n; if (n > 9) m = 9; for (let i = 0; i < m; i++) s += a[i];")).toBe(2);
+    expect(await count("let m = n; for (let i = 0; i < m; i++) { s += a[i]; m = m - 1; }")).toBe(1);
+    const nested = `for (let i = 0; i < n; i++) { const p = n + i;
+      for (let j = 0; j < p; j++) { const q = p + j;
+        for (let k = 0; k < q; k++) s += a[k]; } }`;
+    expect(await count(nested)).toBe(4);
+  });
+
+  it.each([{}, { experimentalIR: false } as const])("copies only so much of a function (%o)", async (options) => {
+    const loops = 60;
+    const { count } = await loopsOf("for (let i = 0; i < n; i++) a[i] = a[i] * 0.5;".repeat(loops), options);
+    expect(count).toBeGreaterThan(loops);
+    expect(count).toBeLessThan(loops + 12);
   });
 
   const part = (step: string): string =>
@@ -164,19 +204,30 @@ describe("#3760 the range of a for counter", () => {
     }
   });
 
-  it.each([{}, { experimentalIR: false } as const])("keeps the int32 counter of a plain loop (%o)", async (options) => {
-    const plain =
-      "export function run(a: number[]): number { let s = 0; for (let i = 0; i < a.length; i++) s ^= i; return s; }";
-    const { wat } = await ordinary(plain, options);
-    const body = wat.slice(wat.indexOf("(func $run "), wat.indexOf("(func ", wat.indexOf("(func $run ") + 6));
-    expect(body).toContain("i32.add");
-    expect(body).not.toContain("f64.add");
+  it.each([{}, { experimentalIR: false } as const])("keeps an int32 counter below a string (%o)", async (options) => {
+    const { count, text } = await loopsOf("for (let i = 0; i < t.length; i++) s ^= i;", options, "t: string");
+    expect(count).toBe(1);
+    expect(text).toContain("i32.add");
+    expect(text).not.toContain("f64.add");
+  });
+
+  it.each([{}, { experimentalIR: false } as const])("reads a string built before the loop (%o)", async (options) => {
+    const build = 'let t = "ab"; if (n > 1) t = t + "c"; let h = 0;';
+    const loop = "for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; s = h;";
+    const { count, text } = await loopsOf(`${build} ${loop}`, options, "n: number");
+    expect(count).toBe(2);
+    const int32Copy = text.split("(loop")[1]!;
+    expect(int32Copy).toContain("i32.mul");
+    expect(int32Copy).not.toMatch(/f64\.(add|mul)/);
   });
 
   it.each([
     ["for (let i = 0; i < 2147483647; i++) use(i);", { min: 0, max: 2147483647 }],
     ["for (let i = 0; i <= 2147483647; i++) use(i);", undefined],
-    ["for (let i = 0; i < a.length; i += 4) use(i);", { min: 0, max: 2 ** 30 + 3 }],
+    ["for (let i = 0; i < a.length; i += 4) use(i);", undefined],
+    ['const t = "ab"; for (let i = 0; i < t.length; i += 4) use(i);', { min: 0, max: 2 ** 30 + 3 }],
+    ["let t: string = f(); t = f(); for (let i = 0; i < t.length; i++) use(i);", { min: 0, max: 2 ** 30 }],
+    ['let t = "ab"; t = f(); for (let i = 0; i < t.length; i++) use(i);', undefined],
     ["for (let i = 0; i < n; i++) use(i);", undefined],
     ["for (let i = 9; i >= 0; i--) use(i);", { min: -1, max: 9 }],
     ["for (let i = 0; i < 9; i++) { i += 2; }", { min: 0, max: 11 }],
@@ -190,7 +241,7 @@ describe("#3760 the range of a for counter", () => {
     ["for (let i = 0; i < n >>> 0; i++) use(i);", undefined],
   ])("%s", (source, range) => {
     const file = ts.createSourceFile("t.ts", source, ts.ScriptTarget.Latest, true);
-    const counter = detectI32LoopVar(file.statements[0] as ts.ForStatement);
+    const counter = detectI32LoopVar(file.statements.at(-1) as ts.ForStatement);
     expect(counter ? { min: counter.min, max: counter.max } : undefined).toEqual(range);
   });
 });

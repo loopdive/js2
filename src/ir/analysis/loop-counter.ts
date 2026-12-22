@@ -15,7 +15,13 @@
 import { hasDynamicScope, identifierWritesOf, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { bindsBelow, isFunctionScopeBoundary, lexicalVariableDeclarationOf, unwrittenBindingOf } from "./ast-scope.js";
+import {
+  bindingOf,
+  bindsBelow,
+  isFunctionScopeBoundary,
+  lexicalVariableDeclarationOf,
+  unwrittenBindingOf,
+} from "./ast-scope.js";
 import {
   fitsInt32,
   I32_MAX,
@@ -24,14 +30,12 @@ import {
   mirroredRelation,
   type CounterRelation,
 } from "./counter-bounds.js";
+import { isInside, isStoredTo } from "./loop-shape.js";
 import { isBitwiseOperator } from "./operand-admissibility.js";
 import { staticIntegerRange, type StaticIntegerRange, type StaticIntegerRangeContext } from "./static-numeric-range.js";
 
-/**
- * What a proof takes for the greatest `length`, and the greatest bound a check lets through. Only a rope, a sparse array
- * or an object that sets it by hand has a greater `length`: a counter it bounds may still wrap.
- */
-export const MAX_DENSE_LENGTH = 2 ** 30;
+/** The greatest bound a check lets through. No JS engine has a longer string, but an array may claim any `length`. */
+export const MAX_CHECKED_BOUND = 2 ** 30;
 
 /** A proven counter: its start, its step, and the least and greatest value it ever holds. */
 export interface I32LoopVar extends StaticIntegerRange {
@@ -42,7 +46,8 @@ export interface I32LoopVar extends StaticIntegerRange {
 
 /**
  * What a proof may use besides the source: the bounds of `loop` that the code before it has compared with
- * {@link MAX_DENSE_LENGTH} (`Math.abs(n) <= 2 ** 30`). None of them is ever written, so all of this holds inside `loop`.
+ * {@link MAX_CHECKED_BOUND} (`Math.abs(n) <= 2 ** 30`). `declarations` are the names of Numbers, `lengths` those whose
+ * `length` was compared. Nothing stores into them while `loop` runs, so all of this holds inside it.
  */
 export class CheckedBounds {
   readonly counters = new WeakMap<ts.ForStatement, I32LoopVar | null>();
@@ -52,6 +57,7 @@ export class CheckedBounds {
   constructor(
     readonly loop?: ts.ForStatement,
     readonly declarations: ReadonlySet<ts.Node> = new Set(),
+    readonly lengths: ReadonlySet<ts.Node> = new Set(),
   ) {
     this.ranges = {
       oracle: {
@@ -62,15 +68,26 @@ export class CheckedBounds {
   }
 
   private rangeOf(expression: ts.Expression): StaticIntegerRange | undefined {
-    if (ts.isPropertyAccessExpression(expression) && expression.name.text === "length") {
-      return { min: 0, max: MAX_DENSE_LENGTH };
+    if (ts.isPropertyAccessExpression(expression)) {
+      const { expression: receiver, name } = expression;
+      const isShort = name.text === "length" && ts.isIdentifier(receiver) && this.hasShortLength(receiver);
+      return isShort ? { min: 0, max: MAX_CHECKED_BOUND } : undefined;
     }
     if (ts.isBinaryExpression(expression)) return bitwiseRange(expression, this.ranges);
     if (!ts.isIdentifier(expression)) return undefined;
+    if (this.wasChecked(expression, this.declarations)) return { min: -MAX_CHECKED_BOUND, max: MAX_CHECKED_BOUND };
     const binding = unwrittenBindingOf(expression);
-    if (!binding) return loopVarRangeOf(expression, this);
-    if (this.declarations.has(binding)) return { min: -MAX_DENSE_LENGTH, max: MAX_DENSE_LENGTH };
-    return this.initialRangeOf(binding);
+    return binding ? this.initialRangeOf(binding) : loopVarRangeOf(expression, this);
+  }
+
+  private hasShortLength(receiver: ts.Identifier): boolean {
+    if (this.wasChecked(receiver, this.lengths)) return true;
+    return isDeclaredString(bindingOf(receiver), unwrittenBindingOf(receiver) !== undefined);
+  }
+
+  private wasChecked(name: ts.Identifier, checked: ReadonlySet<ts.Node>): boolean {
+    const binding = checked.size > 0 && this.loop && isInside(name, this.loop) ? bindingOf(name) : undefined;
+    return binding !== undefined && checked.has(binding);
   }
 
   /** The range of the one value a never written `let` has: reading it earlier throws. */
@@ -85,6 +102,14 @@ export class CheckedBounds {
     }
     return range ?? undefined;
   }
+}
+
+/** Whether the source says that `binding` is a string: by its type, or by the literal in one that is never written. */
+function isDeclaredString(binding: ts.Node | undefined, isUnwritten: boolean): boolean {
+  if (!binding || !(ts.isParameter(binding) || ts.isVariableDeclaration(binding))) return false;
+  if (binding.type) return binding.type.kind === ts.SyntaxKind.StringKeyword;
+  const value = ts.isVariableDeclaration(binding) && isUnwritten ? binding.initializer : undefined;
+  return !!value && (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value));
 }
 
 /** The range of a bitwise operation. One operand must be a known Number: two BigInts make a BigInt. */
@@ -117,9 +142,53 @@ export function isI32LoopVarRead(identifier: ts.Identifier, checked = NOTHING_CH
   return loopVarRangeOf(identifier, checked) !== undefined;
 }
 
-function loopVarRangeOf(identifier: ts.Identifier, checked: CheckedBounds): StaticIntegerRange | undefined {
+function loopVarRangeOf(identifier: ts.Identifier, checked: CheckedBounds): I32LoopVar | undefined {
   const list = lexicalVariableDeclarationOf(identifier)?.parent;
   return list && ts.isForStatement(list.parent) ? (counterInLoop(list.parent, checked) ?? undefined) : undefined;
+}
+
+/** The greatest value `identifier` has in the body of the loop whose counter it is, if that one has a proof. */
+export function greatestInBody(identifier: ts.Identifier, checked: CheckedBounds): number | undefined {
+  const counter = loopVarRangeOf(identifier, checked);
+  return counter && counter.max - Math.max(counter.step, 0);
+}
+
+/**
+ * Whether `access` reads an element at an integer: a `for` counter that is one without a bound too, or a sum, difference
+ * or product of such counters and integer literals.
+ */
+export function readsAtInteger(access: ts.ElementAccessExpression): boolean {
+  return !isStoredTo(access) && isIntegerOfCounters(access.argumentExpression);
+}
+
+function isIntegerOfCounters(expression: ts.Expression): boolean {
+  const value = skipOuterExpressions(expression);
+  if (ts.isNumericLiteral(value)) return integerLiteral(value) !== undefined;
+  if (ts.isBinaryExpression(value)) {
+    const { left, operatorToken, right } = value;
+    return ARITHMETIC.has(operatorToken.kind) && isIntegerOfCounters(left) && isIntegerOfCounters(right);
+  }
+  const loop = ts.isIdentifier(value) ? lexicalVariableDeclarationOf(value)?.parent.parent : undefined;
+  return !!loop && ts.isForStatement(loop) && holdsInteger(loop);
+}
+
+const ARITHMETIC: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.PlusToken,
+  ts.SyntaxKind.MinusToken,
+  ts.SyntaxKind.AsteriskToken,
+]);
+
+const integerCounters = new WeakMap<ts.ForStatement, boolean>();
+
+/** Whether the counter of `loop` starts at an integer and changes by integers alone, however great it gets. */
+function holdsInteger(loop: ts.ForStatement): boolean {
+  let answer = integerCounters.get(loop);
+  if (answer === undefined) {
+    const name = counterStart(loop.initializer)?.name;
+    answer = !!name && !!loop.incrementor && !!counterStep(loop.incrementor, name) && !!storesInLoop(loop, name);
+    integerCounters.set(loop, answer);
+  }
+  return answer;
 }
 
 /** The proof as far as the loop's own head, condition and body go. */
@@ -275,7 +344,8 @@ function constantStored(node: ts.Node): number | undefined {
   return fitsInt32(value) ? value : undefined;
 }
 
-function varScopeOf(stmt: ts.ForStatement): ts.Node {
+/** The function, class static block or file whose `var`s `stmt` sees first. */
+export function varScopeOf(stmt: ts.ForStatement): ts.Node {
   let scope: ts.Node = stmt.parent;
   while (!ts.isSourceFile(scope) && !ts.isClassStaticBlockDeclaration(scope) && !isFunctionScopeBoundary(scope)) {
     scope = scope.parent;
@@ -362,7 +432,7 @@ function isNamedInItsLoopsOnly(scope: ts.Node, name: string): boolean {
     const starts = startsCounter(node);
     if (starts) {
       if (bindsBelow(node.initializer.declarations[0]!.name as ts.Identifier, scope)) return false; // `catch (i)`
-      if (!node.incrementor || !counterStep(node.incrementor, name) || !storesInLoop(node, name)) return false;
+      if (!holdsInteger(node)) return false;
     }
     return forEachChild(node, (child) => (visit(child, starts ? loops + 1 : loops) ? undefined : true)) !== true;
   };

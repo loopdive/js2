@@ -129,13 +129,21 @@ for (let i = 0; i < n; i += 500000000) {} // never ends for n = 3e9
    they only step or set to an int32 literal, is proven per loop, as for `let`. Any other, and every one in a generator
    or async function, needs the proof of every loop and store of its function. The arithmetic on the bound
    (`counter-bounds.ts`) is shared with the IR proof of #7683 (`induction.ts`), which accepts what it did before.
-2. **Known bounds.** A `.length` counts as at most 2^30. A bitwise operation is an int32 (`i < (n | 0)`, `i < n >> 1`).
-   A `let` that is never written has the range of its initializer.
-3. **Unknown bounds** (ADR-0023 B). For `i < n` with an `n` that is never written, `Math.abs(n) <= 2 ** 30` is checked once
-   before the loop. The loop is emitted twice: with int32 counters, and with Number counters for a greater bound or NaN.
-   Loops inside share the check. No loop is emitted more than twice: a copy is not split again, and a loop stays whole
-   around one that needs a check of its own. The rule is in `src/ir/control-flow/checked-counter-loop.ts`; the legacy
-   lowering uses it through `src/codegen/statements/checked-counter-loop.ts`.
+2. **Known bounds.** A bitwise operation is an int32 (`i < (n | 0)`, `i < n >> 1`). A `let` that is never written has the
+   range of its initializer. The `length` of a name declared as a string counts as at most 2^30, since no JS engine has a
+   longer one. Any other `length` proves nothing: `a.length = 3e9` is allowed.
+3. **Unknown bounds** (ADR-0023 B). A counter without a proof is a Number. Where that costs time, the loop is emitted
+   twice behind one check: with int32 counters if every bound is at most 2^30, and with Number counters otherwise.
+   - *Which loops* (`src/ir/analysis/counter-loop-copies.ts`): those that reach elements or characters by the counter, up
+     to 150 syntax nodes each and 200 in one function. Everything else keeps one copy. No loop is emitted more than twice:
+     a copy is not split again, and a loop stays whole around one that needs a check of its own.
+   - *What is checked*: Numbers, and the `length` of an array of numbers or a string in the loop's own condition. Nothing
+     may store into their names while the loop runs; before and after it is fine. An array counts only if the loop cannot raise a `length`: it holds nothing but numbers, strings and
+     operators, and stores elements at its counters alone.
+   - The IR lowers the copies in `src/ir/control-flow/checked-counter-loop.ts`, the legacy path in
+     `src/codegen/statements/checked-counter-loop.ts`.
+   - A Number counter that starts at an integer and steps by integers always is one. Reading `a[i]` with it needs no test
+     for a fraction (`readsAtInteger`).
 4. **What a check proves holds inside its loop only.** A local declared outside may still hold what an earlier run of the
    general copy stored, so only locals declared in the loop gain int32 storage or an int32 name from the check.
 5. **Consumers.** The other analyses that kept their own lists of counter names ask the shared proof
@@ -147,11 +155,8 @@ for (let i = 0; i < n; i += 500000000) {} // never ends for n = 3e9
 
 ### Not covered
 
-- A `.length` above 2^30 that a program sets by hand (a sparse array, `{ length: 3e9 }`) can still wrap a counter with a
-  large step, as before.
-- These loops now have a Number counter unless their bound is known, and are slower than with the unsound int32 one: a
-  loop that creates a function or class, holds a tagged template or (on the IR path) a counted string append, or has more
-  than 400 syntax nodes; and a bound that is written somewhere, such as a module variable with a setter.
+- `a.length = 1000` on a shorter array, then `a[i]` in a loop up to `a.length`, throws on the ordinary and the legacy path.
+  It did before: the read trusts `length` to be backed by elements. The Prepared path is right.
 
 ## Acceptance criteria
 
@@ -169,14 +174,36 @@ for (let i = 0; i < n; i += 500000000) {} // never ends for n = 3e9
 
 Compared with the branch this one starts from (#8416), on the ordinary, legacy and Prepared paths.
 
-- 1084 loop programs, 960 of them random: two still differ from JS on every path (the `.length` above 2^30), and two throw
-  on the ordinary path for a store far past the end of an array. All four did so before.
-- 4088 programs of an older corpus: none that was right is wrong or refused now, 32 wrong ones are right.
-- 28 benchmark modules and Acorn on the Prepared path are byte-identical; Acorn has 23 of 23 exact ASTs.
-- Tests next to the change: no new failure among 774 and 379 tests; the failures there are the same without the change.
-- Compile time with 320 loops in one function: 7.0 s, before 4.3 s. Module size about doubles for a function that
-  consists of loops with an unknown bound.
-- An almost empty loop with a closure in its body takes about 10 times longer than before.
+- 1084 loop programs, 960 of them random: two still differ from JS, both on the ordinary path, which throws for a store far
+  past the end of an array. It did before.
+- 800 random programs of loops over arrays and strings, with aliases, growth in the loop and a `length` set by hand: the
+  Prepared path is right wherever it compiles. The ordinary and legacy paths fail 33 of them, all of which failed before
+  (see Not covered).
+- 28 benchmark modules on the Prepared path are byte-identical.
+
+Time, best of 25 interleaved runs, in ms. The last column adds the faster ToInt32 of #8485, which a Number counter in
+bitwise arithmetic needs:
+
+| Loop, ordinary / legacy path | before | now | with #8485 |
+| --- | --- | --- | --- |
+| `s += a[i]`, `i < n` | 2.4 / 2.5 | 2.5 / 2.3 | 2.4 / 2.2 |
+| `s += a[i]`, `i < a.length` | 2.3 / 2.4 | 2.3 / 2.4 | 2.3 / 2.4 |
+| matrix product, `n` a parameter | 9.6 / 9.7 | 10.2 / 10.4 | 10.0 / 10.0 |
+| `t.charCodeAt(i)`, `t` built before the loop | 3.2 / 3.1 | | 3.2 / 3.1 |
+| `s += i`, `i < n` | 2.4 / 2.4 | 2.6 / 2.5 | 2.6 / 2.6 |
+| `s = (s + ((i * 17) ^ (i >>> 3))) \| 0`, `i < n` | 2.1 / 2.1 | 7.8 / 22.8 | 3.5 / 3.8 |
+| the same with a closure in the body | 2.4 / 2.4 | 20.5 / 22.4 | 3.8 / 3.9 |
+
+Module size in bytes and compile time of a function that is nothing but loops with an unknown bound, ordinary path:
+
+| Function | before | now |
+| --- | --- | --- |
+| 1 loop over `a[i]` | 385 | 540 |
+| 10 loops over `a[i]` | 1286 | 2886 |
+| 320 loops over `a[i]` | 37797, 1.5 s | 60291, 1.7 s |
+| 320 loops without elements | 20048, 1.1 s | 23886, 1.0 s |
+
+On the legacy path the 320 loops grow by 7 percent (132995 to 142547).
 
 ## Provenance
 

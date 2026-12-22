@@ -277,23 +277,57 @@ export function lexicalVariableDeclarationOf(identifier: ts.Identifier): ts.Vari
   return undefined;
 }
 
-const unwrittenBindings = new WeakMap<ts.Node, Map<string, ts.Node | undefined>>();
+/** A binding, the scope that has it, and what may store into it besides its declaration: `undefined` for anything. */
+interface StoredBinding {
+  readonly scope: ts.Node;
+  readonly binding: ts.Node;
+  readonly stores: readonly ts.Node[] | undefined;
+}
+
+const storedBindings = new WeakMap<ts.Node, Map<string, StoredBinding | undefined>>();
+
+function storedBindingOf(identifier: ts.Identifier): StoredBinding | undefined {
+  const scope = bindingScope(identifier, false);
+  if (!scope) return undefined;
+  const { text } = identifier;
+  const answers = storedBindings.get(scope) ?? new Map<string, StoredBinding | undefined>();
+  storedBindings.set(scope, answers);
+  if (!answers.has(text)) {
+    const binding = lexicalVariableDeclarationOf(identifier) ?? variableOfFunction(scope, text);
+    answers.set(text, binding && { scope, binding, stores: storesInto(scope, text, binding) });
+  }
+  return answers.get(text);
+}
+
+/** The `let`, `const`, parameter or function `var` `identifier` names. */
+export function bindingOf(identifier: ts.Identifier): ts.Node | undefined {
+  return storedBindingOf(identifier)?.binding;
+}
 
 /**
  * The `let`, `const`, parameter or function `var` `identifier` names, when nothing stores into it but its declaration.
  * A `var` may be read before that.
  */
 export function unwrittenBindingOf(identifier: ts.Identifier): ts.Node | undefined {
-  const scope = bindingScope(identifier, false);
-  if (!scope) return undefined;
-  const { text } = identifier;
-  const answers = unwrittenBindings.get(scope) ?? new Map<string, ts.Node | undefined>();
-  unwrittenBindings.set(scope, answers);
-  if (!answers.has(text)) {
-    const binding = lexicalVariableDeclarationOf(identifier) ?? variableOfFunction(scope, text);
-    answers.set(text, binding && !mayStoreInto(scope, text, binding) ? binding : undefined);
-  }
-  return answers.get(text);
+  const found = storedBindingOf(identifier);
+  return found?.stores?.length === 0 ? found.binding : undefined;
+}
+
+/**
+ * The same, when nothing stores into it while `region` runs. `region` does not suspend. A store before or after it counts
+ * only in the function that has both the binding and `region`: another function, or a call of the same one that shares
+ * the binding, could run in between.
+ */
+export function bindingHeldIn(identifier: ts.Identifier, region: ts.Node): ts.Node | undefined {
+  const found = storedBindingOf(identifier);
+  if (!found?.stores) return undefined;
+  const { scope, binding, stores } = found;
+  const isInScopeItself = (node: ts.Node): boolean => {
+    let at = node;
+    while (at && at !== scope && at !== region && !isFunctionScopeBoundary(at) && !ts.isClassLike(at)) at = at.parent;
+    return at === scope;
+  };
+  return stores.length === 0 || (isInScopeItself(region.parent) && stores.every(isInScopeItself)) ? binding : undefined;
 }
 
 /** The parameter `name` of the function `scope`, or else its first `var` declarator of that name with a value. */
@@ -309,16 +343,23 @@ function variableOfFunction(scope: ts.Node, name: string): ts.Node | undefined {
   return parameters.find((parameter) => !parameter.dotDotDotToken && isNamed(parameter.name)) ?? declarator(scope);
 }
 
-/** Whether anything in `scope` but `declaration` may store into its `name`: also `eval`, `with` or `arguments[0]`. */
-function mayStoreInto(scope: ts.Node, name: string, declaration: ts.Node): boolean {
-  if (hasDynamicScope(scope)) return true;
-  if (isFunctionScopeBoundary(scope) && ownArgumentsObjectUse(scope as ts.SignatureDeclaration) !== "none") return true;
-  const stores = (node: ts.Node): boolean =>
-    (ts.isFunctionDeclaration(node) && node !== scope && node.name?.text === name) ||
-    (node !== declaration &&
-      identifierWritesOf(node).some(({ target }) => target.text === name && !bindsBelow(target, scope))) ||
-    forEachChild(node, (child) => stores(child) || undefined) === true;
-  return stores(scope);
+/** What in `scope` but `declaration` stores into its `name`; `undefined` where `eval`, `with` or `arguments[0]` may. */
+function storesInto(scope: ts.Node, name: string, declaration: ts.Node): readonly ts.Node[] | undefined {
+  if (hasDynamicScope(scope)) return undefined;
+  if (isFunctionScopeBoundary(scope) && ownArgumentsObjectUse(scope as ts.SignatureDeclaration) !== "none")
+    return undefined;
+  const stores: ts.Node[] = [];
+  const visit = (node: ts.Node): void => {
+    if (
+      (ts.isFunctionDeclaration(node) && node !== scope && node.name?.text === name) ||
+      (node !== declaration &&
+        identifierWritesOf(node).some(({ target }) => target.text === name && !bindsBelow(target, scope)))
+    )
+      stores.push(node);
+    forEachChild(node, visit);
+  };
+  visit(scope);
+  return stores;
 }
 
 /**

@@ -23,7 +23,12 @@
  */
 import { forEachChild, ts } from "../../ts-api.js";
 import { collectPatternBindingNames, collectReferencedIdentifiers } from "./ast-scope.js";
-import { hasDynamicScope, identifierWritesOf, isLexicalBindingWrite } from "../../shared/binding-writes.js";
+import {
+  hasDynamicScope,
+  identifierWritesOf,
+  isLexicalBindingWrite,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
 
 /**
  * Shared compound-assignment operator classifier: is `kind` one of the
@@ -49,6 +54,25 @@ function isAssignmentOperator(kind: ts.SyntaxKind): boolean {
     kind === ts.SyntaxKind.QuestionQuestionEqualsToken ||
     kind === ts.SyntaxKind.AmpersandAmpersandEqualsToken ||
     kind === ts.SyntaxKind.BarBarEqualsToken
+  );
+}
+
+export function isInside(node: ts.Node, stmt: ts.ForStatement): boolean {
+  return node.pos >= stmt.pos && node.end <= stmt.end && node.getSourceFile() === stmt.getSourceFile();
+}
+
+/** Whether `node` is what an assignment or an update stores into. */
+export function isStoredTo(node: ts.Expression): boolean {
+  let { parent } = node;
+  let target: ts.Node = node;
+  while (ts.isExpression(parent) && skipOuterExpressions(parent) === skipOuterExpressions(node)) {
+    [target, parent] = [parent, parent.parent];
+  }
+  if (ts.isBinaryExpression(parent)) return parent.left === target && isAssignmentOperator(parent.operatorToken.kind);
+  if (ts.isPostfixUnaryExpression(parent)) return true;
+  return (
+    ts.isPrefixUnaryExpression(parent) &&
+    (parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken)
   );
 }
 
