@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { applyWasmBranchProfile, inspectWasmCode } from "../src/wasm/branch-hints.js";
+import { codeImmediates } from "../src/wasm/code-immediates.js";
 import { recordBranchProfile } from "./dogfood/wasmgc-cold-if.js";
 
 const i32 = { kind: "i32" } as const;
@@ -88,6 +89,47 @@ it("resets the copied frame in a loop and preserves a live stack prefix and each
   expect([calls(bytes), calls(result.binary)]).toEqual([1, 0]);
   const e = instance(result.binary);
   expect([e.run(3), e.run(1), e.run(4), e.count.value]).toEqual([15, 0, 27, 8]);
+});
+
+// The caller and these fixtures use no i32.const 0 of their own.
+function zeroInitializers(bytes: Uint8Array) {
+  const code = inspectWasmCode(bytes, false).parts.find((part) => part.id === 10)!.payload;
+  let count = 0;
+  codeImmediates(
+    code,
+    (off, op, _sub, fn) => {
+      if (fn === 0 && op === 0x41 && code[off + 1] === 0) count++;
+    },
+    false,
+  );
+  return count;
+}
+
+it("omits a reset when both arms overwrite the same scratch before the join", () => {
+  const bytes = fixture([
+    get(0),
+    n(1),
+    { op: "i32.and" },
+    { op: "if", blockType: empty, then: [n(7), set(2)], else: [get(1), { op: "local.tee", index: 2 }, { op: "drop" }] },
+    get(2),
+  ]);
+  const { binary } = applyWasmBranchProfile(bytes, profile(bytes));
+  expect([calls(binary), zeroInitializers(binary), instance(binary).run(3)]).toEqual([0, 0, 17]);
+});
+
+it("resets a reused slot when a branch skips the write even on an untrained path", () => {
+  const bytes = fixture([
+    {
+      op: "block",
+      blockType: empty,
+      body: [get(0), n(81), { op: "i32.eq" }, { op: "br_if", depth: 0 }, get(0), set(2)],
+    },
+    get(2),
+  ]);
+  const { binary } = applyWasmBranchProfile(bytes, profile(bytes));
+  expect([calls(binary), zeroInitializers(binary)]).toEqual([0, 1]);
+  // Training stops at 80. At 81 the previous iteration's 82 must not survive.
+  expect(instance(binary).run(82)).toBe(82 + (80 * 81) / 2);
 });
 
 it("keeps the result order on an early multi-value return and on a branch to the function label", () => {

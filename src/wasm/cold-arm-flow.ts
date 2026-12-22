@@ -98,6 +98,15 @@ function liveLocals(flow: Flow[]) {
   }
 }
 
+/** Bits for locals that may be read before their first write. Unknown
+ * control flow conservatively keeps every initial value observable. */
+export function liveAtEntry(body: Uint8Array, ops: readonly ArmOp[]): bigint {
+  const flow = controlFlow(body, ops);
+  if (!flow) return -1n;
+  liveLocals(flow);
+  return flow[0]?.live ?? -1n;
+}
+
 // A non-null scratch reference has no default. Unlike liveness, Wasm
 // initialization is lexical: a write inside a nested block cannot initialize
 // a subsequent read in its parent, even if all paths perform that write.

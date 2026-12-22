@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { WasmEncoder } from "../emit/encoder.js";
 import type { inspectWasmCode } from "./branch-hints.js";
+import { type ArmOp, liveAtEntry } from "./cold-arm-flow.js";
 import { armTypes, canRewriteCode, rewriteBodies, type FunctionFrame } from "./cold-arm-types.js";
 import { codeImmediates, Reader } from "./code-immediates.js";
 
@@ -11,7 +12,7 @@ type Edit = { off: number; end: number; op: number; index: number };
 export const MAX_HOT_BODY_BYTES = 768;
 const callerBudget = 3072,
   maxLocals = 2000;
-type Body = { bytes: Uint8Array; frame: FunctionFrame; edits: Edit[]; copyable: boolean };
+type Body = { bytes: Uint8Array; frame: FunctionFrame; edits: Edit[]; live: bigint; copyable: boolean };
 
 // Profile entries only control profitability. All instruction boundaries,
 // indices, signatures and exit depths come from the current validated binary.
@@ -38,17 +39,20 @@ function inspect(code: Code, sites: readonly HotCall[]) {
         bytes,
         frame,
         edits: [],
+        live: -1n,
         copyable: bytes.length <= MAX_HOT_BODY_BYTES && !frame.locals.some((t) => t[0] === 0x7b),
       });
   }
+  const ops: ArmOp[] = [];
   let depth = 0,
     previous = -1;
   codeImmediates(
     section(10),
-    (at, op, _sub, j) => {
+    (at, op, sub, j) => {
       const f = bodies.get(j);
       if (!f) return;
       if (j !== previous) {
+        ops.length = 0;
         depth = 0;
         previous = j;
       }
@@ -58,6 +62,12 @@ function inspect(code: Code, sites: readonly HotCall[]) {
         r.pos = off + 1;
         const index = op === 15 ? depth : r.u32();
         if (op !== 16 || edges.get(j)?.get(off) === index) f.edits.push({ off, end: r.pos, op, index });
+      }
+      // Collect only bounded callees with scratch slots. The outer end
+      // completes the graph once, even when many callers copy this body.
+      if (f.copyable && needed.has(j) && f.frame.params < f.frame.locals.length) {
+        ops.push({ off, op, sub });
+        if (op === 11 && depth === 0) f.live = liveAtEntry(f.bytes, ops);
       }
       if (op === 2 || op === 3 || op === 4) depth++;
       if (op === 11) depth--;
@@ -70,8 +80,8 @@ function inspect(code: Code, sites: readonly HotCall[]) {
   return bodies;
 }
 
-// A site in a loop reuses its local slots. Recreate the callee's initial
-// state on every entry, including null for a concrete nullable reference.
+// A site in a loop reuses its local slots. Recreate observable entry
+// values, including null for a concrete nullable reference.
 // Non-defaultable locals require definite assignment in the original body.
 function reset(out: WasmEncoder, type: Uint8Array, index: number) {
   const tag = type[0]!;
@@ -114,7 +124,9 @@ function expand(j: number, root: Body, bodies: Map<number, Body>) {
           out.byte(0x21);
           out.u32(first + i - 1);
         }
-        for (let i = frame.params; i < frame.locals.length; i++) reset(out, frame.locals[i]!, first + i);
+        for (let i = frame.params; i < frame.locals.length; i++) {
+          if (target.live & (1n << BigInt(i))) reset(out, frame.locals[i]!, first + i);
+        }
         path.add(index);
         copy(target, first);
         path.delete(index);
