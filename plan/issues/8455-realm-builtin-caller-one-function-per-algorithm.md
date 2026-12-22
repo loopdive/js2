@@ -1,9 +1,10 @@
 ---
 id: 8455
 title: "The realm's built-in caller copies every algorithm into one function: slow builds, and V8's locals limit"
-status: in-progress
+status: done
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 feasibility: medium
@@ -11,7 +12,7 @@ task_type: performance
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [7557, 7777, 8341, 8374, 8509]
+related: [7557, 7777, 8341, 8374, 8509, 8523, 8553]
 ---
 
 # One function per built-in algorithm behind the realm's built-in caller
@@ -88,5 +89,25 @@ that calls a built-in through a value at most 5 % slower; one lifting mechanism.
 
 ## Result
 
-To be filled in: compile CPU, bytes, start and peak memory before and after, the loops, the byte comparison, and the test262
-sample.
+Measured 2026-12-22, 18:32 to 18:56Z: main 6609241946 against d5a3e3dd3b, target `standalone`, Prepared path required, each
+compile and start in a fresh process, in turn. The machine was shared; its load was 8 to 18.
+
+| Program | main | #8455 |
+|---|---|---|
+| `Object/defineProperty/15.2.3.6-4-100.js`, compile CPU, 3 runs | 8.8 / 8.1 / 7.9 s | 8.9 / 8.4 / 8.4 s |
+| the same, bytes | 299,055 | 299,697 |
+| the same, start CPU, peak memory | 32 to 39 ms, 67 MB | 30 to 34 ms, 67 MB |
+| 128 built-ins held, compile CPU, 2 runs | 66.7 / 75.0 s | 55.7 / 54.9 s |
+| the same, bytes | 1,750,086 | 1,710,294 |
+| the same, the built-in caller | 758,344 bytes, the largest function | under 40,000 bytes |
+
+- An ordinary test262 file gets no cheaper: 0.1 to 0.6 s more in each of the three pairs, within the spread of the runs.
+  #8523 brings the gain for these files.
+- The largest shared function is `%Reflect.construct%` with 247,398 bytes: it writes out `new` for every constructor (#8553).
+- Loops through a value (median of 21, 100,000 calls): `Array.isArray` 31.5 to 26.0 ms, `Math.max` 17.9 to 16.8 ms,
+  `slice.call` 42.8 to 37.0 ms, `indexOf.call` 151.8 to 123.3 ms. A source function: fastest run 3.30 to 3.33 ms before,
+  3.27 to 3.36 ms after, in four rounds.
+- Byte-identical: typed code for `standalone` and for the JS host, untyped code for the JS host and in the ordinary
+  pipeline, a Prepared program without a built-in as a value.
+- Not shown: the start memory of the program with 128 built-ins. V8 ran out of memory on both versions, because that
+  program has a top level of 420 KB of its own.
