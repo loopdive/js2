@@ -58,7 +58,7 @@ import type { SourceClosureInvocationPlan } from "../functions/source-closure-in
 import { prepareOrdinaryObjectAccessResolver } from "../../frontend/builtins/prepare-ordinary-object-access.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
-import { prepareObjectCreateResolver } from "../../frontend/builtins/prepare-object-create.js";
+import { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import { prepareNativeStringOutputResolver } from "../../frontend/builtins/prepare-string-output.js";
 import type { NativeAsyncSourceFamilies } from "./program-native-async-source.js";
 import type { IrPromiseDelayLoweringPlan, IrPromiseDelayLoweringPlans } from "../async/promise-delay-lowering.js";
@@ -442,6 +442,14 @@ const PREPARED_LANE_CAPABILITIES: ReadonlySet<IrBackendTargetCapability> = new S
   "native-dynamic-to-number",
 ]);
 
+/** (#8372) Each program's one `Object.create(null)` source proof, made at its first unit and asked by every unit. */
+const objectCreateProofs = new WeakMap<SourceUnitLowering["input"], ReturnType<typeof prepareObjectCreateProof>>();
+function objectCreateProof(input: SourceUnitLowering["input"]) {
+  const made = objectCreateProofs.get(input) ?? prepareObjectCreateProof(input.checker, input.sourceFiles);
+  objectCreateProofs.set(input, made);
+  return made;
+}
+
 /** Combine source-owned call/read plans; no physical provider is selected here. */
 function prepareSourceBuiltinResolvers(
   input: SourceUnitLowering["input"],
@@ -462,7 +470,7 @@ function prepareSourceBuiltinResolvers(
     }),
     ...(input.policy.target === "standalone" && input.policy.backend === "wasmgc"
       ? {
-          ...prepareObjectCreateResolver(input.checker, input.sourceFiles, roots),
+          ...objectCreateProof(input).resolver(roots),
           // The lane capabilities this path binds, through the backend legality rule; every other one stays
           // unanswered. (#7354 T) The native number formatter (Str2-c): a `+` of a string and a number converts the
           // number like a template does. (#7375) ToNumber of a boxed boolean / string compound right-hand side.
