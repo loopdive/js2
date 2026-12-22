@@ -255,7 +255,7 @@ function prepareNativeNumberFormat(
   if (support.functions.length !== 1 || !body || body.asyncPlan || body.asyncRuntime)
     programInvariant("invalid-prepared-data", "formatter preparation must retain one synchronous support body");
   // Frozen in place at creation, so emission lowers exactly the body acceptance planned from, without a snapshot.
-  // The manifest itself cannot be frozen (its `providers` is a live Map); emission still compares it with a fresh one.
+  // The manifest itself cannot be frozen (its `providers` is a live Map); the self-checks compare it with a fresh one.
   freezePreparedIrRuntimeValue(body);
   return Object.freeze({ requirements, support, body });
 }
@@ -495,8 +495,9 @@ export function emitAcceptedIrProgram(accepted: AcceptedPreparedIrProgram): Emit
 }
 
 /**
- * The accepted native inputs, with their ABI sealed before any allocation. The record is frozen and the plan is a pure
- * function of it, so only a planner that is not deterministic can make them differ: the self-checks plan once more.
+ * The accepted native inputs, with their ABI sealed before any allocation. The plan is a pure function of the accepted
+ * program, options, projection and packs, none of which can change since, so only a planner that is not deterministic
+ * can answer differently now: the self-checks plan once more.
  */
 function prepareNativeEmission(accepted: AcceptedPreparedIrProgram, plan: PhysicalSetupPlan) {
   const { program, runtime } = accepted;
