@@ -39,7 +39,8 @@ SuppressedError follows AggregateError (#8096), the other Error constructor with
 - `src/runtime/contracts/realm-error-family.ts`: the name joins `NATIVE_ERROR_CONSTRUCTORS`, at the end, so no error
   selector moves. The family, its requirements and its prototype object follow from that list.
 - `errorParameters`, in the same module, gives each constructor its length and abstract
-  operations; the catalog row reads it instead of an `aggregate` flag tested twice. The selector is appended.
+  operations; the catalog row reads it instead of an `aggregate` flag tested twice. The selector stands next to
+  AggregateError's, so the later ones move by one: at the end of the list every open branch appends and collides.
 - `src/ir/program/dynamic-error-constructors.ts`: `defineOwn` replaces `defineErrors` (one hidden own property by name);
   `dynamicErrorConstruction` switches on the constructor for what comes before `message`.
 

@@ -2001,8 +2001,9 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   "%Object%",
   // (#8039) Appended past the second Object selector, so no earlier selector moves.
   ...proxyRows().map(({ id }) => id),
-  // (#8096) Not with the ES5 Error constructors: appended, so no earlier selector moves.
+  // (#8096, #8459) Not with the ES5 Error constructors, whose selectors stay where they are.
   "%AggregateError%",
+  "%SuppressedError%",
   // (#8108) Appended, so no earlier selector moves.
   ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
   // (#8114) Appended, so no earlier selector moves.
@@ -2037,8 +2038,6 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   REGEXP_SPLIT_ID,
   // (#8353) Appended, so no earlier selector moves.
   realmMethodId("Error", ERROR_IS_ERROR),
-  // (#8459) Appended, so no earlier selector moves.
-  "%SuppressedError%",
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
