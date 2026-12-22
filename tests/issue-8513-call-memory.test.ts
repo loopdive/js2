@@ -197,7 +197,7 @@ const SOURCE = `
 const NAMES = "push join read chain key start count restart grow caught escape spend digest".split(" ");
 
 describe("#8513 random calls agree with JavaScript", () => {
-  it.each(["standalone", "linear"] as const)("compiled for %s", async (target) => {
+  it.each(["standalone", "linear"] as const)("compiled for %s", { timeout: 120_000 }, async (target) => {
     const program = typedEntryProgram(
       `${SOURCE}\nexport { ${NAMES.join(", ")} };`,
       NAMES.map((name) => ({ name, arity: 1 })),

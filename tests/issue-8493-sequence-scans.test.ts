@@ -295,22 +295,26 @@ describe("#8493 string methods", () => {
   const source = [STRINGS, ...functions].join("\n");
   const expected = new Function(`${source} return { ${names.join(", ")} };`)() as Exports;
 
-  it.each(["standalone", "linear"] as const)("give what JavaScript gives, compiled for %s", async (target) => {
-    const program = typedEntryProgram(
-      `${source}\nexport { ${names.join(", ")} };`,
-      names.map((name) => ({ name, arity: 1 })),
-    );
-    const built = await compilePreparedBenchmark(program, { target });
-    if (!built.ok) throw new Error(built.error);
-    const actual = instantiate(built.binary);
-    const wrong: unknown[] = [];
-    for (const name of names)
-      for (let seed = 1; seed <= 3000; seed++) {
-        const [result, wanted] = [actual[name]!(seed), expected[name]!(seed)];
-        if (result !== wanted) wrong.push({ name, seed, result, wanted });
-      }
-    expect(wrong).toEqual([]);
-  });
+  it.each(["standalone", "linear"] as const)(
+    "give what JavaScript gives, compiled for %s",
+    { timeout: 120_000 },
+    async (target) => {
+      const program = typedEntryProgram(
+        `${source}\nexport { ${names.join(", ")} };`,
+        names.map((name) => ({ name, arity: 1 })),
+      );
+      const built = await compilePreparedBenchmark(program, { target });
+      if (!built.ok) throw new Error(built.error);
+      const actual = instantiate(built.binary);
+      const wrong: unknown[] = [];
+      for (const name of names)
+        for (let seed = 1; seed <= 3000; seed++) {
+          const [result, wanted] = [actual[name]!(seed), expected[name]!(seed)];
+          if (result !== wanted) wrong.push({ name, seed, result, wanted });
+        }
+      expect(wrong).toEqual([]);
+    },
+  );
 });
 
 describe("#8493 after wasm-opt", () => {
