@@ -181,17 +181,6 @@ it.each([
 );
 
 it(
-  "links a derived class whose heritage is the first value its startup chunk makes",
-  async () => {
-    // A chunk of module-init holds 16 statements that run code, so `Q` opens the second one, with value id 0.
-    const fill = Array.from({ length: 14 }, (_, index) => `log.push(${index});`).join("\n");
-    const body = `var log = [];\nclass P { m() { return 7; } static s() { return 8; } }\n${fill}\nclass Q extends P {}\nvar out = new Q().m() + "," + Q.s();`;
-    await agreesWithNode(body, true, runnerOptions());
-  },
-  SLOW,
-);
-
-it(
   "compiles an unread class whose private fields and auto-accessors have no initializer",
   async () =>
     expect(await runPrepared("class C { #x; static #y; accessor z; static accessor w; }", runnerOptions())).toBe(

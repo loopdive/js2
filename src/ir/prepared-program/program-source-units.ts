@@ -117,6 +117,7 @@ export interface SourceUnitLowering {
     | "privateEvalSites"
     | "syntaxErrorEvalSites"
     | "syntaxErrorFunctionSites"
+    | "guardedCalls"
     | "functionSites"
     | "completionSources"
     | "lexicalBlockEvalSources"
@@ -251,7 +252,8 @@ function lowerUnitOnce(
       };
     },
     literalEvalCalledInit: (call) => {
-      if (lowering.literalCode.privateEvalSites.has(call)) return { init: null, completion: false };
+      const outcome = lowering.literalCode.privateEvalSites.get(call);
+      if (outcome) return { init: null, completion: false, tdz: outcome === "tdz" };
       const called = lowering.literalCode.evalCalls.get(call);
       if (!called) return undefined;
       const unitId = identity.moduleInitUnitIdBySourceFile.get(called);
@@ -287,6 +289,7 @@ function lowerUnitOnce(
       if (ts.isCallExpression(site) && syntaxErrorEvalSites.has(site)) return "Invalid eval source";
       return syntaxErrorFunctionSites.has(site) ? "Invalid function source" : undefined;
     },
+    guardFunctionCall: (site) => lowering.literalCode.guardedCalls?.has(site) === true,
     literalFunctionUnit: (site) => {
       const source = lowering.literalCode.functionSites.get(site);
       return source && sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source));
