@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8585) `new callee(…args)` of a dynamic callee (§13.3.5.1.1). A callee the site names as a realm constructor is
- * constructed there, but for a TypedArray of a value that may be an object (`callsShared`). Any other is one of four, tested in this
- * order: a proxy, a held realm constructor, a TypedArray constructor, a source function. The program writes that
- * general form once per operand count, as a shared function (`objects/shared-functions.ts`), but where it is short
- * (`callsShared`). A site that reads a source binding whose function has a direct entry keeps that call.
+ * constructed there, but for a TypedArray of a value that may be an object (`callsShared`). Any other is one of four,
+ * tested in this order: a proxy, a held realm constructor, a TypedArray constructor, a source function. The program
+ * writes that general form once per operand count, as a shared function (`objects/shared-functions.ts`), but where it is
+ * short (`callsShared`). A site that reads a source binding whose function has a direct entry keeps that call.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { taggedArity } from "../core/closure-invocation-callables.js";
