@@ -249,6 +249,7 @@ export function programObjects(
   let iteratorKey = false;
   let delegatesYield = false;
   let derivedClasses = false;
+  let rawJson = false;
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
   const methods = methodValueSurvey();
@@ -341,7 +342,7 @@ export function programObjects(
     parsesJson ||=
       ts.isIdentifier(node) &&
       read?.object?.family === "json" &&
-      (read.member === undefined || read.member === "parse") &&
+      (read.member === undefined || read.member === "parse" || read.member === "rawJSON") &&
       !ts.isTypeOfExpression(outermostParenthesized(node).parent);
     // (#8316) Spread uses the iterator protocol and the caller's list reader on a private array.
     const spreadCall = ts.isCallExpression(node) && node.arguments.some(ts.isSpreadElement);
@@ -435,6 +436,7 @@ export function programObjects(
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
+      rawJson ||= node.text === "rawJSON";
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
       if (node.text === "split") realmFamilies.add("array"); // (#8500) its answer
       namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
@@ -512,6 +514,7 @@ export function programObjects(
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
+    ...(rawJson ? { rawJson: true as const } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,

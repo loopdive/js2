@@ -7,6 +7,7 @@
  */
 import type { IrBinop, IrInstr, IrUnop, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import { realmCall } from "./dynamic-realm-calls.js";
 import { I32 } from "./dynamic-value-chains.js";
 import { BOOLEAN, F64 } from "./dynamic-value-types.js";
 
@@ -56,6 +57,9 @@ export function positions(fresh: () => IrValueId, body: IrInstr[]) {
     below,
     min,
     max,
+    /** The code unit of the string carrier `string` at `at`; past the end, whose code unit is NaN, 0. */
+    unitAt: (string: IrValueId, at: IrValueId) =>
+      integer(emit((result) => realmCall("js.object.string-char-code-at", [string, at], result))),
     /** The length of the native string `text`. */
     length: (text: IrValueId) => integer(emit((result) => stringLength(text, result))),
     /** Whether the Number `number` is NaN. */

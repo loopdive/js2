@@ -25,15 +25,9 @@ const STRING_SOURCE: IterationSource = {
     const instrs: IrInstr[] = [b.intrinsic(instr, "js.value.as_string", [string], text)];
     const p = positions(b.fresh, instrs);
     const at = p.integer(index);
-    // Past the end the code unit is NaN, whose integer is no surrogate.
-    const unitAt = (position: IrValueId): IrValueId => {
-      const unit = b.fresh();
-      instrs.push(realmCall("js.object.string-char-code-at", [string, position], unit));
-      return p.integer(unit);
-    };
     const [one, two] = [p.constant(1), p.constant(2)];
-    const leading = p.inRange(unitAt(at), LEADING, SURROGATES);
-    const trailing = p.inRange(unitAt(p.add(at, one)), TRAILING, SURROGATES);
+    const leading = p.inRange(p.unitAt(string, at), LEADING, SURROGATES);
+    const trailing = p.inRange(p.unitAt(string, p.add(at, one)), TRAILING, SURROGATES);
     const width = p.select(leading, p.select(trailing, two, one), one);
     return { instrs, position: index, found: p.below(at, p.length(text)), end: p.asNumber(p.add(at, width)) };
   },

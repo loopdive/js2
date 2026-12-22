@@ -389,6 +389,8 @@ export const REALM_BRAND = {
   setIterator: 0x4000000,
   /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
   stringIterator: 0x8000000,
+  /** (#8360) A raw JSON object's [[IsRawJSON]]: the sign bit, as an i32 constant holds it. */
+  rawJson: -0x80000000,
 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */

@@ -39,19 +39,7 @@ function advance(
   const p = positions(b.fresh, body),
     at = p.integer(index),
     one = p.constant(1);
-  const surrogate = (position: IrValueId, low: number) => {
-    const [unit, lo, hi, within] = Array.from({ length: 4 }, b.fresh);
-    body.push(realmCall("js.object.string-char-code-at", [subject, position], unit));
-    const code = p.integer(unit);
-    const lower = p.constant(low),
-      upper = p.constant(low + 0x400);
-    body.push(
-      { kind: "binary", op: "i32.ge_u", lhs: code, rhs: lower, result: lo, resultType: BOOLEAN },
-      { kind: "binary", op: "i32.lt_u", lhs: code, rhs: upper, result: hi, resultType: BOOLEAN },
-      { kind: "binary", op: "i32.and", lhs: lo, rhs: hi, result: within, resultType: BOOLEAN },
-    );
-    return within;
-  };
+  const surrogate = (position: IrValueId, first: number) => p.inRange(p.unitAt(subject, position), first, 0x400);
   const high = surrogate(at, 0xd800),
     low = surrogate(p.add(at, one), 0xdc00);
   const [pair, two] = [b.fresh(), b.fresh()];

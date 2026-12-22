@@ -60,6 +60,7 @@ import {
 } from "./builtin-prototype-keys.js";
 import {
   isArray,
+  isRawJson,
   isError,
   isView,
   jsonParse,
@@ -107,6 +108,7 @@ import { arraySlice } from "./dynamic-array-slice.js";
 import { arrayFrom, arrayOf } from "./dynamic-array-from.js";
 import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin, arrayToLocaleString } from "./dynamic-array-join.js";
+import { rawJson } from "./dynamic-raw-json.js";
 import { jsonStringify } from "./dynamic-json-stringify.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
 import { regexpSymbolSplit } from "./dynamic-regexp-split.js";
@@ -137,7 +139,7 @@ export interface BuiltinRung {
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /**
  * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow`, `Math.min`, `Math.max`,
- * (#7771) `JSON.parse` (`JSON.stringify` has a rung of its own), (#7709) the console's output methods and (#7979) the
+ * (#7771) `JSON.parse` and (#8360) the raw JSON functions (`JSON.stringify` has a rung of its own), (#7709) the console's output methods and (#7979) the
  * native Reflect functions. A method without one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
@@ -150,6 +152,8 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
     (b, call, r) => mathExtrema(b, call, name, r),
   ]),
   [realmMethodId("JSON", "parse"), jsonParse],
+  [realmMethodId("JSON", "rawJSON"), rawJson],
+  [realmMethodId("JSON", "isRawJSON"), isRawJson],
   ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
   ...Object.entries(REFLECT_ALGORITHMS).map(([name, algorithm]): [string, Algorithm] => [
     realmMethodId("Reflect", name),
