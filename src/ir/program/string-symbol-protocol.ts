@@ -7,7 +7,8 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { type ObjectStaticBuilders, byProxy } from "./dynamic-object-statics.js";
+import { proxyInvoke } from "./dynamic-proxy-invocation.js";
 import { callbackCall, operand as argument, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { wellKnownSymbol } from "./dynamic-symbol.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -46,22 +47,17 @@ export function bySymbolMethod(
   result: IrValueId,
 ): IrInstr[] {
   const [method, absent] = [b.fresh(), b.fresh()];
-  const invoke: Arm = (r) => {
-    const passed = args.map((value) => argument(b, instr, value));
-    return [
-      ...passed.flatMap(({ instrs }) => instrs),
-      ...callbackCall(
-        b,
-        instr,
-        `String.prototype.${name}`,
-        method,
-        operand,
-        passed.map(({ value }) => value),
-        r,
-      ),
-    ];
-  };
-  const present: Arm = (r) =>
+  /** `call` with the arguments, an absent one as `undefined`. */
+  const passing =
+    (call: (values: readonly IrValueId[]) => Arm): Arm =>
+    (r) => {
+      const passed = args.map((value) => argument(b, instr, value));
+      return [...passed.flatMap(({ instrs }) => instrs), ...call(passed.map(({ value }) => value))(r)];
+    };
+  const invoke = passing(
+    (values) => (r) => callbackCall(b, instr, `String.prototype.${name}`, method, operand, values, r),
+  );
+  const unproxied: Arm = (r) =>
     b.splitKinds(
       instr,
       method,
@@ -72,6 +68,16 @@ export function bySymbolMethod(
       CARRIER,
       b.admitted,
     );
+  const present = b.kinds.kindsOf(method).includes("proxy")
+    ? byProxy(
+        b,
+        instr,
+        method,
+        (proxy) => passing((values) => proxyInvoke(b, instr, proxy, values, operand)),
+        () => unproxied,
+        CARRIER,
+      )
+    : unproxied;
   return [
     ...b.splitKinds(
       instr,

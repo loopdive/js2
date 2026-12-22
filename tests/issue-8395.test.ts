@@ -97,3 +97,26 @@ it("stops at a string replacement of a RegExp with a property of its own where n
     "String.prototype.replace on a RegExp with an own property besides lastIndex",
   );
 }, 180000);
+
+it("calls a callable Proxy as the @@replace or @@split method and rejects any other", async () => {
+  await agrees(`
+    var o = {}, bad = {}, thrown;
+    o[Symbol.replace] = new Proxy(function (s, r) { return "P" + s + r + (this === o); }, {});
+    o[Symbol.split] = new Proxy(function (s, l) { return "S" + s + l; }, {});
+    bad[Symbol.replace] = new Proxy({}, {});
+    try { "a".replace(bad, "b"); } catch (e) { thrown = e.constructor.name; }
+    var out = "ab".replace(o, "c") + "ab".split(o) + thrown;
+  `);
+}, 180000);
+
+it("finds a method under a symbol the program computes, and keeps the realm's where it can reach none", async () => {
+  await agrees(`
+    var name = "rep" + "lace", o = {};
+    o[Symbol[name]] = function () { return "own"; };
+    var out = "abc".replace(o, "x");
+  `);
+  await agrees(`
+    var s = Symbol("a");
+    var out = "axbx".replace(/x/g, "y") + "axbx".replace("x", "y") + "a,b".split(/,/).length + "a-b".split("-").length + typeof s;
+  `);
+}, 180000);
