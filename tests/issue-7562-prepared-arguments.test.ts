@@ -46,6 +46,19 @@ describe("#7562 — arguments.length", () => {
       "a function expression's `var arguments`",
       "var g = function (a) { var arguments; return arguments.length; }; var out = String(g(1, 2));",
     ],
+    // (#8269) A `var` or a plain `=` rebinds the object the entry builds.
+    [
+      "a `var arguments` then assigned",
+      "function f(a) { var arguments; arguments = 5; return arguments; } var g = f; var out = '' + g();",
+    ],
+    [
+      "a `var arguments` with initializer in a block, read after it",
+      "function f(a) { if (a) { var arguments = 4; } return arguments.length; } var g = f; var out = '' + g(1, 2) + g(0, 2);",
+    ],
+    [
+      "an assignment to `arguments`",
+      "function f(a) { arguments = 5; return arguments.length; } var g = f; var out = '' + g(1, 2);",
+    ],
     [
       "mapped and strict indexed reads after reassignment, including missing and explicit undefined",
       "function f(a) { a = 9; return arguments[0]; } function strictRead(a) { 'use strict'; a = 9; return arguments['0']; }" +
@@ -148,14 +161,6 @@ describe("#7562 — arguments.length", () => {
         " try { g(); } finally { delete Object.prototype[0]; }",
     ],
     [
-      "a `var arguments` then assigned",
-      "function f(a) { var arguments; arguments = 5; return arguments; } var g = f; g();",
-    ],
-    [
-      "a `var arguments` with initializer in a block, read after it",
-      "function f(a) { if (a) { var arguments = 4; } return arguments.length; } var g = f; g(1, 2);",
-    ],
-    [
       "a for-head `var arguments`",
       "function f(a) { for (var arguments in { x: 1 }) {} return arguments; } var g = f; g(1);",
     ],
@@ -170,7 +175,6 @@ describe("#7562 — arguments.length", () => {
       "function p(arguments) { var q = function () { var C = function (c) { this.n = arguments.length; };" +
         " return new C(1, 2, 3).n; }; return '' + q(); } var g = p; g(5);",
     ],
-    ["an assignment to `arguments`", "function f(a) { arguments = 5; return arguments.length; } var g = f; g(1, 2);"],
     [
       "a read inside `with`",
       "function f(o) { with (o) { return arguments.length; } } var g = f; g({ arguments: 'abc' });",
@@ -268,8 +272,6 @@ describe("#7562 — first-class arguments with zero formals", () => {
     "(a){var g=function(){return a;};return arguments;}",
     "(a){function a(){}return arguments;}",
     "(a){(function(){eval('a=5');})();return arguments;}",
-    "(){arguments=1;return arguments;}",
-    "(){var arguments=1;return arguments;}",
     "(){return ()=>arguments;}",
     "(){(eval)('arguments=1');return arguments;}",
     "(){with({}){return arguments;}}",
