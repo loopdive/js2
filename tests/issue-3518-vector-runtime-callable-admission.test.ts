@@ -9,7 +9,7 @@ import { createIrSourceId, createIrUnitId } from "../src/ir/identity.js";
 import { createIrAsyncPlan, canonicalPromiseAbi, asAsyncStateId } from "../src/ir/analysis/async-plan.js";
 import { ASYNC_RUNTIME_FEATURES } from "../src/ir/core/async-intents.js";
 import {
-  VECTOR_CALLABLE_DECLARATION,
+  VECTOR_CALLABLE_DECLARATIONS,
   VECTOR_CALLABLE_RUNTIME_PROVIDERS,
   irVectorCallableDeclaration,
   collectVectorCallableDemands,
@@ -49,6 +49,7 @@ import { encodeTypedPacket, decodeTypedPacket } from "./helpers/typed-program-tr
 const SYMBOL = "__ir_vec_elem_set_externref";
 const FEATURE = "js.vector.elem-set.externref";
 const PROVIDER = "native.js.vector.elem-set.externref";
+const EXTERNREF_DECLARATION = VECTOR_CALLABLE_DECLARATIONS.externref;
 const POLICY: RuntimeManifestPolicy = { backend: "wasmgc", target: "standalone" };
 const I32: IrType = { kind: "val", val: { kind: "i32" } };
 const EXTERNREF: IrType = { kind: "val", val: { kind: "externref" } };
@@ -161,13 +162,22 @@ describe("complete canonical vector identity relocation", () => {
 
 describe("one closed vector declaration and exact occurrences", () => {
   it("pins the independent binding/signature/feature oracle and leaves the async denominator six", () => {
-    expect(VECTOR_CALLABLE_DECLARATION).toEqual({
+    expect(EXTERNREF_DECLARATION).toEqual({
       feature: FEATURE,
       ref: irIntrinsicFuncRef(SYMBOL),
       params: PARAMS,
       results: [],
     });
-    expect(irRuntimeCallableDeclaration(irIntrinsicFuncRef(SYMBOL))).toBe(VECTOR_CALLABLE_DECLARATION);
+    expect(irRuntimeCallableDeclaration(irIntrinsicFuncRef(SYMBOL))).toBe(EXTERNREF_DECLARATION);
+    const f64: IrType = { kind: "val", val: { kind: "f64" } };
+    const numbers = irIntrinsicFuncRef("__ir_vec_elem_set_f64");
+    expect(VECTOR_CALLABLE_DECLARATIONS.f64).toEqual({
+      feature: "js.vector.elem-set.f64",
+      ref: numbers,
+      params: [{ kind: "vec", elementType: f64, nullable: true }, I32, f64],
+      results: [],
+    });
+    expect(irRuntimeCallableDeclaration(numbers)).toBe(VECTOR_CALLABLE_DECLARATIONS.f64);
     expect(irVectorCallableDeclaration(irRuntimeFuncRef(SYMBOL))).toBeUndefined();
     expect(irRuntimeCallableHasNoSlot(irIntrinsicFuncRef(SYMBOL))).toBe(false);
     expect(NATIVE_ASYNC_CALLABLE_DECLARATIONS).toHaveLength(6);
@@ -196,7 +206,7 @@ describe("one closed vector declaration and exact occurrences", () => {
       nativeAsyncCallMismatch(
         call(fn),
         {
-          ...VECTOR_CALLABLE_DECLARATION,
+          ...EXTERNREF_DECLARATION,
           params: [{ kind: "vec", elementType: EXTERNREF, nullable: false }, I32, EXTERNREF],
         },
         nativeAsyncCallableValueTypes(fn),
@@ -312,7 +322,6 @@ describe("one closed vector declaration and exact occurrences", () => {
     expect(collectVectorCallableDemands([shadow])[0]!.uses).toEqual([]);
   });
   it.each([
-    "__ir_vec_elem_set_f64",
     "__ir_vec_elem_set_i32",
     "__ir_vec_new_sized_externref",
     "__ir_holey_array_new",
@@ -326,9 +335,18 @@ describe("one closed vector declaration and exact occurrences", () => {
 
 describe("exact vector provider and explicit independent manifest demand", () => {
   it("pins the complete dependency-free provider and standalone policy without native strings", () => {
-    expect(VECTOR_CALLABLE_RUNTIME_FEATURES).toEqual([FEATURE]);
-    expect(VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS).toEqual([PROVIDER]);
+    expect(VECTOR_CALLABLE_RUNTIME_FEATURES).toEqual([FEATURE, "js.vector.elem-set.f64"]);
+    expect(VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS).toEqual([PROVIDER, "native.js.vector.elem-set.f64"]);
     expect(VECTOR_CALLABLE_RUNTIME_PROVIDERS).toEqual([
+      {
+        id: "native.js.vector.elem-set.f64",
+        feature: "js.vector.elem-set.f64",
+        dependencies: [],
+        hostCapabilities: [],
+        supportedTargets: ["standalone"],
+        supportedBackends: ["wasmgc"],
+        implementation: { kind: "runtime-callable", symbol: "__ir_vec_elem_set_f64" },
+      },
       {
         id: PROVIDER,
         feature: FEATURE,
@@ -343,7 +361,7 @@ describe("exact vector provider and explicit independent manifest demand", () =>
     builder.requestFeature(FEATURE);
     builder.freeze();
     expect(builder.manifest.features).toEqual([FEATURE]);
-    expect(builder.resolveProvider(FEATURE)).toMatchObject(VECTOR_CALLABLE_RUNTIME_PROVIDERS[0]!);
+    expect(builder.resolveProvider(FEATURE)).toMatchObject(VECTOR_CALLABLE_RUNTIME_PROVIDERS[1]!);
     expect(vectorCallablePolicyMismatch(FEATURE, POLICY)).toBeUndefined();
   });
   it.each([
@@ -366,7 +384,7 @@ describe("exact vector provider and explicit independent manifest demand", () =>
     "backend",
     "signature",
   ])("rejects %s provider evidence", (mutation) => {
-    const row = VECTOR_CALLABLE_RUNTIME_PROVIDERS[0]!;
+    const row = VECTOR_CALLABLE_RUNTIME_PROVIDERS[1]!;
     let replacement: RuntimeProviderDefinition = row;
     if (mutation === "feature") replacement = { ...row, feature: "async.native.all" };
     if (mutation === "implementation")
@@ -439,7 +457,7 @@ describe("logical ABI and typed replay, not physical vector materialization", ()
     const result = prepareIrProgramRuntimeCallables(packet);
     expect(result.kind).toBe("prepared");
     if (result.kind !== "prepared") throw new Error(result.detail);
-    expect(result.declarations).toEqual([VECTOR_CALLABLE_DECLARATION]);
+    expect(result.declarations).toEqual([EXTERNREF_DECLARATION]);
     const entries = prepareIrProgramAbiEntries(packet, result.declarations);
     const runtime = entries.filter(
       (entry) => entry.contract.kind === "callable" && entry.contract.ref.binding.kind === "intrinsic",
@@ -453,12 +471,12 @@ describe("logical ABI and typed replay, not physical vector materialization", ()
     expect(prepareIrProgramAbiEntries(decodeTypedPacket(encodeTypedPacket(packet)), result.declarations)).toEqual(
       entries,
     );
-    expect(() =>
-      prepareIrProgramAbiEntries(packet, [VECTOR_CALLABLE_DECLARATION, VECTOR_CALLABLE_DECLARATION]),
-    ).toThrow("duplicates declaration");
-    expect(() =>
-      assertPreparedIrRuntimeCallableDeclaration({ ...VECTOR_CALLABLE_DECLARATION, results: [I32] }),
-    ).toThrow("contradicts");
+    expect(() => prepareIrProgramAbiEntries(packet, [EXTERNREF_DECLARATION, EXTERNREF_DECLARATION])).toThrow(
+      "duplicates declaration",
+    );
+    expect(() => assertPreparedIrRuntimeCallableDeclaration({ ...EXTERNREF_DECLARATION, results: [I32] })).toThrow(
+      "contradicts",
+    );
   });
   it("turns a wrong structural kind into an exact located collector refusal", () => {
     const fn = packet.ir.functions[0]!;

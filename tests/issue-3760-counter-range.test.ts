@@ -338,4 +338,29 @@ describe("#3760 the range of a for counter", () => {
     const counter = detectI32LoopVar((ts.isBlock(last) ? last.statements.at(-1) : last) as ts.ForStatement);
     expect(counter ? { min: counter.min, max: counter.max } : undefined).toEqual(range);
   });
+
+  it.each([
+    ["integers", "for (let i = 0; i < 3; i++) for (let j = 0; j < i; j++) use(j);", { min: 0, max: 2 }],
+    // `i` may be 2.5, and then `j` ends at 3.
+    [
+      "a fraction in the bound",
+      "for (let i = n % 1; i < 3; i++) for (let j = 0; j < i; j++) use(j);",
+      { min: 0, max: 3 },
+    ],
+    [
+      "eval next to the loop",
+      "for (let i = 0; i < 3; i++) { for (let j = 0; j < i; j++) use(j); eval(code); }",
+      undefined,
+    ],
+  ])("a counter bounded by another counter: %s", (_, source, range) => {
+    const file = ts.createSourceFile("t.ts", `for (let n = 0; n < 9; n++) { ${source} }`, ts.ScriptTarget.Latest, true);
+    const loops: ts.ForStatement[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isForStatement(node)) loops.push(node);
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+    const counter = detectI32LoopVar(loops.at(-1)!);
+    expect(counter ? { min: counter.min, max: counter.max } : undefined).toEqual(range);
+  });
 });

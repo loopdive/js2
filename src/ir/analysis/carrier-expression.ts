@@ -31,6 +31,8 @@ export interface CarrierLeaves {
   readonly conditional?: (conditional: ts.ConditionalExpression) => boolean;
   /** A `+` operand that adds as the carrier though it is not one (a fresh wrapper's ToPrimitive). */
   readonly addsAsCarrier?: (operand: ts.Expression) => boolean;
+  /** (#8369) A typed value that reaches its user boxed. */
+  readonly boxedForItsUser?: (value: ts.Expression) => boolean;
 }
 
 /** Every value `expression` can yield is the carrier. */
@@ -44,7 +46,7 @@ export function producesCarrier(expression: ts.Expression, leaves: CarrierLeaves
  * flows both questions share, this conservative check follows nullish coalescing and type projections.
  */
 export function mayYieldCarrier(expression: ts.Expression, leaves: CarrierLeaves): boolean {
-  return yieldsCarrier(expression, leaves, "some");
+  return leaves.boxedForItsUser?.(expression) === true || yieldsCarrier(expression, leaves, "some");
 }
 
 /** How the values an expression can yield combine: all of them, or any one. */
@@ -110,6 +112,25 @@ function yieldsOperand(op: ts.SyntaxKind): boolean {
     op === ts.SyntaxKind.QuestionQuestionToken
   );
 }
+
+/**
+ * `&&`, `||`, `??`, `+` and their assignments: the value is an operand, or the sum of both. A dynamic operand makes it
+ * dynamic; every other binary operator but a comma and `=` answers a number, a BigInt or a Boolean.
+ */
+export function yieldsOperandOrSum(e: ts.Expression): e is ts.BinaryExpression {
+  return ts.isBinaryExpression(e) && OPERAND_OR_SUM.has(e.operatorToken.kind);
+}
+
+const OPERAND_OR_SUM: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.BarBarToken,
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.QuestionQuestionToken,
+  ts.SyntaxKind.BarBarEqualsToken,
+  ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+  ts.SyntaxKind.QuestionQuestionEqualsToken,
+  ts.SyntaxKind.PlusToken,
+  ts.SyntaxKind.PlusEqualsToken,
+]);
 
 /** A comma or an `=` assignment: its value is its right side's. */
 export function yieldsRight(e: ts.Expression): e is ts.BinaryExpression {

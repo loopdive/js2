@@ -8,8 +8,24 @@ import type { EmittedPreparedIrProgram } from "../ir/prepared-program/program.js
 import { emittedProgramBindingIndex } from "../ir/prepared-program/program-consumer.js";
 import type { PhysicalSignatureType } from "../ir/prepared-program/program-physical-plan.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
+import type { RuntimeProviderDefinition } from "../ir/runtime/contracts/manifest.js";
 import type { ValType } from "../ir/types.js";
 import type { IrBindingId } from "../shared/contracts/ir-identity.js";
+
+/** What one part of the provider census joined to the completed emission: the generator frames, the vectors. */
+export interface SupportCensus {
+  /** The selected providers it answers. */
+  readonly providers: readonly RuntimeProviderDefinition[];
+  /** Its support functions, on their completed slots. */
+  readonly rows: readonly {
+    readonly bindingId: IrBindingId;
+    readonly key: string;
+    readonly params: readonly ValType[];
+    readonly results: readonly ValType[];
+  }[];
+  /** Its completed type slots. */
+  readonly types: ReadonlySet<number>;
+}
 
 export interface PhysicalCallableRow {
   readonly params: readonly PhysicalSignatureType[];

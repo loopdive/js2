@@ -396,6 +396,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly resolveDynamic?: () => ValType;
     readonly dynamicCarrierIsExternref?: () => boolean;
     readonly localNeedsDynamicCarrier?: (declaration: ts.VariableDeclaration) => boolean;
+    readonly vectorNumberStaysDynamic?: (expression: ts.Expression) => boolean;
     readonly withFallbackIsGlobalProperty?: (id: ts.Identifier, outer: ts.WithStatement) => boolean;
     readonly unboundGlobalName?: (node: ts.Identifier) => UnboundGlobalName | undefined;
     /** (#7354 Fa) The all-dynamic signature of an unannotated function expression, if the lane admits one. */
@@ -668,7 +669,7 @@ export function programDynamicContracts(
       }
     : { ...source, functions };
   const provenance = sourceDynamicProvenance(
-    input,
+    { checker, oracle: input.oracle, sourceFiles },
     startupSources,
     globals.isPristineGlobal,
     nativeDynamicLane(policy),
@@ -715,6 +716,7 @@ export function programDynamicContracts(
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
+          vectorNumberStaysDynamic: provenance.vectorNumberStaysDynamic,
           withFallbackIsGlobalProperty: (id, outer) => {
             if (
               !scriptReceiverWrites ||
