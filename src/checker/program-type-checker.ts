@@ -10,7 +10,7 @@
  * So such a member gets a parent without members before the first question, which is what a module's answers there.
  * TypeScript 7.0.2 does not crash: this module goes with TypeScript 5.
  */
-import { ts } from "../ts-api.js";
+import { ts } from "../frontend/typescript.js";
 
 /** `ts.Symbol` with the binder's internal link to the symbol that contains it. */
 type BoundSymbol = ts.Symbol & { parent?: ts.Symbol };

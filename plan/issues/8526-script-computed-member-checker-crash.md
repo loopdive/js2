@@ -52,4 +52,13 @@ Asking differently does not end: with the query about `this.i` avoided, `identif
 
 ## Result
 
-RESULT
+Measured 2026-12-22 against main 151b6e556a.
+
+- 1,225 test262 files are Scripts with such a member. The ordinary pipeline (`compile()` with `target: "standalone"` and
+  its diagnostics) was run on 236 of them and 15 small programs: 160 threw this error before, none does now. The 91
+  others keep their bytes and their diagnostics.
+- The 805 programs of `prepared-byte-identity.mts` keep their bytes.
+- `tests/issue-8526.test.ts`: the crashing programs agree with node; three Scripts get the types and diagnostics of the
+  same Module; a source file that two programs share keeps its one symbol; a member in a function or a Module is left
+  alone; no other file of `src` takes a program's checker.
+- The cases of #7806 pass without its workaround.

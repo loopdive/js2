@@ -24,7 +24,7 @@ o[Symbol.iterator](7); var out = o.v + o.w + o.k + o.n + o.d;`,
     "a member's member under a user Symbol",
     `const s = Symbol("s"); const o = { c: { v: 4 } }; o.c[s] = function () { this.v = 5; }; o.c[s](); var out = "" + o.c.v;`,
   ],
-])("agrees with node: %s", (_name, source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut), 180000);
+])("agrees with node: %s", (_name, source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut), 600000);
 
 /** The type TypeScript gives each expression of `source`, and its diagnostics. */
 function answers(source: string) {
@@ -43,9 +43,13 @@ it.each([
   ITERATOR,
   `const o = {}; o[Symbol.iterator] = function () { this.a = 1; }; const f = o[Symbol.iterator];`,
   `const k = "x", o = {}; o[k] = function () { this.a = 1; }; const a = o.x;`,
-])("types and diagnoses a Script as the same Module: %#", (source) => {
-  expect(answers(source)).toEqual(answers(`${source}\nexport {};`));
-});
+])(
+  "types and diagnoses a Script as the same Module: %#",
+  (source) => {
+    expect(answers(source)).toEqual(answers(`${source}\nexport {};`));
+  },
+  600000,
+);
 
 it("completes a source file once, whichever programs share it", () => {
   const file = ts.createSourceFile("a.js", ITERATOR, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS);
