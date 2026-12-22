@@ -184,7 +184,7 @@ export function declarationsReadAsValues(
         // (#8135) Under a `with`, a name is resolved when it runs, and a call gets its callee's value from the
         // Reference: no direct call.
         const withSymbol = withBodyReferenceSymbol(node, checker);
-        let symbol = withSymbol ?? (modules ? identifierValueSymbol(checker, node) : checker.getSymbolAtLocation(node));
+        let symbol = withSymbol ?? identifierValueSymbol(checker, node);
         if (modules && symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
         const declaration = symbol?.valueDeclaration;
         const callee = isCallee(node) && withSymbol === undefined;
@@ -513,11 +513,12 @@ function liftTrampoline(
       ts.isClassLike(declaration) || contract.leadingNewTarget ? takeNewTarget(builder, self!) : undefined;
     if (ts.isClassLike(declaration)) throwUnlessConstructed(builder, newTarget!, declaration);
     const heritage = derived ? builder.emitClosureCap(self!, 0, DYNAMIC) : undefined;
-    if (!value.unit) return [heritage ? defaultDerivedConstruction(builder, heritage) : builder.emitDynUndefined()];
+    if (!value.unit)
+      return [heritage !== undefined ? defaultDerivedConstruction(builder, heritage) : builder.emitDynUndefined()];
     const target = irUnitFuncRef({ unitId: value.unit.id, name: value.unit.name });
     const call = (leading: readonly IrValueId[]) =>
       intoCarrier(builder, builder.emitCall(target, [...leading, ...args], contract.returnType), contract.returnType);
-    if (heritage) return [derivedConstruction(builder, heritage, call)];
+    if (heritage !== undefined) return [derivedConstruction(builder, heritage, call)];
     const leading = contract.leadingNewTarget
       ? [newTarget!]
       : contract.leadingFunctionObject

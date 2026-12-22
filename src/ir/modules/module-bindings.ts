@@ -694,7 +694,7 @@ export {
 } from "./module-binding-value-kinds.js";
 // (#7108) Re-exported so the codegen driver reaches it over its existing edge to this module.
 export { makeIrArrayElementFamilyClassifier } from "../array-methods/element-family.js";
-// (#7439) Re-exported so identifier-read.ts reaches the per-checker oracle over this module's existing ir -> checker edge.
+// (#7439, #8369) Re-exported so identifier-read.ts and static-numeric-range.ts reach the per-checker oracle over this module's existing ir -> checker edge.
 export { checkerOracleOf } from "../../checker/oracle.js";
 
 /** A module binding's declaration: a top-level identifier declaration or (#7106 S5) a script `var` leaf. */
@@ -2440,6 +2440,8 @@ export function makeIrLegacyModuleBindingResolver(
       (home === "dynamic" || (options.numberStorage === "f64" && updateRetypesModuleBinding(checker, declaration))
         ? ({ kind: "dynamic" } as const)
         : (scalarKind(declaredType, options) ?? scriptVarReferenceKind(home, declaration, declaredType, checker)));
+    // A Prepared lexical home can override a scalar inferred from the library signature.
+    if (valueKind && lexical && ownsDynamicHome(lexical, options)) valueKind = { kind: "dynamic" };
     if (!valueKind && lexical && options.allowHostExterns === true) {
       const className = externClassNameForType(declaredType, checker, options);
       if (className) {
