@@ -52,8 +52,8 @@ Modules and what each reuses:
   `getOwnPropertyDescriptor`) the same string arm: ToObject into the String object, then the object arm over it, where
   the program may hold String objects or the argument is always a string (its only kind, as a literal's); the run-time
   abort otherwise. The String object never leaves the operation, so the program obtains no String.prototype by it, and
-  `ProgramObjects` is unchanged: the realm holds the wrapper because the emitted code makes one. A string as the properties map of
-  `defineProperties`/`create` needs no String object: with characters it is ToPropertyDescriptor's TypeError (its first
+  `ProgramObjects` is unchanged: the realm holds the wrapper because the emitted code makes one.
+  A string as the properties map of `defineProperties`/`create` needs no String object: with characters it is ToPropertyDescriptor's TypeError (its first
   own key is the enumerable index 0, whose value is a string), and `""` defines nothing. A String object there is
   answered alike. The three hand-written `kind === "string"` abort branches go away (duplicate removed).
 - `src/ir/program/dynamic-object-constructors.ts`: `heldObjectOf`, beside `toObjectOf`: ToObject where the program may

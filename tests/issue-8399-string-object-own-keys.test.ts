@@ -3,7 +3,7 @@
 // indices (the kernel's walk formats them and reads their attribute), and the statics that ToObject their argument
 // (keys, getOwnPropertyNames, getOwnPropertyDescriptor) take a string through its String object. A string as the
 // properties map of defineProperties and create needs none: with characters it is a TypeError, else it defines nothing.
-import { expect, it } from "vitest";
+import { it } from "vitest";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
