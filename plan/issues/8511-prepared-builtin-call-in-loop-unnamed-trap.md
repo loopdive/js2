@@ -71,7 +71,8 @@ Math methods, no new branch in the dispatcher.
 - A method whose name the source does not spell is not callable through a value, though this path can write it:
   `Math["flo" + "or"](1.5)` and `[1.5].map(Math["ce" + "il"])` are the named abort. With `var h = Math.floor;` anywhere
   in the program the first one runs. That was so before; #8543 is the plan to lift it. Two rows pin it.
-- `JSON.stringify` and the Array methods without an algorithm now abort by name; they still do not run.
+- The Array methods without an algorithm now abort by name; they still do not run. (`JSON.stringify` was among them until
+  #8363 gave it an algorithm on main; its test row is an agreement check since the merge of 2026-12-22.)
 
 ## Results (2026-12-22, standalone, `prepared-program-required`)
 

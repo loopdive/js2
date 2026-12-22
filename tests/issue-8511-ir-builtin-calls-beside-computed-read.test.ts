@@ -85,6 +85,9 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
     expect(await abortsAtRunTime(`${UNKNOWN_KEY}${call}`)).toBe(ABORT),
   );
 
+  it("calls JSON.stringify beside the read", () =>
+    agreesWithNode(`${UNKNOWN_KEY}var out = JSON.stringify([1, { a: "b" }]);`));
+
   it("calls such a method where the source spells its name elsewhere", () =>
     agreesWithNode(`${UNKNOWN_KEY}var h = Math.floor; var out = "" + Math["flo" + "or"](1.5);`));
 
@@ -107,6 +110,5 @@ describe("#8501 the dispatcher's arm for a built-in", () => {
   it.each([
     ["an Array method with a callback", `var k = function (x) { return x; }; [1].findLast(k);`],
     ["another one", `var k = function (x) { return [x]; }; [1].flatMap(k);`],
-    ["JSON.stringify", `${UNKNOWN_KEY}JSON.stringify([1]);`],
   ])("is an abort with a name: %s", async (_, source) => expect(await abortsAtRunTime(source)).toBe(ABORT));
 });
