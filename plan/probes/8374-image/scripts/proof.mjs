@@ -77,7 +77,7 @@ export const text = (f) => {
   if (cons[f]) return cons[f];
   if (f.startsWith("prelude:"))
     return ["assert.js", "sta.js", ...f.slice(8).split(",").filter(Boolean)].map(HH).join("\n");
-  const s = fs.readFileSync(f, "utf8").replace(/\b([0-9][0-9_]*)n\b/g, (_, d) => `BigInt("${d}")`);
+  const s = fs.readFileSync(f, "utf8").replace(/\b([0-9][0-9_]*)n\b/g, (_, d) => `BigInt("${d.replaceAll("_", "")}")`);
   if (!/test262\/test/.test(f)) return s;
   const incl = (s.match(/includes:\s*\[([^\]]*)\]/)?.[1] ?? "")
     .split(",")

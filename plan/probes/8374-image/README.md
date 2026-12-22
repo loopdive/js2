@@ -43,3 +43,12 @@ Run all of them with `node --stack-size=8000 --max-old-space-size=7000`.
 - Reading an image: `fn.mjs <image> <regex> [chars]` prints bodies, `calls.mjs <image> <fn...>` callees, `own.mjs` globals, `wr.mjs`
   the closure wrappers, `inst.mjs` who installs the built-in caller, `site.mjs <image> <fn> <site>` what stands before an abort.
 - Compiling the helper from source takes up to 5 GB. Do not run more than two at once on 16 GB, and no image build beside them.
+
+## The complete library (2026-12-22, late evening)
+
+- `lib.js`: `linkedTemporalLibrary()` of `claude/ir-8594-temporal-merged` at 8c0ccaf234. `programs/list103.txt`: every 45th file.
+- Library image: tree of `prototype-src.patch`. Harness image: tree of `prototype-on-three-prs.patch`, `HARNESS=assert.js,sta.js,temporalHelpers.js`.
+- `mem.py <command>` prints peak memory and CPU, `sum.py <log prefix> 00 01 02` the passes and first reasons, `frontl.mjs` is
+  `front.mjs` with the library from `.tmp/full/lib.js` (`L=<file>` for another).
+- Runs with `OWNOPS=1`. In the harness tree, operations a consumer appends itself abort in cases the image's own cover: put the
+  operations of all files into the image there.

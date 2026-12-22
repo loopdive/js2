@@ -7,7 +7,7 @@ for f in open(sys.argv[1]).read().split():
     rules=[(r'assert\.sameValue\(',lambda m:'assert.notSameValue('),(r'assert\.notSameValue\(',lambda m:'assert.sameValue('),
       (r'assert\.throws\(\w+',lambda m:'assert.throws(EvalError'),(r'(enumerable: )(true|false)',lambda m:m[1]+('false' if m[2]=='true' else 'true')),
       (r'assert\(',lambda m:'assert(!'),(r'assert\.compareArray\(',lambda m:'assert.notSameValue(1, 1); (')]
-    rules.append((r'assertPlainTime\(([^,]+), ',lambda m:'assertPlainTime('+m[1]+', 1 + '))
+    rules.append((r'(assert(?:PlainTime|PlainDate|PlainDateTime|PlainYearMonth|PlainMonthDay|Duration|InstantsEqual|DurationsEqual|ZonedDateTimesEqual|PlainDatesEqual))\(([^,]+), ',lambda m:m[1]+"("+m[2]+", 1 + "))
     best=None
     for r,k in rules:
         for m in re.finditer(r,b):
