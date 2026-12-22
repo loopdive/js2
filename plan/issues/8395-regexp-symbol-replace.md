@@ -130,3 +130,8 @@ Found on the way, unchanged by this PR and the same on #8389: converting the Arr
 (`"x" + "a-b".split("-")`) is a named abort.
 
 Re-run after the fixes, 2026-12-22, the same 222 files: 155 pass, as before them, and none that passed fails.
+
+Re-check at 9edc3cde1d: `Symbol.prototype.constructor` is %Symbol% and was not counted, so a method under a computed
+symbol read off it was missed without an abort. `regexpSymbolMethods` now counts `Symbol.prototype` as handing `Symbol`
+on. The other ways to %Symbol% (a Symbol object, a symbol's own `constructor`, `globalThis.Symbol`, a computed name of
+`getOwnPropertySymbols` or `ownKeys`) stop at run time before the method is asked.

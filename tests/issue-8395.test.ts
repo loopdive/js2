@@ -120,3 +120,16 @@ it("finds a method under a symbol the program computes, and keeps the realm's wh
     var out = "axbx".replace(/x/g, "y") + "axbx".replace("x", "y") + "a,b".split(/,/).length + "a-b".split("-").length + typeof s;
   `);
 }, 180000);
+
+it("finds a method under a symbol read off Symbol.prototype's constructor", async () => {
+  const own = (symbolConstructor: string, method: string, call: string) => `
+    var k = ${method}, o = { toString: function () { return "b"; } }, P = Symbol.prototype;
+    o[${symbolConstructor}[k]] = function () { return "own"; };
+    var out = ${call};
+  `;
+  const replace = `"rep" + "lace"`;
+  await agrees(own("P.constructor", replace, `"abc".replace(o, "x")`));
+  await agrees(own("P.constructor", `"spl" + "it"`, `"abc".split(o)`));
+  await agrees(own(`Object.getOwnPropertyDescriptor(P, "constructor").value`, replace, `"abc".replace(o, "x")`));
+  await agrees(own("Object.create(P).constructor", replace, `"abc".replace(o, "x")`));
+}, 180000);
