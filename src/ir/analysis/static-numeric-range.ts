@@ -7,6 +7,8 @@ export interface StaticIntegerRangeContext {
   readonly oracle: Pick<TypeOracle, "variableDeclarationOf">;
   /** The range of an expression this proof has none for. Its value may be a fraction, and so may one computed from it. */
   readonly otherRange?: (expression: ts.Expression) => StaticIntegerRange | undefined;
+  /** The answers so far, `null` for no range. Without them `a ^ b ^ c …` and `const b = a + a` ask twice per level. */
+  readonly known?: WeakMap<ts.Expression, StaticIntegerRange | null>;
 }
 
 export interface StaticIntegerRange {
@@ -27,7 +29,12 @@ function staticIntegerRangeInner(
   expression: ts.Expression,
   visiting: Set<ts.VariableDeclaration>,
 ): StaticIntegerRange | undefined {
-  return provenIntegerRange(ctx, expression, visiting) ?? ctx.otherRange?.(expression);
+  let range = ctx.known?.get(expression);
+  if (range === undefined) {
+    range = provenIntegerRange(ctx, expression, visiting) ?? ctx.otherRange?.(expression) ?? null;
+    ctx.known?.set(expression, range);
+  }
+  return range ?? undefined;
 }
 
 function provenIntegerRange(

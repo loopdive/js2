@@ -64,6 +64,7 @@ export class CheckedBounds {
         variableDeclarationOf: (node) => (ts.isIdentifier(node) ? lexicalVariableDeclarationOf(node) : undefined),
       },
       otherRange: (expression) => this.rangeOf(skipOuterExpressions(expression)),
+      known: new WeakMap(),
     };
   }
 
@@ -158,25 +159,29 @@ export function greatestInBody(identifier: ts.Identifier, checked: CheckedBounds
  * or product of such counters and integer literals.
  */
 export function readsAtInteger(access: ts.ElementAccessExpression): boolean {
-  return !isStoredTo(access) && isIntegerOfCounters(access.argumentExpression);
+  return !isStoredTo(access) && magnitudeOfCounters(access.argumentExpression) < Infinity;
 }
 
-function isIntegerOfCounters(expression: ts.Expression): boolean {
+/** No counter of {@link holdsInteger} gets further: from 2^107 on, adding 2^53 changes nothing. */
+const GREATEST_COUNTER = 2 ** 108;
+
+/**
+ * How far from 0 an integer computed from counters and literals may be. Infinity, or NaN, when it may leave the finite
+ * Numbers, where `x - x` is NaN and no integer, and for any other expression.
+ */
+function magnitudeOfCounters(expression: ts.Expression): number {
   const value = skipOuterExpressions(expression);
-  if (ts.isNumericLiteral(value)) return integerLiteral(value) !== undefined;
+  if (ts.isNumericLiteral(value)) return integerLiteral(value) ?? Infinity;
   if (ts.isBinaryExpression(value)) {
     const { left, operatorToken, right } = value;
-    return ARITHMETIC.has(operatorToken.kind) && isIntegerOfCounters(left) && isIntegerOfCounters(right);
+    const { kind } = operatorToken;
+    if (kind === ts.SyntaxKind.AsteriskToken) return magnitudeOfCounters(left) * magnitudeOfCounters(right);
+    const isSum = kind === ts.SyntaxKind.PlusToken || kind === ts.SyntaxKind.MinusToken;
+    return isSum ? magnitudeOfCounters(left) + magnitudeOfCounters(right) : Infinity;
   }
   const loop = ts.isIdentifier(value) ? lexicalVariableDeclarationOf(value)?.parent.parent : undefined;
-  return !!loop && ts.isForStatement(loop) && holdsInteger(loop);
+  return !!loop && ts.isForStatement(loop) && holdsInteger(loop) ? GREATEST_COUNTER : Infinity;
 }
-
-const ARITHMETIC: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.PlusToken,
-  ts.SyntaxKind.MinusToken,
-  ts.SyntaxKind.AsteriskToken,
-]);
 
 const integerCounters = new WeakMap<ts.ForStatement, boolean>();
 
@@ -247,7 +252,7 @@ function isNamed(expression: ts.Expression, name: string): boolean {
 function integerLiteral(expression: ts.Expression): number | undefined {
   if (!ts.isNumericLiteral(expression)) return undefined;
   const value = Number(expression.text.replace(/_/g, ""));
-  return Number.isInteger(value) ? value : undefined;
+  return Number.isSafeInteger(value) ? value : undefined;
 }
 
 /**

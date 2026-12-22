@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { compile } from "../src/index.js";
-import { detectI32LoopVar } from "../src/ir/analysis/loop-counter.js";
+import { detectI32LoopVar, readsAtInteger } from "../src/ir/analysis/loop-counter.js";
 import { ts } from "../src/ts-api.js";
 import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
 
@@ -42,7 +42,7 @@ const PROGRAMS: Record<string, string> = {
   "a var counter read after its loop": `const n = ${big}; for (var i = 0; i < n; i += 1000000000); return i;`,
   "a var bound that changes":
     "let s = 0; var n = Number('4'); for (let i = 0; i < n; i++) { s += i; if (i === 1) n = 8; } return s;",
-  "labels around both copies": `let s = 0; const n = Number('4'); outer: for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { if (j === 2) continue outer; if (i === 3) break outer; s += i * j + 1; } return s;`,
+  "labels around both copies": `const a = [1, 2, 3, 4]; let s = 0; const n = Number('4'); outer: for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { if (j === 2) continue outer; if (i === 3) break outer; s = s * 3 + a[i] * a[j]; } return s;`,
   "a counted string append in the loop": `let s = 0; const n = Number('3'); for (let i = 0; i < n; i++) { let t = ""; for (let j = 0; j < 4; j++) t += "ab"; s += t.length; } return s;`,
   "an inner bound that a destructuring stores into": `let s = 0; const ns = [${big}]; for (let i = 0; i < 5; i++) { if (i === 0) [i] = ns; for (let j = 0; j < i; j += 1000000000) { ${LIMITED} } } return s;`,
   "a var counter past its last value as a bound": `let s = 0; for (var i = 0; i <= 1073741823; i += 1073741823); for (let j = 0; j <= i; j += 1000000000) { ${LIMITED} } return s;`,
@@ -141,6 +141,21 @@ describe("#3760 the range of a for counter", () => {
        export function run(): number { return f(3) === f(3000000000) ? 1 : 0; }`,
       1,
     ],
+    [
+      "an inner bound that no iteration reads in its temporal dead zone",
+      `const b: number[] = [1, 2, 3, 4];
+       function f(m: number): number { let s = 0; for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) s += b[j]; let n = m + 2; return s + n; }
+       export function run(): number { return f(0); }`,
+      2,
+    ],
+    [
+      "the length of a string that is not there, in a branch that is not taken",
+      `const b: number[] = [1, 2, 3, 4];
+       function f(n: number, has: boolean): number { let t!: string; if (has) t = "abcd"; let s = 0;
+         for (let i = 0; i < n + ((has ? t.length : 0) >> 1); i++) s = s * 3 + b[i]; return s; }
+       export function run(): number { return f(2, false) * 1000 + f(1, true); }`,
+      5018,
+    ],
   ])("keeps %s", async (_, source, expected) => {
     for (const options of [{}, { experimentalIR: false } as const]) {
       const module = new WebAssembly.Module((await ordinary(source, options)).binary as BufferSource);
@@ -219,6 +234,40 @@ describe("#3760 the range of a for counter", () => {
     const int32Copy = text.split("(loop")[1]!;
     expect(int32Copy).toContain("i32.mul");
     expect(int32Copy).not.toMatch(/f64\.(add|mul)/);
+  });
+
+  const list = (count: number, text: (index: number) => string, separator: string): string =>
+    Array.from({ length: count }, (_, index) => text(index)).join(separator);
+
+  // Two questions per level would be 2^60 of them.
+  it.each([
+    ["operands", `for (let i = 0; i < (${list(60, (k) => `p${k}`, " ^ ")}); i++) use(i);`, undefined],
+    [
+      "constants",
+      `const c0 = f(); ${list(60, (k) => `const c${k + 1} = c${k} + c${k};`, " ")} for (let i = 0; i < c60; i++) use(i);`,
+      undefined,
+    ],
+  ])("asks once for each of many %s", (_, source, range) => {
+    const file = ts.createSourceFile("t.ts", source, ts.ScriptTarget.Latest, true);
+    expect(detectI32LoopVar(file.statements.at(-1) as ts.ForStatement) ?? undefined).toBe(range);
+  });
+
+  const huge = list(20, () => "9007199254740991", " * ");
+
+  it.each([
+    ["i * j + 1", true],
+    ["2 - i", true],
+    ["i / 2", false],
+    ["i * 1e308 - i * 1e308", false],
+    [`${huge} * i - ${huge} * i`, false],
+  ])("a[%s] is read at an integer: %s", (index, isInteger) => {
+    const source = `for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) a[${index}];`;
+    const file = ts.createSourceFile("t.ts", source, ts.ScriptTarget.Latest, true);
+    let access: ts.Node = file;
+    while (!ts.isElementAccessExpression(access)) {
+      access = ts.isForStatement(access) ? access.statement : ts.forEachChild(access, (child) => child)!;
+    }
+    expect(readsAtInteger(access)).toBe(isInteger);
   });
 
   it.each([

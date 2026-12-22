@@ -11,9 +11,11 @@
  * stores into their names while the loop runs. An array's `length` counts only where the loop cannot raise it.
  */
 import { forEachChild, ts } from "../../ts-api.js";
-import { bindingHeldIn, isFunctionScopeBoundary, lexicalVariableDeclarationOf } from "./ast-scope.js";
+import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { bindingHeldIn, isFunctionScopeBoundary, isInitializedAt, lexicalVariableDeclarationOf } from "./ast-scope.js";
 import { CheckedBounds, detectI32LoopVar, greatestInBody, MAX_CHECKED_BOUND, varScopeOf } from "./loop-counter.js";
 import { isInside, isStoredTo } from "./loop-shape.js";
+import { isBitwiseOperator } from "./operand-admissibility.js";
 
 /** The size of the greatest loop, or nest of loops, that is emitted twice, and of all of them in one function. */
 const MAX_LOOP_NODES = 150;
@@ -161,27 +163,61 @@ function loopsIn(stmt: ts.ForStatement): readonly ts.ForStatement[] {
   return loops;
 }
 
+/** Operators whose operands are all read, in the order of the source: those of a bound that has a range. */
+const BOUND_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.LessThanToken,
+  ts.SyntaxKind.LessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanToken,
+  ts.SyntaxKind.GreaterThanEqualsToken,
+  ts.SyntaxKind.PlusToken,
+  ts.SyntaxKind.MinusToken,
+  ts.SyntaxKind.AsteriskToken,
+  ts.SyntaxKind.PercentToken,
+]);
+
 /**
  * What the check in front of `stmt` may compare: the names from outside that bound a loop in it, and each `length` in
- * its own condition. That one is read before anything else happens, while an inner condition may never run, and its
- * array may be `undefined`.
+ * its own condition.
+ *
+ * The check must not fail where the loop does not. What the loop's own condition reads first, the loop reads at once
+ * too. Anything else it may never read, as an inner condition or a branch of `?:`, or only after code has run: that has
+ * to be a name with a value, since a `let` may be in its temporal dead zone and an array `undefined`.
  */
 function boundsOfNest(stmt: ts.ForStatement): readonly CheckedName[] {
   const bounds: CheckedName[] = [];
   for (const loop of loopsIn(stmt)) {
     if (!loop.condition || detectI32LoopVar(loop)) continue;
-    const visit = (node: ts.Node): void => {
+    let isReadFirst = loop === stmt;
+    const visit = (expression: ts.Expression): void => {
+      const node = skipOuterExpressions(expression);
+      if (ts.isBinaryExpression(node)) {
+        const { kind } = node.operatorToken;
+        if (BOUND_OPERATORS.has(kind) || isBitwiseOperator(kind)) {
+          visit(node.left);
+          visit(node.right);
+          return;
+        }
+      }
+      if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken) {
+        visit(node.operand);
+        return;
+      }
+      if (ts.isNumericLiteral(node)) return;
       const length =
         ts.isPropertyAccessExpression(node) && node.name.text === "length" && ts.isIdentifier(node.expression)
           ? node
           : undefined;
       const name = length ? (length.expression as ts.Identifier) : node;
-      const binding = ts.isIdentifier(name) ? bindingHeldIn(name, stmt) : undefined;
-      const isKnown = bounds.some((bound) => bound.binding === binding && !bound.length === !length);
-      if (binding && !isKnown && !isInside(binding, stmt) && (!length || loop === stmt)) {
-        bounds.push({ name: name as ts.Identifier, binding, length });
+      if (!ts.isIdentifier(name)) {
+        isReadFirst = false;
+        return;
       }
-      if (!length) forEachChild(node, visit);
+      const binding = bindingHeldIn(name, stmt);
+      if (!binding || isInside(binding, stmt)) return;
+      const isKnown = bounds.some((bound) => bound.binding === binding && !bound.length === !length);
+      if (!isKnown && (isReadFirst || (!length && isInitializedAt(binding, stmt)))) {
+        bounds.push({ name, binding, length });
+      }
     };
     visit(loop.condition);
   }

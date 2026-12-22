@@ -265,16 +265,28 @@ export function resolvesToSourceBinding(identifier: ts.Identifier): boolean {
   return bindingScope(identifier, false) !== undefined;
 }
 
+const lexicalDeclarators = new WeakMap<ts.Node, ReadonlyMap<string, ts.VariableDeclaration>>();
+
 /** The `let` or `const` declaration `identifier` names, when a declarator binds that name by itself. */
 export function lexicalVariableDeclarationOf(identifier: ts.Identifier): ts.VariableDeclaration | undefined {
   const scope = bindingScope(identifier, false);
-  for (const declaration of scope ? lexicalDeclarations(scope) : []) {
+  if (!scope) return undefined;
+  let declarators = lexicalDeclarators.get(scope);
+  if (!declarators) lexicalDeclarators.set(scope, (declarators = lexicalDeclaratorsIn(scope)));
+  return declarators.get(identifier.text);
+}
+
+function lexicalDeclaratorsIn(scope: ts.Node): ReadonlyMap<string, ts.VariableDeclaration> {
+  const declarators = new Map<string, ts.VariableDeclaration>();
+  for (const declaration of lexicalDeclarations(scope)) {
     const list = ts.isVariableStatement(declaration) ? declaration.declarationList : declaration;
     if (!ts.isVariableDeclarationList(list) || isVarList(list)) continue;
-    for (const declarator of list.declarations)
-      if (ts.isIdentifier(declarator.name) && declarator.name.text === identifier.text) return declarator;
+    for (const declarator of list.declarations) {
+      const { name } = declarator;
+      if (ts.isIdentifier(name) && !declarators.has(name.text)) declarators.set(name.text, declarator);
+    }
   }
-  return undefined;
+  return declarators;
 }
 
 /** A binding, the scope that has it, and what may store into it besides its declaration: `undefined` for anything. */
@@ -327,7 +339,24 @@ export function bindingHeldIn(identifier: ts.Identifier, region: ts.Node): ts.No
     while (at && at !== scope && at !== region && !isFunctionScopeBoundary(at) && !ts.isClassLike(at)) at = at.parent;
     return at === scope;
   };
-  return stores.length === 0 || (isInScopeItself(region.parent) && stores.every(isInScopeItself)) ? binding : undefined;
+  // A generator that `region` resumes may run the declaration of its `var` once more.
+  const declaresOnce = !(scope as Partial<ts.FunctionLikeDeclaration>).asteriskToken || !isVarDeclarator(binding);
+  if (stores.length === 0 && declaresOnce) return binding;
+  return isInScopeItself(region.parent) && stores.every(isInScopeItself) ? binding : undefined;
+}
+
+function isVarDeclarator({ parent }: ts.Node): boolean {
+  return ts.isVariableDeclarationList(parent) && isVarList(parent);
+}
+
+/** Whether `binding` (see {@link bindingOf}) has its value whenever `node` runs, so that a read cannot throw. */
+export function isInitializedAt(binding: ts.Node, node: ts.Node): boolean {
+  if (!ts.isVariableDeclaration(binding) || isVarDeclarator(binding)) return true;
+  if (binding.end > node.pos) return false;
+  // Below the scope they share, the source is in the order it runs in, but for hoisted functions and `switch` clauses.
+  let at = node.parent;
+  for (; at.pos > binding.pos || at.end < binding.end; at = at.parent) if (ts.isFunctionDeclaration(at)) return false;
+  return !ts.isCaseBlock(at);
 }
 
 /** The parameter `name` of the function `scope`, or else its first `var` declarator of that name with a value. */
@@ -335,12 +364,44 @@ function variableOfFunction(scope: ts.Node, name: string): ts.Node | undefined {
   if (!isFunctionScopeBoundary(scope)) return undefined;
   const isNamed = (binding: ts.BindingName): boolean => ts.isIdentifier(binding) && binding.text === name;
   const { parameters } = scope as ts.SignatureDeclaration;
-  const declarator = (node: ts.Node): ts.Node | undefined => {
-    if (node !== scope && isFunctionScopeBoundary(node)) return undefined;
-    const declarations = ts.isVariableDeclarationList(node) && isVarList(node) ? node.declarations : [];
-    return declarations.find((v) => v.initializer && isNamed(v.name)) ?? forEachChild(node, declarator);
+  return (
+    parameters.find((parameter) => !parameter.dotDotDotToken && isNamed(parameter.name)) ??
+    storesOf(scope).variables.get(name)
+  );
+}
+
+/** By name: every store in a scope, with the name it writes to, and the first `var` declarator with a value. */
+interface ScopeStores {
+  readonly stores: ReadonlyMap<string, readonly { readonly node: ts.Node; readonly target?: ts.Identifier }[]>;
+  readonly variables: ReadonlyMap<string, ts.VariableDeclaration>;
+}
+
+const scopeStores = new WeakMap<ts.Node, ScopeStores>();
+
+/** Walks `scope` once for all of its names. */
+function storesOf(scope: ts.Node): ScopeStores {
+  const known = scopeStores.get(scope);
+  if (known) return known;
+  const stores = new Map<string, { node: ts.Node; target?: ts.Identifier }[]>();
+  const variables = new Map<string, ts.VariableDeclaration>();
+  const add = (name: string, node: ts.Node, target?: ts.Identifier): void => {
+    const found = stores.get(name);
+    if (found) found.push({ node, target });
+    else stores.set(name, [{ node, target }]);
   };
-  return parameters.find((parameter) => !parameter.dotDotDotToken && isNamed(parameter.name)) ?? declarator(scope);
+  const visit = (node: ts.Node, nested: boolean): void => {
+    if (ts.isFunctionDeclaration(node) && node !== scope && node.name) add(node.name.text, node);
+    for (const { target } of identifierWritesOf(node)) add(target.text, node, target);
+    if (!nested && ts.isVariableDeclaration(node) && node.initializer && isVarDeclarator(node)) {
+      if (ts.isIdentifier(node.name) && !variables.has(node.name.text)) variables.set(node.name.text, node);
+    }
+    const isNested = nested || (node !== scope && isFunctionScopeBoundary(node));
+    forEachChild(node, (child) => visit(child, isNested));
+  };
+  visit(scope, false);
+  const all = { stores, variables };
+  scopeStores.set(scope, all);
+  return all;
 }
 
 /** What in `scope` but `declaration` stores into its `name`; `undefined` where `eval`, `with` or `arguments[0]` may. */
@@ -348,18 +409,10 @@ function storesInto(scope: ts.Node, name: string, declaration: ts.Node): readonl
   if (hasDynamicScope(scope)) return undefined;
   if (isFunctionScopeBoundary(scope) && ownArgumentsObjectUse(scope as ts.SignatureDeclaration) !== "none")
     return undefined;
-  const stores: ts.Node[] = [];
-  const visit = (node: ts.Node): void => {
-    if (
-      (ts.isFunctionDeclaration(node) && node !== scope && node.name?.text === name) ||
-      (node !== declaration &&
-        identifierWritesOf(node).some(({ target }) => target.text === name && !bindsBelow(target, scope)))
-    )
-      stores.push(node);
-    forEachChild(node, visit);
-  };
-  visit(scope);
-  return stores;
+  const found = storesOf(scope).stores.get(name) ?? [];
+  return found
+    .filter(({ node, target }) => !target || (node !== declaration && !bindsBelow(target, scope)))
+    .map(({ node }) => node);
 }
 
 /**
