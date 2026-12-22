@@ -377,6 +377,7 @@ export function dynamicJsonStringify(
   instr: Extract<IrInstr, { kind: "dyn.json_stringify" }>,
 ): IrInstr[] {
   if (namesUnheldSymbol(b.program.objects)) gap(`${METHOD} in a program that names 'Symbol'`);
+  b.kinds.learn(instr.result!, SERIALIZED);
   const { key, stack, instrs } = root(b);
   return [...instrs, serialize(instr, instr.value, key, { stack }, instr.result!)];
 }

@@ -415,8 +415,8 @@ export function functionObjectDynamicValue(
 }
 
 /**
- * The operand of a built-in call from-ast intercepts, on the dynamic carrier. The selector of the ordinary pipeline
- * admits only one that lowers to it; the Prepared path, which has none, converts any other as a call's argument.
+ * The operand of a built-in call from-ast intercepts, on the dynamic carrier. The Prepared path converts any other one as
+ * a call's argument; the ordinary pipeline withdraws the function, as legacy has the typed form.
  */
 export function interceptedOperand(
   value: IrValueId,
