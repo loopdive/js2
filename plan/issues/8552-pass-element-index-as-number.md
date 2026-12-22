@@ -1,10 +1,11 @@
 ---
 id: 8552
 title: "IR: pass the index of an array element as a number down to the runtime"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 complexity: L
@@ -62,3 +63,80 @@ Five contracts take the index as an f64, an integral Number from 0 to 2^53 - 1 (
 Correct: results are the same as before for every receiver and every index, on both backends, compared with JavaScript
 itself. Quality: one builder for the five bodies, one digit loop, no second variant of an array step, no text key formed in
 an array algorithm.
+
+## Result
+
+2026-12-22, Node 25.9.0, Apple silicon, machine under load. Before is e8555e1392.
+
+**Correct**
+
+- `tests/issue-8552-pass-element-index-as-number.test.ts` compares both backends with JavaScript: 22 keys (0, 15, 16, 2^31,
+  2^32 - 2, 2^32 - 1, 2^32, 2^53 - 1, 2^53, -0, 1.5, -1, NaN, Infinity and eight texts such as `"01"`, `"1.0"`, `"-0"`) on nine
+  kinds of object, constant keys, proxies, and the algorithms of Array.prototype up to 2^53 - 1.
+- 111 related test files: 74 rows fail, the same 74 as before the change.
+- `scripts/prepared-backend-parity.mts`: 805 programs, 764 behave the same, 41 refused by both, 0 different, as before.
+- Acorn: 23/23 files and 2/2 API cases on both backends.
+
+Two answers changed, both to what JavaScript answers:
+
+- `k in a` with a missing index was a run-time abort. An index never names a built-in member, so the answer is `false`.
+- A TypedArray made from an iterable wrote its list of values with Set, so a setter on Array.prototype was called. It
+  defines them now.
+
+**Size** (bytes, without `wasm-opt`)
+
+| Module | WasmGC before | after | Linear before | after |
+|---|---|---|---|---|
+| Acorn | 2,979,437 | 2,970,857 | 4,206,957 | 4,140,562 |
+| the 24 benchmarks | | 0.0 to +1.2 % | | -0.6 to +0.9 % |
+| the 24 benchmarks after `-O3` | | -0.2 to +0.7 % | | -0.9 to +0.5 % |
+
+The test for an integer index is one comparison at the access, so no shared function was needed.
+
+**Time** (ms of thread CPU per run, before and after in turns, median; `array/forEach`, `find`, `indexOf`, `map-filter`, `reverse`
+and `mixed/sieve` on WasmGC each in a process of its own)
+
+| Program | WasmGC before | after | Linear before | after |
+|---|---|---|---|---|
+| Acorn parses itself | 42.9 | 42.7 | 36.9 | 37.1 |
+| `array/find` | 41.3 | 38.9 | 24.7 | 27.2 |
+| `array/forEach` | 2.72 | 2.78 | 2.11 | 2.23 |
+| `array/indexOf` | 508 | 554 | 319 | 400 |
+| `array/map-filter` | 7.07 | 7.39 | 5.27 | 5.66 |
+| `array/push-pop` | 44.731 | 46.884 | 34.995 | 35.127 |
+| `array/reduce` | 54.094 | 51.198 | 38.840 | 41.370 |
+| `array/reverse` | 2321 | 2538 | 1721 | 2063 |
+| `array/slice` | 7.036 | 7.436 | 6.713 | 7.220 |
+| `array/sort-i32` | 55.848 | 48.162 | 38.599 | 40.724 |
+| `mixed/csv-parse` | 2.696 | 2.541 | 3.206 | 3.149 |
+| `mixed/fibonacci` | 0.537 | 0.564 | 0.631 | 0.607 |
+| `mixed/matrix-multiply` | 16.087 | 16.689 | 14.114 | 14.620 |
+| `mixed/sieve` | 112.4 | 110.4 | 79.075 | 78.278 |
+| `mixed/text-search` | 1.844 | 1.670 | 1.467 | 1.250 |
+| `string/case-convert` | 0.230 | 0.202 | 0.244 | 0.223 |
+| `string/concat-long` | 0.014 | 0.013 | 0.009 | 0.009 |
+| `string/concat-short` | 0.038 | 0.036 | 0.049 | 0.050 |
+| `string/includes` | 0.034 | 0.032 | 0.029 | 0.030 |
+| `string/indexOf` | 0.040 | 0.038 | 0.037 | 0.039 |
+| `string/replace` | 0.166 | 0.142 | 0.171 | 0.155 |
+| `string/split` | 4.295 | 3.956 | 5.632 | 5.398 |
+| `string/startsWith-endsWith` | 0.808 | 0.578 | 0.665 | 0.456 |
+| `string/substring` | 0.863 | 0.864 | 0.912 | 0.910 |
+| `string/trim` | 0.519 | 0.338 | 0.573 | 0.398 |
+
+- **Slower until #8536:** an algorithm that asks HasProperty and then Get formed the text of the index once for both. Now each
+  operation forms its own: two texts instead of one per element in `indexOf`, three instead of two in `map`, six instead
+  of two per pair in `reverse`. The fast arm of #8536 forms none for an array.
+- Remembering the last key in a global would save the second text, but a global that holds a new string keeps the memory of
+  the whole call in linear memory (#8513).
+- `string/trim` and `string/startsWith-endsWith` read a string from an array and call a method on it. They need about 30 % less
+  on both backends. The profile shows less time in the [[Get]] of the method; why is not known, so do not count on it.
+
+## Left on text keys
+
+- Object literals with a numeric key, `Object.defineProperty(a, i)`, `hasOwnProperty(i)` and `Reflect.get` with another
+  receiver.
+- A primitive's element that is not its own (`"abc"[7]`): the primitive is the receiver, so the index operation does not fit.
+- A missing `arguments[i]` asks Object.prototype by the text.
+- An element of a TypedArray at an index with more than 15 digits is a run-time abort, as before: its general operation gets
+  the text.
