@@ -73,7 +73,7 @@ Object.prototype.toString of an heir of %IteratorPrototype% still ends at the na
 - `reachesIteratorPrototype`: the helpers and the two getters are callable built-ins only where the source may hold an
   iterator object (a generator, `keys` / `values` / `entries`, `Symbol.iterator`). `new Set([1, 2]).forEach(f)` held
   Iterator.prototype.forEach by its name alone: 90,567 → 93,656 bytes before, 91,345 now.
-- **Size.** What remains is 780 to 900 bytes in each program that holds an iterator family, for %Iterator% and the two
+- **Size.** What remains is 788 to 940 bytes in each program that holds an iterator family, for %Iterator% and the two
   getters: Set for-of 86,643 → 87,425, Map for-of 88,603 → 89,383, generator for-of 61,356 → 62,254. An array for-of
   holds none of them.
 - The loop owns its stop flag (`forEachIteratorValue`'s `stop`) and the close after it.
