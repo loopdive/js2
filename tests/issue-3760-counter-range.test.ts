@@ -156,6 +156,14 @@ describe("#3760 the range of a for counter", () => {
        export function run(): number { return f(2, false) * 1000 + f(1, true); }`,
       5018,
     ],
+    [
+      "the error of an operand in front of the length of a string that is not there",
+      `const b: number[] = [1, 2, 3, 4]; const q: any = { valueOf() { throw new Error("x"); } };
+       function f(t: string | undefined): number { let s = 0;
+         try { for (let i = 0; i < (q >> 3) + t!.length; i++) s += b[i]; } catch (e) { s = 7; } return s; }
+       export function run(): number { return f(["ab"][Number("5")]); }`,
+      7,
+    ],
   ])("keeps %s", async (_, source, expected) => {
     for (const options of [{}, { experimentalIR: false } as const]) {
       const module = new WebAssembly.Module((await ordinary(source, options)).binary as BufferSource);
@@ -180,6 +188,7 @@ describe("#3760 the range of a for counter", () => {
     const count = async (body: string): Promise<number> => (await loopsOf(body, options)).count;
     expect(await count("for (let i = 0; i < n; i++) s += a[i];")).toBe(2);
     expect(await count("for (let i = 0; i < a.length; i++) a[i] = a[i] * 2;")).toBe(2);
+    expect(await count("for (let i = 0; i < (n >> 2) + a.length; i++) s += a[i];")).toBe(2);
     expect(await count("for (let i = 0; i < n; i++) s += i;")).toBe(1);
     expect(await count("for (let i = 0; i < 9; i++) s += a[i];")).toBe(1);
     expect(await count("for (let i = 0; i < a.length; i++) { a.push(i); if (i > 9) break; }")).toBe(1);
@@ -250,6 +259,17 @@ describe("#3760 the range of a for counter", () => {
   ])("asks once for each of many %s", (_, source, range) => {
     const file = ts.createSourceFile("t.ts", source, ts.ScriptTarget.Latest, true);
     expect(detectI32LoopVar(file.statements.at(-1) as ts.ForStatement) ?? undefined).toBe(range);
+  });
+
+  it("gives up on a long chain of constants before the stack ends", () => {
+    const chain = `const c0 = 1; ${list(9000, (k) => `const c${k + 1} = c${k} - 1;`, " ")}`;
+    const file = ts.createSourceFile(
+      "t.ts",
+      `${chain} for (let i = 0; i < c9000; i++) use(i);`,
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    expect(detectI32LoopVar(file.statements.at(-1) as ts.ForStatement)).toBeNull();
   });
 
   const huge = list(20, () => "9007199254740991", " * ");

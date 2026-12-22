@@ -138,18 +138,26 @@ for (let i = 0; i < n; i += 500000000) {} // never ends for n = 3e9
      to 150 syntax nodes each and 200 in one function. Everything else keeps one copy. No loop is emitted more than twice:
      a copy is not split again, and a loop stays whole around one that needs a check of its own.
    - *What is checked*: Numbers, and the `length` of an array of numbers or a string in the loop's own condition. Nothing
-     may store into their names while the loop runs; before and after it is fine. An array counts only if the loop cannot raise a `length`: it holds nothing but numbers, strings and
-     operators, and stores elements at its counters alone.
+     may store into their names while the loop runs; before and after it is fine. An array counts only if the loop cannot
+     raise a `length`: it holds nothing but numbers, strings and operators, and stores elements at its counters alone.
+   - *What the check may read*: it must not fail where the loop does not. The loop itself reads at once what its own
+     condition reads first. A branch of `?:`, an inner condition and what follows a call may never be read: from there only
+     a name that surely has a value counts, since a `let` may be in its temporal dead zone (`isInitializedAt`) and a string
+     may be missing. In front of a `length` stand only literals, the counter and Numbers the check reads too: any other
+     operand may throw or run code when it becomes a Number.
    - The IR lowers the copies in `src/ir/control-flow/checked-counter-loop.ts`, the legacy path in
      `src/codegen/statements/checked-counter-loop.ts`.
    - A Number counter that starts at an integer and steps by integers always is one. Reading `a[i]` with it needs no test
-     for a fraction (`readsAtInteger`).
+     for a fraction (`readsAtInteger`), nor does a sum or product of such counters that stays finite: `x - x` is NaN for
+     an infinite `x`.
 4. **What a check proves holds inside its loop only.** A local declared outside may still hold what an earlier run of the
    general copy stored, so only locals declared in the loop gain int32 storage or an int32 name from the check.
-5. **Consumers.** The other analyses that kept their own lists of counter names ask the shared proof
+5. **Compile time.** The proof asks for each expression once per check (`StaticIntegerRangeContext.known`), and a scope is
+   walked once for the stores into all of its names. Without that, `i < (a ^ b ^ c …)` doubled the time per operand.
+   A proof goes 500 levels deep, so a chain of a thousand constants does not use up the stack.
+6. **Consumers.** The other analyses that kept their own lists of counter names ask the shared proof
    (`i32-coerced-locals.ts`, `i32-pure-bitwise.ts`, `array-element-typing.ts`).
-
-6. **Older range of a counter as a bound.** `static-numeric-range.ts` took `i` for at most 4 in `i < 5` although the body
+7. **Older range of a counter as a bound.** `static-numeric-range.ts` took `i` for at most 4 in `i < 5` although the body
    stored into `i` by destructuring, a `for (i of …)` head or a direct `eval`, and also after the loop of a `var`. The scan
    `loopBodyMutatesIndexOrArray` now sees every store, and the range holds in the loop body only.
 

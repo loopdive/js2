@@ -24,6 +24,10 @@ export function staticIntegerRange(
   return staticIntegerRangeInner(ctx, expression, new Set());
 }
 
+/** How deep a proof goes, through names too: a chain of a thousand constants would use up the stack. */
+const MAX_DEPTH = 500;
+let depth = 0;
+
 function staticIntegerRangeInner(
   ctx: StaticIntegerRangeContext,
   expression: ts.Expression,
@@ -31,7 +35,13 @@ function staticIntegerRangeInner(
 ): StaticIntegerRange | undefined {
   let range = ctx.known?.get(expression);
   if (range === undefined) {
-    range = provenIntegerRange(ctx, expression, visiting) ?? ctx.otherRange?.(expression) ?? null;
+    if (depth === MAX_DEPTH) return undefined;
+    depth++;
+    try {
+      range = provenIntegerRange(ctx, expression, visiting) ?? ctx.otherRange?.(expression) ?? null;
+    } finally {
+      depth--;
+    }
     ctx.known?.set(expression, range);
   }
   return range ?? undefined;

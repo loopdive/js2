@@ -26,6 +26,7 @@ const MAX_COPIED_NODES = 200;
  * of `numbers`, or a `string`.
  */
 export type NameKind = "number" | "scalar" | "numbers" | "string" | undefined;
+type KindOf = (name: ts.Identifier) => NameKind;
 
 /** A name that bounds a loop, by its Number or by its `length`. */
 export interface CheckedName {
@@ -42,18 +43,12 @@ export interface CounterCheck {
 }
 
 /** The check in front of `stmt`, for a loop that may be emitted twice and gains an int32 counter by it. */
-export function counterCheckOf(
-  stmt: ts.ForStatement,
-  kindOf: (name: ts.Identifier) => NameKind,
-): CounterCheck | undefined {
+export function counterCheckOf(stmt: ts.ForStatement, kindOf: KindOf): CounterCheck | undefined {
   if (!isPlanned(stmt)) return undefined;
-  const known = boundsOfNest(stmt).filter(({ name, length }) => {
-    const kind = kindOf(name);
-    return length ? kind === "numbers" || kind === "string" : kind === "number";
-  });
-  const isArrayLength = ({ name, length }: CheckedName): boolean => !!length && kindOf(name) === "numbers";
-  const mayGrow = known.some(isArrayLength) && !keepsLengths(stmt, checkOf(stmt, known), kindOf);
-  const bounds = mayGrow ? known.filter((bound) => !isArrayLength(bound)) : known;
+  let bounds = boundsOfNest(stmt, kindOf);
+  const isArray = (name: ts.Identifier): boolean => kindOf(name) === "numbers";
+  if (bounds.some(({ name, length }) => length && isArray(name)) && !keepsLengths(stmt, checkOf(stmt, bounds), kindOf))
+    bounds = boundsOfNest(stmt, (name) => (isArray(name) ? undefined : kindOf(name)));
   const checked = checkOf(stmt, bounds);
   return gainsCounters(stmt, checked) ? { checked, bounds } : undefined;
 }
@@ -177,14 +172,21 @@ const BOUND_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
 
 /**
  * What the check in front of `stmt` may compare: the names from outside that bound a loop in it, and each `length` in
- * its own condition.
+ * its own condition. Without `kindOf`, what it may compare if every name has the right kind.
  *
  * The check must not fail where the loop does not. What the loop's own condition reads first, the loop reads at once
  * too. Anything else it may never read, as an inner condition or a branch of `?:`, or only after code has run: that has
- * to be a name with a value, since a `let` may be in its temporal dead zone and an array `undefined`.
+ * to be a name with a value, since a `let` may be in its temporal dead zone and an array `undefined`. Code also runs
+ * when an operand becomes a Number, and may throw, so only literals, the counter and what the check reads too come first.
  */
-function boundsOfNest(stmt: ts.ForStatement): readonly CheckedName[] {
+function boundsOfNest(stmt: ts.ForStatement, kindOf?: KindOf): readonly CheckedName[] {
+  const counters = headNames(stmt);
   const bounds: CheckedName[] = [];
+  const isChecked = (name: ts.Identifier, ofLength: boolean): boolean => {
+    if (!kindOf) return true;
+    const kind = kindOf(name);
+    return ofLength ? kind === "numbers" || kind === "string" : kind === "number";
+  };
   for (const loop of loopsIn(stmt)) {
     if (!loop.condition || detectI32LoopVar(loop)) continue;
     let isReadFirst = loop === stmt;
@@ -208,12 +210,11 @@ function boundsOfNest(stmt: ts.ForStatement): readonly CheckedName[] {
           ? node
           : undefined;
       const name = length ? (length.expression as ts.Identifier) : node;
-      if (!ts.isIdentifier(name)) {
-        isReadFirst = false;
+      const binding = ts.isIdentifier(name) ? bindingHeldIn(name, stmt) : undefined;
+      if (!ts.isIdentifier(name) || !binding || isInside(binding, stmt) || !isChecked(name, !!length)) {
+        isReadFirst &&= ts.isIdentifier(node) && counters.includes(node.text);
         return;
       }
-      const binding = bindingHeldIn(name, stmt);
-      if (!binding || isInside(binding, stmt)) return;
       const isKnown = bounds.some((bound) => bound.binding === binding && !bound.length === !length);
       if (!isKnown && (isReadFirst || (!length && isInitializedAt(binding, stmt)))) {
         bounds.push({ name, binding, length });
@@ -258,11 +259,7 @@ const PLAIN_SYNTAX: ReadonlySet<ts.SyntaxKind> = new Set([
  * numbers, strings and what it computes from them take part, so no operator calls a method. And it stores elements by a
  * counter alone that stays below {@link MAX_CHECKED_BOUND}, which no store at that index takes a `length` past.
  */
-function keepsLengths(
-  stmt: ts.ForStatement,
-  checked: CheckedBounds,
-  kindOf: (name: ts.Identifier) => NameKind,
-): boolean {
+function keepsLengths(stmt: ts.ForStatement, checked: CheckedBounds, kindOf: KindOf): boolean {
   const kindOutside = (node: ts.Expression): NameKind =>
     ts.isIdentifier(node) && !isDeclaredInside(node, stmt) ? kindOf(node) : undefined;
   const hasElements = (receiver: ts.Expression): boolean => {
