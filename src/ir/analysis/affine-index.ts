@@ -21,29 +21,44 @@ export interface SlotFacts {
   readonly ssa: SlotSsa;
 }
 
-/** The form of `value`, or `undefined` when `termOf` knows no term for a value the form would have to name. */
-export function affineOf(
-  value: IrValueId,
-  facts: SlotFacts,
+/** How many definitions a form looks through. An index takes a handful; what lies deeper stays a term. */
+const MAX_DEPTH = 100;
+
+/**
+ * Answers the form of a value, or `undefined` when `termOf` knows no term for a value the form would have to name. Each
+ * value is looked into once: `p = p + p` over and over would double the work with every step.
+ */
+export function affineForms(
+  { defs, ssa }: SlotFacts,
   termOf: (value: IrValueId) => AffineTerm | undefined,
-): Affine | undefined {
-  const formOf = (operand: IrValueId): Affine | undefined => affineOf(operand, facts, termOf);
-  const def = facts.defs.get(value);
-  if (def?.kind === "const" && def.value.kind === "i32") return { constant: def.value.value, terms: new Map() };
-  if (def?.kind === "slot.read") {
-    const seen = facts.ssa.reaching.get(value);
-    if (seen?.kind === "write") return formOf(seen.write.value);
-  }
-  if (def?.kind === "binary" && (def.op === "i32.add" || def.op === "i32.sub" || def.op === "i32.mul")) {
-    const lhs = formOf(def.lhs);
-    const rhs = formOf(def.rhs);
-    if (!lhs || !rhs) return undefined;
-    if (def.op !== "i32.mul") return addScaled(lhs, rhs, def.op === "i32.add" ? 1 : -1);
-    if (lhs.terms.size === 0) return addScaled(ZERO, rhs, lhs.constant);
-    if (rhs.terms.size === 0) return addScaled(ZERO, lhs, rhs.constant);
-  }
-  const term = termOf(value);
-  return term === undefined ? undefined : { constant: 0, terms: new Map([[term, 1]]) };
+): (value: IrValueId) => Affine | undefined {
+  const forms = new Map<IrValueId, Affine | undefined>();
+  const asTerm = (value: IrValueId): Affine | undefined => {
+    const term = termOf(value);
+    return term === undefined ? undefined : { constant: 0, terms: new Map([[term, 1]]) };
+  };
+  const lookInto = (value: IrValueId, depth: number): Affine | undefined => {
+    const def = defs.get(value);
+    if (def?.kind === "const" && def.value.kind === "i32") return { constant: def.value.value, terms: new Map() };
+    if (def?.kind === "slot.read") {
+      const seen = ssa.reaching.get(value);
+      if (seen?.kind === "write") return formOf(seen.write.value, depth + 1);
+    }
+    if (def?.kind === "binary" && (def.op === "i32.add" || def.op === "i32.sub" || def.op === "i32.mul")) {
+      const lhs = formOf(def.lhs, depth + 1);
+      const rhs = formOf(def.rhs, depth + 1);
+      if (!lhs || !rhs) return undefined;
+      if (def.op !== "i32.mul") return addScaled(lhs, rhs, def.op === "i32.add" ? 1 : -1);
+      if (lhs.terms.size === 0) return addScaled(ZERO, rhs, lhs.constant);
+      if (rhs.terms.size === 0) return addScaled(ZERO, lhs, rhs.constant);
+    }
+    return asTerm(value);
+  };
+  const formOf = (value: IrValueId, depth: number): Affine | undefined => {
+    if (!forms.has(value)) forms.set(value, depth > MAX_DEPTH ? asTerm(value) : lookInto(value, depth));
+    return forms.get(value);
+  };
+  return (value) => formOf(value, 0);
 }
 
 const ZERO: Affine = { constant: 0, terms: new Map() };

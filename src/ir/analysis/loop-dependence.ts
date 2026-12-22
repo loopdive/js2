@@ -13,7 +13,7 @@ import {
   type IrInstrVecSet,
   type IrValueId,
 } from "../core/nodes.js";
-import { addScaled, type Affine, affineOf, type AffineTerm, type SlotFacts } from "./affine-index.js";
+import { addScaled, type Affine, affineForms, type AffineTerm, type SlotFacts } from "./affine-index.js";
 import { type CountedLoop, countedLoopOf } from "./counted-loop.js";
 import type { SlotDef } from "./slot-ssa.js";
 
@@ -73,7 +73,7 @@ export function jammableNest(outer: IrInstrForLoop, copies: number, facts: SlotF
   const nest: Nest = { outer, inner, counter, innerCounter: countedLoopOf(inner, facts), written, facts };
   if (!consistsOfJammable(nest) || !slotsStartAfresh(nest)) return undefined;
   const variance = varianceOf(nest);
-  if (inner.cond.some(variance.varies)) return undefined;
+  if (!runsAlike(inner, variance.varies)) return undefined;
   if (!lastCopyDecides(variance.ownSlots, nest)) return undefined;
   const accesses = accessesOf(nest);
   const jammable = elementsAreApart(accesses, copies, nest) && isWorthwhile(accesses, variance.ownSlots, nest);
@@ -102,6 +102,14 @@ function consistsOfJammable({ outer, inner, counter }: Nest): boolean {
   const tested = new Set(outer.cond.map((instr) => instr.result));
   const usesTest = outer.body.some((instr) => collectUses(instr, { deep: true }).some((value) => tested.has(value)));
   return known && counts && !usesTest && size <= MAX_INSTRUCTIONS;
+}
+
+/**
+ * The inner loop runs equally often in every iteration of the outer one. A condition computed in front of it
+ * (`for (; go; )`) stays outside: such a loop never runs or never ends.
+ */
+function runsAlike({ cond, condValue }: IrInstrForLoop, varies: (instr: IrInstr) => boolean): boolean {
+  return cond.some((instr) => instr.result === condValue) && !cond.some(varies);
 }
 
 /** Every slot the nest writes is written before it is read, in each iteration of the outer loop. */
@@ -145,12 +153,11 @@ function lastCopyDecides(ownSlots: ReadonlySet<number>, { outer, inner, facts }:
   });
 }
 
-/** What depends on the outer counter, through an operand or through a slot. A store is made in every iteration. */
+/** What depends on the outer counter, through an operand or through a slot. */
 function varianceOf({ outer, inner, counter }: Nest): Pick<JammableNest, "ownSlots" | "varies"> {
   const values = new Set<IrValueId>();
   const ownSlots = new Set<number>();
   const varies = (instr: IrInstr): boolean => {
-    if (instr.kind === "vec.set") return true;
     if (instr.kind === "slot.read" && instr.slotIndex === counter.slot) return true;
     if ((instr.kind === "slot.read" || instr.kind === "slot.write") && ownSlots.has(instr.slotIndex)) return true;
     let nested = false;
@@ -208,14 +215,20 @@ function accessesOf({ outer, inner, counter, innerCounter, written, facts }: Nes
     const seen = ssa.reaching.get(vec);
     return seen?.kind === "write" ? allocationOf(seen.write.value) : undefined;
   };
+  const formOf = affineForms(facts, termOf);
   const accesses: VecAccess[] = [];
   for (const instr of outer.body) {
     const inInner = instr === inner;
     for (const part of inInner ? partsOf(inner) : [instr]) {
       forEachInstrDeep(part, (access) => {
         if (access.kind !== "vec.get" && access.kind !== "vec.set") return;
-        const index = affineOf(access.index, facts, termOf);
-        accesses.push({ instr: access, part, inInner, array: allocationOf(access.vec), index });
+        accesses.push({
+          instr: access,
+          part,
+          inInner,
+          array: allocationOf(access.vec),
+          index: formOf(access.index),
+        });
       });
     }
   }

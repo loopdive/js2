@@ -7,7 +7,7 @@
 import binaryen from "binaryen";
 import { describe, expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
-import { affineOf } from "../src/ir/analysis/affine-index.js";
+import { affineForms } from "../src/ir/analysis/affine-index.js";
 import { definitionsOf } from "../src/ir/analysis/induction.js";
 import { jammableNest } from "../src/ir/analysis/loop-dependence.js";
 import { slotSsaOf } from "../src/ir/analysis/slot-ssa.js";
@@ -82,6 +82,8 @@ const JAMMED: Record<string, string> = {
   "a local the inner loop leaves": `let found = 0; ${sum("s += a[i + k]; found = i * k;")} c[0] = found * 1;`,
   "a counter read after the loop": `let s = 0; let n = 0; for (n = 0; n < 21; n++) { s = n; for (let k = 0; k < 9; k++) s += a[k] * n; } c[0] = s * 1; c[1] = n * 1;`,
   "a length as the bound": sum("s += b[k] * d[i];", "d[i] = s;", "let i = 0; i < d.length; i++"),
+  "a test all iterations share around a store that differs": `let flag = 0; if (a.length > 5) flag = 1; ${sum("s += a[i + k]; if (flag > 0) s = s * 0.5;")}`,
+  "an index computed in many steps": `let p = 1; ${"p = (p + p) | 0; ".repeat(40)} ${sum("s += a[(i + k + p) | 0];")}`,
   "a local all iterations share, stored twice": `let f = 3; ${sum("f = k; s += f * i; f = 2; s += f * a[i];")} c[0] = f * 1;`,
 };
 
@@ -114,6 +116,12 @@ const LEFT_ALONE: Record<string, string> = {
   ),
   "a counter that may start close to the greatest int32": `let n = 0; if (a.length > 5) n = 2147483646; let s = 0; for (; n < 21; n++) { s = n; for (let k = 0; k < 9; k++) s += a[k] * n; } c[0] = s * 1; c[1] = n * 1;`,
   "a counter that starts past every length": `let s = 0; for (let n = 2147483646; n < a.length; n++) { s = n; for (let k = 0; k < 9; k++) s += a[k] * n; } c[0] = s * 1;`,
+  "an inner loop whose condition is computed in front of the nest": `const go = a.length < 0; ${sum("s += a[i + k];").replace("k < 9", "go")}`,
+  "an inner loop whose condition each iteration computes in front of it": sum("s += a[i];").replace(
+    "for (let k = 0; k < 9;",
+    "const go = a[i] > 1e9; for (let k = 0; go;",
+  ),
+  "a local that only some iterations write, read behind a switch": `let g = 7; let r = 0; for (let n = 0; n < 3; n++) { ${sum("s += a[i + k];", "c[i] = s; if (i < 6) g = s;")} switch (n) { case 0: r = r + g; g = 1; break; default: r = r + g * 2; g = 3; } } c[0] = r * 1;`,
   "a break": sum("if (a[k] > -1) break; s += a[i + k];"),
   "a continue of the outer loop": sum("s += a[i + k];").replace("let s = 0;", "if (a[i] < 0) continue; let s = 0;"),
   "an array that grows": sum("s += a[i + k];", "c[i] = s; d.push(s);"),
@@ -153,16 +161,28 @@ const I32 = irVal({ kind: "i32" });
 const NUMBERS: IrType = { kind: "vec", elementType: F64, nullable: false };
 const identities = createTestIrFunctionIdentityFactory("issue-8394");
 
-/** What a hand-built nest puts where; `i` is the counter's slot, `tested` what the outer condition read from it,
- * `other` an array nothing else uses. */
+/** What a hand-built nest puts where; `i` and `k` are the slots of the counters, `tested` what the outer condition read
+ * from `i`, `other` an array nothing else uses. */
 interface Parts {
   readonly from?: "own array" | "any array";
+  /** The inner loop ends at the length of an array instead of at 4. */
+  readonly innerEnd?: "length";
+  /** What the outer update puts into `i`, instead of `i + 1`. */
+  readonly next?: (b: IrFunctionBuilder, i: number, k: number) => IrValueId;
+  readonly inInner?: (b: IrFunctionBuilder, i: number, k: number, other: IrValueId) => void;
   readonly update?: (b: IrFunctionBuilder, to: IrValueId, i: number) => void;
-  readonly after?: (b: IrFunctionBuilder, to: IrValueId, i: number, tested: IrValueId, other: IrValueId) => void;
+  readonly after?: (
+    b: IrFunctionBuilder,
+    to: IrValueId,
+    i: number,
+    tested: IrValueId,
+    other: IrValueId,
+    k: number,
+  ) => void;
 }
 
 /** `for (i = 0; i < 8; i++) { s = 0; for (k = 0; k < 4; k++) s = s + from[i + 1]; to[i] = s; <after> }` */
-function handBuilt({ from = "own array", update, after }: Parts) {
+function handBuilt({ from = "own array", innerEnd, next, inInner, update, after }: Parts) {
   const b = new IrFunctionBuilder(identities.next("nest"), [F64], true);
   const any = b.addParam("any", NUMBERS);
   b.openBlock();
@@ -173,31 +193,40 @@ function handBuilt({ from = "own array", update, after }: Parts) {
   const loaded = from === "own array" ? b.emitVecNewFixed([], F64, NUMBERS, 8) : any;
   const to = b.emitVecNewFixed([], F64, NUMBERS, 8);
   const other = b.emitVecNewFixed([], F64, NUMBERS, 8);
-  const next = (slot: number) => b.emitBinary("i32.add", b.emitSlotRead(slot), i32(1), I32);
-  const loop = (slot: number, end: number, body: (tested: IrValueId) => void, step = () => {}): void => {
+  const plusOne = (slot: number) => b.emitBinary("i32.add", b.emitSlotRead(slot), i32(1), I32);
+  const isBelow = (tested: IrValueId, end: number | "length"): IrValueId =>
+    end === "length"
+      ? b.emitBinary("f64.lt", b.emitUnary("f64.convert_i32_s", tested, F64), b.emitVecLen(loaded), I32)
+      : b.emitBinary("i32.lt_s", tested, i32(end), I32);
+  const loop = (
+    slot: number,
+    end: number | "length",
+    body: (tested: IrValueId) => void,
+    step = () => b.emitSlotWrite(slot, plusOne(slot)),
+  ): void => {
     b.emitSlotWrite(slot, i32(0));
     let tested!: IrValueId;
     let condValue!: IrValueId;
     const cond = b.collectBodyInstrs(() => {
       tested = b.emitSlotRead(slot);
-      condValue = b.emitBinary("i32.lt_s", tested, i32(end), I32);
+      condValue = isBelow(tested, end);
     });
     const instrs = b.collectBodyInstrs(() => body(tested));
-    const update = b.collectBodyInstrs(() => {
-      step();
-      b.emitSlotWrite(slot, next(slot));
-    });
-    b.emitForLoop({ cond, condValue, body: instrs, update });
+    b.emitForLoop({ cond, condValue, body: instrs, update: b.collectBodyInstrs(step) });
   };
   const outer = (tested: IrValueId): void => {
     b.emitSlotWrite(s, b.emitConst({ kind: "f64", value: 0 }, F64));
-    loop(k, 4, () =>
-      b.emitSlotWrite(s, b.emitBinary("f64.add", b.emitSlotRead(s), b.emitVecGet(loaded, next(i), F64), F64)),
-    );
+    loop(k, innerEnd ?? 4, () => {
+      b.emitSlotWrite(s, b.emitBinary("f64.add", b.emitSlotRead(s), b.emitVecGet(loaded, plusOne(i), F64), F64));
+      inInner?.(b, i, k, other);
+    });
     b.emitVecSet(to, b.emitSlotRead(i), b.emitSlotRead(s));
-    after?.(b, to, i, tested, other);
+    after?.(b, to, i, tested, other, k);
   };
-  loop(i, 8, outer, () => update?.(b, to, i));
+  loop(i, 8, outer, () => {
+    update?.(b, to, i);
+    b.emitSlotWrite(i, next ? next(b, i, k) : plusOne(i));
+  });
   b.terminate({ kind: "return", values: [b.emitConst({ kind: "f64", value: 0 }, F64)] });
   const fn = b.finish();
   const nest = fn.blocks[0]!.instrs.find((instr): instr is IrInstrForLoop => instr.kind === "for.loop")!;
@@ -230,6 +259,58 @@ describe("#8394 the nest of hand-built IR", () => {
     ).toBe(false);
   });
 
+  it("is not jammable when the update stores an element behind a test", () => {
+    const update = (b: IrFunctionBuilder, to: IrValueId, i: number) => {
+      const stored = () => {
+        b.emitVecSet(to, b.emitSlotRead(i), zero(b));
+        return zero(b);
+      };
+      b.emitIfElseValue(b.emitSlotRead(i), stored, () => zero(b), F64);
+    };
+    expect(isJammable({ update })).toBe(false);
+  });
+
+  const plus = (b: IrFunctionBuilder, slot: number, value: number) =>
+    b.emitBinary("i32.add", b.emitSlotRead(slot), b.emitConst({ kind: "i32", value }, I32), I32);
+
+  it("is not jammable when the outer counter is not one", () => {
+    expect(isJammable({ next: (b, i) => plus(b, i, 2) })).toBe(true);
+    expect(isJammable({ next: (b, i) => plus(b, i, 0) })).toBe(false);
+    expect(isJammable({ next: (b, i) => plus(b, i, -1) })).toBe(false);
+    expect(isJammable({ next: (b, _, k) => plus(b, k, 1) })).toBe(false);
+    expect(isJammable({ update: (b, _, i) => b.emitSlotWrite(i, plus(b, i, 1)) })).toBe(false);
+  });
+
+  /** `other[i * perOuter + k * perInner]` */
+  const at = (b: IrFunctionBuilder, i: number, k: number, perOuter: number, perInner: number): IrValueId => {
+    const scaled = (slot: number, value: number) =>
+      b.emitBinary("i32.mul", b.emitSlotRead(slot), b.emitConst({ kind: "i32", value }, I32), I32);
+    return b.emitBinary("i32.add", scaled(i, perOuter), scaled(k, perInner), I32);
+  };
+  const stores =
+    (perOuter: number, perInner: number): Parts["inInner"] =>
+    (b, i, k, other) =>
+      b.emitVecSet(other, at(b, i, k, perOuter, perInner), zero(b));
+
+  it("counts the value the inner counter has after its loop", () => {
+    // `other[i * 4 + 4]` behind the inner loop is `other[(i + 1) * 4 + 0]` in the next iteration.
+    const inInner = stores(4, 1);
+    const after: Parts["after"] = (b, to, i, _, other, k) =>
+      b.emitVecSet(to, b.emitSlotRead(i), b.emitVecGet(other, at(b, i, k, 4, 1), F64));
+    expect(isJammable({ inInner, after })).toBe(false);
+    expect(isJammable({ inInner: stores(5, 1) })).toBe(true);
+  });
+
+  it("lets an inner counter without a known end reach every index", () => {
+    expect(isJammable({ inInner: stores(1000, 1) })).toBe(true);
+    expect(isJammable({ inInner: stores(1000, 1), innerEnd: "length" })).toBe(false);
+  });
+
+  it("compares indexes modulo 2^32", () => {
+    // `i * 2^30 + k * 3 * 2^29`: two steps of `k` pass 2^32 and land where one step of `i` back does.
+    expect(isJammable({ inInner: stores(2 ** 30, 3 * 2 ** 29) })).toBe(false);
+  });
+
   it("does not compare indexes through a slot whose value the nest decides", () => {
     // `at = 1; if (i) at = <moved>; other[i + at] = other[i + at];`: with 0 or 1 in `at`, two iterations may meet.
     const update =
@@ -257,7 +338,7 @@ describe("#8394 the nest of hand-built IR", () => {
         index = b.emitBinary("i32.sub", b.emitBinary("i32.add", wrapped, scaled, I32), three, I32);
       },
     });
-    const form = affineOf(index, facts, (value) => facts.ssa.reaching.get(value))!;
+    const form = affineForms(facts, (value) => facts.ssa.reaching.get(value))(index)!;
     expect([form.constant, ...form.terms.values()]).toEqual([-3, 3]);
   });
 });
