@@ -7,7 +7,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { POSITION, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, realmCall } from "./dynamic-realm-calls.js";
 import { methodAbort } from "./dynamic-regexp-test.js";
@@ -17,9 +17,6 @@ import { substitution } from "./get-substitution.js";
 import { appendText, emptyText } from "./slot-instrs.js";
 import { argumentText, holdsLiteral, substringText } from "./string-operands.js";
 import { positions, stringLength } from "./string-positions.js";
-
-/** The slot of an i32 position in a string. */
-const POSITION = { kind: "i32" } as const;
 
 /** ToString(this) and ToString(searchValue), each as a native string and as the carrier the realm's callables take. */
 interface Search {
