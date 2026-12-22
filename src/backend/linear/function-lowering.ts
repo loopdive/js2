@@ -23,6 +23,7 @@ import { canonicalNan, hostNumber } from "./value-code.js";
 
 export interface LoweredGlobal {
   readonly type: ValType;
+  readonly mutable: boolean;
   /** Reads the global; an immutable one is its value. */
   readonly read: Instr;
   readonly index: number;
@@ -233,7 +234,7 @@ class FunctionLowering implements FunctionLocals {
       case "global.set": {
         const { index, type } = this.#module.global(instr.index);
         this.#objects.popAs(stack, type);
-        stack.emit([{ op: "global.set", index }]);
+        stack.emit([{ op: "global.set", index }, ...this.#module.calls.wroteGlobal(type)]);
         return true;
       }
       case "nop":
