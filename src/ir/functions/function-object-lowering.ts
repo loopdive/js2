@@ -48,7 +48,15 @@ import type { IrFromAstResolver } from "../from-ast.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
 import { realmHoldsStatic } from "../program/builtin-prototype-keys.js";
+import {
+  createsFunctionObjects,
+  isFunctionObjectValue,
+  onPreparedDynamicLane,
+  type LaneResolver,
+} from "./prepared-lane.js";
 import { hasSpread, spreadArgumentList, spreadArguments } from "./spread-arguments.js";
+
+export { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane, type LaneResolver };
 
 /** Source-owned plan values shared by top-level and lifted lowering contexts. */
 export interface FunctionValueLoweringPlans {
@@ -259,35 +267,6 @@ export function emitFunctionObjectInit(
     ],
     null,
   );
-}
-
-/**
- * (#7354 F1b) Whether a closure is a function value with properties on this lane: the Prepared native dynamic lane
- * with native strings (`source-dynamic-contracts.ts`). There every closure literal that can become a value is created
- * as a function object (`emitFunctionObjectInit`) and may be stored as a member.
- */
-export function createsFunctionObjects(resolver: LaneResolver): boolean {
-  return resolver?.createsFunctionObjects?.() === true;
-}
-
-/**
- * (#8344) A closure value where closures are function objects: a member read or write on it, and a throw of it, box
- * it as its function value (`functionObjectDynamicValue`).
- */
-export function isFunctionObjectValue(type: IrType, resolver: LaneResolver): boolean {
-  return type.kind === "closure" && createsFunctionObjects(resolver);
-}
-
-/** The resolver (or host) answer the lane predicates read. */
-export type LaneResolver = { createsFunctionObjects?(): boolean } | undefined;
-
-/**
- * (#7354 L0a, L0b) Whether the program is lowered on the Prepared dynamic-value lane, where the front end puts what it
- * cannot type into the carrier and its legalization implements JavaScript's conversions. That lane is exactly where
- * closures are function objects (one resolver answer, above); this name is for the sites that ask about the lane.
- */
-export function onPreparedDynamicLane(resolver: LaneResolver): boolean {
-  return createsFunctionObjects(resolver);
 }
 
 /**

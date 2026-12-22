@@ -120,3 +120,13 @@ Refused or a named run-time abort, unchanged:
 - Spread of a string known only as a dynamic value, `super` in an arrow function, `new.target` in a program with a
   derived class, `arguments` in a class constructor (#8229), a proxy as parent, `Reflect.construct` with another
   `newTarget`, and a parent changed with `Object.setPrototypeOf`.
+
+## The import cycle
+
+Since #8316 `function-object-lowering.ts` reaches `dynamic-member-keys.ts` through the iteration helpers (here through
+`spread-arguments.ts`), and the latter imported `isFunctionObjectValue` from it. The four names that only ask about the
+lane (`isFunctionObjectValue`, `LaneResolver`, `createsFunctionObjects`, `onPreparedDynamicLane`) move to the leaf module
+`src/ir/functions/prepared-lane.ts`.
+
+Open: `function-object-lowering.ts` still re-exports them, because open branches of other lanes import them from there.
+Remove the re-export when those have landed.
