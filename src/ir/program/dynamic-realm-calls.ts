@@ -272,6 +272,11 @@ export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
  * key's value, a carrier, and SetFunctionName's name of that property key, a native string.
  */
 export const PROPERTY_KEY_HELPER = "__ir_property_key";
+/**
+ * (#8577) The front end's helper symbol for the computed key of a member that is read and then written (`o[k] += v`),
+ * after its base: the property key both accesses use.
+ */
+export const REFERENCE_KEY_HELPER = "__ir_reference_key";
 export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
 /**
  * (#8167) The front end's helper symbols of a derived class (`dynamic-class-heritage.ts`): its heritage's checks and

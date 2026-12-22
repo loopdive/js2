@@ -31,6 +31,7 @@ import {
   type Conversion,
 } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { unnamedAccessError } from "./dynamic-property-read-base.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
 import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
 import {
@@ -48,6 +49,7 @@ import {
   article,
   holdsFamily,
   isSymbolKind,
+  objectKinds,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -84,6 +86,9 @@ type Call = Extract<IrInstr, { kind: "call" }>;
 /** The kinds the kernel's own-property roles serve: an ordinary object and a function object. */
 const served = (kind: CarrierKind): boolean =>
   MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
+
+/** `undefined` and `null`, which ToObject refuses. */
+const nullish = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "type-error";
 
 /** The second argument gives a named own-property operation a key to pin at the call site. */
 export function hasConstantObjectStaticKey(
@@ -134,6 +139,49 @@ export function dynamicPropertyKey(b: ObjectStaticBuilders, instr: Call): IrInst
     b.admitted.filter((kind) => kind === "string" || isSymbolKind(kind)),
   );
   return toPropertyKey(b, instr, instr.args[0]!, result);
+}
+
+/**
+ * `REFERENCE_KEY_HELPER(base, key)`: (#8577) GetValue of a member reference (§6.2.5.5 step 3) throws for a base that is
+ * no object coercible, then stores ToPropertyKey in the reference, which the later write reads (§6.2.5.6). A primitive
+ * key stays as it is: its conversion has no effect a program can see, and an access takes a number without one.
+ */
+export function dynamicReferenceKey(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [base, key] = instr.args as readonly [IrValueId, IrValueId];
+  const result = instr.result!;
+  const primitives = b.kinds.kindsOf(key).filter((kind) => !IS_OBJECT[kind]);
+  const objects = objectKinds(b.kinds.kindsOf(key));
+  b.kinds.learn(result, objects.length === 0 ? primitives : [...new Set([...primitives, "string" as const])]);
+  const converted: Arm = (r) => {
+    const text = b.fresh();
+    return [...b.keyTextOf(instr, key, text, objects), carried(text, r)];
+  };
+  return b.answeringProxies.splitKinds(
+    instr,
+    key,
+    (kind) => IS_OBJECT[kind],
+    (r) =>
+      b.answeringProxies.splitKinds(
+        instr,
+        base,
+        nullish,
+        (s) =>
+          b.kindChain(
+            instr,
+            base,
+            s,
+            (kind, t) => typeErrorAnswer(b, instr, unnamedAccessError("read", kind), t),
+            b.kinds.kindsOf(base).filter(nullish),
+            CARRIER,
+          ),
+        () => converted,
+        r,
+        CARRIER,
+      ),
+    () => (r) => [carried(key, r)],
+    result,
+    CARRIER,
+  );
 }
 
 /**
@@ -544,7 +592,6 @@ function ordinaryObjectStatic(
     const key = b.fresh();
     return [...toPropertyKey(b, instr, value, key), ...then(key)];
   };
-  const nullish = (kind: CarrierKind) => MEMBER_ACCESS_ARM[kind] === "type-error";
   const unlessUnheld = (object: IrValueId, key: IrValueId | undefined, then: Arm) =>
     unlessUnheldKey(b, instr, object, key && constantArgumentOf(b.definitions, key), then, key);
   const ownPropertiesOfString = `Object.${name} of a string: needs the String object's own properties`;

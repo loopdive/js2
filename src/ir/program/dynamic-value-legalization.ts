@@ -72,6 +72,7 @@ import {
   dynamicWithBinding,
   dynamicObjectStatic,
   dynamicPropertyKey,
+  dynamicReferenceKey,
   objectStaticOfHelper,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
@@ -114,6 +115,7 @@ import {
   DERIVED_RESULT_HELPER,
   KEY_FUNCTION_NAME_HELPER,
   PROPERTY_KEY_HELPER,
+  REFERENCE_KEY_HELPER,
   SUPER_CONSTRUCT_HELPER,
   REALM_BUILTIN_CALL_HELPER,
   REALM_DRAIN_JOBS_HELPER,
@@ -229,6 +231,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
+  [REFERENCE_KEY_HELPER, dynamicReferenceKey],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
   [SUPER_CONSTRUCT_HELPER, superConstruct],

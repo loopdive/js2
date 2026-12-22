@@ -289,6 +289,8 @@ import {
   emitIteratorKey,
   isRawExternrefReceiver,
   isScriptVarVec,
+  keyMayRunCode,
+  referenceKey,
 } from "./dynamic/dynamic-member-keys.js";
 import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./realm/ambient-typeof.js";
 import {
@@ -6642,10 +6644,21 @@ function dynamicIndexedRead(recv: IrValueId, arg: ts.Expression, cx: LowerCtx): 
   return cx.builder.emitDynMemberGet(recv, boxDynamicStoreOperand(index, arg, cx));
 }
 
+/** The `dyn.member_get` / `dyn.member_set` operands of a member; a `sloppy` one ignores a failed `[[Set]]`. */
+interface MemberOperands {
+  readonly target: IrValueId;
+  readonly key: IrValueId;
+  readonly sloppy: boolean;
+}
+
+/** (#8577) `convertsKey`: a read and a write of the member share one conversion of its key ({@link referenceKey}). */
+interface DynamicMember extends MemberOperands {
+  readonly convertsKey: boolean;
+}
+
 /**
- * The `dyn.member_get` / `dyn.member_set` operands of a named member write (`recv.name = v`, and on the Prepared lane
- * `recv.name op= v`, (#7579) `recv[key] op= v`) whose receiver is a dynamic value, or `undefined`: the receiver, the
- * key (a name boxed as a string), and whether a failed `[[Set]]` is ignored (sloppy) rather than a TypeError.
+ * The operands of a named member write (`recv.name = v`, and on the Prepared lane `recv.name op= v`, (#7579)
+ * `recv[key] op= v`) whose receiver is a dynamic value, or `undefined`.
  * - (#7106 S3c) a dynamic receiver in a function whose code strictness the lowering knows (an ambient-`this`
  *   subject): PutValue's strict/sloppy failure rule preserved;
  * - (#7354 O3) a raw externref receiver (a Prepared function-local object), and (#8344) a closure where closures are
@@ -6657,7 +6670,7 @@ function dynamicMember(
   lhs: ts.PropertyAccessExpression | ts.ElementAccessExpression,
   recv: IrValueId,
   cx: LowerCtx,
-): { readonly target: IrValueId; readonly key: IrValueId; readonly sloppy: boolean } | undefined {
+): DynamicMember | undefined {
   const recvType = cx.builder.typeOf(recv);
   const moduleVec = recvType.kind === "vec" && isScriptVarVec(lhs.expression, cx);
   const carried = isRawExternrefReceiver(recvType, cx) || isFunctionObjectValue(recvType, cx.resolver);
@@ -6666,10 +6679,14 @@ function dynamicMember(
   if (name === undefined ? !dynamic : (!dynamic && !moduleVec) || !ts.isIdentifier(name)) return undefined;
   const target = moduleVec ? boxVecToDynamic(recv, cx) : memberCarrier(recv, lhs.expression, cx);
   // (#7579) An element's key is evaluated after the receiver, as the dynamic value its access converts.
-  const key = ts.isPropertyAccessExpression(lhs)
-    ? cx.builder.emitBox(cx.builder.emitStringConst(lhs.name.text), irDynamic(JS_TAG_IDS.String))
-    : lowerDynamicStoreOperand(lhs.argumentExpression, cx);
-  return { target, key, sloppy: moduleVec || !cx.functionCodeStrict };
+  const sloppy = moduleVec || !cx.functionCodeStrict;
+  if (ts.isPropertyAccessExpression(lhs)) {
+    const key = cx.builder.emitBox(cx.builder.emitStringConst(lhs.name.text), irDynamic(JS_TAG_IDS.String));
+    return { target, key, convertsKey: false, sloppy };
+  }
+  const value = lowerExpr(lhs.argumentExpression, cx, irDynamic());
+  const convertsKey = keyMayRunCode(lhs.argumentExpression, cx.builder.typeOf(value));
+  return { target, key: boxDynamicStoreOperand(value, lhs.argumentExpression, cx), convertsKey, sloppy };
 }
 
 /** A dynamic member store's key or value, boxed onto the carrier when it lowers concrete. */
@@ -10417,14 +10434,14 @@ function lowerDynamicMemberCompound(
   if (cx.resolver?.dynamicCompoundMemberWrites?.() !== true) return undefined;
   const member = dynamicMember(lhs, recv, cx);
   if (member === undefined) return undefined;
-  return lowerCarrierCompound(lhs, token, rhs, memberReference(member, cx), cx);
+  const reference = member.convertsKey
+    ? { ...member, key: referenceKey(cx.builder, member.target, member.key) }
+    : member;
+  return lowerCarrierCompound(lhs, token, rhs, memberReference(reference, cx), cx);
 }
 
 /** A dynamic member as a {@link objectEnvironments.CarrierReference}: its `[[Get]]` and its `[[Set]]`. */
-function memberReference(
-  member: NonNullable<ReturnType<typeof dynamicMember>>,
-  cx: LowerCtx,
-): objectEnvironments.CarrierReference {
+function memberReference(member: MemberOperands, cx: LowerCtx): objectEnvironments.CarrierReference {
   return {
     read: () => cx.builder.emitDynMemberGet(member.target, member.key),
     write: (value) => cx.builder.emitDynMemberSet(member.target, member.key, value, member.sloppy),
