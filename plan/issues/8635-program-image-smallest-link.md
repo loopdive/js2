@@ -31,80 +31,115 @@ All numbers are from 2026-12-22 with the prototype compilers of issue 8374, not 
 
 ## Implementation Plan
 
-Base: `claude/ir-8606-program-facts` (PR 8570), which needs PR 8536. Merged with main when both have landed.
+Second version, 2026-12-22, after a review by a fresh agent (first version: not ready). Its findings are answered at the end.
 
-### Scope
+Base: PR 8560 (8584, keys from content) and PR 8570 (8606, record of facts, on PR 8536). Issue 8509 is not a condition: until
+its shared operations exist, a consumer writes such an operation in place, as every program does today.
 
-In: one isolated library in `tests/`, consumers that read its top-level names, call its functions, build and receive its
-objects, throw and catch, and hold closures, string literals and regular expression literals of their own.
+### Work before the link, one issue and one PR each
 
-Not in: a missing shared operation built by the consumer, one test per refusal and digests over all descriptors (step 5),
-the command and the CI artifact (step 6), `Temporal` and the test runner (step 7, issue 8373).
+Each is useful to ordinary programs or changes no output, and none leaves an export without a user.
 
-### Flow
+| | Work | Why the link needs it |
+|---|---|---|
+| a | A regular expression literal is identified by pattern and flags, not by its number in the program | A consumer's literal 0 would be the image's literal 0: a wrong expression without a word |
+| b | A dispatcher arm tests the wrapper type of a closure, not its capture struct (`native-invocation.ts`, `allocationTypeIdx: row.shape.type.typeIndex`) | An arm in the image can then serve closures of a consumer. Ordinary programs get fewer arms. |
+| c | The cases that `catches` and `observesNewTarget` refuse or abort today | Both facts are always set in an image |
+| d | What the realm holds becomes one input record of `native-realm-requirements.ts`; today it is derived from the uses in the program's IR (`heldFamilies`, `calculate`). Byte-identical. | An image holds more than its text uses, and a consumer's realm is the image's |
 
-1. The image is compiled as an ordinary Prepared program with `held` and `costs` of the facts record (8606) set by the
-   generator to everything the realm can serve, instead of what the text spells.
-2. The ledger's reservations, keyed since 8584 by content, are the index: key, kind, index, and the descriptor the ledger
-   already snapshots. The bytes are the ordinary output of `emitBinary`, split into sections.
-3. A consumer is prepared with the image's `held` and `costs`, and with its own `absent`.
-4. Its ledger is opened on the index. A key the image holds answers the image's index. A new key is appended after it.
-5. The linker writes the image's sections unchanged, the consumer's entries behind them, new counts, one element segment and
-   one start function that calls the image's start and then the consumer's.
+### The link, this issue
 
-### Modules
+**What an image holds** is given by the generator, never derived from the library or from tests:
+
+- every family, intrinsic and object feature of (d), taken from the closed types that name them, so that a new one does not
+  compile until someone decides;
+- dispatchers for every arity up to 15, and arms for the reserved wrapper signatures (8374, "Storage and cache");
+- the complete list of shared operations of issue 8509, once it exists;
+- `costs` of the facts record. Of `held`, not `regexpUnbuiltMatchParts` and `namesSymbol`: there a consumer answers for
+  itself, so the two leave `held`.
+
+**A missing key is a named compile error**, `image lacks <key>`: never an abort at run time, never another result. A closure
+of a signature without an arm and a realm part the image lacks are such keys. The sample counts the files that hit it.
+
+**The ledger** (`src/wasm/physical/module-reservations.ts`) opened on an image:
+
+- It starts with the image's records as a prefix: types with their definitions, functions, globals and tags with name, type and
+  a mark `held`, without bodies. Positions, handles and type lookups then work unchanged, because they count array entries.
+- The cache of `internFunctionType` is seeded from the image's function types.
+- Reserving a held key returns the token of the prefix after a comparison of the descriptor. A difference is the error
+  `image holds another <key>`.
+- **A held token counts as completed, and a fill of it is dropped.** There are more than 200 fill calls in over 50 files, so
+  this is decided in the ledger and not at the producers. Checks that compare bodies ask the ledger whether the token is held.
+  What a fill returns besides the body moves to the reservation. Skipping whole packs to save time comes later, by measurement.
+- The audits compare the prefix with what was loaded. The partition of `module.functions` in `program-consumer.ts` gets the
+  class `held`.
+
+**Output:**
+
+- The internal finalizer (`finalizeInternalGcProgram`, called in `src/compiler.ts`) adds and rewrites functions, types and
+  globals. It is off for an image and for a consumer, on one explicit path.
+- The stored descriptors are those after `widenNonDefaultableTypes`, the last change of types before encoding.
+- The encoder writes the entries from the end of the prefix on. The linker puts the image's bytes before them.
+- An image has no name section and no exports. A linked module exports what the consumer exports.
+
+**Consumers in this step are modules.** The global properties of a script (`scriptProperties`, `createdProperties`,
+`globalEnumeration`) are data in the realm's bootstrap. A script as consumer is refused by name; step 5 of 8374 lifts it,
+before `Temporal` can use an image.
 
 | Module | Change |
 |---|---|
-| `src/wasm/physical/module-reservations.ts` | The constructor takes an optional index. A held key returns a token marked as held: its position is the image's, `seal` does not ask for its body, and a fill of it is refused. `holds(token)` lets a producer skip the body. |
-| `src/wasm/image/format.ts` (new) | The stored image: sections as bytes, the index, the facts, the start function. Read and write. |
+| `src/wasm/physical/module-reservations.ts` | The prefix, as above. Loading and comparing it is a file of its own next to it. |
+| `src/wasm/image/format.ts` (new) | Sections as bytes, records, start function, and one opaque part for the compiler |
 | `src/wasm/image/link.ts` (new) | Appends. Knows sections and counts, no key and no name. |
-| `src/emit/binary.ts` | The encoders of a section's entries are exported and take the entries to write; used by both. |
-| `src/ir/dynamic/source-program-facts.ts` | `held` and `costs` can be given instead of computed. |
-| `src/ir/prepared-program/program-consumer.ts` | Producers skip bodies of held functions, in one place: where a pack is filled. |
-| `src/compiler/program-image.ts` (new) | Text in, image out, and image plus consumer in, module out. |
+| `src/emit/binary.ts` | Encoders of section entries take the first entry to write |
+| `src/compiler/program-image.ts` (new) | Text in, image out; image and consumer in, module out. Owns the facts in the opaque part. |
+| `src/compiler/ir-program-presentation.ts` | The census joins held resources to the image instead of a receipt |
+| `src/ir/prepared-program/program-consumer.ts` | Takes the image. The reservation of the foundation moves out of `materializePhysicalProgram`, so that it does not grow. |
+| `scripts/compiler-boundaries.json` | Row for `src/wasm/image` |
 
-Nothing is built twice: no second ledger, no second encoder, no relocation, no list of names.
-
-### Three problems the prototype showed, and their rule
-
-- **Regular expression literals.** `__regexp_create_matcher` takes the number of a literal in its program
-  (`native-regexp-literals.ts`). A consumer's literal 0 is therefore the image's literal 0: a wrong expression without a word.
-  Rule: no number of a program crosses into another one. The site passes the program's own word arrays, and the matcher has no
-  table. If that costs measurable time in a program without an image, the consumer appends a matcher function of its own.
-- **The string iterator was missing in the image** although a consumer needed it, because the realm holds only what a text
-  asks for. Rule: the generator's setting covers every optional part of the realm, taken from the closed types that name
-  those parts, so that a new part does not compile until someone decides. A consumer that still needs a missing part gets
-  `image lacks <key>`.
-- **A library's name has no type in the consumer.** The prototype wrote `var Temporal;`, and `"" + Temporal.x()` was then
-  refused, which passes from source. Rule: the image's top-level names are declared to the checker with their types, and
-  their value is read from the image's binding by its key. Which text declares them is decided for `Temporal` in issue 8373;
-  here the test library brings its declarations.
-
-### Order of work
-
-1. Regular expression literals without a program's number. Correct on its own, and measurable without an image.
-2. Facts given from outside, and the setting that holds everything.
-3. Ledger on an index, format, linker, driver, test: together, since none has a user without the others.
-
-If 1 turns out to change output or time of ordinary programs, it becomes a PR of its own before this one.
+A library's name has no type in the prototype's consumer, and `"" + Temporal.x()` was then refused. The image's top-level
+names are therefore declared to the checker with their types, and read from the image's binding by key. Which text declares
+them for `Temporal` is decided in issue 8373; here the test library brings its declarations.
 
 ### Acceptance
 
 Correctness
 
-- The test library and at least 12 consumers give the same result linked and from source, where a consumer from source is one
-  text with the library in front. Among them: a closure of the consumer called by the library, an object of a kind the
-  consumer never names, a throw across the border in both directions, `instanceof`, a regular expression in both texts, equal
-  string literals in both texts, a getter of the library.
+- At least 12 consumers give the same result linked and from source with the library in front. None of them writes to a
+  built-in: from source that would change the library too. Among them:
+  - closures of the consumer called by the library: without captures, with captures the image does not know, returning a
+    Boolean and returning a number (one Wasm type, two meanings);
+  - an object of a kind the consumer never names, and a realm family the library never uses;
+  - a throw across the border in both directions, `instanceof`, a getter of the library;
+  - two different regular expressions, each the first of its text, and equal string literals.
 - Each consumer has a copy with a wrong expectation, and that copy fails.
-- The image's bytes are the beginning of each linked section after its count.
-- A missing key is the refusal `image lacks <key>`, never an abort at run time.
-- Programs without an image are byte-identical, except for step 1 of the order above, whose difference is reported.
+- One program for each refusal: missing key, other descriptor under the same key, import the image lacks, unreserved signature,
+  script as consumer.
+- The entries of the type, function, global, tag and code sections of the image are, byte for byte, the first entries of the
+  linked module's.
+- Every linked module passes `WebAssembly.validate`. The same input gives the same image bytes.
+- Programs without an image are byte-identical.
 
 Quality
 
-- The linker contains no key, no name and no body decoding.
-- No global switch as in the prototype. An image is an argument that travels with the input.
-- No size grant for the new modules, and `materializePhysicalProgram` does not grow.
-- A fresh review agent gets this plan before code, and the diff before `hold` is released.
+- The linker contains no key, no name and no decoding of bodies. No global switch as in the prototype.
+- No size grant for the new modules.
+- A fresh review agent gets this plan again before code of the link, and the diff before `hold` is released.
+
+### Answers to the review
+
+| Finding | Answer |
+|---|---|
+| Base has no content keys | Accepted: PR 8560 is part of the base |
+| A consumer's closure is not callable from the image | Accepted: work b, reserved arities and signatures |
+| `held` and `costs` do not decide what the realm holds | Accepted: work d |
+| Bodies cannot be skipped in one place | Accepted: decided in the ledger |
+| Contents of the module for held resources undefined | Accepted: prefix records |
+| Both forms for regular expressions wrong | Accepted: work a |
+| `catches`, `observesNewTarget` | Accepted: work c |
+| Script variables in the realm | Accepted: refused here |
+| Finalization and census | Accepted: section "Output" |
+| Facts stored in a Wasm layer | Accepted: opaque there |
+| Section acceptance inexact | Accepted: entries of five sections |
+| Not one PR | Accepted: four before this one |
+| Missing acceptance criteria | Accepted |
