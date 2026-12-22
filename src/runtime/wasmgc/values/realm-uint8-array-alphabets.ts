@@ -5,7 +5,7 @@
  * each way, as one translation by runs of consecutive characters.
  */
 import type { Instr } from "../../../wasm/model/instructions.js";
-import { UINT8_ARRAY_TEXT_ALPHABETS, type Uint8ArrayTextAlphabet } from "../../contracts/realm-buffer-family.js";
+import { UINT8_ARRAY_TEXT_ALPHABETS, type Uint8ArrayTextAlphabet } from "../../../shared/contracts/uint8-array-text.js";
 import { equals, i32Const as i32, i32If, localGet as get } from "./emit-idioms.js";
 import type { TypedArrayKeyOperands } from "./realm-typed-array-keys.js";
 

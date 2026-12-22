@@ -3112,6 +3112,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/uint8-array-text.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/vector-store-helper.ts",
       "state": "clean",
       "layer": "foundation"
@@ -14181,6 +14186,14 @@
       "nextBoundary": "Only the ordinary pipeline's closed-object slice is left here; the Prepared lane's records are lowering/object-environment.ts."
     },
     {
+      "path": "src/ir/lowering/immutable-binding.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8466",
+      "nextBoundary": "The reference uses an injected builder and read; it asks the checker's oracle for a function's value only until a closure carries its source text."
+    },
+    {
       "path": "src/ir/lowering/object-environment.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18553,6 +18566,11 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/runtime/contracts/realm-error-family.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/ir/program/native-realm-requirements.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19205,6 +19223,16 @@
     },
     {
       "path": "src/ir/program/dynamic-array-pop.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-at.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-shift.ts",
       "state": "clean",
       "layer": "ir-program"
     },
