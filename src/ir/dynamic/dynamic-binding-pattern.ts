@@ -7,14 +7,13 @@
 // it runs the iteration's steps (`dynamic-iteration.ts`), which close the iterator. (#8113) An assignment pattern
 // (§13.15.5) runs the same walk over its own shape (`destructuring-pattern-shape.ts`). from-ast owns the leaves'
 // references and stores and the lowering of an initializer or a computed key.
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import { iterationArray, type IterationSteps } from "./iteration-array.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../../shared/contracts/dynamic-for-of-helper.js";
 import { ts } from "../../ts-api.js";
 import type { BindingLeaf } from "../bindings/binding-pattern-plan.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
-import { emitDefineDataProperty } from "../objects/define-data-property.js";
 import {
   type AssignmentPattern,
   assignmentPatternShape,
@@ -28,7 +27,7 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { lowerDynamicDefault } from "../functions/parameter-entry-bindings.js";
-import { ARRAY_LITERAL_HELPER, REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
+import { REALM_TYPE_ERROR } from "../program/dynamic-realm-calls.js";
 import { emitThrowTypeErrorIfNullish } from "../realm/throw-type-error.js";
 
 const F64 = irVal({ kind: "f64" });
@@ -110,22 +109,10 @@ function lowerPattern<Pattern, Leaf>(pattern: Pattern, source: IrValueId, walk: 
   );
 }
 
-/**
- * How an array pattern steps its source's iterator (§8.6.3 IteratorBindingInitialization), at the position of the
- * value a step yields: a realm array's walk reads that index, an iteration by the protocol (`dynamic-iteration.ts`)
- * does not ask it.
- */
-interface PatternSteps {
-  /** IteratorStep: whether a value comes; once none came, none comes again. */
-  readonly step: (at: () => IrValueId) => IrValueId;
-  /** IteratorValue of the step that came at the same position. */
-  readonly value: (at: () => IrValueId) => IrValueId;
-}
-
 /** Store the elements of an array pattern from `steps`, in pattern order: an elision steps, a rest takes the rest. */
 function lowerArrayElements<Pattern, Leaf>(
   shape: Extract<PatternShape<Pattern, Leaf>, { kind: "array" }>,
-  steps: PatternSteps,
+  steps: IterationSteps,
   walk: PatternWalk<Pattern, Leaf>,
 ): void {
   const { builder } = walk.host;
@@ -176,42 +163,10 @@ function arrayIteratorStep(array: IrValueId, done: number, index: IrValueId, bui
  * A rest element (§8.6.2 BindingRestElement): a new realm array of the values the remaining steps yield, each one
  * created as an own data property (CreateDataPropertyOrThrow), so a setter on %Array.prototype% is not called.
  */
-function arrayRest(steps: PatternSteps, from: number, builder: IrFunctionBuilder): IrValueId {
-  const zero = builder.emitConst({ kind: "f64", value: 0 }, F64);
-  const rest = builder.emitCall(irRuntimeFuncRef(ARRAY_LITERAL_HELPER), [zero], irDynamic())!;
-  const count = builder.declareSlot("__pattern_rest_count", { kind: "f64" });
-  builder.emitSlotWrite(count, zero);
-  const position = () =>
-    builder.emitBinary(
-      "f64.add",
-      builder.emitSlotRead(count),
-      builder.emitConst({ kind: "f64", value: from }, F64),
-      F64,
-    );
-  let condValue!: IrValueId;
-  const cond = builder.collectBodyInstrs(() => {
-    condValue = steps.step(position);
-  });
-  const body = builder.collectBodyInstrs(() => {
-    const key = builder.emitDynToString(builder.emitBox(builder.emitSlotRead(count), irDynamic(JS_TAG_IDS.NumberF64)));
-    // Keep the index string and its conversion in one generator helper. Only the
-    // external reference needs to survive the iterator value read.
-    const keyRef = builder.emitCoerceToExternref(key);
-    const value = steps.value(position);
-    emitDefineDataProperty(
-      builder,
-      builder.emitCoerceToExternref(rest),
-      keyRef,
-      builder.emitCoerceToExternref(value),
-      FULL_DATA_DESCRIPTOR,
-    );
-  });
-  const update = builder.collectBodyInstrs(() => {
-    const one = builder.emitConst({ kind: "f64", value: 1 }, F64);
-    builder.emitSlotWrite(count, builder.emitBinary("f64.add", builder.emitSlotRead(count), one, F64));
-  });
-  builder.emitForLoop({ cond, condValue, body, update, loopLabel: builder.freshLoopLabel() });
-  return rest;
+function arrayRest(steps: IterationSteps, from: number, builder: IrFunctionBuilder): IrValueId {
+  const rest = iterationArray(builder);
+  rest.consume(steps, from);
+  return rest.array;
 }
 
 /**
