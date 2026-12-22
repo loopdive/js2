@@ -416,7 +416,7 @@ export function buildSourceObjectSetDefinition(
       { op: "local.get", index: 3 },
       { op: "call", funcIdx: d.bag },
       { op: "local.set", index: storage },
-      ...findInStorage(d, storage, 1),
+      ...findInStorage(d, storage, 1, 3),
       { op: "local.tee", index: entry },
       { op: "ref.is_null" },
       { op: "i32.eqz" },
