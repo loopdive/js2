@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/** (#8572) §19.2.6: the URI functions; a malformed string throws the realm's URIError. */
+export const URI_FUNCTION_NAMES = ["decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent"] as const;
+/** (#8400, #8612) Annex B §B.2.1: the functions a realm may leave out. */
+export const ANNEX_B_STRING_FUNCTION_NAMES = ["escape", "unescape"] as const;
+
 /**
- * (#8572) The realm's global functions of a string it also holds as values: properties of its global object, read,
+ * (#8572, #8612) The realm's global functions of a string it also holds as values: properties of its global object, read,
  * passed, constructed and called through a value (`heldStringFunction`, `ir/program/builtin-method-algorithms.ts`).
  */
-export const HELD_STRING_FUNCTION_NAMES = [
-  "decodeURI",
-  "decodeURIComponent",
-  "encodeURI",
-  "encodeURIComponent",
-] as const;
+export const HELD_STRING_FUNCTION_NAMES = [...URI_FUNCTION_NAMES, ...ANNEX_B_STRING_FUNCTION_NAMES] as const;
 export type HeldStringFunctionName = (typeof HELD_STRING_FUNCTION_NAMES)[number];
 
 /**
@@ -17,12 +17,6 @@ export type HeldStringFunctionName = (typeof HELD_STRING_FUNCTION_NAMES)[number]
  * each one's contract (`ir/realm/realm-static-call.ts`). One list, so a name cannot be admitted without a contract or
  * given a contract without a plan.
  */
-export const REALM_STRING_FUNCTION_NAMES = [
-  "parseInt",
-  "parseFloat",
-  "escape",
-  "unescape",
-  ...HELD_STRING_FUNCTION_NAMES,
-] as const;
+export const REALM_STRING_FUNCTION_NAMES = ["parseInt", "parseFloat", ...HELD_STRING_FUNCTION_NAMES] as const;
 
 export type RealmStringFunctionName = (typeof REALM_STRING_FUNCTION_NAMES)[number];

@@ -1,0 +1,40 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8612) `escape` and `unescape` as values and as properties of the global object on the Prepared path. Their direct
+// calls are `tests/issue-8400-prepared-escape.test.ts`.
+import { afterEach, describe, it, vi } from "vitest";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const agrees = (body: string) => agreesWithNode(body, true, runnerOptions());
+
+const ADD = `var out = "";
+function add(v) { out = out + v + ","; }`;
+
+describe("#8612 escape / unescape as values on the Prepared path", () => {
+  it("identity, own properties, call, apply, callbacks and `new` agree with node", async () => {
+    await agrees(`${ADD}
+var functions = [escape, unescape], texts = ["a b\\u20ac", "%41%u20AC%zz"];
+for (var i = 0; i < 2; i++) {
+  var f = functions[i];
+  add(typeof f); add(f.name); add(f.length); add(f.hasOwnProperty("prototype")); add(f(texts[i])); add(f());
+  add(f.call(null, texts[i])); add(f.apply(undefined, [texts[i], 1])); add(f(null));
+}
+add(escape === unescape); add(functions[0] === escape); add(["x y", "z"].map(escape).join("|"));
+function spread(a) { return escape(...a); }
+add(spread(["a b", 1]));
+try { new escape("a"); } catch (e) { add(e instanceof TypeError); }
+try { functions[1]({ toString: function () { throw "thrown"; } }); } catch (e) { add(e); }`);
+  }, 240_000);
+
+  it("the global object holds them, writable, configurable and not enumerable, like node's", async () => {
+    await agrees(`${ADD}
+var names = ["escape", "unescape"];
+for (var i = 0; i < 2; i++) {
+  var d = Object.getOwnPropertyDescriptor(this, names[i]);
+  add(d.writable); add(d.enumerable); add(d.configurable); add(d.value.name); add(this[names[i]] === d.value);
+}
+add(this.escape === escape); add(this.unescape("%41"));`);
+  }, 240_000);
+});

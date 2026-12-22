@@ -5,10 +5,7 @@
  * and from a call through its value (`heldStringFunction`): `parseInt` / `parseFloat` (§19.2.5, §19.2.4) answer a
  * number, Annex B's `escape` / `unescape` (§B.2.1) and the URI functions (§19.2.6) a string.
  */
-import {
-  HELD_STRING_FUNCTION_NAMES,
-  type RealmStringFunctionName,
-} from "../../shared/contracts/realm-string-functions.js";
+import { URI_FUNCTION_NAMES, type RealmStringFunctionName } from "../../shared/contracts/realm-string-functions.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 
 export const REALM_STRING_FUNCTIONS = {
@@ -22,7 +19,7 @@ export const REALM_STRING_FUNCTIONS = {
   decodeURIComponent: "js.object.decode-uri-component",
 } as const satisfies Record<RealmStringFunctionName, OrdinaryObjectRuntimeFeature>;
 
-/** The contracts of the functions the realm holds as values. */
-export const HELD_STRING_FUNCTION_CONTRACTS: ReadonlySet<string> = new Set(
-  HELD_STRING_FUNCTION_NAMES.map((name) => REALM_STRING_FUNCTIONS[name]),
+/** The contracts that throw the realm's URIError. */
+export const URI_FUNCTION_CONTRACTS: ReadonlySet<string> = new Set(
+  URI_FUNCTION_NAMES.map((name) => REALM_STRING_FUNCTIONS[name]),
 );
