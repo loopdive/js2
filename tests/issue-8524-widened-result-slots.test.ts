@@ -44,13 +44,13 @@ async function run(source: string, target: "standalone" | "wasi"): Promise<strin
   });
   expect(result.success, JSON.stringify(result.errors)).toBe(true);
   let output = "";
-  let memory: WebAssembly.Memory;
   const fd_write = (_fd: number, iovs: number, count: number, written: number) => {
-    const view = new DataView(memory.buffer);
+    const { buffer } = exports.memory;
+    const view = new DataView(buffer);
     let total = 0;
     for (let i = 0; i < count; i++) {
       const length = view.getUint32(iovs + i * 8 + 4, true);
-      output += Buffer.from(memory.buffer, view.getUint32(iovs + i * 8, true), length).toString();
+      output += Buffer.from(buffer, view.getUint32(iovs + i * 8, true), length).toString();
       total += length;
     }
     view.setUint32(written, total, true);
@@ -59,7 +59,6 @@ async function run(source: string, target: "standalone" | "wasi"): Promise<strin
   const imports = target === "wasi" ? { wasi_snapshot_preview1: { fd_write, proc_exit() {} } } : {};
   const { instance } = await WebAssembly.instantiate(result.binary as BufferSource, imports);
   const exports = instance.exports as Record<string, any>;
-  memory = exports.memory;
   (exports.__module_init ?? exports._start)?.();
   const units = target === "standalone" ? (exports.__stdout_prepare?.() ?? 0) : 0;
   for (let i = 0; i < units; i++) output += String.fromCharCode(exports.__stdout_char(i) & 0xffff);

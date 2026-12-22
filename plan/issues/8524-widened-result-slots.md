@@ -35,6 +35,7 @@ func-budget-allow:
   - src/legacy/ir-bridge/selection/select.ts::whyNotIrClaimable
   - src/codegen/expressions/call-tail-dispatch.ts::compileTailDispatch
   - src/codegen/index.ts::buildIrClassShapes
+  - src/codegen/index.ts::planIrOverlay
   - src/codegen/literals.ts::compileObjectLiteralForStruct
   - src/codegen/statements/nested-declarations.ts::compileNestedFunctionDeclarationInScope
   - src/codegen/expressions/call-identifier.ts::compileBoundIdentifierCall
