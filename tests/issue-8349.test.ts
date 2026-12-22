@@ -138,3 +138,48 @@ describe("#8349 — review: operand order, and a BigInt the checker does not see
     ],
   ]);
 });
+
+const HINTS =
+  "var hints = '';\nfunction o(v) { return { [Symbol.toPrimitive]: function (h) { hints += h + ' '; return v; } }; }\n" +
+  "var L = [o(6), o(7), 3];\n";
+const relational = (count: number, body: string): string =>
+  `${HINTS}${body}\nif (hints !== '${"number ".repeat(count)}') throw 1;`;
+const RELATIONAL_CASES: readonly (readonly [string, number, string])[] = [
+  ["on the left, beside a Number", 4, "if (L[0] < 3 || !(L[0] > 3) || L[0] <= 3 || !(L[0] >= 3)) throw 1;"],
+  ["on the right, beside a Number", 4, "if (!(3 < L[0]) || 3 > L[0] || !(3 <= L[0]) || 3 >= L[0]) throw 1;"],
+  [
+    "on the left, beside an untyped value",
+    4,
+    "if (L[0] < L[2] || !(L[0] > L[2]) || L[0] <= L[2] || !(L[0] >= L[2])) throw 1;",
+  ],
+  [
+    "on the right, beside an untyped value",
+    4,
+    "if (!(L[2] < L[0]) || L[2] > L[0] || !(L[2] <= L[0]) || L[2] >= L[0]) throw 1;",
+  ],
+  ["on both sides", 8, "if (!(L[0] < L[1]) || L[0] > L[1] || !(L[0] <= L[1]) || L[0] >= L[1]) throw 1;"],
+];
+
+describe("#8349 — review of 8469: ToPrimitive's hint", () => {
+  accepted(
+    ["", "if (typeof BigInt !== 'function') throw 1;\n"].flatMap((names) =>
+      RELATIONAL_CASES.map(
+        ([where, count, body]) =>
+          [
+            `a relational operator asks an object ${where} with hint number (${names ? "names" : "no"} BigInt)`,
+            names + relational(count, body),
+            ["hints !== 'number ", "hints !== 'default "],
+          ] as const,
+      ),
+    ),
+  );
+  accepted([
+    [
+      "a numeric operator beside a BigInt asks with hint number, `+` and `==` with hint default",
+      HINTS +
+        "var b = o(6n);\nif (b * 2n !== 12n || 2n - b !== -4n || hints !== 'number number ') throw 1;\n" +
+        "hints = '';\nif (b + 1n !== 7n || !(b == 6n) || hints !== 'default default ') throw 1;",
+      ["'number number '", "'default default '"],
+    ],
+  ]);
+});

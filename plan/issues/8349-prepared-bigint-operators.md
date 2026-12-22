@@ -102,3 +102,11 @@ See the PR body for the measured before / after.
    BigInts keeps its code.
 3. Small: `lowerBigIntCarryingBinary` looks each operator table up on its own; `unlessRole` lost its one-valued
    parameter (`unlessTypeError`); one over-long comment line wrapped.
+
+### Review of PR 8469 (2026-12-22, at db7511e9c3): ToPrimitive's hint
+
+The relational and the numeric helpers asked an object's `[Symbol.toPrimitive]` with hint "default"; §7.2.13 and §7.1.3
+ask with "number". Since fix 2 above, `L[0] >= 2` in a program that names BigInt took that helper, so it regressed
+against main (hint "number" at cf1d8e8887, "default" at db7511e9c3). Two untyped operands (`L[0] < L[1]`) got "default" on
+main too. `primitivesOf` now takes the hint; `+` and loose equality keep "default". A program without BigInt that
+relates two untyped values therefore changes its bytes.
