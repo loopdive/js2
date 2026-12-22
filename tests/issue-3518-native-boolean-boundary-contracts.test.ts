@@ -88,11 +88,11 @@ describe("explicit native Boolean carrier contracts", () => {
     expect(b.freeze().providers.map((p) => p.id)).toEqual(["native.js.boolean.unbox"]);
   });
   it.each(["js.boolean.box", "js.boolean.unbox"] as const)(
-    "does not claim a linear native provider for %s",
+    "selects the same native provider for %s on linear memory",
     (feature) => {
       const b = builder(native, "linear");
       b.requestFeature(feature);
-      expect(() => b.freeze()).toThrow();
+      expect(b.freeze().providers.map((p) => p.id)).toEqual([`native.${feature}`]);
     },
   );
   it("freezes a copy of caller policy", () => {

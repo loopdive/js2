@@ -79,12 +79,12 @@ function request(current: Input, backend: "wasmgc" | "linear" = "wasmgc"): IrPro
       sourceFiles: ast.sourceFiles,
       entrySource: ast.entryFile,
       checker: ast.checker,
-      policy: { backend, target: "host" },
+      policy: { backend, target: "standalone" },
       deferTopLevelInit: false,
     },
     backendOptions: {
       backend,
-      target: "host",
+      target: "standalone",
       sharedExceptionTag: false,
       utf8Storage: false,
       sourceMap: false,
@@ -477,27 +477,25 @@ describe("#3525 genuine mixed prepared presentation and detached finalization", 
       "export function value(x:number):number{return x+2;}",
       "export function value(x:boolean):boolean{return !x;}",
     ])
-      // (#8116) Passed on the gc target, fails on standalone (wasmgc rows): expected to fail until the gap is closed.
-      (backend === "wasmgc" ? it.fails : it)(
-        `keeps ${backend} ${source.includes("boolean") ? "Boolean" : "numeric"} output on its existing no-copy fast path`,
-        () => {
-          const begin = vi.spyOn(presentation, "beginPreparedPresentationFinalization");
-          const files = { "./entry.ts": source };
-          const leaf = prepareIrProgramPresentation(request(input(files, backend), backend));
-          expect(leaf.kind).toBe("prepared-presentation");
-          expect(leaf).not.toHaveProperty("requiresDetachedFinalization");
-          const result = artifacts(input(files, backend));
-          expect(result).not.toHaveProperty("finalization");
-          expect(begin).not.toHaveBeenCalled();
-          expect(emittedPhysicalSetupPlan(result.emission)).toBeDefined();
-        },
-      );
-  it("retains genuine Linear promise capability refusal for the same complete original sources", () => {
-    const result = runPreparedIrPipelinePresentation(input(ORIGINAL_MIXED, "linear"));
-    expect(result.kind).toBe("unsupported");
-    if (result.kind !== "unsupported") throw Error(snapshot(result));
-    expect(result.failure.detail).toMatch(/promise\.capability\.create has no linear adapter/);
-    expect(result.failure.sourceFile).toBe("entry.ts");
+      it(`keeps ${backend} ${source.includes("boolean") ? "Boolean" : "numeric"} output on its existing no-copy fast path`, () => {
+        const begin = vi.spyOn(presentation, "beginPreparedPresentationFinalization");
+        const files = { "./entry.ts": source };
+        const leaf = prepareIrProgramPresentation(request(input(files, backend), backend));
+        expect(leaf.kind).toBe("prepared-presentation");
+        expect(leaf).not.toHaveProperty("requiresDetachedFinalization");
+        const result = artifacts(input(files, backend));
+        expect(result).not.toHaveProperty("finalization");
+        expect(begin).not.toHaveBeenCalled();
+        expect(emittedPhysicalSetupPlan(result.emission)).toBeDefined();
+      });
+  it("refuses the complete original sources by the same async gaps on both backends", () => {
+    const refusals = (["wasmgc", "linear"] as const).map((backend) => {
+      const result = runPreparedIrPipelinePresentation(input(ORIGINAL_MIXED, backend));
+      if (result.kind !== "unsupported") throw Error(snapshot(result));
+      expect(result.failure.detail).toContain(`async frames do not support ${backend}:standalone`);
+      return { ...result.failure, detail: result.failure.detail.replaceAll(`${backend}:`, "") };
+    });
+    expect(refusals[1]).toEqual(refusals[0]);
   });
   // (#8117) Already failed on main before the gc target was removed: expected to fail until triaged.
   it.fails("executes the unchanged formerly refused zero-suspension body through its genuine prepared helper", () => {

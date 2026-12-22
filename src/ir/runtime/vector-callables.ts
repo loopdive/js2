@@ -6,7 +6,7 @@ import type { IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { irVecElemSetSymbol } from "../core/vector-runtime.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
+import { RUNTIME_BACKENDS, type RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
 import type { RuntimeFeature, RuntimeProviderDefinition } from "./contracts/manifest.js";
 import {
@@ -42,7 +42,7 @@ export const VECTOR_CALLABLE_RUNTIME_PROVIDERS: readonly RuntimeProviderDefiniti
     dependencies: Object.freeze([]),
     hostCapabilities: Object.freeze([]),
     supportedTargets: Object.freeze(["standalone"] as const),
-    supportedBackends: Object.freeze(["linear", "wasmgc"] as const),
+    supportedBackends: RUNTIME_BACKENDS,
     implementation: Object.freeze({ kind: "runtime-callable", symbol: SYMBOL } as const),
   }),
 ]);

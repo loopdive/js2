@@ -29,7 +29,7 @@ describe("ordinary object symbolic provider obligations", () => {
       dependencies: [],
       hostCapabilities: [],
       supportedTargets: ["standalone"],
-      supportedBackends: ["wasmgc"],
+      supportedBackends: ["linear", "wasmgc"],
       implementation: { kind: "runtime-callable", symbol: feature },
     });
     expect(builder.manifest.features).toEqual([feature]);
@@ -45,7 +45,7 @@ describe("ordinary object symbolic provider obligations", () => {
     it.each([
       { target: "host", backend: "wasmgc" },
       { target: "wasi", backend: "wasmgc" },
-      { target: "standalone", backend: "linear" },
+      { target: "host", backend: "linear" },
     ] as const)(`refuses ${feature} under $target/$backend`, (other) => {
       const builder = new RuntimeManifestBuilder(other);
       builder.requestFeature(feature);

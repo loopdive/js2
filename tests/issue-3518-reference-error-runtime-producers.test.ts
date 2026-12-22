@@ -228,8 +228,14 @@ describe("#3518 ReferenceError manifest provider admission", () => {
     );
   });
 
-  it.each(["host", "standalone", "wasi"] as const)("does not claim a linear adapter for %s", (target) => {
+  it.each(["standalone", "wasi"] as const)("selects the native constructor on linear memory for %s", (target) => {
     const builder = new RuntimeManifestBuilder({ target, backend: "linear" });
+    builder.requestFeature(FEATURE);
+    expect(builder.freeze().providers.map((provider) => provider.id)).toEqual([`native.${FEATURE}`]);
+  });
+
+  it("does not claim a linear adapter for the host constructor", () => {
+    const builder = new RuntimeManifestBuilder({ target: "host", backend: "linear" });
     builder.requestFeature(FEATURE);
     expect(() => builder.freeze()).toThrow(
       expect.objectContaining({ code: "missing-backend-adapter", feature: FEATURE, requestedFeature: FEATURE }),

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { RUNTIME_BACKENDS } from "../../runtime/contracts/provider-policy.js";
 import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrFuncRef } from "../core/value-references.js";
@@ -48,7 +49,7 @@ export const NUMBER_REMAINDER_RUNTIME_PROVIDERS: readonly RuntimeProviderDefinit
       dependencies: Object.freeze([]),
       hostCapabilities: Object.freeze([]),
       supportedTargets: Object.freeze(["host", "standalone", "strict-no-host", "wasi"] as const),
-      supportedBackends: Object.freeze(["linear", "wasmgc"] as const),
+      supportedBackends: RUNTIME_BACKENDS,
       implementation: Object.freeze({
         kind: "runtime-callable",
         symbol: declaration.ref.binding.symbol,

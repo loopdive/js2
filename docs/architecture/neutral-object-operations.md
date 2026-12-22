@@ -28,3 +28,13 @@ node scripts/neutralize-runtime.mjs <files>
 
 On a conflict, take the branch's side of the file and run the script on it, then prettier. It names every GC instruction
 that a person has to convert.
+
+## Checking a change on both backends
+
+```bash
+npx tsx scripts/prepared-backend-parity.mts --from 0 --to 200
+node --max-old-space-size=8192 --import tsx tests/dogfood/acorn-prepared-standalone-corpus.mjs --backend linear
+```
+
+The first compiles the programs of `tests/fixtures/prepared-proving-programs.json` for both backends and compares what a
+host can observe. The second compiles Acorn for linear memory and compares its syntax trees with Acorn on V8.

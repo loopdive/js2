@@ -1,10 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8052 — a literal on the Prepared path is the realm's (#7579, #7354 O1), which only the native dynamic lane (WasmGC
-// standalone) has. On linear the compile threw `runtime callable …__ir_array_literal has no canonical declaration`.
-// (#8067) The resolver gives the literal to the realm only on that lane: on linear an array literal, an object literal
-// and an empty array keep their typed lowering, which builds them or refuses the unit by its own named gap, and
-// standalone still builds the realm array.
+// #8052 / #8067 — a literal on the Prepared path is the realm's (#7579, #7354 O1). Since #8427 linear memory has the
+// same realm, so both backends build an array literal, an empty array and an object literal and agree with JS.
 import { describe, expect, it } from "vitest";
 import { compileMulti, requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
 
@@ -30,22 +27,16 @@ const compileOn = (target: "standalone" | "linear", source: string) =>
 
 describe("#8052 / #8067 Prepared literals per lane", () => {
   it.each([
-    ["empty array", PUSH_POP, "body-shape-rejected", "empty array 'arr' escapes before its element type is closed"],
-    ["array literal", ARRAY, "array-representation-unsupported", "array literal element type string"],
-    ["object literal", OBJECT, "property-access-unsupported", "ordinary read .x of a receiver off its source carrier"],
-  ])("linear keeps the typed lowering of an %s, which refuses by its own gap", async (_, source, code, detail) => {
-    const result = await compileOn("linear", source);
-    expect(result.success).toBe(true);
-    const rows = requiredPreparedAbortBodies(result) ?? [];
-    expect(rows).toEqual([expect.objectContaining({ name: "run", code, detail: expect.stringContaining(detail) })]);
-    expect(rows[0]!.detail).not.toContain("realm");
-  });
-
-  it("standalone builds the realm array and agrees with JS", async () => {
-    const result = await compileOn("standalone", PUSH_POP);
-    expect(result.success).toBe(true);
-    expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const { instance } = await WebAssembly.instantiate(result.binary, {});
-    expect((instance.exports.run as () => number)()).toBe(10);
+    ["empty array", PUSH_POP, 10],
+    ["array literal", ARRAY, 2],
+    ["object literal", OBJECT, 3],
+  ])("both backends build an %s in the realm and agree with JS", async (_, source, expected) => {
+    for (const target of ["standalone", "linear"] as const) {
+      const result = await compileOn(target, source);
+      expect(result.success).toBe(true);
+      expect(requiredPreparedAbortBodies(result)).toEqual([]);
+      const { instance } = await WebAssembly.instantiate(result.binary, {});
+      expect((instance.exports.run as () => number)(), target).toBe(expected);
+    }
   });
 });

@@ -1172,12 +1172,12 @@ function missingIntrinsicMaterialization(
 }
 
 /**
- * (#8381) What a program with strings in linear memory cannot have yet: the lowering has no arm for a second string
- * storage or an exception, and an import would have to exchange strings with a host.
+ * (#8381) What a program with objects in linear memory cannot have: the lowering has no second string storage, and an
+ * import would have to exchange objects with a host.
  */
-function addLinearStringGaps(options: PreparedIrBackendOptions, imports: number, gaps: Gaps) {
+function addLinearObjectGaps(options: PreparedIrBackendOptions, imports: number, gaps: Gaps) {
   if (options.utf8Storage) gaps.add("linear memory strings have no UTF-8 storage");
-  if (imports > 0) gaps.add(`linear memory strings with ${imports} import(s) are not materializable`);
+  if (imports > 0) gaps.add(`linear memory objects with ${imports} import(s) are not materializable`);
 }
 
 /**
@@ -1416,10 +1416,9 @@ export function planPhysicalSetup(
     shared: options.sharedExceptionTag,
   };
 
-  // 5. Linear physical needs beyond scalar and string bodies.
-  if (options.backend === "linear") {
-    if (nativeStrings) addLinearStringGaps(options, importedFunctions.length + importedGlobals.length, gaps);
-  }
+  // 5. Linear physical needs beyond scalar bodies.
+  if (options.backend === "linear" && nativeStrings)
+    addLinearObjectGaps(options, importedFunctions.length + importedGlobals.length, gaps);
 
   // Preserve the existing first refusal while making missing inventory evidence
   // part of ordinary acceptance. Runtime configuration is not yet forwarded.

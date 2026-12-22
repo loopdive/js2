@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { RUNTIME_BACKENDS } from "../../runtime/contracts/provider-policy.js";
 import { ASYNC_HOST_CAPABILITY_IDS } from "../../runtime/contracts/async-provider-schema.js";
 import type {
   AsyncHostCapabilityId,
@@ -132,7 +133,6 @@ function capabilities(...ids: readonly PreparedAsyncHostCapabilityId[]): readonl
 const HOST_TARGET = Object.freeze(["host"] as const);
 const STANDALONE_TARGET = Object.freeze(["standalone"] as const);
 const WASMGC_BACKEND = Object.freeze(["wasmgc"] as const);
-const ALL_BACKENDS = Object.freeze(["linear", "wasmgc"] as const);
 const NO_DEPENDENCIES = Object.freeze([] as const);
 const NO_HOST_CAPABILITIES = Object.freeze([] as const);
 const HOST_CAPABILITY_IMPLEMENTATION: RuntimeProviderImplementation = Object.freeze({
@@ -171,7 +171,7 @@ function nativeProvider(id: AsyncRuntimeProviderId, feature: AsyncRuntimeFeature
     dependencies: NO_DEPENDENCIES,
     hostCapabilities: NO_HOST_CAPABILITIES,
     supportedTargets: STANDALONE_TARGET,
-    supportedBackends: ALL_BACKENDS,
+    supportedBackends: RUNTIME_BACKENDS,
     implementation: NATIVE_MANAGED_IMPLEMENTATION,
   });
 }

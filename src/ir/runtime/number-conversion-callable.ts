@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { RUNTIME_BACKENDS } from "../../runtime/contracts/provider-policy.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
@@ -37,7 +38,7 @@ export const NUMBER_CONVERSION_RUNTIME_PROVIDERS: readonly RuntimeProviderDefini
     dependencies: Object.freeze([]),
     hostCapabilities: Object.freeze([]),
     supportedTargets: Object.freeze(["standalone", "wasi"] as const),
-    supportedBackends: Object.freeze(["linear", "wasmgc"] as const),
+    supportedBackends: RUNTIME_BACKENDS,
     implementation: Object.freeze({ kind: "runtime-callable", symbol: IR_NUMBER_FROM_VALUE_NATIVE_FN } as const),
   }),
 ]);

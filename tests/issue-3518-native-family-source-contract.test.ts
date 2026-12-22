@@ -245,7 +245,7 @@ describe("complete native family logical source preparation", () => {
   });
   it.each([
     { backend: "wasmgc", target: "host" },
-    { backend: "linear", target: "standalone" },
+    { backend: "linear", target: "host" },
   ] as const)("rejects conflicting source policy %j", (policy) => {
     const input = request();
     Reflect.set(input, "policy", policy);

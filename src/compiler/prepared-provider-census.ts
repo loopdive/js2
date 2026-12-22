@@ -105,7 +105,6 @@ export function preparedPresentationPolicy(
  * fill the same `number_toString` body.
  */
 export function preparedNumberFormatOptions(
-  backend: PreparedIrBackendOptions["backend"],
   target: PreparedIrBackendOptions["target"],
 ): Pick<PreparedIrBackendOptions, "numberFormat"> {
   return target === "standalone"

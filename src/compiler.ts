@@ -1203,7 +1203,7 @@ export function runPreparedIrPipelinePresentation(
     utf8Storage: options.utf8Storage === true,
     sourceMap: options.sourceMap === true,
     moduleName: options.moduleName ?? "module",
-    ...preparedNumberFormatOptions(targetProfile.backend, target),
+    ...preparedNumberFormatOptions(target),
     ...(targetProfile.backend === "linear" ? { linear: buildLinearOptions(options, undefined) } : {}),
   };
   const prepared = prepareIrProgramPresentation({

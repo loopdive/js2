@@ -359,7 +359,7 @@ describe("explicit native-family manifest demand", () => {
     { ...POLICY, target: "host" },
     { ...POLICY, target: "wasi" },
     { ...POLICY, target: "strict-no-host" },
-    { ...POLICY, backend: "linear" },
+    { ...POLICY, target: "host", backend: "linear" },
     { ...POLICY, stringConst: undefined },
     { ...POLICY, stringConst: { storage: "host" } },
   ] satisfies RuntimeManifestPolicy[])("rejects incompatible explicit native policy %j", (policy) => {

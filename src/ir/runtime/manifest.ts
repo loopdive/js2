@@ -11,6 +11,7 @@
  */
 
 import {
+  RUNTIME_BACKENDS,
   NUMBER_BOUNDARY_POLICY_DISABLED,
   BOOLEAN_BOUNDARY_POLICY_DISABLED,
   EXTERN_IS_UNDEFINED_POLICY_DISABLED,
@@ -367,7 +368,6 @@ export class RuntimeManifestInvariantError extends Error {
 }
 
 const ALL_TARGETS = Object.freeze<readonly RuntimeTarget[]>(["host", "standalone", "strict-no-host", "wasi"]);
-const ALL_BACKENDS = Object.freeze<readonly RuntimeBackend[]>(["linear", "wasmgc"]);
 
 export const RUNTIME_FEATURE_SIGNATURES: Readonly<Partial<Record<RuntimeFeature, IntrinsicSignature>>> = Object.freeze({
   "error.reference.construct": REFERENCE_ERROR_SIGNATURE,
@@ -425,7 +425,7 @@ function provider(
     dependencies: Object.freeze([...dependencies].sort()),
     hostCapabilities: PURE_MATH_HOST_CAPABILITIES,
     supportedTargets: ALL_TARGETS,
-    supportedBackends: ALL_BACKENDS,
+    supportedBackends: RUNTIME_BACKENDS,
     implementation: Object.freeze({ ...implementation }),
   });
 }
@@ -485,7 +485,7 @@ function numberBoundaryProvider(
     // caller-resolved `numberBoundary` policy, which is the only fact that can
     // separate the three GC combinations that share `target: "host"`.
     supportedTargets: ALL_TARGETS,
-    supportedBackends: ALL_BACKENDS,
+    supportedBackends: RUNTIME_BACKENDS,
     implementation: Object.freeze({ ...implementation }),
   });
 }
@@ -512,7 +512,6 @@ export const NUMBER_BOUNDARY_RUNTIME_PROVIDERS: readonly RuntimeProviderDefiniti
       [],
     ),
     supportedTargets: Object.freeze(["standalone"] as const),
-    supportedBackends: Object.freeze(["linear", "wasmgc"] as const),
   }),
   numberBoundaryProvider(
     "host.js.number.unbox",
@@ -539,26 +538,20 @@ export const BOOLEAN_BOUNDARY_RUNTIME_PROVIDERS: readonly RuntimeProviderDefinit
     { kind: "host-callable", capability: "boolean.box" },
     ["boolean.box"],
   ),
-  Object.freeze({
-    ...numberBoundaryProvider(
-      "native.js.boolean.box",
-      "js.boolean.box",
-      I32_TO_EXTERNREF_INTRINSIC_SIGNATURE,
-      { kind: "runtime-callable", symbol: "__box_boolean" },
-      [],
-    ),
-    supportedBackends: Object.freeze(["linear", "wasmgc"] as const),
-  }),
-  Object.freeze({
-    ...numberBoundaryProvider(
-      "native.js.boolean.unbox",
-      "js.boolean.unbox",
-      EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE,
-      { kind: "runtime-callable", symbol: "__unbox_boolean" },
-      [],
-    ),
-    supportedBackends: Object.freeze(["linear", "wasmgc"] as const),
-  }),
+  numberBoundaryProvider(
+    "native.js.boolean.box",
+    "js.boolean.box",
+    I32_TO_EXTERNREF_INTRINSIC_SIGNATURE,
+    { kind: "runtime-callable", symbol: "__box_boolean" },
+    [],
+  ),
+  numberBoundaryProvider(
+    "native.js.boolean.unbox",
+    "js.boolean.unbox",
+    EXTERNREF_TO_BOOLEAN_INTRINSIC_SIGNATURE,
+    { kind: "runtime-callable", symbol: "__unbox_boolean" },
+    [],
+  ),
 ]);
 
 /**
@@ -1417,7 +1410,7 @@ const PROVIDER_ID_SET: ReadonlySet<string> = new Set([
 ]);
 const HOST_CAPABILITY_ID_SET: ReadonlySet<string> = new Set(RUNTIME_HOST_CAPABILITY_IDS);
 const TARGET_SET: ReadonlySet<string> = new Set(ALL_TARGETS);
-const BACKEND_SET: ReadonlySet<string> = new Set(ALL_BACKENDS);
+const BACKEND_SET: ReadonlySet<string> = new Set(RUNTIME_BACKENDS);
 
 function isRuntimeFeature(value: string): value is RuntimeFeature {
   return FEATURE_SET.has(value);

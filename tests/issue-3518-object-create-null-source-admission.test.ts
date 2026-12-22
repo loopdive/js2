@@ -292,7 +292,7 @@ describe("genuine bounded Object.create(null) source admission", () => {
   it.each([
     { target: "host", backend: "wasmgc" },
     { target: "wasi", backend: "wasmgc" },
-    { target: "standalone", backend: "linear" },
+    { target: "host", backend: "linear" },
   ] as const)("keeps $target/$backend outside the whole-program admission", (policy) => {
     const result = prepareIrProgramSources({ ...sourceInput({ "./entry.ts": primary }), policy });
     expect(result.kind).toBe("unsupported");

@@ -8,7 +8,7 @@ import {
   type RuntimeProviderDefinition,
 } from "./contracts/manifest.js";
 import { canonicalProviderMismatch } from "./canonical-provider-mismatch.js";
-import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
+import { RUNTIME_BACKENDS, type RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 
 /**
  * (#7354 D1) The physical function behind each dynamic-value operation. The
@@ -41,7 +41,7 @@ export const DYNAMIC_VALUE_RUNTIME_PROVIDERS: readonly RuntimeProviderDefinition
       dependencies: Object.freeze([]),
       hostCapabilities: Object.freeze([]),
       supportedTargets: Object.freeze(["standalone"] as const),
-      supportedBackends: Object.freeze(["linear", "wasmgc"] as const),
+      supportedBackends: RUNTIME_BACKENDS,
       implementation: Object.freeze({ kind: "runtime-callable", symbol: SYMBOLS[feature] } as const),
     }),
   ),

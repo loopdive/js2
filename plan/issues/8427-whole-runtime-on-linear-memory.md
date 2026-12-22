@@ -1,10 +1,11 @@
 ---
 id: 8427
 title: "Linear memory runs the whole native runtime: Acorn compiles and passes its corpus"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 complexity: L
@@ -64,3 +65,34 @@ QuickJS placement of objects, functions and arrays; speed; reclaiming memory. Th
 - The programs of `tests/fixtures/prepared-proving-programs.json` behave the same on both backends.
 - WasmGC output is byte-identical to main for those programs and for Acorn.
 - Code quality: fewer backend conditions than before, none added in `src/ir` or `src/runtime`.
+
+## Result (2026-12-22)
+
+- Acorn's corpus on linear memory: 23/23 files and 2/2 API cases, Acorn's source unchanged. The module has 3,883,799
+  bytes, no import, and only function types.
+- The 805 proving programs, compiled for both backends by `scripts/prepared-backend-parity.mts`: 765 behave the same,
+  and both backends refuse the other 40 with the same message.
+- Array literals, object literals and the benchmark `mixed/fibonacci` were refused on linear before; they run now.
+- WasmGC output is byte-identical to main `b96f08b9a0`.
+
+Speed, Acorn parsing itself (thread CPU in ms, median / minimum of 15 parses after 20 warm-ups, load 60 to 100):
+
+| V8 | WasmGC | linear | linear prototype (#8379) |
+|---|---|---|---|
+| 8.55 / 6.72 | 41.90 / 39.60 | 84.97 / 81.07 | 51.55 / 46.43 |
+
+Linear is half as fast as WasmGC. The WasmGC program passes (compact objects, merged property reads) do not run on it, and
+objects do not have QuickJS placement yet. Both are steps 9 and 10 of #8379.
+
+### Tests
+
+Tests that pinned "linear refuses the native runtime" now pin that it uses the same one. The presentation tests still
+asked for the `host` target, which left main with #8110; with `standalone` 35 WasmGC rows that were marked as known
+failures (#8116) pass again, and their marks are gone.
+
+### Known limits
+
+- An exported function hands a dynamic value out as the raw 64-bit `JSValue`. A host needs an adapter to read it; WasmGC
+  hands out an `externref`.
+- A host that passes a NaN with a payload of its own to an `f64` parameter could forge a tagged value. The backend makes
+  NaNs canonical where the program creates them from bits, not at the parameters of exported functions.

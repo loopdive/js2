@@ -304,14 +304,14 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
     abortsAtRunTime(REFLECT_ABORT, options(), undefined, (source) => vm.runInNewContext(source, {})),
   );
 
-  // The linear backend's JavaScript environment is outside the ordinary compile's elision gate, and so here.
+  // The linear target is outside the ordinary compile's elision gate, and so here: the kept closure still refuses.
   it("keeps the binding on the linear target", async () => {
     const result = await compile(`${DEAD} var r = 1; if (r !== 1) throw 1;`, {
       ...options(),
       backend: "linear",
       target: "linear",
     } as Test262CompileOptions);
-    expect(messages(result).join("\n")).toContain("module binding o has no exact typed storage");
+    expect(messages(result).join("\n")).toContain(CLOSURE);
   });
 
   // The runner matches the observed frontend sources against the job's text, so they are the supplied text.

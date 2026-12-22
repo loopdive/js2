@@ -48,7 +48,7 @@ import {
   dynamicValuePolicyMismatch,
   dynamicValueProviderMismatch,
 } from "./dynamic-value-callables.js";
-import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
+import { RUNTIME_BACKENDS, type RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 
 /** Policy-independent callable contracts; physical providers are selected by the manifest. */
 export interface IrRuntimeCallableDeclaration {
@@ -91,7 +91,7 @@ export const REFERENCE_ERROR_RUNTIME_PROVIDERS: readonly RuntimeProviderDefiniti
     dependencies: Object.freeze([]),
     hostCapabilities: Object.freeze(["error.reference.construct"] as const),
     supportedTargets: Object.freeze(["host"] as const),
-    supportedBackends: Object.freeze(["linear", "wasmgc"] as const),
+    supportedBackends: Object.freeze(["wasmgc"] as const),
     implementation: Object.freeze({ kind: "host-callable", capability: "error.reference.construct" } as const),
   }),
   Object.freeze({
@@ -101,9 +101,7 @@ export const REFERENCE_ERROR_RUNTIME_PROVIDERS: readonly RuntimeProviderDefiniti
     dependencies: Object.freeze([]),
     hostCapabilities: Object.freeze([]),
     supportedTargets: Object.freeze(["standalone", "wasi"] as const),
-    // The existing native constructor builds a WasmGC Error struct and
-    // converts it to externref. Its name does not establish a linear adapter.
-    supportedBackends: Object.freeze(["linear", "wasmgc"] as const),
+    supportedBackends: RUNTIME_BACKENDS,
     implementation: Object.freeze({ kind: "runtime-callable", symbol: "__new_ReferenceError" } as const),
   }),
 ]);

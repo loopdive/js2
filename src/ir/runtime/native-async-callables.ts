@@ -13,7 +13,7 @@ import { forEachInstrDeep, type IrFunction, type IrInstr, type IrInstrCall, type
 import { irTypeEquals, type IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
+import { RUNTIME_BACKENDS, type RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
 import {
   NATIVE_ASYNC_CALLABLE_RUNTIME_FEATURES,
@@ -90,7 +90,7 @@ export const NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS: readonly RuntimeProviderDe
       dependencies: Object.freeze(dependencies),
       hostCapabilities: Object.freeze([]),
       supportedTargets: Object.freeze(["standalone"] as const),
-      supportedBackends: Object.freeze(["linear", "wasmgc"] as const),
+      supportedBackends: RUNTIME_BACKENDS,
       implementation: Object.freeze(
         symbol === null ? { kind: "standalone-clock-zero" as const } : { kind: "runtime-callable" as const, symbol },
       ),
