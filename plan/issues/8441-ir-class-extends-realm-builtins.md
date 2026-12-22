@@ -16,10 +16,6 @@ sprint: current
 parent: 7838
 depends_on: [8167]
 related: [8083, 8098, 8108, 8397]
-loc-budget-allow:
-  - src/runtime/contracts/native-realm-catalog.ts
-  # 2026-12-22 (#8441): +2 lines, the predicate `isPartialConstructor` beside `provesConstructorOwnMiss`, over the same
-  # private table of partial constructor rows.
 ---
 
 # #8441 — `extends` a realm built-in
@@ -53,17 +49,17 @@ are one refusal, #8167's "extends the realm global `X`, whose instances the Prep
    program holds Symbols or a derived class (`readsSpecies`). They and the promise and buffer `speciesConstructor` read
    it through one helper (`readSpecies`). A species that is a built-in other than %Array% is a named run-time abort
    (`unlessBuiltinSpecies`, moved from the TypedArray module and shared): the realm's [[Call]] of it is no [[Construct]].
-5. **`instanceof` in a program with Symbols**: it reads @@hasInstance off the constructor. The realm's partial
-   constructor rows did not prove that they lack it, so even `[] instanceof Array` trapped. The proof %TypedArray% had
-   now covers each partial constructor row, and likewise that a constructor without its own @@species inherits none.
+5. **`instanceof` in a program with Symbols** reads @@hasInstance off the constructor. The realm's partial constructor
+   rows did not prove that they lack it, so even `[] instanceof Array` trapped. PR 8402, which landed first, proves
+   every missing Symbol key of a constructor; the narrower proof written here is gone.
 6. **`new ArrayBuffer(length, options)`** ignores options that are no object, as §25.1.3.7 does, so that `super(…)` can
    pass its second argument on; an options object stays the abort of a resizable buffer.
 7. **`String.prototype.replace` and `split`** run the realm's matcher only for a RegExp whose [[Prototype]] is
    %RegExp.prototype% (`unlessSubclassMade`): one a class made may inherit another `exec` or `flags`, so it is a named
    abort there. `test`, `match` and `search` already look `exec` up.
 
-**Reuse and removed duplicates.** No construction is written a second time. CreateArrayFromList moves out of the Proxy
-module to `arrayOfArguments`; the abort for a constructed Proxy is shared by Array.from and the species
+**Reuse and removed duplicates.** No construction is written a second time. CreateArrayFromList is
+`argumentArray` of `dynamic-array-like.ts`, which rest parameters share; the abort for a constructed Proxy is shared by Array.from and the species
 (`unlessProxyMade`); three spellings of the @@species read become `readSpecies`.
 
 **Code quality acceptance.** One new module with one concern; no edit to `from-ast.ts`; no new IR instruction kind and no
@@ -93,6 +89,9 @@ cf1d8e8887 for the others, head this branch with main cf1d8e8887 merged:
 | the 145 files with `extends <realm constructor>`  | 7 pass     | 99 pass     | 0    |
 | 319 related ES2015 files                          | 224 pass   | 260 pass    | 0    |
 | ES5 guard, 1,199 of 1,200 random ES5 edition files | 1,068 pass | 1,068 pass  | 0    |
+
+After merging main fa8a250c62 (same day, 17:30Z) the head has 101 of the 145 files and 261 of the 319 passing, none lost
+against the head above; main was not measured again and the ES5 guard and byte identity were not repeated.
 
 `scripts/prepared-byte-identity.mts`: all 805 programs identical to main cf1d8e8887.
 

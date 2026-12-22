@@ -141,7 +141,7 @@ export function unheldSymbolKeyOwners(
         ...(holdsFamily(program, "symbol") ? [FAMILY_PRIMITIVES.symbol.prototype] : []),
       ],
     ],
-    ...(["match", "matchAll", "replace", "search", "split"] as const).map((name) => [name, regexp] as const),
+    ...(["match", "matchAll", "replace", "search"] as const).map((name) => [name, regexp] as const),
   ]);
 }
 

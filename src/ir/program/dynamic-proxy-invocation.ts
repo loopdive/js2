@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
-import { arrayOfArguments, arrayOfValues } from "./dynamic-array-constructors.js";
+import { argumentArray } from "./dynamic-array-like.js";
+import { arrayOfValues } from "./dynamic-array-constructors.js";
 import {
   whereConstructor,
   whereFunction,
@@ -10,7 +12,7 @@ import {
 } from "./dynamic-function-operations.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
+import { numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
@@ -87,7 +89,7 @@ export function proxyInvoke(
     return internalMethod(b, instr, proxy, {
       trap: construct ? "construct" : "apply",
       resultType: CARRIER,
-      prepare: vector === undefined ? arrayOfValues(b, args, list) : arrayOfArguments(b, vector, list),
+      prepare: vector === undefined ? arrayOfValues(b, args, list) : argumentArray(b, vector, undefined, list),
       operands: construct ? [list, newTarget] : [self, list],
       called: (_target, answer, r) =>
         construct

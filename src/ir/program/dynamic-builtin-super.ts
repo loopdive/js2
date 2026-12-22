@@ -14,7 +14,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { OBJECT_PROTOTYPE_ID, realmConstructorId, type HeritageConstructor } from "./builtin-prototype-keys.js";
-import { arrayOfArguments } from "./dynamic-array-constructors.js";
+import { argumentArray } from "./dynamic-array-like.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { dynamicCollectionConstruction } from "./dynamic-collections.js";
 import { dateOfArguments } from "./dynamic-date.js";
@@ -116,7 +116,7 @@ function constructed(b: ObjectStaticBuilders, operands: SuperOperands, ctor: Her
         ),
       );
     case "array":
-      return linked(wherePassed(1, withArguments(1), (r) => arrayOfArguments(b, list, r)));
+      return linked(wherePassed(1, withArguments(1), (r) => argumentArray(b, list, undefined, r)));
     case "collection":
       return (r) => {
         const { instrs, value } = argumentOf(b, list, 0);
