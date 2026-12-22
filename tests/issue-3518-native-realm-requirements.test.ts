@@ -151,9 +151,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8512) Array.prototype.at, shift and unshift
       "%Array.prototype.at%",
       "%Array.prototype.concat%",
+      "%Array.prototype.copyWithin%",
       // (#8114) entries, keys and values create an array iterator
       "%Array.prototype.entries%",
       "%Array.prototype.every%",
+      "%Array.prototype.fill%",
       "%Array.prototype.filter%",
       // (#8100) Array.prototype.find, findIndex, lastIndexOf, map, reduce, reduceRight and some
       "%Array.prototype.find%",
