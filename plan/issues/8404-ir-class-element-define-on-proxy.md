@@ -1,7 +1,8 @@
 ---
 id: 8404
 title: "Prepared IR path: a class field defined on a Proxy runs its defineProperty trap"
-status: ready
+status: done
+completed: 2026-12-22
 created: 2026-12-22
 updated: 2026-12-22
 priority: medium
@@ -43,3 +44,14 @@ here (census of 2026-12-21, base f7a235c5be).
 
 Acceptance: the example and a trapping handler agree with Node, one order of trap calls per field; no change of bytes
 for a class without instance fields. Code quality: no new Proxy algorithm, one caller.
+
+## Result (2026-12-22, with #8336)
+
+No new helper: an instance initializer of a derived class calls the existing `__ir_object_static:defineProperty`, the
+whole `Object.defineProperty` with its guards and the Proxy arm (`defineElement`, home kind `any`). A base class's own
+instance is an object [[Construct]] just made, so its fields keep the realm's define, and its programs their bytes.
+A String object's own index aborts by name instead of being overwritten. A typed array's own index still traps in the
+realm's define without a name, as `Object.defineProperty(new Uint8Array(2), "0", …)` does.
+
+A literal-key field of a derived class costs about 137 bytes more code than a base class's (251 against 127 bytes per
+field; 11 and 51 fields compared).

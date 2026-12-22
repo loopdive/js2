@@ -5,7 +5,7 @@
  * the static ones (`class-instance-initializer`, `class-static-initializer`), made only where a class has them.
  *
  * An initializer is a method of its own: its scope is the class's, with a `this` and nothing of the constructor's, and
- * it is strict as all class code. So a unit is lowered from no source function ({@link makeClassInitializerSynthetic})
+ * it is strict as all class code. So a unit is lowered from a synthetic function without a statement (`makeUnitSynthetic`)
  * and takes the object it defines the fields of as `this`, then the property key of each field whose key the class
  * definition evaluated.
  *
@@ -19,20 +19,31 @@
  * (CreateDataPropertyOrThrow): no setter of the prototype chain runs.
  */
 import { ts } from "../../ts-api.js";
-import { classFields, type ClassPlacement } from "../../shared/class-syntax.js";
+import { classFields, classInitializerPlacement, type ClassPlacement } from "../../shared/class-syntax.js";
+import type { IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
 import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js";
 import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 import { elementKeyFunctionName } from "../objects/element-key.js";
+import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { defineElement, evaluatedKey, literalNameKey } from "./class-values.js";
-import type { FrameScope } from "./derived-constructors.js";
+import { classHeritage, type FrameScope } from "./derived-constructors.js";
 
 /** Which initializer unit a body is lowered for. */
 export interface ClassInitializer {
   readonly node: ts.ClassLikeDeclaration;
   readonly placement: ClassPlacement;
+}
+
+/** The initializer unit `unit` is; none for a unit of any other kind. */
+export function classInitializerOf(
+  { declarationByUnitId }: Pick<IrPlanningIdentityContext, "declarationByUnitId">,
+  { id, kind }: Pick<IrUnitRecord, "id" | "kind">,
+): ClassInitializer | undefined {
+  const placement = classInitializerPlacement(kind);
+  return placement && { node: declarationByUnitId.get(id) as ts.ClassLikeDeclaration, placement };
 }
 
 const evaluatedFields = ({ node, placement }: ClassInitializer) =>
@@ -46,18 +57,6 @@ export function classInitializerContract(initializer: ClassInitializer): IrDirec
 /** The source code an initializer unit runs. */
 export const classInitializerCode = ({ node, placement }: ClassInitializer): readonly ts.Expression[] =>
   classFields(node, placement).flatMap(({ initializer }) => initializer ?? []);
-
-/** The function an initializer unit is lowered from: no statement, as {@link emitClassInitializer} makes its body. */
-export const makeClassInitializerSynthetic = (name: string): ts.FunctionDeclaration =>
-  ts.factory.createFunctionDeclaration(
-    undefined,
-    undefined,
-    name,
-    undefined,
-    [],
-    undefined,
-    ts.factory.createBlock([]),
-  );
 
 /** The scope name of an evaluated key's parameter: no identifier, so no source name reads it. */
 const keyName = (index: number) => `key.${index}`;
@@ -80,6 +79,8 @@ export function emitClassInitializer(
   initializerValue: (initializer: ts.Expression, functionName: IrValueId | undefined) => IrValueId,
 ): void {
   const home = b.emitCoerceToExternref(scope.get("this")!.value!);
+  // A derived class's `this` is any object its base constructor returns; a base class's is the one [[Construct]] made.
+  const homeKind = placement === "instance" && classHeritage(node) ? "any" : "ordinary";
   let evaluated = 0;
   for (const { name, initializer } of classFields(node, placement)) {
     const key = evaluatedKey(name) && scope.get(keyName(evaluated++))!.value!;
@@ -87,10 +88,8 @@ export function emitClassInitializer(
     const value = initializer
       ? initializerValue(initializer, names ? elementKeyFunctionName(b, key) : undefined)
       : b.emitDynUndefined(JS_TAG_IDS.Undefined);
-    defineElement(b, home, key === undefined ? literalNameKey(b, name) : b.emitCoerceToExternref(key), {
-      field: "value",
-      value,
-      enumerable: true,
-    });
+    const property = key === undefined ? literalNameKey(b, name) : b.emitCoerceToExternref(key);
+    const descriptor = { field: "value", value, enumerable: true } as const;
+    defineElement(b, home, property, descriptor, homeKind);
   }
 }

@@ -132,13 +132,7 @@ export function staticPrivateFieldOwner(expr: ts.PropertyAccessExpression): ts.C
   if (!ts.isPrivateIdentifier(expr.name)) return undefined;
   let cursor: ts.Node | undefined = expr.parent;
   while (cursor && !ts.isFunctionLike(cursor) && !ts.isClassStaticBlockDeclaration(cursor)) cursor = cursor.parent;
-  if (
-    !cursor ||
-    !ts.isMethodDeclaration(cursor) ||
-    cursor.asteriskToken ||
-    !hasModifier(cursor, ts.SyntaxKind.StaticKeyword)
-  )
-    return undefined;
+  if (!cursor || !ts.isMethodDeclaration(cursor) || cursor.asteriskToken || !isStaticElement(cursor)) return undefined;
   if (hasModifier(cursor, ts.SyntaxKind.AsyncKeyword)) return undefined;
   const owner = cursor.parent;
   if (!ts.isClassDeclaration(owner) || !owner.name) return undefined;
@@ -147,8 +141,7 @@ export function staticPrivateFieldOwner(expr: ts.PropertyAccessExpression): ts.C
     (member): member is ts.PropertyDeclaration =>
       ts.isPropertyDeclaration(member) && ts.isPrivateIdentifier(member.name) && member.name.text === name,
   );
-  if (!field || !hasModifier(field, ts.SyntaxKind.StaticKeyword) || hasModifier(field, ts.SyntaxKind.AccessorKeyword))
-    return undefined;
+  if (!field || !isStaticElement(field) || hasModifier(field, ts.SyntaxKind.AccessorKeyword)) return undefined;
   if (field.initializer && readsThis(field.initializer)) return undefined;
   const receiver = expr.expression;
   const receiverIsOwner =

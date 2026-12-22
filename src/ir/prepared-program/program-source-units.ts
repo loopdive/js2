@@ -32,7 +32,7 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import type { buildIrPlanningIdentityContext } from "../planning-identity.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
-import { makeModuleInitSynthetic } from "../modules/module-init.js";
+import { makeModuleInitSynthetic, makeUnitSynthetic } from "../modules/module-init.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import {
   bigIntOperandOption,
@@ -49,8 +49,7 @@ import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import { sourceCallableUnit, type FunctionValueGlobal } from "../functions/function-declaration-values.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
-import { classInitializerCode, makeClassInitializerSynthetic } from "../classes/class-initializers.js";
-import { classInitializerPlacement } from "../../shared/class-syntax.js";
+import { classInitializerCode, classInitializerOf } from "../classes/class-initializers.js";
 import {
   isLiteralFunctionSite,
   literalFunctionDeclaration,
@@ -310,15 +309,11 @@ function lowerUnitOnce(
   // (#7840) The module-init also evaluates the class statements; their code is their members', each its own unit's.
   const population = moduleInit ? (identity.moduleInitPopulationBySourceFile.get(source) ?? []) : undefined;
   // (#8336) An initializer unit runs its class's field initializers, and is lowered from no source function.
-  const placement = classInitializerPlacement(unit.kind);
-  const initializer = placement && {
-    node: identity.declarationByUnitId.get(unit.id) as ts.ClassLikeDeclaration,
-    placement,
-  };
+  const initializer = classInitializerOf(identity, unit);
   const declaration = population
     ? makeModuleInitSynthetic(lowering.moduleInitStatements.get(source)!)
     : initializer
-      ? makeClassInitializerSynthetic(unit.displayName)
+      ? makeUnitSynthetic(unit.displayName, [])
       : identity.declarationByUnitId.get(unit.id)!;
   if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);

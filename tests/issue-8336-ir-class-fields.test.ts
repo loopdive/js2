@@ -13,7 +13,13 @@ import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { createPreparedSourceMapProjector } from "../src/ir/prepared-program/program-source.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";
-import { agreesWithNode, refusal, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  refusal,
+  runnerOptions,
+  runPrepared,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -97,7 +103,60 @@ try { var H = class extends (frozen.p = 2, Object) {}; r.push("none"); } catch (
 r.push(T.x, frozen.p);
 var out = r.join();`,
   ],
+  [
+    // §7.3.32 DefineField step 7: CreateDataPropertyOrThrow(receiver), whatever object the base constructor returned.
+    "a derived class's fields on the object its base constructor returns: ordinary, frozen, a String object, a Proxy",
+    `var r = [], trap = [];
+class P { constructor(a) { return a; } }
+class F extends P { x = 1; }
+class L extends P { length = 9; }
+function attempt(f) { try { r.push(f()); } catch (e) { r.push(e.constructor.name); } }
+var s = new String("ab"), plain = {};
+attempt(() => new F(plain) === plain && plain.x);
+attempt(() => new F(Object.freeze({})).x);
+attempt(() => new F(s).x + s.length);
+attempt(() => new L(s).length);
+var p = new Proxy({}, { defineProperty(t, k, d) {
+  trap.push(k, d.value, d.writable, d.enumerable, d.configurable);
+  return Reflect.defineProperty(t, k, d);
+} });
+attempt(() => new F(p).x);
+attempt(() => new F(new Proxy({}, { defineProperty() { return false; } })).x);
+var out = r.concat(trap).join();`,
+  ],
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
+
+it(
+  "aborts instead of overwriting a character of a String object the base constructor returned",
+  async () => {
+    const source = `class P { constructor(a) { return a; } }
+class D extends P { 0 = "q"; }
+try { new D(new String("ab")); } catch (e) {}`;
+    await abortsAtRunTime(
+      source,
+      runnerOptions(),
+      "an own-property operation on a String object with a key that may be an index",
+    );
+  },
+  SLOW,
+);
+
+it(
+  "defines nothing for a TypeScript `declare` or `abstract` field and evaluates none of its keys",
+  async () => {
+    const source = `var n = 0;
+class B { x = 5; }
+class C extends B { declare x: number; declare [(n = 1, "k")]: number; own = 1; }
+class S { static declare y: number; static declare [(n = 2, "k")]: number; }
+class U { declare x: number; }
+abstract class A { abstract z: number; abstract [(n = 3, "q")]: number; abstract accessor v: number; w = 1; }
+class D extends A { z = 2; q = 3; v = 4; }
+var out = [new C().x, Object.keys(new C()), "y" in S, "k" in S, Object.keys(new U()).length, Object.keys(new D()), n].join();
+if (out !== "5,x,own,false,false,0,w,z,q,v,0") throw new Error(out);`;
+    expect(await runPrepared(source, { ...runnerOptions(), fileName: "test.ts" })).toBe("returned");
+  },
+  SLOW,
+);
 
 it.each([
   ["an instance field's computed key", "var k = 'x';\nclass C { [k] = 1; }\nnew C();", "evaluates a computed key"],

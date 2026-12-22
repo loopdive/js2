@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7840) A class as a value on the Prepared path: ClassDefinitionEvaluation (§15.7.14) of a class whose definition
- * evaluates nothing. Select keeps the rest out: #7488's refusal what the definition would run, and
- * `prepared-class-refusals.ts` the members and uses this step does not take.
+ * (#7840) A class as a value on the Prepared path: ClassDefinitionEvaluation (§15.7.14), with (#8159) the computed keys,
+ * (#8167) the heritage and (#8336) the static fields it evaluates. Select keeps the rest out
+ * (`prepared-class-refusals.ts`): code of a definition no lowering takes, and members and uses the path does not have.
  *
  * The class is a function object with an ordinary prototype, not the ordinary pipeline's class struct (`IrClassShape`,
  * `_new` / `_init`): its constructor is the function object of the class (`emitSourceCallableObject`, the class kind
@@ -29,11 +29,12 @@ import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import type { DynamicPatternHost } from "../dynamic/dynamic-binding-pattern.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
+import { objectStaticHelper } from "../program/dynamic-object-statics.js";
 import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
 import { emitComputedElementKey, emitPropertyKey } from "../objects/element-key.js";
 import { classHeritage, derivedConstructorContract, isDerivedConstructor } from "./derived-constructors.js";
-import { isStaticElement } from "../../shared/class-syntax.js";
+import { isErasedField, isStaticElement } from "../../shared/class-syntax.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 const EXTERNAL = irVal({ kind: "externref" });
@@ -116,7 +117,7 @@ export function emitClassValue(
   const classValue = emitSourceCallableObject(cx, unit, name, heritage);
   const elements = node.members.filter((member): member is ClassElementDeclaration | ts.PropertyDeclaration =>
     ts.isPropertyDeclaration(member)
-      ? isStaticElement(member)
+      ? isStaticElement(member) && !isErasedField(member)
       : isClassMemberDeclaration(member) && !ts.isConstructorDeclaration(member),
   );
   // A value id of 0 is a value: the first one a module-init chunk makes.
@@ -183,7 +184,8 @@ function elementKey(
 /** The property key of a name that evaluates nothing ({@link evaluatedKey}): its text. */
 export const literalNameKey = (b: IrFunctionBuilder, name: ts.PropertyName) => text(b, propertyKeyFunctionName(name)!);
 
-const text = (b: IrFunctionBuilder, value: string) => b.emitCoerceToExternref(b.emitStringConst(value));
+const text = (b: IrFunctionBuilder, value: string) =>
+  b.emitCoerceToExternref(b.emitBox(b.emitStringConst(value), irDynamic(JS_TAG_IDS.String)));
 
 /** A class element's property descriptor: its one function or value, and whether it is enumerable. */
 interface ElementDescriptor {
@@ -192,12 +194,16 @@ interface ElementDescriptor {
   readonly enumerable: boolean;
 }
 
+/** What a class element is defined on: an ordinary object or a function the realm made, or any object. */
+type ElementHome = "ordinary" | "any";
+
 /**
  * DefinePropertyOrThrow(`home`, `key`, descriptor) of a class element (§10.2.8 DefineMethodProperty; §15.4.5 for an
  * accessor; (#8336) §7.3.32 DefineField): `value` as the descriptor's `field`, configurable, a data property writable,
  * and only a field enumerable. The realm's `define-data` / `define-accessor` take an ordinary object only, and a
  * static element's home is a function object, so both homes go through `descriptor-define`,
- * `Object.defineProperty`'s realm half, which takes either. Its attributes object has no prototype:
+ * `Object.defineProperty`'s realm half, which takes either. On any other object the define is the whole
+ * `Object.defineProperty`, with its guards and a Proxy's trap. The attributes object has no prototype:
  * ToPropertyDescriptor reads nothing the program can add.
  */
 export function defineElement(
@@ -205,6 +211,7 @@ export function defineElement(
   home: IrValueId,
   key: IrValueId,
   { field, value, enumerable }: ElementDescriptor,
+  homeKind: ElementHome = "ordinary",
 ): void {
   const flag = (value: boolean) =>
     b.emitCoerceToExternref(b.emitBox(b.emitConst({ kind: "bool", value }, BOOLEAN), irDynamic(JS_TAG_IDS.Boolean)));
@@ -219,7 +226,9 @@ export function defineElement(
   attribute("enumerable", flag(enumerable));
   attribute("configurable", flag(true));
   if (field === "value") attribute("writable", flag(true));
-  b.emitCall(irIntrinsicFuncRef("js.object.descriptor-define"), [home, key, attributes], null);
+  if (homeKind === "ordinary")
+    b.emitCall(irIntrinsicFuncRef("js.object.descriptor-define"), [home, key, attributes], null);
+  else b.emitCall(irRuntimeFuncRef(objectStaticHelper("defineProperty")), [home, key, attributes], DYNAMIC);
 }
 
 /**

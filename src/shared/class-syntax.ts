@@ -21,6 +21,13 @@ export const isStaticElement = (member: ts.ClassElement): boolean =>
 export type ClassPlacement = "instance" | "static";
 
 /**
+ * (#8336) A field of a TypeScript class that JavaScript does not have: `declare` or `abstract`, which defines nothing
+ * and evaluates neither its key nor its initializer.
+ */
+export const isErasedField = (field: ts.PropertyDeclaration): boolean =>
+  (ts.getCombinedModifierFlags(field) & (ts.ModifierFlags.Ambient | ts.ModifierFlags.Abstract)) !== 0;
+
+/**
  * (#8336) The fields a class defines, in order: at `placement`, what the initializer unit of that placement runs. A
  * private field or an auto-accessor without an initializer is none until it has a lowering: a class that uses one is
  * refused at select, and in a class nothing reads it defines nothing that can be observed.
@@ -29,6 +36,7 @@ export function classFields(node: ts.ClassLikeDeclaration, placement?: ClassPlac
   return node.members.filter(
     (member): member is ts.PropertyDeclaration =>
       ts.isPropertyDeclaration(member) &&
+      !isErasedField(member) &&
       (placement === undefined || isStaticElement(member) === (placement === "static")) &&
       (member.initializer !== undefined ||
         !(ts.isPrivateIdentifier(member.name) || ts.isAutoAccessorPropertyDeclaration(member))),

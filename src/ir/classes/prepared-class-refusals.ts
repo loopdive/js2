@@ -25,7 +25,7 @@ import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-fa
 import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
 import { evaluatedKey, isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
-import { classFields, isClassDefinition, isStaticElement } from "../../shared/class-syntax.js";
+import { classFields, isClassDefinition, isErasedField, isStaticElement } from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
@@ -228,10 +228,10 @@ function misplaced(node: ts.ClassLikeDeclaration, identity: IrPlanningIdentityCo
   return "defined inside a function or class";
 }
 
-/** A member the value path does not define yet; a TypeScript signature or index signature defines nothing. */
+/** A member the value path does not define yet; a TypeScript signature, index signature or erased field defines nothing. */
 function memberRefusal(member: ts.ClassElement): string | undefined {
   if (ts.isSemicolonClassElement(member) || ts.isIndexSignatureDeclaration(member)) return undefined;
-  if (ts.isPropertyDeclaration(member)) return fieldRefusal(member);
+  if (ts.isPropertyDeclaration(member)) return isErasedField(member) ? undefined : fieldRefusal(member);
   if (ts.isClassStaticBlockDeclaration(member)) return "a static block";
   if (!ts.isMethodDeclaration(member) && !ts.isAccessor(member) && !ts.isConstructorDeclaration(member))
     return `a ${ts.SyntaxKind[member.kind]}`;

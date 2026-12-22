@@ -4,6 +4,7 @@
 // The inventory scans every one of them; the Prepared producer refuses a top-level class whose list holds one that runs
 // code, because its `<module-init>` does not evaluate class definitions.
 
+import { isErasedField } from "../../shared/class-syntax.js";
 import { ts } from "../../ts-api.js";
 
 export type ClassDefinitionExpression =
@@ -24,7 +25,7 @@ function decorators(node: ts.Node): ClassDefinitionExpression[] {
 
 /**
  * In the inventory's scan order: class decorators, heritage types, then per member its decorators, its parameter
- * decorators and its computed key.
+ * decorators and its computed key, unless TypeScript erases the member.
  */
 export function classDefinitionExpressions(
   node: ts.ClassDeclaration | ts.ClassExpression,
@@ -44,7 +45,8 @@ export function classDefinitionExpressions(
     ) {
       for (const parameter of member.parameters) entries.push(...decorators(parameter));
     }
-    if (member.name && ts.isComputedPropertyName(member.name))
+    const erased = ts.isPropertyDeclaration(member) && isErasedField(member);
+    if (!erased && member.name && ts.isComputedPropertyName(member.name))
       entries.push({ kind: "computed-key", expression: member.name.expression, member, name: member.name });
   }
   return entries;

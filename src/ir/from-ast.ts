@@ -580,11 +580,7 @@ import { derivedSuperCall, takesDerivedFrame } from "./classes/derived-construct
 import type { TopLevelThisPlan } from "./functions/this-binding.js";
 import { ordinaryElementKey } from "./objects/element-key.js";
 import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./classes/class-values.js";
-import {
-  classInitializerParameters,
-  emitClassInitializer,
-  type ClassInitializer,
-} from "./classes/class-initializers.js";
+import { emitClassInitializer, type ClassInitializer } from "./classes/class-initializers.js";
 import {
   generatorHome,
   isSyncGeneratorFunction,
@@ -2085,9 +2081,7 @@ export function lowerFunctionAstToIr(
 
   // One scope map for params and let/const locals (the selector forbids shadowing), led by `leadingEnvironment`'s.
   const derivedFrame = takesDerivedFrame(fn, options.constructorInitClassShape);
-  const scope = new Map<string, ScopeBinding>(leadingEnvironment(fn, options.resolver, builder, derivedFrame));
-  if (options.classInitializer)
-    for (const [entry, value] of classInitializerParameters(options.classInitializer, builder)) scope.set(entry, value);
+  const scope = new Map<string, ScopeBinding>(leadingEnvironment(fn, options, builder, derivedFrame));
   const functionObject = generatorClosures.leadingFunctionObject(fn, builder);
   // #1370 Phase B: synthetic `__self` for instance methods. Must be the
   // first parameter so its SSA index matches the legacy `local 0` slot the

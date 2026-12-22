@@ -13,8 +13,7 @@ import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.j
 import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
 import { unwrapPromiseTypeNode } from "../async/async-static.js";
 import { classMemberContract, isClassMemberDeclaration, type ClassMemberDeclaration } from "../classes/class-values.js";
-import { classInitializerContract } from "../classes/class-initializers.js";
-import { classInitializerPlacement } from "../../shared/class-syntax.js";
+import { classInitializerContract, classInitializerOf } from "../classes/class-initializers.js";
 import type { IrType } from "../core/types.js";
 import { typeNodeToIr } from "../from-ast.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -144,12 +143,9 @@ export function prepareSourceFunctionSignatures(
     diagnostic.active = unit.id;
     if (unit.kind === "module-init") continue;
     const declaration = identity.declarationByUnitId.get(unit.id);
-    const placement = classInitializerPlacement(unit.kind);
-    const contract = placement
-      ? {
-          signature: classInitializerContract({ node: declaration as ts.ClassLikeDeclaration, placement }),
-          bodyResult: null,
-        }
+    const initializer = classInitializerOf(identity, unit);
+    const contract = initializer
+      ? { signature: classInitializerContract(initializer), bodyResult: null }
       : declaration && isClassMemberDeclaration(declaration)
         ? classMemberUnitContract(declaration, inputs)
         : declaration && ts.isFunctionDeclaration(declaration) && declaration.body
