@@ -38,18 +38,11 @@ it.each([
   ],
   ["RegExp.prototype's own names", "var n = Object.getOwnPropertyNames(RegExp.prototype);", "%RegExp.prototype%"],
   ["freezing Date.prototype with unmodelled symbol keys", "Object.freeze(Date.prototype);", "%Date.prototype%"],
-  [
-    "a call through an identity-only constructor value",
-    "function id(x) { return x; } id(Number).call(undefined, 7);",
-    "%Number%",
-  ],
-  ["the same for Array", "function id(x) { return x; } id(Array).call(undefined, 3);", "%Array%"],
   ["ToString of a constructor", "var s = String(Number);", "%Number%"],
   ["ToString of Array", "var s = String(Array);", "%Array%"],
   ["a write to a fixed static", "Object.keys = function () { return []; };", "%Object%"],
   // The integrity walk needs every own key, Symbols included, and the attributes of each. (An extensible receiver
   // answers isFrozen and isSealed false before any walk.)
-  ["Object.freeze of the fixed Object", "Object.freeze(Object);", "%Object%"],
   ["Object.seal of the partial realm root", "Object.seal(Object.prototype);", "%Object.prototype%"],
   [
     "Object.isSealed of a non-extensible partial Array prototype",
@@ -63,6 +56,32 @@ it.each([
     expect(await abortsAtRunTime(source, preparedOptions(), undefined, (body) => runInNewContext(body, {}))).toMatch(
       new RegExp(`:builtins:unmodelled:${row}$`),
     ),
+  SLOW,
+);
+
+const ID = "function id(x) { return x; }\n";
+
+it.each([
+  [
+    "a call through an identity-only constructor value",
+    `${ID}var out = String(id(Number).call(undefined, 7)) + typeof id(Number).call(undefined, "8") + id(Number).call(undefined);`,
+  ],
+  [
+    "Object.freeze of Object, which holds all its own keys",
+    "Object.freeze(Object); var out = String(Object.isFrozen(Object)) + Object.isExtensible(Object);",
+  ],
+])("%s answers as node", async (_, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut), SLOW);
+
+// A known gap: node answers an array of length 3.
+it(
+  "a call through the value of Array ends at the built-in caller's abort",
+  async () => {
+    await abortsAtRunTime(
+      `${ID}id(Array).call(undefined, 3);`,
+      runnerOptions(),
+      "call through a value of a built-in the realm cannot call",
+    );
+  },
   SLOW,
 );
 

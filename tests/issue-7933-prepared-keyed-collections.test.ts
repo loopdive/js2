@@ -5,7 +5,7 @@
 // `clear`/`forEach` and the `size` getter. The iterator-returning members and every Symbol-keyed part stay refused.
 // Each compile takes seconds, so the sub-checks are batched into few programs. The members' names stay ordinary
 // property names: `"get" in o` and `delete o.get` on a plain object or a descriptor answer as before.
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import {
   abortsAtRunTime,
   agreesWithNode,
@@ -65,10 +65,14 @@ out += "|" + t(function () { Map(); }) + t(function () { Set(); }) + t(function 
 );
 
 it(
-  "an iterable that is no realm array stops at the run-time abort instead of a wrong answer",
-  async () => {
-    expect(await abortsAtRunTime(`var s = new Set("ab");`, runnerOptions())).toBeDefined();
-  },
+  "a string is iterated by its characters",
+  async () =>
+    agreesWithNode(
+      `var s = new Set("abca"), out = String(s.size) + s.has("a") + s.has("d");
+try { new Map("ab"); } catch (e) { out += e.name; }`,
+      true,
+      runnerOptions(),
+    ),
   SLOW,
 );
 

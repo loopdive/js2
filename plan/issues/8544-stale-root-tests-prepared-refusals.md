@@ -1,9 +1,10 @@
 ---
 id: 8544
 title: "35 root tests on main fail: their expectations predate later Prepared-path work"
-status: ready
+status: done
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: medium
 feasibility: easy
 reasoning_effort: low
@@ -13,7 +14,7 @@ task_type: bugfix
 area: testing
 language_feature: n/a
 goal: ir-full-coverage
-related: [7350, 7579, 7692, 7707, 8004, 8393]
+related: [7350, 7574, 7579, 7692, 7707, 8004, 8393, 8523]
 ---
 
 # #8544 -- 35 root tests on main fail with expectations that are out of date
@@ -85,3 +86,67 @@ object at run time instead of being proven absent. The rows, by their second scr
 4. No source changes. If a program turns out to answer otherwise than node, it gets an issue of its own.
 
 Acceptance: the five files pass; no expectation is loosened to "refuses or runs".
+
+## What was done
+
+**The 29 rows stay.** #8004 did not remove their function, it renamed it: `absentProgramGlobal` is `unboundProgramGlobal`
+now and gives a finer answer. Each row carries over: `true` is `"absent"` (12 rows), `false` is `undefined` (a source binds
+or writes the name, 12 rows) or `"global-object"` (the read asks at run time, 5 rows). So no writer needs a cover in
+`issue-8004-prepared-unbound-globals.test.ts`. New is a check against node: where the function says `"absent"`, node's read
+throws the ReferenceError.
+
+**Seven more outdated cases** came up while #8523 ran the neighbouring files:
+
+| File | Test | On main | New expectation |
+| --- | --- | --- | --- |
+| `issue-7579-array-literals` | `refuses JSON` | runs, answers as node | node's answer |
+| `issue-7574-object-value` | a static written through a value, then called | runs, answers as node | node's answer |
+| `issue-7574-object-value` | a static written through a parameter, then called | runs, answers as node | node's answer |
+| `issue-7574-object-value` | a static written on the global | runs, answers as node | node's answer |
+| `issue-7574-object-value` | `Object.values({ a: 1 })` | compiles, aborts at the call | the abort at run time |
+| `issue-7354-m-catch-and-tags` | D35, `formatIdentityFreeValue` | runs, answers as node | node's answer, for four kinds of value |
+| `issue-7354-m-prototype-premise` | the prototype of the global object | an object | node's answer: an object with Object.prototype on its chain |
+
+**`issue-8136-prepared-intl-namespace`, the order of the Intl rows:** the test asked that these rows come last in the catalog.
+That rule is gone (coordination thread, 2026-12-22): a new row stands next to its family, and only the selectors up to the
+second `%Object%` are fixed. The test now asks that Intl's selectors come after the two fixed ones.
+
+**Ten more cases** failed in a run of the root tests on main 2160309141 (2026-12-22). Checked on main aac49bcc57; every program
+that runs was compared with node 22.23:
+
+| File | Test | On main | New expectation |
+| --- | --- | --- | --- |
+| `issue-7739-identity-only-named-abort` | a call through the value of Number | runs, answers as node | node's answer |
+| `issue-7739-identity-only-named-abort` | the same for Array | still aborts, in the caller of built-ins and not in the row of Array | the abort, by its new reason |
+| `issue-7739-identity-only-named-abort` | `Object.freeze(Object)` | runs, answers as node | node's answer |
+| `issue-7839-prepared-dynamic-for-of` | for-of over a number | the TypeError, as node | node's answer, for a Boolean too |
+| `issue-7839-prepared-dynamic-for-of` | an array with its own `@@iterator` | runs, answers as node | node's answer |
+| `issue-7839-prepared-dynamic-for-of` | an overridden `Array.prototype[Symbol.iterator]` | runs, answers as node | node's answer |
+| `issue-7839-prepared-dynamic-for-of` | a reach for %ArrayIteratorPrototype% | runs, answers as node | node's answer after its `next` is replaced |
+| `issue-7933-prepared-keyed-collections` | `new Set("ab")` | runs, answers as node | node's answer |
+| `issue-8004-prepared-unbound-globals` | a write of the global object under a computed key | creates the binding, as node | node's answer |
+| `issue-8070-prepared-typed-array-methods` | `at` of a TypedArray | runs, answers as node | node's answer; the abort stays pinned with `toReversed`, which the realm lacks |
+
+**One more case** in `issue-7354-o2b-to-primitive`: a program that names `Symbol` and converts an object was refused. It runs
+on main 373a3c8478 and answers as node; the row compares with node now, with an object that holds `Symbol.toPrimitive` too.
+
+`issue-7771-prepared-json-parse` ("calls a reviver on the holder in postorder") is unchanged: it passes on Node 22.23.5; a
+reviewer saw it fail on Node 24.24, cause not looked for.
+
+Which change made main right, found by building the compiler before and after it and running the case:
+
+| Case | Pull request |
+| --- | --- |
+| the three written statics (they aborted or were refused), `Object.values({ a: 1 })` (it was refused) | 8014 (2026-12-12) |
+| D35 | 8436 (#8363) |
+| the prototype of the global object | 8247 (#8143) |
+
+**Known gap, not agreement:** `id(Array).call(undefined, 3)`, a call through the value of Array, gives an array of length 3 in
+node and still aborts here. The row only names the new place of the abort.
+
+**The first table's other rows:** `Object.values = f`, `Math.abs = f`, `bind` and the updated global expect node's answer; the
+row with the destructuring target takes the text of today's refusal. The row in `issue-7692` moved with #8523.
+`refuses a spread element` did not name its refusal and does now.
+
+**Still open, not changed here:** `Object.getPrototypeOf(globalThis) === null`, compared directly, ends in the run-time abort
+(node: `false`). The same comparison answers where the value goes through a variable or a function.

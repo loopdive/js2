@@ -8,7 +8,7 @@
 //
 // Each program computes the string `out` and is checked against node in a fresh realm, with a wrong answer that must
 // throw (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the harness does.
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   abortsAtRunTime,
   agreesWithNode,
@@ -242,11 +242,16 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
     ["an array as a computed key", "var o = { 1: 2 }; var out = String(o[[1]]);"],
     ["concatenation of a literal", 'var out = [1] + "";'],
     ["loose equality with a literal", "var out = String([] == 0);"],
-  ])("reads %s", async (_label, body) => agrees(body), SLOW);
-
-  it.each([
-    ["a spread element", "var a = [1, 2]; var b = [0, ...a]; var out = String(b.length);"],
     ["JSON", "var out = JSON.stringify([1]);"],
     ["bind", "var f = function () { return 1; }.bind(null); var out = String(f());"],
-  ])("refuses %s", async (_label, body) => refusal(body + CALLS, runnerOptions()), SLOW);
+  ])("reads %s", async (_label, body) => agrees(body), SLOW);
+
+  it(
+    "refuses a spread element",
+    async () => {
+      const body = "var a = [1, 2]; var b = [0, ...a]; var out = String(b.length);";
+      expect(await refusal(body + CALLS, runnerOptions())).toContain("array literal with a spread element");
+    },
+    SLOW,
+  );
 });
