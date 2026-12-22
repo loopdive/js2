@@ -109,8 +109,16 @@ compile and start in a fresh process, in turn. The machine was shared; its load 
   3.27 to 3.36 ms after, in four rounds.
 - Byte-identical: typed code for `standalone` and for the JS host, untyped code for the JS host and in the ordinary
   pipeline, a Prepared program without a built-in as a value.
-- Not shown: the start memory of the program with 128 built-ins. V8 ran out of memory on both versions, because that
-  program has a top level of 420 KB of its own.
+- V8 ran out of memory on both versions of the program with 128 built-ins, because its own top level has 420 KB. So a second
+  program reads each of the 128 built-ins in a small function and calls one through a value (measured 20:40 to 20:47Z):
+
+| 128 built-ins, each read in its own function | main | #8455 |
+|---|---|---|
+| start, 3 runs | stopped at 3 GB of memory each time | 0.26 to 0.60 s |
+| start, peak memory | over 3 GB | 197 MB |
+| compile CPU, peak memory (1 run) | 78.9 s, 2,109 MB | 64.1 s, 1,702 MB |
+| bytes | 2,092,781 | 2,043,717 |
+| largest function | the caller, 766,983 bytes | `%Reflect.construct%`, 247,736 bytes |
 
 test262 on the Prepared path, target `standalone`, run by another session on 2026-12-22, base 059edb3e54 against 53207c2de5,
 one run per side: 750 files from Array, String, Object, TypedArray, Date, Proxy, Function, Promise, Reflect and JSON, a list
