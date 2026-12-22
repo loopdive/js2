@@ -602,6 +602,12 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.enqueue-job",
   "js.object.take-jobs",
   "js.object.descriptor-fields",
+  "js.object.private-elements-find",
+  "js.object.private-elements-add",
+  "js.object.private-field-find",
+  "js.object.private-field-add",
+  "js.object.private-field-read",
+  "js.object.private-field-write",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -793,6 +799,12 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.enqueue-job",
   "native.js.object.take-jobs",
   "native.js.object.descriptor-fields",
+  "native.js.object.private-elements-find",
+  "native.js.object.private-elements-add",
+  "native.js.object.private-field-find",
+  "native.js.object.private-field-add",
+  "native.js.object.private-field-read",
+  "native.js.object.private-field-write",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

@@ -1,6 +1,6 @@
 ---
 id: 8458
-title: "Prepared IR path: private fields, a realm collection per field in the class's record"
+title: "Prepared IR path: private fields, their values in the object's list of private elements"
 status: in-progress
 assignee: ttraenkler/claude-es2022-class-elements
 created: 2026-12-22
@@ -29,27 +29,32 @@ also need async class methods (#8423, #8433).
 
 ## Implementation Plan
 
-1. **Storage** (`classes/private-elements.ts`, extended): the class's record of #8385 keeps, per private field, a realm
-   collection from an object to the field's value. It is the mechanism of the brand, which is a collection too, so both
-   use one lookup (`findEntry`) and one add (`addToCollection`, a TypeError on a second add, §7.3.28 step 3). Nothing
-   the program can reach holds a collection.
-2. **Definition** (`classes/class-initializers.ts`): a private field is an element of the ordered field list; the unit
-   adds it to its collection where a public one is defined as a property.
-3. **References**: PrivateGet, PrivateSet and `#x in o` (§7.3.30, §7.3.31, §13.10.1) go through the reference of
-   #8385, whose read and write get an arm for a field. No other module learns of private fields.
-4. **Syntax** (`shared/class-syntax.ts`): `privateElements` is the one list of what declares a private name;
+1. **Storage** (`runtime/wasmgc/values/private-element-bodies.ts`, extended): the node with which #8385 lists a class
+   evaluation on an object also holds the object's private fields of that class, an array by the field's index, made
+   with the first one added. An element is a property entry, the storage a public property has, so no type is new, and
+   one not yet added is null, which no value is. Contracts: `js.object.private-field-find`, `-add`, `-read`, `-write`;
+   a read walks the list once. The node's layout stays in that one module.
+2. **Static fields** are on the class itself in the same way. Their node's key is the class, not its record, because a
+   class can be an instance of itself (`new C(C)` with a base that returns its argument) and then has both kinds.
+3. **Definition** (`classes/class-initializers.ts`): a private field is an element of the ordered field list; the unit
+   adds it after its initializer where a public one is defined as a property (§7.3.28, a TypeError on a second add).
+4. **References** (`classes/private-fields.ts`, new, beside the methods in `private-elements.ts`): a method and a field
+   answer PrivateElementFind in one shape, `FoundPrivateElement` (present, read, write). `o.#x`, `o.#x = v` and
+   `#x in o` ask only that, so no reference has a branch for a field.
+5. **Syntax** (`shared/class-syntax.ts`): `privateElements` is the one list of what declares a private name;
    `classFields` drops its exemption for a private field without an initializer, since each now has a lowering.
-5. **Remove a limit**: `legalizeFreshOrdinaryRecordWrites` spread a whole run into `push`, which overflows the stack
+6. **Remove a limit**: `legalizeFreshOrdinaryRecordWrites` spread a whole run into `push`, which overflows the stack
    for a class with thousands of fields. It collects parts and flattens them.
 
-Known costs, as for the brand: a lookup is a linear scan over the instances of the class, and an entry keeps its object
-alive as long as the class. Collections with a real weak or hashed lookup are the realm's to get, for `WeakMap` too.
+Rejected: a realm collection per field in the record (a scan over all instances, which it also keeps alive), a wasm
+array of values with a marker for "not yet added" (one more type, and the marker must be told from every value), and
+the static fields as slots of the record (a slot cannot tell "not yet added" from `undefined`).
 
 A class nothing reads that declares `#x;` has an initializer unit now. If it also declares an auto-accessor without an
 initializer, it is refused by that name, where it compiled before; no test262 file has both.
 
 Refused by name as before: an auto-accessor, a static block, a private name in a computed key, logical assignment.
 
-Acceptance: the 582 files pass where nothing else blocks, no guard file is lost, a program without a private field
-keeps its bytes, and `tests/issue-8458-*.test.ts` agrees with Node. Code quality: no second storage beside the brand's,
+Acceptance: the 582 files pass where nothing else blocks, no guard file is lost, a program without a private name
+keeps its bytes, and `tests/issue-8458-*.test.ts` agrees with Node. Code quality: one owner of the node's layout,
 no private-field branch outside the initializer unit and the private reference.

@@ -35,7 +35,6 @@ import {
 } from "../src/backend/wasmgc/resources/native-primitive-wrapper-layouts.js";
 import {
   PRIMITIVE_WRAPPER_KINDS as kinds,
-  PRIMITIVE_WRAPPER_DATA_FIELD,
   type PrimitiveWrapperKind,
 } from "../src/runtime/wasmgc/values/primitive-wrapper-layouts.js";
 import {
@@ -53,6 +52,10 @@ import {
   requireCompletedNativePrimitiveWrapperStorage,
   nativePrimitiveWrapperStorageReservationInventory,
 } from "../src/backend/wasmgc/resources/native-primitive-wrapper-storage.js";
+import { OBJECT_FIELD, OBJECT_FIELD_COUNT } from "../src/runtime/wasmgc/values/object-layouts.js";
+
+/** The wrapper's payload follows the ordinary object's fields. */
+const WRAPPER_DATA_FIELD = OBJECT_FIELD.nextSeq + 1;
 
 afterEach(() => new Promise<void>((resolve) => setImmediate(resolve)));
 
@@ -176,6 +179,7 @@ function runtime(offset: boolean) {
         objectTypeIdx: objects.object.typeIndex,
         propMapTypeIdx: objects.propMap.typeIndex,
         wrapperTypeIdx: layouts.types[kind].typeIndex,
+        firstSlot: WRAPPER_DATA_FIELD,
         initialCapacity,
         ...(kind === "String" ? { anyStrTypeIdx: strings.layout.anyStrTypeIdx } : {}),
         ...(kind === "Symbol" ? { symbolTypeIdx: symbols.types.symbol.typeIndex } : {}),
@@ -234,7 +238,12 @@ function runtime(offset: boolean) {
   tx.fillFunction(
     prototype,
     buildOrdinaryObjectCreateDefinition(
-      { objectTypeIdx: objects.object.typeIndex, propMapTypeIdx: objects.propMap.typeIndex, initialCapacity },
+      {
+        objectTypeIdx: objects.object.typeIndex,
+        propMapTypeIdx: objects.propMap.typeIndex,
+        initialCapacity,
+        fieldCount: OBJECT_FIELD_COUNT,
+      },
       "null",
     ),
   );
@@ -472,8 +481,8 @@ for (const offset of [false, true])
       changed.functions[index]!.body = [
         ...asWrapper,
         ...structuredClone(asWrapper),
-        { op: "struct.get", typeIdx, fieldIdx: PRIMITIVE_WRAPPER_DATA_FIELD },
-        { op: "struct.set", typeIdx, fieldIdx: PRIMITIVE_WRAPPER_DATA_FIELD },
+        { op: "struct.get", typeIdx, fieldIdx: WRAPPER_DATA_FIELD },
+        { op: "struct.set", typeIdx, fieldIdx: WRAPPER_DATA_FIELD },
         ...changed.functions[index]!.body,
       ];
       const bytes = emitBinary(changed);
@@ -792,6 +801,7 @@ describe("authenticated wrapper storage lifecycle", () => {
         objectTypeIdx: f.tx.physicalIndex(f.objects.object),
         propMapTypeIdx: f.tx.physicalIndex(f.objects.propMap),
         wrapperTypeIdx: f.tx.physicalIndex(f.layouts.types.Boolean),
+        firstSlot: WRAPPER_DATA_FIELD,
       }),
     );
     expect(() => completed(f)).toThrow("missing canonical fill");

@@ -34,9 +34,9 @@ import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js"
 import { emitComputedElementKey, emitPropertyKey } from "../objects/element-key.js";
 import { emitRecord, setRecordSlot } from "../objects/realm-record.js";
 import { runInitializer } from "./class-initializer-units.js";
-import { classRecordContract, holdsClassRecord } from "./class-record.js";
+import { classRecordContract, holdsClassRecord, keepClassOfRecord } from "./class-record.js";
 import { derivedConstructorContract } from "./derived-constructors.js";
-import { emitPrivateCollections, privateMethodSlot } from "./private-elements.js";
+import { privateMethodSlot } from "./private-elements.js";
 import {
   classHeritage,
   evaluatedFieldKey,
@@ -127,7 +127,7 @@ export function emitClassValue(
   const unit = unitOf(node);
   const record = holdsClassRecord(node) ? emitRecord(b) : undefined;
   const classValue = emitSourceCallableObject(cx, unit, name, { heritage, record });
-  if (record !== undefined) emitPrivateCollections(b, node, record);
+  if (record !== undefined) keepClassOfRecord(b, node, record, classValue);
   const elements = node.members.filter(isClassElement).filter((member) => !isPrivateMethod(member));
   // A value id of 0 is a value: the first one a module-init chunk makes.
   const derived = heritage !== undefined;

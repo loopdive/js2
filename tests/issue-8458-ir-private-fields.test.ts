@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8458 — private fields on the standalone Prepared path. A realm collection per field, in the class's record, maps an
-// object to the field's value: nothing the program can reach. The initializer unit of the placement adds the fields in
-// order with the public ones. Each compile takes seconds, so the sub-checks are batched.
+// #8458 — private fields on the standalone Prepared path. The object holds their values in its list of private
+// elements, which nothing in the program can reach. The initializer unit of the placement adds the fields in order with
+// the public ones. Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import type { IrInstr, IrValueId } from "../src/ir/nodes.js";
 import { legalizeFreshOrdinaryRecordWrites } from "../src/ir/program/dynamic-fresh-ordinary-record.js";
@@ -77,6 +77,52 @@ var out = r.join() + traps;`,
 for (var i = 0; i < 2; i++) cs.push(class { #v = i; static g(o) { return o.#v; } static h(o) { return #v in o; } });
 var a = new cs[0](), b = new cs[1](), r = [cs[0].g(a), cs[1].g(b), cs[0].h(b)];
 try { cs[0].g(b); } catch (e) { r.push(e.constructor.name); }
+var out = r.join();`,
+  ],
+  [
+    // §7.3.28 step 3 is per field and after its initializer: what a throw or an inner construction added stays.
+    "an initializer that throws or constructs again leaves the fields added before",
+    `var r = [], n = 0, m = 0, kept, o = {};
+function t(f) { try { return String(f()); } catch (e) { return e.constructor.name; } }
+class A { constructor() { return kept || (kept = this); } }
+class B extends A {
+  #a = n++; #b = (() => { if (n < 2) throw new RangeError(); return 5; })();
+  static a(o) { return o.#a; } static b(o) { return o.#b; }
+}
+r.push(t(() => new B()), B.a(kept), t(() => B.b(kept)), t(() => new B()), n);
+class P { constructor(o) { return o; } }
+class C extends P { #x = m++ ? 1 : (new C(o), 2); y = 3; static x(o) { return o.#x; } }
+r.push(t(() => new C(o)), C.x(o), o.y, m);
+var out = r.join();`,
+  ],
+  [
+    // §15.7.14 step 31: the static fields are the class's alone; the class can be an instance of itself too.
+    "static fields: read early, holding the class, not inherited, beside the instance ones on the same object",
+    `var r = [];
+function t(f) { try { return String(f()); } catch (e) { return e.constructor.name; } }
+class P { constructor(o) { return o; } }
+class C extends P {
+  static early = t(() => this.#s); static #s = C; #i = 1;
+  static s(o) { return o.#s === C; } static i(o) { return o.#i; } static self() { return this.#s === C; }
+}
+class D extends C {}
+r.push(C.early, C.self(), t(() => D.self()), t(() => C.i(C)));
+new C(C);
+r.push(C.i(C), C.s(C), t(() => C.s(new C({}))));
+var out = r.join();`,
+  ],
+  [
+    "null, undefined and the class are values; ten derived classes keep theirs apart; another object returned has none",
+    `var r = [], other = {}, made;
+class V { #a = null; #b; get() { return [this.#a === null, this.#b === undefined]; } set(v) { this.#a = v; return this.#a === v; } }
+var v = new V();
+r.push(v.get(), v.set(undefined), v.set(null), v.set(V));
+${Array.from({ length: 10 }, (_, i) => `class F${i}${i ? ` extends F${i - 1}` : ""} { #m = ${i}; #k = this.#m * 2; f${i}() { return this.#m + this.#k; } static has(o) { return #m in o; } }`).join("\n")}
+var f = new F9();
+r.push([f.f0(), f.f4(), f.f9()], F3.has(new F3()), F4.has(new F3()));
+class A { #a = 1; static has(o) { return #a in o; } }
+class B extends A { #b = 2; constructor() { super(); made = this; return other; } static has(o) { return #b in o; } }
+r.push(new B() === other, B.has(other), B.has(made), A.has(made), A.has(other));
 var out = r.join();`,
   ],
   [

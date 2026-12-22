@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import { ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
 
 /** Construction coordinates only; issued backend owners supply their authority. */
@@ -7,6 +8,8 @@ export interface StringCreateBindings {
   readonly objectTypeIdx: number;
   readonly stringObjectTypeIdx: number;
   readonly propMapTypeIdx: number;
+  /** (#8480) The index of the String carrier's first private slot, [[StringData]]. */
+  readonly firstSlot: number;
   readonly anyStringTypeIdx: number;
   readonly insertIdx: number;
   readonly boxNumberIdx: number;
@@ -58,6 +61,7 @@ export function buildStringCreateDefinition(input: StringCreateBindings): { loca
     "objectTypeIdx",
     "stringObjectTypeIdx",
     "propMapTypeIdx",
+    "firstSlot",
     "anyStringTypeIdx",
     "insertIdx",
     "boxNumberIdx",
@@ -72,6 +76,7 @@ export function buildStringCreateDefinition(input: StringCreateBindings): { loca
   const [objectTypeIdx, stringObjectTypeIdx, propMapTypeIdx, anyStringTypeIdx] = types;
   const insertIdx = coordinate(raw.insertIdx),
     boxNumberIdx = coordinate(raw.boxNumberIdx);
+  const firstSlot = coordinate(raw.firstSlot);
   const initialCapacity = checkedStringCreateCapacity(raw.initialCapacity);
   const key = data(raw.lengthKey, ["kind", "index"]),
     keyIndex = coordinate(key.index);
@@ -82,6 +87,19 @@ export function buildStringCreateDefinition(input: StringCreateBindings): { loca
   const stateType = state ? coordinate(state.stateTypeIdx) : undefined,
     realmGlobal = state ? coordinate(state.realmGlobalIdx) : undefined;
   if (stateType !== undefined && types.includes(stateType)) fail("aliased realm state type");
+  // An explicit null must never request an implicit realm prototype.
+  const { nullPrototype } = ORDINARY_OBJECT_DESCRIPTOR_ENCODING;
+  const nullPrototypeFlag: Instr[] = [
+    { op: "local.get", index: 0 },
+    { op: "any.convert_extern" },
+    { op: "ref.is_null" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "i32" } },
+      then: [{ op: "i32.const", value: nullPrototype }],
+      else: [{ op: "i32.const", value: 0 }],
+    },
+  ];
   return {
     locals: [{ name: "object", type: { kind: "ref", typeIdx: stringObjectTypeIdx! } }],
     body: [
@@ -93,24 +111,12 @@ export function buildStringCreateDefinition(input: StringCreateBindings): { loca
             { op: "any.convert_extern" },
             { op: "ref.cast_null", typeIdx: objectTypeIdx! },
           ] as Instr[])),
-      { op: "i32.const", value: initialCapacity },
-      { op: "array.new_default", typeIdx: propMapTypeIdx! },
-      { op: "i32.const", value: 0 }, // count
-      { op: "i32.const", value: 0 }, // tombstones
-      ...(stateType !== undefined
-        ? [{ op: "i32.const", value: ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nullPrototype } as Instr]
-        : ([
-            { op: "local.get", index: 0 },
-            { op: "any.convert_extern" },
-            { op: "ref.is_null" },
-            {
-              op: "if",
-              blockType: { kind: "val", type: { kind: "i32" } },
-              then: [{ op: "i32.const", value: ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nullPrototype }],
-              else: [{ op: "i32.const", value: 0 }],
-            },
-          ] as Instr[])), // explicit null must never request an implicit realm prototype
-      { op: "i32.const", value: 0 }, // nextSeq
+      ...ordinaryObjectStorageFields(
+        propMapTypeIdx!,
+        initialCapacity,
+        firstSlot,
+        stateType === undefined ? nullPrototypeFlag : nullPrototype,
+      ),
       { op: "local.get", index: 1 },
       ...(stateType !== undefined
         ? ([

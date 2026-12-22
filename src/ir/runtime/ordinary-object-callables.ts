@@ -189,6 +189,20 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.proxy-create": declaration("js.object.proxy-create", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.proxy-target": declaration("js.object.proxy-target", [EXTERNAL], [EXTERNAL]),
   "js.object.proxy-handler": declaration("js.object.proxy-handler", [EXTERNAL], [EXTERNAL]),
+  // (#8385) An object's private elements by the class evaluation, its record, that gave them: whether a value has them,
+  // and their addition, false where the object has them already.
+  "js.object.private-elements-find": declaration("js.object.private-elements-find", [EXTERNAL, EXTERNAL], [BOOLEAN]),
+  "js.object.private-elements-add": declaration("js.object.private-elements-add", [EXTERNAL, EXTERNAL], [BOOLEAN]),
+  // (#8458) Its private field at an index of that class: the field, null without it; its addition with a value, given
+  // how many the class has, false where the object has it already; and a found field's read and write.
+  "js.object.private-field-find": declaration("js.object.private-field-find", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
+  "js.object.private-field-add": declaration(
+    "js.object.private-field-add",
+    [EXTERNAL, EXTERNAL, I32, I32, EXTERNAL],
+    [BOOLEAN],
+  ),
+  "js.object.private-field-read": declaration("js.object.private-field-read", [EXTERNAL], [EXTERNAL]),
+  "js.object.private-field-write": declaration("js.object.private-field-write", [EXTERNAL, EXTERNAL], []),
   // (#8071) A promise (§27.2.6): a new pending one, its state (-1 for any other value), its result, its settlement
   // (answering the reactions it held), a reaction's append and an [[AlreadyResolved]] record's claim, (#8091) a record's
   // element write; and the realm's job queue: a job's append and the queued jobs taken whole (null for none).

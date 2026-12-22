@@ -9,6 +9,8 @@ import {
 } from "../../../runtime/wasmgc/values/primitive-wrapper-layouts.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import {
+  openObjectTypeKeys,
+  openObjectTypes,
   requireNativeObjectLayouts,
   type NativeObjectLayoutReservations,
   type NativeObjectLayoutDeclarationPlan,
@@ -94,12 +96,11 @@ function dependencies(tx: PhysicalModuleReservations, d: NativePrimitiveWrapperL
   const anyString = strings.typePack.types.find((type) => type.key === anyStringKey);
   if (!anyString) fail("missing issued AnyStr type");
   const keys: PrimitiveWrapperTypeKeys = {
-    object: d.objects.object.key,
-    propMap: d.objects.propMap.key,
+    ...openObjectTypeKeys(d.objects),
     anyString: anyString.key,
     symbol: d.symbols.types.symbol.key,
   };
-  const tokens = [d.objects.object, d.objects.propMap, anyString, d.symbols.types.symbol];
+  const tokens = [...openObjectTypes(d.objects), anyString, d.symbols.types.symbol];
   if (d.realmState) {
     requireNativeRealmObjectLayouts(tx, d.realmState, { objects: d.objects, objectPlan: d.objectPlan });
     tokens.push(d.realmState.types.state);

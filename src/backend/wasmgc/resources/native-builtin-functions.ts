@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
 import { TYPED_ARRAY_ID } from "../../../runtime/contracts/native-realm-catalog.js";
-import { COLLECTION_FIELD } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
-import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
-import { REALM_REGEXP_MATCHER_FIELD } from "./native-realm-regexp.js";
+import { COLLECTION_SLOT } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
+import { firstSlot } from "./native-slot-carriers.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type {
   PhysicalModuleReservations,
@@ -279,6 +278,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   const inventory = nativeObjectDescriptorReservationInventory(tx, d.descriptors, dd);
   const objects = dd.storageDependencies.lookupDependencies.layouts.object;
   const ordinary = objects.object;
+  const slot = firstSlot(objects);
   // ref.test includes subtypes. Plain storage lookup cannot stand in for an
   // exotic carrier's own-property method (String's virtual indices, for example).
   // Parentless structs are implicitly final in the emitted Wasm representation.
@@ -293,8 +293,8 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     if (
       shape.kind !== "struct" ||
       shape.superTypeIdx !== objects.typeIndex ||
-      shape.fields.length !== DATE_VALUE_FIELD + 1 ||
-      shape.fields[DATE_VALUE_FIELD]?.type.kind !== "i64"
+      shape.fields.length !== slot + 1 ||
+      shape.fields[slot]?.type.kind !== "i64"
     )
       fail("Date is not an ordinary carrier with a private time slot");
   }
@@ -303,8 +303,8 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     if (
       shape.kind !== "struct" ||
       shape.superTypeIdx !== objects.typeIndex ||
-      shape.fields.length !== REALM_REGEXP_MATCHER_FIELD + 1 ||
-      shape.fields[REALM_REGEXP_MATCHER_FIELD]?.type.kind !== "ref"
+      shape.fields.length !== slot + 1 ||
+      shape.fields[slot]?.type.kind !== "ref"
     )
       fail("RegExp is not an ordinary carrier with a private matcher slot");
   }
@@ -313,7 +313,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     if (
       shape.kind !== "struct" ||
       shape.superTypeIdx !== objects.typeIndex ||
-      shape.fields.length !== COLLECTION_FIELD.size + 1
+      shape.fields.length !== slot + COLLECTION_SLOT.size + 1
     )
       fail("a keyed collection is not an ordinary carrier with its private entry slots");
   }
@@ -790,6 +790,7 @@ function operands(
         ]);
       return [{ singleton: tx.physicalIndex(pack.entries[index]!.singleton), keys: misses }];
     }),
+    firstSlot: firstSlot(lookup.layouts.object),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,
     mapTypeIdx: lookup.layouts.propMap.typeIndex,
     hashedStringType: lookup.strings.layout.hashedStrTypeIdx,
@@ -951,6 +952,7 @@ export function fillNativeBuiltinFunctionResources(
         ...stringLayout,
         objectTypeIdx: d.objectTypeIdx,
         stringObjectTypeIdx: tx.physicalIndex(owner.dependencies.wrappers!.layouts.types.String),
+        firstSlot: d.firstSlot,
         propEntryTypeIdx: d.entryTypeIdx,
         indexIdx: pack.functions.arrayIndex.handle,
       }),

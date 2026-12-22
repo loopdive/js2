@@ -383,6 +383,8 @@ export function checkDuplicatePrivateNames(
 ): void {
   const privateNames = new Map<string, { kinds: Set<string>; isStatic: boolean }>();
   for (const member of classNode.members) {
+    // A TypeScript overload signature declares nothing.
+    if (ts.isMethodDeclaration(member) && !member.body) continue;
     if (member.name && ts.isPrivateIdentifier(member.name)) {
       const name = member.name.text;
       const memberIsStatic = ts.canHaveModifiers(member)

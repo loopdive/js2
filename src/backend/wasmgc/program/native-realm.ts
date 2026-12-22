@@ -14,14 +14,12 @@ import {
   REGEXP_PROTOTYPE_ID,
   type RaisedErrorName,
 } from "../../../runtime/contracts/native-realm-catalog.js";
-import { ASCII_METHOD_IDENTITY_FIELD } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import {
   fillNativeRealmBuffers,
   nativeRealmBufferInventory,
   reserveNativeRealmBuffers,
 } from "../resources/native-realm-buffers.js";
-import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
-import { DERIVED_CONSTRUCTOR_PROTOTYPE_FIELD } from "../../../runtime/wasmgc/values/closure-layouts.js";
+import { firstSlot, reserveSlotCarrier } from "../resources/native-slot-carriers.js";
 import { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "../resources/native-realm-regexp.js";
 import { heldRegExpAccessors, reserveNativeRealmRegExpAccessors } from "../resources/native-realm-regexp-accessors.js";
 import {
@@ -31,6 +29,7 @@ import {
 } from "../resources/native-realm-collections.js";
 import { reserveNativeRealmGenerators } from "../resources/native-realm-generators.js";
 import { ITERATOR_PROTOTYPE_IDS, reserveNativeRealmIterators } from "../resources/native-realm-iterators.js";
+import { usesPrivateElements } from "../resources/native-realm-private-elements.js";
 import { reserveNativeRealmProxies, usesProxies } from "../resources/native-realm-proxies.js";
 import { reserveNativeRealmPromises, usesPromises } from "../resources/native-realm-promises.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
@@ -494,23 +493,20 @@ export function reserveNativeProgramFoundation(
 }
 
 /**
- * The final subtypes of the extensible ordinary carrier with one internal slot after its fields, at `field` (the index
- * their bodies read): the ASCII method bag, (#8167) a derived constructor's bag, Date's time value.
+ * The final subtypes of the extensible ordinary carrier with one internal slot after its fields: the ASCII method bag,
+ * (#8167) a derived constructor's bag, Date's time value.
  */
 const ORDINARY_SLOT_SUBTYPES = {
   "ascii-method-bag": {
     name: "$AsciiMethodBag",
-    field: ASCII_METHOD_IDENTITY_FIELD,
     slot: { name: "[[AsciiMethodIdentity]]", type: { kind: "externref" }, mutable: false },
   },
   "derived-constructor-bag": {
     name: "$DerivedConstructorBag",
-    field: DERIVED_CONSTRUCTOR_PROTOTYPE_FIELD,
     slot: { name: "[[Prototype]]", type: { kind: "externref" }, mutable: false },
   },
   date: {
     name: "$RealmDate",
-    field: DATE_VALUE_FIELD,
     slot: { name: "[[DateValue]]", type: { kind: "i64" }, mutable: true },
   },
 } as const;
@@ -521,17 +517,8 @@ function reserveOrdinarySlotSubtype(
   object: TypeReservation,
   kind: keyof typeof ORDINARY_SLOT_SUBTYPES,
 ): TypeReservation {
-  const { name, field, slot } = ORDINARY_SLOT_SUBTYPES[kind];
-  const shape = object.object;
-  if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== field)
-    fail(`${name} needs the extensible ordinary carrier`);
-  return tx.reserveType(`${key}:${kind}`, {
-    kind: "struct",
-    name,
-    final: true,
-    superTypeIdx: object.typeIndex,
-    fields: [...shape.fields, slot],
-  });
+  const { name, slot } = ORDINARY_SLOT_SUBTYPES[kind];
+  return reserveSlotCarrier(tx, `${key}:${kind}`, name, object, [slot]);
 }
 
 function reserveKernelResources(
@@ -594,6 +581,7 @@ function reserveKernelResources(
       holdsPromises
         ? { extensible: true as const }
         : {}),
+      ...(usesPrivateElements(features) ? { privateElements: true as const } : {}),
     },
     layoutPlan = declareNativeObjectLayouts(layoutRequirements);
   const layouts = reserveNativeObjectLayouts(tx, layoutRequirements, layoutPlan);
@@ -666,7 +654,7 @@ function reserveKernelResources(
     ? reserveNativeRealmGenerators(tx, key + ":generators", layouts.object)
     : undefined;
   const iterators = holdsIterators ? reserveNativeRealmIterators(tx, key + ":iterators", layouts.object) : undefined;
-  const proxies = usesProxies(features) ? reserveNativeRealmProxies(tx, key + ":proxies") : undefined;
+  const proxies = usesProxies(features) ? reserveNativeRealmProxies(tx, key + ":proxies", layouts) : undefined;
   const promises = holdsPromises ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object) : undefined;
   const realmSymbols = reserveNativeRealmSymbols(tx, key + ":symbols", features, intrinsics, symbols, equality.equals);
   const species = reserveNativeRealmSpecies(tx, key, intrinsics);
@@ -1221,6 +1209,7 @@ export function requireCompletedNativeRuntimeSlots(
             cursor: {
               functions: cursors,
               methodBag: k.asciiMethodBag?.typeIndex,
+              firstSlot: firstSlot(k.layouts.object),
               initAscii: initAscii && tx.physicalIndex(initAscii.token),
               initFunction: initFunction && tx.physicalIndex(initFunction.token),
               sameValue: tx.physicalIndex(k.sameValue.sameValue),

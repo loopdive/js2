@@ -32,7 +32,7 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitRecord, recordSlot, setRecordSlot } from "../objects/realm-record.js";
 import { classHeritage, isDerivedConstructor } from "../../shared/class-syntax.js";
 import { runInitializer } from "./class-initializer-units.js";
-import { CLASS_RECORD } from "./class-record.js";
+import { classRecordName } from "./class-record.js";
 import type { ClassValueResolver } from "./class-values.js";
 import { DERIVED_RESULT_HELPER, SUPER_CONSTRUCT_HELPER } from "../program/dynamic-realm-calls.js";
 
@@ -111,8 +111,9 @@ export function derivedSuperCall(
   const bound = recordSlot(builder, record, THIS_SLOT);
   throwReferenceErrorIf(builder, bound, "bound", "Super constructor may only be called once");
   setRecordSlot(builder, record, THIS_SLOT, value);
-  const initializer = resolver!.sourceCallableUnit!(ts.findAncestor(expr, ts.isClassLike)!).initializers?.instance;
-  if (initializer) runInitializer(builder, initializer, value, scope.get(CLASS_RECORD)?.value);
+  const node = ts.findAncestor(expr, ts.isClassLike)!;
+  const initializer = resolver!.sourceCallableUnit!(node).initializers?.instance;
+  if (initializer) runInitializer(builder, initializer, value, scope.get(classRecordName(node))?.value);
   return value;
 }
 
