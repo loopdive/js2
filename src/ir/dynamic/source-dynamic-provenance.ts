@@ -156,10 +156,11 @@ export function sourceDynamicProvenance(
           walk(declaration.initializer, "may-carry")),
     );
 
-  // A module-init `let`/`const` whose value the checker cannot type (a member its lib does not know) has the storage of
-  // an `any` binding, but the checker's error type, which is not `any`. An annotation that names no type has the error
-  // type too; it is a contract, so a dynamic value does not flow into it.
-  const holdsUnresolved = (declaration: ts.VariableDeclaration): boolean =>
+  // The checker infers `any` for a module-init `let`/`const`, whose storage is then an `any` binding's, as one of three
+  // type objects: `any`, the error type where it cannot type the value (a member its lib does not know), and an evolving
+  // one where a `let` has no initializer or `null`. An annotation that names no type has the error type too; it is a
+  // contract, so a dynamic value does not flow into it.
+  const inferredAny = (declaration: ts.VariableDeclaration): boolean =>
     syntacticAnnotation(declaration) === undefined &&
     (checker.getTypeAtLocation(declaration.name).flags & ts.TypeFlags.Any) !== 0;
 
@@ -183,7 +184,7 @@ export function sourceDynamicProvenance(
     // `var` nested in top-level code. Any other variable is a local.
     if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads"))
       return question === "in-function" ? locals.carries(declaration) : localCarries(declaration);
-    return question === "may-carry" && (bindingHome(declaration) === "dynamic" || holdsUnresolved(declaration));
+    return question === "may-carry" && (bindingHome(declaration) === "dynamic" || inferredAny(declaration));
   };
   const callCarries = (call: ts.CallExpression): boolean => {
     const callee = sourceFunctionCallee(checker, call);
