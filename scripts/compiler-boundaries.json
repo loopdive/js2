@@ -19592,6 +19592,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/own-key-loop.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/own-property-guards.ts",
       "state": "clean",
       "layer": "ir-program"
