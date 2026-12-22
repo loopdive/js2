@@ -69,3 +69,18 @@ it(
   },
   SLOW,
 );
+
+it(
+  "other keys, an alias of the global object, and an ordinary object with a global's name",
+  async () => {
+    const source = `var v = 1; function f() {} var s = Symbol("s"), named = { toString: function () { return "f"; } };
+var has = Object.prototype.hasOwnProperty, g = globalThis, o = { parseInt: 1 };
+if (s in g || has.call(g, s) || Object.hasOwn(globalThis, s)) throw "symbol";
+if (7 in g || has.call(g, 7) || Object.hasOwn(globalThis, 7)) throw "number";
+if (!(named in g) || !has.call(g, named) || !Object.hasOwn(globalThis, named)) throw "object";
+if (!("f" in g) || !has.call(g, "v") || !Object.hasOwn(g, "Array") || Object.hasOwn(g, "missing")) throw "alias";
+if (!has.call(o, "parseInt") || has.call(o, "f") || "Array" in o) throw "ordinary";`;
+    expect(await runPrepared(source, runnerOptions())).toBe("returned");
+  },
+  SLOW,
+);

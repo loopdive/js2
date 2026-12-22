@@ -66,7 +66,7 @@ Target structure, one change per cause, each in the module that already owns the
    have been deleted or redefined: a delete, define or write of an unstored key still aborts.
 2. `src/ir/realm/script-var-properties.ts`: one local predicate for "this expression is the global object" (`this` or
    the pristine `globalThis`), asked at every place that now asks `isGlobalObject` alone. A constant key whose presence
-   is tested (`in`, `Object.hasOwn`) and which no storage holds sets the existing `readsUndeclaredKeys`, so the realm
+   is tested (`in`, `Object.hasOwn`) and which no storage holds sets the existing `readsUnstoredKeys`, so the realm
    describes the object's keys for it. A plain read or a descriptor of such a key does not: it would still abort on the
    value, only with a larger program.
 3. `buildComputedPropertyKnown`: the enumerated global object is not one of the incomplete objects.
@@ -79,7 +79,7 @@ Reuse and leftovers of the neighbouring PRs (read 2026-12-22, all open):
 - PR 8405 (#8352) changes which identifiers resolve to a Script `var`. It edits other lines of the same function.
 - Left over by all three, and by this issue: the **value** of an unstored key. `Object.getOwnPropertyDescriptor(this,
   "fd")` and `this.fd` need the function object (CreateGlobalFunctionBinding), and those of `Array` or `Math` need the
-  realm's object. They keep the named abort. No wrong answer is given.
+  realm's object. They keep the named abort.
 - Also left: a Script without any declaration (the plan carries the key list only where it is not empty), an object
   that inherits from the global object, and an ES module.
 
@@ -117,4 +117,17 @@ None of the 57 stops at the lookup any more. Of the 54 that still fail, 52 stop 
   aborts of what is left over.
 
 Still a named abort or refusal, as on the base: the descriptor and the value of an unstored key, a write, define or
-delete of one, a Script with no declaration, and an object that inherits from the global object.
+delete of one, a Script with no declaration, `"__proto__" in globalThis`, a constant `"length" in globalThis` in a
+Script that does not declare it, and a well-known symbol key.
+
+### Review (2026-12-22, frontend-2)
+
+About 3,100 checks against node: the code holds. Approved after these points:
+
+- **One wrong answer, where the base aborted.** The realm has no `BigInt64Array` and `BigUint64Array` (#8004), so
+  `globalObjectEnumeration` does not list them, and `"BigInt64Array" in globalThis`, `Object.hasOwn`, the computed `in`
+  and `in Object.create(globalThis)` answer `false` (node: `true`). This agrees with the realm's own
+  `typeof BigInt64Array`; adding the two constructors corrects both.
+- `readsUndeclaredKeys` is renamed to `readsUnstoredKeys`: it is also set for a declared function's name.
+- One more test program: a user symbol, a number and an object with `toString` as keys, an alias of `globalThis`, and an
+  ordinary object with a property of a global's name.
