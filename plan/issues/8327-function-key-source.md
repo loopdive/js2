@@ -65,9 +65,17 @@ The first measurement ("150-file selection", 101 → 118) was taken on an unreco
 - `test/harness/compare-array-arraylike.js`
 - `test/harness/compare-array-falsy-arguments.js`
 
-Run: `TEST262_COMPILER_PATH=ir TEST262_PATH_FILTER_FILE=scripts/test262-8327-function-source-manifest.txt npx vitest run tests/test262-chunk-dynamic.test.ts` (results in `benchmarks/results/<prefix>-results-*.jsonl`, status per file).
+Run: `TEST262_TARGET=standalone TEST262_CHUNK_INDEX=0 TEST262_CHUNK_TOTAL=1 TEST262_COMPILER_PATH=ir TEST262_PATH_FILTER_FILE=scripts/test262-8327-function-source-manifest.txt npx vitest run tests/test262-chunk-dynamic.test.ts` (results in `benchmarks/results/<prefix>-results-*.jsonl`, status per file).
 
-**Results** (filled in below, "Review round" section).
+**Results** (2026-12-22, both runs on this box, default compile timeout; `fnsrc-before` at main f7a235c5be, `fnsrc-after` at the PR head merged with main 00ff8cef27):
+
+| run | pass | fail | compile_error | compile_timeout |
+| --- | ---: | ---: | ---: | ---: |
+| base | 353 | 22 | 33 | 45 |
+| PR | 355 | 12 | 33 | 53 |
+| PR, the 8 new timeouts re-run alone | 360 | 15 | 33 | 45 |
+
+Transitions: the 7 targets fail → pass; 8 files pass/fail → compile_timeout under the box's load (load average above 20), each of which re-run alone with a 180 s compile timeout kept its base verdict (5 pass, 3 fail: the three `asyncHelpers-asyncTest-*` files fail on base too). No pass → non-pass.
 
 **Binary size** (Prepared standalone path, `test.js` script options, bytes; probe sources in the review record of PR #8394):
 
