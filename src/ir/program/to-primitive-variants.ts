@@ -59,6 +59,11 @@ export const NUMBER_FALLBACK_HELPER = "__ir_to_number_slow";
 export const ARRAY_TO_STRING_HELPER = "__ir_array_to_string";
 /** Locale conversion can re-enter itself through a nested array. */
 export const ARRAY_TO_LOCALE_STRING_HELPER = "__ir_array_to_locale_string";
+/**
+ * (#8363) §25.5.2.2 SerializeJSONProperty of a value under its key, with the serializer's stack of open containers
+ * (`dynamic-json-stringify.ts`): a nested array or object re-enters it.
+ */
+export const JSON_SERIALIZE_HELPER = "__ir_json_serialize";
 
 const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(variant), variant]));
 
@@ -67,27 +72,39 @@ export const toPrimitiveVariantOfHelper = (symbol: string): ToPrimitiveVariant |
   VARIANT_OF_HELPER.get(symbol);
 
 /**
- * The shared function a helper symbol names, if it names one: the function's name, and whether it answers a Number
- * (ToNumber's slow arms) rather than a carrier.
+ * A shared function: its name, its parameters, and whether it answers a Number (ToNumber's slow arms) rather than a
+ * carrier.
  */
-export function sharedConversionFunction(
-  symbol: string,
-): { readonly name: string; readonly number: boolean } | undefined {
-  if (symbol === NUMBER_FALLBACK_HELPER) return { name: "__to_number_slow", number: true };
-  if (symbol === ARRAY_TO_LOCALE_STRING_HELPER) return { name: "__array_to_locale_string", number: false };
-  if (symbol === ARRAY_TO_STRING_HELPER) return { name: "__array_to_string", number: false };
-  const variant = VARIANT_OF_HELPER.get(symbol);
-  return variant && { name: toPrimitiveName(variant), number: false };
+export interface SharedConversion {
+  readonly name: string;
+  readonly params: readonly string[];
+  readonly number: boolean;
 }
 
-/** A conversion site's call of the shared helper `symbol` on `value`, into `result` of `resultType`. */
+const VALUE: readonly string[] = ["value"];
+const SHARED_CONVERSIONS: ReadonlyMap<string, SharedConversion> = new Map([
+  [NUMBER_FALLBACK_HELPER, { name: "__to_number_slow", params: VALUE, number: true }],
+  [ARRAY_TO_LOCALE_STRING_HELPER, { name: "__array_to_locale_string", params: VALUE, number: false }],
+  [ARRAY_TO_STRING_HELPER, { name: "__array_to_string", params: VALUE, number: false }],
+  [JSON_SERIALIZE_HELPER, { name: "__json_serialize", params: ["value", "key", "stack"], number: false }],
+  ...VARIANTS.map((variant): [string, SharedConversion] => [
+    toPrimitiveHelper(variant),
+    { name: toPrimitiveName(variant), params: VALUE, number: false },
+  ]),
+]);
+
+/** The shared function a helper symbol names, if it names one. */
+export const sharedConversionFunction = (symbol: string): SharedConversion | undefined =>
+  SHARED_CONVERSIONS.get(symbol);
+
+/** A conversion site's call of the shared helper `symbol` on `args`, into `result` of `resultType`. */
 export function sharedConversionCall(
   instr: IrInstr,
   symbol: string,
-  value: IrValueId,
+  args: readonly IrValueId[],
   result: IrValueId,
   resultType: IrType,
 ): IrInstr {
   const site = instr.site === undefined ? {} : { site: instr.site };
-  return { kind: "call", target: irRuntimeFuncRef(symbol), args: [value], result, resultType, ...site };
+  return { kind: "call", target: irRuntimeFuncRef(symbol), args, result, resultType, ...site };
 }

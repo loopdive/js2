@@ -32,13 +32,12 @@ import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import {
   IS_OBJECT,
   MEMBER_ACCESS_ARM,
-  canMakeWrapper,
   holdsFamily,
   isOrdinaryObject,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { toObjectOf } from "./dynamic-object-constructors.js";
+import { heldObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { arrayToString } from "./dynamic-array-join.js";
 import { objectTagOf } from "./dynamic-object-tag.js";
@@ -151,9 +150,13 @@ export function requireReceiverBrand(
   whole: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const message = `Method ${prototype}.prototype.${method} called on incompatible receiver`;
+  const message = incompatibleReceiver(prototype, method);
   return requireBrand(b, instr, receiver, receiverKinds(b, receiver, detached), brand, message, whole, result);
 }
+
+/** The TypeError message of `<prototype>.prototype.<method>` called on a receiver without its internal slots. */
+export const incompatibleReceiver = (prototype: string, method: string): string =>
+  `Method ${prototype}.prototype.${method} called on incompatible receiver`;
 
 /**
  * The wrappers' method `name` called on `receiver` through `method`, read under that name (read under another name it
@@ -240,7 +243,7 @@ export const tagAnswer =
 
 /**
  * (#7574) Object.prototype's `toString` (§20.1.3.6, the tag of `receiver`) and `valueOf` (§20.1.3.7: ToObject of
- * `receiver`, the Object constructor's own (`toObjectOf`): its TypeError for `undefined` and `null`, which only a
+ * `receiver`, the Object constructor's own (`heldObjectOf`): its TypeError for `undefined` and `null`, which only a
  * `detached` call's `this` can be ({@link receiverKinds}), a primitive's wrapper where the realm holds its prototype,
  * else the run-time abort) called on `call`'s receiver through its method.
  */
@@ -261,10 +264,10 @@ function objectPrototypeMethodTest(
             r,
             (kind, s) => {
               if (MEMBER_ACCESS_ARM[kind] === "type-error") return typeErrorAnswer(b, instr, TO_OBJECT, s);
-              const object = toObjectOf(b, receiver, kind, s);
-              return object && canMakeWrapper(program.objects, object.wrapper)
-                ? object.instrs
-                : b.abort(instr, "Object.prototype.valueOf of a primitive whose wrapper the realm does not hold", s);
+              return (
+                heldObjectOf(b, program.objects, receiver, kind, s) ??
+                b.abort(instr, "Object.prototype.valueOf of a primitive whose wrapper the realm does not hold", s)
+              );
             },
             thisValueKinds(b, call),
             CARRIER,
