@@ -24,7 +24,7 @@ import { heldType } from "../functions/closure-captures.js";
 import type { ScopeBinding } from "../from-ast.js";
 import { liftSourceBody, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
-import { isClassFrameMethod } from "./generator-selection.js";
+import { asyncEntryCanThrow, isClassFrameMethod } from "./generator-selection.js";
 import { demoteToLegacy } from "../outcomes.js";
 
 /** One entry binding as the body unit receives it; `slot` where the entry stored it in a slot. */
@@ -132,6 +132,15 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
     ? cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_START), [generator], irDynamic())!
     : generator;
   cx.builder.terminate({ kind: "return", values: [result] });
+}
+
+/** (#8333) Refuses an async closure whose entry can throw ({@link asyncEntryCanThrow}); a class member is refused at select. */
+export function refuseThrowingAsyncEntry(fn: ts.Node, name: string): void {
+  if (asyncEntryCanThrow(fn))
+    demoteToLegacy(
+      "body-shape-rejected",
+      `ir/from-ast: an async function whose parameter binding can throw must reject its promise (${name})`,
+    );
 }
 
 /** The arguments count `cx`'s entry took, where it has an arguments object; one read by index or as an object refuses. */

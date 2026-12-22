@@ -581,7 +581,6 @@ import type { TopLevelThisPlan } from "./functions/this-binding.js";
 import { ordinaryElementKey } from "./objects/element-key.js";
 import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./classes/class-values.js";
 import {
-  asyncEntryCanThrow,
   generatorHome,
   isAsyncFunction,
   isClassFrameMethod,
@@ -1940,6 +1939,7 @@ export function lowerFunctionAstToIr(
 
   // #1370 Phase B: only a function or a method can be a generator.
   const isGenerator = (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) && !!fn.asteriskToken;
+  const answersFrame = isGenerator || isClassFrameMethod(fn);
 
   const isCtor = options.constructorInitClassShape !== undefined; // the `_init` ABI
   const preparedLane = functionObjects.onPreparedDynamicLane(options.resolver); // (#7840) a plain-body constructor
@@ -1983,7 +1983,7 @@ export function lowerFunctionAstToIr(
       (options.returnTypeOverride === undefined && effectiveReturnTypeNode?.kind === ts.SyntaxKind.VoidKeyword));
   const returnType: IrType | null = eagerGenerator
     ? irVal({ kind: "externref" })
-    : isGenerator || isClassFrameMethod(fn)
+    : answersFrame
       ? irDynamic()
       : // #3000-C: a constructor returns the constructed instance — `(ref $struct)`.
         isCtor
@@ -2164,7 +2164,7 @@ export function lowerFunctionAstToIr(
   const stmts = fn.body.statements;
   // Constructors, synchronous zero-result bodies and (#8038) a lowered generator's have valid empty
   // completion, as (#8167) a derived constructor's `undefined`. Value-returning and async contracts stay explicit.
-  const emptyVoidBody = (returnType === null && !isAsync) || isGenerator || isClassFrameMethod(fn);
+  const emptyVoidBody = (returnType === null && !isAsync) || answersFrame;
   if (!isCtor && !emptyVoidBody && !derivedFrame && stmts.length < 1) {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: Phase 1 expects at least 1 statement in ${name}`);
   }
@@ -2280,7 +2280,7 @@ export function lowerFunctionAstToIr(
     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
   });
   // (#8124) A class method receives its function object; a declaration reads its module home.
-  if (isGenerator || isClassFrameMethod(fn))
+  if (answersFrame)
     lowerGeneratorClosureStart(
       (body) => lowerStatementList(stmts, body),
       undefined,
@@ -16770,11 +16770,7 @@ function liftClosureBody(
   }
 
   if (isAsyncFunction(expr)) {
-    if (asyncEntryCanThrow(expr))
-      demoteToLegacy(
-        "body-shape-rejected",
-        `ir/from-ast: an async function whose parameter binding can throw must reject its promise (${liftedName})`,
-      );
+    generatorClosures.refuseThrowingAsyncEntry(expr, liftedName);
     const lowerBody = (unit: LowerCtx): void =>
       ts.isBlock(body)
         ? lowerStatementList(body.statements, unit)

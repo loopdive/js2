@@ -17,12 +17,16 @@ goal: ir-full-coverage
 sprint: current
 depends_on: [8333]
 related: [8333, 8124, 7840]
-# 2026-12-21 (#8364): lowerFunctionAstToIr +1: the one extra argument (`!isGenerator`) of the frame start it already
-# calls for a generator method; the decision itself is `isClassFrameMethod` in async/generator-selection.ts.
+# 2026-12-22 (#8364): lowerFunctionAstToIr +2: the constant `answersFrame` its three questions share and the one extra
+# argument (`!isGenerator`) of the frame start it already calls; the decision itself is `isClassFrameMethod` in
+# async/generator-selection.ts.
 func-budget-allow:
   - src/ir/from-ast.ts::lowerFunctionAstToIr
+# from-ast.ts: those lines and one import; the other growth against main is #8333's. early-errors/node-checks.ts +6: the
+# missing early error of an `async` accessor, one rule beside the accessor rules it belongs to.
 loc-budget-allow:
   - src/ir/from-ast.ts
+  - src/compiler/early-errors/node-checks.ts
 ---
 
 # #8364 — class async methods on the Prepared path
@@ -54,6 +58,10 @@ start (#8124). An async method is the same unit shape with the coroutine flag:
   (`asyncEntryCanThrow`, now one predicate in `generator-selection.ts` for the closure and the class member) and a
   `for await`.
 
+- `src/compiler/early-errors/node-checks.ts` (review finding, 2026-12-22): `async get x() {}` and `async set x(v) {}` are
+  no MethodDefinition (§15.4), but TypeScript parses them as accessors with a modifier. The select refusal had hidden
+  that for classes; object literals accepted it already. One early error covers both, on every pipeline.
+
 Reuse: everything of #8333 and #8124. Code-quality acceptance: no second class-method arm and no second
 "can throw" test; the diff under `src/` is a renamed predicate with its call sites, and the refusals.
 
@@ -80,3 +88,10 @@ selector numbers.
 The other 108 class files are stopped by something else in the same class: a field (45), a private name (43), a
 parameter default or pattern (10), and single cases. None of the 3,396 files of the async-iteration cluster depends on
 this step alone; it is what the async generator methods build on.
+
+**Refused only at build, so the whole program stops** (inherited from #8333's frame): a parameter or local that a
+closure captures and that is written later, a hoisted inner function, and an arrow held across an `await` ("its frame
+cannot hold value …"). #8348 (PR #8418) lifts exactly these in the shared generator frame.
+
+**Silent gap, inherited** (#8368): an async method's prototype is `Function.prototype` instead of
+`%AsyncFunction.prototype%`, so `Object.prototype.toString.call(C.prototype.m)` answers `[object Function]`.

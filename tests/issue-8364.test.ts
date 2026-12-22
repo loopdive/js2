@@ -62,3 +62,36 @@ it.each([
   },
   SLOW,
 );
+
+it.each([
+  "class C { async get x() { return 7; } }",
+  "class C { async set x(v) {} }",
+  "class C { static async get x() { return 7; } }",
+  "class C { static async set x(v) {} }",
+  "var o = { async get x() { return 7; } };",
+  "var o = { async set x(v) {} };",
+])(
+  "refuses the async accessor of `%s` as an early error",
+  async (program) => {
+    expect(() => new Function(program)).toThrow(SyntaxError);
+    expect(await refusal(program, runnerOptions())).toContain("An accessor may not be async");
+  },
+  SLOW,
+);
+
+it(
+  "a method or accessor named get, set or async stays valid",
+  async () =>
+    printsAsNode(`class C {
+  async get() { return "get"; }
+  async set() { return "set"; }
+  static async get() { return "static get"; }
+  get async() { return "getter async"; }
+}
+class D { get() { return "plain get"; } set() { return "plain set"; } async() { return "plain async"; } }
+var o = { async get() { return "o get"; }, async set() { return "o set"; }, get x() { return "o x"; } };
+var c = new C();
+print(c.async); print(new D().get() + new D().set() + new D().async()); print(o.x);
+C.get().then(print); c.set().then(print); o.get().then(print); o.set().then(print);`),
+  SLOW,
+);

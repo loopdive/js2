@@ -29,6 +29,7 @@ import { isClassDefinition } from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
+import { hasAsyncModifier } from "../async/promise-delay.js";
 import { asyncEntryCanThrow, isAsyncFunction } from "../async/generator-selection.js";
 import { selfContainedClass } from "./class-accessor-safety.js";
 import { classHeritage, isDerivedConstructor } from "./derived-constructors.js";
@@ -229,8 +230,7 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
     if (member.parameters.some(isParameterProperty)) return "a parameter property";
   } else {
     if (ts.isPrivateIdentifier(member.name)) return "a private name";
-    if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Async && member.asteriskToken)
-      return "an async generator method";
+    if (member.asteriskToken && hasAsyncModifier(member)) return "an async generator method";
     if (asyncEntryCanThrow(member)) return "an async method whose parameter binding can throw";
     if (isAsyncFunction(member) && holds(member, isForAwait)) return "a `for await`";
     // (#8159) The inventory owns a function made in a computed key by the class, which is no unit to lift it in.
