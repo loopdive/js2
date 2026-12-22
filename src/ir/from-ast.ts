@@ -16502,7 +16502,7 @@ function liftNestedFunction(
     // Slice 6 part 2 (#1181) — nested-function bodies have their own
     // mutated-let scope (collected per-body when slice 6 extends to
     // closures). Empty here keeps the slice-3 nested-fn behavior intact.
-    mutatedLets: hoisting.collectMutatedLetNames(fn.body),
+    mutatedLets: hoisting.collectMutatedLetNames(fn),
     dynamicStringLocals: new Set(),
     // (#3758) nested functions get their own independent i32-pure-names set,
     // same reasoning as mutatedLets above.

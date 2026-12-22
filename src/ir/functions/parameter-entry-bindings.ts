@@ -83,8 +83,8 @@ export function refuseParameterTdzReads(
 }
 
 /**
- * (#8490) A write in the parameter list to a parameter without storage of its own: only a parameter the body writes and
- * no closure shares has its slot while the list is bound.
+ * (#8490) A write in the parameter list to a parameter without storage of its own: one a closure shares, whose cell the
+ * body's entry makes, has none while the list is bound.
  */
 export function refuseParameterListWrite(target: ts.Identifier, funcName: string): void {
   if (ts.findAncestor(target, (node) => (ts.isBlock(node) ? "quit" : ts.isParameter(node))))

@@ -383,7 +383,7 @@ export function functionMutations(
     "unselected" | "functionCodeStrict" | "checker" | "resolver" | "constructorInitClassShape"
   >,
 ) {
-  const mutatedLets = collectMutatedLetNames(fn.body, options.unselected);
+  const mutatedLets = collectMutatedLetNames(fn, options.unselected);
   const mapped = new Set<string>();
   // (#7926) Only a simple parameter list's arguments object is mapped (`argumentsUnmapped`).
   if (
@@ -435,12 +435,12 @@ export function isDynamicForInBinding(binding: ScopeBinding): boolean {
 }
 
 /**
- * Locals and parameters explicitly assigned within this body, excluding nested functions. (#7377, #8113) On the
- * Prepared lane also a for-in head's name and a for-of head's or an assignment pattern's target names.
+ * Locals and parameters explicitly assigned within this function's body, excluding nested functions. (#7377, #8113) On
+ * the Prepared lane also a for-in head's name and a for-of head's or an assignment pattern's target names, and (#8521)
+ * the assignments of its parameter list (`(p, a = (p = 5)) => p`).
  */
-export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepared = false): Set<string> {
+export function collectMutatedLetNames(fn: ts.FunctionLikeDeclaration, prepared = false): Set<string> {
   const writes = new Set<string>();
-  if (!body) return writes;
   const visit = (node: ts.Node): void => {
     // Skip nested function bodies — their writes belong to their own
     // scope. The outer `mutatedLets` only governs outer-scope `let`s.
@@ -474,7 +474,8 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
     }
     forEachChild(node, visit);
   };
-  visit(body);
+  if (prepared) fn.parameters.forEach(visit);
+  if (fn.body) visit(fn.body);
   return writes;
 }
 

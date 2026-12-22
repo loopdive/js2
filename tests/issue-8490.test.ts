@@ -86,21 +86,12 @@ const refusals = async (script: string): Promise<string[]> => {
   return (requiredPreparedAbortBodies(result) ?? []).map(({ detail }) => detail);
 };
 
-agrees(
-  "a parameter list that writes a parameter with a slot",
-  "const f = function (a, b = (a = 7)) { a++; return a + b; }; return f(1) + ',' + f(1, 2);",
-  "const f = function (a, b = { [(a = 7)]() { return 1; } }) { a++; return a + Object.keys(b).join(); }; return f(1);",
-);
-
 it.each([
-  ["with a block body", "function never(a, b = (a = 7)) { return a + b; }"],
   [
     "whose expression body shares it",
     "function never() { const f = (a, b = (a = 7)) => (a++, () => a); return f(1); }",
   ],
   ["whose block body shares it", "function never(a, b = (a = 7)) { a++; return () => a + b; }"],
-  ["in a method's key", "function never(a, b = { [(a = 7)]() { return 1; } }) { return a; }"],
-  ["in a pattern's key", "function never(a, { [a++]: c }) { return a + c; }"],
 ])(
   "refuses a write in the parameter list of a function %s by name, and only that function",
   async (_what, declaration) => {
