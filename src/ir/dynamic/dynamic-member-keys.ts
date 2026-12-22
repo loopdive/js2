@@ -8,6 +8,12 @@ import { outermostParenthesized, stripParens } from "../../shared/binding-writes
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
+import {
+  createsFunctionObjects,
+  isFunctionObjectValue,
+  primitiveReceiverType,
+  primitiveRealmMethodCall,
+} from "../functions/function-object-lowering.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
@@ -37,7 +43,7 @@ export function isIteratorKeyOrTypeof(receiver: ts.Identifier): boolean {
 interface MemberKeyContext {
   readonly builder: IrFunctionBuilder;
   readonly scope: ReadonlyMap<string, ScopeBinding>;
-  readonly resolver?: Pick<IrFromAstResolver, "isolatedSymbolBinding" | "stringIsExternref">;
+  readonly resolver?: Pick<IrFromAstResolver, "isolatedSymbolBinding" | "stringIsExternref" | "createsFunctionObjects">;
 }
 
 /** (#7106 S1c, #7354 O3) A raw externref receiver, which a member read or write boxes onto the dynamic carrier. */
@@ -70,9 +76,64 @@ function preparedIteratorKey(expr: ts.Expression, cx: MemberKeyContext): boolean
   return symbol !== undefined && !cx.scope.has(symbol.text) && cx.resolver?.isolatedSymbolBinding?.(symbol) === true;
 }
 
-/** A closure or raw externref receiver whose key is the proven `Symbol.iterator`: it takes the dynamic member path. */
-export function nativeIteratorReceiver(type: IrType, key: ts.Expression, cx: MemberKeyContext): boolean {
-  return (type.kind === "closure" || isRawExternrefReceiver(type, cx)) && preparedIteratorKey(key, cx);
+/**
+ * An element access's receiver that takes the dynamic member path: a dynamic value, a raw externref, (#8344) a
+ * function object, or a closure whose key is the proven `Symbol.iterator`.
+ */
+export function dynamicElementReceiver(type: IrType, key: ts.Expression, cx: MemberKeyContext): boolean {
+  return (
+    type.kind === "dynamic" ||
+    isRawExternrefReceiver(type, cx) ||
+    isFunctionObjectValue(type, cx.resolver) ||
+    (type.kind === "closure" && preparedIteratorKey(key, cx))
+  );
+}
+
+/** What the carrier-route predicates read: the lane, the string representation and the static types. */
+type CarrierRouteContext = {
+  readonly checker?: ts.TypeChecker;
+  readonly resolver?: Pick<IrFromAstResolver, "createsFunctionObjects" | "stringIsExternref">;
+};
+
+/**
+ * (#7106 S1c, #8266) A member access whose receiver is boxed onto the carrier: a raw externref (a catch binding, an
+ * open carrier), (#8344) a function object, or a primitive the access admits (`primitive`). The raw externref is boxed
+ * on every lane, as the read has done since #7106 S1c, so the JS-host output stays as it was; a primitive only on the
+ * Prepared lane, whose realm holds the wrapper prototypes.
+ */
+function boxesReceiverOntoCarrier(receiverType: IrType, cx: CarrierRouteContext, primitive: () => boolean): boolean {
+  return (
+    isRawExternrefReceiver(receiverType, cx) ||
+    isFunctionObjectValue(receiverType, cx.resolver) ||
+    (createsFunctionObjects(cx.resolver) && primitive())
+  );
+}
+
+/**
+ * The dynamic call protocol evaluates the receiver, reads its current property, then evaluates the arguments. On this
+ * lane a dynamic or carrier-boxed ({@link boxesReceiverOntoCarrier}) receiver's method call takes it. The
+ * planners know only the primitive arm (`primitiveRealmMethodCall`), the one a source type decides.
+ */
+export function usesCarrierMethodCall(
+  access: ts.PropertyAccessExpression,
+  cx: CarrierRouteContext,
+  receiverType: IrType,
+): boolean {
+  return (
+    createsFunctionObjects(cx.resolver) &&
+    (receiverType.kind === "dynamic" ||
+      boxesReceiverOntoCarrier(receiverType, cx, () => primitiveRealmMethodCall(access, cx.checker, receiverType)))
+  );
+}
+
+/** A member read (`recv.k`, `recv[k]`) the dynamic reader takes with its receiver carrier-boxed. */
+export function usesCarrierMemberRead(receiver: ts.Expression, receiverType: IrType, cx: CarrierRouteContext): boolean {
+  const { checker } = cx;
+  return boxesReceiverOntoCarrier(
+    receiverType,
+    cx,
+    () => checker !== undefined && primitiveReceiverType(receiver, checker) !== undefined,
+  );
 }
 
 /** The proven iterator key reaches the object kernel in its native Symbol representation. */

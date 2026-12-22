@@ -33,12 +33,11 @@ import {
 import { isFunctionConstructor } from "../../shared/new-target-reads.js";
 import type { IrUnitId } from "../identity.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
+import { asVal, irDynamic, irVal, type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 import { describeIrType } from "../describe-ir-type.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { realmIntrinsicRead } from "../bindings/identifier-read.js";
-import { isRawExternrefReceiver } from "../dynamic/dynamic-member-keys.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
@@ -265,7 +264,15 @@ export function createsFunctionObjects(resolver: LaneResolver): boolean {
   return resolver?.createsFunctionObjects?.() === true;
 }
 
-/** The resolver (or host) answer both predicates read. */
+/**
+ * (#8344) A closure value where closures are function objects: a member read or write on it, and a throw of it, box
+ * it as its function value (`functionObjectDynamicValue`).
+ */
+export function isFunctionObjectValue(type: IrType, resolver: LaneResolver): boolean {
+  return type.kind === "closure" && createsFunctionObjects(resolver);
+}
+
+/** The resolver (or host) answer the lane predicates read. */
 export type LaneResolver = { createsFunctionObjects?(): boolean } | undefined;
 
 /**
@@ -278,11 +285,27 @@ export function onPreparedDynamicLane(resolver: LaneResolver): boolean {
 }
 
 /**
+ * (#7354 C2, #8383) Whether a call of a local closure binding is the dispatcher's, not the closure's direct call: where
+ * a closure may read a receiver, which only the dispatcher installs, and on the Prepared lane with more arguments than
+ * the signature has parameters, which only the dispatcher hands on as extras (a rest parameter's, `arguments`').
+ */
+export function callsThroughDispatcher(
+  call: ts.CallExpression,
+  signature: IrClosureSignature,
+  resolver: (NonNullable<LaneResolver> & { closuresBindReceivers?(): boolean }) | undefined,
+): boolean {
+  return (
+    resolver?.closuresBindReceivers?.() === true ||
+    (call.arguments.length > signature.params.length && onPreparedDynamicLane(resolver))
+  );
+}
+
+/**
  * (#8266) A string, number or Boolean receiver's type, by the oracle's static type. Its member is GetV's (§7.3.3):
  * ToObject's wrapper owns no key but a string's indices and `length`, so the read reaches the realm's mutable wrapper
  * prototype.
  */
-function primitiveReceiverType(
+export function primitiveReceiverType(
   receiver: ts.Expression,
   checker: ts.TypeChecker,
 ): "string" | "number" | "boolean" | undefined {
@@ -313,50 +336,6 @@ export function primitiveRealmMethodCall(
     }
   }
   return primitiveReceiverType(access.expression, checker) !== undefined;
-}
-
-/** What the carrier-route predicates read: the lane, the string representation and the static types. */
-type CarrierRouteContext = {
-  readonly checker?: ts.TypeChecker;
-  readonly resolver?: Pick<IrFromAstResolver, "createsFunctionObjects" | "stringIsExternref">;
-};
-
-/**
- * (#7106 S1c, #8266) A member access whose receiver is boxed onto the carrier: a raw externref (a catch binding, an
- * open carrier), or a primitive the access admits (`primitive`). The raw externref is boxed on every lane, as the read
- * has done since #7106 S1c, so the JS-host output stays as it was; a primitive only on the Prepared lane, whose realm
- * holds the wrapper prototypes.
- */
-function boxesReceiverOntoCarrier(receiverType: IrType, cx: CarrierRouteContext, primitive: () => boolean): boolean {
-  return isRawExternrefReceiver(receiverType, cx) || (createsFunctionObjects(cx.resolver) && primitive());
-}
-
-/**
- * The dynamic call protocol evaluates the receiver, reads its current property, then evaluates the arguments. On this
- * lane a dynamic, closure or carrier-boxed ({@link boxesReceiverOntoCarrier}) receiver's method call takes it. The
- * planners know only the primitive arm (`primitiveRealmMethodCall`), the one a source type decides.
- */
-export function usesCarrierMethodCall(
-  access: ts.PropertyAccessExpression,
-  cx: CarrierRouteContext,
-  receiverType: IrType,
-): boolean {
-  return (
-    createsFunctionObjects(cx.resolver) &&
-    (receiverType.kind === "dynamic" ||
-      receiverType.kind === "closure" ||
-      boxesReceiverOntoCarrier(receiverType, cx, () => primitiveRealmMethodCall(access, cx.checker, receiverType)))
-  );
-}
-
-/** A member read (`recv.k`, `recv[k]`) the dynamic reader takes with its receiver carrier-boxed. */
-export function usesCarrierMemberRead(receiver: ts.Expression, receiverType: IrType, cx: CarrierRouteContext): boolean {
-  const { checker } = cx;
-  return boxesReceiverOntoCarrier(
-    receiverType,
-    cx,
-    () => checker !== undefined && primitiveReceiverType(receiver, checker) !== undefined,
-  );
 }
 
 /**
