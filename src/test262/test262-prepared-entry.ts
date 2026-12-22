@@ -538,7 +538,6 @@ function present(
   const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
   const maskComments =
     singleSource &&
-    profile.backend === "wasmgc" &&
     profile.target === "standalone" &&
     scriptGoal &&
     !options.sourceMap &&
@@ -557,8 +556,7 @@ function present(
   )!;
   // Module code is strict, so no direct eval in it runs as a sloppy Script, and a Script source beside a Module entry
   // is a program shape this path does not take; a text is a JavaScript root, which only an allowJs program holds.
-  const isolatedEval = singleSource && scriptGoal && profile.backend === "wasmgc" &&
-    profile.target === "standalone" && !options.standaloneScriptVarBindings;
+  const isolatedEval = singleSource && scriptGoal && profile.target === "standalone" && !options.standaloneScriptVarBindings;
   const codeTexts =
     options.inferModuleStrictArguments === true || options.allowJs !== true
       ? []

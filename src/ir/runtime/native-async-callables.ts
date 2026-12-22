@@ -90,7 +90,7 @@ export const NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS: readonly RuntimeProviderDe
       dependencies: Object.freeze(dependencies),
       hostCapabilities: Object.freeze([]),
       supportedTargets: Object.freeze(["standalone"] as const),
-      supportedBackends: Object.freeze(["wasmgc"] as const),
+      supportedBackends: Object.freeze(["linear", "wasmgc"] as const),
       implementation: Object.freeze(
         symbol === null ? { kind: "standalone-clock-zero" as const } : { kind: "runtime-callable" as const, symbol },
       ),
@@ -121,7 +121,7 @@ export function nativeAsyncCallablePolicyMismatch(
 ): string | undefined {
   if (!NATIVE_ASYNC_CALLABLE_RUNTIME_FEATURES.some((entry) => entry === feature) && feature !== "js.string.concat.many")
     return undefined;
-  if (policy.backend !== "wasmgc" || policy.target !== "standalone") return `${feature} requires standalone WasmGC`;
+  if (policy.target !== "standalone") return `${feature} requires the standalone target`;
   if (policy.stringConst?.storage !== "native") return `${feature} requires explicit native string storage`;
   if (feature === "js.string.concat.many" && policy.stringConcat?.concat !== "native")
     return `${feature} requires explicit native concatenation`;

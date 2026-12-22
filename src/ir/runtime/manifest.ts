@@ -512,7 +512,7 @@ export const NUMBER_BOUNDARY_RUNTIME_PROVIDERS: readonly RuntimeProviderDefiniti
       [],
     ),
     supportedTargets: Object.freeze(["standalone"] as const),
-    supportedBackends: Object.freeze(["wasmgc"] as const),
+    supportedBackends: Object.freeze(["linear", "wasmgc"] as const),
   }),
   numberBoundaryProvider(
     "host.js.number.unbox",
@@ -547,7 +547,7 @@ export const BOOLEAN_BOUNDARY_RUNTIME_PROVIDERS: readonly RuntimeProviderDefinit
       { kind: "runtime-callable", symbol: "__box_boolean" },
       [],
     ),
-    supportedBackends: Object.freeze(["wasmgc"] as const),
+    supportedBackends: Object.freeze(["linear", "wasmgc"] as const),
   }),
   Object.freeze({
     ...numberBoundaryProvider(
@@ -557,7 +557,7 @@ export const BOOLEAN_BOUNDARY_RUNTIME_PROVIDERS: readonly RuntimeProviderDefinit
       { kind: "runtime-callable", symbol: "__unbox_boolean" },
       [],
     ),
-    supportedBackends: Object.freeze(["wasmgc"] as const),
+    supportedBackends: Object.freeze(["linear", "wasmgc"] as const),
   }),
 ]);
 

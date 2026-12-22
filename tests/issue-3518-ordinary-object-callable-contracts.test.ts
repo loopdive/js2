@@ -100,7 +100,7 @@ describe("ordinary object semantic contracts", () => {
       expect(() => builder.freeze(), JSON.stringify(policy)).toThrow(
         expect.objectContaining({
           code: "provider-target-unavailable",
-          message: `${name} requires standalone WasmGC`,
+          message: `${name} requires the standalone target`,
         }),
       );
     }

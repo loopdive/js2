@@ -9,6 +9,8 @@ export function buildAnyValueType(): StructTypeDef {
   return {
     kind: "struct",
     name: "AnyValue",
+    // A prepared program builds one instance of it: `undefined`.
+    role: "undefined",
     fields: [
       { name: "tag", type: { kind: "i32" }, mutable: false },
       { name: "i32val", type: { kind: "i32" }, mutable: false },
@@ -108,6 +110,7 @@ export function buildBoxNumberType(): StructTypeDef {
   return {
     kind: "struct",
     name: "__box_number_struct",
+    role: "number",
     fields: [{ name: "value", type: { kind: "f64" }, mutable: false }],
   };
 }
@@ -116,6 +119,7 @@ export function buildBoxBooleanType(): StructTypeDef {
   return {
     kind: "struct",
     name: "__box_boolean_struct",
+    role: "boolean",
     fields: [{ name: "value", type: { kind: "i32" }, mutable: false }],
   };
 }

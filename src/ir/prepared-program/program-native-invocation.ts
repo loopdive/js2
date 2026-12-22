@@ -42,7 +42,6 @@ import { lowerIrFunctionBody } from "../lower-generic.js";
 import { wasmValueTypeConverter } from "../backend/wasm-lowering.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import { NeutralEmitter } from "../backend/neutral-emitter.js";
-import type { IrBackendKind } from "../backend/legality.js";
 import type { NativeBuiltinFunctionRequestIssuer } from "../../backend/wasmgc/resources/native-builtin-function-requests.js";
 
 export interface NativeSourceClosureEmission {
@@ -218,7 +217,6 @@ export function fillPreparedPrimaryUnit(
   slot: FunctionReservation,
   signature: PhysicalFunctionSignature,
   resolver: IrLowerResolver,
-  backend: IrBackendKind,
   source?: NativeSourceClosureEmission,
 ): void {
   const owner = source ? requireOwner(tx, source) : undefined;
@@ -229,8 +227,8 @@ export function fillPreparedPrimaryUnit(
   const lowered = lowerIrFunctionBody<LoweredInstr[], ValType>(
     fn,
     resolver,
-    new NeutralEmitter(resolver, backend),
-    wasmValueTypeConverter(backend, resolver, fn.name),
+    new NeutralEmitter(resolver),
+    wasmValueTypeConverter("wasmgc", resolver, fn.name),
   );
   const params = lowered.params.flatMap((param) => [...param.slots]);
   const results = lowered.results.flatMap((result) => [...result]);

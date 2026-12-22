@@ -8,7 +8,7 @@ import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
-import { call, get, I32, i64, set } from "./emit.js";
+import { call, get, I32, i64, op, set } from "./emit.js";
 import {
   type CoreKind,
   ObjectLowering,
@@ -17,6 +17,7 @@ import {
   type StoredObjectOperation,
 } from "./object-lowering.js";
 import { OperandStack } from "./operand-stack.js";
+import { canonicalNan } from "./value-code.js";
 
 export interface LoweredGlobal {
   readonly type: ValType;
@@ -154,11 +155,18 @@ class FunctionLowering implements ScratchLocals {
     return this.#labels[this.#labels.length - 1 - depth]!;
   }
 
+  /** The two instructions that can yield any NaN yield one that no `JSValue` is. */
+  #numeric(instr: PlainInstr): Instr[] {
+    if (instr.op === "f64.reinterpret_i64") return [...canonicalNan(this.scratch("i64")), instr];
+    if (instr.op !== "f64.promote_f32") return [instr];
+    return [instr, op("i64.reinterpret_f64"), ...canonicalNan(this.scratch("i64")), op("f64.reinterpret_i64")];
+  }
+
   #plain(instr: PlainInstr, stack: OperandStack): boolean {
     const numeric = numericSignature(instr.op);
     if (numeric) {
       this.#popAll(stack, numeric.params);
-      stack.emit([instr]);
+      stack.emit(this.#numeric(instr));
       stack.push(numeric.result);
       return true;
     }
@@ -194,6 +202,8 @@ class FunctionLowering implements ScratchLocals {
         stack.emit([{ op: "global.set", index }]);
         return true;
       }
+      case "nop":
+        return true;
       case "drop":
         stack.pop();
         stack.emit([instr]);

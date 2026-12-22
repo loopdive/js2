@@ -710,7 +710,6 @@ export function mixedRuntime(displaced = false) {
       slot,
       source.signatures.get(id)!,
       resolver,
-      "wasmgc",
       c.source,
     );
   const signature = association.entries[0]!.signature;

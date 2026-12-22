@@ -4,12 +4,13 @@ import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { FieldDef, ArrayTypeDef } from "../../../wasm/model/module-records.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { RecordRoles } from "../../../wasm/model/record-roles.js";
+import type { RecordRole } from "../../../wasm/model/record-roles.js";
 
 type StringScalar = Exclude<ValType, { kind: "ref" | "ref_null" }>;
 interface StringStructShape<R, P> {
   kind: "struct";
   name: string;
+  role?: RecordRole;
   fields: (Omit<FieldDef, "type"> & { type: StringScalar | R })[];
   parent: P;
 }
@@ -26,16 +27,6 @@ export interface NativeStringLayout {
   readonly hashedStrTypeIdx: number;
   readonly utf8StrDataTypeIdx: number;
   readonly utf8StrTypeIdx: number;
-}
-
-/** What the string types are for, to a backend that lays them out itself. */
-export function stringRecordRoles(layout: NativeStringLayout): RecordRoles {
-  return new Map([
-    [layout.anyStrTypeIdx, "string"],
-    [layout.nativeStrTypeIdx, "flat-string"],
-    [layout.consStrTypeIdx, "string-rope"],
-    [layout.nativeStrDataTypeIdx, "string-data"],
-  ]);
 }
 
 export function createErrorStructType(): TypeDef {
@@ -93,6 +84,7 @@ export function createStringDataType(): ArrayTypeDef {
   return {
     kind: "array",
     name: "__str_data",
+    role: "string-data",
     element: { kind: "i16" },
     mutable: true,
   };
@@ -105,6 +97,7 @@ export function createAnyStringShape<P>(parent: P): StringStructShape<never, P> 
   return {
     kind: "struct",
     name: "AnyString",
+    role: "string",
     fields: [{ name: "len", type: { kind: "i32" }, mutable: false }],
     parent,
   };
@@ -120,6 +113,7 @@ export function createNativeStringShape<R, P>(data: R, parent: P): StringStructS
   return {
     kind: "struct",
     name: "NativeString",
+    role: "flat-string",
     fields: [
       { name: "len", type: { kind: "i32" }, mutable: false },
       { name: "off", type: { kind: "i32" }, mutable: false },
@@ -172,6 +166,7 @@ export function createConsStringShape<R extends object, P>(anyString: R, parent:
   return {
     kind: "struct",
     name: "ConsString",
+    role: "string-rope",
     fields: [
       { name: "len", type: { kind: "i32" }, mutable: false },
       // (#3673) left/right are mutable so `__str_flatten` can memoize: after

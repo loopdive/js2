@@ -70,13 +70,11 @@ export function prepareTypedIrProgram(
   assertIrRuntimeSupport(source, source.runtimeSupport);
   if (
     source.runtimeSupport !== undefined &&
-    [resolved.policy, ...resolved.runtimePolicies].some(
-      (policy) => policy.backend !== "wasmgc" || policy.target !== "standalone",
-    )
+    [resolved.policy, ...resolved.runtimePolicies].some((policy) => policy.target !== "standalone")
   )
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "formatter runtime support requires wasmgc:standalone for every selected policy",
+      "formatter runtime support requires the standalone target for every selected policy",
     );
   const initialRuntime = prepareIrProgramRuntimeCallables(source);
   if (initialRuntime.kind !== "prepared") return initialRuntime;

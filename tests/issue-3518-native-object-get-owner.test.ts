@@ -351,7 +351,7 @@ function resolver(f: Fixture): IrLowerResolver {
 function fillSource(f: Fixture) {
   for (const [id, slot] of f.slots) {
     const fn = f.projection.prepared.functions.find((row) => row.unitId === id)!;
-    fillPreparedPrimaryUnit(f.tx, fn, slot, f.signatures.get(id)!, resolver(f), "wasmgc", f.sourceOwner);
+    fillPreparedPrimaryUnit(f.tx, fn, slot, f.signatures.get(id)!, resolver(f), f.sourceOwner);
   }
   requireCompletedNativeSourceClosures(f.tx, f.sourceOwner);
 }

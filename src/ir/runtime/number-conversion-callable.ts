@@ -37,7 +37,7 @@ export const NUMBER_CONVERSION_RUNTIME_PROVIDERS: readonly RuntimeProviderDefini
     dependencies: Object.freeze([]),
     hostCapabilities: Object.freeze([]),
     supportedTargets: Object.freeze(["standalone", "wasi"] as const),
-    supportedBackends: Object.freeze(["wasmgc"] as const),
+    supportedBackends: Object.freeze(["linear", "wasmgc"] as const),
     implementation: Object.freeze({ kind: "runtime-callable", symbol: IR_NUMBER_FROM_VALUE_NATIVE_FN } as const),
   }),
 ]);

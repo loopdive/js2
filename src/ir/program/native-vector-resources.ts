@@ -51,7 +51,7 @@ export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput)
   if (!input.anchor) fail("missing entry-source anchor");
   const demands = collectVectorCallableDemands(input.functions);
   const layouts = new Set<NativeVectorElement>();
-  const supported = input.backend === "wasmgc" && input.target === "standalone";
+  const supported = input.target === "standalone";
   const note = (type: IrType): void => {
     if (!supported || type.kind !== "vec" || type.layout || type.elementType.kind !== "val" || type.elementType.typeRef)
       return;

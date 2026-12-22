@@ -246,7 +246,7 @@ describe("explicit standalone source-preparation forwarding", () => {
               throw new Error("lowering must not start for any conflicting runtime projection");
             },
           }),
-        "cannot request a runtime projection outside wasmgc:standalone",
+        "cannot request a runtime projection outside the standalone target",
       );
       expect(reads).toBe(0);
     }

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// Exact AST differential for the pinned Acorn compiled through required Prepared Standalone WasmGC.
+// Exact AST differential for the pinned Acorn compiled through required Prepared Standalone, for WasmGC or linear memory.
 // Invoke with: node --max-old-space-size=8192 --import tsx tests/dogfood/acorn-prepared-standalone-corpus.mjs
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -224,14 +224,14 @@ function checkCase(module, name, entry, oracleResult, sites) {
   }
 }
 
-async function compileCorpus(acornSource, driver, output) {
+async function compileCorpus(acornSource, driver, output, backend) {
   const { compileMulti, requiredPreparedAbortBodies, requiredPreparedAbortSites, requiredPreparedEmission } =
     await import("../../src/test262/test262-prepared-entry.ts");
   console.error("[prepared corpus] compiling pinned Acorn and corpus entry points");
   const started = performance.now();
   const result = await compileMulti({ "acorn.mjs": acornSource, "driver.ts": driver }, "driver.ts", {
-    backend: "wasmgc",
-    target: "standalone",
+    backend,
+    target: backend === "linear" ? "linear" : "standalone",
     deferTopLevelInit: true,
     optimize: false,
     sourceMap: false,
@@ -242,7 +242,7 @@ async function compileCorpus(acornSource, driver, output) {
   const compileMs = performance.now() - started;
   assert.ok(result.success, JSON.stringify(result.errors));
   const emission = requiredPreparedEmission(result);
-  assert.equal(emission?.backend, "wasmgc");
+  assert.equal(emission?.backend, backend);
   assert.equal(emission?.target, "standalone");
   const filename = join(output, "acorn.wasm");
   writeFileSync(filename, result.binary);
@@ -257,6 +257,7 @@ async function main() {
     options: {
       wasm: { type: "string" },
       sites: { type: "string" },
+      backend: { type: "string", default: "wasmgc" },
       "out-dir": { type: "string", default: DEFAULT_OUTPUT },
       help: { type: "boolean" },
     },
@@ -265,6 +266,7 @@ async function main() {
     console.log(
       "Usage: node --max-old-space-size=8192 --import tsx tests/dogfood/acorn-prepared-standalone-corpus.mjs",
     );
+    console.log("  --backend NAME    wasmgc (default) or linear");
     console.log("  --wasm FILE       replay a compiled corpus driver instead of compiling Acorn");
     console.log("  --sites FILE      attach the compiler's abort sites to replay diagnostics");
     console.log(`  --out-dir DIR     write diagnostics and compiled artifacts (default ${DEFAULT_OUTPUT})`);
@@ -285,7 +287,7 @@ async function main() {
         filename: resolve(values.wasm),
         sites: values.sites ? JSON.parse(readFileSync(values.sites, "utf8")) : undefined,
       }
-    : await compileCorpus(acorn.toString("utf8"), driver, output);
+    : await compileCorpus(acorn.toString("utf8"), driver, output, values.backend);
   const module = new WebAssembly.Module(artifact.binary);
   assert.deepEqual(WebAssembly.Module.imports(module), [], "Prepared Standalone Wasm must have zero imports");
   const functions = new Set(

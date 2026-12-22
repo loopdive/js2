@@ -182,14 +182,8 @@ export function assertPreparedIrAsyncRuntimeCurrent(
   );
   const nativeProviders = providers.every((provider) => provider.implementation.kind === "native-managed");
   if (runtime.kind === "standalone-native-wasmgc") {
-    if (
-      !nativeProviders ||
-      hostProviders ||
-      manifest.policy.target !== "standalone" ||
-      manifest.policy.backend !== "wasmgc" ||
-      runtime.adapters.length !== 0
-    ) {
-      runtimeAttachmentError(ownerName, "has a native runtime outside the exact standalone/WasmGC provider policy");
+    if (!nativeProviders || hostProviders || manifest.policy.target !== "standalone" || runtime.adapters.length !== 0) {
+      runtimeAttachmentError(ownerName, "has a native runtime outside the standalone provider policy");
     }
   } else {
     if (

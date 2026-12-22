@@ -31,7 +31,7 @@ const SYMBOLS: Readonly<Record<DynamicValueRuntimeFeature, string>> = Object.fre
   "js.value.unsupported_at": "__js_value_unsupported_at",
 });
 
-/** One native arm per operation: the dynamic value exists only on standalone WasmGC. */
+/** One native arm per operation: the dynamic value exists only on the standalone target. */
 export const DYNAMIC_VALUE_RUNTIME_PROVIDERS: readonly RuntimeProviderDefinition[] = Object.freeze(
   DYNAMIC_VALUE_RUNTIME_FEATURES.map((feature, index) =>
     Object.freeze({
@@ -41,7 +41,7 @@ export const DYNAMIC_VALUE_RUNTIME_PROVIDERS: readonly RuntimeProviderDefinition
       dependencies: Object.freeze([]),
       hostCapabilities: Object.freeze([]),
       supportedTargets: Object.freeze(["standalone"] as const),
-      supportedBackends: Object.freeze(["wasmgc"] as const),
+      supportedBackends: Object.freeze(["linear", "wasmgc"] as const),
       implementation: Object.freeze({ kind: "runtime-callable", symbol: SYMBOLS[feature] } as const),
     }),
   ),
@@ -53,7 +53,5 @@ export function dynamicValueProviderMismatch(provider: RuntimeProviderDefinition
 
 export function dynamicValuePolicyMismatch(feature: RuntimeFeature, policy: RuntimeManifestPolicy): string | undefined {
   if (!Object.hasOwn(SYMBOLS, feature)) return undefined;
-  return policy.backend === "wasmgc" && policy.target === "standalone"
-    ? undefined
-    : `${feature} requires standalone WasmGC`;
+  return policy.target === "standalone" ? undefined : `${feature} requires the standalone target`;
 }

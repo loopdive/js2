@@ -187,13 +187,14 @@ function batchJoins(program: PreparedIrProgram): boolean {
 }
 /**
  * (#7354 Str2 review 2) Each Ryu table global holds its own table. The two globals share one shape, so their slots
- * could pass for each other in the emission's binding-index record; their initializers tell them apart.
+ * could pass for each other in the emission's binding-index record; their initializers tell them apart. A linear
+ * module holds them neutral, so both sides are compared in their GC form.
  */
 function ryuTablesJoin(emission: EmittedPreparedIrProgram, slots: readonly FormatterSlot[]): boolean {
   const slotOf = (role: string) => slots.find((slot) => same(slot.declaration.role, ["number-ryu", role]));
   const initializers = nativeRyuTableInitializers(slotOf("table-type")?.index ?? -1);
   return (["inverse", "powers"] as const).every((role) =>
-    same(emission.module.globals[slotOf(role)?.index ?? -1]?.init, neutralToGc(initializers[role])),
+    same(neutralToGc(emission.module.globals[slotOf(role)?.index ?? -1]?.init ?? []), neutralToGc(initializers[role])),
   );
 }
 

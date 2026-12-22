@@ -6,7 +6,14 @@
 
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
-import { BLOCK_HEADER, JS_NULL, JS_STRING_WIDE, jsValue } from "../../shared/contracts/quickjs-layout.js";
+import {
+  BLOCK_HEADER,
+  JS_FLOAT64_ADDEND,
+  JS_NULL,
+  JS_STRING_WIDE,
+  JS_TAG,
+  jsValue,
+} from "../../shared/contracts/quickjs-layout.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import type { FunctionTable } from "./function-table.js";
 import { align, type FieldLayout, HEADER_COUNT, HEADER_TYPE, type Layouts } from "./record-layout.js";
@@ -23,6 +30,7 @@ export class StaticImage {
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
   readonly #functions: FunctionTable;
+  readonly #globals: Constant[] = [];
   #view = new DataView(new ArrayBuffer(1 << 16));
   #end = FIRST_ADDRESS;
 
@@ -43,8 +51,14 @@ export class StaticImage {
     ];
   }
 
-  /** The value of a constant initializer, in the carrier of `type`. */
-  evaluate(initializer: readonly NeutralInstr[], type: ValType): Constant {
+  /** The value the next global starts with, in the carrier of `type`. Its initializer can read the globals before it. */
+  global(initializer: readonly NeutralInstr[], type: ValType): Constant {
+    const value: Constant = { type, value: this.#convert(this.#evaluate(initializer), type) };
+    this.#globals.push(value);
+    return value;
+  }
+
+  #evaluate(initializer: readonly NeutralInstr[]): Constant {
     const stack: Constant[] = [];
     const take = (count: number): Constant[] => stack.splice(stack.length - count, count);
     for (const instr of initializer) {
@@ -54,6 +68,9 @@ export class StaticImage {
         case "f32.const":
         case "f64.const":
           stack.push({ type: { kind: instr.op.slice(0, 3) as "i32" | "i64" | "f32" | "f64" }, value: instr.value });
+          break;
+        case "global.get":
+          stack.push(this.#globals[instr.index]!);
           break;
         case "object.null":
           stack.push(
@@ -71,9 +88,25 @@ export class StaticImage {
           stack.push({ type: { kind: "ref", typeIdx }, value: slot });
           break;
         }
+        case "integer.box":
+          stack.push({ type: { kind: "anyref" }, value: jsValue(JS_TAG.INT, take(1)[0]!.value as number) });
+          break;
+        case "value.to_object":
+        case "value.from_object":
+          break;
         case "record.new":
           stack.push(this.#record(instr.type, take(this.#types.record(instr.type).fields.length)));
           break;
+        case "sequence.new": {
+          const [value, length] = take(2);
+          stack.push(this.#sequence(instr.type, Array(length!.value as number).fill(value)));
+          break;
+        }
+        case "sequence.new_default": {
+          const zero = this.#null(this.#types.sequence(instr.type).element);
+          stack.push(this.#sequence(instr.type, Array(take(1)[0]!.value as number).fill(zero)));
+          break;
+        }
         case "sequence.new_fixed":
           stack.push(this.#sequence(instr.type, take(instr.length)));
           break;
@@ -81,11 +114,12 @@ export class StaticImage {
           throw new Error(`linear backend: ${instr.op} in a constant initializer`);
       }
     }
-    return { type, value: this.#convert(stack.pop()!, type) };
+    return stack.pop()!;
   }
 
+  /** Null, or zero for a number. */
   #null(type: ValType): Constant {
-    return { type, value: this.#types.isValue(type) ? JS_NULL : 0 };
+    return { type, value: this.#types.isValue(type) ? JS_NULL : type.kind === "i64" ? 0n : 0 };
   }
 
   #convert({ type: from, value }: Constant, type: ValType): number | bigint {
@@ -94,6 +128,12 @@ export class StaticImage {
   }
 
   #record(typeIdx: number, values: readonly Constant[]): Constant {
+    const primitive = this.#types.primitive(typeIdx);
+    if (primitive) {
+      const field = values[0]!.value as number;
+      const value = primitive === "number" ? doubleBits(field) - JS_FLOAT64_ADDEND : jsValue(JS_TAG.BOOL, field);
+      return { type: { kind: "ref", typeIdx }, value: BigInt.asIntN(64, value) };
+    }
     const { size, words, fields } = this.#layouts.record(typeIdx);
     const address = this.#block(typeIdx, size);
     this.#store(address, HEADER_COUNT, 1);
@@ -150,4 +190,10 @@ export class StaticImage {
         return this.#view.setInt32(at, (value as number) << 1, true);
     }
   }
+}
+
+function doubleBits(value: number): bigint {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, value);
+  return view.getBigInt64(0);
 }

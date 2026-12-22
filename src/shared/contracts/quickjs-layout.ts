@@ -11,14 +11,28 @@ export const JS_TAG = Object.freeze({
   STRING_ROPE: -6,
   /** `JS_TAG_MODULE` is engine-internal: no JavaScript value carries it. */
   MODULE: -3,
+  INT: 0,
+  BOOL: 1,
   NULL: 2,
+  UNDEFINED: 3,
+  /** Every tag from here on, read as unsigned, is the high word of a double. */
+  FLOAT64: 8,
 } as const);
+/** `JS_TAG_FIRST` */
+const FIRST_TAG = -9;
 
 /** `JS_MKVAL(tag, payload)` and `JS_MKPTR(tag, pointer)`. */
 export const jsValue = (tag: number, payload: number): bigint =>
   BigInt.asIntN(64, (BigInt(tag) << 32n) | BigInt(payload >>> 0));
 
 export const JS_NULL = jsValue(JS_TAG.NULL, 0);
+/** `JS_FLOAT64_TAG_ADDEND << 32`: the bits of a double are its `JSValue` plus this. */
+export const JS_FLOAT64_ADDEND = BigInt(0x7ff80000 - FIRST_TAG + 1) << 32n;
+/** `JS_TAG_IS_FLOAT64(tag)` is `tag - JS_TAG_FIRST >= JS_TAG_FLOAT64 - JS_TAG_FIRST`, unsigned. */
+export const JS_FLOAT64_TEST = Object.freeze({
+  addend: jsValue(-FIRST_TAG, 0),
+  least: jsValue(JS_TAG.FLOAT64 - FIRST_TAG, 0),
+});
 
 /** `JSMallocBlockHeader`, the eight bytes before every allocation. */
 export const BLOCK_HEADER = Object.freeze({ size: 8, blockIndex: 0, refCount: 4 } as const);

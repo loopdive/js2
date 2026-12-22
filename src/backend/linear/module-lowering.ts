@@ -7,7 +7,6 @@
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../wasm/model/module-records.js";
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
-import type { RecordRoles } from "../../wasm/model/record-roles.js";
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservations.js";
 import { neutralBody } from "../../wasm/physical/neutral-program.js";
@@ -24,17 +23,16 @@ import { type Constant, StaticImage } from "./static-image.js";
 import { TypeTests } from "./type-tests.js";
 
 const PAGE_SIZE = 1 << 16;
-type NeutralProgram = PhysicalModuleStorage & { readonly neutral?: { readonly recordRoles: RecordRoles } };
 
 /** A program without objects has nothing to lower and is returned as it is. */
-export function lowerToLinearMemory<M extends NeutralProgram>(program: M): M {
+export function lowerToLinearMemory<M extends PhysicalModuleStorage>(program: M): M {
   if (!usesObjects(program)) return program;
   if (program.imports.length || program.tables.length || program.memories.length)
     throw new Error("linear backend: a program with objects cannot have an import, a table or a memory");
   return { ...program, ...new ModuleLowering(program).lower() };
 }
 
-function usesObjects({ types, functions, globals }: NeutralProgram): boolean {
+function usesObjects({ types, functions, globals }: PhysicalModuleStorage): boolean {
   if (indexPhysicalTypes(types).entries.some(({ definition }) => definition.kind !== "func")) return true;
   let found = false;
   for (const code of [...functions.map((fn) => fn.body), ...globals.map((global) => global.init)])
@@ -46,7 +44,7 @@ function usesObjects({ types, functions, globals }: NeutralProgram): boolean {
 }
 
 class ModuleLowering implements FunctionModule, ModuleSink {
-  readonly #program: NeutralProgram;
+  readonly #program: PhysicalModuleStorage;
   readonly types: DeclaredTypes;
   readonly layouts: Layouts;
   readonly functions: FunctionTable;
@@ -62,9 +60,9 @@ class ModuleLowering implements FunctionModule, ModuleSink {
   readonly #globals: readonly LoweredGlobal[];
   readonly #added: WasmFunction[] = [];
 
-  constructor(program: NeutralProgram) {
+  constructor(program: PhysicalModuleStorage) {
     this.#program = program;
-    this.types = new DeclaredTypes(program.types, program.neutral?.recordRoles ?? new Map());
+    this.types = new DeclaredTypes(program.types);
     this.layouts = new Layouts(this.types);
     this.functions = new FunctionTable(program, this.types);
     this.tests = new TypeTests(this.types, this.functions);
@@ -126,7 +124,7 @@ class ModuleLowering implements FunctionModule, ModuleSink {
   }
   #lowerGlobals(): LoweredGlobal[] {
     return this.#program.globals.map(({ name, type, mutable, init }) => {
-      const value = constant(this.#image.evaluate(neutralBody(init), type));
+      const value = constant(this.#image.global(neutralBody(init), type));
       const index = this.addGlobal({ name, type: this.types.carrier(type), mutable, init: [value] });
       return { type, index, read: mutable ? { op: "global.get", index } : value };
     });

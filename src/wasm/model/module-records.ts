@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { RecordRole } from "./record-roles.js";
 import type { FuncHandle, TypeHandle, ValType, LocalDef, Instr } from "./instructions.js";
 
 export type TypeDef = FuncTypeDef | StructTypeDef | ArrayTypeDef | RecGroupDef | SubTypeDef;
@@ -18,12 +19,14 @@ export interface StructTypeDef {
   superTypeIdx?: TypeHandle;
   /** When true and superTypeIdx is set, emit sub_final instead of sub (leaf types in hierarchy) */
   final?: boolean;
+  role?: RecordRole;
 }
 export interface ArrayTypeDef {
   kind: "array";
   name: string;
   element: ValType;
   mutable: boolean;
+  role?: RecordRole;
 }
 export interface RecGroupDef {
   kind: "rec";

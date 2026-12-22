@@ -19,8 +19,7 @@ export function prepareNumberFormatRuntimeSupport(
 ): IrRuntimeSupport | undefined {
   const demandOwners = irNumberFormatDemandOwners(source.ir.functions, source.inventory);
   if (demandOwners.length === 0) return undefined;
-  if (policy.backend !== "wasmgc" || policy.target !== "standalone")
-    throw new Error("number-format support requires wasmgc:standalone native policy");
+  if (policy.target !== "standalone") throw new Error("number-format support requires the standalone target");
   // Select the actual canonical provider before building or allocating support.
   const manifest = new RuntimeManifestBuilder(policy);
   manifest.requestFeature("async.native.number-to-string");

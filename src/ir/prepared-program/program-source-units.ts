@@ -466,7 +466,7 @@ function prepareSourceBuiltinResolvers(
       needsDynamicCarrier: provenance.localNeedsDynamicCarrier,
       realmOwnsLiterals: nativeDynamicLane(input.policy),
     }),
-    ...(input.policy.target === "standalone" && input.policy.backend === "wasmgc"
+    ...(input.policy.target === "standalone"
       ? {
           ...prepareObjectCreateResolver(input.checker, input.sourceFiles, roots),
           // The lane capabilities this path binds, through the backend legality rule; every other one stays

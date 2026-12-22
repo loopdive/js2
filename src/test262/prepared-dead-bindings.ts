@@ -103,7 +103,6 @@ const PREPARED_LITERAL_TEXTS: LiteralDynamicTexts = {
 function foldsLiteralEvalAdditions(profile: CompileTargetProfile, options: CompileOptions): boolean {
   return (
     options.allowJs === true &&
-    profile.backend === "wasmgc" &&
     profile.target === "standalone" &&
     preparedEntrySourceGoal(options) === "script"
   );

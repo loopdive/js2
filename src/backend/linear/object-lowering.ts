@@ -13,7 +13,7 @@ import type { Heap } from "./heap.js";
 import type { Operand, OperandStack } from "./operand-stack.js";
 import { type Layouts, load, store } from "./record-layout.js";
 import type { TypeTests } from "./type-tests.js";
-import { boxAddress, boxInteger, isNull, unboxAddress, unboxInteger } from "./value-code.js";
+import { boxAddress, boxInteger, isNull, PRIMITIVES, unboxAddress, unboxInteger } from "./value-code.js";
 
 /** What the lowering of one module's functions shares. */
 export interface ObjectModule {
@@ -70,12 +70,21 @@ export class ObjectLowering {
   lower(instr: StoredObjectOperation, stack: OperandStack): void {
     const { heap } = this.#module;
     switch (instr.op) {
-      case "record.new":
+      case "record.new": {
         for (const field of [...this.#types.record(instr.type).fields].reverse()) this.popAs(stack, field.type);
-        return this.#produce(stack, [call(heap.record(instr.type))], reference(instr.type));
-      case "record.get":
-        this.#popAddress(stack);
-        return this.#produce(stack, load(this.#field(instr)), this.#types.record(instr.type).fields[instr.field]!.type);
+        const primitive = this.#types.primitive(instr.type);
+        const code = primitive ? PRIMITIVES[primitive].box() : [call(heap.record(instr.type))];
+        return this.#produce(stack, code, reference(instr.type));
+      }
+      case "record.get": {
+        const primitive = this.#types.primitive(instr.type);
+        if (primitive) stack.emit([...this.#trapOnNull(stack.pop().type), ...PRIMITIVES[primitive].unbox()]);
+        else {
+          this.#popAddress(stack);
+          stack.emit(load(this.#field(instr)));
+        }
+        return stack.push(this.#types.record(instr.type).fields[instr.field]!.type);
+      }
       case "record.set": {
         const { type } = this.#types.record(instr.type).fields[instr.field]!;
         this.popAs(stack, type);

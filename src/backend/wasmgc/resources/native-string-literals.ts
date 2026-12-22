@@ -7,7 +7,6 @@ import type {
   FunctionReservation,
 } from "../../../wasm/physical/module-reservations.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { RecordRoles } from "../../../wasm/model/record-roles.js";
 import {
   createStringDataType,
   createAnyStringShape,
@@ -16,7 +15,6 @@ import {
   createHashedStringShape,
   createUtf8StringDataType,
   createUtf8StringShape,
-  stringRecordRoles,
   type NativeStringLayout,
 } from "../../../runtime/wasmgc/values/string-layouts.js";
 import {
@@ -203,7 +201,6 @@ export interface NativeStringLiteralTypeReservations {
   readonly utf8Storage: boolean;
   readonly layout: NativeStringLayout;
   readonly types: readonly TypeReservation[];
-  readonly recordRoles: RecordRoles;
 }
 export interface NativeStringLiteralReservationInventory {
   readonly typePack: NativeStringLiteralTypeReservations;
@@ -285,8 +282,7 @@ export function reserveNativeStringLiteralTypes(
     utf8StrTypeIdx: utf8Storage ? index(keys.utf8) : -1,
   };
   Object.freeze(layout);
-  const recordRoles = stringRecordRoles(layout);
-  const pack = Object.freeze({ key: resourceKey, utf8Storage, layout, types: Object.freeze(types), recordRoles });
+  const pack = Object.freeze({ key: resourceKey, utf8Storage, layout, types: Object.freeze(types) });
   typeOwners.set(pack, { tx, consumed: false });
   return pack;
 }

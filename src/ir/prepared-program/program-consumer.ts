@@ -216,7 +216,7 @@ function canonicalOptions(options: PreparedIrBackendOptions): PreparedIrBackendO
     target: options.target,
     sharedExceptionTag: options.sharedExceptionTag,
     utf8Storage: options.utf8Storage,
-    ...(options.backend === "wasmgc" && options.target === "standalone"
+    ...(options.target === "standalone"
       ? { stringConcatEmptyIdentity: options.stringConcatEmptyIdentity ?? true }
       : {}),
     sourceMap: options.sourceMap,
@@ -236,8 +236,7 @@ function prepareNativeNumberFormat(
   options: PreparedIrBackendOptions,
   projection: PreparedIrProgramRuntimeProjection,
 ): AcceptedNativeNumberFormat | undefined {
-  if (options.backend !== "wasmgc" || options.target !== "standalone" || !program.runtimeSupport?.batches.length)
-    return undefined;
+  if (options.target !== "standalone" || !program.runtimeSupport?.batches.length) return undefined;
   const integerBeforeScratch = options.numberFormat?.integerBeforeScratch;
   if (typeof integerBeforeScratch !== "boolean")
     programInvariant("invalid-prepared-data", "formatter support requires its resolved integer policy");
@@ -283,15 +282,15 @@ export function acceptPreparedIrProgram(
 ): PreparedIrBackendAcceptance {
   if (
     options.stringConcatEmptyIdentity !== undefined &&
-    (typeof options.stringConcatEmptyIdentity !== "boolean" ||
-      options.backend !== "wasmgc" ||
-      options.target !== "standalone")
+    (typeof options.stringConcatEmptyIdentity !== "boolean" || options.target !== "standalone")
   )
-    programInvariant("invalid-prepared-data", "string output options require standalone WasmGC and a resolved boolean");
+    programInvariant(
+      "invalid-prepared-data",
+      "string output options require the standalone target and a resolved boolean",
+    );
   if (
     options.numberFormat !== undefined &&
-    (options.backend !== "wasmgc" ||
-      options.target !== "standalone" ||
+    (options.target !== "standalone" ||
       options.numberFormat === null ||
       typeof options.numberFormat !== "object" ||
       Object.keys(options.numberFormat).length !== 1 ||
@@ -300,7 +299,7 @@ export function acceptPreparedIrProgram(
   ) {
     programInvariant(
       "invalid-prepared-data",
-      "number formatter options require standalone WasmGC and one resolved boolean",
+      "number formatter options require the standalone target and one resolved boolean",
     );
   }
   if (options.linear !== undefined && options.backend !== "linear") {
@@ -342,8 +341,9 @@ export function acceptPreparedIrProgram(
     }
   }
 
+  // One lowering writes the neutral program of both backends.
   for (const fn of runtime.prepared.functions) {
-    const errors = verifyIrBackendLegality(fn, options.backend);
+    const errors = verifyIrBackendLegality(fn, "wasmgc");
     if (errors.length > 0) {
       return locatedFailure(program, fn.unitId, {
         kind: "unsupported",
@@ -355,12 +355,10 @@ export function acceptPreparedIrProgram(
   }
 
   const sourceClosures =
-    options.backend === "wasmgc" && options.target === "standalone"
-      ? prepareNativeSourceClosureInput(program, runtime)
-      : undefined;
+    options.target === "standalone" ? prepareNativeSourceClosureInput(program, runtime) : undefined;
   const nativeInvocation =
     sourceClosures && planNativeInvocationRequirements(sourceClosures, { utf8Storage: options.utf8Storage === true });
-  const standalone = options.backend === "wasmgc" && options.target === "standalone";
+  const standalone = options.target === "standalone";
   const nativeRealm = standalone ? deriveNativeRealmRequirements(program, runtime, sourceClosures) : undefined;
   const nativeStrings = ownsNativeStrings(options)
     ? prepareNativeProgramStringInput(program, runtime, options, nativeInvocation, nativeRealm)
@@ -917,15 +915,7 @@ function fillPrimaryBody(
     const ownerResolver: IrLowerResolver = nativePack
       ? { ...scopedResolver, ...preparedNativeStringResolver(reservations, nativePack, fn.unitId) }
       : scopedResolver;
-    fillPreparedPrimaryUnit(
-      reservations,
-      fn,
-      reserved,
-      physicalSignature(declared),
-      ownerResolver,
-      backend,
-      sourceClosures,
-    );
+    fillPreparedPrimaryUnit(reservations, fn, reserved, physicalSignature(declared), ownerResolver, sourceClosures);
   } catch (error) {
     emissionFailed(
       `${backend}:${target} accepted body ${declared.unitId} and then failed to lower it: ${
@@ -1206,6 +1196,7 @@ function materializePhysicalProgram(
   // 1. Reserve every physical resource before any body is lowered.
   const module = createEmptyModule();
   const linear = accepted.options.backend === "linear";
+  if (linear) module.neutral = true;
   const reservations = new PhysicalModuleReservations(module, linear ? "neutral" : "gc");
   const functionsByKey = new Map<string, CallableReservation>();
   const globalsByKey = new Map<string, GlobalReservation | GlobalImportReservation>();
@@ -1447,7 +1438,6 @@ function materializePhysicalProgram(
   publishPhysicalExports(plan, abi, reconciliation);
 
   if (nativePack) publishNativeStringValueOutput(reservations, nativePack);
-  if (linear) module.neutral = { recordRoles: stringTypes?.recordRoles ?? new Map() };
   reservations.seal();
   if (sourceClosures) requireCompletedNativeSourceClosures(reservations, sourceClosures);
   const realmSlots = requireCompletedNativeRuntimeSlots(reservations, realm, invocationPack);

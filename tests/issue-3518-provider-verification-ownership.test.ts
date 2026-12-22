@@ -481,7 +481,7 @@ describe("canonical provider identities and catalogs", () => {
           { ...nativePolicy, backend: "linear" as const },
         ])
           expect(callables.semanticCallablePolicyMismatch(feature, policy)).toBe(
-            `${feature} requires standalone WasmGC`,
+            `${feature} requires the standalone target`,
           );
       }
       const noStringPolicy: RuntimeManifestPolicy = { target: "standalone", backend: "wasmgc" };

@@ -242,7 +242,7 @@ export function realmSourceRuntime(displaced = false, decoded = false) {
   };
   for (const [id, slot] of slots) {
     const fn = f.projection.prepared.functions.find((row) => row.unitId === id)!;
-    fillPreparedPrimaryUnit(tx, fn, slot, signatures.get(id)!, resolver, "wasmgc", source);
+    fillPreparedPrimaryUnit(tx, fn, slot, signatures.get(id)!, resolver, source);
   }
   const binding = source.types.closures.signatures[0]!.binding;
   tx.fillFunction(call, {

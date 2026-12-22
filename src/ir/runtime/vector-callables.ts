@@ -42,7 +42,7 @@ export const VECTOR_CALLABLE_RUNTIME_PROVIDERS: readonly RuntimeProviderDefiniti
     dependencies: Object.freeze([]),
     hostCapabilities: Object.freeze([]),
     supportedTargets: Object.freeze(["standalone"] as const),
-    supportedBackends: Object.freeze(["wasmgc"] as const),
+    supportedBackends: Object.freeze(["linear", "wasmgc"] as const),
     implementation: Object.freeze({ kind: "runtime-callable", symbol: SYMBOL } as const),
   }),
 ]);
@@ -65,9 +65,7 @@ export function vectorCallablePolicyMismatch(
   policy: RuntimeManifestPolicy,
 ): string | undefined {
   if (feature !== VECTOR_CALLABLE_DECLARATION.feature) return undefined;
-  return policy.backend === "wasmgc" && policy.target === "standalone"
-    ? undefined
-    : `${feature} requires standalone WasmGC`;
+  return policy.target === "standalone" ? undefined : `${feature} requires the standalone target`;
 }
 
 export class IrVectorCallableError extends Error {
