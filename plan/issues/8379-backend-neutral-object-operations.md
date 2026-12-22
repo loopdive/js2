@@ -138,7 +138,7 @@ expectation, not a measurement.
 4. Memory released together: when objects provably live only during one call, its end resets the bump pointer (#8513).
 5. Threads on a shared memory for loops whose iterations do not depend on each other. Measured first (#8510).
 
-Items 3 and 4 get their own issue with a plan when the measurement of item 1 supports them.
+Item 3 gets its own issue with a plan when a measurement supports it; that of item 1 does not.
 
 To check on the way:
 

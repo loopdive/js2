@@ -18,7 +18,8 @@ es_edition: multi
 goal: ir-full-coverage
 parent: 8379
 depends_on: [8493]
-related: [7985]
+related: [7985, 3899]
+# Also related: 8517 (one definition of white space), in the open docs PR.
 origin: "Project lead, 2026-12-22: SIMD on the linear backend"
 ---
 
@@ -30,8 +31,8 @@ origin: "Project lead, 2026-12-22: SIMD on the linear backend"
 time on linear memory (#8493 has the method): `string/trim` 48 %, Acorn 7 % (`try-ascii-token-region` 4.7 %,
 `scan-ascii-word` 2.2 %).
 
-`isWsBody` asks up to 17 questions about each character, with no early way out. Nearly every character is ASCII, and there
-only two are needed.
+`isWsBody` makes 16 comparisons for each character, with no early way out. Nearly every character is ASCII, and there three
+are enough.
 
 ## Measured before the change
 
@@ -45,32 +46,37 @@ only two are needed.
 | | white space | 658,900 | 78 % | 14 % | 8 % | 0 % |
 
 **What 8 characters at a time would save**, hand-written Wasm that finds the end of every run, nanoseconds per run, thread
-CPU time, median of 41 rounds in turns, machine under load. The set of characters is 128 bits, looked up with
-`i8x16.swizzle`:
+CPU time, median of 41 rounds in turns, machine under load. The runs come from a regular expression over the whole text, so
+words inside comments and strings count, too. The set of characters is 128 bits, looked up with `i8x16.swizzle`:
 
 | Text | Kind | one at a time | 8 at a time | 8 at a time after the first 8 |
 |---|---|---|---|---|
-| `acorn.js` | words | 15.0 | 9.2 | 26.4 |
-| | white space | 6.9 | 5.1 | 12.9 |
-| `typescript.js`, first 2 million characters | words | 24.2 | 13.7 | 31.0 |
-| | white space | 6.8 | 5.1 | 11.5 |
+| `acorn.js` | words | 14.5 | 9.3 | 14.5 |
+| | white space | 7.3 | 5.1 | 7.0 |
+| `typescript.js`, first 2 million characters | words | 24.5 | 13.8 | 18.8 |
+| | white space | 7.1 | 5.1 | 7.2 |
 
-So it is faster, but there is little to win: 25,000 words at 6 ns are 0.15 ms of the 42 ms Acorn needs, 0.3 %. The other
-time in the two functions goes into proving that the program did not replace `charCodeAt` and its like, not into looking at
-characters.
+So it is faster, but there is little to win. Were it free, looking at the characters of Acorn's 16,248 words and 20,171 gaps
+would save 0.38 ms of the 42 ms a parse needs, 0.9 %. In steps of 8 it saves 0.13 ms, 0.3 %. The 981 comments of `acorn.js`
+hold 16 % of its characters, and two thirds of them have 16 or more; the review estimates 0.2 % of a parse for them. That is
+not measured.
+
+The two functions take 7 % of the time, about 2.9 ms, so most of it goes elsewhere. Where, is not measured either. A likely
+place is the proof that the program did not replace `charCodeAt` and its like.
 
 ## Implementation Plan
 
 - `isWsBody` in `src/runtime/wasmgc/values/string-number-grammar.ts` asks for ASCII first: one comparison and one range
-  there, the other eight ranges only above. Neighbouring characters become one range. Its users stay as they are: `trim`,
-  `Number(text)`, `parseInt`, `parseFloat`, `BigInt(text)`. It is shared code, so both backends gain.
-- **No `class` form of `sequence.scan`.** 0.3 % does not carry a third form with its helper. It is worth another look when
+  there, the other eight ranges only above. Neighbouring characters become one range. Its users stay as they are: `Number(text)`,
+  `parseInt`, `parseFloat`, `BigInt(text)` and, on the Prepared path, `trim`. It is shared code, so both backends gain. The
+  ordinary path has its own test for `trim`, which asks for ASCII first since #3899.
+- **No `class` form of `sequence.scan`.** 0.3 % does not carry a third form of the operation with its helper. It is worth another look when
   loops of a program over `charCodeAt` are recognized as scans; then the numbers above are the starting point.
 
 ### Acceptance
 
-- Each of the 65,536 characters is white space exactly where JavaScript says so, in `trim`, `Number` and `parseInt`, on both
-  backends.
+- Each of the 65,536 characters is white space exactly where JavaScript says so, in `trim`, `Number`, `parseInt` and
+  `parseFloat`, on both backends.
 - No benchmark slower, no module larger. Acorn 23/23 and 2/2 on both backends.
 
 ## Result
@@ -89,3 +95,7 @@ V8 needs 0.130.
 - Every module is at least 44 bytes smaller, Acorn 154 bytes.
 - Acorn: 23/23 files and 2/2 API cases on both backends.
 - `tests/issue-8494-white-space.test.ts` covers all 65,536 characters.
+- The array benchmarks were not measured. They contain no call of the test for white space in a loop.
+
+**Left for #8517:** the list of white space characters is written down five times, here, in `src/stdlib/strings.ts`, in both
+parsers of regular expressions and in `RegExp.escape`. All five agree.

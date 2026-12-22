@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { i32Const, localGet } from "./emit-idioms.js";
 
 export const C_TAB = 9;
 export const C_LF = 10;
-export const C_VT = 11;
-export const C_FF = 12;
 export const C_CR = 13;
 export const C_SPACE = 32;
 export const C_NBSP = 0xa0;
@@ -48,21 +47,19 @@ export const C_LC_Z = 122;
  * Leaves i32 bool. Operand: the code unit is consumed via a local.
  */
 export function isWsBody(cLocal: number): NeutralInstr[] {
-  const get: PlainInstr = { op: "local.get", index: cLocal };
-  const constant = (value: number): PlainInstr => ({ op: "i32.const", value });
   const isOneOf = (...ranges: (readonly [first: number, last: number])[]): NeutralInstr[] =>
     ranges.flatMap<NeutralInstr>(([first, last], index) => [
-      get,
-      constant(first),
+      localGet(cLocal),
+      i32Const(first),
       ...(first === last
         ? [{ op: "i32.eq" } as const]
-        : [{ op: "i32.sub" } as const, constant(last - first), { op: "i32.le_u" } as const]),
+        : [{ op: "i32.sub" } as const, i32Const(last - first), { op: "i32.le_u" } as const]),
       ...(index ? [{ op: "i32.or" } as const] : []),
     ]);
   // Nearly every character is ASCII, so it is asked about first and alone.
   return [
-    get,
-    constant(0x80),
+    localGet(cLocal),
+    i32Const(0x80),
     { op: "i32.lt_u" },
     {
       op: "if",

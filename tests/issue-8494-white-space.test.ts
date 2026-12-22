@@ -9,11 +9,12 @@ import { type Exports, instantiate } from "./helpers/neutral-programs.js";
 const CHARACTERS = Array.from({ length: 0x10000 }, (_, code) => `\\u${code.toString(16).padStart(4, "0")}`).join("");
 const SOURCE = `const characters = { all: "${CHARACTERS}" };
   function at(code) { return characters.all.substring(code, code + 1); }
-  function trimmed(code) { return (at(code) + "a" + at(code)).trim().length; }
+  function trimmed(code) { return (at(code) + at(code) + "a" + at(code) + "b" + at(code) + at(code)).trim().length; }
   function toNumber(code) { const value = Number(at(code) + "7"); return value === value ? value : -1; }
-  function parsed(code) { const value = parseInt(at(code) + "7", 10); return value === value ? value : -1; }`;
+  function parsed(code) { const value = parseInt(at(code) + "7", 10); return value === value ? value : -1; }
+  function parsedFloat(code) { const value = parseFloat(at(code) + "7.5"); return value === value ? value : -1; }`;
 /** Each gives a number that depends on whether the character `code` is white space. */
-const NAMES = ["trimmed", "toNumber", "parsed"];
+const NAMES = ["trimmed", "toNumber", "parsed", "parsedFloat"];
 
 it.each(["standalone", "linear"] as const)("every character, compiled for %s", async (target) => {
   const expected = new Function(`${SOURCE} return { ${NAMES.join(", ")} };`)() as Exports;
