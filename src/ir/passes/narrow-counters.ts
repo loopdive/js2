@@ -123,7 +123,7 @@ export function narrowCounters(fn: IrFunction): IrFunction {
   return {
     ...fn,
     valueCount,
-    slots: fn.slots!.map((slot) => (counters.has(slot.index) ? { ...slot, type: { kind: "i32" } } : slot)),
+    slots: fn.slots?.map((slot) => (counters.has(slot.index) ? { ...slot, type: { kind: "i32" } } : slot)),
     blocks: [
       {
         ...block,
