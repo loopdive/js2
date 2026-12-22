@@ -284,6 +284,7 @@ import { irBool } from "./numeric/boolean-brand.js";
 import { irTypeIsBoolean } from "./core/types.js";
 import { carrierStringFamily, lowerConcatOperand, lowerPrimitiveToString } from "./strings/primitive-to-string.js";
 import {
+  boxesReceiverByType,
   boxVecToDynamic,
   carrierReceiver,
   dynamicElementReceiver,
@@ -292,7 +293,7 @@ import {
   emitIteratorKey,
   isRawExternrefReceiver,
   isScriptVarVec,
-  usesCarrierMemberRead,
+  readsPrimitiveMember,
   usesCarrierMethodCall,
 } from "./dynamic/dynamic-member-keys.js";
 import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./realm/ambient-typeof.js";
@@ -6358,7 +6359,7 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
   // on the host strategy, `__any_from_extern` on gc) and take the same unified
   // reader, as a function object (#8344) and (#8266) a primitive do on the
   // Prepared lane (GetV, §7.3.3).
-  if (usesCarrierMemberRead(expr.expression, recvType, cx))
+  if (boxesReceiverByType(recvType, cx) || readsPrimitiveMember(expr.expression, cx))
     return dynamicNamedPropertyRead(memberCarrier(recv, expr.expression, cx), propName, cx);
 
   demoteToLegacy(
@@ -6659,7 +6660,7 @@ function dynamicMember(
 ): { readonly target: IrValueId; readonly key: IrValueId; readonly sloppy: boolean } | undefined {
   const recvType = cx.builder.typeOf(recv);
   const moduleVec = recvType.kind === "vec" && isScriptVarVec(lhs.expression, cx);
-  const carried = isRawExternrefReceiver(recvType, cx) || isFunctionObjectValue(recvType, cx.resolver);
+  const carried = boxesReceiverByType(recvType, cx);
   const dynamic = (recvType.kind === "dynamic" || carried) && cx.functionCodeStrict !== undefined;
   const name = ts.isPropertyAccessExpression(lhs) ? lhs.name : undefined;
   if (name === undefined ? !dynamic : (!dynamic && !moduleVec) || !ts.isIdentifier(name)) return undefined;
@@ -7228,7 +7229,7 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
   // #3053 U1 / #2949 S5.4 — indexed read `recv[key]` on a dynamic receiver: the unified reader (#3053 U0), a
   // string-literal key as `.k`'s, (#7579) any other key the dynamic value its access converts (as a write's key).
   // (#7557, #8266) A string-literal key on a raw externref or primitive receiver is the named read `recv.key`.
-  if (dynamicElementReceiver(recvType, arg, cx) || usesCarrierMemberRead(expr.expression, recvType, cx)) {
+  if (dynamicElementReceiver(recvType, arg, cx) || readsPrimitiveMember(expr.expression, cx)) {
     const carrier = memberCarrier(recv, expr.expression, cx);
     if (!isStringLitKey)
       return cx.builder.emitDynMemberGet(carrier, emitIteratorKey(arg, cx) ?? lowerDynamicStoreOperand(arg, cx));

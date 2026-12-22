@@ -77,14 +77,22 @@ function preparedIteratorKey(expr: ts.Expression, cx: MemberKeyContext): boolean
 }
 
 /**
- * An element access's receiver that takes the dynamic member path: a dynamic value, a raw externref, (#8344) a
- * function object, or a closure whose key is the proven `Symbol.iterator`.
+ * A receiver a member access boxes onto the carrier by its lowered type alone: a raw externref (a catch binding, an
+ * open carrier) or (#8344) a function object. The raw externref is boxed on every lane, as the read has done since
+ * #7106 S1c, so the JS-host output stays as it was.
+ */
+export function boxesReceiverByType(type: IrType, cx: Pick<MemberKeyContext, "resolver">): boolean {
+  return isRawExternrefReceiver(type, cx) || isFunctionObjectValue(type, cx.resolver);
+}
+
+/**
+ * An element access's receiver that takes the dynamic member path by its lowered type: a dynamic value, one the access
+ * boxes ({@link boxesReceiverByType}), or a closure whose key is the proven `Symbol.iterator`.
  */
 export function dynamicElementReceiver(type: IrType, key: ts.Expression, cx: MemberKeyContext): boolean {
   return (
     type.kind === "dynamic" ||
-    isRawExternrefReceiver(type, cx) ||
-    isFunctionObjectValue(type, cx.resolver) ||
+    boxesReceiverByType(type, cx) ||
     (type.kind === "closure" && preparedIteratorKey(key, cx))
   );
 }
@@ -99,24 +107,22 @@ type CarrierRouteContext = {
 };
 
 /**
- * (#7106 S1c, #8266) A member access whose receiver is boxed onto the carrier: a raw externref (a catch binding, an
- * open carrier), (#8344) a function object, or a primitive the access admits (`primitive`). The raw externref is boxed
- * on every lane, as the read has done since #7106 S1c, so the JS-host output stays as it was; a primitive only on the
- * Prepared lane, whose realm holds the wrapper prototypes.
+ * (#8266) A member read (`recv.k`, `recv[k]`) of a string, number or Boolean the dynamic reader takes with its receiver
+ * boxed: only on the Prepared lane, whose realm holds the wrapper prototypes.
  */
-function boxesReceiverOntoCarrier(receiverType: IrType, cx: CarrierRouteContext, primitive: () => boolean): boolean {
+export function readsPrimitiveMember(receiver: ts.Expression, cx: CarrierRouteContext): boolean {
   return (
-    isRawExternrefReceiver(receiverType, cx) ||
-    isFunctionObjectValue(receiverType, cx.resolver) ||
-    (createsFunctionObjects(cx.resolver) && primitive())
+    createsFunctionObjects(cx.resolver) &&
+    cx.checker !== undefined &&
+    primitiveReceiverType(receiver, cx.checker) !== undefined
   );
 }
 
 /**
  * The dynamic call protocol evaluates the receiver, reads its current property, then evaluates the arguments. On this
- * lane a dynamic or carrier-boxed ({@link boxesReceiverOntoCarrier}) receiver's method call takes it. The
- * planners know only the primitive arm (`primitiveRealmMethodCall`), the one a source type decides. A `toString` the
- * native async family certified keeps that family's own number format.
+ * lane a dynamic, a boxed ({@link boxesReceiverByType}) or a primitive receiver's method call takes it. The planners
+ * know only the primitive arm (`primitiveRealmMethodCall`), the one a source type decides. A `toString` the native
+ * async family certified keeps that family's own number format.
  */
 export function usesCarrierMethodCall(
   access: ts.PropertyAccessExpression,
@@ -128,17 +134,8 @@ export function usesCarrierMethodCall(
   return (
     createsFunctionObjects(cx.resolver) &&
     (receiverType.kind === "dynamic" ||
-      boxesReceiverOntoCarrier(receiverType, cx, () => primitiveRealmMethodCall(access, cx.checker, receiverType)))
-  );
-}
-
-/** A member read (`recv.k`, `recv[k]`) the dynamic reader takes with its receiver carrier-boxed. */
-export function usesCarrierMemberRead(receiver: ts.Expression, receiverType: IrType, cx: CarrierRouteContext): boolean {
-  const { checker } = cx;
-  return boxesReceiverOntoCarrier(
-    receiverType,
-    cx,
-    () => checker !== undefined && primitiveReceiverType(receiver, checker) !== undefined,
+      boxesReceiverByType(receiverType, cx) ||
+      primitiveRealmMethodCall(access, cx.checker, receiverType))
   );
 }
 

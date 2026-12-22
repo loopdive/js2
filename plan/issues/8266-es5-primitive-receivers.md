@@ -150,6 +150,15 @@ after is the same base with this change.
   `tests/issue-3518-native-number-format-resources.test.ts` failed with "prepared concat operand is not a string"; main passes
   all 22. `usesCarrierMethodCall` now leaves a certified `toString` to that family.
 
+- With main 6e0105ee74: no conflict. Review finding resolved: the element read asked "raw externref or function object"
+  twice, once in `dynamicElementReceiver` and once in `usesCarrierMemberRead`. `boxesReceiverByType` in
+  `dynamic-member-keys.ts` now states that test for the element, property and method-call routes and for the member store;
+  `readsPrimitiveMember` is the primitive arm alone. They replace `boxesReceiverOntoCarrier` and `usesCarrierMemberRead`,
+  named above. Behaviour is unchanged: 62 programs reading elements, properties and methods off
+  primitives, function objects, raw externrefs and dynamic values (22 written, 40 test262 files) and 6 typed functions,
+  compiled for the Prepared path, ordinary standalone and the default target, give the same 220 outputs before and after
+  (209 binaries byte for byte, 11 refusals). Targets still 18 of 22.
+
 ### Follow-ups (not filed: the id allocator's open-PR scan was unavailable on 2026-12-21)
 
 - Planning: let the carrier leaves (`producesCarrier`) see a receiver the lowering boxes onto the carrier (a raw
