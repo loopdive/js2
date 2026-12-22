@@ -21,7 +21,8 @@
  *
  * (#7831) A top-level `let`/`const` holding a value the resolver does not type (`holdsUntypedValue`) has the same
  * `dynamic` home on that lane. (#8413) That includes a Map, whose native struct only the ordinary pipeline stores. The
- * resolver asks for this home where it has no typed value kind; the binding's TDZ global, not a reads proof, guards a read before its initializer.
+ * resolver asks for this home where it has no typed value kind; the binding's TDZ global, not a reads proof, guards a
+ * read before its initializer.
  *
  * Not shared with codegen's classifier: that one reads back the slot legacy's
  * allocation chose (including legacy's own zero for an unwritten typed slot),
