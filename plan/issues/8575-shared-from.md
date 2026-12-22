@@ -1,7 +1,8 @@
 ---
 id: 8575
 title: "Prepared path: Array.from and TypedArray.from once per program instead of at every `x.from(…)`"
-status: in-progress
+status: done
+completed: 2026-12-22
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
@@ -79,3 +80,26 @@ Acceptance:
 - Two sites, and a call through a value, share one function; a program with neither `from` nor a TypedArray made from an object is byte-identical.
 - A loop over `Array.from` or `%TypedArray%.from` is at most 5 % slower, as far as the noise lets one tell.
 - Code quality: no second table of shared functions, no copied algorithm, %TypedArray%.from and the constructor list and copy alike.
+
+## Result
+
+Measured 2026-12-22 against 8585 (`5d825e0c60`), self-checks off, best of 3 runs each.
+
+| Program | CPU | Bytes |
+|---|--:|--:|
+| `TypedArray/prototype/reverse/name.js` with its harness | 23.9 → 19.5 s | 799,982 → 693,944 |
+| `Object/defineProperty/15.2.3.6-4-100.js` | 10.6 → 10.7 s | 332,128, same bytes |
+| `Array/prototype/slice/create-species.js` | 5.0 → 5.2 s | 169,902, same bytes |
+| a short program with the assert harness | 3.8 → 3.9 s | 115,080, same bytes |
+| a Temporal test | 14.3 → 14.2 s | 522,807, same bytes |
+| the first 1,000 lines of Acorn | 14.9 → 14.5 s | 533,649 → 533,677 |
+
+- 200 test262 files compiled and run with both compilers: the same outcome in all. The 70 under `TypedArray` took
+  13.1 → 8.7 s on average, one run each at different times.
+- 805 programs of `scripts/prepared-byte-identity.mts`: byte-identical.
+- Loops, median of 7 processes, one round: `Uint8Array.from` +0.3 %, `Array.from` of an array-like −13.4 %,
+  `new Uint8Array(array)` −8.5 %. `Array.from` of an array gave between −4.6 % and +23 % by the order of the two
+  modules, with a copy of the base at −3.6 % to +6.6 %. With one compiler tier and 16 runs its median is 495 → 417 ms
+  (the copy: 497 ms), so no slowdown shows.
+- Small modules change by a few hundred bytes either way: `Array.from([1, 2])` is 229 bytes larger, `Uint8Array.from`
+  of the same 6,069 smaller.
