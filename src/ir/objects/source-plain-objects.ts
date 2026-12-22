@@ -203,7 +203,8 @@ function readsDescriptor(
  * object the source spells nowhere, so either one admits the object kind too. `readsScriptProperty`: (#7372 slice 3)
  * a bare name is a property of the global object (`script-var-properties.ts`), so the program reaches that object.
  * `lane.codeStrictness`: the program's code strictness. `lane.generatorObjects`: (#8038) a generator object is a realm
- * object (the native lane's frames), so a sync generator holds the generator family. `lane.stringTyped`: (#8129) whether
+ * object (the native lane's frames), so a sync generator holds its own family and the parent of its constructor,
+ * %Function%. `lane.stringTyped`: (#8129) whether
  * the checker types a value as a string (a String object too), which a String iterator iterates.
  */
 export function programObjects(
@@ -335,7 +336,7 @@ export function programObjects(
     }
     // (#7579) An array literal makes an array, as `Array(…)` does.
     if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
-    if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator");
+    if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
     derivedClasses ||=
       ts.isClassLike(node) && ![undefined, ts.SyntaxKind.NullKeyword].includes(classHeritage(node)?.kind);
@@ -421,8 +422,8 @@ export function programObjects(
   // concat's body needs. A read of the property alone still returns the builtin.
   if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
   if (mathOwnProperties) realmFamilies.add("math");
-  // TypedArrays hold their buffer (#7978) and share Array.prototype.toString (#8187).
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
+  if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists
   // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its
   // @@iterator, which is their `values` read as a value.
   if ((namesArrayIterationKind || iteratorKey) && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {
