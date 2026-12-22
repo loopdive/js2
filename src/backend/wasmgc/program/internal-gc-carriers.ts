@@ -10,7 +10,8 @@ import type {
   TypeDef,
 } from "../../../wasm/model/module-records.js";
 import { preservesProjectedTypeIdentities } from "./canonical-gc-types.js";
-import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { closedScalarInterface } from "./closed-projection.js";
+import type { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { liftInvocationContext } from "./invocation-context.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
@@ -81,7 +82,6 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
 }
 
 const ANY: ValType = { kind: "anyref" };
-const scalar = (t: ValType) => ["i32", "i64", "f32", "f64"].includes(t.kind);
 
 function prepareLiteralEquality(mod: ClosedProjection, flat: ReturnType<typeof indexPhysicalTypes>["entries"]) {
   const equality = mod.literalStringEquality;
@@ -194,31 +194,11 @@ function literalEqualityBody(plan: NonNullable<ReturnType<typeof prepareLiteralE
  * keep the original model. Preserve producer-owned instructions and sharing between nested bodies.
  */
 export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
-  if (mod.imports.length || mod.canonicalRuntimeRecGroup || mod.tables.some((t) => t.elementType !== "funcref"))
-    return mod;
-  const flat = indexPhysicalTypes(mod.types).entries;
-  const publicTypes = new Set<number>();
+  const boundary = closedScalarInterface(mod);
+  if (!boundary) return mod;
+  const { flat, publicTypes, functionType } = boundary;
   const addressTaken = new Set<number>();
-  const addr = (index: number) => addressTaken.add(mod.functions[physicalFunctionIndex(mod, index)]!.typeIdx);
-  for (const { desc } of mod.exports) {
-    switch (desc.kind) {
-      case "memory":
-        break;
-      case "global":
-        if (!scalar(mod.globals[desc.index]!.type)) return mod;
-        break;
-      case "func": {
-        const index = mod.functions[physicalFunctionIndex(mod, desc.index)]!.typeIdx;
-        const d = flat[index]!.definition,
-          t = d.kind === "sub" ? d.type : d;
-        if (t.kind !== "func" || !t.params.every(scalar) || !t.results.every(scalar)) return mod;
-        publicTypes.add(index);
-        break;
-      }
-      default:
-        return mod;
-    }
-  }
+  const addr = (index: number) => addressTaken.add(functionType(index));
 
   let eligible = true,
     conversions = 0;

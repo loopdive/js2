@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { liveDataKeys } from "./live-data-keys.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { normalizedOwnRead, profileOwnDataReads } from "./inline-own-data-read.js";
 import { isLocalAccess, walkInstructionDag, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
@@ -558,11 +559,13 @@ export function fusePropertyReads<M extends PhysicalModuleStorage & { invocation
     functions[tailBody] = stackTail(functions[tailBody]!, layout, p);
     return { ...resultArray, functions };
   };
-  if (!training) return inlineSites(withSlots);
+  const projectKeys = (m: M) =>
+    layout && inlineHeat?.size ? liveDataKeys(inlineSites(m), layout.propEntry, layout.hashedString) : inlineSites(m);
+  if (!training) return projectKeys(withSlots);
   const profiled = profileOwnDataReads(
     withSlots,
-    { ...training, fingerprint: (baseline) => training.fingerprint(inlineSites(baseline)) },
+    { ...training, fingerprint: (baseline) => training.fingerprint(projectKeys(baseline)) },
     { fast: result.fast, getter, helpers: profiledHelpers!, owners: owners!, rewriteChildren },
   );
-  return inlineSites(profiled);
+  return projectKeys(profiled);
 }
