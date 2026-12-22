@@ -26,6 +26,8 @@ import { classDefinitionExpressions } from "./class-definition-expressions.js";
 import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
 import {
   classFields,
+  classHeritage,
+  isDerivedConstructor,
   evaluatedKey,
   isClassDefinition,
   isErasedField,
@@ -36,7 +38,6 @@ import type { IrClassId } from "../identity.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
 import { selfContainedClass } from "./class-accessor-safety.js";
-import { classHeritage, isDerivedConstructor } from "./derived-constructors.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
 export interface ClassRefusal {

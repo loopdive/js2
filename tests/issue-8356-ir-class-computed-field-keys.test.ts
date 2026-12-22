@@ -100,7 +100,7 @@ it(
     // §15.7.14 step 27: every ClassElement is evaluated, and with it its ClassElementName; TypeScript erases `declare`.
     const source = `var log = [];
 class C { static accessor [(log.push("static"), "x")]; accessor [(log.push("instance"), "y")]; }
-class D { [(log.push("field"), "a")] = 1; declare [(log.push("erased"), "b")]: number; }
+class D { [(log.push("field"), "a")] = 1; declare [(log.push("erased"), "b")]: number; declare readonly [(log.push("erased"), "c")] = log.push("initializer"); }
 log.push(Object.keys(new D()));
 if (log.join() !== "static,instance,field,a") throw new Error(log.join());`;
     expect(await runPrepared(source, { ...runnerOptions(), fileName: "test.ts" })).toBe("returned");
