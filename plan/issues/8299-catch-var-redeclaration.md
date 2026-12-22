@@ -143,6 +143,15 @@ JS-host output: the gc binaries of 252 sources are byte-identical between
 redeclaration programs, among them the for-in heads, the mixed
 identifier/pattern list and `catch (arguments)`).
 
+After merging main cf1d8e8887 (2026-12-22, label `d22-catch`): all 13 files
+of the table above pass, the five `catch-redeclared-*` and, with #8282 now on
+main, the eight C-catch-blockfn. The conflict was in `matchingVarBinding`:
+#8269 split its binding test out as `bodyVarBinding`, which body hoisting
+also asks. The B.3.5 arm stays in `matchingVarBinding` and asks that helper
+for a binding no function body marks, which a catch parameter's is. #8269
+also models `var arguments`, but under `catch (arguments)` it keeps the
+refusal here; whether the exclusion is still needed was not measured.
+
 Edition: `catch-redeclared-var-statement`, `-var-statement-captured` and
 `-for-of-var` are ES5; `-for-in-var` and `-for-var` are ES2015.
 
