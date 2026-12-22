@@ -18691,6 +18691,14 @@
       "layer": "ir-analysis"
     },
     {
+      "path": "src/compiler/prepared-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Calls the program passes and both backends; no frontend to split off before compiler-layer activation."
+    },
+    {
       "path": "src/compiler/prepared-pipeline-boundary.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

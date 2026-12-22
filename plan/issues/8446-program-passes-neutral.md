@@ -75,7 +75,7 @@ in a scratch copy.
 
 ## Result (2026-12-22)
 
-A Prepared program stays neutral up to `lowerPreparedProgram` in `src/compiler.ts`, the one place that resolves it,
+A Prepared program stays neutral up to `lowerPreparedProgram` in `src/compiler/prepared-lowering.ts`, the one place that resolves it,
 behind the passes. The passes read and write neutral operations; 38 files changed.
 
 **Checks**

@@ -1,10 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "./ts-api.js";
-import { bundleArtifactHash } from "./bundle-manifest.js";
-import { lowerToLinearMemory } from "./backend/linear/module-lowering.js";
-import { finalizeInternalGcProgram } from "./backend/wasmgc/program/internal-gc-carriers.js";
-import { neutralProgram } from "./wasm/physical/neutral-program.js";
-import { gcProgram } from "./wasm/physical/neutral-to-gc.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
   analyzeFiles,
@@ -94,6 +89,7 @@ import {
   rewriteEvalSuperCallWithMap,
   withEngineRejectedIrOutcomes,
 } from "./compiler/validation.js";
+import { lowerPreparedProgram } from "./compiler/prepared-lowering.js";
 import { emitBinary, emitBinaryWithSourceMap } from "./emit/binary.js";
 import { emitObject } from "./emit/object.js";
 import {
@@ -1311,19 +1307,6 @@ interface PreparedWitFinalization {
   readonly presentation: Extract<IrProgramPresentationResult, { kind: "prepared-presentation" }>;
   text?: string;
   gaps?: readonly IrProgramPresentationGap[];
-}
-
-/** A sealed Prepared program holds neutral operations up to here; its backend decides how objects are stored. */
-function lowerPreparedProgram(
-  mod: WasmModule,
-  { backend, target }: ReturnType<typeof resolveCompileTargetProfile>,
-  request: CompileOptions["propertyReadProfiling"],
-): WasmModule {
-  const program = neutralProgram(mod);
-  if (backend === "linear") return lowerToLinearMemory(program);
-  if (target !== "standalone") return gcProgram(program);
-  const fingerprint = (baseline: typeof program) => bundleArtifactHash(emitBinary(gcProgram(baseline)));
-  return gcProgram(finalizeInternalGcProgram(program, request && { request, fingerprint }));
 }
 
 /** Shared output contract; generation and its diagnostics finish before entry. */

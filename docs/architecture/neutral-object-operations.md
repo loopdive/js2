@@ -18,7 +18,7 @@ Example: `{ op: "record.get", type: 7, field: 1 }` becomes `struct.get 7 1`, or 
 
 - A body under `src/runtime` or in a program pass is a list of `NeutralInstr`. The type checker rejects a GC instruction
   in it.
-- `lowerPreparedProgram` in `src/compiler.ts` is the one place that turns a Prepared program into its WasmGC or linear
+- `lowerPreparedProgram` in `src/compiler/prepared-lowering.ts` is the one place that turns a Prepared program into its WasmGC or linear
   form, behind the passes.
 - GC code that takes such a body converts it with `neutralToGc`. GC code handed into one is marked with `gcFragment`; only
   the frozen direct compiler does that.
