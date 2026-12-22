@@ -40,8 +40,8 @@ deleted tag of `JSON`, `Math` or `Reflect`, and a tag set on `Function.prototype
   A program that cannot name the key keeps the table (`initialTag`), without a property read.
 - The read finds what the realm holds, so the realm's catalog has to hold it. A comparison of the catalog with node's
   own properties shows one object without the property: `console`. It gets it, through the existing `toStringTag` row.
-- A partly modelled object (`Date.prototype`, `RegExp.prototype`, a constructor) aborts for a key its row does not list.
-  None of them has an own @@toStringTag, so the read goes on along the chain (`ABSENT_SYMBOLS`, `provenOwnMisses`).
+- `Date.prototype` and `RegExp.prototype`, partly modelled, abort for a key their rows do not list. Neither has an own
+  @@toStringTag, so the read goes on along the chain (`ABSENT_SYMBOLS`); for a constructor #8350 does the same.
 - A proxy answers through its own arm (`ProxyArms.tag`, `dynamic-proxy.ts`): IsArray and IsCallable of the ultimate
   target, then its [[Get]].
 - The spelled-out call `Object.prototype.toString.call(v)` boxes an operand of any static type (`src/ir/from-ast.ts`).
@@ -55,8 +55,8 @@ deleted tag of `JSON`, `Math` or `Reflect`, and a tag set on `Function.prototype
 
 ## Result
 
-Measured on 2026-12-22 against main 8e571d10f4, comparing the compiled program's answer with node's: of 110 small
-programs 90 agree (25 before) and none got worse; seven of them gave a wrong answer before without an abort. The
+Measured on 2026-12-22 against main 6e0105ee74 (which has #8350), comparing the compiled program's answer with node's: of
+110 small programs 90 agree (28 before) and none got worse; five of them gave a wrong answer before without an abort. The
 test262 run before and after and the comparison of the JS-environment output are still open.
 
 Not part of this:

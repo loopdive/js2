@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import {
-  DATE_PROTOTYPE_ID,
-  REGEXP_PROTOTYPE_ID,
-  TYPED_ARRAY_ID,
-} from "../../../runtime/contracts/native-realm-catalog.js";
+import { DATE_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { COLLECTION_FIELD } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { REALM_REGEXP_MATCHER_FIELD } from "./native-realm-regexp.js";
@@ -791,17 +787,12 @@ function operands(
         )
           keys.add(member.initialName);
       }
-      // (#8376) No constructor has an own @@toStringTag, and %TypedArray% inherits @@hasInstance from
-      // Function.prototype. Its own storage has already been checked, including any property the program installed.
-      const symbols = [symbolIds.toStringTag, ...(row.id === TYPED_ARRAY_ID ? [symbolIds.hasInstance] : [])];
-      const misses: (readonly Instr[])[] = [
-        ...Array.from(keys, (key) => literal(key)),
-        ...symbols.map((id): Instr[] => [
-          { op: "i32.const", value: id },
-          { op: "call", funcIdx: lookup.symbols.functions.box.handle },
-        ]),
+      return [
+        {
+          singleton: tx.physicalIndex(pack.entries[index]!.singleton),
+          keys: Array.from(keys, (key) => literal(key)),
+        },
       ];
-      return [{ singleton: tx.physicalIndex(pack.entries[index]!.singleton), keys: misses }];
     }),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,
     mapTypeIdx: lookup.layouts.propMap.typeIndex,

@@ -268,7 +268,7 @@ describe("genuine preparation and decoded population", () => {
                 },
               };
       const fixture = { ...program, runtime: [changed] } as PreparedIrProgram;
-      expect(() => collect(fixture)).toThrow("not consistently standalone WasmGC");
+      expect(() => collect(fixture)).toThrow("does not consistently own its strings");
     });
 });
 describe("ordered borrowed buffers and occurrences", () => {

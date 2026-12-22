@@ -3,13 +3,15 @@
 // #8376 — Object.prototype.toString on the Prepared path in a program that names `Symbol`: the tag is what the
 // object's ordinary [[Get]] reads under @@toStringTag, where that is a String (§20.1.3.6 steps 15-17).
 import { afterEach, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 900_000;
 const PRELUDE = "var S = Object.prototype.toString, r = [];\n";
-const agrees = (body: string) => agreesWithNode(PRELUDE + body + "\nvar out = r.join();", true, runnerOptions());
+// Two programs write a built-in prototype's tag, so node answers in a realm of its own.
+const agrees = (body: string) =>
+  agreesWithNode(PRELUDE + body + "\nvar out = r.join();", true, runnerOptions(), freshRealmOut);
 
 it(
   "reads an own, an inherited and an accessor's tag once, and keeps the builtinTag of any other value",

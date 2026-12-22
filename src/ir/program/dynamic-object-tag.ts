@@ -29,13 +29,11 @@ import {
   iteratorPrototypeId,
   type RealmFamily,
   REALM_OBJECT_ROWS,
-  WRAPPER_DATA,
-  WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
 import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import { INTL_SERVICES, intlServicePath } from "../../shared/contracts/intl-services.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { realmCall, wrapperKindChain } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import {
   IS_OBJECT,
@@ -296,17 +294,11 @@ function builtinTag(
     (r: IrValueId): IrInstr[] => [b.text(`[object ${OBJECT_TAG.object}]`, r)],
   );
   if (program.objects.wrappers.size === 0) return plain(result);
-  const [absent, data] = [b.fresh(), b.fresh()];
-  const slots = b.admitted.filter((kind) => kind === "undefined" || kind in WRAPPER_OF_PRIMITIVE);
-  return [
-    { kind: "const", value: { kind: "null", ty: CARRIER }, result: absent, resultType: CARRIER },
-    ...b.selectorCall("js.object.wrapper-data", [value, absent], WRAPPER_DATA.slot, data),
-    ...b.kindChain(
-      instr,
-      data,
-      result,
-      (kind, r) => (kind === "undefined" ? plain(r) : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)]),
-      slots,
-    ),
-  ];
+  return wrapperKindChain(
+    b,
+    instr,
+    value,
+    (kind, _data, r) => (kind === "undefined" ? plain(r) : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)]),
+    result,
+  );
 }

@@ -458,6 +458,21 @@ function graphql(query, vars = {}) {
 }
 
 /**
+ * (#8465) Every node of a GraphQL connection. `queryPage` gets the page arguments and returns the connection, which
+ * must select `pageInfo { hasNextPage endCursor }`: GitHub serves at most 100 nodes per page and does not say so.
+ */
+export function connectionNodes(queryPage) {
+  const nodes = [];
+  let page = "first:100";
+  while (page) {
+    const { nodes: found = [], pageInfo } = queryPage(page) ?? {};
+    nodes.push(...found);
+    page = pageInfo?.hasNextPage ? `first:100,after:"${pageInfo.endCursor}"` : null;
+  }
+  return nodes;
+}
+
+/**
  * (2026-08-23, PR #4785 incident) ARM native auto-merge on a fully-eligible PR,
  * best-effort, so GitHub itself retries queue entry on its own events. Two gaps
  * this closes, both measured that day:
@@ -597,10 +612,12 @@ export function divergenceCommitMessages(headOid, repo = REPO, runner = ghMaybe)
 // no longer triggers a whole-sweep back-off): poking the head wedges the serial
 // queue (#1758), but a trailing append does not.
 function mergeQueueSnapshot() {
-  const r = graphql(
-    `{ repository(owner:"${OWNER}",name:"${NAME}"){ mergeQueue(branch:"main"){ entries(first:100){ nodes { state pullRequest { number } } } } } }`,
+  const nodes = connectionNodes(
+    (page) =>
+      graphql(
+        `{ repository(owner:"${OWNER}",name:"${NAME}"){ mergeQueue(branch:"main"){ entries(${page}){ nodes { state pullRequest { number } } pageInfo { hasNextPage endCursor } } } } }`,
+      )?.data?.repository?.mergeQueue?.entries,
   );
-  const nodes = r?.data?.repository?.mergeQueue?.entries?.nodes || [];
   const queued = new Set(nodes.map((n) => n.pullRequest?.number).filter(Boolean));
   const forming = nodes.filter((n) => n.state === "AWAITING_CHECKS").map((n) => n.pullRequest?.number);
   return { queued, forming };
@@ -726,9 +743,12 @@ export function enqueueMutationVariables(pullRequestId, expectedHeadOid) {
   return { id: pullRequestId, expectedHeadOid };
 }
 
-function openPrs() {
+// `gh pr list` returns the NEWEST PRs up to `--limit`, so a limit below the open count hides the oldest for good (#8465).
+const OPEN_PR_LIMIT = "1000";
+
+export function openPrs(run = gh) {
   return JSON.parse(
-    gh([
+    run([
       "pr",
       "list",
       "--repo",
@@ -736,7 +756,7 @@ function openPrs() {
       "--state",
       "open",
       "--limit",
-      "100",
+      OPEN_PR_LIMIT,
       "--json",
       // author.login + headRepositoryOwner.login feed the #2550 fork-allowlist
       // layer of the author-trust gate (both fields ARE supported by gh 2.23's
@@ -764,11 +784,11 @@ function freshPrForEnqueue(number) {
 
 // AUTHOR-TRUST GATE (#2549). `gh pr list --json` cannot return authorAssociation
 // (unsupported field in gh 2.23 — it errors "Unknown JSON field"), so fetch it
-// for all open PRs in one GraphQL page and return a { prNumber -> assoc } map.
+// for all open PRs over GraphQL and return a { prNumber -> assoc } map.
 // `authorAssociation` is OWNER / MEMBER / COLLABORATOR / CONTRIBUTOR /
 // FIRST_TIME_CONTRIBUTOR / FIRST_TIMER / MANNEQUIN / NONE (the actor's relation
-// to the BASE repo, loopdive/js2wasm). A number missing from the map (e.g. >100 open
-// PRs, or a transient GraphQL hiccup) is treated as untrusted by the caller —
+// to the BASE repo, loopdive/js2wasm). A number missing from the map (e.g. a PR
+// opened between the two reads, or a transient GraphQL hiccup) is treated as untrusted by the caller —
 // fail closed, never enqueue a PR whose association we could not confirm.
 //
 // It also returns the author LOGIN, from this same query, and that is
@@ -785,10 +805,12 @@ function freshPrForEnqueue(number) {
 // actually names it. The observed login is logged on every untrusted skip so a
 // future mismatch is visible in the run log instead of being inferred.
 function authorAssociations() {
-  const r = graphql(
-    `{ repository(owner:"${OWNER}",name:"${NAME}"){ pullRequests(first:100,states:OPEN){ nodes { number authorAssociation author { login } } } } }`,
+  const nodes = connectionNodes(
+    (page) =>
+      graphql(
+        `{ repository(owner:"${OWNER}",name:"${NAME}"){ pullRequests(${page},states:OPEN){ nodes { number authorAssociation author { login } } pageInfo { hasNextPage endCursor } } } }`,
+      )?.data?.repository?.pullRequests,
   );
-  const nodes = r?.data?.repository?.pullRequests?.nodes || [];
   const byNumber = new Map();
   for (const n of nodes) {
     if (n?.number != null) {
@@ -1359,7 +1381,7 @@ function runSweep() {
     const authorInfo = authorAssoc.get(pr.number);
     const assoc = authorInfo?.assoc || "UNKNOWN";
     // Prefer the GraphQL login (resolves App/Bot actors); fall back to whatever
-    // `gh pr list --json author` gave us if the GraphQL page missed this PR.
+    // `gh pr list --json author` gave us if the GraphQL read missed this PR.
     const authorLogin = authorInfo?.login || pr.author?.login || "";
     const trust = isTrustedAuthor({
       assoc,
