@@ -84,7 +84,8 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { forEachInstrDeep } from "../core/nodes.js";
 import { OWN_KEY_LIST_CONTRACTS } from "../runtime/contracts/manifest.js";
 import { irNumberConversionCallableDeclaration } from "../runtime/number-conversion-callable.js";
-import { nativeAsyncCallableValueTypes, nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
+import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
+import { preparedValueTypes } from "./prepared-value-types.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
 import { issuedPacks } from "./issued-packs.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
@@ -180,7 +181,7 @@ function numberUses(access: NativeObjectAccessRequirements): NativeRealmDescript
     const rows = (view: "program" | "projection") => {
       const found = calls.get(callKey(owner.unitId, view)) ?? [];
       if (!found.length) return found;
-      const types = nativeAsyncCallableValueTypes(view === "program" ? owner.programFunction : owner.projectedFunction);
+      const types = preparedValueTypes(view === "program" ? owner.programFunction : owner.projectedFunction);
       for (const { call, declaration } of found) {
         const mismatch = nativeAsyncCallMismatch(call, declaration, types);
         if (mismatch) fail("noncanonical Number callable: " + mismatch);
@@ -897,11 +898,11 @@ function calculate(
   const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called" && bindsRealm(plan));
   const script = startupScripts.length === 1 ? startupScripts[0]! : undefined;
   // (#8143) Where a for-in walks it or code may read a key its declarations do not name, a key neither they nor the
-  // realm's globals name is an own miss.
+  // realm's globals name is an own miss, and (#8414) one they name is an own property.
   const globalEnumeration =
     script?.declaredProperties &&
     held.has(GLOBAL_OBJECT_ID) &&
-    (script.readsUndeclaredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
+    (script.readsUnstoredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
       ? globalObjectEnumeration(script.declaredProperties)
       : undefined;
   if (
