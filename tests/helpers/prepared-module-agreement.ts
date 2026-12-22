@@ -22,7 +22,12 @@ const ENTRY = "entry.mjs";
 /** The modules of a program by file name; `entry.mjs` is the entry. */
 export type ModuleFiles = Readonly<Record<string, string>> & { readonly [ENTRY]: string };
 
-const options = (): Test262CompileOptions => ({ ...runnerOptions(), fileName: ENTRY, scriptGoal: false });
+const options = (): Test262CompileOptions => ({
+  ...runnerOptions(),
+  fileName: ENTRY,
+  scriptGoal: false,
+  inferModuleStrictArguments: true,
+});
 
 const withEntryTail = (files: ModuleFiles, tail: string): ModuleFiles => ({
   ...files,

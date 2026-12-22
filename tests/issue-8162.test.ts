@@ -1,0 +1,96 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #8162 — the module namespace object (§10.4.6) on the Prepared whole-program path: a namespace import read as a value.
+import { describe, expect, it } from "vitest";
+import { staticRelativeModuleSpecifiers } from "../scripts/test262-fixture-graph.mjs";
+import { modulesAgreeWithNode, modulesRefusal } from "./helpers/prepared-module-agreement.js";
+
+const LEAF = `export let z = 1; export var v = "s"; export const c = true; var hidden = 1; export { z as renamed };
+  export function f(a) { return a + 1; } export function bump() { z = z + 1; } export default 7 * 6;`;
+const NAME = `function name(f) { try { f(); return "none"; } catch (e) { return e.name; } }`;
+
+describe("#8162 module namespace objects", { timeout: 240_000 }, () => {
+  it("lists the exports in order and reads each live", async () => {
+    await modulesAgreeWithNode({
+      "leaf.mjs": LEAF,
+      "entry.mjs": `import * as ns from "./leaf.mjs"; var key = "z"; var out = Object.keys(ns).join() + ns[key];
+        ns.bump(); out += ns[key] + ns.renamed + ns["f"](4) + ns.default + typeof ns.hidden;
+        for (var p in ns) out += p; out += ("z" in ns) + ("q" in ns) + Reflect.ownKeys(ns).length;
+        out += ns[Symbol.toStringTag] + (Object.getPrototypeOf(ns) === null) + Object.isExtensible(ns);`,
+    });
+  });
+
+  it("describes an export as a writable data property, and an ordinary getter still as an accessor", async () => {
+    await modulesAgreeWithNode({
+      "leaf.mjs": LEAF,
+      "entry.mjs": `import * as ns from "./leaf.mjs"; var o = { get a() { return 5; } };
+        var d = Object.getOwnPropertyDescriptor(ns, "z"); var g = Object.getOwnPropertyDescriptor(o, "a");
+        var out = "" + d.value + d.writable + d.enumerable + d.configurable + ("get" in d) + ("value" in g) + g.get();
+        out += Object.isFrozen(ns) + "" + Object.isSealed(ns) + Object.prototype.hasOwnProperty.call(ns, "v");`,
+    });
+  });
+
+  it("rejects a write, a delete and a change of an export", async () => {
+    await modulesAgreeWithNode({
+      "leaf.mjs": LEAF,
+      "entry.mjs": `import * as ns from "./leaf.mjs"; ${NAME}
+        var out = name(() => { ns.z = 3; }) + name(() => { ns.nope = 3; }) + name(() => { delete ns.z; });
+        out += (delete ns.nope) + "" + Reflect.set(ns, "z", 1) + Reflect.deleteProperty(ns, "z");
+        out += name(() => Object.defineProperty(ns, "z", { value: 9 }));
+        out += name(() => Object.defineProperty(ns, "z", { writable: false }));
+        out += name(() => Object.defineProperty(ns, "z", { enumerable: false }));
+        out += name(() => Object.defineProperty(ns, "z", { get() {} }));
+        out += name(() => Object.defineProperty(ns, "z", { value: 1, writable: true, enumerable: true }));
+        out += name(() => Object.freeze(ns)) + ns.z;`,
+    });
+  });
+
+  it("throws a ReferenceError where an operation reads an uninitialized binding", async () => {
+    await modulesAgreeWithNode({
+      "entry.mjs": `import * as ns from "./entry.mjs"; ${NAME}
+        var out = typeof ns.v + ("l" in ns) + Reflect.ownKeys(ns).length;
+        out += name(() => ns.l) + name(() => ns["l"]) + name(() => ns.default) + name(() => Object.keys(ns));
+        out += name(() => Object.prototype.hasOwnProperty.call(ns, "l"));
+        out += name(() => Object.getOwnPropertyDescriptor(ns, "l"));
+        export var v = 3; export let l = 4; export { v as w }; export default 5;
+        out += ns["w"] + ns.l + ns.default + Object.keys(ns).join();`,
+    });
+  });
+
+  it("resolves the names other modules provide, a namespace among them", async () => {
+    await modulesAgreeWithNode({
+      "a.mjs": `export var both = 1; export var onlyA = 2; export default 3;`,
+      "b.mjs": `export var both = 4; export var onlyB = 5;`,
+      "all.mjs": `export * from "./a.mjs"; export * from "./b.mjs"; export * as inner from "./a.mjs";
+        import * as local from "./b.mjs"; export { local }; export var own = 6;`,
+      "entry.mjs": `import * as ns from "./all.mjs"; import * as again from "./all.mjs"; import * as a from "./a.mjs";
+        var out = Object.keys(ns).join() + (ns === again) + (ns.inner === a) + Object.keys(ns.local).join();
+        out += ns.inner.default + ns["local"].onlyB;`,
+    });
+  });
+
+  it("reads through a default export of the namespace, an optional access and an update", async () => {
+    await modulesAgreeWithNode({
+      "leaf.mjs": LEAF,
+      "mid.mjs": `import * as x from "./leaf.mjs"; export default x; var ran = 1;`,
+      "entry.mjs": `import d from "./mid.mjs"; import * as ns from "./leaf.mjs"; ${NAME}
+        var out = d.v + (d === ns) + ns?.z + ns.missing?.z + name(() => { ns.z++; }) + name(() => { ns.z += 1; }) + ns.z;`,
+    });
+  });
+
+  it("refuses the object of a module that runs no top-level code", async () => {
+    const refusal = await modulesRefusal({
+      "leaf.mjs": `export function f() { return 1; }`,
+      "entry.mjs": `import * as ns from "./leaf.mjs"; var out = Object.keys(ns).join();`,
+    });
+    expect(refusal).toContain("runs no top-level code");
+  });
+
+  it("finds a test262 module edge written without a space after `import`", () => {
+    expect(staticRelativeModuleSpecifiers(`import* as self from "./a.js";\nimport{b} from "./b.js";`)).toEqual([
+      "./a.js",
+      "./b.js",
+    ]);
+    expect(staticRelativeModuleSpecifiers(`import("./a.js");\nimport.meta;`)).toEqual([]);
+  });
+});

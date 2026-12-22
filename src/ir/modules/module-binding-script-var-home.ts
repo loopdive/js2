@@ -67,7 +67,7 @@ import type { ModuleExports } from "./module-export-resolution.js";
 export function irOwnedScriptVarHome(
   checker: ts.TypeChecker,
   startupSources: readonly ts.SourceFile[],
-  { initializesBeforeItsReaders }: Pick<ModuleExports, "initializesBeforeItsReaders">,
+  { initializesBeforeItsReaders, importsItself }: Pick<ModuleExports, "initializesBeforeItsReaders" | "importsItself">,
   storesDynamic?: (declaration: ts.VariableDeclaration) => boolean,
   entrySource?: ts.SourceFile,
 ): (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined {
@@ -124,9 +124,11 @@ export function irOwnedScriptVarHome(
     // never the dynamic one. A store of a value the checker types `any` into it is then refused by the resolver's
     // retype rule ("unsupported"), which names the binding.
     const annotated = declaration.type !== undefined && type !== checker.getAnyType();
+    // (#8162) A module that imports itself reads its bindings under other spellings, which the reads proof misses.
     if (
       (type.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0 &&
       scriptVarReadsFollowInitializer(checker, declaration) &&
+      !(storesDynamic && importsItself(declaration.getSourceFile())) &&
       (annotated || !storesDynamic?.(declaration))
     )
       return "typed";

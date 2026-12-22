@@ -606,6 +606,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.enqueue-job",
   "js.object.take-jobs",
   "js.object.descriptor-fields",
+  "js.object.bind-export",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -801,6 +802,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.enqueue-job",
   "native.js.object.take-jobs",
   "native.js.object.descriptor-fields",
+  "native.js.object.bind-export",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

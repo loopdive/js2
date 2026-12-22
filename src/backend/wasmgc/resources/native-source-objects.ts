@@ -21,6 +21,8 @@ import {
   bindArgumentDefinition,
   argumentCellAccessDefinition,
 } from "../../../runtime/wasmgc/values/mapped-argument-bodies.js";
+import { bindExportDefinition } from "../../../runtime/wasmgc/values/module-namespace-bodies.js";
+import { readModuleBinding } from "../../../runtime/wasmgc/values/builtin-function-property-bodies.js";
 import {
   ASCII_TOKEN_REGION_BITMAP,
   ASCII_TOKEN_REGION_PARAMETERS,
@@ -950,6 +952,15 @@ const ROWS = {
         nativeBuiltinFunctionOperands(tx, kernel).findOrdinary,
       ),
   },
+  "js.object.bind-export": {
+    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [] },
+    body: ({ kernel, layouts, descriptors }) =>
+      bindExportDefinition({
+        entryTypeIdx: layouts.propEntry.typeIndex,
+        findOwn: kernel.functions.findOwn.handle,
+        defineAccessor: descriptors.defineAccessor.handle,
+      }),
+  },
   "js.object.read-parameter": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ layouts }) => argumentCellAccessDefinition(layouts.propEntry.typeIndex, false),
@@ -1283,11 +1294,16 @@ const ROWS = {
   },
   "js.object.has-own": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
-    body: ({ layouts, kernel }) =>
-      buildSourceObjectHasOwnDefinition({
+    body: ({ layouts, kernel }, tx) => {
+      const d = nativeBuiltinFunctionOperands(tx, kernel);
+      return buildSourceObjectHasOwnDefinition({
         entryTypeIdx: layouts.propEntry.typeIndex,
         findOwn: kernel.functions.findOwn.handle,
-      }),
+        ...(d.moduleBindings && {
+          readExport: (entry: number, getter: number) => readModuleBinding(d, 0, entry, getter),
+        }),
+      });
+    },
   },
   // (#7692) Each key a realm literal, each held object read once the realm is initialized.
   "js.object.unheld": {

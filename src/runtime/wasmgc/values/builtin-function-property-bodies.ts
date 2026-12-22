@@ -1,6 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { detachMappedArgument } from "./mapped-argument-bodies.js";
+import {
+  moduleBindingDefineLocals,
+  moduleBindingDescriptor,
+  relaxModuleBindingDefine,
+  whereModuleBinding,
+} from "./module-namespace-bodies.js";
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
 import {
   buildBuiltinVectorCall,
@@ -23,6 +29,8 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
   readonly mappedArguments?: boolean;
+  /** (#8162) Whether the program makes a module namespace object. */
+  readonly moduleBindings?: boolean;
   readonly entryTypeIdx: number;
   readonly mapTypeIdx: number;
   readonly findOrdinary: FuncHandle;
@@ -424,9 +432,14 @@ export function buildBuiltinFunctionDefine(
   kind: "data" | "accessor" | "attributes",
 ): BuiltinFunctionDefinition {
   const count = kind === "accessor" ? 5 : kind === "data" ? 4 : 3;
+  const relaxed = d.moduleBindings === true && kind === "data";
+  const [value, word, entry, bits, getter] = [2, 3, 4, 5, 6];
   return {
-    locals: [],
+    locals: relaxed ? moduleBindingDefineLocals(d.entryTypeIdx) : [],
     body: [
+      ...(relaxed
+        ? relaxModuleBindingDefine(d, { value, word, entry, bits }, readModuleBinding(d, 0, entry, getter))
+        : []),
       ...beforeEffectiveWrite(d, bag(d)),
       ...(holdsIdentityOnly(d) ? [get(0), get(1), call(d.findOwn), { op: "drop" } as Instr] : []),
       get(0),
@@ -517,21 +530,46 @@ export function buildBuiltinFunctionEntryGet(
     { op: "extern.convert_any" },
   ];
 }
+/** (#8162) The value of the exported binding whose entry is in `entry`: its getter's answer, or its throw. */
+export function readModuleBinding(
+  d: AccessorCallOperands & Pick<BuiltinFunctionPropertyOperands, "entryTypeIdx">,
+  receiver: number,
+  entry: number,
+  getter: number,
+): Instr[] {
+  return [
+    ...entryField(d, entry, PROP_ENTRY_FIELD.get),
+    { op: "extern.convert_any" },
+    set(getter),
+    ...buildAccessorCall(d, getter, receiver),
+  ];
+}
 /** Presence is returned independently from data undefined/null and absent accessor halves. */
 export function buildBuiltinFunctionOwnDescriptor(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
+  const [entry, getter] = [2, 3];
   return {
-    locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
+    locals: [
+      { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
+      ...(d.moduleBindings ? [{ name: "getter", type: { kind: "externref" } } as const] : []),
+    ],
     body: [
       get(0),
       get(1),
       call(d.findOwn),
-      { op: "local.tee", index: 2 },
+      { op: "local.tee", index: entry },
       { op: "ref.is_null" },
       {
         op: "if",
         blockType: empty,
         then: [n(0), n(0), ...builtinUndefined(d), ...builtinUndefined(d), ...builtinUndefined(d), { op: "return" }],
       },
+      ...(d.moduleBindings
+        ? whereModuleBinding(
+            d.entryTypeIdx,
+            entry,
+            moduleBindingDescriptor(readModuleBinding(d, 0, entry, getter), () => builtinUndefined(d)),
+          )
+        : []),
       n(1),
       ...entryField(d, 2, 2),
       ...[1, 4, 5].flatMap((field): Instr[] => [...entryField(d, 2, field), { op: "extern.convert_any" }]),

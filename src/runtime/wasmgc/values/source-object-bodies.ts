@@ -10,6 +10,7 @@ import {
   ifArrayBrand,
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
+import { whereModuleBinding } from "./module-namespace-bodies.js";
 import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { inheritedSetCheck } from "./ordinary-set-absent-chain.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
@@ -598,10 +599,15 @@ export function buildSourceObjectIntrinsicDefinition(d: {
 export function buildSourceObjectHasOwnDefinition(d: {
   readonly entryTypeIdx: TypeHandle;
   readonly findOwn: FuncHandle;
+  /** (#8162) [[GetOwnProperty]] reads the binding of a namespace object's export, which may throw. */
+  readonly readExport?: (entry: number, getter: number) => Instr[];
 }): SourceObjectDefinition {
-  const entry = 3;
+  const [entry, getter] = [3, 4];
   return {
-    locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
+    locals: [
+      { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
+      ...(d.readExport ? [{ name: "getter", type: { kind: "externref" } } as const] : []),
+    ],
     body: [
       { op: "local.get", index: 0 },
       { op: "local.get", index: 1 },
@@ -609,6 +615,9 @@ export function buildSourceObjectHasOwnDefinition(d: {
       { op: "local.tee", index: entry },
       { op: "ref.is_null" },
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+      ...(d.readExport
+        ? whereModuleBinding(d.entryTypeIdx, entry, [...d.readExport(entry, getter), { op: "drop" }])
+        : []),
       { op: "local.get", index: 2 },
       {
         op: "if",

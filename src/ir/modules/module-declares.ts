@@ -14,13 +14,18 @@ export function moduleDeclares(file: ts.SourceFile, name: string, functionsOnly:
     if (ts.isVariableStatement(statement)) {
       return statement.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === name);
     }
-    const clause = ts.isImportDeclaration(statement) ? statement.importClause : undefined;
-    if (clause === undefined) return false;
-    if (clause.name?.text === name) return true;
-    const bindings = clause.namedBindings;
-    if (bindings === undefined) return false;
-    return ts.isNamespaceImport(bindings)
-      ? bindings.name.text === name
-      : bindings.elements.some((element) => element.name.text === name);
+    return importsName(statement, name);
   });
+}
+
+/** Whether `statement` is an import declaration that binds `name`. */
+export function importsName(statement: ts.Statement, name: string): boolean {
+  const clause = ts.isImportDeclaration(statement) ? statement.importClause : undefined;
+  if (clause === undefined) return false;
+  if (clause.name?.text === name) return true;
+  const bindings = clause.namedBindings;
+  if (bindings === undefined) return false;
+  return ts.isNamespaceImport(bindings)
+    ? bindings.name.text === name
+    : bindings.elements.some((element) => element.name.text === name);
 }

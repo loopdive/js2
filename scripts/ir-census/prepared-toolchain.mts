@@ -33,7 +33,7 @@ export const options = (meta: Meta) =>
     emitWat: false,
     skipSemanticDiagnostics: true,
     target: "standalone",
-    inferModuleStrictArguments: false,
+    inferModuleStrictArguments: meta.flags?.includes("module") === true,
     scriptGoal: !meta.flags?.includes("module") && !meta.flags?.includes("raw"),
     deferTopLevelInit: true,
     hostBridge: "always",
