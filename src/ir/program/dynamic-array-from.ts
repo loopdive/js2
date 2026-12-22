@@ -27,7 +27,12 @@ const LENGTH = "length";
  * %Array%, else ArrayCreate(`length`). A constructed Proxy is the run-time abort: the realm's define of an element
  * does not call its `defineProperty` trap.
  */
-function created(b: ObjectStaticBuilders, call: BuiltinCall, args: readonly IrValueId[], length: IrValueId): Arm {
+export function created(
+  b: ObjectStaticBuilders,
+  call: Pick<BuiltinCall, "instr" | "receiver">,
+  args: readonly IrValueId[],
+  length: IrValueId,
+): Arm {
   const { instr, receiver } = call;
   const array: Arm = (r) => [realmCall("js.object.create-array", [length], r)];
   const result = builtinMethodChain(
@@ -56,7 +61,7 @@ function created(b: ObjectStaticBuilders, call: BuiltinCall, args: readonly IrVa
 }
 
 /** `array`'s element `index` defined as `value`, under the key `key` (ToString(`index`)). */
-const defineAt = (array: IrValueId, key: IrValueId, value: IrValueId, descriptor: IrValueId): IrInstr =>
+export const defineAt = (array: IrValueId, key: IrValueId, value: IrValueId, descriptor: IrValueId): IrInstr =>
   realmCall("js.object.define-data", [array, key, value, descriptor]);
 
 /** The value a `from` takes for the value `value` at `index`: `mapfn`'s answer, else `value` itself. */
@@ -150,6 +155,18 @@ export function iterableOrArrayLike(
   );
 }
 
+/** Whether `mapfn` is `undefined` (`absent`), whether it is `callable`, and whether it is one of the two (`valid`). */
+export function mapperTest(b: ObjectStaticBuilders, instr: IrInstr, mapfn: IrValueId) {
+  const [absent, valid] = [b.fresh(), b.fresh()];
+  const { cond: callable, instrs } = b.holds(instr, mapfn, ["function"]);
+  const test: IrInstr[] = [
+    ...b.anyKind(instr, ["undefined"], mapfn, absent),
+    ...instrs,
+    { kind: "binary", op: "i32.or", lhs: absent, rhs: callable, result: valid, resultType: BOOLEAN },
+  ];
+  return { instrs: test, absent, callable, valid };
+}
+
 /**
  * The Mapping of a `from`'s `mapfn` and `thisArg` (the arguments after the first; §23.1.2.1 steps 2-3, (#8098)
  * §23.2.2.1 step 3), then `then` of it: a `mapfn` that is neither `undefined` nor callable is the TypeError before
@@ -161,20 +178,18 @@ export function mapperOf(b: ObjectStaticBuilders, call: BuiltinCall, method: str
     args: [, mapfn, thisArg],
   } = call;
   if (mapfn === undefined) return then((value, _, mapped) => [carried(value, mapped)]);
-  const [absent, valid, receiver] = [b.fresh(), b.fresh(), b.fresh()];
-  const callable = b.holds(instr, mapfn, ["function"]);
+  const { instrs, callable, valid } = mapperTest(b, instr, mapfn);
+  const receiver = b.fresh();
   const map: Mapping = (value, index, mapped) => {
     const boxed = b.fresh();
     const invoke: Arm = (r) => [
       b.intrinsic(instr, "js.number.box", [index], boxed),
       ...callbackCall(b, instr, method, mapfn, receiver, [value, boxed], r),
     ];
-    return [b.branch(callable.cond, invoke, (r) => [carried(value, r)], mapped, CARRIER)];
+    return [b.branch(callable, invoke, (r) => [carried(value, r)], mapped, CARRIER)];
   };
   return (r) => [
-    ...b.anyKind(instr, ["undefined"], mapfn, absent),
-    ...callable.instrs,
-    { kind: "binary", op: "i32.or", lhs: absent, rhs: callable.cond, result: valid, resultType: BOOLEAN },
+    ...instrs,
     thisArg === undefined ? b.intrinsic(instr, "js.value.undefined", [], receiver) : carried(thisArg, receiver),
     b.branch(
       valid,

@@ -52,10 +52,17 @@ export interface IterationSlots {
   readonly value: number;
 }
 
-/** The family slot's code of each family, (#8401) and of an async iterator (`dynamic-async-iterator-record.ts`). */
-export const FAMILY_CODES = { iterator: 0, array: 1, typedArray: 2, async: 3 } as const satisfies Readonly<
-  Record<IteratedFamily | "async", number>
->;
+/**
+ * The family slot's code of each family, (#8401) of an async iterator and (#8415) of a value without an iterator, which
+ * is no iteration (`dynamic-async-iterator-record.ts`).
+ */
+export const FAMILY_CODES = {
+  iterator: 0,
+  array: 1,
+  typedArray: 2,
+  async: 3,
+  arrayLike: 4,
+} as const satisfies Readonly<Record<IteratedFamily | "async" | "arrayLike", number>>;
 
 export const WHAT = "iteration";
 

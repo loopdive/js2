@@ -131,10 +131,14 @@ const iteratesValue = (node: ts.Node): boolean => {
   );
 };
 
+/** The statics of Array and of the TypedArrays that iterate their first argument. */
+const FROM_STATICS: readonly string[] = ["from", "fromAsync"];
+const namesFromStatic = (names: ReadonlySet<string>): boolean => FROM_STATICS.some((name) => names.has(name));
+
 /**
  * (#8129) The value the source at `node` runs GetIterator on, where it spells one: a for-of's, a spread's or a
  * `yield*`'s operand, an array pattern's initializer or assigned value, the first argument of a keyed collection's
- * constructor or of an Array's or a TypedArray's `from`, or the receiver of a `[Symbol.iterator]` read.
+ * constructor or of a `from` ({@link FROM_STATICS}), or the receiver of a `[Symbol.iterator]` read.
  */
 function iteratedOperand(node: ts.Node): ts.Expression | undefined {
   if (ts.isForOfStatement(node) || ts.isSpreadElement(node)) return node.expression;
@@ -149,7 +153,9 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
   if (ts.isCallExpression(node)) {
     const callee = node.expression;
     const family =
-      ts.isPropertyAccessExpression(callee) && callee.name.text === "from" && constructorFamily(callee.expression);
+      ts.isPropertyAccessExpression(callee) &&
+      FROM_STATICS.includes(callee.name.text) &&
+      constructorFamily(callee.expression);
     return family === "array" || family === "typedArray" ? node.arguments[0] : undefined;
   }
   return ts.isElementAccessExpression(node) && iteratorKeyReceiver(node.argumentExpression) !== undefined
@@ -339,7 +345,7 @@ export function programObjects(
     // (#8333) An async function's body is a coroutine, a generator frame, and its call answers a promise.
     // (#8386) So is an async generator's, whose methods answer promises.
     const asyncFamily = isAsyncFunction(node) ? "asyncFunction" : isAsyncGeneratorFunction(node) && "asyncGenerator";
-    if (generatorObjects && asyncFamily) realmFamilies.add("generator").add("function").add("promise").add(asyncFamily);
+    if (generatorObjects && asyncFamily) reserveCoroutine(realmFamilies, asyncFamily);
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
     derivedClasses ||=
       ts.isClassLike(node) && ![undefined, ts.SyntaxKind.NullKeyword].includes(classHeritage(node)?.kind);
@@ -421,6 +427,7 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
+  if (generatorObjects) reserveFromAsync(realmFamilies, memberNames.has("fromAsync") || methodValues.has("fromAsync"));
   // A program that names `Symbol` without holding the realm's refuses ToPrimitive of an object, which a detached
   // concat's body needs. A read of the property alone still returns the builtin.
   if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
@@ -435,7 +442,7 @@ export function programObjects(
   }
   // (#8126) A Map or a Set iterator is created by `entries`, `keys` or `values`, by @@iterator (`entries` or `values`
   // read as a value), and by an iteration that may reach a Map or a Set (Array.from included).
-  if (namesIterableCollection && (iterates || namesArrayIterationKind || iteratorKey || memberNames.has("from"))) {
+  if (namesIterableCollection && (iterates || namesArrayIterationKind || iteratorKey || namesFromStatic(memberNames))) {
     realmFamilies.add("collectionIterator");
     if (iteratorKey) Object.values(COLLECTION_DEFAULT_ITERATION).forEach((name) => methodValues.add(name));
   }
@@ -509,6 +516,16 @@ export function programObjects(
     createsFromPrototype,
     regexpUnbuiltMatchParts,
   };
+}
+
+/** The families a coroutine of the family `family` holds: its frame, its function objects and its promises. */
+function reserveCoroutine(realmFamilies: Set<RealmFamily>, family: "asyncFunction" | "asyncGenerator"): void {
+  realmFamilies.add("generator").add("function").add("promise").add(family);
+}
+
+/** (#8415) Array.fromAsync, which a program with Arrays `reads`, runs as a coroutine of its own. */
+function reserveFromAsync(realmFamilies: Set<RealmFamily>, reads: boolean): void {
+  if (reads && realmFamilies.has("array")) reserveCoroutine(realmFamilies, "asyncFunction");
 }
 
 function reserveArrayWrappers(

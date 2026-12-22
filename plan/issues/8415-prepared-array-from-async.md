@@ -28,12 +28,12 @@ The realm has no `Array.fromAsync`. Measured 2026-12-22 on `465d6f18e6` (#8414 w
 | Files | Stop | Owner |
 | ---: | --- | --- |
 | 48 | `Array.fromAsync` is not reachable | this issue |
-| 13 | an async function's frame holds a captured cell | #8348 |
-| 8 | a class in a block | PR 8421 |
+| 13 | an async function's frame holds a captured cell | #8348 (PR 8418) |
+| 8 | a class in a block | #8421 (PR 8472) |
 | 7 | a BigInt literal | PR 8397 |
 | 6 | an async generator declaration | #8386 with #8330 |
-| 5 | `coerce.to_externref` of an externref value in an async function | open |
-| 4 | a nested function declaration in an async function | open |
+| 5 | `coerce.to_externref` of an externref value in an async function | #8492 |
+| 4 | a generator declared in an async function | #8491 |
 | 4 | one each: a TDZ read, ToPrimitive with a Symbol, a store on a closure's element, a captured non-local | open |
 
 ## Implementation Plan

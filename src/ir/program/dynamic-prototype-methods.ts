@@ -103,6 +103,7 @@ import { arrayReduce } from "./dynamic-array-reduce.js";
 import { DOWN, UP } from "./dynamic-index-loop.js";
 import { arraySlice } from "./dynamic-array-slice.js";
 import { arrayFrom, arrayOf } from "./dynamic-array-from.js";
+import { arrayFromAsync } from "./dynamic-array-from-async.js";
 import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin, arrayToLocaleString } from "./dynamic-array-join.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
@@ -203,8 +204,8 @@ function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
   return ids.length === 0 ? [] : [identityRung(ids, nativeGetter, {})];
 }
 
-/** (#8083) Array's statics: IsArray reads no `this`, `from` and `of` construct theirs. */
-const ARRAY_STATIC_ALGORITHMS = { isArray, from: arrayFrom, of: arrayOf };
+/** (#8083) Array's statics: IsArray reads no `this`, the others construct theirs. */
+const ARRAY_STATIC_ALGORITHMS = { isArray, from: arrayFrom, of: arrayOf, fromAsync: arrayFromAsync };
 
 /** (#8098) %TypedArray%'s statics, each constructing its result from its `this`. */
 const TYPED_ARRAY_STATIC_ALGORITHMS = { from: typedArrayFrom, of: typedArrayOf };

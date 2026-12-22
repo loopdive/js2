@@ -403,8 +403,8 @@ export const REALM_BRAND = {
   asyncGenerator: 0x10000000,
 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
-/** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
-export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
+/** (#7352, #8083, #8415) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
+export const ARRAY_STATICS = ["isArray", "from", "of", "fromAsync"] as const;
 /** The catalog id of `next` of the iterator objects of `kind`. */
 export const iteratorNextId = (kind: IteratorObjectKind): string =>
   realmMethodId(ITERATOR_OBJECTS[kind].prototype, ...ITERATOR_OBJECT_METHODS);
@@ -1022,6 +1022,7 @@ const WRAPPER_MEMBERS: Readonly<
 };
 const arrayStatics: readonly Method[] = [
   ["from", 1, ["IsConstructor", "GetMethod", "CreateDataPropertyOrThrow"]],
+  ["fromAsync", 1, ["IsConstructor", "GetMethod", "CreateDataPropertyOrThrow", "NewPromiseCapability"]],
   ["isArray", 1, ["IsArray"]],
   ["of", 0, ["IsConstructor", "CreateDataPropertyOrThrow"]],
 ];
@@ -1094,7 +1095,7 @@ const originalValueIntrinsics: readonly string[] = [
   ),
   "%Array%",
   "%Array.prototype%",
-  ...ARRAY_STATICS.map((name) => realmMethodId("Array", name)),
+  ...ARRAY_STATICS.filter((name) => name !== "fromAsync").map((name) => realmMethodId("Array", name)),
   ...arrayMethods.map(([method]) => realmMethodId("Array.prototype", method)),
   "%Object%",
   OBJECT_PROTOTYPE_ID,
@@ -2079,6 +2080,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...Object.values(AWAIT_FUNCTIONS).map(({ id }) => id),
   ...asyncGeneratorRows().map(({ id }) => id),
   ...Object.values(ASYNC_GENERATOR_FUNCTIONS).map(({ id }) => id),
+  realmMethodId("Array", "fromAsync"),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

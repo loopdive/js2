@@ -121,13 +121,8 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
         if (binding.slot) lowering.storeSlot(received, bodyCx);
         else scope.set(binding.name, { kind: "local", value: received.value, type: binding.type });
       });
-      // A coroutine is no object a program reads: its frame starts from a null-prototype object, so that the frame's
-      // object is made without the read of `prototype` a generator function's is made with (§27.5.3.1).
-      builder.emitGenStart(
-        lowering.kind !== "generator"
-          ? builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }))!
-          : fn,
-      );
+      if (lowering.kind === "generator") builder.emitGenStart(fn);
+      else emitCoroutineStart(builder);
       lowering.lowerBody(bodyCx);
     },
   );
@@ -144,6 +139,16 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
         ? start(IR_DYN_ASYNC_START, [generator])
         : start(IR_DYN_ASYNC_GENERATOR_START, [functionObject, generator]);
   cx.builder.terminate({ kind: "return", values: [result] });
+}
+
+/**
+ * Start the frame of a coroutine. It is no object a program reads, so its frame starts from a null-prototype object:
+ * the frame's object is made without the read of `prototype` a generator function's is made with (§27.5.3.1).
+ */
+export function emitCoroutineStart(builder: IrFunctionBuilder): void {
+  builder.emitGenStart(
+    builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }))!,
+  );
 }
 
 /** (#8333) Refuses an async closure whose entry can throw ({@link asyncEntryCanThrow}); a class member is refused at select. */
