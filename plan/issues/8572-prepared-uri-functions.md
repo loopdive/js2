@@ -68,3 +68,27 @@ A later function of a string becomes a value by moving its name into `HELD_STRIN
 2. Run time: the files that decode every four-octet sequence stay far below the runner's limit.
 3. Quality: no second implementation of the codec, of the scan or of the realm error throw is left; no URI name is
    spelled in the IR outside the contract table; no function of the change exceeds the function budget.
+
+## Result (2026-12-22, branch `claude/ir-uri-functions`)
+
+The branch contains #8400 (PR 8445), whose arm it extends, and main `0c28e608c4`. Runs are local
+(`scripts/ir-census/prepared-census.mts --harness real`, standalone).
+
+| tree | files passing of 173 | how known |
+| --- | ---: | --- |
+| main `e5731fa4c2` | 0 | full IR run of 2026-12-22 |
+| this branch | 107 | 83 files run: 37 pass, 46 stop in the harness function `decimalToPercentHexString` (`hex[n & 0xf]` on a string). The other 90 files are counted by that rule, which holds for all 83: a file passes unless it calls the function |
+| this branch with #8266 (PR 8358), which gives string receivers their element read | 173 | all 173 run |
+
+- **Run time.** `decodeURI/S15.1.3.1_A2.5_T1.js` decodes about a million four-octet sequences: 0.3 s CPU for the run.
+  The slowest of the seven loop files measured takes 0.5 s CPU (2 s wall clock at load 75).
+- **Bytes.** 23 test262 programs that name no URI function (global object, `JSON.parse`, array length, DataView,
+  `parseInt`) are each 22 bytes smaller than on main. The one difference is #8400's: `JSON.stringify` uses the shared
+  hex digit emitter. Compared as text for one program, no other function differs.
+- **Test corrected.** `tests/issue-7354-t2-typeof-standard-globals.test.ts` pinned the refusal of `typeof` for names
+  the realm holds by now (`Math`, `JSON`, `globalThis` already failed on main) and now checks node's answer.
+- `tests/issue-2500-uri-encoding.test.ts`: the standalone rows pass on the shared bodies. Its "host mode" row expects
+  imports of the target that left main with #8057 and fails there too.
+
+Limits: a program that binds one of the names anywhere (`var encodeURI` in a function) loses the plan of the direct
+calls of the global, as for `parseInt`; the refusal names the call.
