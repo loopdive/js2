@@ -59,3 +59,39 @@ an inner iterator until it is done and then opens the next one. flatMap's object
 **Acceptance.** Correctness: the 21 files pass; the list's order, laziness, closing and re-entrancy agree with a model of
 the specification; no pass lost under `built-ins/Iterator` or on related iteration files; programs without a helper keep
 their bytes. Quality: one new module with one concern; no arm of `next` is written twice.
+
+## Result, 2026-12-22
+
+Official runner (`TEST262_COMPILER_PATH=ir`, standalone, honest oracle) on the 32 files of `built-ins/Iterator/concat`:
+1 → @PASS@ pass, base `01d23274e3` and this branch both run here. @PROP@
+
+What stops the other 10:
+
+| Files | Stop | Owner |
+|---|---|---|
+| `iterable-primitive-wrapper-objects`, `throws-typeerror-when-{iterable-not-an-object,iterator-method-not-callable,iterator-not-an-object}` | a BigInt literal | unknown |
+| `get-iterator-method-only-once` | an array literal with a spread element | unknown |
+| `many-arguments` | a call through a value with a spread argument | unknown |
+| `next-method-called-with-zero-arguments`, `return-method-called-with-zero-arguments` | `arguments.length` outside the function's entry | unknown |
+| `inner-iterator-created-in-order` | "a dynamic value flows into any without a conversion (BinaryExpression)" | unknown |
+| `next-method-returns-throwing-value-done` | `class … extends Error` | #8167 |
+
+Related files: @LAZY@
+
+Node 22 has no `Iterator.concat`; the test programs' logs are what JavaScriptCore (bun 1.4.4) prints for them.
+
+**Size** (optimizer off). A program that holds %Iterator% carries the new method's row: +47 to +55 bytes for a `for-of` over
+a generator, a Map or `Array.from`; a `for-of` over an array alone is byte-identical. So "programs without a helper keep
+their bytes" holds only for programs without %Iterator%. A program with a lazy helper grows by 0.9 to 1.8 KB (`map` 116,809 →
+117,756). In a program that holds iterators, `x.concat(…)` on a receiver whose type is not known may be Iterator.concat
+and brings the lazy iterators in: 84,598 → 107,664 bytes. `x.map(…)` has had the same rule since #8371; an array's or a
+String's `concat` does not.
+
+**As before:** Object.prototype.toString of a helper object is the named abort in a program that holds a symbol as a value
+(`{ [Symbol.iterator]: … }`), for `map`'s object on the base too (#8358).
+
+## Found on the way
+
+`eval("var ev = null || 'ev'"); print(ev); print(String(new Function("a", "return a || 'fn'")(null)));` (sloppy script,
+strict Prepared path, standalone): the compiler throws "startup source … has an invalid Script property binding" instead of
+refusing. Same on main `999d893268`. The `eval` half alone compiles and answers right. Not part of this issue.

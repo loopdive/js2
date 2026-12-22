@@ -38,10 +38,15 @@ describe("#8361 Iterator.concat", () => {
       "ao0 an an an bo0 bn co0 cn cn a1,a2,c1  undefined",
     ],
     [
-      "iterates arrays, generators, collections, String objects, TypedArrays, iterators and functions",
+      "iterates arrays, a generator, an array iterator, a String object and a function",
       `function f() {} f[Symbol.iterator] = function () { return [this === f][Symbol.iterator](); };
-note(all(I.concat([1, 2], [], g(), new Set([5, 6]), new Map([[7, 8]]), new String("xy"), new Uint8Array([9]), [3].values(), f)));`,
-      "fin 1,2,1,2,5,6,7,8,x,y,9,3,true",
+note(all(I.concat([1, 2], [], g(), [3].values(), new String("xy"), f)));`,
+      "fin 1,2,1,2,3,x,y,true",
+    ],
+    [
+      "iterates collections and a TypedArray",
+      `note(all(I.concat(new Set([5, 6]), new Map([[7, 8]]), new Uint8Array([9]))));`,
+      "5,6,7,8,9",
     ],
     [
       "return closes the open iterator once, and none before the first next",
@@ -58,7 +63,7 @@ var c = I.concat(o, o); note(gets); note(all(c)); note(gets); note(thrown(functi
     ],
     [
       "what opening, next, done, value or the close throws ends it and closes nothing more",
-      `function closed() { log.push("closed"); return {}; }
+      `var closed = function () { log.push("closed"); return {}; };
 [{ [Symbol.iterator]: function () { return 1; } }, { [Symbol.iterator]: function () { throw "open"; } }, from(function () { return 1; }, closed), from(function () { throw "next"; }, closed),
   from(function () { return { get done() { throw "done"; } }; }, closed), from(function () { return { done: false, get value() { throw "value"; } }; }, closed)].forEach(function (s) {
   var c = I.concat(s, [2]); note(thrown(function () { c.next(); })); note(c.next().done);
@@ -102,7 +107,7 @@ c = I.concat([1], [2]); note(c.next().value); note(c.next().value); delete Array
   );
 
   it.each([
-    ["an Array's concat", "[1].concat([2]);", "[1].join([2]);", 1_000],
+    ["an Array's concat", "[1].concat([2]);", "[1].slice(1);", 1_000],
     ["a String's concat", '"a".concat("b");', '"a".indexOf("b");', 1_000],
   ])(
     "%s brings no lazy iterator into a program that iterates a generator",
