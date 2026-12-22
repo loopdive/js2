@@ -84,3 +84,13 @@ makes `r` global, replaced every match. Both, and @@split called directly, now a
 matcher is read, as in the specification: the subject, a replacement, the `lastIndex` of `exec`, `test`, `match`,
 `search` and `matchAll` (compared with node). A program without the name `compile` keeps its bytes. One that has it and
 converts a harmless object there stops as well.
+
+### Second review of #8431 (2026-12-22): two more conversions
+
+- `new RegExp(r, flags)`, whose `flags.toString` calls `r.compile("z")`, took the new pattern; §22.2.4.1 reads
+  [[OriginalSource]] first. `copyRegExp` now converts the flags past a copy of the slots, in a program that spells
+  `compile`; the answer is node's. `compile(r2)` converts nothing, and the species constructions of `matchAll` and
+  @@split convert the flags before they construct, as the specification does.
+- `"xAx".split(r, limit)` checked the RegExp's protocol only after the limit's conversion, so a `valueOf` that deletes
+  an own `flags` hid it (already so before this issue). The protocol is now checked before the conversion too, where the
+  limit may hold an object. Such a program grows by that check.

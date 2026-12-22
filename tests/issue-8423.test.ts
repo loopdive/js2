@@ -58,6 +58,34 @@ it("holds compile, exec and test as functions of RegExp.prototype", async () => 
   `);
 }, 180000);
 
+it("reads the pattern of a RegExp before it converts the flags of its copy", async () => {
+  await agrees(`
+    var r = /a/g, flags = { toString: function () { r.compile("z", "y"); return "i"; } };
+    var made = new RegExp(r, flags), out = [made.source, made.flags, r.source, r.flags];
+    r = /b/;
+    var called = RegExp(r, flags);
+    out.push(called.source, called.flags, called.test("xB"), "zBb".replace(called, "-"));
+    r = /c/;
+    try { new RegExp(r, { toString: function () { r.compile("d"); return "gg"; } }); } catch (e) { out.push(e.name, r.source); }
+    out = out.join();
+  `);
+}, 180000);
+
+it("checks a RegExp before split converts an object limit, whose code may undo a write", async () => {
+  await abortsAtRunTime(
+    `var r = /a/;
+     Object.defineProperty(r, "flags", { value: "i", configurable: true });
+     var out = "xAx".split(r, { valueOf: function () { delete r.flags; return 9; } }).length;`,
+    runnerOptions(),
+    "String.prototype.split on a RegExp with an own property besides lastIndex",
+    freshRealmOut,
+  );
+  await agrees(`
+    var limit = { valueOf: function () { return 2; } };
+    var out = "" + "a,b,c".split(/,/, limit).length + "a,b,c".split(",", limit).length + "a,b,c".split({}, limit).length;
+  `);
+}, 180000);
+
 it("never uses a matcher that a conversion between its choice and its use replaced", async () => {
   const aborts = (method: string, body: string) =>
     abortsAtRunTime(
@@ -71,7 +99,7 @@ it("never uses a matcher that a conversion between its choice and its use replac
     `var r = /,/, out = "a,b;c;d".split(r, { valueOf: function () { r.compile(";"); return 9; } }).length;`,
   );
   await agrees(
-    `var r = /,/, k = Symbol.split, out = r[k]("a,b;c;d", { valueOf: function () { r.compile(";"); return 9; } }).length;`,
+    `var r = /,/, k = Symbol.split, out = "" + r[k]("a,b;c;d", { valueOf: function () { r.compile(";"); return 9; } }).length;`,
   );
   await aborts(
     "String.prototype.replace",

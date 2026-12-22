@@ -100,24 +100,35 @@ export const initializeRegExp =
     ];
   };
 
-/** A new RegExp from the slots of the realm RegExp `pattern`, with its flags where `flags` is `undefined`. */
+/**
+ * A new RegExp from the slots of the realm RegExp `pattern`, with its flags where `flags` is `undefined`. The slots are
+ * read before `flags` is converted, whose code may call `compile`: such a program converts them past a copy.
+ */
 export const copyRegExp =
   (b: ObjectStaticBuilders, instr: IrInstr, pattern: IrValueId, flags: IrValueId | undefined): Arm =>
   (r) => {
     const flagText = b.fresh();
+    const held = flags !== undefined && b.program.objects.recompilesRegExp ? b.fresh() : pattern;
+    const own = b.fresh();
     return [
+      ...(held === pattern
+        ? []
+        : [
+            b.intrinsic(instr, "js.value.undefined", [], own),
+            realmCall("js.object.construct-regexp", [pattern, own], held),
+          ]),
       ...unlessUndefined(
         b,
         instr,
         flags,
         {
           absent: (s) => [b.intrinsic(instr, "js.value.undefined", [], s)],
-          present: (held) => (s) => initializerString(b, instr, held, s),
+          present: (value) => (s) => initializerString(b, instr, value, s),
         },
         flagText,
         CARRIER,
       ),
-      ...realmRegExp(b, instr, pattern, flagText)(r),
+      ...realmRegExp(b, instr, held, flagText)(r),
     ];
   };
 
