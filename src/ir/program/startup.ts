@@ -85,6 +85,7 @@ export interface IrModuleInitPlan {
   readonly sourceId: IrSourceId;
   readonly unitId: IrUnitId | null;
   readonly executable: boolean;
+  readonly restrictedGlobalConflict?: true;
   readonly bindings: readonly IrModuleInitBindingIntent[];
   readonly liveSeeds: readonly IrModuleInitLiveSeedIntent[];
   readonly evaluations: readonly IrModuleInitEvaluationEntry[];
@@ -112,7 +113,9 @@ export interface IrModuleInitPlan {
 /** The fields `plan` holds: the required ones, then the optional ones it carries. */
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
-  ...["createdProperties", "declaredProperties", "readsUndeclaredKeys"].filter((field) => Object.hasOwn(plan, field)),
+  ...["restrictedGlobalConflict", "createdProperties", "declaredProperties", "readsUndeclaredKeys"].filter((field) =>
+    Object.hasOwn(plan, field),
+  ),
 ];
 
 /** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */
@@ -132,4 +135,11 @@ export function bindsRealm(plan: IrModuleInitPlan): boolean {
 /** Whether the program's startup adapter runs this source's init; a called init runs at its call site instead. */
 export function runsAtStartup(plan: IrModuleInitPlan): boolean {
   return plan.executable && plan.invocation.kind !== "called";
+}
+
+/** GlobalDeclarationInstantiation can throw even when there are no initializers. */
+export function hasStartupWork(
+  plan: Pick<IrModuleInitPlan, "evaluations" | "liveSeeds" | "restrictedGlobalConflict">,
+): boolean {
+  return plan.evaluations.length > 0 || plan.liveSeeds.length > 0 || plan.restrictedGlobalConflict === true;
 }

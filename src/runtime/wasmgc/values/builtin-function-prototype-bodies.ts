@@ -29,8 +29,6 @@ import { entryLinkedObjects } from "./realm-family-bodies.js";
 export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropertyOperands {
   readonly getPrototypeOf: FuncHandle;
   readonly lookup: FuncHandle;
-  /** A key's array index as an i64, or -1. */
-  readonly arrayIndex: FuncHandle;
   readonly hashedStringType: number;
   readonly stringWrapperType?: number;
   readonly isExtensible: FuncHandle;

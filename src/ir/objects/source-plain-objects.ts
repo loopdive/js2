@@ -97,7 +97,7 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
  * does `X` read as a value (`[].map(String)`), which is also called or constructed through that value.
  */
 function wrapperUse(node: ts.Identifier, member: string | undefined): "value" | "wrapper" | undefined {
-  if (!isInertIntrinsicUse(node)) return "value";
+  if (!isInertIntrinsicUse(node) || BUILTIN_RUNG_NAMES.call.some((name) => name === member)) return "value";
   const access = node.parent;
   return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "wrapper" : undefined;
 }
@@ -239,6 +239,7 @@ export function programObjects(
   let mathOwnProperties = false;
   let foldsObjectStatic = false;
   let readsObjectValue = false;
+  let withEnvironment = false;
   const memberNames = new Set<string>();
   let namesArrayIterationKind = false;
   let namesIterableCollection = false;
@@ -268,18 +269,6 @@ export function programObjects(
   // `receiver` is the unchanged global `Object`: a member read off it is a static of the constructor.
   const isObjectConstructor = (receiver: ts.Expression): boolean =>
     ts.isIdentifier(receiver) && receiver.text === "Object" && globals.isPristineGlobal(receiver);
-  // (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
-  const objectWraps = (node: ts.Identifier): readonly NativeWrapperConstructor[] => {
-    const site = node.parent;
-    if (!(ts.isCallExpression(site) || ts.isNewExpression(site)) || site.expression !== node) return [];
-    const [argument] = site.arguments ?? [];
-    if (argument === undefined) return [];
-    if (ts.isStringLiteralLike(argument)) return [WRAPPER_OF_PRIMITIVE.string];
-    if (ts.isNumericLiteral(argument)) return [WRAPPER_OF_PRIMITIVE.number];
-    if (argument.kind === ts.SyntaxKind.TrueKeyword || argument.kind === ts.SyntaxKind.FalseKeyword)
-      return [WRAPPER_OF_PRIMITIVE.boolean];
-    return Object.values(WRAPPER_OF_PRIMITIVE);
-  };
   // (#7557) The `toString` and the `call` of the object tag the front end folds (`objectTagCallReceiver`) name no
   // member the program reads: the fold answers the tag.
   const isFoldedTagName = (node: ts.Node): boolean => {
@@ -302,6 +291,7 @@ export function programObjects(
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
     namesIterableCollection ||= COLLECTION_ITERATOR_KINDS.some((name) => name === ctor?.name);
+    withEnvironment ||= ts.isWithStatement(node);
     iterates ||= iteratesValue(node);
     iteratesString ||= iteratesStringAt(node, stringTyped);
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword) {
@@ -426,8 +416,8 @@ export function programObjects(
   // concat's body needs. A read of the property alone still returns the builtin.
   if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
   if (mathOwnProperties) realmFamilies.add("math");
-  // TypedArrays hold their buffer (#7978) and share Array.prototype.toString (#8187).
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
+  if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists
   // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its
   // @@iterator, which is their `values` read as a value.
   if ((namesArrayIterationKind || iteratorKey) && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {
@@ -452,13 +442,18 @@ export function programObjects(
     functions = true;
     present = true;
   }
+  // (#8249) A with call resolves the callee as a value. Object.prototype.constructor
+  // can also yield Object without an explicit escape of the global identifier.
+  if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
+    methodValues.add("Object");
   // (#7709, #7933) A method name of a realm plain object or a keyed collection reads that method only where the
   // program holds its family (`var log`).
   for (const [name, families] of gatedMethodValues)
     if (families.some((family) => realmFamilies.has(family))) methodValues.add(name);
   if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
-  if (methodValues.has("valueOf") && realmFamilies.has("object"))
+  // Indirect Object(value) takes an arbitrary primitive too.
+  if ((methodValues.has("valueOf") || methodValues.has("Object")) && realmFamilies.has("object"))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
@@ -530,4 +525,17 @@ function reserveArrayWrappers(
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
     if (methodValues.has("concat")) wrappers.add(WRAPPER_OF_PRIMITIVE.string);
   }
+}
+
+// (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
+function objectWraps(node: ts.Identifier): readonly NativeWrapperConstructor[] {
+  const site = node.parent;
+  if (!(ts.isCallExpression(site) || ts.isNewExpression(site)) || site.expression !== node) return [];
+  const [argument] = site.arguments ?? [];
+  if (argument === undefined) return [];
+  if (ts.isStringLiteralLike(argument)) return [WRAPPER_OF_PRIMITIVE.string];
+  if (ts.isNumericLiteral(argument)) return [WRAPPER_OF_PRIMITIVE.number];
+  if (argument.kind === ts.SyntaxKind.TrueKeyword || argument.kind === ts.SyntaxKind.FalseKeyword)
+    return [WRAPPER_OF_PRIMITIVE.boolean];
+  return Object.values(WRAPPER_OF_PRIMITIVE);
 }

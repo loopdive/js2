@@ -3,7 +3,7 @@
 // #8039 — on the Prepared path `Proxy` is a realm constructor (§28.2) and a proxy a carrier kind of its own (§10.5).
 // The member access, `in` and Reflect's get/set/has/deleteProperty look up the handler's trap, call it with the
 // specification's arguments and check its answer against the target (the invariants of §10.5.7-10.5.10), or run the
-// internal method on the target without a trap. Every other operation on a proxy is the run-time abort by name.
+// internal method on the target without a trap. Unsupported operations still abort by name.
 // Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -91,7 +91,7 @@ var out = parts.join("|");`,
 );
 
 it(
-  "an operation a proxy does not answer yet is the run-time abort by name",
+  "refuses unsupported object operations but forwards calls to callable targets",
   async () => {
     await abortsAtRunTime(`var k = Object.keys(new Proxy({}, {}));`, runnerOptions(), "call of a Proxy");
     await abortsAtRunTime(
@@ -99,7 +99,11 @@ it(
       runnerOptions(),
       "a Proxy's [[Set]] without a set trap",
     );
-    await abortsAtRunTime(`var p = new Proxy(function () {}, {});`, runnerOptions(), "a Proxy of a callable target");
+    await agreesWithNode(
+      `var p = new Proxy(function () {return 6;}, {}); var out = typeof p + ":" + p();`,
+      true,
+      runnerOptions(),
+    );
   },
   SLOW,
 );

@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { hasStartupWork } from "../program/startup.js";
+import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
 import { ts } from "../../ts-api.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "../abi-bindings.js";
 import { irUnitCallableBindingId } from "../callable-bindings.js";
@@ -14,7 +16,7 @@ import { blockFunctionBindings, blockFunctionFirstOrdinal } from "../functions/a
 import { annexBBlockFunctions, type AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
 import { moduleBindingDeclarations, type IrModuleBindingDeclaration } from "./module-bindings.js";
 import { bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
-import { isModuleInitGlobalDeclaration, moduleBindingDeclarationOrder } from "./module-init-vars.js";
+import { isBareFunctionVar, isModuleInitGlobalDeclaration, moduleBindingDeclarationOrder } from "./module-init-vars.js";
 import type { ScriptVarModel } from "../../shared/var-declaration-lists.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
@@ -79,6 +81,7 @@ export interface BuildIrModuleInitPlanInput {
   /** (#7363) The source holds a literal eval's text: its call site runs it, not startup (`literal-dynamic-code.ts`). */
   readonly called?: boolean;
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
+  readonly scriptEntry?: boolean;
   readonly scriptVarModel: ScriptVarModel;
   readonly evalVarProperty?: boolean;
   /** A `var`'s or (#8143) an Annex B block function's var binding is the global object's property. */
@@ -299,6 +302,10 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       const kind = declarationKind(statement.declarationList);
       const statementBindingIds: IrBindingId[] = [];
       for (const declaration of statement.declarationList.declarations) {
+        if (scriptVarModel === "with-for-in-of-heads" && !input.evalVarProperty && isBareFunctionVar(declaration)) {
+          declarationOrdinal++;
+          continue;
+        }
         const canonical = redeclared.get(declaration);
         if (canonical !== undefined) {
           if (!input.evalVarProperty && !input.scriptVarProperty?.(declaration))
@@ -515,23 +522,10 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     ...blockFunctionBindings(sourceFile, sourceId, blockFunctions, blockFunctionOrdinal, scriptVarProperty),
   );
 
-  const functions = sourceFile.statements.filter(ts.isFunctionDeclaration);
-  for (const declaration of collectReassignedTopLevelFunctions(sourceFile, checker)) {
-    const unitId = identityContext.unitIdByDeclaration.get(declaration);
-    if (!unitId || !declaration.name) continue;
-    liveSeeds.push(
-      frozen({
-        name: declaration.name.text,
-        unitId,
-        callableBindingId: irUnitCallableBindingId(unitId),
-        liveGlobalBindingId: createIrBindingId({ ownerId: unitId, domain: "global", role: "live-function" }),
-        declarationOrdinal: functions.indexOf(declaration),
-        legacyKey: `live:${declaration.name.text}`,
-      }),
-    );
-  }
-
-  const executable = liveSeeds.length > 0 || evaluations.length > 0;
+  collectLiveSeeds(input, liveSeeds);
+  // A bare "let undefined;" throws even though it has no initializer to evaluate.
+  const restrictedGlobalConflict = input.scriptEntry && restrictedGlobalLexicalName(sourceFile) ? true : undefined;
+  const executable = hasStartupWork({ liveSeeds, evaluations, restrictedGlobalConflict });
   const unitId = identityContext.moduleInitUnitIdBySourceFile.get(sourceFile) ?? null;
   if (executable && unitId === null) {
     gaps.push(
@@ -547,6 +541,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     sourceId,
     unitId,
     executable,
+    ...(restrictedGlobalConflict ? { restrictedGlobalConflict: true as const } : {}),
     bindings: Object.freeze(bindings),
     liveSeeds: Object.freeze(liveSeeds),
     evaluations: Object.freeze(evaluations),
@@ -678,7 +673,10 @@ export function verifyIrModuleInitPlan(
     }
     evaluationKeys.add(entry.key);
   }
-  if (plan.executable !== (plan.liveSeeds.length > 0 || plan.evaluations.length > 0)) {
+  if (
+    (plan.restrictedGlobalConflict && !restrictedGlobalLexicalName(sourceFile)) ||
+    plan.executable !== hasStartupWork(plan)
+  ) {
     throw new IrModuleInitPlanInvariantError("invalid-invocation", "executable flag disagrees with planned entries");
   }
   if (
@@ -763,4 +761,25 @@ export function reconcileIrModuleInitPlan(
     plannedOrder: Object.freeze(plannedOrder),
     legacyOrder: Object.freeze(legacyOrder),
   });
+}
+
+function collectLiveSeeds(
+  { sourceFile, checker, identityContext }: BuildIrModuleInitPlanInput,
+  liveSeeds: IrModuleInitLiveSeedIntent[],
+): void {
+  const functions = sourceFile.statements.filter(ts.isFunctionDeclaration);
+  for (const declaration of collectReassignedTopLevelFunctions(sourceFile, checker)) {
+    const unitId = identityContext.unitIdByDeclaration.get(declaration);
+    if (!unitId || !declaration.name) continue;
+    liveSeeds.push(
+      frozen({
+        name: declaration.name.text,
+        unitId,
+        callableBindingId: irUnitCallableBindingId(unitId),
+        liveGlobalBindingId: createIrBindingId({ ownerId: unitId, domain: "global", role: "live-function" }),
+        declarationOrdinal: functions.indexOf(declaration),
+        legacyKey: `live:${declaration.name.text}`,
+      }),
+    );
+  }
 }

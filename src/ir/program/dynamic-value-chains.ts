@@ -29,7 +29,7 @@ import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./bu
 import { conversionMethodTests, tagAnswer } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BIGINT_ABORT, bigintText } from "./dynamic-bigint.js";
-import { SYMBOL_CONVERSION, unlessSymbolProtocol } from "./dynamic-symbol.js";
+import { SYMBOL_CONVERSION, exoticToPrimitive } from "./dynamic-symbol.js";
 import {
   ADD_ROLE,
   IS_OBJECT,
@@ -358,7 +358,7 @@ export function chainBuilders(
   };
   const { kindChain, splitKinds } = kindChains(false);
   const answeringProxies = kindChains(true);
-  /** (#7354 Str2) `typeof value`'s answer string into `result`; (#8039) a proxy's is "object". */
+  /** (#7354 Str2) `typeof value`'s answer string into `result`; the caller first follows proxies to their targets. */
   const typeofText = (instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] =>
     answeringProxies.kindChain(instr, value, result, (kind, r) => [text(TYPEOF_NAME[kind], r)]);
   return {
@@ -493,9 +493,7 @@ export function conversionBuilders(
     const ordinary: Arm = (r) => ordinaryToPrimitive(b, value, variant, r);
     // (#7934) §7.1.1 step 1.a: GetMethod(input, @@toPrimitive) first, where the program can name the key.
     return admitted.includes("symbol")
-      ? unlessSymbolProtocol(builders, instr, value, "toPrimitive", ordinary, result, CARRIER, (r) => [
-          carried(value, r),
-        ])
+      ? exoticToPrimitive(builders, program, instr, value, hint, primitives, ordinary, result)
       : ordinary(result);
   };
   /**
@@ -651,7 +649,7 @@ export function conversionBuilders(
       result,
       (kind, r) =>
         ADD_ROLE[kind] === "to-primitive"
-          ? toPrimitive(instr, value, toPrimitiveVariant(kind, "default"), r)
+          ? toPrimitive(instr, value, toPrimitiveVariant(kind, "default", admitted.includes("symbol")), r)
           : [carried(value, r)],
       held,
       CARRIER,

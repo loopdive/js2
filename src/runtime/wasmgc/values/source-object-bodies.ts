@@ -10,6 +10,7 @@ import {
   ifArrayBrand,
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
+import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { inheritedSetCheck } from "./ordinary-set-absent-chain.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
@@ -225,7 +226,11 @@ export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands
         op: "loop",
         blockType: { kind: "empty" },
         body: [
-          ...marked(BUILTIN_IDENTITY_ONLY_FLAG, ownOrUnknown),
+          ...marked(BUILTIN_IDENTITY_ONLY_FLAG, [
+            ...symbolStorageIsComplete(d, cursor, key),
+            { op: "i32.eqz" },
+            { op: "if", blockType: { kind: "empty" }, then: ownOrUnknown },
+          ]),
           { op: "local.get", index: cursor },
           { op: "local.get", index: key },
           { op: "call", funcIdx: d.findOwn },

@@ -18833,6 +18833,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-regexp-split.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-builtin-methods.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18864,6 +18869,11 @@
     },
     {
       "path": "src/ir/program/dynamic-own-data-groups.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-bound-construction.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -19079,6 +19089,11 @@
     },
     {
       "path": "src/ir/program/dynamic-buffer.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-buffer-slice.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -19996,6 +20011,11 @@
     },
     {
       "path": "src/ir/program/dynamic-proxy.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-proxy-invocation.ts",
       "state": "clean",
       "layer": "ir-program"
     },

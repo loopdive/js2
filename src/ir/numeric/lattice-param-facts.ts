@@ -32,6 +32,7 @@
 
 import { ts, forEachChild } from "../../ts-api.js";
 import { identifierWritesOf, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { argumentsUsePlan } from "../analysis/ast-scope.js";
 
 import type { IrDirectCallLoweringPlan } from "../ast-lowering-plans.js";
 import { asVal, type IrType } from "../nodes.js";
@@ -124,6 +125,18 @@ export function localIsRewritten(
 }
 
 /**
+ * Is parameter `param` written anywhere in its function? A fact taken from call-site arguments describes only
+ * the incoming value, so it holds for every read of the parameter only when this answers false. Besides
+ * {@link localIsRewritten}'s writes (same-name writes, unresolved, so a shadowing binding's write also counts),
+ * the function's own `arguments` object may write it in sloppy code: an `arguments[i] = v` store at its index,
+ * or any use `argumentsUsePlan` cannot classify (an alias, an escape).
+ */
+export function parameterIsWritten(param: ts.ParameterDeclaration): boolean {
+  const { use, writes } = argumentsUsePlan(param.parent);
+  return use === "other" || writes.has(param.parent.parameters.indexOf(param)) || localIsRewritten(param);
+}
+
+/**
  * (#7283, #7345) A call to the top-level function `declaration` names a stable direct-call target: the
  * source does not write its binding, and evaluated code may not rebind it. That is the runtime-eval
  * boundary's answer where the lane has one (`evalAnswers`), else any direct `eval` in its scope.
@@ -182,7 +195,7 @@ function sameVarScopedBinding(a: ts.Declaration, b: ts.Declaration): boolean {
  * positionally-indexed array `lowerFunctionAstToIr` computed through
  * `resolveIrType`, so an `f64` val here is exactly the "number-typed" claim
  * selection admitted the function on. Only identifier-named parameters that
- * are never written anywhere in the function get an entry.
+ * {@link parameterIsWritten} clears get an entry.
  */
 export function collectLatticeParamFacts(
   fn:
@@ -194,13 +207,11 @@ export function collectLatticeParamFacts(
   resolvedParams: readonly { name: string; type: IrType }[],
 ): LatticeParamFacts | undefined {
   if (!fn.body || fn.parameters.length === 0) return undefined;
-  const writes = writeIndexOf(fn.body);
-  if (writes.dynamicScope) return undefined; // a direct `eval` may write any parameter
   const facts = new Map<ts.ParameterDeclaration, "number" | "string">();
   for (let i = 0; i < fn.parameters.length; i++) {
     const astParam = fn.parameters[i]!;
     if (!ts.isIdentifier(astParam.name)) continue; // pattern params bind leaves, not the param itself
-    if (writes.byName.has(astParam.name.text)) continue;
+    if (parameterIsWritten(astParam)) continue;
     const resolved = resolvedParams[i]?.type;
     if (!resolved) continue;
     if (asVal(resolved)?.kind === "f64") facts.set(astParam, "number");

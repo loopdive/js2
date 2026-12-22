@@ -25,6 +25,8 @@ import {
 import { builtinTypeError, builtinUndefined } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   BUFFER_FIELD,
+  buildBufferSliceLength,
+  buildBufferSliceCopy,
   buildArrayBufferCreateDefinition,
   buildArrayBufferDetachDefinition,
   buildBufferGetterDefinition,
@@ -50,6 +52,7 @@ import {
   buildTypedArrayOutOfBoundsDefinition,
   buildTypedArraySetDefinition,
   buildTypedArrayTagDefinition,
+  buildTypedArrayNameGetter,
   buildTypedArrayViewDefinition,
   type RealmTypedArrayOperands,
 } from "../../../runtime/wasmgc/values/realm-typed-array-bodies.js";
@@ -82,6 +85,8 @@ const BUFFER_BODIES: Readonly<
   "js.object.data-view-length": buildDataViewLengthDefinition,
   "js.object.data-view-get": buildDataViewGetDefinition,
   "js.object.data-view-set": buildDataViewSetDefinition,
+  "js.object.buffer-slice-length": buildBufferSliceLength,
+  "js.object.buffer-slice-copy": buildBufferSliceCopy,
   "js.object.detach-array-buffer": buildArrayBufferDetachDefinition,
 };
 type TypedArrayOperands = RealmTypedArrayOperands & TypedArrayKeyOperands;
@@ -267,7 +272,8 @@ export function fillNativeRealmBuffers(
     tx.fillFunction(handle!, definition);
   for (const name of BUFFER_CONTRACTS) fill(buffers.contracts[name], BUFFER_BODIES[name](operands));
   for (const { id, brand, slot } of gettersOf(["ArrayBuffer", "DataView", "TypedArray"]))
-    if (buffers.algorithms[id]) fill(buffers.algorithms[id], buildBufferGetterDefinition(operands, brand, slot));
+    if (slot !== "Symbol.toStringTag" && buffers.algorithms[id])
+      fill(buffers.algorithms[id], buildBufferGetterDefinition(operands, brand, slot));
   const typed = buffers.typedArrays;
   if (!typed) return;
   const layout = flatten.stringPack.layout;
@@ -288,6 +294,10 @@ export function fillNativeRealmBuffers(
     undecidedKey: typed.undecidedKey.handle,
   };
   for (const name of TYPED_ARRAY_CONTRACTS) fill(buffers.contracts[name], TYPED_ARRAY_BODIES[name](typedOperands));
+  fill(
+    buffers.algorithms[bufferGetterId("TypedArray", "Symbol.toStringTag")],
+    buildTypedArrayNameGetter(typedOperands),
+  );
   fill(typed.elementGet, buildTypedArrayGetDefinition(typedOperands));
   for (const abort of [typed.unconvertedWrite, typed.unmodelled, typed.undecidedKey])
     fill(abort, { locals: [], body: [{ op: "unreachable" }] });
