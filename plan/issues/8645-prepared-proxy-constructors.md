@@ -1,7 +1,7 @@
 ---
 id: 8645
 title: "A proxy of a constructor is a constructor wherever a built-in constructs, on the Prepared path"
-status: in-progress
+status: blocked
 created: 2026-12-22
 updated: 2026-12-22
 priority: medium
@@ -10,8 +10,8 @@ task_type: bug
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [8039, 8589, 8593, 8602]
-depends_on: [8593, 8602]
+related: [8039, 8589, 8593, 8602, 8629]
+depends_on: [8585, 8593, 8602]
 # 2026-12-22: the merge of 8593 and 8602 with their bases brings programObjects to 301 lines; issue 8643 takes a part
 # out of it. This change adds no line there. To be removed when 8643 is merged in.
 func-budget-allow:
@@ -36,23 +36,27 @@ Found by Session G's sweep of callable proxies and by the front-end lane.
 
 ## Implementation Plan
 
-One answer for each of the three questions, for any value, in `src/ir/program/dynamic-proxy-invocation.ts`, over the function
-forms that stay in `dynamic-function-operations.ts`:
+One shared function, `Construct(target, list, newTarget)` (§7.3.15), for any target and any newTarget, lifted by the mechanism
+of issues 7777, 8455 and 8585 (`shared-function.ts`, `objects/shared-functions.ts`). Its body is `Reflect.construct`'s
+algorithm after the operand checks: a proxy's `construct` trap (`proxyConstruct`), a source function (`ordinaryConstruct`), a
+bound function, a built-in (`constructBuiltin`, issue 8593).
 
-- **IsConstructor.** `whereConstructs(b, instr, value, then, otherwise)`: `whereConstructor` of the value, of a proxy its
-  innermost target (`proxyBase`). `proxyConstruct` has this as a private helper today; it becomes the shared one.
-- **Construct.** `constructAny(b, instr, callee, args, otherwise)`: `constructOr` of a function, `proxyConstruct` of a proxy.
-- **The prototype of a newTarget.** The read of `prototype` goes through a proxy's `get` trap, as `forwardedConstruct` does
-  today; the function form takes it as an operand, for a source function and for a built-in (issue 8593) alike.
+**Why shared and not a builder.** The algorithm is recursive: a proxy's target may be a TypedArray constructor, whose
+construction reads a species, which may be a proxy. Written at the sites, `dynamic-typed-array-species.ts` would import the
+module that imports it. A call by symbol has no such cycle and is written once per program. It is also what issue 8629 asks
+for (`%Reflect.construct%` writes its algorithm twice), so this change answers both.
 
-The sites that ask: TypedArraySpeciesCreate and TypedArrayCreate, ArraySpeciesCreate, `Array.from` and `of`,
-`ArrayBuffer.prototype.slice`, NewPromiseCapability, RegExp's `split`, a class's heritage, `Reflect.construct`'s newTarget. A
-program without `Proxy` keeps its bytes: each form splits only where the value may be a proxy.
+- **IsConstructor** of any value: `whereConstructor` of the innermost target (`proxyBase`), for `Reflect.construct`'s two
+  operands and for the sites below. `proxyConstruct` has it as a private helper today.
+- **The prototype of a newTarget** is read through a proxy's `get` trap in one place, for a source function and a built-in.
+- **Sites that call it where their constructor may be a proxy:** TypedArraySpeciesCreate and TypedArrayCreate,
+  ArraySpeciesCreate, `Array.from` and `of`, `ArrayBuffer.prototype.slice`, NewPromiseCapability, RegExp's `split`, a class's
+  heritage. Where it cannot be one they keep their form, so a program without `Proxy` keeps its bytes.
+- **What goes away:** `forwardedConstruct` and its abort "a forwarded proxy with a built-in constructor"; the second copy of
+  the algorithm in `Reflect.construct`.
 
-**A built-in behind a proxy** (`new (new Proxy(Uint8Array, {}))(2)`) is the abort "a forwarded proxy with a built-in
-constructor". Issue 8593 brought the construction of a built-in for another newTarget; the forwarded construction uses it.
-
-**What goes away.** The private IsConstructor walk of `proxyConstruct`, the second read of a proxy's `prototype`, the abort above.
+**Order.** It needs 8593 (PR 8578), 8602 (PR 8584) and 8585 (PR 8571) on main. The first two are merged here, with their
+conflicts resolved; the code starts when the third has landed.
 
 **Left out.** `new.target` seen through a forwarded proxy (its own abort), `instanceof` (issue 8589), a bound proxy.
 
@@ -61,4 +65,4 @@ constructor". Issue 8593 brought the construction of a built-in for another newT
 - Every row of the table and Session G's programs agree with node, traps and their order included.
 - No test262 file is lost among those that create a proxy and among the species files.
 - A program without `Proxy` has the same bytes.
-- One IsConstructor and one Construct for any value; no site splits on a proxy by itself.
+- One IsConstructor and one Construct for any value; no site writes a proxy's [[Construct]] by itself; no import cycle.
