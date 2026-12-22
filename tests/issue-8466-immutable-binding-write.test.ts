@@ -163,6 +163,26 @@ out += c;`,
   SLOW,
 );
 
+// §10.2.11, step 28.a: with parameter expressions, "A separate Environment Record is needed to ensure that closures created
+// by expressions in the formal parameter list do not have visibility of declarations in the function body."
+it(
+  "a parameter's initializer writes the outer binding, whatever the body declares",
+  async () =>
+    agreesWithNode(
+      `${CHECK}
+const c = 1;
+out += (function g(a = (g = 5)) { { function g() {} } return a; })();
+out += (function g(a = g++) { { function g() {} } return a; })();
+out += (function g(a = ([g] = [5])) { if (a) { function g() {} } return a.length; })();
+check(function (a = (c = 5)) { var c = 2; return a; });
+check(function (a = (c = 5)) { { function c() {} } return a; });
+out += c;`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
 it(
   "a closure shares the binding a write leaves unchanged",
   async () =>
@@ -185,4 +205,9 @@ it.each([
   ["a const that holds a function", "const h = () => 1; function f() { h += 1; }", 'on the function "h" reads'],
 ])("`+=` on %s is refused by name", async (_binding, source, detail) => {
   expect((await abortBodies(source, runnerOptions())).join()).toContain(detail);
+});
+
+it("a body's `var` of a function expression's own name is refused by name, also behind a write in the parameters", async () => {
+  const aborts = await abortBodies("(function g(a = (g = 5)) { var g; return a; });", runnerOptions());
+  expect(aborts.join()).toContain("redeclaration of 'g'");
 });

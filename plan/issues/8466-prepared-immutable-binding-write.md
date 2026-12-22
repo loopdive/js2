@@ -59,17 +59,19 @@ Main census of 2026-12-21: 15 files name one of the two refusals.
 
 ## Result
 
-2026-12-22, main `f1df84e337`, `prepared-census.mts --harness real`:
+2026-12-22, main `280badb5e3` (merged in), `prepared-census.mts --harness real`:
 
 | Files | Before | After |
 |---|---|---|
 | 44 files: the 15 of the census of 2026-12-21, those that write a class's name, and all of `language/` that reassign a function's name or put to a `const` | 0 pass | 19 pass |
-| 813 control files over all editions, 106 of them negative tests | 707 compile | the same 707 binaries (measured on `f1df84e337` with PR 8427) |
+| 813 control files over all editions, 106 of them negative tests | 707 compile | the same 707 binaries (this row on main `f1df84e337` with PR 8427) |
 
 590 related tests: the same 46 fail as on main.
 
 The other 25 stop at another cause: async functions and async generators (14), a direct `eval` in the function (4), a class binding that the
 program really rewrites (4), object rest in a pattern (2), a second source (1).
 
-**Limits.** `**=` on a `const` stays refused with the other dynamic `**` (#8473), `||=`, `&&=` and `??=` with the logical assignments
-the path does not have. `var` of the same name in a function expression's body stays a named abort.
+**Limits.** Refused by name: `**=` on a `const`, with the other dynamic `**` (#8473); `||=`, `&&=` and `??=`, which the path has for no such
+target; a `var` of a function expression's own name in its body; a write behind a dynamic `with` or in a closure inside one.
+Ends without a name: `h += "a"` on a `const` whose value's type is unknown and that holds a function, since the text of a function is asked
+for at run time; and a `catch` in a generator that reads a member of the caught error, as `null.x` does there on main.

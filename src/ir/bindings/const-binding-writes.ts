@@ -12,7 +12,7 @@
  */
 import { ts, forEachChild } from "../../ts-api.js";
 import { isLexicalBindingWrite, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
-import { collectPatternBindingNames, functionVarEnvironment, isFunctionScopeBoundary } from "../analysis/ast-scope.js";
+import { collectPatternBindingNames, functionBodyBinds, isFunctionScopeBoundary } from "../analysis/ast-scope.js";
 
 /**
  * The first identifier in `root` that writes a `const` binding: any assignment,
@@ -41,14 +41,15 @@ export function storesBinding(id: ts.Identifier): boolean {
  * the nearest enclosing declaration of the name wins — a block's (a whole
  * `switch` body's) `let`/`const`/`var` (pattern leaves included), function or
  * class; a loop head; a catch parameter; a function's own locals (parameters,
- * hoisted `var`s, a sloppy block function's `var` of B.3.2.1). A class's name inside its body is a strict immutable binding
+ * hoisted `var`s, a sloppy block function's `var` of B.3.2.1; its parameter
+ * list sees the parameters alone). A class's name inside its body is a strict immutable binding
  * (§15.7.14 step 3.a), as a `const` is; a function expression's own name is not
  * strict (§15.2.5), so only strict code's write to it throws.
  */
 export function immutableBindingOf(id: ts.Identifier): "const" | "function name" | undefined {
   const binds = (name: ts.BindingName): boolean => [...collectPatternBindingNames(name)].includes(id.text);
   const declares = (list: ts.VariableDeclarationList): boolean => list.declarations.some((d) => binds(d.name));
-  for (let n: ts.Node | undefined = id.parent; n; n = n.parent) {
+  for (let child: ts.Node = id, n = child.parent; n; child = n, n = child.parent) {
     if (ts.isBlock(n) || ts.isSourceFile(n) || ts.isModuleBlock(n) || ts.isCaseClause(n) || ts.isDefaultClause(n)) {
       const declaredConst = blockDeclarations(n).get(id.text);
       if (declaredConst !== undefined) return declaredConst ? "const" : undefined;
@@ -60,8 +61,8 @@ export function immutableBindingOf(id: ts.Identifier): "const" | "function name"
       }
     }
     if (ts.isCatchClause(n) && n.variableDeclaration && binds(n.variableDeclaration.name)) return undefined;
-    if (isFunctionScopeBoundary(n) && functionVarEnvironment(n as ts.FunctionLikeDeclaration).has(id.text))
-      return undefined;
+    if (functionBodyBinds(n, child, id.text)) return undefined;
+    if (ts.isParameter(child) && (n as ts.SignatureDeclaration).parameters.some((p) => binds(p.name))) return undefined;
     if (ts.isFunctionExpression(n) && n.name?.text === id.text) return "function name";
     if (ts.isClassLike(n) && n.name?.text === id.text) return "const";
   }

@@ -28,7 +28,7 @@ import {
   outermostParenthesized,
   type IdentifierWrite,
 } from "../../shared/binding-writes.js";
-import { immutableBindingOf } from "../bindings/const-binding-writes.js";
+import { storesBinding } from "../bindings/const-binding-writes.js";
 import { bindingWrites } from "../../shared/binding-write-index.js";
 import {
   isValueReference,
@@ -74,7 +74,7 @@ export function preparedBindingRewritten(checker: ts.TypeChecker, name: ts.Ident
   const writes = preparedOtherWrites(checker, name);
   return (
     writes === undefined ||
-    writes.some(({ target }) => immutableBindingOf(target) === undefined) ||
+    writes.some(({ target }) => storesBinding(target)) ||
     (isScriptBindingName(name) && annexBWritesScriptBinding(name.getSourceFile(), name.text))
   );
 }
