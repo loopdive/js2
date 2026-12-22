@@ -96,6 +96,23 @@ out += all(o.m(1));`,
   );
 
   it(
+    "a closure over a captured cell is yielded and returned as the function value it is, with its identity",
+    async () =>
+      agreesWithNode(
+        `var g = function* () {
+  var n = 1; var f = function () { return n; };
+  yield f; n = 2; var r = yield (function () { return n + 1; }); yield r; return f;
+};
+var it = g(), h = it.next().value, a = h(), k = it.next().value;
+var out = [typeof h, a, h(), k(), it.next(h).value === h, it.next().value === h].join();
+var uncalled = function* () { var m = 1; var q = function () { return m; }; yield q; yield 2; };`,
+        true,
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+
+  it(
     "a per-iteration let captured in a generator body refuses by name: the generator's call is the abort",
     async () => {
       const program = `var fs = [];

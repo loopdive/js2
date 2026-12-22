@@ -439,6 +439,7 @@ export function dynamicStoreOperand(
     | "conversion operand"
     | "array element"
     | "iterable"
+    | "yield"
     | "host entry argument",
 ): IrValueId {
   const carried = carrierOperand(value, source, cx);

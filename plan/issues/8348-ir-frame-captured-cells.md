@@ -16,6 +16,10 @@ goal: ir-full-coverage
 sprint: current
 related: [8123, 8190, 8038, 7874]
 loc-budget-allow:
+  - src/ir/from-ast.ts
+  # 2026-12-22 (#8348, review): +5 lines in `lowerYield`, which coerced a closure operand to `externref` raw: the
+  # frame refusal hid that until a closure could live in a generator body. It now takes the function-value
+  # conversion a store's operand takes (`dynamicStoreOperand`).
   - src/ir/builder.ts
   - src/ir/runtime/verify.ts
   - src/ir/core/nodes.ts
@@ -177,6 +181,17 @@ CI settings (`TEST262_COMPILER_PATH=ir`, standalone, honest oracle), pool 2.
   taken out of `tests/issue-8123-ir-dstr-generators.test.ts` and `tests/issue-8124-ir-generator-methods.test.ts`.
   `tests/issue-8130-ir-generator-function-prototype.test.ts` has one row that fails on the base too (a `for-in` over
   a generator function no longer aborts and answers what node answers); not touched here.
+
+### Review of PR 8418 (lane-classes, 2026-12-22)
+
+- `yield f` of a closure over a captured cell was a whole-program compile error (`coerce.to_externref of a value of
+  type closure`): `lowerYield` coerced the operand raw, and on main the frame refusal stopped the body before the
+  legalization saw it. `lowerYield` now converts a closure as a store's operand is converted; the program is in the
+  test file, with the yielded function's identity.
+- The same class remains for one shape, and is not fixed here: `throw f` of a closure-typed local. In a generator
+  whose body this change now admits it is a refusal of the program by name at compile time, where main had the
+  generator's abort body. A plain function with `throw f` does not compile on main either (`js.closure.call:1 needs
+  runtime function materialization`): the throw operand needs the function-value conversion on every path.
 
 ### Remaining
 
