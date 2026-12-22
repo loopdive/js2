@@ -194,7 +194,7 @@ log = log * 10 + 3;
       );
       await expectRefusal(nsRun("mid.mjs", "return ns.f() + n;"), ambiguous, /resolves to no binding \(ambiguous\)/);
       const named = `import { x } from "./mid.mjs";\nexport function run(n) { return x + n; }`;
-      await expectRefusal(named, ambiguous, /import of x names conflicting `export \*` bindings/);
+      await expectRefusal(named, ambiguous, /import of x resolves to no binding \(ambiguous\)/);
     });
 
     it("a namespace member that resolves to no binding: missing through a star cycle, or a namespace binding", async () => {
