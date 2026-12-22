@@ -1,7 +1,8 @@
 ---
 id: 8381
 title: "The linear backend lowers a neutral program: strings on both backends"
-status: in-progress
+status: done
+completed: 2026-12-22
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
@@ -79,7 +80,10 @@ New directory and boundary layer `src/backend/linear/` (`backend-linear`; it may
 `tests/issue-8381-linear-neutral-program.test.ts` compiles one source for both backends and compares the answers: string
 literals, `===`, `!==`, `.length`, string parameters and results, conditions and `switch`. The same file runs
 hand-written neutral programs on both: ropes 41 levels deep are flattened and compared, and every object operation answers
-and traps alike (null, an index outside, a wrong cast).
+and traps alike (null, an index outside, a wrong cast). Linear memory refuses two forms WasmGC accepts: a copy from a
+sequence of addresses into one of values, and a branch table that carries a value.
+
+One difference is open: WasmGC takes two declarations of one structure for one type, linear memory does not yet (#8405).
 
 | Program | WasmGC | linear |
 |---|---|---|

@@ -96,7 +96,7 @@ export class ObjectLowering {
         this.#toAddress(stack.pop());
         this.popAs(stack, I32);
         this.#toAddress(stack.pop());
-        return stack.emit([call(heap.copy(instr.to))]);
+        return stack.emit([call(heap.copy(instr.to, instr.from))]);
       case "object.null": {
         const type: ValType = instr.type === undefined ? ANY_OBJECT : { kind: "ref_null", typeIdx: instr.type };
         return this.#produce(stack, [this.#types.isValue(type) ? i64(JS_NULL) : i32(0)], type);
@@ -110,7 +110,7 @@ export class ObjectLowering {
       case "object.same":
         return this.#compare(stack);
       case "object.is":
-        return this.#produce(stack, this.#test(stack.pop().type, instr.type), I32);
+        return this.#produce(stack, this.#test(this.#popTested(instr.type, stack), instr.type), I32);
       case "object.as":
         return this.#cast(instr.type, stack);
       case "value.to_object":
@@ -125,6 +125,11 @@ export class ObjectLowering {
   #produce(stack: OperandStack, code: readonly Instr[], type: ValType): void {
     stack.emit(code);
     stack.push(type);
+  }
+  /** The type an element of the sequence has outside of it. */
+  #element(type: number): ValType {
+    const { element } = this.#types.sequence(type);
+    return element.kind === "i8" || element.kind === "i16" ? I32 : element;
   }
   #field({ type, field }: { readonly type: number; readonly field: number }) {
     return this.#module.layouts.record(type).fields[field]!;
@@ -160,6 +165,12 @@ export class ObjectLowering {
     this.#produce(stack, [op(asValues ? "i64.eq" : "i32.eq")], I32);
   }
 
+  /** Pop the operand of a test or a cast. One for a string looks at the tag, so its operand gets one. */
+  #popTested(type: number, stack: OperandStack): ValType {
+    const operand = stack.pop();
+    if (this.#types.isValue(reference(type))) this.convert(operand, ANY_OBJECT);
+    return operand.type;
+  }
   /** `[reference of type `from`] -> [i32]`, false for null. */
   #test(from: ValType, type: number): Instr[] {
     if (this.#types.isValue(from)) return this.#module.tests.value(type, this.#locals.scratch("i64"));
@@ -167,7 +178,7 @@ export class ObjectLowering {
   }
 
   #cast(type: number, stack: OperandStack): void {
-    const { type: from } = stack.pop();
+    const from = this.#popTested(type, stack);
     const target = reference(type);
     const held = this.#locals.scratch(this.#kind(from), 1);
     const unboxed = this.#types.isValue(from) && !this.#types.isValue(target);
@@ -178,14 +189,13 @@ export class ObjectLowering {
   /** Each element is stored as soon as it is computed, so the sequence is allocated behind the first of them. */
   #fixedSequence(type: number, length: number, stack: OperandStack): void {
     const { elements, elementSize } = this.#module.layouts.sequence(type);
-    const { element } = this.#types.sequence(type);
+    const element = this.#element(type);
     const sequence = this.#locals.fresh("i32");
     const allocate = [i32(length), call(this.#module.heap.sequence(type)), set(sequence)];
-    const stored: ValType = element.kind === "i8" || element.kind === "i16" ? I32 : element;
-    const value = this.#locals.scratch(this.#kind(stored), 2);
+    const value = this.#locals.scratch(this.#kind(element), 2);
     for (let index = length - 1; index >= 0; index--) {
       const operand = stack.pop();
-      this.convert(operand, stored);
+      this.convert(operand, element);
       const at = { ...elements, offset: elements.offset + index * elementSize };
       operand.behind.push(set(value), ...(index ? [] : allocate), get(sequence), get(value), ...store(at));
     }
@@ -213,20 +223,18 @@ export class ObjectLowering {
   }
 
   #readElement(type: number, stack: OperandStack): void {
-    const { element } = this.#types.sequence(type);
     this.popAs(stack, I32);
     this.#toAddress(stack.pop());
     const read = [...this.#elementBase(type), ...load(this.#module.layouts.sequence(type).elements)];
-    this.#produce(stack, read, element.kind === "i8" || element.kind === "i16" ? I32 : element);
+    this.#produce(stack, read, this.#element(type));
   }
 
   #writeElement(type: number, stack: OperandStack): void {
-    const { element } = this.#types.sequence(type);
-    const stored: ValType = element.kind === "i8" || element.kind === "i16" ? I32 : element;
-    this.popAs(stack, stored);
+    const element = this.#element(type);
+    this.popAs(stack, element);
     this.popAs(stack, I32);
     this.#toAddress(stack.pop());
-    const value = this.#locals.scratch(this.#kind(stored), 2);
+    const value = this.#locals.scratch(this.#kind(element), 2);
     const { elements } = this.#module.layouts.sequence(type);
     stack.emit([set(value), ...this.#elementBase(type), get(value), ...store(elements)]);
   }

@@ -180,7 +180,7 @@ function buildRopes(tx: PhysicalModuleReservations, module: WasmModule): void {
     ] as Instr[],
   });
   tx.fillFunction(literal, { locals: [], body: ab });
-  module.recordRoles = stringRecordRoles(layout);
+  module.neutral = { recordRoles: stringRecordRoles(layout) };
 }
 
 describe("#8381 the string runtime on both backends", () => {
@@ -205,7 +205,10 @@ describe("#8381 the string runtime on both backends", () => {
   });
 });
 
-/** A program of its own types, with one exported function `[i32] -> [i32]` per body. */
+/**
+ * A program of its own types, with one exported function `[i32] -> [i32]` per body. Each has a local for an object
+ * (1), a `base` (2) and a `shorts` (3).
+ */
 function runBodies(backend: Backend, bodies: (types: Types) => Record<string, NeutralInstr[]>): Exports {
   return run(backend, (tx) => {
     const x = { name: "x", type: I32, mutable: true };
@@ -217,7 +220,12 @@ function runBodies(backend: Backend, bodies: (types: Types) => Record<string, Ne
         superTypeIdx: base.typeIndex,
         fields: [x, { name: "own", type, mutable: true }],
       }).typeIndex;
+    const either = nullable(base.typeIndex);
+    const pair = tx.reserveFunction("pair", "pair", { params: [I32], results: [either, either] });
+    const held = tx.reserveGlobal("held", "held", { kind: "anyref" }, true);
     const types: Types = {
+      pair: pair.handle,
+      held: 0,
       base: base.typeIndex,
       left: sub("left", { kind: "f64" }),
       right: sub("right", { kind: "ref_null", typeIdx: base.typeIndex }),
@@ -231,19 +239,32 @@ function runBodies(backend: Backend, bodies: (types: Types) => Record<string, Ne
       body,
       reserved: tx.reserveFunction(name, name, { params: [I32], results: [I32] }),
     }));
+    const locals = [{ kind: "anyref" } as const, nullable(types.base), nullable(types.shorts)];
     tx.freezeReservations();
+    tx.fillGlobal(held, [{ op: "object.null" }]);
+    tx.fillFunction(pair, {
+      locals: [],
+      body: [{ op: "object.null", type: types.base }, INPUT, { op: "record.new", type: types.base }],
+    });
     for (const { name, body, reserved } of functions) {
       tx.defineExport(`export:${name}`, name, reserved);
-      tx.fillFunction(reserved, { locals: [], body });
+      tx.fillFunction(reserved, { locals: locals.map((type, index) => ({ name: `l${index}`, type })), body });
     }
   });
 }
-type Types = Record<"base" | "left" | "right" | "shorts" | "values", number>;
+type Types = Record<"base" | "left" | "right" | "shorts" | "values" | "pair" | "held", number>;
+const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
 const constant = (value: number): NeutralInstr => ({ op: "i32.const", value });
 const INPUT: NeutralInstr = { op: "local.get", index: 0 };
 
 describe("#8381 object operations answer and trap alike", () => {
-  const programs = ({ base, left, right, shorts, values }: Types): Record<string, NeutralInstr[]> => {
+  const programs = ({ base, left, right, shorts, values, pair, held }: Types): Record<string, NeutralInstr[]> => {
+    const newBase: NeutralInstr[] = [INPUT, { op: "record.new", type: base }];
+    const local = (index: number, op: "local.get" | "local.set" | "local.tee" = "local.get"): NeutralInstr => ({
+      op,
+      index,
+    });
+    const readBase: NeutralInstr = { op: "record.get", type: base, field: 0 };
     const newLeft: NeutralInstr[] = [INPUT, { op: "f64.const", value: 1.5 }, { op: "record.new", type: left }];
     const newRight: NeutralInstr[] = [INPUT, { op: "object.null", type: base }, { op: "record.new", type: right }];
     const threeShorts: NeutralInstr[] = [
@@ -252,10 +273,11 @@ describe("#8381 object operations answer and trap alike", () => {
       constant(7),
       { op: "sequence.new_fixed", type: shorts, length: 3 },
     ];
-    const choose = (then: NeutralInstr[], otherwise: NeutralInstr[]): NeutralInstr[] => [
-      INPUT,
-      { op: "if", blockType: { kind: "val", type: { kind: "anyref" } }, then, else: otherwise },
-    ];
+    const choose = (
+      then: NeutralInstr[],
+      otherwise: NeutralInstr[],
+      type: ValType = { kind: "anyref" },
+    ): NeutralInstr[] => [INPUT, { op: "if", blockType: { kind: "val", type }, then, else: otherwise }];
     return {
       inherited: [...newLeft, { op: "record.get", type: base, field: 0 }],
       wrongCast: [
@@ -290,6 +312,77 @@ describe("#8381 object operations answer and trap alike", () => {
         { op: "sequence.copy", to: shorts, from: shorts },
         constant(1),
       ],
+      copySource: [
+        constant(4),
+        { op: "sequence.new_default", type: shorts },
+        constant(0),
+        ...threeShorts,
+        INPUT,
+        constant(2),
+        { op: "sequence.copy", to: shorts, from: shorts },
+        constant(1),
+      ],
+      writesField: [
+        ...newBase,
+        local(2, "local.tee"),
+        constant(9),
+        { op: "record.set", type: base, field: 0 },
+        local(2),
+        readBase,
+      ],
+      writesNull: [
+        { op: "object.null", type: base },
+        constant(9),
+        { op: "record.set", type: base, field: 0 },
+        constant(1),
+      ],
+      writesElement: [
+        ...threeShorts,
+        local(3, "local.tee"),
+        INPUT,
+        constant(70_000),
+        { op: "sequence.set", type: shorts },
+        local(3),
+        INPUT,
+        { op: "sequence.get_unsigned", type: shorts },
+      ],
+      same: [...newBase, local(2, "local.tee"), ...choose([local(2)], newBase, nullable(base)), { op: "object.same" }],
+      nonNull: [...choose(newBase, [{ op: "object.null" }]), { op: "object.non_null" }, { op: "drop" }, constant(1)],
+      throughValue: [
+        ...newBase,
+        { op: "value.from_object" },
+        { op: "value.to_object" },
+        { op: "object.as", type: base },
+        readBase,
+      ],
+      localStartsNull: [local(1), { op: "object.is_null" }],
+      branchCarries: [
+        {
+          op: "block",
+          blockType: { kind: "val", type: { kind: "anyref" } },
+          body: [...newBase, INPUT, { op: "br_if", depth: 0 }, { op: "drop" }, { op: "object.null" }],
+        },
+        { op: "object.is", type: base },
+      ],
+      selects: [constant(7), constant(8), INPUT, { op: "select" }],
+      global: [
+        { op: "global.get", index: held },
+        { op: "object.is_null" },
+        ...newBase,
+        { op: "global.set", index: held },
+        { op: "global.get", index: held },
+        { op: "object.as", type: base },
+        readBase,
+        { op: "i32.add" },
+      ],
+      severalResults: [
+        INPUT,
+        { op: "call", funcIdx: pair },
+        { op: "sequence.new_fixed", type: values, length: 2 },
+        INPUT,
+        { op: "sequence.get", type: values },
+        { op: "object.is_null" },
+      ],
     };
   };
   const inputs = [0, 1, 2, 3, -1];
@@ -312,7 +405,151 @@ describe("#8381 object operations answer and trap alike", () => {
       length: [0, 1, 2, 3, "trap"],
       defaultIsNull: [1, 1, 1, "trap", "trap"],
       copy: [1, 1, 1, "trap", "trap"],
+      copySource: [1, 1, "trap", "trap", "trap"],
+      writesField: Array(5).fill(9),
+      writesNull: Array(5).fill("trap"),
+      writesElement: [4464, 4464, 4464, "trap", "trap"],
+      same: [0, 1, 1, 1, 1],
+      nonNull: ["trap", 1, 1, 1, 1],
+      throughValue: inputs,
+      localStartsNull: Array(5).fill(1),
+      branchCarries: [0, 1, 1, 1, 1],
+      selects: [8, 7, 7, 7, 7],
+      global: [1, 1, 2, 3, -1],
+      severalResults: [1, 0, "trap", "trap", "trap"],
     });
+  });
+
+  /** A program of one exported function without parameters that answers an i32. */
+  const single = (
+    backend: Backend,
+    write: (tx: PhysicalModuleReservations) => NeutralInstr[],
+  ): number | bigint | "trap" => {
+    const { f } = run(backend, (tx) => {
+      const body = write(tx);
+      const reserved = tx.reserveFunction("f", "f", { params: [], results: [I32] });
+      tx.freezeReservations();
+      tx.defineExport("export:f", "f", reserved);
+      tx.fillFunction(reserved, { locals: [], body });
+    });
+    return outcome(() => f!());
+  };
+  it.each(BACKENDS)("when nothing is allocated, and when no type is declared: %s", (backend) => {
+    const reads = single(backend, (tx) => {
+      const fields = [{ name: "x", type: I32, mutable: true }];
+      const { typeIndex: type } = tx.reserveType("box", { kind: "struct", name: "box", fields });
+      return [
+        { op: "object.null", type },
+        { op: "record.get", type, field: 0 },
+      ];
+    });
+    expect(reads).toBe("trap");
+    expect(single(backend, () => [{ op: "object.null" }, { op: "object.is_null" }])).toBe(1);
+  });
+
+  it("or is refused by linear memory: a copy from addresses to values, a branch table with a value", () => {
+    const copy = (tx: PhysicalModuleReservations): NeutralInstr[] => {
+      const array = (name: string, element: ValType) =>
+        tx.reserveType(name, { kind: "array", name, element, mutable: true }).typeIndex;
+      const values = array("values", { kind: "anyref" });
+      const nested = array("nested", nullable(values));
+      const empty = (type: number): NeutralInstr[] => [constant(0), { op: "sequence.new_default", type }];
+      const from: NeutralInstr[] = [...empty(nested), constant(0), constant(0)];
+      return [...empty(values), constant(0), ...from, { op: "sequence.copy", to: values, from: nested }, constant(1)];
+    };
+    expect(single("wasmgc", copy)).toBe(1);
+    expect(() => single("linear", copy)).toThrow(/copy from addresses to values/);
+    const branch = (): NeutralInstr[] => [
+      { op: "object.null" },
+      { op: "drop" },
+      {
+        op: "block",
+        blockType: { kind: "val", type: I32 },
+        body: [constant(7), constant(0), { op: "br_table", targets: [], defaultDepth: 0 }],
+      },
+    ];
+    expect(single("wasmgc", branch)).toBe(7);
+    expect(() => single("linear", branch)).toThrow(/branch table carries a value/);
+  });
+});
+
+/** The string types with the roles a backend lays them out by. */
+describe("#8381 string types", () => {
+  const reserveStrings = (tx: PhysicalModuleReservations, start = "off") => {
+    const field = (name: string, type: ValType) => ({ name, type, mutable: true });
+    const type = (name: string, fields: ReturnType<typeof field>[], superTypeIdx = -1) =>
+      tx.reserveType(name, { kind: "struct", name, superTypeIdx, fields }).typeIndex;
+    const units = (name: string) =>
+      tx.reserveType(name, { kind: "array", name, element: { kind: "i16" }, mutable: true }).typeIndex;
+    const string = type("string", [field("len", I32)]);
+    const data = units("data");
+    const slice = [field(start, I32), field("data", { kind: "ref", typeIdx: data })];
+    const flat = type("flat", [field("len", I32), ...slice], string);
+    return { string, data, flat, plain: units("plain"), type, field };
+  };
+  type Strings = ReturnType<typeof reserveStrings>;
+  const runStrings = (backend: Backend, write: (types: Strings) => NeutralInstr[], start?: string) =>
+    run(backend, (tx, module) => {
+      const types = reserveStrings(tx, start);
+      const { string, flat, data } = types;
+      const body = write(types);
+      const f = tx.reserveFunction("f", "f", { params: [I32], results: [I32] });
+      tx.freezeReservations();
+      tx.defineExport("export:f", "f", f);
+      tx.fillFunction(f, { locals: [{ name: "units", type: nullable(data) }], body });
+      module.neutral = {
+        recordRoles: new Map([
+          [string, "string"],
+          [flat, "flat-string"],
+          [data, "string-data"],
+        ]),
+      };
+    }).f!;
+  const three = (type: number): NeutralInstr[] => [
+    ...[65, 66, 67].map(constant),
+    { op: "sequence.new_fixed", type, length: 3 },
+  ];
+  const UNITS = 1;
+
+  it.each(BACKENDS)("take characters from a plain sequence, and cast to the type of all strings: %s", (backend) => {
+    const copied = runStrings(backend, ({ data, plain }) => [
+      constant(3),
+      { op: "sequence.new_default", type: data },
+      { op: "local.tee", index: UNITS },
+      constant(0),
+      ...three(plain),
+      constant(0),
+      constant(3),
+      { op: "sequence.copy", to: data, from: plain },
+      { op: "local.get", index: UNITS },
+      INPUT,
+      { op: "sequence.get_unsigned", type: data },
+    ]);
+    expect([0, 1, 2].map((n) => copied(n))).toEqual([65, 66, 67]);
+    const start = runStrings(backend, ({ string, data, flat }) => [
+      INPUT,
+      constant(5),
+      ...three(data),
+      { op: "record.new", type: flat },
+      { op: "object.as", type: string },
+      { op: "object.as", type: flat },
+      { op: "record.get", type: flat, field: 1 },
+    ]);
+    expect(start(1)).toBe(5);
+  });
+
+  it("need a role in every form, and the fields of their role", () => {
+    const answer: NeutralInstr[] = [constant(1)];
+    const another = ({ type, field, string }: Strings): NeutralInstr[] => {
+      type("another", [field("len", I32), field("x", { kind: "f64" })], string);
+      return answer;
+    };
+    expect(() => runStrings("linear", another)).toThrow(/string type \d+ has no role/);
+    const slice = ({ flat }: Strings): NeutralInstr[] => [
+      { op: "object.null", type: flat },
+      { op: "record.get", type: flat, field: 1 },
+    ];
+    expect(() => runStrings("linear", slice, "start")).toThrow(/flat-string has no field off/);
   });
 });
 

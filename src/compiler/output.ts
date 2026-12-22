@@ -301,7 +301,7 @@ export interface ObjectCompileResult {
  * (#8381) A program its backend lowers itself keeps the types as declared: they say where null cannot occur.
  */
 function widenNonDefaultableTypes(mod: WasmModule): void {
-  if (mod.recordRoles) return;
+  if (mod.neutral) return;
   function widenValType(t: ValType): ValType {
     return t.kind === "ref" ? { kind: "ref_null", typeIdx: t.typeIdx } : t;
   }

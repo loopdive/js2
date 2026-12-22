@@ -37,11 +37,6 @@ export class Heap {
     this.#firstFree = firstFree;
   }
 
-  /** Whether the program allocates at run time. */
-  get used(): boolean {
-    return this.#allocate !== undefined;
-  }
-
   #helper(name: string, params: ValType[], results: ValType[], locals: ValType[], body: () => Instr[]): number {
     let index = this.#helpers.get(name);
     if (index === undefined) {
@@ -100,16 +95,18 @@ export class Heap {
   }
 
   /** `[target, targetStart, source, sourceStart, count] -> []`; the ranges may overlap. */
-  copy(type: number): number {
-    const layout = this.#layouts.sequence(type);
+  copy(to: number, from: number): number {
+    const layouts = { to: this.#layouts.sequence(to), from: this.#layouts.sequence(from) };
+    if (layouts.to.elements.storage !== layouts.from.elements.storage)
+      throw new Error("linear backend: a copy from addresses to values is not supported");
     const [target, targetStart, source, sourceStart, count] = [0, 1, 2, 3, 4];
-    return this.#helper(`__copy_${type}`, [I32, I32, I32, I32, I32], [], [], () => [
-      ...checkRange(target, targetStart, count, layout),
-      ...checkRange(source, sourceStart, count, layout),
-      ...elementAddress(target, targetStart, layout),
-      ...elementAddress(source, sourceStart, layout),
+    return this.#helper(`__copy_${to}_${from}`, [I32, I32, I32, I32, I32], [], [], () => [
+      ...checkRange(target, targetStart, count, layouts.to),
+      ...checkRange(source, sourceStart, count, layouts.from),
+      ...elementAddress(target, targetStart, layouts.to),
+      ...elementAddress(source, sourceStart, layouts.from),
       get(count),
-      i32(layout.elementSize),
+      i32(layouts.to.elementSize),
       op("i32.mul"),
       op("memory.copy"),
     ]);

@@ -8,7 +8,7 @@ import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { NestedInstr, NeutralInstr, ObjectOperation, PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
-import { call, I32, i64, set } from "./emit.js";
+import { call, get, I32, i64, set } from "./emit.js";
 import { type CoreKind, ObjectLowering, type ObjectModule, type ScratchLocals } from "./object-lowering.js";
 import { OperandStack } from "./operand-stack.js";
 
@@ -32,7 +32,7 @@ export interface NeutralBody {
 
 /** The declared types a branch to a label carries. */
 type Label = readonly ValType[];
-const isObjectOperation = (instr: NeutralInstr): instr is ObjectOperation =>
+export const isObjectOperation = (instr: NeutralInstr): instr is ObjectOperation =>
   /^(?:record|sequence|object|value)\./.test(instr.op);
 const isNested = (instr: NeutralInstr): instr is NestedInstr =>
   instr.op === "block" || instr.op === "loop" || instr.op === "if";
@@ -189,12 +189,23 @@ class FunctionLowering implements ScratchLocals {
         const { index, signature } = this.#module.callee(instr.funcIdx);
         this.#popAll(stack, signature.params);
         stack.emit([call(index)]);
-        for (const type of signature.results) stack.push(type);
+        this.#pushResults(signature.results, stack);
         return true;
       }
       default:
         return this.#exit(instr, stack);
     }
+  }
+
+  /** Several results go through locals, because only the last of them has its producer directly before it. */
+  #pushResults(results: Label, stack: OperandStack): void {
+    if (results.length === 1) return stack.push(results[0]!);
+    const held = results.map((type) => this.fresh(this.#module.types.carrier(type).kind as CoreKind));
+    stack.emit([...held].reverse().map(set));
+    results.forEach((type, index) => {
+      stack.emit([get(held[index]!)]);
+      stack.push(type);
+    });
   }
 
   /** A branch, a return or a trap. Only a conditional branch goes on. */
@@ -212,7 +223,8 @@ class FunctionLowering implements ScratchLocals {
         break;
       case "br_table":
         this.#objects.popAs(stack, I32);
-        this.#popAll(stack, this.#label(instr.defaultDepth));
+        // One value cannot get the carrier of each label it may go to.
+        if (this.#label(instr.defaultDepth).length) throw new Error("linear backend: a branch table carries a value");
         break;
       case "return":
         this.#popAll(stack, this.#fn.signature.results);

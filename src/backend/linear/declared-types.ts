@@ -32,6 +32,12 @@ export class DeclaredTypes {
     });
     this.#roles = roles;
     this.#number();
+    // Only the tag tells the forms of a string apart, so each form needs a role that gives it one.
+    const formless = this.objects().find((type) => {
+      const parent = this.parent(type);
+      return !this.role(type) && parent !== undefined && this.role(parent) === "string";
+    });
+    if (formless !== undefined) fail(`string type ${formless} has no role`);
   }
 
   #number(): void {
