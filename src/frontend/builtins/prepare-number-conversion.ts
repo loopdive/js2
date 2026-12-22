@@ -102,10 +102,10 @@ export function prepareNumberConversionResolver(
 export function prepareConversionResolvers(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
+  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
   pristine: Pristine,
 ) {
-  const statements = sourceFiles.flatMap((source) => [...source.statements]);
-  const plan = (name: ConversionName) => ambientConversionCalls(checker, sourceFiles, statements, name, pristine);
+  const plan = (name: ConversionName) => ambientConversionCalls(checker, sourceFiles, declaration, name, pristine);
   const stringCall = plan("String");
   const calls = {
     preparedNumberCall: plan("Number"),

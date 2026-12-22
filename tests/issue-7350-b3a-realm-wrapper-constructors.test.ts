@@ -313,7 +313,7 @@ function admitsCall(source: string, name: "String" | "Number" | "Boolean"): bool
   };
   visit(run);
   const pristine = pristineBuiltinGlobal(ast.checker, ast.sourceFiles);
-  const plans = prepareConversionResolvers(ast.checker, ast.sourceFiles, pristine);
+  const plans = prepareConversionResolvers(ast.checker, ast.sourceFiles, run, pristine);
   if (name === "String") return plans.isAmbientStringBinding(call!.expression as ts.Identifier);
   return (name === "Number" ? plans.preparedNumberCall : plans.preparedBooleanCall)(call!);
 }

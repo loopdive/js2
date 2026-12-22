@@ -362,10 +362,22 @@ export function exportCarrierProjection(
   return nativeDynamicLane(policy) && !wit ? "standalone-native" : undefined;
 }
 
+/** The program's direct calls of the built-in conversions. */
+const programConversions = (
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  isPristineGlobal: (id: ts.Identifier) => boolean,
+) =>
+  prepareConversionResolvers(
+    checker,
+    sourceFiles,
+    sourceFiles.flatMap((file) => [...file.statements]),
+    isPristineGlobal,
+  );
+
 /** (#7354 H) The dynamic-value contracts of one program's sources, over its provenance. */
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
-  /** The program's direct calls of the built-in conversions. */
-  readonly conversions: ReturnType<typeof prepareConversionResolvers>;
+  readonly conversions: ReturnType<typeof programConversions>;
   readonly toPrimitiveOwner?: IrUnitId;
   readonly evalGlobalNames: ReadonlySet<string>;
   readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
@@ -582,7 +594,7 @@ export function programDynamicContracts(
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
   };
-  const conversions = prepareConversionResolvers(checker, sourceFiles, globals.isPristineGlobal);
+  const conversions = programConversions(checker, sourceFiles, globals.isPristineGlobal);
   const sourceGoal = planSourceGoal(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
   let isolated: boolean | undefined;
   const isolatedSymbolBinding = (node: ts.Identifier): boolean =>
