@@ -296,6 +296,8 @@ const thisValueKinds = (b: ChainBuilders, call: ConversionCall): readonly Carrie
 /** A conversion method the realm holds: the catalog ids of its function objects, and its test at a call. */
 export interface ConversionMethod {
   readonly ids: readonly string[];
+  /** (#8455) Its name where `ids` varies with the program (`BuiltinRung.key`). */
+  readonly key?: string;
   readonly test: (b: BuiltinMethodBuilders, call: ConversionCall) => BuiltinMethodTest;
 }
 
@@ -323,6 +325,7 @@ export function conversionMethods(program: LegalizationProgram, name: string): C
       ? [
           {
             ids: wrappers.map((wrapper) => wrapperMethodId(wrapper, name)),
+            key: `wrapper.${name}`,
             test: (b: BuiltinMethodBuilders, { instr, method, receiver, radix }: ConversionCall) =>
               wrapperMethodTest(b, instr, program, name, method, receiver, radix),
           },

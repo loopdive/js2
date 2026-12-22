@@ -5,8 +5,9 @@
 // The answers are checked against node in a fresh realm (tests/helpers/prepared-node-agreement.ts); the sharing is
 // read from the emitted module.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/test262/test262-prepared-entry.js";
-import { agreesWithNode, freshRealmOut, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
+import { compileAfterRpc, compileMultiAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { agreesWithNode, freshRealmOut, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
@@ -19,8 +20,7 @@ const holding = (builtins: readonly string[]): string =>
 var out = String(held[0]([]));`;
 
 async function emitted(source: string) {
-  await yieldToRpc();
-  const result = await compile(source, { ...runnerOptions(), emitWat: true });
+  const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const wat = result.wat!;
   const caller = watFunction(wat, CALLER);
@@ -78,6 +78,43 @@ var out = "<" + S() + S(undefined) + N() + N("7") + ">" + map.call(["1", "2"], N
       expect(many.called).toEqual(many.functions);
       // An identity test and a call per built-in; each of the six algorithms is longer.
       expect(many.lines - few.lines).toBeLessThan(40 * added.length);
+    },
+    SLOW,
+  );
+
+  it(
+    "has a name that does not depend on what else the program holds",
+    async () => {
+      const sharedOf = (...wrappers: string[]) => {
+        const methods = wrappers.map((name) => `${name}.prototype.valueOf`).join(", ");
+        return emitted(`var out = "", held = [${methods}];\nout += held[0].call(${wrappers[0]}("1"));`);
+      };
+      const shared = (await sharedOf("Number")).functions;
+      expect(shared).toContain(`${SHARED}wrapper.valueOf`);
+      expect((await sharedOf("String", "Number")).functions).toEqual(shared);
+      expect((await sharedOf("Number", "Boolean", "String")).functions).toEqual(shared);
+    },
+    SLOW,
+  );
+
+  it(
+    "works in a module whose importing entry has no top-level code",
+    async () => {
+      const files = (expected: number) => ({
+        "./entry.js": 'export { v } from "./lib.js";',
+        "./lib.js": `var held = { m: Math.max };
+function pick(o) { return o.m; }
+var f = pick(held);
+export var v = f(3, 9);
+if (v !== ${expected}) throw new Error("other answer");`,
+      });
+      const run = async (expected: number) => {
+        const result = await compileMultiAfterRpc(files(expected), "./entry.js", preparedOptions());
+        expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+        return () => instantiatePreparedArtifact(result);
+      };
+      expect(await run(9)).not.toThrow();
+      expect(await run(3)).toThrow();
     },
     SLOW,
   );
