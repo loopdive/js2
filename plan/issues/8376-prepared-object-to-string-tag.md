@@ -1,9 +1,10 @@
 ---
 id: 8376
 title: "Object.prototype.toString reads @@toStringTag with the ordinary [[Get]]"
-status: in-progress
+status: done
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
@@ -57,7 +58,7 @@ deleted tag of `JSON`, `Math` or `Reflect`, and a tag set on `Function.prototype
 
 Measured on 2026-12-22 against main 6e0105ee74 (which has #8350), comparing the compiled program's answer with node's: of
 110 small programs 90 agree (28 before) and none got worse; five of them gave a wrong answer before without an abort. The
-test262 run before and after and the comparison of the JS-environment output are still open.
+pull request has the test262 run before and after and the comparison of the JS-environment output.
 
 Not part of this:
 
