@@ -33,6 +33,10 @@ note("tag", function () { return tag.call(new SharedArrayBuffer(1)); });
 note("proto", function () {
   return Object.getPrototypeOf(new SharedArrayBuffer(1)) === SharedArrayBuffer.prototype;
 });
+note("instance", function () {
+  var b = new SharedArrayBuffer(1);
+  return [b instanceof SharedArrayBuffer, b instanceof ArrayBuffer, b.constructor === SharedArrayBuffer].join();
+});
 note("species", function () { return SharedArrayBuffer[Symbol.species] === SharedArrayBuffer; });
 note("isView", function () { return ArrayBuffer.isView(new SharedArrayBuffer(1)); });
 note("slice", function () {
@@ -78,9 +82,6 @@ note("ordinary", function () { var o = { growable: 1 }; return [o.growable, {}.g
   it("views a shared buffer", () =>
     agrees(`
 var b = new SharedArrayBuffer(16);
-note("instance", function () {
-  return [b instanceof SharedArrayBuffer, b instanceof ArrayBuffer, b.constructor === SharedArrayBuffer].join();
-});
 note("view", function () {
   var v = new DataView(b, 4, 8);
   v.setInt32(0, -2, true);
