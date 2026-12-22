@@ -176,7 +176,6 @@ describe("native vector physical resource planning from the complete source fami
       const { program, plan } = prepared();
       const manifest = program.runtime[0]!.prepared.manifest;
       const input: NativeVectorResourceInput = {
-        anchor: plan.anchor,
         functions: program.ir.functions,
         abiEntries: program.abi.entries,
         policy: manifest.policy,

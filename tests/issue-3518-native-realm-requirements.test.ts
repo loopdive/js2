@@ -667,7 +667,6 @@ describe("authenticated supplemental literals and reservation input", () => {
     const program = prepareGetterProgram("export function run(): number { return 2; }", false, "./foreign.ts");
     const projection = program.runtime[0]!;
     const foreign = deriveNativeVectorResourcePlan({
-      anchor: program.inventory.sources.find((row) => row.kind === "entry")!.id,
       functions: program.ir.functions,
       abiEntries: program.abi.entries,
       policy: projection.prepared.manifest.policy,

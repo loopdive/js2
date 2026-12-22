@@ -45,9 +45,10 @@ distinguishes nothing in it.
    `native-string-values.ts`, `native-number-format.ts`, `native-promises.ts`, `native-values.ts`, `native-vectors.ts`,
    `native-string-number.ts`. Fields and parameters that only served the key (`anchor`) go with it. Keys of the program's own
    units and bindings keep their identity: they are the program's.
-2. **Closure wrappers by signature** (`resources/native-closures.ts`). The key is the lowered parameter and result types, the
-   text the walk already uses to find an equal signature. It includes the brand (`boolean`, `symbol`, `bigint`), because a
-   result is boxed by it and Wasm has one type for all of them.
+2. **Closure wrappers by signature** (`resources/native-closures.ts`). The key is the lowered parameter and result types.
+   It includes the brand (`boolean`, `symbol`, `bigint`), because a result is boxed by it and Wasm has one type for all of
+   them. The walk still finds an equal signature without the brand and refuses a program that holds two brands of one
+   signature: a call through a value cannot tell them apart.
 3. **Built-in metadata by the built-in** (same file): the request's `key`, which already is the identity in the cache there.
 4. **Capture structs by wrapper and lowered captures** (`resources/native-source-closures.ts`). Two logical shapes that lower
    to the same fields are one type and are reserved once.
@@ -66,4 +67,27 @@ Not in this issue: a check that equal keys have equal content (digest). It has a
   or capture struct has one key in all of them.
 - The bodies of functions change only by type indices. Size and speed: no measurable change.
 - The ordinary pipeline is byte-identical.
-- Quality: no new module, no second cache; the walk's cache text is the key. Fields without a reader are removed.
+- Quality: no new module, no second cache. Fields without a reader are removed.
+
+## Result
+
+Measured 2026-12-22, branch against main 1fe6d49b9, Prepared standalone path.
+
+| | Before | After |
+|---|---|---|
+| Keys that are the same in all compiles (5 programs, 2 file names each) | 2 of 684 (4 programs, the fifth was refused) | 190 of 375 |
+| 251 test262 files (language, Array, Object, Function, Promise, String, Map; every 83rd) | 169 pass | the same 169, every other verdict the same |
+| Size of the 169 modules | 23.5 MB | 22.1 MB (-6 %) |
+| Compile time of the 169 | 303 s | 301 s |
+| 13 example programs on the ordinary path | | byte-identical |
+| 61 test files that use these modules | 40 tests fail | the same 40 fail |
+
+The keys that still differ are string literals, the program's own units and bindings, and resources only some programs need.
+The size falls because the file name was part of the name of every helper function in the name section.
+
+35 async test262 files were compared too, but the Prepared path refuses all of them before and after, so they show nothing.
+
+Two tests built a second population of closures or vectors on one ledger. The ledger now refuses that by the key, so the tests
+expect the refusal.
+
+A capture struct that two closure shapes share is new: two functions that each hold a function value had a struct each.

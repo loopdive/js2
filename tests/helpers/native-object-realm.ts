@@ -72,7 +72,6 @@ export function publicRealmFoundation(displaced = false, decoded = false, noSour
   const pack = reserveNativeRealmObjectLayouts(tx, "realm-layout", dependencies, plan);
   const f = { module, tx, prefix, requirements, objects, objectPlan, dependencies, plan, pack };
   const vectorPlan = deriveNativeVectorResourcePlan({
-    anchor: deriveNativeValueResourcePlan(program, projection, "native-string").anchor,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,

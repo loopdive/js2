@@ -11,6 +11,7 @@ import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { createClosureCaptureType } from "../../../runtime/wasmgc/values/closure-capture-layouts.js";
 import { CLOSURE_CAPTURE_FIELD_BASE } from "../../../runtime/wasmgc/values/closure-layouts.js";
 import {
+  CLOSURE_ROOT_KEY,
   declareNativeClosureResources,
   instantiateNativeClosureRequirements,
   nativeClosureReservationInventory,
@@ -25,6 +26,7 @@ import {
 } from "./native-vectors.js";
 import { requireNativeStringLiteralTypes, type NativeStringLiteralTypeReservations } from "./native-string-literals.js";
 import type { NativeDeclaredValType } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
+import { declaredTypesKey } from "./native-resource-declarations.js";
 import { requireNativeRefCells, resolveNativeRefCell, type NativeRefCellReservations } from "./native-ref-cells.js";
 import { nativeRefCellScalarInner } from "../../../ir/program/native-ref-cell-requirements.js";
 import type { AllocSiteId } from "../../../ir/core/nodes.js";
@@ -163,6 +165,22 @@ function carrierValue(tx: PhysicalModuleReservations, carriers: NativeSourceClos
   if (!value) fail(`${type.kind} needs its actual native carrier owner`);
   return structuredClone(value);
 }
+/** Carriers in declared form: an issued type by its key, so that equal carriers read alike in every program. */
+function carrierDeclarations(tx: PhysicalModuleReservations, carriers: NativeSourceClosureCarriers) {
+  const issued = [
+    ...(carriers.strings?.types.types ?? []),
+    ...(carriers.refCells?.types.map((row) => row.type) ?? []),
+    ...carriers.vectors.layouts.flatMap((row) => [row.array, row.carrier]),
+  ];
+  const declared = (type: IrType): NativeDeclaredValType => {
+    const value = carrierValue(tx, carriers, type);
+    if (value.kind !== "ref" && value.kind !== "ref_null") return value;
+    const token = issued.find((row) => row.typeIndex === value.typeIdx);
+    if (!token) fail("physical reference is not an issued prerequisite");
+    return { kind: value.kind, typeKey: token.key };
+  };
+  return { issued, declared };
+}
 function signaturePlan(
   tx: PhysicalModuleReservations,
   requirements: NativeSourceClosureRequirements,
@@ -170,22 +188,7 @@ function signaturePlan(
   builtins?: NativeBuiltinFunctionRequestIssuer,
 ) {
   if (requirements.gaps.length) fail(requirements.gaps.map((row) => `${row.unitId}: ${row.detail}`).join("; "));
-  const available = new Map<number, TypeReservation>(
-    [
-      ...(carriers.strings?.types.types ?? []),
-      ...(carriers.refCells?.types.map((row) => row.type) ?? []),
-      ...carriers.vectors.layouts.flatMap((row) => [row.array, row.carrier]),
-    ].map((token) => [token.typeIndex, token]),
-  );
-  const references = new Map<string, TypeReservation>();
-  const declared = (type: IrType): NativeDeclaredValType => {
-    const value = carrierValue(tx, carriers, type);
-    if (value.kind !== "ref" && value.kind !== "ref_null") return value;
-    const token = available.get(value.typeIdx);
-    if (!token) fail("physical reference is not an issued prerequisite");
-    references.set(token.key, token);
-    return { kind: value.kind, typeKey: token.key };
-  };
+  const { issued, declared } = carrierDeclarations(tx, carriers);
   const requests = requirements.signatures.map((row) => ({
     kind: "signature" as const,
     id: row.id,
@@ -194,6 +197,14 @@ function signaturePlan(
     results: row.signature.returnType ? [declared(row.signature.returnType)] : [],
     minimumArgumentCount: row.signature.defaultParamStart ?? row.signature.params.length,
   }));
+  const used = new Set(
+    requests.flatMap((row) =>
+      [...row.params, ...row.results].flatMap((type) => ("typeKey" in type ? [type.typeKey] : [])),
+    ),
+  );
+  const references = new Map<string, TypeReservation>(
+    issued.filter((token) => used.has(token.key)).map((token) => [token.key, token]),
+  );
   if (builtins !== undefined) {
     requireNativeBuiltinFunctionRequestIssuer(tx, builtins);
     for (const token of builtins.referenceTypes) {
@@ -217,14 +228,30 @@ function signaturePlan(
 export function nativeSourceClosureRootRef(closures: NativeClosureReservations | undefined): ValType {
   return { kind: "ref", typeIdx: (closures?.root ?? fail("missing source wrapper root")).typeIndex };
 }
-/** The capture struct of every shape, in logical types: derived before any reservation, checked after. */
-function shapePlan(requirements: NativeSourceClosureRequirements) {
-  return requirements.shapes.map((shape) => ({
-    id: shape.id,
-    key: `${requirements.key}:capture:${shape.id}`,
-    name: `${requirements.key}:${shape.id}`,
-    captures: shape.captures,
-  }));
+/**
+ * The capture struct of every shape, in logical types: derived before any reservation, checked after. The key is what
+ * the struct holds (#8584), so logical shapes with the same carriers share one struct, named after the first of them.
+ */
+function shapePlan(
+  tx: PhysicalModuleReservations,
+  requirements: NativeSourceClosureRequirements,
+  carriers: NativeSourceClosureCarriers,
+  closurePlan: NativeClosureDeclarationPlan | undefined,
+) {
+  const { declared } = carrierDeclarations(tx, carriers);
+  const state = realmStateCarrier(tx, carriers)?.types.state.key ?? "";
+  const names = new Map<string, string>();
+  return requirements.shapes.map((shape) => {
+    const wrapper = closurePlan?.signatures.find((row) => row.requestId === shape.signatureId)?.wrapperKey;
+    if (!wrapper) fail("missing declared wrapper");
+    const captures = shape.captures.map((type) =>
+      type.kind === "closure" ? { kind: "ref" as const, typeKey: CLOSURE_ROOT_KEY } : declared(type),
+    );
+    const key = `closure-capture:${wrapper}:${declaredTypesKey(captures)}:${state}`;
+    const name = names.get(key) ?? `${requirements.key}:${shape.id}`;
+    names.set(key, name);
+    return { id: shape.id, key, name, captures: shape.captures };
+  });
 }
 /** (#8342) A closure-typed capture is carried by the issued root; every other capture by its carrier owner. */
 function captureCarriers(
@@ -251,23 +278,25 @@ export function reserveNativeSourceClosureTypes(
   authenticateCarriers(tx, carriers, requirements);
   const realmState = realmStateCarrier(tx, carriers);
   const { closurePlan, references } = signaturePlan(tx, requirements, carriers, builtins);
-  const plan = shapePlan(requirements);
+  const plan = shapePlan(tx, requirements, carriers, closurePlan);
   // Check the complete connected allocation's keys before consuming any wrapper/capture prefix.
   tx.assertReservationKeysAvailable([
     ...(closurePlan?.declarations.map((row) => row.key) ?? []),
-    ...plan.filter((row) => row.captures.length || realmState).map((row) => row.key),
+    ...new Set(plan.filter((row) => row.captures.length || realmState).map((row) => row.key)),
   ]);
   const closures = closurePlan
     ? reserveNativeClosureResources(tx, instantiateNativeClosureRequirements(tx, closurePlan, references), closurePlan)
     : undefined;
   const shapeTypes = captureCarriers(tx, carriers, closures, plan);
+  const structs = new Map<string, TypeReservation>();
   const shapes = requirements.shapes.map((shape, index) => {
     const description = shapeTypes[index]!;
     const base = closures?.signatures.find((row) => row.id === shape.signatureId)?.binding;
     if (!base) fail("missing declared wrapper");
     const type =
       description.captures.length || realmState
-        ? tx.reserveType(
+        ? (structs.get(description.key) ??
+          tx.reserveType(
             description.key,
             realmState
               ? createRealmSourceClosureType(
@@ -281,8 +310,9 @@ export function reserveNativeSourceClosureTypes(
                   base.type.typeIndex,
                   structuredClone([...description.captures]),
                 ),
-          )
+          ))
         : base.type;
+    structs.set(description.key, type);
     const lowering: IrClosureLowering = Object.freeze({
       structTypeIdx: type.typeIndex,
       funcFieldIdx: 0,
@@ -356,7 +386,12 @@ export function requireNativeSourceClosureTypes(
     nativeClosureReservationInventory(tx, pack.closures, pack.closurePlan);
   } else if (pack.closures !== undefined) fail("unexpected source wrapper population");
   same(
-    captureCarriers(tx, owner.carriers, pack.closures, shapePlan(expectedRequirements)),
+    captureCarriers(
+      tx,
+      owner.carriers,
+      pack.closures,
+      shapePlan(tx, expectedRequirements, owner.carriers, fresh.closurePlan),
+    ),
     owner.shapeTypes,
     "changed capture plan",
   );

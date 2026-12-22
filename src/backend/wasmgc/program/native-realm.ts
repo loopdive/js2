@@ -295,10 +295,7 @@ const owners = new WeakMap<NativeRealmReservations, Owner>();
 /** A vector description is data; its association comes from the authenticated selected program. */
 function assertFoundationVectors(input: NativeStringValueReservationInput, plan: NativeVectorResourcePlan): void {
   const { program, projection } = input.demands;
-  const anchor = program.inventory.sources.find((row) => row.kind === "entry");
-  if (!anchor) fail("missing vector entry anchor");
   const expected = deriveNativeVectorResourcePlan({
-    anchor: anchor.id,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,

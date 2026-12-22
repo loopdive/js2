@@ -67,8 +67,8 @@ describe("fresh closure coordinate batch authentication", () => {
         ...pack.metadata.map((row) => row.binding.type),
       ]),
     ];
-    expect(expected).toHaveLength(4);
-    expect(pack.signatures[0]!.binding.type).toBe(pack.root);
+    expect(expected).toHaveLength(5);
+    expect(pack.signatures[0]!.binding.type.object).toMatchObject({ superTypeIdx: pack.root.typeIndex });
     expect(pack.signatures[0]!.binding.type).toBe(pack.signatures[1]!.binding.type);
     tx.freezeReservations();
     const batch = tx.physicalIndices.bind(tx);

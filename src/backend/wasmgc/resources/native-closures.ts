@@ -18,6 +18,7 @@ import type {
 import {
   freezeNativeResourceRecipe,
   preflightNativeResourceRecipe,
+  declaredTypesKey,
   instantiateNativeDeclaredValType,
   instantiateNativeDeclaredType,
   instantiateNativeDeclaredSignature,
@@ -75,6 +76,9 @@ export interface NativeClosureDeclarationPlan extends NativeResourceRecipe {
   readonly resultingClosureCounter: number;
 }
 
+/** The parent of every wrapper: a type of its own, so no program's first signature decides what it means (#8584). */
+export const CLOSURE_ROOT_KEY = "closure-root";
+
 export function declareNativeClosureResources(
   requirements: NativeClosureDeclarationRequirements,
 ): NativeClosureDeclarationPlan {
@@ -104,8 +108,7 @@ function walkClosureDeclarations(requirements: NativeClosureDeclarationRequireme
     { request: NativeClosureDeclaredSignatureRequest; cacheKey: string; wrapperKey: string }
   >();
   const metaCache = new Map<string, { request: NativeClosureMetadataRequest; signatureKey: string; typeKey: string }>();
-  let counter = requirements.startingClosureCounter,
-    rootKey = "";
+  let counter = requirements.startingClosureCounter;
   const add = (row: NativeStringValueDeclaration) => {
     declarations.push(row);
     reservationSteps.push({ phase: "resources", kind: "reserve", resourceKey: row.key });
@@ -132,6 +135,7 @@ function walkClosureDeclarations(requirements: NativeClosureDeclarationRequireme
       }
       const valueKey = (type: NativeDeclaredValType) =>
         type.kind === "ref" || type.kind === "ref_null" ? [type.kind, type.typeKey] : [type.kind];
+      // Without the brand, which the key below has: a call cannot tell two brands apart, so one program may not hold both.
       const cacheKey = JSON.stringify([request.params.map(valueKey), request.results.map(valueKey)]);
       let binding = cache.get(cacheKey);
       const cachedRequest = cacheRequests.get(cacheKey);
@@ -142,25 +146,32 @@ function walkClosureDeclarations(requirements: NativeClosureDeclarationRequireme
           "signature cache collision loses physical metadata",
         );
       if (!binding) {
+        if (cache.size === 0)
+          add({
+            key: CLOSURE_ROOT_KEY,
+            role: ["closure-root"],
+            space: "type",
+            shape: createSignatureWrapperShape("__fn_wrap_root_struct", { kind: "root" }),
+          });
         const name = `__fn_wrap_${counter++}`,
-          wrapperKey = `${requirements.key}:wrapper:${request.id}`,
-          liftedSignatureKey = `${requirements.key}:lifted:${request.id}`;
+          signatureKey = `${declaredTypesKey(request.params)}->${declaredTypesKey(request.results)}`,
+          wrapperKey = `closure-wrapper:${signatureKey}`,
+          liftedSignatureKey = `closure-lifted:${signatureKey}`;
         add({
           key: wrapperKey,
           role: ["closure-wrapper", request.id],
           space: "type",
-          shape: createSignatureWrapperShape(
-            name + "_struct",
-            rootKey ? { kind: "resource", typeKey: rootKey } : { kind: "root" },
-          ),
+          shape: createSignatureWrapperShape(name + "_struct", { kind: "resource", typeKey: CLOSURE_ROOT_KEY }),
         });
-        rootKey ||= wrapperKey;
         reservationSteps.push({
           phase: "resources",
           kind: "intern-signature",
           key: liftedSignatureKey,
           name: name + "_type",
-          signature: { params: [{ kind: "ref", typeKey: rootKey }, ...request.params], results: request.results },
+          signature: {
+            params: [{ kind: "ref", typeKey: CLOSURE_ROOT_KEY }, ...request.params],
+            results: request.results,
+          },
         });
         binding = { wrapperKey, liftedSignatureKey };
         cache.set(cacheKey, binding);
@@ -192,7 +203,7 @@ function walkClosureDeclarations(requirements: NativeClosureDeclarationRequireme
           "contradictory metadata cache request",
         );
       else {
-        const typeKey = `${requirements.key}:metadata:${request.id}`;
+        const typeKey = `closure-metadata:${request.key}`;
         add({
           key: typeKey,
           role: ["closure-metadata", request.id],
@@ -209,12 +220,12 @@ function walkClosureDeclarations(requirements: NativeClosureDeclarationRequireme
     } else fail("unknown closure request kind");
     stepEnds.push(reservationSteps.length);
   }
-  if (!rootKey) fail("missing first signature/root");
+  if (!cache.size) fail("missing first signature");
   if (used.size !== external.size) fail("unused concrete reference prerequisite");
   if (!Number.isSafeInteger(counter)) fail("closure counter overflow");
   const plan = {
     requirements,
-    rootKey,
+    rootKey: CLOSURE_ROOT_KEY,
     signatures,
     metadata,
     resultingClosureCounter: counter,
@@ -584,7 +595,7 @@ function* reserveClosureEngine(
   let minimumObserverInfos: Set<MutableInfo> | undefined;
   let root: TypeReservation | undefined;
   let counter = requirements.startingClosureCounter;
-  // The first wrapper's returned index establishes the append frontier. Each
+  // The first wrapper's index establishes the append frontier. Each
   // subsequent ledger operation either appends here or interns an older type.
   // No external allocator/callback runs inside this synchronous reservation.
   let nextTypeIndex = -1;
@@ -595,14 +606,14 @@ function* reserveClosureEngine(
       const key = signatureKey(request);
       let binding = cache.get(key);
       if (!binding) {
+        if (!root) {
+          root = reserve(CLOSURE_ROOT_KEY);
+          registrations.push({ kind: "root", type: root });
+        }
         const name = `__fn_wrap_${counter++}`;
         registrations.push({ kind: "counter", value: counter });
-        const type = reserve(`${requirements.key}:wrapper:${request.id}`);
+        const type = reserve(plan.signatures[signatures.length]!.wrapperKey);
         registrations.push({ kind: "type", type });
-        if (!root) {
-          root = type;
-          registrations.push({ kind: "root", type });
-        }
         const params = request.params.map((type) => Object.freeze({ ...type }));
         const results = request.results.map((type) => Object.freeze({ ...type }));
         const step = plan.reservationSteps[cursor++];
@@ -641,7 +652,7 @@ function* reserveClosureEngine(
         // Preserve the donor's index-bearing name without allocating a dummy
         // type or mutating a descriptor already authenticated by the ledger.
         const typeIndex = nextTypeIndex;
-        const type = reserve(`${requirements.key}:metadata:${request.id}`, typeIndex);
+        const type = reserve(plan.metadata[metadata.length]!.typeKey, typeIndex);
         if (type.typeIndex !== typeIndex) fail("unexpected metadata type coordinate");
         nextTypeIndex = type.typeIndex + 1;
         registrations.push({ kind: "type", type });
@@ -769,9 +780,10 @@ export function nativeClosureReservationInventory(
   if (!owner || owner.plan !== expectedPlan) fail("foreign or substituted closure declaration plan");
   requireNativeClosureReservations(tx, pack);
   const tokens = new Map(
-    [...pack.signatures.map((row) => row.binding.type), ...pack.metadata.map((row) => row.binding.type)].map(
-      (token) => [token.key, token],
-    ),
+    [pack.root, ...[...pack.signatures, ...pack.metadata].map((row) => row.binding.type)].map((token) => [
+      token.key,
+      token,
+    ]),
   );
   return Object.freeze(
     expectedPlan.declarations.map((row) => {
