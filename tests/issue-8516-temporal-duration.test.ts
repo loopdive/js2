@@ -77,6 +77,10 @@ r.push(Span.from("-PT36H").round({ smallestUnit: "day", roundingMode: "halfEven"
 r.push(attempt(() => mixed.round({ largestUnit: "minute", smallestUnit: "hour" })), mixed.round({ largestUnit: "nanosecond" }).nanoseconds);
 r.push(mixed.total("day"), mixed.total({ unit: "seconds" }), Span.from("PT0.1S").total("hour"), Span.from("-PT1M").total("hour"));
 r.push(attempt(() => mixed.total("week")), attempt(() => mixed.total({})), attempt(() => mixed.total()));
+// the fields, the durations before the options, an increment of a whole unit, a default mode, and the other method
+r.push(past.years, past.months, past.weeks, past.days, past.hours, past.minutes, past.seconds, past.milliseconds, past.microseconds, past.nanoseconds);
+r.push(attempt(() => Span.compare("P1D", "day", 5)), attempt(() => mixed.round({ smallestUnit: "minute", roundingIncrement: 60 })));
+r.push(Span.from("PT30S").round("minute").toString(), mixed.toLocaleString());
 var out = r.join();`;
 
 /** Not taken from the library: the js-temporal polyfill 0.5.1 gives the same. */
@@ -86,7 +90,8 @@ const ANSWER =
   "P2DT7H11M20.10S,P2DT7H11M20S,RangeError,P1DT30H70M80.090100011S,TypeError,P3DT3H11M20.090100011S," +
   "-P1DT16H48M39.90989999S,RangeError,0,-1,0,RangeError,P2D,P2DT7H11M20.090100011S,RangeError,PT55H,-2," +
   "RangeError,RangeError,198680090100011,2.2995380798612386,198680.090100011,0.00002777777777777778," +
-  "-0.016666666666666666,RangeError,RangeError,TypeError";
+  "-0.016666666666666666,RangeError,RangeError,TypeError,-1,-2,-3,-4,-5,-6,-7,-8,0,-900," +
+  "RangeError,RangeError,PT1M,P1DT30H70M80.090100011S";
 
 describe("with the library in front", () => {
   it("answers as the specification says, in node", () => {

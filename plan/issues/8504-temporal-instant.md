@@ -1,10 +1,11 @@
 ---
 id: 8504
 title: "Temporal library: Temporal.Instant"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 feasibility: medium
@@ -84,3 +85,28 @@ An addition to the table "Forms the Prepared path refuses" of #8375. Found on 7f
 | Form | What happens | What the library does | To remove when |
 | --- | --- | --- | --- |
 | `Math.sign(x)` | the call traps at run time | `sign` in `mathematical.ts` | `Math.sign` can be called on the Prepared path |
+
+## Results
+
+2026-12-22, on the branch of this issue. In the first column the library's source runs in Node with the test262 harness. The
+test262 runner was not used, and the library was added by hand.
+
+| | Passes in Node, not compiled | Compiled on the Prepared path |
+| --- | --- | --- |
+| the 465 files of `built-ins/Temporal/Instant` | 459 | not run |
+| the 127 of them that the census of #8341 counts as possible without BigInt | in the row above | not run |
+| the program of the issue test, every method, 41 answers | equal to a literal | equal to Node, no abort body |
+
+The six files that fail need `negated`, `total` and `toString` of Duration, as planned. With #8516 all 465 pass in Node.
+`tests/issue-8504-temporal-instant-node.test.ts` names them. The other 338 files need BigInt on the Prepared path.
+
+The pre-push hook compiles the program. A value check of random calls against the compiled library was not run.
+
+**Planted faults** (Node, one at a time), after the kinds that the review of #8527 found unnoticed there: another default for
+`largestUnit` or `roundingMode`, seconds or fractions of an offset dropped, equal times or the time zone before the other
+options, a day accepted by `add`, a whole day refused by `round`, the arguments of `compare` in the wrong order. The test262
+files or the program notice each. One was new for the program: `toString` read the time zone before it checked
+`smallestUnit`.
+
+Cost, one run on a loaded machine with the compiler of 7dea763bf9: the library up to this type, without a program, takes
+18.8 s of compile CPU and 578,039 bytes. Up to PlainTime it takes 13.9 s and 532,004 bytes.

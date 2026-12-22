@@ -1,10 +1,11 @@
 ---
 id: 8516
 title: "Temporal library: Temporal.Duration without relativeTo"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 feasibility: medium
@@ -76,6 +77,29 @@ Changed for a second user, not copied:
 - Every file that fails in Node uses `relativeTo` or a type with a date. All 465 Instant files pass.
 - The compiled programs give Node's answers, with no abort body in the library.
 - No size grant. No operation exists twice.
+
+## Results
+
+2026-12-22, on the branch of this issue. In the first column the library's source runs in Node with the test262 harness. The
+test262 runner was not used, and the library was added by hand.
+
+| | Passes in Node, not compiled | Compiled on the Prepared path |
+| --- | --- | --- |
+| the 540 files of `built-ins/Temporal/Duration` | 378 | not run |
+| the 465 files of `built-ins/Temporal/Instant` | 465 | not run |
+| the program of the issue test, every method, 56 answers | equal to a literal | equal to Node, no abort body |
+
+Random calls against the js-temporal polyfill 0.5.1, in Node, showed one kind of difference: rounding errors of the polyfill
+at 5 × 10^10 days. The pre-push hook compiles the program. The planned value check was not run compiled.
+
+Cost, one run on a loaded machine with the compiler of 7dea763bf9: the library up to this type, without a program, takes
+22.5 s of compile CPU and 616,885 bytes. Up to PlainTime it takes 13.9 s and 532,004 bytes.
+
+**Planted faults** (Node, one at a time), after the kinds that the review of #8527 found unnoticed there: another default for
+`roundingMode`, a unit of the calendar accepted in `round` or `total`, equal durations compared before or after the other
+checks, minutes accepted by `toString`. The test262 files or the program notice each but three. Two are new cases of the
+program: `compare` reads its options before the durations, and `round` accepts an increment of a whole larger unit. The third
+is equal durations compared before `relativeTo` is read, which #8520 covers together with the option.
 
 ## What the 162 remaining files need
 
