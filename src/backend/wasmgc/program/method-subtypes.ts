@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { rewriteChildren, walkChildren } from "../../../wasm/model/instruction-walk.js";
+import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -33,7 +34,56 @@ function guard(ops: Instr[], i: number) {
     wrong?.op === "br_if" &&
     wrong.depth === miss.depth
   )
-    return { type: test.typeIdx, field: read.fieldIdx, tag: tag.value };
+    return { type: test.typeIdx, field: read.fieldIdx, tag: tag.value, local: first.index };
+}
+
+// A successful tag check proves the immediately reloaded method has the
+// carrier type. Omit its cast only when it cannot trap and the callee never
+// reads the environment. The miss path still receives the actual closure.
+function unusedEnvironment(
+  mod: PhysicalModuleStorage,
+  entries: ReturnType<typeof indexPhysicalTypes>["entries"],
+  ids: readonly number[],
+) {
+  const reads = new Map<number, boolean>();
+  function accepts(carrier: number, target: number): boolean {
+    while (carrier >= 0 && ids[carrier] !== undefined) {
+      if (ids[carrier] === ids[target]) return true;
+      const d = entries[carrier]?.definition;
+      const parent = d?.kind === "sub" ? d.superType : d?.kind === "struct" ? d.superTypeIdx : undefined;
+      if (parent == null || parent >= carrier) break;
+      carrier = parent;
+    }
+    return false;
+  }
+  return (ops: Instr[], start: number, carrier: number, local: number) => {
+    const load = ops[start],
+      cast = ops[start + 1];
+    if (load?.op !== "local.get" || load.index !== local || cast?.op !== "ref.cast" || !accepts(carrier, cast.typeIdx))
+      return;
+    // Each instruction between the environment and call must push exactly
+    // one argument without consuming or observing earlier stack entries.
+    for (let j = start + 2; j < ops.length; j++) {
+      const arg = ops[j]!;
+      if (arg.op === "local.get" || arg.op === "global.get" || arg.op === "i32.const" || arg.op === "ref.null.eq")
+        continue;
+      if (arg.op !== "call") return;
+      const index = physicalFunctionIndex(mod, arg.funcIdx);
+      const fn = mod.functions[index]!;
+      const sig = entries[fn.typeIdx]?.definition;
+      if (sig?.kind !== "func" || sig.params.length !== j - start - 1) return;
+      const self = sig.params[0];
+      if (self?.kind !== "ref_null" || ids[self.typeIdx] !== ids[cast.typeIdx]) return;
+      if (!reads.has(index)) {
+        let used = false;
+        walkInstructionDag(fn.body, (op) => {
+          if (op.op === "local.get" && op.index === 0) used = true;
+        });
+        reads.set(index, used);
+      }
+      return reads.get(index) ? undefined : self.typeIdx;
+    }
+  };
 }
 
 // A closed projection excludes incoming foreign references. Keep the tag for
@@ -149,6 +199,7 @@ export function projectMethodSubtypes<M extends PhysicalModuleStorage>(input: M)
   }
   const fresh = new Set(after.slice(before.length));
   if (fresh.size !== members.length || [...fresh].some((id) => reverse.has(id))) return mod;
+  const unused = unusedEnvironment(mod, entries, after);
   const cache = new Map<Instr[], Instr[]>();
   function rewrite(ops: Instr[]): Instr[] {
     const prior = cache.get(ops);
@@ -157,7 +208,8 @@ export function projectMethodSubtypes<M extends PhysicalModuleStorage>(input: M)
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i]!;
       if (op.op === "struct.new" || op.op === "ref.test") {
-        const match = op.op === "struct.new" ? privateMethodTag(op) : guard(ops, i);
+        const checked = op.op === "ref.test" ? guard(ops, i) : undefined;
+        const match = op.op === "struct.new" ? privateMethodTag(op) : checked;
         const child =
           match && match.field === lastField(match.type) ? children.get(match.type)?.get(match.tag) : undefined;
         if (child !== undefined && child >= 0) {
@@ -165,6 +217,13 @@ export function projectMethodSubtypes<M extends PhysicalModuleStorage>(input: M)
           if (op.op === "ref.test") {
             result.push(ops[i + 1]!, ops[i + 2]!);
             i += 8;
+            if (checked) {
+              const typeIdx = unused(ops, i + 1, checked.type, checked.local);
+              if (typeIdx !== undefined) {
+                result.push({ op: "ref.null", typeIdx });
+                i += 2;
+              }
+            }
           }
           continue;
         }
