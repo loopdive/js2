@@ -76,3 +76,96 @@ Changed for a second user, not copied:
 - Every file that fails in Node uses `relativeTo` or a type with a date. All 465 Instant files pass.
 - The compiled programs give Node's answers, with no abort body in the library.
 - No size grant. No operation exists twice.
+
+## What the 162 remaining files need
+
+Measured on 2026-12-22: each file ran in Node with the js-temporal polyfill 0.5.1, which recorded the types it uses and the
+kind of `relativeTo` it passes. 13 of them fail with the polyfill, so their record can be incomplete. For the files listed
+under PlainDate the text was searched for time zones too, which moved the three `order-of-operations` files.
+
+| Next type | Files | Of these |
+| --- | --- | --- |
+| `Temporal.PlainDate` is enough | 84 | 56 create a PlainDate, the others pass a date as a string or an object |
+| `Temporal.ZonedDateTime` too | 78 | 3 of them also PlainMonthDay and PlainYearMonth (`calendar-temporal-object`) |
+
+So PlainDate comes first: its arithmetic (CalendarDateAdd, CalendarDateUntil, rounding relative to a date) is also what the
+zoned form needs. One of its files, `total/relativeto-plaindatetime`, creates a PlainDateTime, which exists already. A text search for
+names of the form `Area/City` finds none in the 540 files, so UTC and fixed offsets are enough here.
+
+### PlainDate is enough
+
+`compare/` (14): `basic`, `calendar-possibly-required`, `duration-out-of-range-added-to-relativeto`,
+`relativeto-argument-propertybag-calendar-invalid-iso-string`,
+`relativeto-argument-string-calendar-invalid-iso-string`, `relativeto-hour`, `relativeto-month`,
+`relativeto-no-fractional-minutes-hours`, `relativeto-plaindate-add24hourdaystonormalizedtimeduration-out-of-range`,
+`relativeto-propertybag-infinity-throws-rangeerror`, `relativeto-propertybag-invalid`, `relativeto-string-invalid`,
+`relativeto-year`, `year-zero`
+
+`prototype/round/` (50): `balances-days-up-to-both-years-and-months`, `balances-up-to-next-unit-after-rounding`,
+`balances-up-to-weeks`, `bubble-time-unit`, `calendar-possibly-required`,
+`does-not-balance-up-to-weeks-if-largest-unit-is-larger-than-weeks`, `durations-do-not-balance-beyond-largest-unit`,
+`end-of-month-round-up`, `exact-multiple-of-larger-unit-plaindate`, `february-leap-year`, `half-expand-is-default`,
+`invalid-increments`, `largestunit-correct-rebalancing`, `largestunit-plurals-accepted`,
+`largestunit-smallestunit-default`, `largestunit-smallestunit-mismatch`,
+`relativeto-argument-propertybag-calendar-invalid-iso-string`,
+`relativeto-argument-string-calendar-invalid-iso-string`,
+`relativeto-balances-down-differently-depending-on-relative-date`,
+`relativeto-balances-up-differently-depending-on-relative-date`, `relativeto-casts-relative-date-to-plain-date`,
+`relativeto-days-24-hours-relative-to-plain-date`, `relativeto-duration-out-of-range-added-to-relative-date`,
+`relativeto-ignores-incorrect-properties`, `relativeto-infinity-throws-rangeerror`,
+`relativeto-no-fractional-minutes-hours`, `relativeto-plaindate-large-time-component-out-of-range`,
+`relativeto-propertybag-no-time-units`, `relativeto-required-properties`, `relativeto-rounding-date`,
+`relativeto-rounding-near-minimum-date`, `relativeto-string-invalid`,
+`round-and-balance-calendar-units-with-increment-disallowed`, `round-cross-unit-boundary`, `rounding-window`,
+`roundingincrement-non-integer`, `roundingincrement-out-of-range`, `roundingmode-ceil`, `roundingmode-expand`,
+`roundingmode-floor`, `roundingmode-halfCeil`, `roundingmode-halfEven`, `roundingmode-halfExpand`,
+`roundingmode-halfFloor`, `roundingmode-halfTrunc`, `roundingmode-trunc`, `singular-units`,
+`smallestunit-plurals-accepted`, `valid-increments`, `year-zero`
+
+`prototype/total/` (20): `balances-days-up-to-both-years-and-months`, `calendar-possibly-required`,
+`incorrect-properties-ignored`, `precision-exact-mathematical-values-5`,
+`relativeto-argument-propertybag-calendar-invalid-iso-string`,
+`relativeto-argument-string-calendar-invalid-iso-string`, `relativeto-calendar-units-depend-on-relative-date`,
+`relativeto-duration-out-of-range-added-to-relative-date`, `relativeto-infinity-throws-rangeerror`,
+`relativeto-must-have-required-properties`, `relativeto-no-fractional-minutes-hours`,
+`relativeto-plaindate-add24hourdaystonormalizedtimeduration-out-of-range`,
+`relativeto-plaindate-large-time-component-out-of-range`, `relativeto-plaindatetime`,
+`relativeto-propertybag-no-time-units`, `relativeto-string-invalid`, `relativeto-unit-weeks-balances-hours-into-days`,
+`rounding-window`, `throws-if-date-time-invalid-with-plaindate-relative`, `year-zero`
+
+### ZonedDateTime too
+
+`compare/` (17): `blank-duration`, `calendar-temporal-object`, `exhaustive`, `order-of-operations`,
+`relativeto-propertybag-invalid-offset-string`, `relativeto-propertybag-optional-properties`,
+`relativeto-propertybag-timezone-string`, `relativeto-propertybag-timezone-string-datetime`,
+`relativeto-propertybag-timezone-string-leap-second`, `relativeto-propertybag-timezone-string-year-zero`,
+`relativeto-propertybag-timezone-wrong-type`, `relativeto-string`, `relativeto-string-limits`,
+`relativeto-string-wrong-offset`, `relativeto-sub-minute-offset`,
+`relativeto-zoneddatetime-negative-epochnanoseconds`, `throws-when-target-zoned-date-time-outside-valid-limits`
+
+`prototype/round/` (33): `blank-duration`, `calendar-temporal-object`,
+`case-where-relativeto-affects-rounding-mode-half-even`, `exact-multiple-of-larger-unit-zoned`,
+`next-day-out-of-range`, `order-of-operations`, `relativeto-date-limits`,
+`relativeto-days-24-hours-relative-to-zoned-date-time`, `relativeto-largestunit-smallestunit-combinations`,
+`relativeto-leap-second`, `relativeto-propertybag-calendar-wrong-type`,
+`relativeto-propertybag-invalid-offset-string`, `relativeto-propertybag-optional-properties`,
+`relativeto-propertybag-timezone-string`, `relativeto-propertybag-timezone-string-datetime`,
+`relativeto-propertybag-timezone-string-leap-second`, `relativeto-propertybag-timezone-string-year-zero`,
+`relativeto-propertybag-timezone-wrong-type`, `relativeto-string`, `relativeto-string-limits`,
+`relativeto-string-wrong-offset`, `relativeto-sub-minute-offset`, `relativeto-wrong-type`,
+`relativeto-zoneddatetime-large-time-component-out-of-range`, `relativeto-zoneddatetime-negative-epochnanoseconds`,
+`relativeto-zoneddatetime-slots`, `rounding-increment-relativeto`, `rounding-increments`, `rounding-is-noop`,
+`roundingincrement-days-large`, `throws-on-wrong-offset-for-zoned-date-time-relative-to`,
+`total-duration-nanoseconds-too-large-with-zoned-datetime`, `zero-duration`
+
+`prototype/total/` (28): `blank-duration`, `calendar-temporal-object`, `no-dst-day-length`, `order-of-operations`,
+`relativeto-date-limits`, `relativeto-leap-second`, `relativeto-propertybag-calendar-wrong-type`,
+`relativeto-propertybag-invalid-offset-string`, `relativeto-propertybag-optional-properties`,
+`relativeto-propertybag-timezone-string`, `relativeto-propertybag-timezone-string-datetime`,
+`relativeto-propertybag-timezone-string-leap-second`, `relativeto-propertybag-timezone-string-year-zero`,
+`relativeto-propertybag-timezone-wrong-type`, `relativeto-string`, `relativeto-string-limits`,
+`relativeto-string-wrong-offset`, `relativeto-sub-minute-offset`, `relativeto-total-of-each-unit`,
+`relativeto-wrong-type`, `relativeto-zoneddatetime-large-time-component-out-of-range`,
+`relativeto-zoneddatetime-negative-epochnanoseconds`, `relativeto-zoneddatetime-with-fractional-days`,
+`throws-if-date-time-invalid-with-zoneddatetime-relative`, `throws-if-target-nanoseconds-outside-valid-limits`,
+`throws-on-wrong-offset-for-zoneddatetime-relativeto`, `unit-plurals-accepted`, `zero-duration`
