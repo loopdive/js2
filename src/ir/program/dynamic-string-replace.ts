@@ -23,7 +23,7 @@ import {
 } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, holdsRegExpExec, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
-import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, numberConst } from "./dynamic-value-types.js";
 import { functionReplacement } from "./regexp-function-replace.js";
 import { replaceMatches } from "./regexp-symbol-replace.js";
 import { requireGlobal } from "./is-regexp.js";
