@@ -14,11 +14,11 @@ import {
   typedArrayElements,
   arrayLikeObject,
   arrayLikeReceiver,
-  indexKey,
   lengthOfArrayLike,
   type Elements,
   type ElementsOf,
 } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { indexLoop, readSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, getNamed, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
@@ -149,13 +149,12 @@ function joinElements(
     ];
   };
   const visit = (index: IrValueId): IrInstr[] => {
-    const [nonfirst, key, element, elementText] = Array.from({ length: 4 }, b.fresh);
+    const [nonfirst, element, elementText] = Array.from({ length: 3 }, b.fresh);
     const absent = b.holds(instr, element, ["undefined", "null"]);
     return [
       { kind: "binary", op: "f64.gt", lhs: index, rhs: zero, result: nonfirst, resultType: BOOLEAN },
       statementIf(nonfirst, append(separatorText)),
-      ...indexKey(b, index, key),
-      realmCall("js.object.get", [object, key, object], element),
+      getIndex(object, index, element),
       ...absent.instrs,
       statementIf(absent.cond, [], [...convert(element, elementText), ...append(elementText)]),
     ];

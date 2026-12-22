@@ -16,7 +16,7 @@ import { numberConst } from "./dynamic-value-types.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
-import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
+import { isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
 import {
@@ -31,6 +31,7 @@ import {
   type Conversion,
 } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { hasIndex, integerIndexOf, whereIndex } from "./dynamic-index-operations.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
 import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
 import {
@@ -229,6 +230,7 @@ export function byProxy(
     );
 }
 
+/** {@link hasProperty} of a `receiver` that is no proxy: (#8552) of an element by its index, else {@link hasByKey}. */
 function ordinaryHasProperty(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -237,11 +239,29 @@ function ordinaryHasProperty(
   known: string | undefined,
   result: IrValueId,
 ): IrInstr[] {
+  const position = known === undefined ? undefined : integerIndexOf(known);
+  if (position !== undefined) {
+    const index = b.fresh();
+    return [numberConst(position, index), hasIndex(receiver, index, result)];
+  }
+  const byKey: Arm = (r) => hasByKey(b, instr, receiver, operand, known, r);
+  if (known !== undefined) return byKey(result);
+  const element =
+    (index: IrValueId): Arm =>
+    (r) => [hasIndex(receiver, index, r)];
+  return whereIndex(b.memberAccess, instr, operand, element, byKey, result, BOOLEAN);
+}
+
+function hasByKey(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  receiver: IrValueId,
+  operand: IrValueId,
+  known: string | undefined,
+  result: IrValueId,
+): IrInstr[] {
   const resolved = known === "valueOf" && holdsFamily(b.program, "object");
-  const safeMiss =
-    known !== undefined &&
-    !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family)) &&
-    !(b.program.objects.mayHoldStringObjects && isArrayIndexKey(known));
+  const safeMiss = known !== undefined && !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family));
   const [key, found] = [b.fresh(), b.fresh()];
   const query = [
     ...toPropertyKey(b, instr, operand, key, known),

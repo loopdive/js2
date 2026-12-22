@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
-import { indexKey } from "./dynamic-array-like.js";
+import { createIndex } from "./dynamic-index-operations.js";
 import { arrayOfValues } from "./dynamic-array-constructors.js";
 import {
   whereConstructor,
@@ -43,17 +42,14 @@ export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValu
 
 function argumentArray(b: ObjectStaticBuilders, vector: IrValueId, result: IrValueId): IrInstr[] {
   const count = b.fresh(),
-    zero = b.fresh(),
-    descriptor = b.fresh();
+    zero = b.fresh();
   return [
     argumentCount(vector, count),
     numberConst(0, zero),
-    numberConst(FULL_DATA_DESCRIPTOR, descriptor),
     realmCall("js.object.create-array", [count], result),
-    ...forEachArgument(b, "proxy arguments", vector, zero, count, (value, index) => {
-      const key = b.fresh();
-      return [...indexKey(b, index, key), realmCall("js.object.define-data", [result, key, value, descriptor])];
-    }),
+    ...forEachArgument(b, "proxy arguments", vector, zero, count, (value, index) => [
+      createIndex(result, index, value),
+    ]),
   ];
 }
 

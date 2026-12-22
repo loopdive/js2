@@ -1,0 +1,92 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8552) The element of an object at an integer index, a Number from 0 to 2^53 - 1 (-0 is 0): the five operations on it
+ * (`INDEX_OPERATIONS`), which take the Number and no text key, the same operations on a property that is named by a key
+ * or by an index ({@link PropertyName}), and the test of a key known only at run time.
+ */
+import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrType } from "../core/types.js";
+import type { MemberAccessBuilders } from "./dynamic-member-access.js";
+import { realmCall } from "./dynamic-realm-calls.js";
+import type { Arm } from "./dynamic-value-chains.js";
+import { F64, booleanOf, numberConst } from "./dynamic-value-types.js";
+
+/** Get(`object`, `index`) into `value`. */
+export const getIndex = (object: IrValueId, index: IrValueId, value: IrValueId): IrInstr =>
+  realmCall("js.object.get-index", [object, index], value);
+
+/** HasProperty(`object`, `index`) into the Boolean `has`. */
+export const hasIndex = (object: IrValueId, index: IrValueId, has: IrValueId): IrInstr =>
+  realmCall("js.object.has-index", [object, index], has);
+
+/** Set(`object`, `index`, `value`) into the Boolean `ok`. */
+export const setIndex = (object: IrValueId, index: IrValueId, value: IrValueId, ok: IrValueId): IrInstr =>
+  realmCall("js.object.set-index", [object, index, value], ok);
+
+/** CreateDataPropertyOrThrow(`object`, `index`, `value`): the realm's define throws its TypeError. */
+export const createIndex = (object: IrValueId, index: IrValueId, value: IrValueId): IrInstr =>
+  realmCall("js.object.create-index", [object, index, value]);
+
+/** The [[Delete]] of `object` at `index` into the Boolean `deleted`. */
+export const deleteIndex = (object: IrValueId, index: IrValueId, deleted: IrValueId): IrInstr =>
+  realmCall("js.object.delete-index", [object, index], deleted);
+
+/** What names a property: its key, or the integer index it is an element at. */
+export type PropertyName = { readonly key: IrValueId } | { readonly index: IrValueId };
+
+/** HasProperty(`object`, `name`) into the Boolean `has`. */
+export const hasNamed = (object: IrValueId, name: PropertyName, has: IrValueId): IrInstr =>
+  "index" in name ? hasIndex(object, name.index, has) : realmCall("js.object.has", [object, name.key], has);
+
+/** Set(`object`, `name`, `value`) into the Boolean `ok`. */
+export const setNamed = (object: IrValueId, name: PropertyName, value: IrValueId, ok: IrValueId): IrInstr =>
+  "index" in name
+    ? setIndex(object, name.index, value, ok)
+    : realmCall("js.object.set", [object, name.key, value, object], ok);
+
+/** The [[Delete]] of `object` at `name` into the Boolean `deleted`. */
+export const deleteNamed = (object: IrValueId, name: PropertyName, deleted: IrValueId): IrInstr =>
+  "index" in name
+    ? deleteIndex(object, name.index, deleted)
+    : realmCall("js.object.delete", [object, name.key], deleted);
+
+/** The integer index the constant key `name` is the text of, if it is one's. */
+export function integerIndexOf(name: string): number | undefined {
+  const index = Number(name);
+  return Number.isSafeInteger(index) && index >= 0 && String(index) === name ? index : undefined;
+}
+
+/**
+ * `element` of the once-evaluated `key` where it holds an integer index, else `other`: a Number that is none (1.5, -1,
+ * 2^53) is a key by its text, like any other value.
+ */
+export function whereIndex(
+  b: Pick<MemberAccessBuilders, "answeringProxies" | "branch" | "fresh" | "intrinsic" | "kindsOf">,
+  instr: IrInstr,
+  key: IrValueId,
+  element: (index: IrValueId) => Arm,
+  other: Arm,
+  result: IrValueId,
+  resultType: IrType,
+): IrInstr[] {
+  if (!b.kindsOf(key).includes("number")) return other(result);
+  const [number, magnitude, limit, bounded, whole, isIndex] = Array.from({ length: 6 }, b.fresh);
+  // One comparison: |key|, at most 2^53 - 1 and without its fraction, equals the key only where that is an index.
+  return [
+    ...b.answeringProxies.splitKinds(
+      instr,
+      key,
+      (kind) => kind === "number",
+      (r) => [b.intrinsic(instr, "js.number.unbox", [key], r)],
+      () => (r) => [numberConst(NaN, r)],
+      number,
+      F64,
+    ),
+    { kind: "unary", op: "f64.abs", rand: number, result: magnitude, resultType: F64 },
+    numberConst(Number.MAX_SAFE_INTEGER, limit),
+    b.intrinsic(instr, "math.min", [magnitude, limit], bounded),
+    { kind: "unary", op: "f64.trunc", rand: bounded, result: whole, resultType: F64 },
+    booleanOf("f64.eq", whole, number, isIndex),
+    b.branch(isIndex, element(number), other, result, resultType),
+  ];
+}

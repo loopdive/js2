@@ -51,10 +51,11 @@ Five contracts take the index as an f64, an integral Number from 0 to 2^53 - 1 (
    `native-property-operations.ts`. The general function is the row of the general contract where the program calls it too,
    else a helper of the index row, by the `OwnHelper` mechanism that exists. The names of the contracts are one table for
    the IR and the runtime, `src/shared/contracts/index-operations.ts`.
-4. **Array algorithms.** `dynamic-array-like.ts` takes the number in `presentElement`, `defineIndex`, `setOrThrow` and
-   `deleteOrThrow`. The callers stop forming keys, and `indexKey` goes away.
-5. **Source accesses.** `computedAccess` (`dynamic-member-access.ts`) sends a Number key that is an integral index to the
-   index operation. A constant index key goes there without a test.
+4. **Array algorithms.** The five operations are one line each in `src/ir/program/dynamic-index-operations.ts`. The steps of
+   `dynamic-array-like.ts` take the number, the callers stop forming keys, and `indexKey` goes away.
+5. **Source accesses.** The same module names a property by a key or by an index (`PropertyName`), so a read, a write and a
+   delete have one path each. `computedAccess` (`dynamic-member-access.ts`) and the `in` operator send a Number key that
+   is an integral index to the index operation. A constant index key goes there without a test.
 6. **Analyses.** The places that ask for `js.object.get` by name learn the index contracts. An index is never `prototype`,
    `caller`, `arguments` or `length`, so an index access pins none of these.
 

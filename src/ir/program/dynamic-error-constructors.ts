@@ -26,7 +26,8 @@
 import { NON_ENUMERABLE_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmConstructorId, type RealmConstructor } from "./builtin-prototype-keys.js";
-import { createDataElement, emptyArray } from "./dynamic-array-like.js";
+import { emptyArray } from "./dynamic-array-like.js";
+import { createIndex } from "./dynamic-index-operations.js";
 import { forEachIterated } from "./dynamic-for-of.js";
 import { computedMemberAccess } from "./dynamic-member-access.js";
 import { hasProperty, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -105,9 +106,7 @@ export function aggregateError(b: ErrorBuilders, errors: IrValueId, result: IrVa
 function listedErrors(b: ObjectStaticBuilders, instr: IrInstr, iterable: IrValueId, result: IrValueId): IrInstr[] {
   return [
     ...emptyArray(b, result),
-    ...forEachIterated(b, instr, iterable, "AggregateError", (value, index) =>
-      createDataElement(b, result, index, value),
-    ),
+    ...forEachIterated(b, instr, iterable, "AggregateError", (value, index) => [createIndex(result, index, value)]),
   ];
 }
 
