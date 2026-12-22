@@ -193,16 +193,18 @@ export function namedKey(b: Pick<ChainBuilders, "fresh" | "text">, name: string)
 
 /**
  * OrdinaryObjectCreate(%Object.prototype%) into `result`, then CreateDataProperty of each of `properties` in order:
- * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`.
+ * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`; (#8559) by `create-null` a
+ * descriptor object no program sees.
  */
 export function dataObject(
   b: Pick<ChainBuilders, "fresh" | "text">,
   properties: readonly (readonly [name: string, value: IrValueId])[],
   result: IrValueId,
+  create: "create-default" | "create-null" = "create-default",
 ): IrInstr[] {
   const word = b.fresh();
   return [
-    realmCall("js.object.create-default", [], result),
+    realmCall(`js.object.${create}`, [], result),
     numberConst(FULL_DATA_DESCRIPTOR, word),
     ...properties.flatMap(([name, value]) => {
       const { key, instrs } = namedKey(b, name);

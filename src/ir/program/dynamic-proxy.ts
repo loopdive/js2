@@ -25,7 +25,13 @@ import {
   toPropertyKey,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
-import { descriptorFlag, ownDescriptor, unlessDescriptorFlag, whereSetFalse } from "./dynamic-descriptor-objects.js";
+import {
+  descriptorField,
+  descriptorFlag,
+  ownDescriptor,
+  unlessDescriptorFlag,
+  whereSetFalse,
+} from "./dynamic-descriptor-objects.js";
 import { ordinarySet } from "./dynamic-ordinary-set.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import {
@@ -363,10 +369,8 @@ const fixedProperty =
         "writable",
         (t) => {
           const [actual, same] = [b.fresh(), b.fresh()];
-          const read = getNamed(b, descriptor, "value", actual);
           return [
-            ...read.instrs,
-            read.get,
+            ...descriptorField(b, instr, descriptor, "value", actual),
             realmCall("js.object.same-value", [value, actual], same),
             { kind: "unary", op: "i32.eqz", rand: same, result: t, resultType: BOOLEAN },
           ];
@@ -375,10 +379,8 @@ const fixedProperty =
       );
     const withoutFunction: Arm = (s) => {
       const [fn, absent] = [b.fresh(), b.fresh()];
-      const read = getNamed(b, descriptor, accessor, fn);
       return [
-        ...read.instrs,
-        read.get,
+        ...descriptorField(b, instr, descriptor, accessor, fn),
         ...b.kindTest(instr, "undefined", fn, absent),
         b.branch(
           absent,
@@ -389,15 +391,13 @@ const fixedProperty =
         ),
       ];
     };
-    const read = getNamed(b, descriptor, "writable", writable);
     return unlessDescriptorFlag(
       b,
       instr,
       descriptor,
       "configurable",
       (s) => [
-        ...read.instrs,
-        read.get,
+        ...descriptorField(b, instr, descriptor, "writable", writable),
         ...b.kindTest(instr, "undefined", writable, isAccessor),
         b.branch(isAccessor, withoutFunction, readOnly, s, BOOLEAN),
       ],

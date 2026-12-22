@@ -4,47 +4,43 @@
  * object itself; another one (a proxy that forwards, Reflect.set's fourth argument) keeps the property found on the
  * object's chain apart from the one stored on the Receiver.
  */
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import { branded } from "./dynamic-builtin-methods.js";
-import { descriptorFlag, ownDescriptor } from "./dynamic-descriptor-objects.js";
+import { descriptorField, descriptorFlag, ownDescriptor } from "./dynamic-descriptor-objects.js";
 import { withProxies, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
 import { sharedObjectOperation, type ObjectOperands } from "./dynamic-object-operations.js";
-import { callbackCall, getNamed, namedKey, realmCall } from "./dynamic-realm-calls.js";
+import { callbackCall, dataObject, realmCall } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, holdsFamily } from "./dynamic-value-kinds.js";
-import { numberConst } from "./dynamic-value-types.js";
 
 type OrdinarySetOperands = ObjectOperands<"set">;
+
+/** `then`, but the run-time abort where `object` is a TypedArray, whose numeric keys have steps of their own (§10.4.5). */
+const unlessTypedArray = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  operation: string,
+  then: Arm,
+): Arm =>
+  holdsFamily(b.program, "typedArray")
+    ? branded(b, object, REALM_BRAND.typedArray, (r) => b.abortAs(instr, operation, r, BOOLEAN), then, BOOLEAN)
+    : then;
 
 const answers =
   (answer: boolean): Arm =>
   (r) => [booleanConst(answer, r)];
 
-/** The descriptor object of `fields`, into `result`. */
-function descriptorObject(
-  b: ObjectStaticBuilders,
-  fields: readonly (readonly [name: string, value: IrValueId])[],
-  result: IrValueId,
-): IrInstr[] {
-  const word = b.fresh();
-  return [
-    realmCall("js.object.create-null", [], result),
-    numberConst(FULL_DATA_DESCRIPTOR, word),
-    ...fields.flatMap(([name, value]) => {
-      const { key, instrs } = namedKey(b, name);
-      return [...instrs, realmCall("js.object.define-data", [result, key, value, word])];
-    }),
-  ];
-}
-
 /** The attributes of CreateDataProperty(`value`), into `result`. */
 function newDataProperty(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
   const on = b.fresh();
   const flags = ["writable", "enumerable", "configurable"].map((name) => [name, on] as const);
-  return [...boxedBoolean(b, instr, answers(true), on), ...descriptorObject(b, [["value", value], ...flags], result)];
+  return [
+    ...boxedBoolean(b, instr, answers(true), on),
+    ...dataObject(b, [["value", value], ...flags], result, "create-null"),
+  ];
 }
 
 /** Whether the own property `own` takes a value (into `result`): it is `absent`, or a writable data property. */
@@ -77,7 +73,7 @@ function storeOnReceiver(b: ObjectStaticBuilders, instr: IrInstr, operands: Ordi
           b.branch(
             absent,
             (s) => newDataProperty(b, instr, value, s),
-            (s) => descriptorObject(b, [["value", value]], s),
+            (s) => dataObject(b, [["value", value]], s, "create-null"),
             attributes,
             CARRIER,
           ),
@@ -87,15 +83,21 @@ function storeOnReceiver(b: ObjectStaticBuilders, instr: IrInstr, operands: Ordi
     );
   // [[DefineOwnProperty]] of an ordinary Receiver is the realm's OrdinarySet on it below an object that holds nothing.
   const onOrdinary = (object: IrValueId): Arm =>
-    whereTaken(
-      ownDescriptor(b, instr, object, key, (descriptor) => (r) => [carried(descriptor, r)]),
-      () => (r) => {
-        const nothing = b.fresh();
-        return [
-          realmCall("js.object.create-null", [], nothing),
-          realmCall("js.object.set", [nothing, key, value, object], r),
-        ];
-      },
+    unlessTypedArray(
+      b,
+      instr,
+      object,
+      "[[Set]] with a TypedArray as another object's Receiver",
+      whereTaken(
+        ownDescriptor(b, instr, object, key, (descriptor) => (r) => [carried(descriptor, r)]),
+        () => (r) => {
+          const nothing = b.fresh();
+          return [
+            realmCall("js.object.create-null", [], nothing),
+            realmCall("js.object.set", [nothing, key, value, object], r),
+          ];
+        },
+      ),
     );
   return (r) =>
     b.answeringProxies.splitKinds(
@@ -114,14 +116,12 @@ const callSetter =
   (b: ObjectStaticBuilders, instr: IrInstr, own: IrValueId, [, , value, receiver]: OrdinarySetOperands): Arm =>
   (result) => {
     const [setter, missing] = [b.fresh(), b.fresh()];
-    const read = getNamed(b, own, "set", setter);
     const call: Arm = (r) => [
       ...callbackCall(b, instr, "[[Set]]", setter, receiver, [value], b.fresh()),
       booleanConst(true, r),
     ];
     return [
-      ...read.instrs,
-      read.get,
+      ...descriptorField(b, instr, own, "set", setter),
       ...b.kindTest(instr, "undefined", setter, missing),
       b.branch(missing, answers(false), call, result, BOOLEAN),
     ];
@@ -164,19 +164,22 @@ const setOnOther =
 export const ordinarySet =
   (b: ObjectStaticBuilders, instr: IrInstr, ...operands: OrdinarySetOperands): Arm =>
   (result) => {
-    const [object, , , receiver] = operands;
+    const [object, key, value, receiver] = operands;
     const same = b.fresh();
-    // §10.4.5.5: a TypedArray's numeric keys never reach its chain.
-    const typedArray: Arm = (r) => b.abortAs(instr, "[[Set]] of a TypedArray with another Receiver", r, BOOLEAN);
-    const other = setOnOther(b, instr, operands);
+    const { typedArrayWrite } = b.memberAccess;
+    const onItself: Arm = (r) => [realmCall("js.object.set", operands, r)];
     return [
       b.intrinsic(instr, "js.value.strict_eq", [object, receiver], same),
       b.branch(
         same,
-        (r) => [realmCall("js.object.set", operands, r)],
-        holdsFamily(b.program, "typedArray")
-          ? branded(b, object, REALM_BRAND.typedArray, typedArray, other, BOOLEAN)
-          : other,
+        typedArrayWrite ? (r) => typedArrayWrite(instr, [object, key, value], onItself, r) : onItself,
+        unlessTypedArray(
+          b,
+          instr,
+          object,
+          "[[Set]] of a TypedArray with another Receiver",
+          setOnOther(b, instr, operands),
+        ),
         result,
         BOOLEAN,
       ),

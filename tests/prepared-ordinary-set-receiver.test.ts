@@ -77,6 +77,24 @@ add(Reflect.set({}, "n", 1, new Proxy({}, { defineProperty: function () { return
 var s = Symbol("s"); log = []; p[s] = 1; add([log.join(";"), t[s]]);
 var down = Object.create(null); add([Reflect.set(down, "k", 1, p), t.k]);`,
   ],
+  [
+    "descriptor fields a program puts on Object.prototype",
+    `Object.prototype.writable = true;
+var o = { get x() { return 1; } }, p = new Proxy(o, {}), r = {};
+p.x = 5;
+add([typeof Object.getOwnPropertyDescriptor(o, "x").get, o.x, Reflect.set(o, "x", 1, r), Object.keys(r).length]);
+delete Object.prototype.writable;
+var hit = 0, frozen = Object.freeze({ x: 1 });
+Object.prototype.set = function (v) { hit = v; };
+add([Reflect.set(frozen, "x", 2, {}), hit]);
+delete Object.prototype.set;`,
+  ],
+  [
+    "a TypedArray as object and Receiver",
+    `var a = new Uint8Array(4), p = new Proxy(a, {});
+add([Reflect.set(p, "0", "7", a), Reflect.set(a, 1, true, a), Reflect.set(a, 2, { valueOf: function () { return 300; } }, a)]);
+add([Reflect.set(a, "9", 1, a), a[0], a[1], a[2], a.length]);`,
+  ],
 ])(
   "OrdinarySet with %s",
   async (_name, source) => {
