@@ -325,17 +325,18 @@ export const REALM_BUILTIN_CALL_HELPER = "__ir_realm_builtin_call";
 export const BUILTIN_CALL_PARAMETERS = ["callee", "receiver", "args"] as const;
 
 /**
- * (#8455) The helper symbol of the shared function that answers a call of the held built-in `id` with the caller's
- * operands (`src/ir/objects/shared-functions.ts`), so the caller's body holds the identity tests and no algorithm.
+ * (#8455) The helper symbol of the shared function that answers a call of a held built-in with the caller's operands
+ * (`src/ir/objects/shared-functions.ts`), so the caller's body holds the identity tests and no algorithm. `key` names
+ * the algorithm alone, never what else the program holds: a program image is linked by it (#8374).
  */
 const BUILTIN_FUNCTION_HELPER = "__ir_realm_builtin:";
-export const builtinFunctionHelper = (id: string): string => BUILTIN_FUNCTION_HELPER + id;
+export const builtinFunctionHelper = (key: string): string => BUILTIN_FUNCTION_HELPER + key;
 export const builtinOfHelper = (symbol: string): string | undefined =>
   symbol.startsWith(BUILTIN_FUNCTION_HELPER) ? symbol.slice(BUILTIN_FUNCTION_HELPER.length) : undefined;
 
 export const sharedBuiltinFunction = (symbol: string): SharedFunction | undefined => {
-  const id = builtinOfHelper(symbol);
-  return id === undefined ? undefined : { name: `__realm_builtin:${id}`, parameters: BUILTIN_CALL_PARAMETERS };
+  const key = builtinOfHelper(symbol);
+  return key === undefined ? undefined : { name: `__realm_builtin:${key}`, parameters: BUILTIN_CALL_PARAMETERS };
 };
 
 /**
