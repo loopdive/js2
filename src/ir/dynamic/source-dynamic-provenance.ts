@@ -22,7 +22,7 @@
  * own direct read inside the values it stores (`x = x + 1`: if every other value is typed, so is that one) and
  * the locals answered together (`source-dynamic-locals.ts`).
  */
-import type { TypeOracle } from "../../checker/oracle.js";
+import { checkerOracleOf, type TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
@@ -137,6 +137,7 @@ export function sourceDynamicProvenance(
     once(homes, declaration, "dynamic", () => classify(declaration));
   const locals = sourceDynamicLocals(
     checker,
+    oracle ?? checkerOracleOf(checker),
     dynamicCarrier,
     (initializer) => walk(initializer, "in-function"),
     (write) => storeCarries(write, "in-function"),
