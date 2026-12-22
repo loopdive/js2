@@ -19,9 +19,9 @@
  * carrier cannot hold yet is refused at its store, not here. A string home
  * needs the presentation's string policies (#7354 Str).
  *
- * (#7831) A top-level `let`/`const` that is stored a dynamic value (`storesDynamic`), whatever its checker type, has the same
- * `dynamic` home on that lane. The resolver still types a native-Map binding itself and asks for this home only where it
- * has no typed value kind; the binding's TDZ global, not a reads proof, guards a read before its initializer.
+ * (#7831, #8436) A top-level `let`/`const` has the same `dynamic` home on that lane, unless it holds only the numbers,
+ * booleans or strings its checker type says; the resolver types those, and a native-Map binding. The binding's TDZ
+ * global, not a reads proof, guards a read before its initializer.
  *
  * Not shared with codegen's classifier: that one reads back the slot legacy's
  * allocation chose (including legacy's own zero for an unwritten typed slot),
@@ -93,7 +93,7 @@ export function irOwnedScriptVarHome(
     if (moduleBindingLexicalFlags(declaration) !== 0)
       return storesDynamic &&
         ownsStartup(declaration) &&
-        (leaf || (declaration.type === undefined && storesDynamic(declaration)))
+        (leaf || (declaration.type === undefined && (!isScalar(checker, declaration) || storesDynamic(declaration))))
         ? "dynamic"
         : undefined;
     if (storesDynamic && isBareFunctionVar(declaration)) return undefined;
@@ -147,6 +147,13 @@ function entryExportsOnlyLocalBindings(checker: ts.TypeChecker, entry: ts.Source
   } catch {
     return false;
   }
+}
+
+/** The binding's checker type is a number, boolean or string, or a union of them: the kinds the resolver types itself. */
+function isScalar(checker: ts.TypeChecker, { name }: NamedVariableDeclaration): boolean {
+  const type = checker.getTypeAtLocation(name);
+  const scalar = ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.StringLike;
+  return (type.isUnion() ? type.types : [type]).every((part) => (part.flags & scalar) !== 0);
 }
 
 function isNamedBinding(

@@ -274,6 +274,30 @@ function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (identifier:
   return IR_MATH_METHOD_TABLE[callee.method];
 }
 
+/** The global functions whose direct call is a conversion on this path (`prepareConversionResolvers`). */
+const CONVERSION_FUNCTIONS: ReadonlySet<string> = new Set([
+  "Number",
+  "String",
+  "Boolean",
+  "isNaN",
+  "isFinite",
+  "parseInt",
+  "parseFloat",
+]);
+
+/** Whether `call` is lowered to a number, Boolean or string: a `Math` intrinsic or a conversion function of the realm. */
+export function answersPrimitive(call: ts.CallExpression, globals: RealmGlobals): boolean {
+  if (realmMathPlan(call, globals.foldsBuiltinMember) !== undefined) return true;
+  const callee = call.expression;
+  return (
+    ts.isIdentifier(callee) &&
+    CONVERSION_FUNCTIONS.has(callee.text) &&
+    globals.isPristineGlobal(callee) &&
+    !call.questionDotToken &&
+    !call.arguments.some(ts.isSpreadElement)
+  );
+}
+
 /** Only primitive, known inputs. Never run user conversion or an approximation at compile time. */
 function knownMathInput(input: ts.Expression | undefined, host: RealmGlobals): number | undefined {
   if (!input) return NaN;
