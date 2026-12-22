@@ -11,7 +11,7 @@ task_type: performance
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [7756, 7777, 8094, 8102, 8374, 8455, 7354]
+related: [7756, 7777, 8094, 8102, 8374, 8455, 8523, 8553, 7354]
 ---
 
 # One shared function per dynamic operation
@@ -95,25 +95,37 @@ algorithms stay where they are (`dynamic-function-operations.ts`, `dynamic-proto
 |---|---|
 | `sharedConversionFunction`, `sharedConversionCall` | the conversion members of the union |
 | `propertyReadBase` with its own lifting and usage record (#7756) | the shared function of the named read; its own lifting goes |
-| inline ladder of `__realm_builtin_caller` (#8455) | calls the same function per built-in method |
+| algorithms inside `__realm_builtin_caller` (#8455) | one shared function per built-in, lifted by the same module |
 | `cold-branches.ts` (#8094), after emission | stays for arms the IR does not see; its site count must fall, else the split is wrong |
 | method regions (#8102) | unchanged; they work on the guarded path |
 
 ### Steps, one PR each
 
-1. Call through a value.
-2. `new` of a value.
-3. Read of a computed key, then of a named property. Removes the separate lifting of #7756.
-4. `+`, string method calls, writes, `delete`, `in`.
-5. The built-in caller, which closes #8455.
+The order puts first what blocks other work: the built-in caller of #8455 took 5.3 s and 3.9 GB to compile in V8 in the
+image of #8374.
+
+| Step | Issue | Lane | What |
+|---|---|---|---|
+| 1 | #8455 (PR 8536) | E | One function per built-in. The built-in caller keeps only the identity tests. |
+| 2 | #8523 | E | A call through a value with a constant key, `f(o, "x")`, goes to the built-in caller like any other. It was written out at its site because the caller could not tell whether the realm lacks the key. The realm answers that at run time (`js.object.unheld`). |
+| 3 | #8553 | J | The rest of the call through a value, then `new` of a value. |
+| 4 | own issue | E | Read of a computed key, then of a named property. Removes the separate lifting of #7756. |
+| 5 | own issues | open | `+`, string method calls, writes, `delete`, `in`. |
+
+They land in this order. Two rules hold for every step, because an image (#8374) looks a function up by its name:
+
+- A name depends only on the operation and its variant, never on what else the program holds or on the order of its source.
+- The iterator operations (`__ir_dyn_iterator_*`) are not lifted one by one: they share state through locals of the
+  function they stand in.
 
 Each PR carries this table before and after: CPU (three alternating runs in fresh processes) and bytes for
 `15.2.3.6-4-100.js`, `PlainTime/length.js`, `slice/create-species.js` and one program without the harness; the loop table;
 the number of shared functions.
 
-### Open, to settle in step 1
+### Open
 
-- An abort inside a shared function has one site id for all its callers. The text stays, the source position is lost.
+- Settled: an abort inside a shared function has one site id for all its callers. The text stays, the source position is
+  lost.
 - A constant key is no longer visible to the realm's requirement analysis (`readsRestrictedFunctionKey` and others), which
   then holds more. The prototype was smaller all the same; count it.
 
