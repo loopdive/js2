@@ -22,6 +22,7 @@ import {
   REALM_OBJECT_ROWS,
   isFamilyPrimitive,
   type FamilyPrimitive,
+  type HeritageConstructor,
   type RealmFamily,
 } from "./builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
@@ -238,6 +239,8 @@ export interface ProgramObjects {
   readonly delegatesYield?: true;
   /** (#8167) A class has a heritage other than `null`: a constructor's [[Prototype]] may be a program function. */
   readonly derivedClasses?: true;
+  /** (#8441) The realm constructors a class names as its heritage, whose object a `super(…)` makes. */
+  readonly builtinHeritages?: ReadonlySet<HeritageConstructor>;
   readonly mathOwnProperties?: boolean;
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;
