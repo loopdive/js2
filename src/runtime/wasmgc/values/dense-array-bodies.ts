@@ -310,7 +310,9 @@ export function buildIndexFreeChain(d: {
   const [prototype, keys, map, index, entry] = [1, 2, 3, 4, 5];
   const field = (fieldIdx: number): NeutralInstr => ({ op: "record.get", type: d.objectTypeIdx, field: fieldIdx });
   const no: NeutralInstr[] = [i32Const(0), { op: "return" }];
-  const step = (global: number): NeutralInstr[] => [
+  /** The object in the local `from` inherits from the realm's own one, which goes to `prototype`. */
+  const step = (from: number, global: number): NeutralInstr[] => [
+    get(from),
     field(OBJECT_FIELD.proto),
     tee(prototype),
     { op: "global.get", index: global },
@@ -323,7 +325,6 @@ export function buildIndexFreeChain(d: {
     get(keys),
     { op: "i32.add" },
     set(keys),
-    get(prototype),
   ];
   const holdsIndex: NeutralInstr[] = [
     get(map),
@@ -357,13 +358,8 @@ export function buildIndexFreeChain(d: {
       { name: "entry", type: nullable(d.entryTypeIdx) },
     ],
     body: [
-      get(0),
-      ...step(d.arrayPrototype),
-      ...step(d.objectPrototype),
-      field(OBJECT_FIELD.proto),
-      { op: "object.is_null" },
-      { op: "i32.eqz" },
-      ifEmpty(no),
+      ...step(0, d.arrayPrototype),
+      ...step(prototype, d.objectPrototype), // Its own [[Prototype]] is null for good.
       get(keys),
       { op: "global.get", index: d.checked },
       { op: "i32.eq" },

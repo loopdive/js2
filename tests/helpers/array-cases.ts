@@ -465,6 +465,10 @@ const PROTOTYPES: Cases = {
     a.concat([, 5]), a.map(function (each) { return each; }), a.pop(), a.pop(), a.pop(), a.pop(), a[1]];
     const text = after([1, 2, 3]) + after([1, , 3]); delete Array.prototype[1]; delete Array.prototype[4];
     return [seen, text, a, [1, , 3]];`,
+  "one key that names an element and an index of the prototype": `
+    const key = "1"; Array.prototype[key] = "p"; let text = "";
+    for (let round = 0; round < 3; round++) text = text + show([1, , 3][key]) + show([4][key]) + show([4, 5][key]);
+    delete Array.prototype[key]; return text;`,
   "an index on Object.prototype": `
     Object.prototype[1] = "p"; const a = [1, , 3];
     const seen = [a[1], 1 in a, a.hasOwnProperty(1), a.indexOf("p"), a.slice(), {}[1], [][1]];
