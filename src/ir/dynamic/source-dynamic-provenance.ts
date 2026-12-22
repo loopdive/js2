@@ -156,6 +156,13 @@ export function sourceDynamicProvenance(
           walk(declaration.initializer, "may-carry")),
     );
 
+  // A module-init `let`/`const` whose value the checker cannot type (a member its lib does not know) has the storage of
+  // an `any` binding, but the checker's error type, which is not `any`. An annotation that names no type has the error
+  // type too; it is a contract, so a dynamic value does not flow into it.
+  const holdsUnresolved = (declaration: ts.VariableDeclaration): boolean =>
+    syntacticAnnotation(declaration) === undefined &&
+    (checker.getTypeAtLocation(declaration.name).flags & ts.TypeFlags.Any) !== 0;
+
   const bindingCarries = (node: ts.Identifier, question: Question): boolean => {
     if (readsScriptVarProperty?.(node)) return true;
     // A pristine TypedArray constructor is a realm function value. Preserve its carrier through local aliases
@@ -176,7 +183,7 @@ export function sourceDynamicProvenance(
     // `var` nested in top-level code. Any other variable is a local.
     if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads"))
       return question === "in-function" ? locals.carries(declaration) : localCarries(declaration);
-    return question === "may-carry" && bindingHome(declaration) === "dynamic";
+    return question === "may-carry" && (bindingHome(declaration) === "dynamic" || holdsUnresolved(declaration));
   };
   const callCarries = (call: ts.CallExpression): boolean => {
     const callee = sourceFunctionCallee(checker, call);
