@@ -1,10 +1,11 @@
 ---
 id: 8385
 title: "Prepared IR path: private methods and accessors, kept in the class's record behind a brand"
-status: in-progress
+status: done
 assignee: ttraenkler/claude-es2022-class-elements
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 feasibility: hard
@@ -71,3 +72,26 @@ Acceptance: the files of the first group pass where nothing else blocks, no guar
 private name keeps its bytes except a derived class with an explicit constructor and evaluated field keys (its record
 is a parameter now), and `tests/issue-8385-*.test.ts` agrees with Node. Code quality: one record per class, one
 lowering of reference forms, no private-only copy of a method's function value, contract or trampoline.
+
+## Result (2026-12-22, head ea857f1c8e)
+
+`scripts/ir-census/prepared-census.mts --harness real`:
+
+| Run | Main cf1d8e8887 | This branch |
+| --- | --- | --- |
+| Private methods or accessors only (1,463 files) | 0 pass, by the list's definition | 1,222 pass |
+| Guard: every seventh of 3,876 files (554, of them 194 negative tests, skipped) | 360 pass | 360 pass, none lost |
+
+- The 241 that do not pass: 233 are refused, 8 stop at a named run-time abort. The largest refusals are an object rest
+  element in a parameter pattern (47), a class inside a function or class (45, and 8 class declarations in a block or
+  function) and an `arguments` use (39).
+- `scripts/prepared-byte-identity.mts`: 805 rows, identical.
+- One more private method costs about 150 bytes, a public one about 215 (11 and 51 methods); one more call of a private
+  method about 52, of a public one about 130 (1 and 11 calls).
+- `classHeritage` and `isDerivedConstructor` are syntax and live in `shared/class-syntax.ts`; without that move
+  `class-record.ts` and `derived-constructors.ts` would import each other.
+
+Not measured: the rest of the class cluster, the rest of the guard list, the official runner.
+
+Still refused by name: a private field (#8458), an async method (#8423, #8433), a private name in a computed key, an
+optional chain and a logical assignment on a private name.
