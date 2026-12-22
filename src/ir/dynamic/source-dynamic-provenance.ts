@@ -25,7 +25,6 @@
  * the locals answered together (`source-dynamic-locals.ts`).
  */
 import type { TypeOracle } from "../../checker/oracle.js";
-import { typeHasBigIntMember } from "../../checker/type-mapper.js";
 import { ts } from "../../ts-api.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
@@ -38,10 +37,11 @@ import { numberCompoundBinaryOperator } from "../analysis/operand-admissibility.
 import { NUMERIC_OPERATORS } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
 import { isModuleInitGlobalDeclaration } from "../modules/module-init-vars.js";
-import type {
-  IrModuleBindingDeclaration,
-  IrModuleBindingResolverOptions,
-  IrScriptVarHome,
+import {
+  bigIntOperandOption,
+  type IrModuleBindingDeclaration,
+  type IrModuleBindingResolverOptions,
+  type IrScriptVarHome,
 } from "../modules/module-bindings.js";
 import { realmConstantRead } from "../realm/realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
@@ -92,6 +92,7 @@ export function sourceDynamicProvenance(
   holdsBigInts: boolean,
 ): SourceDynamicProvenance {
   const any = checker.getAnyType();
+  const { isBigIntOperand } = bigIntOperandOption(checker);
   const homes = new Map<IrModuleBindingDeclaration, IrScriptVarHome | undefined>();
   const results = new Map<ts.FunctionDeclaration, boolean>();
   // The top-level `var` whose own stores are being answered.
@@ -247,8 +248,7 @@ export function sourceDynamicProvenance(
     // (#8349) A value the checker types with a BigInt member is the carrier: a BigInt has no other representation,
     // whichever operator or binding answers it.
     if (!isFunctionOrClassExpression(node)) {
-      const type = checker.getTypeAtLocation(node);
-      if (type === any || typeHasBigIntMember(type)) return true;
+      if (checker.getTypeAtLocation(node) === any || isBigIntOperand(node)) return true;
     }
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
