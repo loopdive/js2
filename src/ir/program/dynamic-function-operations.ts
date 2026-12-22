@@ -250,6 +250,31 @@ export const whereSourceClosure =
   };
 
 /**
+ * OrdinaryCreateFromConstructor (§10.1.13) once new.target's `prototype` is read: a new object linked to it, or
+ * `fallback`, one of the intrinsic default prototype, where it is no object.
+ */
+export const createLinked =
+  (b: Builders, instr: IrInstr, prototype: IrValueId, fallback: Arm): Arm =>
+  (r) => {
+    const link = (kind: CarrierKind, s: IrValueId): IrInstr[] =>
+      isOrdinaryObject(kind)
+        ? [realmCall("js.object.create-with-prototype", [prototype], s)]
+        : b.abort(instr, `new with a 'prototype' that is ${article(kind)}, not an ordinary object`, s);
+    // A primitive prototype always allocates with the realm default. Split
+    // once, then retain the per-kind object decisions and proxy refusal.
+    return b.splitKinds(
+      instr,
+      prototype,
+      (kind) => !IS_OBJECT[kind],
+      fallback,
+      (objects) => (s) => b.kindChain(instr, prototype, s, link, objects, CARRIER),
+      r,
+      CARRIER,
+      b.admitted,
+    );
+  };
+
+/**
  * [[Construct]] of the source function `callee` (§10.2.2) once it passed IsConstructor: OrdinaryCreateFromConstructor
  * reads `prototype` once off `newTarget` (the callee, but (#7979) for `Reflect.construct`) and links the new object to
  * it, `invoke` runs the body with the new object as `this`, and an object result replaces the new object.
@@ -264,25 +289,10 @@ export function ordinaryConstruct(
 ): Arm {
   return (r) => {
     const [prototype, object, answer] = [b.fresh(), b.fresh(), b.fresh()];
-    const link = (kind: CarrierKind, s: IrValueId): IrInstr[] =>
-      isOrdinaryObject(kind)
-        ? [realmCall("js.object.create-with-prototype", [prototype], s)]
-        : b.abort(instr, `new with a 'prototype' that is ${article(kind)}, not an ordinary object`, s);
     const isObject = b.holds(instr, answer, b.objects);
     return [
       ...readPrototype(prototype),
-      // A primitive prototype always allocates with the realm default. Split
-      // once, then retain the per-kind object decisions and proxy refusal.
-      ...b.splitKinds(
-        instr,
-        prototype,
-        (kind) => !IS_OBJECT[kind],
-        (s) => [realmCall("js.object.create-default", [], s)],
-        (objects) => (s) => b.kindChain(instr, prototype, s, link, objects, CARRIER),
-        object,
-        CARRIER,
-        b.admitted,
-      ),
+      ...createLinked(b, instr, prototype, (s) => [realmCall("js.object.create-default", [], s)])(object),
       ...(b.program.observesNewTarget ? [closureCall(IR_CLOSURE_PUBLISH_CONSTRUCT, [callee], null)] : []),
       ...invoke(callee, object, answer),
       ...isObject.instrs,
@@ -355,7 +365,7 @@ const constructorBit =
  * (#7979) §28.1.2 Reflect.construct(target, argumentsList, newTarget) after its operands: IsConstructor(target), then
  * IsConstructor(newTarget) where one is passed, then `withList`'s CreateListFromArrayLike and [[Construct]] of the
  * target over that list. A bound constructor substitutes its target only for a matching newTarget.
- * Keep the existing refusal for built-in targets and distinct observable newTarget values.
+ * `builtin` is the [[Construct]] of a built-in target; a distinct observable newTarget is refused.
  */
 export function reflectConstruct(
   b: Builders,
@@ -363,16 +373,18 @@ export function reflectConstruct(
   target: IrValueId,
   newTarget: IrValueId | undefined,
   withList: (then: (list: IrValueId) => Arm) => Arm,
+  builtin: BuiltinConstruct,
   result: IrValueId,
 ): IrInstr[] {
   b.kinds.learn(result, b.objects);
   const typeError = notConstructor(b, instr);
-  const construct = withList((list) =>
-    constructList(b, instr, target, list, newTarget ?? target, "Reflect.construct of a built-in target"),
-  );
+  const construct = withList((list) => constructList(b, instr, target, list, newTarget ?? target, builtin));
   const checked = newTarget === undefined ? construct : whereConstructor(b, instr, newTarget, construct, typeError);
   return whereConstructor(b, instr, target, checked, typeError)(result);
 }
+
+/** The [[Construct]] of the built-in `target` for `newTarget`. */
+type BuiltinConstruct = (target: IrValueId, newTarget: IrValueId) => Arm;
 
 /** Apply bound arguments only after validating both constructors and reading the argument list. */
 function constructList(
@@ -381,7 +393,7 @@ function constructList(
   target: IrValueId,
   list: IrValueId,
   newTarget: IrValueId,
-  reason: string,
+  builtin: BuiltinConstruct,
   nonConstructor?: Arm,
 ): Arm {
   return (r) => {
@@ -412,7 +424,7 @@ function constructList(
               ),
             ];
           };
-    const invoke = whereSourceClosure(b, fn, checked, (s) => b.abort(instr, reason, s));
+    const invoke = whereSourceClosure(b, fn, checked, builtin(fn, nt));
     const valid = nonConstructor ? constructorBit(b, fn, invoke, nonConstructor) : invoke;
     return [...(walk?.instrs ?? []), ...valid(r)];
   };
@@ -427,9 +439,10 @@ function boundConstruct(
 ): Arm {
   return (r) => {
     const site = b.fresh();
+    const boundBuiltin = () => (s: IrValueId) => b.abort(instr, "new on a bound built-in function", s);
     return [
       ...siteVector(b, args, site),
-      ...constructList(b, instr, callee, site, callee, "new on a bound built-in function", nonConstructor)(r),
+      ...constructList(b, instr, callee, site, callee, boundBuiltin, nonConstructor)(r),
     ];
   };
 }

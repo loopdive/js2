@@ -115,6 +115,7 @@ import { arrayReverse } from "./dynamic-array-reverse.js";
 import { arraySort } from "./dynamic-array-sort.js";
 import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
+import { iteratorConstructorRungs } from "./dynamic-iterator-constructor.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -316,6 +317,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ),
     // (#8142) The wrapper constructors called through a value (`[].map(String)`).
     ...heldConstructorRungs(program),
+    ...iteratorConstructorRungs(program),
     // (#7732) `BigInt` called through a value (`var f = BigInt; f(s)`).
     ...(holdsFamily(program, "bigint")
       ? [

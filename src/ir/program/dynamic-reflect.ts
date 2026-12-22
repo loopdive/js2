@@ -26,6 +26,7 @@ import {
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
 import { reflectConstruct } from "./dynamic-function-operations.js";
+import { constructIterator } from "./dynamic-iterator-constructor.js";
 import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
 import { argumentCount, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
@@ -139,6 +140,10 @@ const construct: Algorithm = (b, call, result) => {
   const padded = paddedArguments(b, instr, call.args, REFLECT_METHODS.construct.length);
   const [target, list] = padded.values as [IrValueId, IrValueId];
   const withList = (then: (list: IrValueId) => Arm) => withArgumentList(b, instr, list, false, then);
+  const builtin = (fn: IrValueId, newTarget: IrValueId): Arm =>
+    constructIterator(b.functionOperations, instr, fn, newTarget, (s) =>
+      b.abort(instr, "Reflect.construct of a built-in target", s),
+    );
   const constructWith =
     (newTarget: IrValueId | undefined): Arm =>
     (r) =>
@@ -147,7 +152,7 @@ const construct: Algorithm = (b, call, result) => {
         target,
         (kind) => kind === "proxy",
         (s) => proxyInvoke(b, instr, target, [], undefined, { arrayLike: list, newTarget })(s),
-        () => (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, s),
+        () => (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, builtin, s),
         r,
         CARRIER,
       );

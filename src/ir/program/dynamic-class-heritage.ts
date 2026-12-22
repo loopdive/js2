@@ -5,11 +5,18 @@
  * the parent (§13.3.7.1 steps 3–6) and the check of a derived constructor's completion value, written with `new`'s
  * chains (`dynamic-function-operations.ts`).
  */
+import { ITERATOR_ID } from "../../shared/contracts/iterator-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { IR_CLOSURE_APPLY_ARGUMENTS, IR_CLOSURE_PUBLISH_CONSTRUCT } from "../core/closure-invocation-callables.js";
 import { closureCall, realmCall } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, article, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
+import {
+  IS_OBJECT,
+  article,
+  isOrdinaryObject,
+  reachesIteratorPrototype,
+  type CarrierKind,
+} from "./dynamic-value-kinds.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import {
   getPrototype,
@@ -23,8 +30,9 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
-/** The realm's `Object`, the one built-in parent whose [[Construct]] for a derived new.target is the new object. */
-const OBJECT_ID = "%Object%";
+/** The built-in parents whose [[Construct]] for a derived new.target is the new object: `Object`, (#8397) %Iterator%. */
+const plainParents = (b: FunctionOperationBuilders): readonly string[] =>
+  reachesIteratorPrototype(b.program) ? ["%Object%", ITERATOR_ID] : ["%Object%"];
 
 const undefinedInto = (b: FunctionOperationBuilders, instr: IrInstr) => (r: IrValueId) =>
   b.intrinsic(instr, "js.value.undefined", [], r);
@@ -77,7 +85,7 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
  * constructor's `super(…)`, whose new object is `receiver`, the one its own [[Construct]] made from new.target's
  * `prototype` (OrdinaryCreateFromConstructor reads only that, and a class's `prototype` is fixed). A source parent's
  * body runs with `receiver` as `this` (after the record its class trampoline takes), and an object result replaces it;
- * `Object` answers `receiver` itself; any other built-in parent is the run-time abort. A parent that is no function
+ * {@link plainParents} answer `receiver` itself; any other built-in parent is the run-time abort. A parent that is no function
  * (a class that `extends null`) is a TypeError.
  */
 export function superConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
@@ -102,8 +110,8 @@ export function superConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] 
   };
   const builtin = builtinMethodChain(
     f,
-    [() => identityTest(f, instr, OBJECT_ID, parent, (s) => [carried(receiver, s)])],
-    (s) => f.abort(instr, "super() of a realm built-in constructor other than Object", s),
+    [() => identityTest(f, instr, plainParents(f), parent, (s) => [carried(receiver, s)])],
+    (s) => f.abort(instr, "super() of a realm built-in constructor whose instances are no ordinary objects", s),
     CARRIER,
   );
   const notConstructor = throwing(f, "Super constructor is not a constructor", undefinedInto(f, instr));
