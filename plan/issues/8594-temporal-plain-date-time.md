@@ -117,11 +117,11 @@ From source the files with the helpers are too slow for the runner; #8374 links 
 | --- | --- | --- | --- |
 | Arithmetic of BigInt | 5 | `if (-3n !== 0n - 3n) throw 1;` | PR 8469: 4 of the 5 files pass on it, the fifth was not run |
 | `splice` called on a dynamic array | 3 | `const a = []; function log(l) { l.push("a"); } log(a); a.splice(0);` | PR 8520: all 3 files pass with it |
-| A built-in function beside a computed read | 1 | `function r(b, n) { return b[n]; } r({ a: 1 }, "a"); Math.abs(-1.5); var f = function () {}; f();` | open; PRs 8520 and 8536 do not fix it |
+| A built-in function beside a computed read | 1 | `function r(b, n) { return b[n]; } r({ a: 1 }, "a"); Math.abs(-1.5); var f = function () {}; f();` | PR 8525: this program passes, the file was not run on it |
 | `Object.getOwnPropertyDescriptors` | 1 | `Object.getOwnPropertyDescriptors({ a: 1 }).a.value;` | open |
 | `BigInt(v)` of a symbol | 1 | `function f(v) { return BigInt(v); } f([Symbol(), "1"][0]);` | open |
 | Top-level `let` with a string, then an object | 1 | `let arg = "a"; arg = { year: 1 };` | PR 8547: the file passes on it |
-| Closure over a reassigned `let` in a loop or function | 1 | `for (const s of ["a"]) { let arg = s; const f = () => arg; arg = "T" + arg; f(); }` | open; PR 8547 does not fix it |
+| Closure over a reassigned `let` in a loop or function | 1 | `for (const s of ["a"]) { let arg = s; const f = () => arg; arg = "T" + arg; f(); }` | PRs 8502 and 8513 are meant to, not run; PR 8547 does not |
 
 The files, in the order of the table: `Duration/invalid-type.js`, `Instant/prototype/subtract/argument-duration-max.js`,
 `ZonedDateTime/prototype/round/get-start-of-day-throws.js`, `ZonedDateTime/prototype/yearOfWeek/basic.js`,
