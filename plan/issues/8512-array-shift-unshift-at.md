@@ -50,7 +50,7 @@ without a name in a program that holds a function. `%TypedArray.prototype%.at` a
 
 ## Result
 
-Measured 2026-12-22 against main b7834ae670.
+Measured 2026-12-22 against main 8e571d10f4.
 
 - The nine cases of `tests/issue-8512.test.ts` agree with node.
 - 81 test262 files (the directories of `shift`, `unshift` and both `at`, and every other file that calls `.shift(` or
@@ -71,16 +71,17 @@ fills an array of n elements and then shifts until it is empty, best of two runs
 | fill 4,000, shift all | 3,163 ms | 691 ms | 6 ms |
 | fill 16,000, shift all | not run | 15,062 ms | 59 ms |
 | 1,000 times `push`, `shift` at length 16 | 0.8 ms | 0.6 ms | 1.4 ms |
-| 16,000 times | 22 ms | 25 ms | 18 to 49 ms |
-| 100,000 times | 147 ms | 22 ms | 244 to 303 ms |
+| 100,000 times | 147 ms | 22 ms | 4 ms |
 
-Node's figures include the start of a new context and its slow global variables. A long queue stays quadratic: 100,000
+Node's 4 ms are of the loop inside a function; as a script in a new context, whose globals are slow, it takes 244 to
+303 ms. A queue whose first element is `null` misses the realm's shift every time (83 ms for the 100,000 rounds), since
+`null` is also its signal for a miss. A long queue stays quadratic: 100,000
 elements were not run; from the 16,000 row they would take some ten minutes. The cure is dense storage (#8409), where a
 shift is one copy of a block; the realm's shift has to be taught it when that lands. `unshift` has no fast path.
 
 ### Not covered
 
 - `at` of a String (`"abc".at(-1)`) is String.prototype's and still missing.
-- A borrowed call on a String primitive aborts by name where the program holds no String objects, as `join` does.
+- `at`, `shift` and `unshift` borrowed for a String or a String object abort by name, as `slice` and `find` do.
 - `unshift` with arguments on a String aborts by name, as `push` does.
 - A receiver that is a Proxy with traps: "call of a Proxy".
