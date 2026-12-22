@@ -45,6 +45,7 @@ import {
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
 
@@ -478,13 +479,14 @@ function namesBelowScript(node: ts.Node, functionScopes: boolean): ReadonlySet<s
  */
 export function resolvesInFunctionVarEnvironment(identifier: ts.Identifier): boolean {
   for (let child: ts.Node = identifier, scope = child.parent; scope; child = scope, scope = child.parent)
-    if (
-      isFunctionScopeBoundary(scope) &&
-      (scope as ts.FunctionLikeDeclaration).body === child &&
-      functionVarEnvironment(scope as ts.FunctionLikeDeclaration).has(identifier.text)
-    )
-      return true;
+    if (functionBodyBinds(scope, child, identifier.text)) return true;
   return false;
+}
+
+/** Whether `scope` is a function whose variable environment binds `name` for the code in `child`, which must be its body. */
+export function functionBodyBinds(scope: ts.Node, child: ts.Node, name: string): boolean {
+  const fn = scope as ts.FunctionLikeDeclaration;
+  return isFunctionScopeBoundary(scope) && fn.body === child && functionVarEnvironment(fn).has(name);
 }
 
 /**
@@ -629,13 +631,31 @@ interface ArgumentsUsePlan {
   rebinds: boolean;
 }
 const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePlan>();
-const argumentObjectShapes = new WeakMap<ts.FunctionExpression | ts.FunctionDeclaration, false | ReadonlySet<string>>();
+const argumentObjectShapes = new WeakMap<ArgumentsFrameOwner, false | ReadonlySet<string>>();
+
+/**
+ * (#8464) A function whose Prepared entry can take its invocation's arguments: a declaration, an expression, and an
+ * object literal's method or accessor, whose closure is lowered as an expression's.
+ */
+export type ArgumentsFrameOwner =
+  | ts.FunctionDeclaration
+  | ts.FunctionExpression
+  | ts.MethodDeclaration
+  | ts.AccessorDeclaration;
+
+export function hasArgumentsFrame(fn: ts.Node): fn is ArgumentsFrameOwner {
+  return (
+    ts.isFunctionDeclaration(fn) ||
+    ts.isFunctionExpression(fn) ||
+    ((ts.isMethodDeclaration(fn) || ts.isAccessor(fn)) && ts.isObjectLiteralExpression(fn.parent))
+  );
+}
 
 /**
  * (#8151) Whether `fn`'s entry must build its arguments object as a value: a use no entry frame serves, or for a
  * declaration nested in a function (lifted as a closure, which builds no frame) any use.
  */
-function buildsArgumentsObject(fn: ts.FunctionExpression | ts.FunctionDeclaration): boolean {
+function buildsArgumentsObject(fn: ArgumentsFrameOwner): boolean {
   const use = ownArgumentsObjectUse(fn);
   return use === "other" || (use !== "none" && isNestedDeclaration(fn));
 }
@@ -647,9 +667,8 @@ function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
 /** The formals a materialized arguments object must alias in sloppy code. An empty set needs only ordinary storage. */
 export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   if (
-    !(ts.isFunctionExpression(fn) || ts.isFunctionDeclaration(fn)) ||
+    !hasArgumentsFrame(fn) ||
     !fn.body ||
-    !fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.dotDotDotToken && !p.initializer) ||
     fn.asteriskToken ||
     fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
     !buildsArgumentsObject(fn)
@@ -657,7 +676,10 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
     return false;
   const cached = argumentObjectShapes.get(fn);
   if (cached !== undefined) return cached;
-  const formals = new Set(fn.parameters.map((p) => (p.name as ts.Identifier).text));
+  // (#8464) Only a simple list's formals are mapped (§10.2.11 step 22).
+  const formals = new Set(
+    isSimpleParameterList(fn.parameters) ? fn.parameters.map((p) => (p.name as ts.Identifier).text) : [],
+  );
   // An unconditional deletion on entry severs this index's parameter mapping before it can be observed.
   for (const statement of fn.body.statements) {
     if (!ts.isExpressionStatement(statement)) break;
@@ -702,7 +724,7 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
     if (nested && !formals.size) return;
     return forEachChild(node, (child) => visit(child, nested));
   };
-  const names = visit(fn.body, false) ? false : observed;
+  const names = [...fn.parameters, fn.body].some((part) => visit(part, false)) ? false : observed;
   argumentObjectShapes.set(fn, names);
   return names;
 }
@@ -712,11 +734,8 @@ export function rebindsStableArguments(fn: ts.Node): boolean {
   return materializesStableArguments(fn, true) && argumentsUsePlan(fn).rebinds;
 }
 
-/** The entry can build this simple-parameter function's own arguments object. */
-export function materializesStableArguments(
-  fn: ts.Node,
-  supportsParameterBindings = false,
-): fn is ts.FunctionExpression | ts.FunctionDeclaration {
+/** The entry can build this function's own arguments object. */
+export function materializesStableArguments(fn: ts.Node, supportsParameterBindings = false): fn is ArgumentsFrameOwner {
   const names = mappedArgumentNames(fn);
   return names !== false && (supportsParameterBindings || names.size === 0);
 }
@@ -788,7 +807,7 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   // aborts its body); a computed read keeps the "other" it had before, the caller-side refusal and abort reason.
   // Either symmetric rule would change existing Prepared output for a shape this issue does not serve.
   const mutates = writes.size + deletes.size > 0;
-  if ((computedReads && (mutates || isNestedDeclaration(fn))) || (ts.isFunctionExpression(fn) && mutates))
+  if ((computedReads && (mutates || isNestedDeclaration(fn))) || (!ts.isFunctionDeclaration(fn) && mutates))
     use = "other";
   if (initializesArguments && use !== "none") use = "other";
   const plan = { use, writes, deletes, extras, computedReads, rebinds };
@@ -816,13 +835,13 @@ function argumentsBindingWrite(node: ts.Identifier): "rebind" | "other" | undefi
 
 /**
  * (#7717) The key of an element access on `fn`'s own `arguments` that its entry frame serves: a literal array index,
- * or `"computed"` for a key evaluated at run time. The frame belongs to a function declaration or expression with
+ * or `"computed"` for a key evaluated at run time. The frame ({@link hasArgumentsFrame}) belongs to a function with
  * unique identifier formals and no rest element ((#7926) a default's list reads its frame unmapped: the incoming
  * arguments); a callee position (it observes the receiver) and a nested function's access are not served.
  */
 export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration): number | "computed" | undefined {
   if (
-    !(ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) ||
+    !hasArgumentsFrame(fn) ||
     !ts.isElementAccessExpression(access) ||
     access.questionDotToken ||
     !ts.isIdentifier(access.expression) ||
@@ -854,9 +873,9 @@ export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration)
   return index;
 }
 
-/** A Prepared function expression that consumes its caller's actual argument count (and extras) at entry. */
+/** A Prepared closure that consumes its caller's actual argument count (and extras) at entry. */
 export function readsOwnArgumentsEntry(fn: ts.SignatureDeclaration): boolean {
-  if (!ts.isFunctionExpression(fn)) return false;
+  if (ts.isFunctionDeclaration(fn) || !hasArgumentsFrame(fn)) return false;
   const use = ownArgumentsObjectUse(fn);
   return use === "length" || use === "indexed";
 }
