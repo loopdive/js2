@@ -22,15 +22,16 @@ export type ClassPlacement = "instance" | "static";
 
 /**
  * (#8336) The fields a class defines, in order: at `placement`, what the initializer unit of that placement runs. A
- * private field without an initializer is none until private names have a lowering: a class that uses one is refused
- * at select, and in a class nothing reads it defines nothing that can be observed.
+ * private field or an auto-accessor without an initializer is none until it has a lowering: a class that uses one is
+ * refused at select, and in a class nothing reads it defines nothing that can be observed.
  */
 export function classFields(node: ts.ClassLikeDeclaration, placement?: ClassPlacement): ts.PropertyDeclaration[] {
   return node.members.filter(
     (member): member is ts.PropertyDeclaration =>
       ts.isPropertyDeclaration(member) &&
       (placement === undefined || isStaticElement(member) === (placement === "static")) &&
-      (member.initializer !== undefined || !ts.isPrivateIdentifier(member.name)),
+      (member.initializer !== undefined ||
+        !(ts.isPrivateIdentifier(member.name) || ts.isAutoAccessorPropertyDeclaration(member))),
   );
 }
 

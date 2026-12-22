@@ -86,10 +86,10 @@ Removed from the first version: the synthetic constructor and its two maps, `uni
 refusal of more than one `super(…)` site. `isStaticElement` (`shared/class-syntax.ts`) replaces the copies of the
 static-modifier test under `src/ir`.
 
-Kept on purpose: `classFields` leaves out a private field without an initializer. A class that nothing reads and that
-only declares `#x;` defines nothing observable and compiles on main; 53 passing guard files (52 of them
-`language/identifiers/*-class*.js`) are such classes, and counting `#x` as a field would refuse them. Private fields
-remove the exemption with the refusal.
+Kept on purpose: `classFields` leaves out a private field or an auto-accessor without an initializer. A class that
+nothing reads and that only declares `#x;` defines nothing observable and compiles on main; 53 passing guard files (52
+of them `language/identifiers/*-class*.js`) are such classes with a private field and one is with an auto-accessor, and
+counting those as fields would refuse them. The lowering of each kind removes its half of the exemption.
 
 Known gaps, each refused by name or with its own issue: a field defined on a Proxy (#8404); a block's, loop's or
 `catch`'s lexical binding read from an initializer of a class expression at the top level (a member's read of one is

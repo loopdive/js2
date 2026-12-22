@@ -13,7 +13,7 @@ import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { createPreparedSourceMapProjector } from "../src/ir/prepared-program/program-source.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, refusal, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -128,6 +128,15 @@ it(
     const body = `var log = [];\nclass P { m() { return 7; } static s() { return 8; } }\n${fill}\nclass Q extends P {}\nvar out = new Q().m() + "," + Q.s();`;
     await agreesWithNode(body, true, runnerOptions());
   },
+  SLOW,
+);
+
+it(
+  "compiles an unread class whose private fields and auto-accessors have no initializer",
+  async () =>
+    expect(await runPrepared("class C { #x; static #y; accessor z; static accessor w; }", runnerOptions())).toBe(
+      "returned",
+    ),
   SLOW,
 );
 

@@ -28,7 +28,7 @@ import { irDynamic, type IrValueId } from "../nodes.js";
 import { elementKeyFunctionName } from "../objects/element-key.js";
 import { recordSlot } from "../objects/realm-record.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import { defineElement, fieldKeySlot, literalElementKey } from "./class-values.js";
+import { defineElement, fieldKeySlot, literalNameKey } from "./class-values.js";
 import type { FrameScope } from "./derived-constructors.js";
 
 /** Which initializer unit a body is lowered for. */
@@ -89,7 +89,7 @@ export function emitClassInitializer(
     const value = initializer
       ? initializerValue(initializer, names ? elementKeyFunctionName(b, key) : undefined)
       : b.emitDynUndefined(JS_TAG_IDS.Undefined);
-    defineElement(b, home, key === undefined ? literalElementKey(b, name) : b.emitCoerceToExternref(key), {
+    defineElement(b, home, key === undefined ? literalNameKey(b, name) : b.emitCoerceToExternref(key), {
       field: "value",
       value,
       enumerable: true,
