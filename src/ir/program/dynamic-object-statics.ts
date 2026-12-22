@@ -16,18 +16,10 @@ import { numberConst } from "./dynamic-value-types.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
-import {
-  WRAPPER_OF_PRIMITIVE,
-  isArrayIndexKey,
-  isRealmCatalogKey,
-  nativeObjectStatic,
-  objectStaticId,
-} from "./builtin-prototype-keys.js";
-import { toObjectOf } from "./dynamic-object-constructors.js";
+import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { objectAssign } from "./dynamic-copy-properties.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
+import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   BOOLEAN,
   CARRIER,
@@ -53,10 +45,8 @@ import {
 } from "./dynamic-member-access.js";
 import {
   IS_OBJECT,
-  objectKinds,
   MEMBER_ACCESS_ARM,
   article,
-  canMakeWrapper,
   holdsFamily,
   isSymbolKind,
   type CarrierKind,
@@ -369,7 +359,8 @@ export function paddedArguments(
 }
 
 /**
- * The algorithm of `Object.<name>(…args)` into `result` (`args` as long as the static's `length`). (#8158) A static
+ * The algorithm of `Object.<name>(…args)` into `result`. `args` is as long as the static's `length`; for a static that
+ * {@link readsEveryArgument} it holds every argument, or `argumentVector` does in a call through a value. (#8158) A static
  * that runs the internal method of a trap on its first argument (`OBJECT_TRAPS`, named as the static) answers a proxy
  * by that trap ({@link proxyStatic}).
  */

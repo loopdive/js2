@@ -1,9 +1,10 @@
 ---
 id: 8370
 title: "Object.assign on the Prepared path"
-status: in-review
+status: done
+completed: 2026-12-22
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 priority: medium
 horizon: s
 feasibility: medium
@@ -15,8 +16,8 @@ sprint: current
 related: [8334, 8355, 7354]
 depends_on: [8334]
 assignee: "ttraenkler/claude-object-assign"
-# 2026-12-22: +1 line, the "assign" entry at the end of NATIVE_OBJECT_STATICS. The catalog is the list itself; there
-# is nothing to split.
+# 2026-12-22: +2 lines, the "assign" entry of NATIVE_OBJECT_STATICS and the note why its selector stays where it was.
+# The catalog is the list itself; there is nothing to split.
 loc-budget-allow:
   - src/runtime/contracts/native-realm-catalog.ts
 ---
@@ -61,7 +62,7 @@ Where the change lives:
   (`COPY_DATA_PROPERTIES_HELPER(target, source, ...excluded)`). The front-end walk of #8334 is deleted, with
   `COPY_SOURCE_HELPER`, `COPY_SOURCE_KEYS_HELPER` and `emitCountingLoop` (its other user, `arrayRest`, is main's
   text again).
-- `src/runtime/contracts/native-realm-catalog.ts`: `assign` joins `NATIVE_OBJECT_STATICS`, at the end.
+- `src/runtime/contracts/native-realm-catalog.ts`: `assign` joins `NATIVE_OBJECT_STATICS`; its selector stays where its catalog row had it.
 - `src/ir/program/dynamic-object-statics.ts`: `objectStatic` answers `assign` with `objectAssign`;
   `objectStaticTest` takes the call, so the caller vector reaches it; `readsEveryArgument` tells the front end to
   keep every argument (`tryLowerRealmStaticCall` drops those past a static's `length` otherwise).
@@ -93,3 +94,17 @@ the compile timeout under load, a second run): the 261 object rest/spread files 
 files that pass on main 851 (the same `built-ins/Proxy/revocable/name.js` timeout as on #8334's head; it passes in
 the census); the 205 computed-key files 136 as before; `built-ins/Object/assign` 32 of 38. No file that passed on
 #8334's head stopped passing; nothing outside these 1320 files was run.
+
+### Review, 2026-12-22
+
+- **Selector order.** The first version put `%Object.assign%` into the middle of `NATIVE_INTRINSIC_SELECTORS`; 265 of
+  522 selectors moved and every program changed bytes. Fixed; `tests/native-intrinsic-selector-order.test.ts` pins the
+  order for every later change of the list.
+- **A program that replaces or deletes `Object.assign` now aborts** (`Object.assign = function () {…}`,
+  `delete Object.assign`), as it does for every other native static (`NativeRealmIntrinsic.fixed`): the direct call reads
+  no member. It ran on main, where the function was not native. A guarded polyfill
+  (`if (typeof Object.assign !== "function")`) and `Object.defineProperty(Object, "assign", …)` still run.
+- **Size** (the reviewer's figures, bytes): a spread gets smaller (one 92,449 to 89,816, eight 109,706 to 95,277). A
+  program that only holds `Object.assign` as a value, such as the guarded polyfill, grows from 53,277 to 150,118,
+  because the call through a value holds the whole walk. #8355 (one function per program) is the remedy.
+- **Gap:** an `arguments` source in a program without a Symbol traps without a name (#8354), as for spread and rest.
