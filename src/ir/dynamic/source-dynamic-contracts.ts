@@ -958,8 +958,6 @@ function refuseImplicitDynamicFlows(
     const converted =
       (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression !== node && converts(parent);
     const exempt = (e: ts.Expression) =>
-      // A non-computed property name is a key, not a read of a same-named binding.
-      (ts.isPropertyAssignment(parent) && parent.name === e) ||
       passedOn(e) ||
       converted ||
       ((ts.isCallExpression(e) || ts.isNewExpression(e)) && converts(e)) ||
@@ -1004,11 +1002,19 @@ function inferredResult(checker: ts.TypeChecker, value: ts.Expression): ts.Type 
 /**
  * `node`'s value is its parent's (a parenthesis, a conditional's branch, a comma's result, since #7354 T an
  * operand of `||`/`&&`/`??`, which yields one of its operands): the parent's flow counts. A conditional's test has no
- * contextual type, so skipping it too loses no check.
+ * contextual type, so skipping it too loses no check. (#8622) An element or a property of a literal is held by the
+ * realm's array or object as the carrier: only the place the literal itself flows into can type it.
  */
 function passedOn(node: ts.Expression): boolean {
   const { parent } = node;
-  if (ts.isParenthesizedExpression(parent) || ts.isConditionalExpression(parent)) return true;
+  if (
+    ts.isParenthesizedExpression(parent) ||
+    ts.isConditionalExpression(parent) ||
+    ts.isArrayLiteralExpression(parent) ||
+    ts.isPropertyAssignment(parent)
+  )
+    return true;
+  if (ts.isShorthandPropertyAssignment(parent)) return parent.name === node;
   if (!ts.isBinaryExpression(parent)) return false;
   const operator = parent.operatorToken.kind;
   return (
@@ -1023,38 +1029,29 @@ function passedOn(node: ts.Expression): boolean {
  * (#7354 F2, P1) `value` is an argument of the dispatcher's call, which takes every argument as a carrier whatever the
  * lib types it: a method call on a dynamic receiver (`o.hasOwnProperty(k)`'s `PropertyKey`) or (#7580) a call through
  * a dynamic value (`var d = Object.defineProperty; d(o, k, { value: v })`), which a direct call of a source function is
- * not (its parameters keep their contracts); so is a field (name or value) of an object literal passed to one, a
- * property of the object the call receives. (#7961) `new` of a dynamic value is the dispatcher's [[Construct]], and an
- * element of an array literal passed to either is an element of the array the call receives (a pattern parameter's
- * implied tuple type is the checker's, not a contract).
+ * not (its parameters keep their contracts). (#7961) `new` of a dynamic value is the dispatcher's [[Construct]].
  */
-function carrierArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries, policy: LanePolicy): boolean {
-  let argument = value;
-  for (;;) {
-    const { parent } = argument;
-    if (ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent)) argument = parent.parent;
-    else if (ts.isArrayLiteralExpression(parent)) argument = parent;
-    else break;
-  }
-  const call = argument.parent;
-  if (!(ts.isCallExpression(call) || ts.isNewExpression(call)) || !call.arguments?.includes(argument)) return false;
-  // A destructured parameter is one argument. Its defaults do not constrain the fields of the supplied literal.
-  if (argument !== value && ts.isCallExpression(call) && !call.arguments.some(ts.isSpreadElement)) {
-    const fn = sourceFunctionCallee(checker, call);
-    const parameter = fn?.parameters[call.arguments.indexOf(argument)];
-    if (
-      fn &&
-      parameter &&
-      !parameter.dotDotDotToken &&
-      !ts.isIdentifier(parameter.name) &&
-      sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic"
-    )
-      return true;
-  }
+function carrierArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries): boolean {
+  const call = value.parent;
+  if (!(ts.isCallExpression(call) || ts.isNewExpression(call)) || !call.arguments?.includes(value)) return false;
   const callee = call.expression;
   return (
     (carries(callee) && (ts.isNewExpression(call) || sourceFunctionCallee(checker, call) === undefined)) ||
     ((ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) && carries(callee.expression))
+  );
+}
+
+/**
+ * (#7928) A value a binding pattern reads by [[Get]]s (`lowerDynamicBindingPattern`) as a dynamic value: a pattern's
+ * initializer or a pattern element's default, whose contextual type is the pattern's implied type.
+ */
+function destructuredValue(value: ts.Expression): boolean {
+  const { parent } = value;
+  if (ts.isBindingElement(parent)) return parent.initializer === value;
+  return (
+    (ts.isVariableDeclaration(parent) || ts.isParameter(parent)) &&
+    parent.initializer === value &&
+    !ts.isIdentifier(parent.name)
   );
 }
 
@@ -1066,28 +1063,6 @@ function carrierArgument(value: ts.Expression, checker: ts.TypeChecker, carries:
  * function's returned value generally have no contextual type, since no JSDoc tag is parsed on this lane.
  * For a return, use its lowered source signature to check where the value lands.
  */
-/**
- * (#7928) A value a binding pattern reads by [[Get]]s (`lowerDynamicBindingPattern`) as a dynamic value: a pattern's
- * initializer, a pattern element's default, or a property or element of a literal in one, whose contextual type is
- * the pattern's implied type.
- */
-function destructuredValue(value: ts.Expression): boolean {
-  let node: ts.Node = value;
-  while (
-    ts.isPropertyAssignment(node.parent) ||
-    ts.isObjectLiteralExpression(node.parent) ||
-    ts.isArrayLiteralExpression(node.parent)
-  )
-    node = node.parent;
-  const { parent } = node;
-  if (ts.isBindingElement(parent)) return parent.initializer === node;
-  return (
-    (ts.isVariableDeclaration(parent) || ts.isParameter(parent)) &&
-    parent.initializer === node &&
-    !ts.isIdentifier(parent.name)
-  );
-}
-
 function landsInCarrier(
   value: ts.Expression,
   checker: ts.TypeChecker,
@@ -1098,17 +1073,6 @@ function landsInCarrier(
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
     return parent.right === value && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && carries(parent.left);
-  // (#8316) A contextual call signature (e.g. Iterator.next) does not give
-  // an ordinary literal a typed field. Its own data property stores the
-  // source function object, and the call site still dispatches that value.
-  if (
-    ts.isPropertyAssignment(parent) &&
-    parent.initializer === value &&
-    (ts.isFunctionExpression(value) || ts.isArrowFunction(value)) &&
-    ts.isObjectLiteralExpression(parent.parent) &&
-    checker.getContextualType(value)?.getCallSignatures().length
-  )
-    return true;
   if (destructuredValue(value)) return true;
   if (ts.isReturnStatement(parent)) {
     const owner = ts.findAncestor(parent, ts.isFunctionLike);
@@ -1116,7 +1080,7 @@ function landsInCarrier(
   }
   // An arrow's concise body is its returned value.
   if (ts.isArrowFunction(parent)) return landingReturns.has(parent);
-  if (carrierArgument(value, checker, carries, policy)) return true;
+  if (carrierArgument(value, checker, carries)) return true;
   if (!ts.isCallExpression(parent) || parent.expression === value) return false;
   const access = parent.expression;
   if (ts.isPropertyAccessExpression(access) && primitiveRealmMethodCall(access, checker)) return true;
