@@ -63,7 +63,6 @@ import {
   OBJECT_STATIC_NAMES,
   isNativeNumberDecimalFormatMethod,
   REGEXP_EXEC_METHOD,
-  STRING_MATCH_METHOD,
   STRING_FROM_CHAR_CODE,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
@@ -71,6 +70,11 @@ import { isFunctionLocalDeclaration } from "../functions/function-declaration-va
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
 import { classHeritage } from "../classes/derived-constructors.js";
+import {
+  onlyRegExpPatterns,
+  REGEXP_STRING_METHODS,
+  type ConstInitializerOf,
+} from "../regexp/regexp-pattern-operands.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 
 /** The realm's exec result still lacks the match indices requested by a literal's d flag. */
@@ -170,6 +174,7 @@ interface ProgramLane {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
+  readonly constInitializerOf?: ConstInitializerOf;
 }
 
 /** (#8139) A `yield*` of a sync generator. */
@@ -206,6 +211,7 @@ function readsDescriptor(
  * object (the native lane's frames), so a sync generator holds its own family and the parent of its constructor,
  * %Function%. `lane.stringTyped`: (#8129) whether
  * the checker types a value as a string (a String object too), which a String iterator iterates.
+ * `lane.constInitializerOf`: (#8496) the initializer of the `const` an identifier names.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
@@ -214,7 +220,12 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  { codeStrictness, generatorObjects = false, stringTyped = () => false }: ProgramLane = {},
+  {
+    codeStrictness,
+    generatorObjects = false,
+    stringTyped = () => false,
+    constInitializerOf = () => undefined,
+  }: ProgramLane = {},
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -384,14 +395,7 @@ export function programObjects(
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
       (ts.isIdentifier(node) && readsScriptProperty(node));
     const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
-    const member =
-      memberRead === undefined
-        ? undefined
-        : ts.isPropertyAccessExpression(memberRead)
-          ? memberRead.name.text
-          : ts.isStringLiteralLike(memberRead.argumentExpression)
-            ? memberRead.argumentExpression.text
-            : undefined;
+    const member = memberRead && memberName(memberRead);
     if (memberRead !== undefined && member !== undefined) {
       memberNames.add(member);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
@@ -402,7 +406,7 @@ export function programObjects(
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
-      namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
+      namesRegExpStringMethod ||= REGEXP_STRING_METHODS.has(node.text);
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
       if (VALUE_BUILTIN_NAMES.has(node.text) && !valueOfPresenceKeys?.has(node) && !isCalledOrDefinedMember(node)) {
         const families = familiesOfMethodValue(node.text);
@@ -500,8 +504,17 @@ export function programObjects(
     deletes,
     createsFromPrototype,
     regexpUnbuiltMatchParts,
+    ...(namesRegExpStringMethod && onlyRegExpPatterns(sourceFiles, constInitializerOf)
+      ? { onlyRegExpPatterns: true as const }
+      : {}),
   };
 }
+
+/** The name a member access spells: the `m` of `x.m` or `x["m"]`. */
+const memberName = (access: ts.PropertyAccessExpression | ts.ElementAccessExpression): string | undefined => {
+  if (ts.isPropertyAccessExpression(access)) return access.name.text;
+  return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression.text : undefined;
+};
 
 function reserveArrayWrappers(
   realmFamilies: Set<RealmFamily>,

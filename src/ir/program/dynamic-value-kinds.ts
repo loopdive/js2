@@ -290,6 +290,8 @@ export interface ProgramObjects {
   readonly createsFromPrototype: boolean;
   /** The source literals for which exec cannot yet materialize all requested match properties. */
   readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
+  /** (#8496) Every pattern the source gives `match` or `search` is a RegExp (`regexp-pattern-operands.ts`). */
+  readonly onlyRegExpPatterns?: true;
 }
 export type RegExpMatchPart = "indices";
 

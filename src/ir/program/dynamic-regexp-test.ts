@@ -523,11 +523,15 @@ export function regexpMatchOrSearch(
     ];
   };
   if (pattern === undefined) return [...argumentString(b, instr, receiver, subject), ...fresh(reg), ...match(result)];
+  // (#8496) A program can still replace the prototype of a RegExp.
+  const other = b.program.objects.onlyRegExpPatterns
+    ? unsupported("with a RegExp that does not inherit RegExp.prototype")
+    : fresh;
   const defaultMatch = b.fresh();
   return [
     ...hasDefaultRegExpMatch(b, instr, pattern, defaultMatch),
     ...argumentString(b, instr, receiver, subject),
-    b.branch(defaultMatch, (v) => [carried(pattern, v)], fresh, reg, CARRIER),
+    b.branch(defaultMatch, (v) => [carried(pattern, v)], other, reg, CARRIER),
     ...match(result),
   ];
 }

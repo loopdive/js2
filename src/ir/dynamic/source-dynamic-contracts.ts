@@ -118,7 +118,7 @@ import {
   readsAmbientThisGlobal,
 } from "../../shared/body-references-own-this.js";
 import { sourceRunsDynamicCode } from "../../shared/intrinsic-prototype-writes.js";
-import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
+import { checkerOracleOf, makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import {
   planSourceGoal,
   planTopLevelThis,
@@ -635,6 +635,7 @@ export function programDynamicContracts(
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
+      constInitializerOf: (id) => (input.oracle ?? checkerOracleOf(checker)).constInitializerOf(id),
     },
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
