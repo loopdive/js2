@@ -102,10 +102,10 @@ if (caught !== true) throw 1;`;
     expect(literalEvalTexts("test.js", 'eval("(async function () { await 1; })");')).toHaveLength(1);
   });
 
-  // A member store in the text declares a JS expando property of the caller's `o`, which makes `n = o.p` a type error
+  // A member store in the text declares a JS expando property of the caller's `o`, which makes `n.v = o.p` a type error
   // of the entry: no diagnostic lands in the text. Without semantic diagnostics nothing is reported, so the text joins.
   it("a text that adds a diagnostic to the entry joins no program", async () => {
-    const source = `var o = {};\nvar n = 1;\n${deadSite("o.p = 's'")}\nn = o.p;`;
+    const source = `var o = {};\nvar n = { v: 1 };\n${deadSite("o.p = 's'")}\nn.v = o.p;`;
     expect(await sourcesOf(source)).toEqual(["test.js"]);
     expect(await sourcesOf(source, SETTINGS[1][1])).toEqual(["test.js", literalEvalFileName(0)]);
   });
@@ -116,7 +116,7 @@ if (caught !== true) throw 1;`;
   });
 
   it("an entry's own diagnostics stay main's", async () => {
-    expect(await gaps(`var y = 1;\ny = "s";\n${deadSite("1")}`)).toEqual([
+    expect(await gaps(`var y = { v: 1 };\ny.v = "s";\n${deadSite("1")}`)).toEqual([
       "Type 'string' is not assignable to type 'number'.",
     ]);
   });

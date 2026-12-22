@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { createProgramWithRetypedVariables } from "./js-retyped-variables.js";
 import { ts } from "../ts-api.js";
 import {
   buildBareSpecifierLookup,
@@ -1074,7 +1075,7 @@ export function analyzeSource(source: string, fileName = "input.ts", analyzeOpti
     const rootNames = withNodeEnv ? [fileName, NODE_ENV_DTS_NAME] : [fileName];
     if (entryDeclsText !== undefined) rootNames.push(DTS_ENTRY_DECLS_NAME);
     if (injectJsCollections) rootNames.push(JS_COLLECTION_INFERENCE_DTS_NAME);
-    const prog = ts.createProgram(rootNames, compilerOptions, compilerHost);
+    const prog = createProgramWithRetypedVariables(rootNames, compilerOptions, compilerHost);
     // (#743) The shipped declaration root's own diagnostics never surface: it
     // exists purely as a seed source and must not block compiling the package.
     const dropEntryDecls = (diags: readonly ts.Diagnostic[]): readonly ts.Diagnostic[] =>
@@ -1210,7 +1211,7 @@ export function analyzeMultiSource(
     compilerOptions.checkJs = true;
   }
 
-  const program = ts.createProgram(rootNames, compilerOptions, compilerHost);
+  const program = createProgramWithRetypedVariables(rootNames, compilerOptions, compilerHost);
 
   const syntacticDiagnostics = program.getSyntacticDiagnostics();
   const semanticDiagnostics = analyzeOptions?.skipSemanticDiagnostics
@@ -1418,7 +1419,11 @@ export function analyzeFiles(entryPath: string, analyzeOptions?: AnalyzeOptions)
     compilerOptions.checkJs = true;
   }
 
-  const program = ts.createProgram([resolvedEntry], compilerOptions);
+  const program = createProgramWithRetypedVariables(
+    [resolvedEntry],
+    compilerOptions,
+    ts.createCompilerHost(compilerOptions),
+  );
   const checker = traceTs5Checker(program.getTypeChecker());
 
   const syntacticDiagnostics = program.getSyntacticDiagnostics();

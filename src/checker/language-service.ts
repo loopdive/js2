@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { untypeRetypedVariables } from "./js-retyped-variables.js";
 import { ts } from "../ts-api.js";
 import type { AnalyzeOptions, MultiTypedAST, TypedAST } from "./index.js";
 import {
@@ -33,6 +34,9 @@ let nextServiceId = 0;
  * A filename or ScriptKind change deliberately disables that reuse.
  */
 class SourceSnapshot implements ts.IScriptSnapshot {
+  /** (#8525) The parsed file carries types its text does not, which an edited file must not inherit. */
+  reparseOnEdit = false;
+
   constructor(
     private readonly text: string,
     private readonly reuseKey: string,
@@ -47,7 +51,11 @@ class SourceSnapshot implements ts.IScriptSnapshot {
   }
 
   getChangeRange(oldSnapshot: ts.IScriptSnapshot): ts.TextChangeRange | undefined {
-    if (!(oldSnapshot instanceof SourceSnapshot) || oldSnapshot.reuseKey !== this.reuseKey) {
+    if (
+      !(oldSnapshot instanceof SourceSnapshot) ||
+      oldSnapshot.reuseKey !== this.reuseKey ||
+      oldSnapshot.reparseOnEdit
+    ) {
       return undefined;
     }
 
@@ -114,6 +122,24 @@ function canonicalVirtualFileName(fileName: string): string {
     parts.push(part);
   }
   return parts.join("/");
+}
+
+/**
+ * The service's program, with the retyped variables of its JavaScript files typed `any`. A new service must check them;
+ * it gets the same parsed files, because the shared registry keeps them while either service lives.
+ */
+function retypedProgramOf(
+  service: ts.LanguageService,
+  host: ts.LanguageServiceHost,
+): { service: ts.LanguageService; program: ts.Program | undefined } {
+  const program = service.getProgram();
+  const retyped = program ? untypeRetypedVariables(program) : [];
+  if (retyped.length === 0) return { service, program };
+  for (const { fileName } of retyped) (host.getScriptSnapshot(fileName) as SourceSnapshot).reparseOnEdit = true;
+  const next = ts.createLanguageService(host, SHARED_DOCUMENT_REGISTRY);
+  const retypedProgram = next.getProgram();
+  service.dispose();
+  return { service: next, program: retypedProgram };
 }
 
 /**
@@ -217,7 +243,8 @@ export class IncrementalLanguageService {
       this.service = ts.createLanguageService(this.host, SHARED_DOCUMENT_REGISTRY);
     }
 
-    const program = this.service.getProgram();
+    const { service, program } = retypedProgramOf(this.service, this.host);
+    this.service = service;
     if (!program) throw new Error("Incremental TypeScript language service did not create a Program");
 
     const sourceFile =
@@ -430,7 +457,8 @@ export class IncrementalProjectLanguageService {
       this.service = ts.createLanguageService(this.host, SHARED_DOCUMENT_REGISTRY);
     }
 
-    const program = this.service.getProgram();
+    const { service, program } = retypedProgramOf(this.service, this.host);
+    this.service = service;
     if (!program) throw new Error("Incremental TypeScript project service did not create a Program");
 
     const entrySourceFile = this.programSourceFile(program, this.entryFile);

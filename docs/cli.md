@@ -331,6 +331,11 @@ Useful for stripping development-only branches at compile time.
 
 ## Frontend flags
 
+A JavaScript variable without a JSDoc type may hold values of several types:
+`var x = 1; x = "one";` compiles without a flag. A store that contradicts a
+property's or an element's inferred type (`o = { a: 1 }; o.a = "one"`) is still
+a type error.
+
 ### `--skip-semantic-diagnostics`
 
 Skip TypeScript's **semantic** checking. Syntax errors still fail the compile;
@@ -339,10 +344,9 @@ codegen is unaffected.
 
 This exists for compiling **plain JavaScript packages**. A real npm package run
 through strict-mode type-checking reports a wall of legitimate-but-irrelevant
-diagnostics that abort the compile even though codegen would have succeeded —
-acorn 8.16.0, for instance, fails on 5 `Type 'null' is not assignable to type
-'undefined'`-style errors under hundreds of `Property does not exist on type`
-warnings (#3717). The option has always existed on the programmatic API
+diagnostics that abort the compile even though codegen would have succeeded, for
+instance a property initialised with `void 0` and later set to `null` (#3717).
+The option has always existed on the programmatic API
 (`compile(src, { skipSemanticDiagnostics: true })`), and every dogfood harness
 that compiles a real package sets it; this flag is the CLI's way in.
 

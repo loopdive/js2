@@ -81,7 +81,7 @@ export function isBindingPatternFalsePositive(diag: ts.Diagnostic, checker: ts.T
 }
 
 /** `.js` / `.mjs` / `.cjs` / `.jsx` — a file with no TypeScript annotations available. */
-const JS_SOURCE_FILE_RE = /\.[cm]?jsx?$/i;
+export const JS_SOURCE_FILE_RE = /\.[cm]?jsx?$/i;
 
 /**
  * TypeScript infers an unannotated JS parameter's type from its default-value

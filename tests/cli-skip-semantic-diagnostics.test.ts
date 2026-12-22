@@ -10,18 +10,17 @@ import { describe, expect, it } from "vitest";
 // `js2wasm <plain-js-package>` aborted at the diagnostic gate on type errors
 // that never reach codegen.
 //
-// The fixture is reduced from acorn 8.16.0 dist/acorn.mjs:3620 — `var elt =
-// (void 0)` narrows to `undefined`, so the later `elt = null` is a semantic
-// error. That single pattern (5 occurrences) is what stopped the real package
-// from compiling; codegen handles it fine.
+// A property initialised with `void 0` has the type `undefined`, so the later
+// `null` is a semantic error; codegen handles it fine. (A variable that is
+// retyped this way, as in acorn 8.16.0 dist/acorn.mjs:3620, is no error: #8525.)
 
 const CLI = path.resolve("src/cli.ts");
 const TSX = path.resolve("node_modules/.bin/tsx");
 
 const ACORN_SHAPED_JS = `export function f(flag) {
-  var elt = (void 0);
-  if (flag) { elt = null; }
-  return elt === null ? 1 : 0;
+  var node = { elt: (void 0) };
+  if (flag) { node.elt = null; }
+  return node.elt === null ? 1 : 0;
 }
 `;
 
