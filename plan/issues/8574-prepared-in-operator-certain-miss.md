@@ -57,5 +57,10 @@ test262, Prepared path, standalone, the 281 files outside Temporal and TypedArra
 
 `src/` is 78 lines shorter. The two ES2016 files need #8559 and an ordinary object whose prototype is a proxy as well.
 
+The review of 2026-12-22 found `"stack" in new Error("m")` answering `false` (already on the base: a constant key
+outside the catalog skipped the check). It stops now, as a read of `stack` does. `"resize"` under a key known only at
+run time answers `false` on an ArrayBuffer, as every read of it does: the realm has no resizable buffer yet, and
+declares the member absent on purpose (#7978); #8571 adds it.
+
 Two expectations changed because the answer is node's now: `"get" in {}` in a program with a Map (this issue), and
 `new Set("ab")` in the same file, which already answered on the base (#8129).

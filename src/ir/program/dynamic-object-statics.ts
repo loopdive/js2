@@ -16,7 +16,7 @@ import { numberConst } from "./dynamic-value-types.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
-import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
+import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
 import {
@@ -241,7 +241,7 @@ function ordinaryHasProperty(
   const safeMiss =
     known !== undefined &&
     !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family)) &&
-    !(b.program.objects.mayHoldStringObjects && isArrayIndexKey(known));
+    !(b.memberAccess.errors && V8_ERROR_KEYS.has(known));
   const [key, found] = [b.fresh(), b.fresh()];
   const query = [
     ...toPropertyKey(b, instr, operand, key, known),
