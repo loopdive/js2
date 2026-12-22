@@ -46,6 +46,7 @@ import type {
 import { realmConstantRead } from "../realm/realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
 import { sourceNumberVectors, type SourceNumberVectors } from "./source-number-vectors.js";
+import { vectorFedPlaces } from "./vector-fed-places.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
@@ -67,16 +68,22 @@ export interface SourceDynamicProvenance {
   readonly bindingHomes: Required<Pick<IrModuleBindingResolverOptions, "scriptVarHome" | "lexicalHome">>;
   /** The value of `expression` may be the dynamic value. */
   readonly carries: Carries;
+  /** (#8369) A number vector feeds the function's result, which is not always a number (`vector-fed-places.ts`). */
+  readonly mixesResult: (declaration: ts.FunctionDeclaration) => boolean;
   /** (#7354 L0b, #7687) The resolver's `localNeedsDynamicCarrier` (`source-dynamic-locals.ts`). */
   readonly localNeedsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
   /** (#8369) The program's number vectors: the empty array literals the realm does not own. */
   readonly numberVectors: SourceNumberVectors;
 }
 
+/** What the result contract of a function asks of the values it returns. */
+export type ReturnedValues = Pick<SourceDynamicProvenance, "carries" | "mixesResult">;
+
 /**
  * The provenance of a program of `sourceFiles`, over its `startupSources` (see `irOwnedScriptVarHome`); `pristine` is
  * the program's `pristineBuiltinGlobal`, over every source. Without a `dynamicCarrier` on the lane no `var` gets the dynamic
- * home. `resultIsDynamic` is the unannotated-result contract, which asks `carries` of each returned value;
+ * home. `resultIsDynamic` is the unannotated-result contract, which asks `carries` of each returned value and
+ * `mixesResult` of them all;
  * `parameterIsDynamic` the parameter contract.
  */
 export function sourceDynamicProvenance(
@@ -91,7 +98,7 @@ export function sourceDynamicProvenance(
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
   entrySource: ts.SourceFile | undefined,
   readsScriptVarProperty: ((node: ts.Identifier) => boolean) | undefined,
-  resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
+  resultIsDynamic: (declaration: ts.FunctionDeclaration, returned: ReturnedValues) => boolean,
   parameterIsDynamic: (declaration: ts.SignatureDeclaration, parameter: ts.ParameterDeclaration) => boolean,
 ): SourceDynamicProvenance {
   const typeOracle = oracle ?? checkerOracleOf(checker);
@@ -155,6 +162,7 @@ export function sourceDynamicProvenance(
     dynamicCarrier,
     (initializer) => walk(initializer, "in-function"),
     (write) => storeCarries(write, "in-function"),
+    (declaration) => vectorFed.mixesLocal(declaration),
   );
   // from-ast is the authority on a local's first value: an unannotated local it does not widen holds the dynamic
   // value exactly when that value may be it; one without an initializer (a catch binding too) starts as `undefined`.
@@ -196,7 +204,7 @@ export function sourceDynamicProvenance(
   const callCarries = (call: ts.CallExpression): boolean => {
     const callee = sourceFunctionCallee(checker, call);
     if (callee === undefined) return true;
-    return once(results, callee, true, () => resultIsDynamic(callee, carries));
+    return once(results, callee, true, () => resultIsDynamic(callee, { carries, mixesResult: vectorFed.mixesResult }));
   };
   // (#8049) What the dispatcher answers, as far as a function shows: a member of a receiver that may be the dynamic
   // value, and the result of any method call but a typed receiver's, which a built-in method answers through the
@@ -269,6 +277,10 @@ export function sourceDynamicProvenance(
     }
   };
   const carries: Carries = (expression) => walk(expression, "may-carry");
+  const otherWrites = (name: ts.Identifier): readonly IdentifierWrite[] | undefined => {
+    const writes = preparedOtherWrites(checker, name);
+    return writes?.some(alwaysCarries) ? undefined : writes;
+  };
   const numberVectors = sourceNumberVectors(
     dynamicCarrier
       ? {
@@ -276,17 +288,18 @@ export function sourceDynamicProvenance(
           oracle: typeOracle,
           // A vector's answer is memoised, so it must not rest on what is assumed of one `var`'s own stores.
           carries: (expression) => answeringOwnStores(undefined, () => carries(expression)),
-          otherWrites: (name) => {
-            const writes = preparedOtherWrites(checker, name);
-            return writes?.some(alwaysCarries) ? undefined : writes;
-          },
+          otherWrites,
           isHoisted: (declaration) => isHoistedVar(declaration, checker),
         }
       : undefined,
   );
+  const vectorFed = vectorFedPlaces(typeOracle, numberVectors, otherWrites, (call) =>
+    sourceFunctionCallee(checker, call),
+  );
   return {
     bindingHomes: { scriptVarHome: bindingHome, lexicalHome: bindingHome },
     carries,
+    mixesResult: vectorFed.mixesResult,
     numberVectors,
     localNeedsDynamicCarrier: (declaration) =>
       !isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads") && locals.storage(declaration).carrier,

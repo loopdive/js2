@@ -4,9 +4,12 @@
  * (`denseFillPlanForLiteral`), and such a fill consumed once by an i32 sum reduction (`denseArrayReductionPlan`).
  * Pure AST questions; the lowering stays in from-ast.
  */
+import type { TypeOracle } from "../../checker/oracle.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { i32LiteralValue, peelExpr } from "../analysis/i32-slots.js";
 import { isBitwiseOperator } from "../analysis/operand-admissibility.js";
+import { staticIntegerRange, staticRangeContextOf } from "../analysis/static-numeric-range.js";
+import { type LaneResolver, onPreparedDynamicLane } from "../functions/function-object-lowering.js";
 
 function isPureDenseFillRhs(expr: ts.Expression, arrayName: string): boolean {
   if (ts.isParenthesizedExpression(expr)) return isPureDenseFillRhs(expr.expression, arrayName);
@@ -56,6 +59,8 @@ export function denseFillPlanForLiteral(expr: ts.ArrayLiteralExpression): DenseF
   const block = declarationStatement.parent;
   if (
     !ts.isVariableDeclarationList(declarationList) ||
+    // (#8369) A later declarator may read the array, which is not filled yet, or be the bound.
+    declarationList.declarations.at(-1) !== declaration ||
     !ts.isVariableStatement(declarationStatement) ||
     (!ts.isBlock(block) && !ts.isSourceFile(block))
   ) {
@@ -116,6 +121,19 @@ export function denseFillPlanForLiteral(expr: ts.ArrayLiteralExpression): DenseF
     return null;
   }
   return { arrayName, indexName, bound: condition.right, loop };
+}
+
+/**
+ * (#8369) The plan as `lane` allocates its literal. The ordinary pipeline has a helper for a length known at run time.
+ * The Prepared lane has none, and allocates only the `length` the program states: any other such array grows.
+ */
+export function allocatedFill(
+  plan: DenseFillPlan | null,
+  lane: { readonly resolver?: LaneResolver; readonly oracle?: TypeOracle; readonly checker?: ts.TypeChecker },
+): (DenseFillPlan & { readonly length?: number }) | null {
+  if (plan === null || !onPreparedDynamicLane(lane.resolver)) return plan;
+  const bound = staticIntegerRange(staticRangeContextOf(lane), plan.bound);
+  return bound && bound.min === bound.max ? { ...plan, length: Math.max(bound.max, 0) } : null;
 }
 
 export function denseFillPlanForLoop(loop: ts.ForStatement): DenseFillPlan | null {
