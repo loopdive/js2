@@ -196,10 +196,12 @@ describe("#3760 the range of a for counter", () => {
     expect(await count("const b = [n]; b.length = n; for (let i = 0; i < b.length; i++) s += b[i];")).toBe(2);
     expect(await count("let m = n; if (n > 9) m = 9; for (let i = 0; i < m; i++) s += a[i];")).toBe(2);
     expect(await count("let m = n; for (let i = 0; i < m; i++) { s += a[i]; m = m - 1; }")).toBe(1);
-    const nested = `for (let i = 0; i < n; i++) { const p = n + i;
-      for (let j = 0; j < p; j++) { const q = p + j;
+    const nested = (limit: string): string => `for (let i = 0; i < n; i++) { const p = n + i;
+      for (let j = 0; j < p; j++) { const q = ${limit};
         for (let k = 0; k < q; k++) s += a[k]; } }`;
-    expect(await count(nested)).toBe(4);
+    // One check of `p` proves `j` and `k`: `p + j` stays below 2^31. Twice `p` does not, so `k` has its own check.
+    expect(await count(nested("p + j"))).toBe(5);
+    expect(await count(nested("p + p + j"))).toBe(4);
   });
 
   it.each([{}, { experimentalIR: false } as const])("copies only so much of a function (%o)", async (options) => {
