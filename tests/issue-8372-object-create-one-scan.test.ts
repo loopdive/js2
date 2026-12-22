@@ -77,6 +77,18 @@ describe("#8372 one Object.create(null) source proof per program", () => {
     expect(proof.resolver(roots[5]!).preparedObjectCreateCall(calls[5]!)).toBeUndefined();
   });
 
+  it("keeps an edited flag revoked when a later unit's resolver is made", () => {
+    const { ast, roots, calls } = analyzed(program());
+    const proof = prepareObjectCreateProof(ast.checker, ast.sourceFiles);
+    const before = proof.resolver(roots[1]!);
+    expect(before.preparedObjectCreateCall(calls[1]!)).toBe("null");
+    const list = (roots[4]!.body!.statements[0] as ts.VariableStatement).declarationList;
+    (list as { flags: ts.NodeFlags }).flags = (list.flags & ~ts.NodeFlags.Const) | ts.NodeFlags.Let;
+    expect(before.preparedObjectCreateCall(calls[1]!)).toBeUndefined();
+    expect(proof.resolver(roots[2]!).preparedObjectCreateCall(calls[2]!)).toBeUndefined();
+    expect(before.preparedObjectCreateCall(calls[1]!)).toBeUndefined();
+  });
+
   it("does not read the checker's flow-type marks of earlier units as an edit", () => {
     const flow = "let s = 0; for (let i = 0; i < n; i++) { s += i; } const t = s > 1 ? s : n;";
     const { ast, roots, calls } = analyzed(program(flow));

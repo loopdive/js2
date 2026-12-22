@@ -13,6 +13,13 @@ area: ir
 goal: ir-full-coverage
 sprint: current
 related: [8341, 3518, 7354]
+# 2026-12-22: the program's proof is a field of `SourceUnitLowering`, beside `allocations` and `signatures`, and is
+# made where that object is built. That is 5 lines in a file and 2 in a function that sit at their budgets. The
+# review of PR 8430 chose the field over a module-level map: a budget does not choose the design.
+loc-budget-allow:
+  - src/ir/prepared-program/program-source.ts
+func-budget-allow:
+  - src/ir/prepared-program/program-source.ts::prepareIrProgramSources
 ---
 
 # One `Object.create(null)` source scan per program
@@ -35,29 +42,36 @@ unit's roots, and the node flags at the moment the unit's lowering begins (see "
   - `prepareObjectCreateProof(checker, sourceFiles)` replaces `prepareObjectCreateResolver`. It scans once: the
     snapshot, the escape walk and the collection of every exact call of the program. It returns
     `resolver(roots)`, the unit's view.
-  - `snapshotSource(sourceFiles)` holds the snapshot and its three questions (`owns`, `current`, `settleFlags`),
-    split out of what was one 150-line function.
+  - `snapshotSource(sourceFiles)` holds the snapshot and its three questions (`owns`, `current`,
+    `settleTypeCached`), split out of what was one 150-line function.
   - `resolver(roots)` walks nothing and asks the checker nothing. A call is the unit's when it is one of the
     program's exact calls and has one of the roots as an ancestor.
-- `src/ir/prepared-program/program-source-units.ts` keeps one proof per program, keyed by the program's `input`
-  object and made at the first unit. The field does not go into `prepareIrProgramSources`
-  (`program-source.ts`): that file and function are at their size budgets.
+- The proof is the field `objectCreate` of `SourceUnitLowering`, made in `prepareIrProgramSources`
+  (`program-source.ts`) on the native dynamic lane; `prepareSourceBuiltinResolvers` asks it for each unit. This
+  grows a file and a function that sit at their budgets (grant in the frontmatter).
 - Reuse: nothing new. No duplicate removed; the per-unit copy of the scan is.
 
 ### The staleness check is kept
 
 Every answer still runs `current() && canonical() && exactCall(call) && noEscapes()`, and `ownedRoots()`, as before.
-An edit of the AST, of the source list or of the library declarations after the proof revokes every unit's answers,
-whether the unit's resolver was made before or after the edit. Before, a resolver made after an edit took a fresh
-snapshot and could admit; now it refuses. No path of the compiler edits the AST between units.
+An edit of the AST (text, position, parent, any flag but the checker's own), of the source list or of the library
+declarations after the proof revokes every unit's answers, whether the unit's resolver was made before or after the
+edit, and making a later unit's resolver does not bring an answer back. Before, a resolver made after an edit took a
+fresh snapshot and could admit; now it refuses. No path of the compiler edits the AST between units.
+
+The scan is once per program, but the cost is not linear: each admitted call still walks the program twice
+(`current()` and `noEscapes()`), so a program with many admitted calls pays calls times program size.
 
 ### The flags
 
 `node.flags` is part of the snapshot. The checker sets the internal `NodeFlags.TypeCached` (1 << 28) on a node whose
 flow type it cached, so flags change while units are lowered. With one snapshot for the program, every later unit
 saw the marks of the earlier ones as an edit and lost its admission (measured: a 40-function program grew from 43,187
-to 68,318 bytes). `settleFlags` therefore takes the flags as they are when a unit's resolver is made, which is what
-the per-unit snapshot did. It is one pass over an array, not a walk.
+to 68,318 bytes). `settleTypeCached` therefore takes that one bit as it is when a unit's resolver is made, which is
+what the per-unit snapshot did for it. Every other flag stays as parsed. It is one pass over an array, not a walk.
+
+The first version of this change settled all of `flags`. The review of PR 8430 showed that a real flag edit
+(`const` to `let` on a declaration list) was then forgotten as soon as a later unit's resolver was made.
 
 Masking the bit out instead would be simpler, but it changes output: see "Found, not changed here".
 
@@ -109,9 +123,16 @@ failed on main before this change (64 of 65): it asserted that the physical cons
    Object.create(null); … }` is refused; the same call as the first statement is admitted. This is kept as it is,
    for byte identity.
 2. **The admitted path is worse than the refused one.** An admitted call whose result is used makes the unit an
-   abort body ("dynamic operation box of a non-primitive value has no Prepared intrinsic"):
-   `function f(n){ var o = Object.create(null); o.v = n; return o.v + 1; }` traps when called on main; with any
-   escape in the program (`typeof globalThis`) the same function runs and answers 5. Every test262 file is on the
+   abort body ("dynamic operation box of a non-primitive value has no Prepared intrinsic"). Minimal repro,
+   standalone Prepared path, main `7604be9a0b`:
+
+   ```js
+   function f(n) { var o = Object.create(null); o.v = n; return o.v + 1; }
+   var out = f(4); if (out !== 5) throw 1;
+   ```
+
+   This traps (`unreachable` in `f`, 5,853 bytes). With `var z = typeof globalThis;` appended, which revokes the
+   admission, the same program returns (47,487 bytes), and its negation throws. Every test262 file is on the
    refused side, because `assert.js` reads `.constructor`. Masking `TypeCached` would move more programs to the
    admitted side and so to the trap, which is why it was not done.
 

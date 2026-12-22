@@ -18,8 +18,14 @@ export function isDirectObjectCreateNullCall(call: ts.CallExpression): boolean {
   );
 }
 
+/**
+ * The checker's mark on a node whose flow type it cached (the internal `NodeFlags.TypeCached`). It is the one bit of
+ * `flags` that changes without an edit, while units are lowered.
+ */
+const TYPE_CACHED = 1 << 28;
+
 // Scalar grammar fields and child identity catch AST edits even when SourceFile.text
-// is unchanged. Checker caches are deliberately not part of the source proof.
+// is unchanged. Of the checker's caches only `TYPE_CACHED` is read, as part of `flags`.
 function facts(node: ts.Node) {
   const lexical = node as ts.Node & { text?: string; escapedText?: string; isTypeOnly?: boolean };
   const source = ts.isSourceFile(node) ? node : undefined;
@@ -53,11 +59,12 @@ function snapshotSource(sourceFiles: readonly ts.SourceFile[]) {
     files,
     owns: (root: ts.Node) => files.includes(root.getSourceFile()) && nodes.has(root),
     /**
-     * The checker marks a node whose flow type it cached in `flags`, so each unit starts from the flags as they are
-     * when its lowering begins: a call is admitted while none changed since, as when every unit scanned alone.
+     * Each unit starts from the checker's marks as they are when its lowering begins: a call is admitted while none
+     * was added since, as when every unit scanned alone. Every other flag stays as parsed, so an edit stays one.
      */
-    settleFlags(): void {
-      for (const snapshot of snapshots) snapshot.flags = snapshot.node.flags;
+    settleTypeCached(): void {
+      for (const snapshot of snapshots)
+        snapshot.flags = (snapshot.flags & ~TYPE_CACHED) | (snapshot.node.flags & TYPE_CACHED);
     },
     current(): boolean {
       if (sourceFiles.length !== files.length || sourceFiles.some((file, i) => file !== files[i])) return false;
@@ -195,10 +202,13 @@ export function prepareObjectCreateProof(
   if (canonical() && noEscapes()) source.files.forEach(collect);
   return Object.freeze({
     resolver(declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[]): ObjectCreateResolver {
-      source.settleFlags();
+      source.settleTypeCached();
       const roots = new Set<ts.Node>("kind" in declaration ? [declaration] : declaration);
       const ownedRoots = () => [...roots].every(source.owns);
-      const rooted = (node: ts.Node | undefined): boolean => !!node && (roots.has(node) || rooted(node.parent));
+      const rooted = (call: ts.CallExpression) => {
+        for (let node: ts.Node | undefined = call; node; node = node.parent) if (roots.has(node)) return true;
+        return false;
+      };
       return Object.freeze({
         preparedObjectCreateCall(call: ts.CallExpression): "null" | undefined {
           if (!calls.has(call) || !rooted(call) || !ownedRoots()) return undefined;
