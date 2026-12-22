@@ -69,7 +69,7 @@ passes three arguments, so it takes the format whatever the source wrote.
 ## Result (2026-12-22, base 3ab68d34, standalone, `TEST262_COMPILER_PATH=ir`)
 
 87 test262 files that mention `stringify` ran (159 do; the runner leaves out the `intl402` and `staging` ones):
-TOTALS. All 27 are `replacer-*` and `space-*` files. Three of that group still fail:
+16 passed before, 43 after, none lost. All 27 are `replacer-*` and `space-*` files. Three of that group still fail:
 
 | File | Reason |
 | --- | --- |
@@ -85,7 +85,7 @@ TOTALS. All 27 are `replacer-*` and `space-*` files. Three of that group still f
 
 **Not from this change:** a space between 0 and 1 gives no gap (§25.5.2 step 6), while V8 writes line breaks; the test leaves
 it out. `JSON.stringify(v)` of an operand the checker can type is still refused by from-ast (about 15 `value-*` files);
-that is the next issue.
+that is issue 8632.
 
 **Review.** A reviewer without the author's conclusion compared about 80 programs with node and found no wrong answer. Fixed: a
 proxy as the space or in a list was an abort and is now ignored; a comment that denied the cost of a call through a value;
