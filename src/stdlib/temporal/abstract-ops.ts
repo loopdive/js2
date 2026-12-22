@@ -5,6 +5,7 @@ import { abs, truncate } from "./mathematical.js";
 import {
   plainDateSlots,
   plainDateTimeSlots,
+  plainMonthDaySlots,
   plainTimeSlots,
   plainYearMonthSlots,
   zonedDateTimeSlots,
@@ -77,7 +78,7 @@ export function readField(bag: PropertyBag, name: string, convert: (value: unkno
 /** IsPartialTemporalObject. */
 export function isPartialTemporalObject(value: unknown): value is PropertyBag {
   if (!isObject(value)) return false;
-  if (plainDateSlots.has(value) || plainYearMonthSlots.has(value) || plainTimeSlots.has(value)) return false;
-  if (plainDateTimeSlots.has(value) || zonedDateTimeSlots.has(value)) return false;
+  if (plainDateSlots.has(value) || plainYearMonthSlots.has(value) || plainMonthDaySlots.has(value)) return false;
+  if (plainTimeSlots.has(value) || plainDateTimeSlots.has(value) || zonedDateTimeSlots.has(value)) return false;
   return value.calendar === undefined && value.timeZone === undefined;
 }

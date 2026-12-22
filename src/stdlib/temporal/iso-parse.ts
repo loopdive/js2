@@ -18,6 +18,11 @@ export interface ParsedDateTime {
   readonly annotations: ParsedAnnotations;
 }
 
+/** A Parse Record that has a date. */
+export interface ParsedDate extends ParsedDateTime {
+  readonly date: ISODate;
+}
+
 /** DateYear. */
 function takeYear(cursor: TextCursor): number | undefined {
   const sign = takeSign(cursor);
@@ -50,15 +55,17 @@ function parseYearMonth(text: string): ISODate | undefined {
   return month === undefined || !atEnd(cursor) ? undefined : { year, month, day: 1 };
 }
 
-/** Whether `text` is a DateSpecMonthDay. */
-function isMonthDay(text: string): boolean {
+/** The date in 1972, a leap year, that `text` names as a DateSpecMonthDay. */
+function parseMonthDay(text: string): ISODate | undefined {
   const cursor = { text, position: 0 };
   if (text.startsWith("--")) cursor.position = 2;
   const month = takeDigits(cursor, 2);
-  if (month === undefined) return false;
+  if (month === undefined) return undefined;
   takeCharacter(cursor, "-");
   const day = takeDigits(cursor, 2);
-  return day !== undefined && atEnd(cursor) && isValidISODate({ year: 1972, month, day });
+  if (day === undefined || !atEnd(cursor)) return undefined;
+  const date = { year: 1972, month, day };
+  return isValidISODate(date) ? date : undefined;
 }
 
 /** Time DateTimeUTCOffset? and the annotations up to the end, after the date if there is one. */
@@ -91,7 +98,8 @@ function parseAnnotatedTime(text: string): ParsedDateTime | undefined {
   const parsed = parseTimeAndRest(cursor, undefined);
   if (parsed === undefined || parsed.offset === UTC_DESIGNATOR) return undefined;
   const timeText = withoutAnnotations(text);
-  if (!hasDesignator && (isMonthDay(timeText) || parseYearMonth(timeText) !== undefined)) return undefined;
+  const partialDate = parseYearMonth(timeText) || parseMonthDay(timeText);
+  if (!hasDesignator && partialDate !== undefined) return undefined;
   return parsed;
 }
 
@@ -105,15 +113,23 @@ function parseAnnotatedDateTime(text: string): ParsedDateTime | undefined {
   return annotations === undefined ? undefined : { date, time: undefined, offset: "", annotations };
 }
 
-/** AnnotatedYearMonth or AnnotatedMonthDay: without a full date, only the ISO 8601 calendar has a meaning. */
-function parseAnnotatedPartialDate(text: string): ParsedDateTime | undefined {
-  const dateText = withoutAnnotations(text);
-  const date = parseYearMonth(dateText);
-  if (date === undefined && !isMonthDay(dateText)) return undefined;
-  const annotations = takeAnnotations({ text, position: dateText.length });
+/** `date`, which `text` names without a year or a day, and the annotations: only the ISO 8601 calendar has a meaning. */
+function parseRestOfPartialDate(text: string, date: ISODate | undefined): ParsedDate | undefined {
+  if (date === undefined) return undefined;
+  const annotations = takeAnnotations({ text, position: withoutAnnotations(text).length });
   if (annotations === undefined) return undefined;
   if (annotations.calendar !== "" && annotations.calendar.toLowerCase() !== "iso8601") return undefined;
   return { date, time: undefined, offset: "", annotations };
+}
+
+/** AnnotatedYearMonth. */
+function parseAnnotatedYearMonth(text: string): ParsedDate | undefined {
+  return parseRestOfPartialDate(text, parseYearMonth(withoutAnnotations(text)));
+}
+
+/** AnnotatedMonthDay. */
+function parseAnnotatedMonthDay(text: string): ParsedDate | undefined {
+  return parseRestOfPartialDate(text, parseMonthDay(withoutAnnotations(text)));
 }
 
 /** ParseISODateTime with the goal TemporalTimeString, of whose result a PlainTime uses the time. */
@@ -124,11 +140,6 @@ export function parseTemporalTimeString(text: string): TimeRecord {
     throw new RangeError(`${text} is not a valid ISO 8601 time`);
   }
   return parsed.time;
-}
-
-/** A Parse Record that has a date. */
-export interface ParsedDate extends ParsedDateTime {
-  readonly date: ISODate;
 }
 
 /**
@@ -148,9 +159,14 @@ export function parseTemporalDateTimeString(text: string, isZonedAllowed: boolea
 
 /** ParseISODateTime with the goal TemporalYearMonthString. Without a day, the date is the first of the month. */
 export function parseTemporalYearMonthString(text: string): ParsedDate {
-  const partial = parseAnnotatedPartialDate(text);
-  if (partial === undefined || partial.date === undefined) return parseTemporalDateTimeString(text, false);
-  return partial as ParsedDate;
+  const partial = parseAnnotatedYearMonth(text);
+  return partial === undefined ? parseTemporalDateTimeString(text, false) : partial;
+}
+
+/** ParseISODateTime with the goal TemporalMonthDayString. Without a year, the date is in 1972. */
+export function parseTemporalMonthDayString(text: string): ParsedDate {
+  const partial = parseAnnotatedMonthDay(text);
+  return partial === undefined ? parseTemporalDateTimeString(text, false) : partial;
 }
 
 /** A Parse Record of an exact time: `offsetNanoseconds` is 0 for the designator of UTC. */
@@ -174,7 +190,8 @@ export function parseTemporalInstantString(text: string): ParsedInstant {
 function parseAnyTemporalString(text: string): ParsedDateTime | undefined {
   let parsed = parseAnnotatedDateTime(text);
   if (parsed === undefined) parsed = parseAnnotatedTime(text);
-  if (parsed === undefined) parsed = parseAnnotatedPartialDate(text);
+  if (parsed === undefined) parsed = parseAnnotatedYearMonth(text);
+  if (parsed === undefined) parsed = parseAnnotatedMonthDay(text);
   return parsed;
 }
 

@@ -26,6 +26,7 @@ export const durationSlots = new WeakMap<object, DurationRecord>();
 export const instantSlots = new WeakMap<object, EpochNanoseconds>();
 export const plainDateSlots = new WeakMap<object, PlainDateSlots>();
 export const plainYearMonthSlots = new WeakMap<object, PlainDateSlots>();
+export const plainMonthDaySlots = new WeakMap<object, PlainDateSlots>();
 export const plainTimeSlots = new WeakMap<object, TimeRecord>();
 export const plainDateTimeSlots = new WeakMap<object, PlainDateTimeSlots>();
 export const zonedDateTimeSlots = new WeakMap<object, ZonedDateTimeSlots>();

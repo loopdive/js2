@@ -9,6 +9,7 @@ import type { Instant } from "./instant.js";
 import type { ISODate } from "./iso-calendar.js";
 import type { PlainDate } from "./plain-date.js";
 import type { PlainDateTime } from "./plain-date-time.js";
+import type { PlainMonthDay } from "./plain-month-day.js";
 import type { PlainTime } from "./plain-time.js";
 import type { PlainYearMonth } from "./plain-year-month.js";
 import { type ZonedDateTimeSlots, instantSlots, zonedDateTimeSlots } from "./slots.js";
@@ -20,6 +21,7 @@ interface Constructors {
   Instant: typeof Instant;
   PlainDate: typeof PlainDate;
   PlainDateTime: typeof PlainDateTime;
+  PlainMonthDay: typeof PlainMonthDay;
   PlainTime: typeof PlainTime;
   PlainYearMonth: typeof PlainYearMonth;
   ZonedDateTime: typeof ZonedDateTime;
@@ -59,6 +61,11 @@ export function createTemporalDate(isoDate: ISODate, calendar: string): PlainDat
 /** CreateTemporalYearMonth. */
 export function createTemporalYearMonth(isoDate: ISODate, calendar: string): PlainYearMonth {
   return new constructors.PlainYearMonth(isoDate.year, isoDate.month, calendar, isoDate.day);
+}
+
+/** CreateTemporalMonthDay. */
+export function createTemporalMonthDay(isoDate: ISODate, calendar: string): PlainMonthDay {
+  return new constructors.PlainMonthDay(isoDate.month, isoDate.day, calendar, isoDate.year);
 }
 
 /** CreateTemporalTime. */

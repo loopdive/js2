@@ -81,9 +81,14 @@ function isoYearMonthToString(date: ISODate): string {
   return `${padISOYear(date.year)}-${toZeroPaddedDecimalString(date.month, 2)}`;
 }
 
+/** The ISO 8601 form of the month and day of a date. */
+function isoMonthDayToString(date: ISODate): string {
+  return `${toZeroPaddedDecimalString(date.month, 2)}-${toZeroPaddedDecimalString(date.day, 2)}`;
+}
+
 /** The ISO 8601 form of a date. */
 function isoDateToString(date: ISODate): string {
-  return `${isoYearMonthToString(date)}-${toZeroPaddedDecimalString(date.day, 2)}`;
+  return `${padISOYear(date.year)}-${isoMonthDayToString(date)}`;
 }
 
 /** ISODateTimeToString without a calendar annotation. */
@@ -113,4 +118,10 @@ function showsReferenceDate(calendar: string, showCalendar: ShowCalendar): boole
 export function temporalYearMonthToString(date: ISODate, calendar: string, showCalendar: ShowCalendar): string {
   if (showsReferenceDate(calendar, showCalendar)) return temporalDateToString(date, calendar, showCalendar);
   return isoYearMonthToString(date);
+}
+
+/** TemporalMonthDayToString. */
+export function temporalMonthDayToString(date: ISODate, calendar: string, showCalendar: ShowCalendar): string {
+  if (showsReferenceDate(calendar, showCalendar)) return temporalDateToString(date, calendar, showCalendar);
+  return isoMonthDayToString(date);
 }

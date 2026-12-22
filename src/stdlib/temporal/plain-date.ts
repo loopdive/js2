@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8520 — Temporal.PlainDate. The conversion to PlainMonthDay comes with that type.
+// #8520 — Temporal.PlainDate.
 import { type PropertyBag, isObject, isPartialTemporalObject, toIntegerWithTruncation } from "./abstract-ops.js";
 import { calendarDateAdd } from "./calendar-date.js";
 import {
   DATE_FIELDS,
   calendarDateFromFields,
+  calendarMonthDayFromFields,
   calendarYearMonthFromFields,
   mergeCalendarFields,
   prepareCalendarFields,
@@ -22,6 +23,7 @@ import {
   createTemporalDate,
   createTemporalDateTime,
   createTemporalDuration,
+  createTemporalMonthDay,
   createTemporalYearMonth,
   createTemporalZonedDateTime,
 } from "./create.js";
@@ -56,6 +58,7 @@ import {
   getTemporalShowCalendarNameOption,
 } from "./options.js";
 import type { PlainDateTime } from "./plain-date-time.js";
+import type { PlainMonthDay } from "./plain-month-day.js";
 import type { PlainYearMonth } from "./plain-year-month.js";
 import { type PlainDateSlots, plainDateSlots, plainDateTimeSlots, zonedDateTimeSlots } from "./slots.js";
 import { timeDurationWith24HourDays } from "./time-duration.js";
@@ -276,6 +279,11 @@ export class PlainDate {
   toPlainYearMonth(): PlainYearMonth {
     const { isoDate, calendar } = requirePlainDate(this);
     return createTemporalYearMonth(calendarYearMonthFromFields(calendar, isoDate, "constrain"), calendar);
+  }
+
+  toPlainMonthDay(): PlainMonthDay {
+    const { isoDate, calendar } = requirePlainDate(this);
+    return createTemporalMonthDay(calendarMonthDayFromFields(calendar, isoDate, "constrain"), calendar);
   }
 
   toPlainDateTime(temporalTime: unknown = undefined): PlainDateTime {
