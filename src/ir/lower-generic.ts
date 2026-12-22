@@ -807,7 +807,7 @@ export function lowerIrFunctionBody<S, Slot>(
     return jsBitwiseTmpIdx;
   };
   // (#3739) Lazily-allocated i64 scratch pool for `emitJsToInt32`'s fast
-  // bit-manipulation path (WasmGC/linear only — see that function). Kept
+  // path (WasmGC/linear only — see that function). Kept
   // separate from `jsBitwiseTmpIdx` (f64) since the fast path doesn't use it.
   let jsBitwiseI64Scratch: WasmInt32CoercionScratch | null = null;
   const ensureJsBitwiseI64Scratch = (): WasmInt32CoercionScratch => {
@@ -821,8 +821,7 @@ export function lowerIrFunctionBody<S, Slot>(
       jsBitwiseI64Scratch = {
         bits: alloc("$js_bitwise_i64_bits"),
         exponent: alloc("$js_bitwise_i64_e"),
-        significand: alloc("$js_bitwise_i64_significand"),
-        magnitude: alloc("$js_bitwise_i64_magnitude"),
+        sign: alloc("$js_bitwise_i64_sign"),
       };
     }
     return jsBitwiseI64Scratch;
