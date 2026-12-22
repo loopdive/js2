@@ -16,6 +16,9 @@ const cpu = () => {
 };
 const N = [
   "Symbol",
+  "next",
+  "return",
+  "throw",
   "map",
   "String",
   "error",
@@ -57,17 +60,38 @@ globalThis.__FULL_OBJECTS = {
 };
 globalThis.__LIFT = "all";
 globalThis.__CANON = true;
+// HARNESS=a.js,b.js: these files are part of the image; a consumer declares their top-level names with `var`
+const INIMG = (process.env.HARNESS ?? "").split(",").filter(Boolean);
+const itext = INIMG.map(HH).join("\n");
+import ts from "typescript";
+const inames = ts
+  .createSourceFile("h.js", itext, 99)
+  .statements.flatMap((q) =>
+    ts.isVariableStatement(q)
+      ? q.declarationList.declarations.map((d) => d.name.text)
+      : ts.isFunctionDeclaration(q)
+        ? [q.name.text]
+        : [],
+  );
 export const text = (f) => {
   if (cons[f]) return cons[f];
   if (f.startsWith("prelude:"))
     return ["assert.js", "sta.js", ...f.slice(8).split(",").filter(Boolean)].map(HH).join("\n");
-  const s = fs.readFileSync(f, "utf8");
+  const s = fs.readFileSync(f, "utf8").replace(/\b([0-9][0-9_]*)n\b/g, (_, d) => `BigInt("${d}")`);
   if (!/test262\/test/.test(f)) return s;
   const incl = (s.match(/includes:\s*\[([^\]]*)\]/)?.[1] ?? "")
     .split(",")
     .map((x) => x.trim())
     .filter(Boolean);
-  return ["assert.js", "sta.js", ...incl].map(HH).join("\n") + "\n" + s;
+  return (
+    (inames.length ? "var " + inames.join(", ") + ";\n" : "") +
+    ["assert.js", "sta.js", ...incl]
+      .filter((n) => !INIMG.includes(n))
+      .map(HH)
+      .join("\n") +
+    "\n" +
+    s
+  );
 };
 let marks = [],
   last;
@@ -101,6 +125,7 @@ const consumer = async (src) => {
 };
 if (mode === "build") {
   const [out, ...files] = rest;
+  if (process.env.NEGS) files.push(...fs.readFileSync(process.env.NEGS, "utf8").trim().split("\n"));
   const sizes = [];
   for (const f of files) {
     try {
@@ -129,7 +154,15 @@ if (mode === "build") {
   globalThis.__LINK = (m) => (mod = m);
   const t0 = cpu();
   let r;
-  const src = fs.readFileSync(a, "utf8") + "\n" + fs.readFileSync(".tmp/f2/arity.js", "utf8");
+  const src =
+    fs.readFileSync(a, "utf8") +
+    "\n" +
+    fs.readFileSync(".tmp/f2/arity.js", "utf8") +
+    "\n" +
+    itext +
+    "\n" +
+    inames.map((n) => `let $x_${n} = ${n};`).join("\n") +
+    `\nfunction $keep(v) { ${inames.map((n) => `$x_${n} = v;`).join(" ")} return [${inames.map((n) => "$x_" + n)}]; }\nif (Temporal === 1) __shape($keep);`;
   for (let k = 0; k < 12; k++) {
     let why;
     try {
@@ -149,6 +182,11 @@ if (mode === "build") {
     console.log("dropped", globalThis.__OPWITNESS.length - keep.length, n);
     globalThis.__OPWITNESS = keep;
   }
+  if (!mod || !r?.success) {
+    console.log("NO IMAGE");
+    process.exit(1);
+  }
+  console.log("aborts", C.requiredPreparedAbortBodies?.(r)?.length);
   const m = { ...mod };
   for (const x of Object.keys(m)) if (typeof m[x] === "function") delete m[x];
   fs.writeFileSync(out, v8.serialize(m));
@@ -182,23 +220,58 @@ if (mode === "run") {
       new WebAssembly.Instance(new WebAssembly.Module(b), {});
       return ["ok", (performance.now() - p) | 0];
     } catch (e) {
+      const at = /__js_value_unsupported_at[^\n]*\n\s*at ([^ ]+) [^\n]*:0x([0-9a-f]+)/.exec(String(e.stack)); // the site number stands before the call
+      if (at)
+        for (let q = parseInt(at[2], 16), k = 2; k < 6; k++)
+          if (b[q - k] === 0x41 && !(b[q - 1] & 128)) {
+            let v = 0;
+            for (let j = k - 1, h = 0; j > 0; j--, h += 7) v |= (b[q - j] & 127) << h;
+            console.log("  aborts in", at[1], "site", v);
+            break;
+          }
       let s = String(e.stack ?? e)
         .split("\n")
-        .slice(0, process.env.V ? 7 : 1)
+        .slice(0, process.env.V ? 14 : 1)
         .join(" | ");
       try {
         if (e instanceof WebAssembly.Exception) s = "throws";
       } catch {}
-      return [s.slice(0, 900), (performance.now() - p) | 0];
+      return [s.slice(0, 2400), (performance.now() - p) | 0];
     }
   };
   for (const f of rest) {
     const t1 = cpu();
     try {
-      const mod = await consumer(text(f));
-      const t2 = cpu();
-      const l = link2(X, mod);
+      // OWNOPS=1: an operation the image lacks is built by the consumer itself and appended
+      globalThis.__OWNOPS = new Set();
+      let mod = await consumer(text(f));
+      let t2 = cpu(),
+        l;
+      for (;;) {
+        try {
+          l = link2(X, mod);
+          break;
+        } catch (e) {
+          const n = process.env.OWNOPS && /NOT IN IMAGE: (__op_\w+)$/.exec(e.message)?.[1];
+          if (!n || __OWNOPS.has(n)) throw e;
+          __OWNOPS.add(n);
+          mod = await consumer(text(f));
+          t2 = cpu();
+        }
+      }
+      if (__OWNOPS.size) console.log("  appended", f.split("/").at(-1), [...__OWNOPS].join(" "));
       const t3 = cpu();
+      if (process.env.TRAPTHROW) {
+        const Z = (v) =>
+          Array.isArray(v)
+            ? v.map(Z)
+            : v && typeof v === "object"
+              ? v.op === "throw"
+                ? { op: "unreachable" }
+                : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, Z(x)]))
+              : v;
+        l.m.functions = l.m.functions.map((f) => ({ ...f, body: Z(f.body) }));
+      }
       const b = emitBinary(l.m);
       const t4 = cpu();
       const [v, ms] = run(b);

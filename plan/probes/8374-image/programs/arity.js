@@ -9,6 +9,13 @@ var __shape = function (f) {
   f(1, 2, 3, 4, 5, 6);
   f(1, 2, 3, 4, 5, 6, 7);
   f(1, 2, 3, 4, 5, 6, 7, 8);
+  f(1, 2, 3, 4, 5, 6, 7, 8, 9);
+  f(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+  f(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);
+  f(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12);
+  f(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13);
+  f(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14);
+  f(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
 };
 if (Temporal === 1) {
   __shape(function () {});
@@ -20,6 +27,13 @@ if (Temporal === 1) {
   __shape(function (a, b, c, d, e, f) {});
   __shape(function (a, b, c, d, e, f, g) {});
   __shape(function (a, b, c, d, e, f, g, h) {});
+  __shape(function (a, b, c, d, e, f, g, h, i) {});
+  __shape(function (a, b, c, d, e, f, g, h, i, j) {});
+  __shape(function (a, b, c, d, e, f, g, h, i, j, k) {});
+  __shape(function (a, b, c, d, e, f, g, h, i, j, k, l) {});
+  __shape(function (a, b, c, d, e, f, g, h, i, j, k, l, m) {});
+  __shape(function (a, b, c, d, e, f, g, h, i, j, k, l, m, n) {});
+  __shape(function (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o) {});
 }
 if (Temporal === 1) {
   __shape(Object);

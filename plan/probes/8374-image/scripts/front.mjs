@@ -8,13 +8,17 @@ const cpu = () => {
 const C = await import(process.cwd() + "/.tmp/bundles/" + process.env.B + ".mjs");
 const l0 = cpu();
 const f = process.argv[2];
-const s = fs.readFileSync(f, "utf8");
+const s = fs.readFileSync(f, "utf8").replace(/\b([0-9][0-9_]*)n\b/g, (_, d) => `BigInt("${d}")`);
 const incl = (s.match(/includes:\s*\[([^\]]*)\]/)?.[1] ?? "")
   .split(",")
   .map((x) => x.trim())
   .filter(Boolean);
 const H = /test262\/test/.test(f)
-  ? ["assert.js", "sta.js", ...incl].map((n) => fs.readFileSync("test262/harness/" + n, "utf8")).join("\n")
+  ? ["assert.js", "sta.js", ...incl]
+      .map((n) =>
+        fs.readFileSync((fs.existsSync(".tmp/harness/" + n) ? ".tmp/harness/" : "test262/harness/") + n, "utf8"),
+      )
+      .join("\n")
   : "";
 const src = process.env.NOLIB ? H + "\n" + s : fs.readFileSync(".tmp/f2/r/reallib.js", "utf8") + "\n" + H + "\n" + s;
 const r = await C.compile(src, opt);

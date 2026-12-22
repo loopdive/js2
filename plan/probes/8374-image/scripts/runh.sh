@@ -1,0 +1,1 @@
+export B=p JS2WASM_VALIDATE_PREPARED=0; cat .tmp/mini/twelve.txt .tmp/neg12.txt | HARNESS=assert.js,sta.js,temporalHelpers.js xargs -P 3 -n 8 node --stack-size=8000 --max-old-space-size=3500 .tmp/f2/proof.mjs run .tmp/f2/m/imageh.bin > .tmp/runh.log 2>&1; grep -v '^load' .tmp/runh.log | sort | cut -c1-330

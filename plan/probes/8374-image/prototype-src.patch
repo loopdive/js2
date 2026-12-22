@@ -1,5 +1,5 @@
 diff --git a/src/backend/wasmgc/program/native-realm.ts b/src/backend/wasmgc/program/native-realm.ts
-index 8db0aaec4a..13d719526e 100644
+index 8db0aaec4..13d719526 100644
 --- a/src/backend/wasmgc/program/native-realm.ts
 +++ b/src/backend/wasmgc/program/native-realm.ts
 @@ -1013,6 +1013,11 @@ export function fillNativeRealmResources(
@@ -24,7 +24,7 @@ index 8db0aaec4a..13d719526e 100644
    if (pack && !inventory) fail("realm inventory was never enumerated");
    const sourceObjects = inventory?.sourceObjects ?? [];
 diff --git a/src/backend/wasmgc/program/receiver-writes.ts b/src/backend/wasmgc/program/receiver-writes.ts
-index 7f47dd4b51..a701b66ca2 100644
+index 7f47dd4b5..a701b66ca 100644
 --- a/src/backend/wasmgc/program/receiver-writes.ts
 +++ b/src/backend/wasmgc/program/receiver-writes.ts
 @@ -15,7 +15,7 @@ import {
@@ -46,7 +46,7 @@ index 7f47dd4b51..a701b66ca2 100644
      sig?.kind !== "func" ||
      sig.params.length !== 4 ||
 diff --git a/src/backend/wasmgc/resources/native-closures.ts b/src/backend/wasmgc/resources/native-closures.ts
-index 1764871ce6..1bd76835be 100644
+index 1764871ce..1bd76835b 100644
 --- a/src/backend/wasmgc/resources/native-closures.ts
 +++ b/src/backend/wasmgc/resources/native-closures.ts
 @@ -3,6 +3,7 @@
@@ -87,8 +87,24 @@ index 1764871ce6..1bd76835be 100644
    if (
      owner.requirements.referenceTypes.length !== owner.external.length ||
      owner.external.some((token, index) => token !== owner.requirements.referenceTypes[index])
+diff --git a/src/backend/wasmgc/resources/native-source-closures.ts b/src/backend/wasmgc/resources/native-source-closures.ts
+index 57b093ea2..6f13120ef 100644
+--- a/src/backend/wasmgc/resources/native-source-closures.ts
++++ b/src/backend/wasmgc/resources/native-source-closures.ts
+@@ -202,7 +202,10 @@ function physicalPlan(
+       references.set(token.key, token);
+     }
+   }
+-  const combined = builtins ? [...requests, ...builtins.requests] : requests;
++  // prototype: one fixed first signature, so image and consumer have the same root wrapper
++  const root = { kind: "signature" as const, id: "image-root", allocationMode: "support" as const, params: [{ kind: "externref" as const }], results: [{ kind: "externref" as const }] };
++  const rooted = (globalThis as any).__FULL_REALM ? [root, ...requests] : requests;
++  const combined = builtins ? [...rooted, ...builtins.requests] : rooted;
+   const closurePlan = combined.length
+     ? declareNativeClosureResources({
+         key: requirements.key,
 diff --git a/src/backend/wasmgc/resources/native-source-objects.ts b/src/backend/wasmgc/resources/native-source-objects.ts
-index 21c41d85c3..47e54b69c0 100644
+index 21c41d85c..47e54b69c 100644
 --- a/src/backend/wasmgc/resources/native-source-objects.ts
 +++ b/src/backend/wasmgc/resources/native-source-objects.ts
 @@ -1516,6 +1516,18 @@ export function fillNativeSourceObjectResources(
@@ -111,7 +127,7 @@ index 21c41d85c3..47e54b69c0 100644
    const handles: Helpers = toPropertyDescriptor && { toPropertyDescriptor: toPropertyDescriptor.handle };
    if (toPropertyDescriptor)
 diff --git a/src/compiler.ts b/src/compiler.ts
-index d93bfb4c26..8d7c67902e 100644
+index d93bfb4c2..8d7c67902 100644
 --- a/src/compiler.ts
 +++ b/src/compiler.ts
 @@ -1407,7 +1407,9 @@ function finalizePipelineModule(
@@ -126,7 +142,7 @@ index d93bfb4c26..8d7c67902e 100644
          request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(baseline)) },
        );
 diff --git a/src/compiler/ir-program-driver.ts b/src/compiler/ir-program-driver.ts
-index ccfd19c7b1..cf741c52a4 100644
+index ccfd19c7b..cf741c52a 100644
 --- a/src/compiler/ir-program-driver.ts
 +++ b/src/compiler/ir-program-driver.ts
 @@ -28,18 +28,23 @@ export function runIrProgramDriver(
@@ -154,7 +170,7 @@ index ccfd19c7b1..cf741c52a4 100644
      assertPhysicalModule(emission.module);
      verifyEmittedLayout(emission);
 diff --git a/src/compiler/ir-program-presentation.ts b/src/compiler/ir-program-presentation.ts
-index 010cafbc06..b613524dec 100644
+index 010cafbc0..b613524de 100644
 --- a/src/compiler/ir-program-presentation.ts
 +++ b/src/compiler/ir-program-presentation.ts
 @@ -679,8 +679,8 @@ const asyncDemand = (fn: Pick<PreparedIrFunction, "asyncPlan" | "asyncRuntime">)
@@ -201,7 +217,7 @@ index 010cafbc06..b613524dec 100644
  }
  
 diff --git a/src/compiler/prepared-finalization-observations.ts b/src/compiler/prepared-finalization-observations.ts
-index b99fbe0eea..36635d63a7 100644
+index b99fbe0ee..36635d63a 100644
 --- a/src/compiler/prepared-finalization-observations.ts
 +++ b/src/compiler/prepared-finalization-observations.ts
 @@ -1,5 +1,6 @@
@@ -222,7 +238,7 @@ index b99fbe0eea..36635d63a7 100644
      visited = new Set<object>();
    const shapes = new Map<object | null, ShapeNode>();
 diff --git a/src/frontend/builtins/prepare-object-create.ts b/src/frontend/builtins/prepare-object-create.ts
-index e2a02a8762..a892a732df 100644
+index e2a02a876..a892a732d 100644
 --- a/src/frontend/builtins/prepare-object-create.ts
 +++ b/src/frontend/builtins/prepare-object-create.ts
 @@ -18,19 +18,93 @@ export function isDirectObjectCreateNullCall(call: ts.CallExpression): boolean {
@@ -418,7 +434,7 @@ index e2a02a8762..a892a732df 100644
    });
  }
 diff --git a/src/ir/analysis/alloc-registry.ts b/src/ir/analysis/alloc-registry.ts
-index 047c417b28..33b3a37a9b 100644
+index 047c417b2..33b3a37a9 100644
 --- a/src/ir/analysis/alloc-registry.ts
 +++ b/src/ir/analysis/alloc-registry.ts
 @@ -269,12 +269,17 @@ export class AllocSiteRegistry {
@@ -445,7 +461,7 @@ index 047c417b28..33b3a37a9b 100644
  
    static fromSnapshot(snapshot: AllocRegistrySnapshot): AllocSiteRegistry {
 diff --git a/src/ir/analysis/nested-stackification.ts b/src/ir/analysis/nested-stackification.ts
-index fb54c3d0d6..d81e91bdf9 100644
+index fb54c3d0d..d81e91bdf 100644
 --- a/src/ir/analysis/nested-stackification.ts
 +++ b/src/ir/analysis/nested-stackification.ts
 @@ -21,6 +21,7 @@ export interface NestedStackificationInput {
@@ -499,7 +515,7 @@ index fb54c3d0d6..d81e91bdf9 100644
        const next = nextUses?.length === 1 ? nextUses[0] : undefined;
        if (
 diff --git a/src/ir/classes/class-accessor-safety.ts b/src/ir/classes/class-accessor-safety.ts
-index b2dd8dbad7..7899c16987 100644
+index b2dd8dbad..7899c1698 100644
 --- a/src/ir/classes/class-accessor-safety.ts
 +++ b/src/ir/classes/class-accessor-safety.ts
 @@ -1,6 +1,5 @@
@@ -566,7 +582,7 @@ index b2dd8dbad7..7899c16987 100644
    );
  }
 diff --git a/src/ir/classes/class-values.ts b/src/ir/classes/class-values.ts
-index ceabda8eac..e6df91f5fd 100644
+index ceabda8ea..e6df91f5f 100644
 --- a/src/ir/classes/class-values.ts
 +++ b/src/ir/classes/class-values.ts
 @@ -6,11 +6,16 @@
@@ -773,7 +789,7 @@ index ceabda8eac..e6df91f5fd 100644
    const home = statement.name && cx.resolver!.resolveModuleBinding?.(statement.name);
    if (home) cx.builder.emitGlobalSet(home.globalRef, value);
 diff --git a/src/ir/classes/derived-constructors.ts b/src/ir/classes/derived-constructors.ts
-index 6045caaab7..31ce8d5376 100644
+index 6045caaab..31ce8d537 100644
 --- a/src/ir/classes/derived-constructors.ts
 +++ b/src/ir/classes/derived-constructors.ts
 @@ -66,6 +66,9 @@ export function derivedConstructorContract(fn: ts.Node): { readonly leadingDeriv
@@ -787,7 +803,7 @@ index 6045caaab7..31ce8d5376 100644
  export function derivedFrameParameters(builder: IrFunctionBuilder) {
    const local = (name: string, type: IrType) => ({ kind: "local" as const, value: builder.addParam(name, type), type });
 diff --git a/src/ir/classes/prepared-class-refusals.ts b/src/ir/classes/prepared-class-refusals.ts
-index b91b97eee6..c5677a2980 100644
+index b91b97eee..c5677a298 100644
 --- a/src/ir/classes/prepared-class-refusals.ts
 +++ b/src/ir/classes/prepared-class-refusals.ts
 @@ -5,11 +5,12 @@
@@ -922,7 +938,7 @@ index b91b97eee6..c5677a2980 100644
  
  /**
 diff --git a/src/ir/dynamic/dynamic-binding-pattern.ts b/src/ir/dynamic/dynamic-binding-pattern.ts
-index f5ff4a0a91..8ba019e542 100644
+index f5ff4a0a9..8ba019e54 100644
 --- a/src/ir/dynamic/dynamic-binding-pattern.ts
 +++ b/src/ir/dynamic/dynamic-binding-pattern.ts
 @@ -7,14 +7,13 @@
@@ -1023,7 +1039,7 @@ index f5ff4a0a91..8ba019e542 100644
  /**
 diff --git a/src/ir/dynamic/iteration-array.ts b/src/ir/dynamic/iteration-array.ts
 new file mode 100644
-index 0000000000..dc5ba56348
+index 000000000..dc5ba5634
 --- /dev/null
 +++ b/src/ir/dynamic/iteration-array.ts
 @@ -0,0 +1,74 @@
@@ -1102,7 +1118,7 @@ index 0000000000..dc5ba56348
 +  return { array: rest, append, consume, length: () => builder.emitSlotRead(count) };
 +}
 diff --git a/src/ir/dynamic/source-dynamic-contracts.ts b/src/ir/dynamic/source-dynamic-contracts.ts
-index 120e55d8cd..8025877614 100644
+index 120e55d8c..802587761 100644
 --- a/src/ir/dynamic/source-dynamic-contracts.ts
 +++ b/src/ir/dynamic/source-dynamic-contracts.ts
 @@ -73,11 +73,7 @@ import { numberFormatRadixSupportDeclarations } from "../program/formatter-suppo
@@ -1255,7 +1271,7 @@ index 120e55d8cd..8025877614 100644
    // An arrow's concise body is its returned value.
    if (ts.isArrowFunction(parent)) return landingReturns.has(parent);
 diff --git a/src/ir/from-ast.ts b/src/ir/from-ast.ts
-index 5a63b7c011..395556e990 100644
+index 5a63b7c01..395556e99 100644
 --- a/src/ir/from-ast.ts
 +++ b/src/ir/from-ast.ts
 @@ -580,7 +580,13 @@ import {
@@ -1492,7 +1508,7 @@ index 5a63b7c011..395556e990 100644
      } else lowerStatementList(body.statements, innerCx);
    }
 diff --git a/src/ir/functions/arguments-object.ts b/src/ir/functions/arguments-object.ts
-index 79b13e1dd1..ed1d36b3b1 100644
+index 79b13e1dd..ed1d36b3b 100644
 --- a/src/ir/functions/arguments-object.ts
 +++ b/src/ir/functions/arguments-object.ts
 @@ -3,7 +3,7 @@
@@ -1593,7 +1609,7 @@ index 79b13e1dd1..ed1d36b3b1 100644
  
  /** The private cell is carried by closures; only these operations expose its JavaScript value to the body. */
 diff --git a/src/ir/functions/closure-captures.ts b/src/ir/functions/closure-captures.ts
-index e0ad52a545..1714aba51f 100644
+index e0ad52a54..1714aba51 100644
 --- a/src/ir/functions/closure-captures.ts
 +++ b/src/ir/functions/closure-captures.ts
 @@ -105,7 +105,8 @@ type CapturingFunction =
@@ -1607,7 +1623,7 @@ index e0ad52a545..1714aba51f 100644
  /** Conservatively collect writes in the function-like enclosing a lifted closure. */
  function collectOuterWrites(fn: CapturingFunction): Set<string> {
 diff --git a/src/ir/functions/direct-call-arity.ts b/src/ir/functions/direct-call-arity.ts
-index d3d962ce42..e2ce2df5e2 100644
+index d3d962ce4..e2ce2df5e 100644
 --- a/src/ir/functions/direct-call-arity.ts
 +++ b/src/ir/functions/direct-call-arity.ts
 @@ -16,8 +16,8 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
@@ -1653,7 +1669,7 @@ index d3d962ce42..e2ce2df5e2 100644
  
  /** Expand dense literal spread arguments before applying the caller's arity check. */
 diff --git a/src/ir/functions/function-declaration-values.ts b/src/ir/functions/function-declaration-values.ts
-index 8378a26cd3..a8a3673a2c 100644
+index 8378a26cd..a8a3673a2 100644
 --- a/src/ir/functions/function-declaration-values.ts
 +++ b/src/ir/functions/function-declaration-values.ts
 @@ -317,8 +317,9 @@ export function isFunctionDeclarationValue(
@@ -1794,7 +1810,7 @@ index 8378a26cd3..a8a3673a2c 100644
  
  /**
 diff --git a/src/ir/functions/function-hoisting.ts b/src/ir/functions/function-hoisting.ts
-index b29d737b77..a34de7684d 100644
+index b29d737b7..a34de7684 100644
 --- a/src/ir/functions/function-hoisting.ts
 +++ b/src/ir/functions/function-hoisting.ts
 @@ -478,7 +478,9 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
@@ -1809,7 +1825,7 @@ index b29d737b77..a34de7684d 100644
        return;
      }
 diff --git a/src/ir/functions/function-object-lowering.ts b/src/ir/functions/function-object-lowering.ts
-index 5ed7020c1a..789203668b 100644
+index 5ed7020c1..789203668 100644
 --- a/src/ir/functions/function-object-lowering.ts
 +++ b/src/ir/functions/function-object-lowering.ts
 @@ -22,7 +22,13 @@ import type { IrFunctionBuilder } from "../builder.js";
@@ -1941,7 +1957,7 @@ index 5ed7020c1a..789203668b 100644
      builder.emitCoerceToExternref(functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx)),
    );
 diff --git a/src/ir/functions/function-returns.ts b/src/ir/functions/function-returns.ts
-index e4a854d995..422ca442ff 100644
+index e4a854d99..422ca442f 100644
 --- a/src/ir/functions/function-returns.ts
 +++ b/src/ir/functions/function-returns.ts
 @@ -43,10 +43,12 @@ function declaresBinding(node: ts.Node, alreadyBound?: (declaration: ts.Variable
@@ -1958,7 +1974,7 @@ index e4a854d995..422ca442ff 100644
        (ts.isForInStatement(stmt) ||
          ts.isForOfStatement(stmt) ||
 diff --git a/src/ir/functions/parameter-entry-bindings.ts b/src/ir/functions/parameter-entry-bindings.ts
-index 2ecdb0969a..00ce84a7a7 100644
+index 2ecdb0969..00ce84a7a 100644
 --- a/src/ir/functions/parameter-entry-bindings.ts
 +++ b/src/ir/functions/parameter-entry-bindings.ts
 @@ -23,11 +23,18 @@ export interface PendingParameterBinding {
@@ -1994,7 +2010,7 @@ index 2ecdb0969a..00ce84a7a7 100644
      return "an object rest element in a parameter pattern";
    if (readsParameterInTdz(parameters, new Map())) return "a parameter that reads a binding in its TDZ";
 diff --git a/src/ir/functions/source-closure-invocation.ts b/src/ir/functions/source-closure-invocation.ts
-index 464cc35436..e542908746 100644
+index 464cc3543..e54290874 100644
 --- a/src/ir/functions/source-closure-invocation.ts
 +++ b/src/ir/functions/source-closure-invocation.ts
 @@ -16,6 +16,8 @@ import {
@@ -2033,7 +2049,7 @@ index 464cc35436..e542908746 100644
    if (publicLength !== (signature.defaultParamStart ?? signature.params.length)) return {};
    return { parameters: { kind: "fixed", count: node.parameters.length, publicLength } };
 diff --git a/src/ir/functions/this-binding.ts b/src/ir/functions/this-binding.ts
-index b9f5c0f29f..0e27cf23b8 100644
+index b9f5c0f29..0e27cf23b 100644
 --- a/src/ir/functions/this-binding.ts
 +++ b/src/ir/functions/this-binding.ts
 @@ -100,7 +100,8 @@ export function leadingEnvironment(
@@ -2057,7 +2073,7 @@ index b9f5c0f29f..0e27cf23b8 100644
    at(() => {
      if (thisStrict !== undefined) bindEntryThis(scope, builder, thisStrict);
 diff --git a/src/ir/identity.ts b/src/ir/identity.ts
-index 7c832b7fa9..843a32ad89 100644
+index 7c832b7fa..843a32ad8 100644
 --- a/src/ir/identity.ts
 +++ b/src/ir/identity.ts
 @@ -161,10 +161,10 @@ export interface BuildIrUnitInventoryOptions {
@@ -2155,7 +2171,7 @@ index 7c832b7fa9..843a32ad89 100644
                inheritedTerminalOwnerId,
                member,
 diff --git a/src/ir/lower-generic.ts b/src/ir/lower-generic.ts
-index 3142cf048d..bbe2c3044b 100644
+index 3142cf048..bbe2c3044 100644
 --- a/src/ir/lower-generic.ts
 +++ b/src/ir/lower-generic.ts
 @@ -689,8 +689,7 @@ export function lowerIrFunctionBody<S, Slot>(
@@ -2177,7 +2193,7 @@ index 3142cf048d..bbe2c3044b 100644
    // --- local allocation ---------------------------------------------------
    // Stable order: scan blocks then instrs. Every `needsLocal` value gets one
 diff --git a/src/ir/objects/source-plain-objects.ts b/src/ir/objects/source-plain-objects.ts
-index e80e7761e4..8839fb5b42 100644
+index e80e7761e..8839fb5b4 100644
 --- a/src/ir/objects/source-plain-objects.ts
 +++ b/src/ir/objects/source-plain-objects.ts
 @@ -314,6 +314,11 @@ export function programObjects(
@@ -2247,7 +2263,7 @@ index e80e7761e4..8839fb5b42 100644
      ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
      ...(reflectLists ? { reflectLists: true as const } : {}),
 diff --git a/src/ir/objects/to-primitive-helpers.ts b/src/ir/objects/to-primitive-helpers.ts
-index cd38e3c727..30880dae7f 100644
+index cd38e3c72..30880dae7 100644
 --- a/src/ir/objects/to-primitive-helpers.ts
 +++ b/src/ir/objects/to-primitive-helpers.ts
 @@ -6,6 +6,7 @@
@@ -2288,7 +2304,7 @@ index cd38e3c727..30880dae7f 100644
    for (let next = 0; next < host.lifted.length; next++)
      retargeted.push(retargetCalls(legalize(host.lifted[next]!), helperOf));
 diff --git a/src/ir/passes/inline-small.ts b/src/ir/passes/inline-small.ts
-index e4183d248a..5ecde73e40 100644
+index e4183d248..5ecde73e4 100644
 --- a/src/ir/passes/inline-small.ts
 +++ b/src/ir/passes/inline-small.ts
 @@ -426,6 +426,8 @@ function inlineBodySize(
@@ -2301,7 +2317,7 @@ index e4183d248a..5ecde73e40 100644
      callee.closureSubtype !== undefined ||
      callee.asyncPlan !== undefined ||
 diff --git a/src/ir/prepared-program/program-consumer.ts b/src/ir/prepared-program/program-consumer.ts
-index aed59a3d30..a6bd90d6f5 100644
+index aed59a3d3..a6bd90d6f 100644
 --- a/src/ir/prepared-program/program-consumer.ts
 +++ b/src/ir/prepared-program/program-consumer.ts
 @@ -111,7 +111,7 @@ import { numberFormatRadixSupportDeclarations } from "../program/formatter-suppo
@@ -2339,7 +2355,7 @@ index aed59a3d30..a6bd90d6f5 100644
      slotOwners.set(reserved.object, declared.unitId);
      functionsByKey.set(irCallableBindingKey({ kind: "unit", unitId: declared.unitId }), reserved);
 diff --git a/src/ir/prepared-program/program-source-units.ts b/src/ir/prepared-program/program-source-units.ts
-index 61f7d08017..4d071106d8 100644
+index 61f7d0801..4d071106d 100644
 --- a/src/ir/prepared-program/program-source-units.ts
 +++ b/src/ir/prepared-program/program-source-units.ts
 @@ -58,7 +58,7 @@ import type { SourceClosureInvocationPlan } from "../functions/source-closure-in
@@ -2393,7 +2409,7 @@ index 61f7d08017..4d071106d8 100644
            // unanswered. (#7354 T) The native number formatter (Str2-c): a `+` of a string and a number converts the
            // number like a template does. (#7375) ToNumber of a boxed boolean / string compound right-hand side.
 diff --git a/src/ir/prepared-program/program-source.ts b/src/ir/prepared-program/program-source.ts
-index d11940d81c..79f9a8b3f1 100644
+index d11940d81..79f9a8b3f 100644
 --- a/src/ir/prepared-program/program-source.ts
 +++ b/src/ir/prepared-program/program-source.ts
 @@ -2,8 +2,10 @@
@@ -2427,7 +2443,7 @@ index d11940d81c..79f9a8b3f1 100644
        bodyResults,
        globals,
 diff --git a/src/ir/program/class-layouts.ts b/src/ir/program/class-layouts.ts
-index aa78513c98..af61d6765c 100644
+index aa78513c9..af61d6765 100644
 --- a/src/ir/program/class-layouts.ts
 +++ b/src/ir/program/class-layouts.ts
 @@ -21,10 +21,12 @@ export function assertPreparedIrClassLayouts(program: Pick<PreparedIrProgram, "a
@@ -2457,7 +2473,7 @@ index aa78513c98..af61d6765c 100644
    visit(program.ir);
    visit(program.abi.entries);
 diff --git a/src/ir/program/data.ts b/src/ir/program/data.ts
-index 06d44f3c95..bf2860a01f 100644
+index 06d44f3c9..bf2860a01 100644
 --- a/src/ir/program/data.ts
 +++ b/src/ir/program/data.ts
 @@ -150,8 +150,8 @@ export function preparedIrFrozenCollectionMembers(value: object): readonly unkno
@@ -2486,7 +2502,7 @@ index 06d44f3c95..bf2860a01f 100644
      const expectedMap = FrozenMap.branded(expected) || expected instanceof Map;
      const actualMap = FrozenMap.branded(actual) || actual instanceof Map;
 diff --git a/src/ir/program/dynamic-array-like.ts b/src/ir/program/dynamic-array-like.ts
-index 1693a43341..c908a0d4ce 100644
+index 1693a4334..c908a0d4c 100644
 --- a/src/ir/program/dynamic-array-like.ts
 +++ b/src/ir/program/dynamic-array-like.ts
 @@ -14,8 +14,16 @@ import { OBJECT_TAG, article, canMakeWrapper, type CarrierKind, holdsFamily } fr
@@ -2558,7 +2574,7 @@ index 1693a43341..c908a0d4ce 100644
   * {@link createDataElement} of `value` at the index `slot` holds, then that slot's successor: the append of a loop
   * that collects into `list` (filter's selection, sort's list of elements).
 diff --git a/src/ir/program/dynamic-builtin-call.ts b/src/ir/program/dynamic-builtin-call.ts
-index cb8194a9f1..3ab751db62 100644
+index cb8194a9f..3ab751db6 100644
 --- a/src/ir/program/dynamic-builtin-call.ts
 +++ b/src/ir/program/dynamic-builtin-call.ts
 @@ -8,6 +8,7 @@
@@ -2606,7 +2622,7 @@ index cb8194a9f1..3ab751db62 100644
      b,
      [() => identityTest(b, instr, STRING_FROM_CHAR_CODE_ID, callee, (r) => fromCharCode(b, instr, vector, r))],
 diff --git a/src/ir/program/dynamic-class-heritage.ts b/src/ir/program/dynamic-class-heritage.ts
-index 4c5eb2e72e..f698811efa 100644
+index 4c5eb2e72..f698811ef 100644
 --- a/src/ir/program/dynamic-class-heritage.ts
 +++ b/src/ir/program/dynamic-class-heritage.ts
 @@ -42,7 +42,7 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
@@ -2619,7 +2635,7 @@ index 4c5eb2e72e..f698811efa 100644
        : []),
      undefinedInto(f, instr)(r),
 diff --git a/src/ir/program/dynamic-for-of.ts b/src/ir/program/dynamic-for-of.ts
-index c54be37aa1..1b98e73b7a 100644
+index c54be37aa..1b98e73b7 100644
 --- a/src/ir/program/dynamic-for-of.ts
 +++ b/src/ir/program/dynamic-for-of.ts
 @@ -51,6 +51,7 @@ import {
@@ -2692,7 +2708,7 @@ index c54be37aa1..1b98e73b7a 100644
      const walk = keyPathReaches(b, object, GENERATOR_PROTOTYPE_ID, key);
      return [...walk.instrs, b.branch(walk.precedes, inherited(ITERATOR_PROTOTYPE_ID), modelled, r, CARRIER)];
 diff --git a/src/ir/program/dynamic-proxy-invocation.ts b/src/ir/program/dynamic-proxy-invocation.ts
-index 078b9a7dc7..38faa9f800 100644
+index 078b9a7dc..38faa9f80 100644
 --- a/src/ir/program/dynamic-proxy-invocation.ts
 +++ b/src/ir/program/dynamic-proxy-invocation.ts
 @@ -1,7 +1,7 @@
@@ -2750,7 +2766,7 @@ index 078b9a7dc7..38faa9f800 100644
        called: (_target, answer, r) =>
          construct
 diff --git a/src/ir/program/dynamic-realm-calls.ts b/src/ir/program/dynamic-realm-calls.ts
-index 199f05349c..39ed3fbfaa 100644
+index 199f05349..39ed3fbfa 100644
 --- a/src/ir/program/dynamic-realm-calls.ts
 +++ b/src/ir/program/dynamic-realm-calls.ts
 @@ -259,6 +259,11 @@ export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
@@ -2766,7 +2782,7 @@ index 199f05349c..39ed3fbfaa 100644
  /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
  export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
 diff --git a/src/ir/program/dynamic-value-legalization.ts b/src/ir/program/dynamic-value-legalization.ts
-index 974a106845..4b404a38fa 100644
+index 974a10684..4b404a38f 100644
 --- a/src/ir/program/dynamic-value-legalization.ts
 +++ b/src/ir/program/dynamic-value-legalization.ts
 @@ -1,4 +1,5 @@
@@ -2827,7 +2843,7 @@ index 974a106845..4b404a38fa 100644
    const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
    const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
 diff --git a/src/ir/program/input.ts b/src/ir/program/input.ts
-index 7518528738..458f07ceda 100644
+index 751852873..458f07ced 100644
 --- a/src/ir/program/input.ts
 +++ b/src/ir/program/input.ts
 @@ -114,9 +114,8 @@ export function ownTypedIrProgramInput(input: TypedIrProgramInput): {
@@ -2843,7 +2859,7 @@ index 7518528738..458f07ceda 100644
  
  export function ownTypedIrProgramOptions(options: TypedIrProgramOptions): TypedIrProgramOptions {
 diff --git a/src/ir/program/native-realm-requirements.ts b/src/ir/program/native-realm-requirements.ts
-index 456e9e65fd..2ae331cdd1 100644
+index 456e9e65f..2ae331cdd 100644
 --- a/src/ir/program/native-realm-requirements.ts
 +++ b/src/ir/program/native-realm-requirements.ts
 @@ -863,6 +863,8 @@ function calculate(
@@ -2856,7 +2872,7 @@ index 456e9e65fd..2ae331cdd1 100644
      bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
    );
 diff --git a/src/ir/program/native-string-output-requirements.ts b/src/ir/program/native-string-output-requirements.ts
-index 8043aeb926..8ae81fffad 100644
+index 8043aeb92..8ae81fffa 100644
 --- a/src/ir/program/native-string-output-requirements.ts
 +++ b/src/ir/program/native-string-output-requirements.ts
 @@ -258,7 +258,7 @@ function reconcileViews(
@@ -2870,7 +2886,7 @@ index 8043aeb926..8ae81fffad 100644
      ]),
 diff --git a/src/ir/program/operation-lift-proto.ts b/src/ir/program/operation-lift-proto.ts
 new file mode 100644
-index 0000000000..cc2cd83ff5
+index 000000000..1bb36bc78
 --- /dev/null
 +++ b/src/ir/program/operation-lift-proto.ts
 @@ -0,0 +1,189 @@
@@ -2976,11 +2992,11 @@ index 0000000000..cc2cd83ff5
 +    }
 +  }
 +  const lift: Set<string> | "all" | undefined = G.__LIFT;
-+  if (template && G.__IMAGE) return (instr) => ((instr as Any).__op ? c.stub(instr) : []);
++  if (template && G.__IMAGE && !G.__OWNOPS?.has(template.name)) return (instr) => ((instr as Any).__op ? c.stub(instr) : []);
 +  return (instr) => {
 +    const simple = leaf(instr);
 +    const cls = simple ? operationClass(instr, c.definitions) : "nested";
-+    if (!lift || template || !simple || /^helper:(__ir_dyn_call_box|__ir_realm_intrinsic|__ir_realm_builtin_call|__ir_rung_\d+|__ir_array_literal)/.test(cls) || !LIFTABLE.test(cls) || (lift !== "all" && !lift.has(cls))) {
++    if (!lift || template || !simple || /^helper:(__ir_dyn_call_box|__ir_realm_intrinsic|__ir_realm_builtin_call|__ir_rung_\d+|__ir_array_literal)/.test(cls) || !LIFTABLE.test(cls) || /^helper:__ir_dyn_iterator_/.test(cls) || (lift !== "all" && !lift.has(cls))) {
 +      const out = lower(instr);
 +      if (G.__RANK && simple) G.__RANK(cls, count(out), fn.name);
 +      return out;
@@ -3064,7 +3080,7 @@ index 0000000000..cc2cd83ff5
 +  );
 +}
 diff --git a/src/wasm/physical/module-reservations.ts b/src/wasm/physical/module-reservations.ts
-index be8ef7f720..ba0e55aa4d 100644
+index be8ef7f72..ba0e55aa4 100644
 --- a/src/wasm/physical/module-reservations.ts
 +++ b/src/wasm/physical/module-reservations.ts
 @@ -1018,6 +1018,18 @@ export class PhysicalModuleReservations {
@@ -3087,7 +3103,7 @@ index be8ef7f720..ba0e55aa4d 100644
      for (const token of this.#tokens) {
        if (token.kind === "function" && !this.#filledFunctions.has(token))
 diff --git a/src/wasm/physical/type-layout.ts b/src/wasm/physical/type-layout.ts
-index c16f32c7b8..a3c7361df7 100644
+index c16f32c7b..a3c7361df 100644
 --- a/src/wasm/physical/type-layout.ts
 +++ b/src/wasm/physical/type-layout.ts
 @@ -69,6 +69,28 @@ export function indexPhysicalTypes(types: readonly TypeDef[]): PhysicalTypeTable
@@ -3120,7 +3136,7 @@ index c16f32c7b8..a3c7361df7 100644
  export function planPhysicalTypeSection(
    table: PhysicalTypeTable,
 diff --git a/src/wasm/physical/validate-module.ts b/src/wasm/physical/validate-module.ts
-index 50e01f36e7..2b51b2b7cf 100644
+index 50e01f36e..2b51b2b7c 100644
 --- a/src/wasm/physical/validate-module.ts
 +++ b/src/wasm/physical/validate-module.ts
 @@ -10,7 +10,7 @@ import type { FuncHandle, Instr, ValType } from "../model/instructions.js";

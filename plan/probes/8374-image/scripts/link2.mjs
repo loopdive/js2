@@ -25,7 +25,14 @@ function tkey(t, L) {
 const labels = (m) => {
   const T = flat(m);
   let L = T.map(() => "0");
-  for (let r = 0; r < ROUNDS; r++) L = T.map((t) => md(tkey(t, L)));
+  // closure wrappers of different signatures have one structure: a wrapper's identity is its signature
+  const sig = new Map(T.map((t) => [t.name, t]));
+  const own = (t, L) => {
+    const n = /^(__fn_wrap_\d+)_struct$/.exec(t.name ?? "")?.[1];
+    const f = n && sig.get(n + "_type");
+    return f ? "wrapper of " + f.params.slice(1).map((p) => vt(p, L)) + ">" + f.results.map((p) => vt(p, L)) : "";
+  };
+  for (let r = 0; r < ROUNDS; r++) L = T.map((t) => md(tkey(t, L) + own(t, L)));
   return L;
 };
 const SHARED = /^(__op_|__rung_|__realm_builtin_caller$|__to_primitive_|__array_to_|__to_number_slow$)/;
@@ -84,6 +91,10 @@ export function index(I) {
 export function link2(X, C) {
   const { I, F: FN, T: TL, G: GN, FI } = X,
     n0 = I.functions.length;
+  {
+    const root = (T, L) => L[T.findIndex((t) => t.name === "__fn_wrap_0_struct")];
+    if (root(FI, X.L) !== root(flat(C), labels(C))) throw Error("ROOT WRAPPER DIFFERS");
+  }
   const special = [];
   const LC = labels(C),
     FC = flat(C);
@@ -101,7 +112,7 @@ export function link2(X, C) {
     missing = [],
     seenF = new Map();
   C.functions.forEach((f, i) => {
-    if (f.__own && !SHARED.test(f.name)) {
+    if ((f.__own && !SHARED.test(f.name)) || globalThis.__OWNOPS?.has(f.name)) {
       F[i] = n0 + addF.length;
       addF.push(i);
       return;
@@ -116,8 +127,28 @@ export function link2(X, C) {
     }
     const a = X.arms[f.name];
     if (a) {
-      const miss = [...tests(f, LC)].filter((l) => !a.has(l));
-      if (miss.length) missing.push(f.name + " arms " + miss.length);
+      // a capturing closure is a subtype of the reserved shape of its signature: the image's arm for that shape serves it
+      const byLabel = new Map(LC.map((l, k) => [l, k]));
+      const served = (l) => {
+        for (
+          let t = byLabel.get(l);
+          t !== undefined && t >= 0;
+          t = FC[t].kind === "sub" ? FC[t].superType : FC[t].superTypeIdx
+        )
+          if (a.has(LC[t])) return true;
+        return false;
+      };
+      const miss = [...tests(f, LC)].filter((l) => !served(l));
+      if (miss.length)
+        missing.push(
+          f.name +
+            " arms " +
+            miss.map(
+              (l) =>
+                FC[byLabel.get(l)].name +
+                (FC[byLabel.get(l)].params ? "(" + FC[byLabel.get(l)].params.map((q) => q.kind) + ")" : ""),
+            ),
+        );
     }
     F[i] = y;
   });
@@ -132,9 +163,17 @@ export function link2(X, C) {
       "declared by the consumer, not in the image, an error only if its code calls it:",
       missing.map((n) => n.replace(/.*builtins:/, "")).join(" "),
     );
-  const addG = [];
+  const addG = [],
+    boundG = new Set([GN.get("own:Temporal")]);
   const G = gkeys(C, LC).map((k, i) => {
     const y = GN.get(k);
+    const bound = k.startsWith("own:") ? GN.get("own:$x_" + k.slice(4)) : undefined;
+    if (bound !== undefined) {
+      if (vt(I.globals[bound].type, X.L) !== vt(C.globals[i].type, LC))
+        throw Error("BOUND TYPE " + k + " " + vt(I.globals[bound].type, X.L) + " / " + vt(C.globals[i].type, LC));
+      boundG.add(bound);
+      return bound;
+    }
     if (y !== undefined && (!C.globals[i].__own || k === "own:Temporal")) return y;
     if (!C.globals[i].__own && !k.startsWith("lit:")) {
       special.push(k);
@@ -191,10 +230,9 @@ export function link2(X, C) {
     const b = [...s.body];
     for (let k = 0; k < b.length; k++) {
       const op = b[k];
-      if (op.op === "global.set" && op.index === GN.get("own:Temporal")) {
+      if (op.op === "global.set" && boundG.delete(op.index)) {
         b[k] = { op: "drop" };
         dropped++;
-        break;
       }
     }
     functions[start] = { ...s, body: b, name: "<consumer-init>" };

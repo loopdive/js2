@@ -9,8 +9,8 @@ Not for merging. It keeps the experiment reproducible. Results and the productio
 
    | Patch | Base | State |
    | --- | --- | --- |
-   | `prototype-src.patch` | main 999d893268 | Seven PlainTime files pass linked. Contains PRs 8398, 8430 and #8337 at f02798f881. |
-   | `prototype-on-three-prs.patch` | b9aad76f32 (PR 8484), then merge 4573084712 (PR 8478) and 52d357d6d2 (PR 8518) | Needed for `temporalHelpers.js`. See the plan for its state. |
+   | `prototype-src.patch` | main 999d893268 | 40 of 41 PlainTime files pass linked, as from source. Contains PRs 8398, 8430 and #8337 at f02798f881. |
+   | `prototype-on-three-prs.patch` | b9aad76f32 (PR 8484), then merge 4573084712 (PR 8478) and 52d357d6d2 (PR 8518) | Needed for `temporalHelpers.js`. 11 of 12 files pass linked. `BigInt` literals are written as calls. |
 
 2. Copy `scripts/*` to `.tmp/f2/`, `programs/*.js` and `consumers.json` to `.tmp/f2/` and `.tmp/f2/r/`, `list.txt` and
    `temporal-mini.js` to `.tmp/mini/`. Create `.tmp/bundles/` and `.tmp/f2/m/`.
@@ -31,3 +31,15 @@ Run all of them with `node --stack-size=8000 --max-old-space-size=7000`.
 - `.tmp/f2/front.mjs <file>`: the same file with the library in front.
 - `.tmp/f2/src12.mjs prelude:temporalHelpers.js`: compiles harness files alone, from source, without an image.
 - `.tmp/f2/arscan.mjs`: parameter and argument counts over the Temporal files.
+
+## The runs of 2026-12-22, evening
+
+`build54.sh` builds the image for the 54 sampled files, `neg.py <list> <dir>` writes copies with the last assertion made wrong,
+`fromsrc.sh` compiles the same files from source. `buildh.sh` and `runh.sh` do the first two for the image that holds the harness.
+
+- `HARNESS=a.js,b.js` puts harness files into the image. Building and running need the same value.
+- `OWNOPS=1` lets the consumer build an operation the image lacks and appends it. `programs/ext/` are the programs for that.
+- `TRAPTHROW=1` turns throws into traps, to see where one comes from.
+- Reading an image: `fn.mjs <image> <regex> [chars]` prints bodies, `calls.mjs <image> <fn...>` callees, `own.mjs` globals, `wr.mjs`
+  the closure wrappers, `inst.mjs` who installs the built-in caller, `site.mjs <image> <fn> <site>` what stands before an abort.
+- Compiling the helper from source takes up to 5 GB. Do not run more than two at once on 16 GB, and no image build beside them.
