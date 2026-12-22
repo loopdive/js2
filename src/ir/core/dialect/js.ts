@@ -179,7 +179,8 @@ export interface IrInstrDynToString extends IrInstrBase {
 /**
  * `dyn.json_stringify{value}` — `JSON.stringify(value)` (§25.5.2, one argument,
  * no replacer, no space) over a boxed-any carrier (#7106 S1b). `value` MUST be
- * `IrType.dynamic`; result (via `IrInstrBase.result`) is `string`. Lowering
+ * `IrType.dynamic`; the result is `string`, or (#8632, the Prepared path) dynamic:
+ * the string, or `undefined` for a value without a JSON text. Legacy's lowering
  * routes to the SAME native codec root legacy's one-argument
  * `JSON.stringify(anyVar)` calls (`__json_stringify_root`), so the two
  * frontends serialise identically, substrate limitations included. Admitted

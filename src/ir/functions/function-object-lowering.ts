@@ -415,6 +415,24 @@ export function functionObjectDynamicValue(
 }
 
 /**
+ * The operand of a built-in call from-ast intercepts, on the dynamic carrier. The selector of the ordinary pipeline
+ * admits only one that lowers to it; the Prepared path, which has none, converts any other as a call's argument.
+ */
+export function interceptedOperand(
+  value: IrValueId,
+  source: ts.Expression,
+  method: string,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  const type = cx.builder.typeOf(value);
+  if (type.kind === "dynamic" || createsFunctionObjects(cx)) return functionObjectDynamicValue(value, source, cx);
+  demoteToLegacy(
+    "method-call-unsupported",
+    `ir/from-ast: ${method} of ${describeIrType(type)} operand is deferred (${cx.funcName})`,
+  );
+}
+
+/**
  * A concrete value for a dynamic parameter, return or argument crosses the same explicit carrier boundary as a
  * concrete equality operand (#2949 S5.P): the canonical tag-aware boxer, and (#7320) a closure boxes as a function
  * value (`functionObjectDynamicValue`). (#7354 O1c) Where closures are function objects, a raw externref (a #7128

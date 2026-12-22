@@ -33,14 +33,14 @@ Counted in the run of issue 8628 (2026-12-22, 87 files that mention `stringify`)
 - **Operand.** Where closures are function objects, the arm converts its operand with `functionObjectDynamicValue`, the
   helper every other dynamic call uses for its arguments, instead of refusing. `Object.prototype.toString.call(v)`, the arm
   above it, has the same refusal and takes the same helper.
-- **Result.** `dyn.json_stringify` gets the result type its builder is asked for: `string` where the operand is statically a
-  string, number or boolean, and on the legacy lane, which has no other; else dynamic, and the legalization answers
-  `undefined` for a missing text. The abort goes away on this path.
+- **Result.** `dyn.json_stringify` gets the result type its builder is asked for: `string` on the legacy lane, which has no
+  other; dynamic on the Prepared path, the shared function's own answer. A string, number
+  or boolean always has a text, but gets no result type of its own: one form is enough. The abort and the test before it go away.
 
 ### Acceptance criteria
 
 - The probes of both groups agree with node.
 - The files named above pass, or what else blocks them is named here.
-- No test262 file is lost; the harness-only program does not grow by more than the undefined arm.
+- No test262 file is lost; the harness-only program does not grow.
 - Legacy output is unchanged.
 - No second operand conversion; no new instruction kind.
