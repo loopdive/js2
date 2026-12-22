@@ -48,8 +48,11 @@ export class TypeTests {
     if (type < 0) return [...isNull(), op("i32.eqz")];
     if (this.#types.role(type) === "string") return hasTag(JS_TAG.STRING, JS_TAG.STRING_ROPE);
     const primitive = this.#types.primitive(type);
-    if (primitive) return PRIMITIVES[primitive].test();
+    if (primitive) return PRIMITIVES[primitive].test(this.#types.privateTags);
     const tag = this.#types.tag(type);
+    if (tag >= JS_TAG.FLOAT64) {
+      return hasTag(tag, JS_TAG.FLOAT64 + this.#types.range(type).last);
+    }
     if (this.#decidedByTag(type)) return hasTag(tag);
     return [
       tee(scratch),

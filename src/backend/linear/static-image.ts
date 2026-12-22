@@ -68,7 +68,10 @@ export class StaticImage {
         case "i64.const":
         case "f32.const":
         case "f64.const":
-          stack.push({ type: { kind: instr.op.slice(0, 3) as "i32" | "i64" | "f32" | "f64" }, value: instr.value });
+          stack.push({
+            type: { kind: instr.op.slice(0, 3) as "i32" | "i64" | "f32" | "f64" },
+            value: this.#types.privateTags && instr.op === "f64.const" && Number.isNaN(instr.value) ? NaN : instr.value,
+          });
           break;
         case "global.get":
           stack.push(this.#globals[instr.index]!);
@@ -124,7 +127,11 @@ export class StaticImage {
     if (isNeverNull(type) && !isNeverNull(from))
       throw new Error(`linear backend: a constant that may be null is used as ${JSON.stringify(type)}`);
     if (!this.#types.isValue(type) || this.#types.isValue(from)) return value;
-    return value === 0 ? JS_NULL : jsValue(this.#types.tag((from as { typeIdx: number }).typeIdx), value as number);
+    if (value === 0) return JS_NULL;
+    const tag = this.#types.tag((from as { typeIdx: number }).typeIdx);
+    const concrete =
+      tag >= JS_TAG.FLOAT64 ? JS_TAG.FLOAT64 + this.#view.getUint32((value as number) - BLOCK_HEADER.size, true) : tag;
+    return jsValue(concrete, value as number);
   }
 
   #record(typeIdx: number, values: readonly Constant[]): Constant {

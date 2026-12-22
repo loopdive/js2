@@ -66,7 +66,20 @@ class ModuleLowering implements FunctionModule, ModuleSink {
 
   constructor(program: PhysicalModuleStorage<NeutralInstr>) {
     this.#program = program;
-    this.types = new DeclaredTypes(program.types);
+    this.types = new DeclaredTypes(program.types, (signature) =>
+      program.exports.every(({ desc }) => {
+        const numeric = (t: ValType) => t.kind === "i32" || t.kind === "f64" || t.kind === "i64" || t.kind === "f32";
+        if (desc.kind === "global") {
+          const { type, mutable } = program.globals[desc.index]!;
+          // A writable f64 global could import arbitrary NaN payloads without the parameter check.
+          return numeric(type) && !(mutable && type.kind === "f64");
+        }
+        if (desc.kind !== "func") return false;
+        const fn = program.functions[physicalFunctionIndex(program, desc.index)]!;
+        const { params, results } = signature(fn.typeIdx);
+        return [...params, ...results].every(numeric);
+      }),
+    );
     this.layouts = new Layouts(this.types);
     this.functions = new FunctionTable(program, this.types);
     this.tests = new TypeTests(this.types, this.functions);

@@ -72,7 +72,7 @@ export class CallMemory {
       ...(isValue ? unboxAddress() : []),
       this.#read("start"),
       op("i32.ge_u"),
-      ...(isValue ? [get(0), ...isAddress(), op("i32.and")] : []),
+      ...(isValue ? [get(0), ...isAddress(0, this.#types.privateTags), op("i32.and")] : []),
       when([i32(1), this.#write("keeps")]),
     ]);
     return call(keep);

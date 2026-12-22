@@ -10,7 +10,7 @@ import {
   type ObjectOperation,
   SMALL_INTEGER,
 } from "../../wasm/model/neutral-instructions.js";
-import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
+import { JS_NULL, JS_TAG } from "../../shared/contracts/quickjs-layout.js";
 import type { CallMemory } from "./call-memory.js";
 import { type DeclaredTypes, isNeverNull, withoutNull } from "./declared-types.js";
 import { call, get, I32, i32, i64, op, set, tee, trapIf } from "./emit.js";
@@ -21,7 +21,7 @@ import type { Operand, OperandStack, Proof } from "./operand-stack.js";
 import { type Layouts, load, store } from "./record-layout.js";
 import type { SequenceScans } from "./sequence-scans.js";
 import type { TypeTests } from "./type-tests.js";
-import { boxAddress, boxInteger, isNull, PRIMITIVES, unboxAddress, unboxInteger } from "./value-code.js";
+import { boxAddress, boxInteger, boxSubtype, isNull, PRIMITIVES, unboxAddress, unboxInteger } from "./value-code.js";
 
 /** What the lowering of one module's functions shares. */
 export interface ObjectModule {
@@ -72,8 +72,14 @@ export class ObjectLowering {
     if (isNeverNull(type) && !operand.known.nonNull)
       throw new Error(`linear backend: a value that may be null is used as ${JSON.stringify(type)}`);
     if (this.#types.isValue(type) && !this.#types.isValue(from) && (from.kind === "ref" || from.kind === "ref_null")) {
-      const nullable = operand.known.nonNull ? undefined : { scratch: this.#locals.scratch("i32") };
-      operand.behind.push(...boxAddress(this.#types.tag(from.typeIdx), nullable));
+      const nullable = !operand.known.nonNull;
+      const tag = this.#types.tag(from.typeIdx);
+      const { first, last } = this.#types.range(from.typeIdx);
+      operand.behind.push(
+        ...(tag >= JS_TAG.FLOAT64 && first !== last
+          ? boxSubtype(this.#locals.scratch("i32"), nullable)
+          : boxAddress(tag, nullable ? { scratch: this.#locals.scratch("i32") } : undefined)),
+      );
     } else if (this.#kind(from) !== this.#kind(type))
       throw new Error(`linear backend: ${JSON.stringify(from)} does not convert to ${JSON.stringify(type)}`);
     operand.type = type;

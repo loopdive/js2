@@ -191,9 +191,15 @@ class FunctionLowering implements FunctionLocals {
 
   /** The two instructions that can yield any NaN yield one that no `JSValue` is. */
   #numeric(instr: PlainInstr): Instr[] {
-    if (instr.op === "f64.reinterpret_i64") return [...canonicalNan(this.scratch("i64")), instr];
+    if (instr.op === "f64.reinterpret_i64")
+      return [...canonicalNan(this.scratch("i64"), this.#module.types.privateTags), instr];
     if (instr.op !== "f64.promote_f32") return [instr];
-    return [instr, op("i64.reinterpret_f64"), ...canonicalNan(this.scratch("i64")), op("f64.reinterpret_i64")];
+    return [
+      instr,
+      op("i64.reinterpret_f64"),
+      ...canonicalNan(this.scratch("i64"), this.#module.types.privateTags),
+      op("f64.reinterpret_i64"),
+    ];
   }
 
   #plain(instr: PlainInstr, stack: OperandStack): boolean {
@@ -209,7 +215,11 @@ class FunctionLowering implements FunctionLocals {
       case "i64.const":
       case "f32.const":
       case "f64.const":
-        stack.emit([instr]);
+        stack.emit([
+          this.#module.types.privateTags && instr.op === "f64.const" && Number.isNaN(instr.value)
+            ? { op: "f64.const", value: NaN }
+            : instr,
+        ]);
         stack.push({ kind: instr.op.slice(0, 3) as CoreKind });
         return true;
       case "local.get":
