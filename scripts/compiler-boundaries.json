@@ -20226,6 +20226,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-construct.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/runtime/contracts/iterator-objects.ts",
       "state": "clean",
       "layer": "runtime-contracts"
