@@ -1,5 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
+import type {
+  FunctionReservation,
+  PhysicalFunctionDefinition,
+  PhysicalModuleReservations,
+} from "../../../wasm/physical/module-reservations.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import {
   assertNativeValueResourcePlanFor,
   type NativeValueResourcePlan,
@@ -18,7 +23,6 @@ import {
   buildMixedObjectSetPrototype,
   type MixedObjectAccessOperands,
   type MixedObjectCarrier,
-  type MixedObjectDefinition,
 } from "../../../runtime/wasmgc/values/mixed-object-access-bodies.js";
 import {
   buildStringExoticIndexDefinition,
@@ -358,12 +362,12 @@ const builders = {
 function canonical(
   tx: PhysicalModuleReservations,
   token: FunctionReservation,
-  definition: MixedObjectDefinition,
+  definition: PhysicalFunctionDefinition,
 ): void {
   tx.assertCompletedReservation(token);
   same(
     { locals: token.object.locals, body: token.object.body },
-    definition,
+    { locals: definition.locals, body: neutralToGc(definition.body) },
     "noncanonical executable dependency " + token.key,
   );
 }
@@ -391,7 +395,7 @@ function canonicalDependencies(tx: PhysicalModuleReservations, d: NativeMixedObj
   const empty = planNativeStringLiteral(layout, !!flatten.utf8Decoder, "", "wtf16");
   if (empty.kind !== "global") fail("canonical empty literal is not a global");
   tx.assertCompletedReservation(flatten.emptyLiteral);
-  same(flatten.emptyLiteral.object.init, empty.init, "noncanonical executable empty literal");
+  same(flatten.emptyLiteral.object.init, neutralToGc(empty.init), "noncanonical executable empty literal");
   canonical(
     tx,
     lookup.equality.equals,

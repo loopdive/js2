@@ -134,7 +134,7 @@ interface EqualsEarlyOuts {
   mismatchAnswer: number;
 }
 
-/** Match one `wrapBodyWithFlatten`/`relocatedFlattenPreamble` guard group. */
+/** Match one `wrapBodyWithFlatten`/`flattenLocals` guard group. */
 function isFlattenPreambleGroup(b: AnyInstr[], i: number): boolean {
   const [p0, p1, p2, p3] = [b[i], b[i + 1], b[i + 2], b[i + 3]];
   if (p0?.op !== "local.get" || p1?.op !== "ref.test" || p2?.op !== "i32.eqz" || p3?.op !== "if") return false;
@@ -186,7 +186,7 @@ function extractEqualsEarlyOuts(ctx: CodegenContext, fn: WasmFunction): { outs?:
 
   // Length: `local.get 0 ; (ref.cast)? ; struct.get T 0 ; local.set L ;
   // local.get L ; local.get 1 ; (ref.cast)? ; struct.get T 0 ; i32.ne ;
-  // if { i32.const 0 ; return }` — the casts are wrapBodyWithFlatten fixups,
+  // if { i32.const 0 ; return }` — the casts are `castFlatReads` fixups,
   // present under default flags and absent under JS2WASM_LAZY_STR_FLATTEN=1.
   const lenRead = (param: number): string | undefined => {
     if (b[i]?.op !== "local.get" || b[i]!.index !== param) return `local.get ${param}`;
