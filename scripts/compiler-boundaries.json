@@ -16338,6 +16338,11 @@
       "layer": "wasm-emit"
     },
     {
+      "path": "src/wasm/typed-branches.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
       "path": "src/wasm/hot-calls.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"

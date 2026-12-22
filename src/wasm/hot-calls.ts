@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { WasmEncoder } from "../emit/encoder.js";
 import type { inspectWasmCode } from "./branch-hints.js";
-import { armTypes, canRewriteCode, type FunctionFrame } from "./cold-arm-types.js";
+import { armTypes, canRewriteCode, rewriteBodies, type FunctionFrame } from "./cold-arm-types.js";
 import { codeImmediates, Reader } from "./code-immediates.js";
 
 type Code = ReturnType<typeof inspectWasmCode>;
@@ -153,18 +153,5 @@ export function inlineHotCalls(binary: Uint8Array, code: Code, sites: readonly H
     growth -= next.length - body.bytes.length;
     replacements.set(j, next);
   }
-  if (!replacements.size) return binary;
-  const out = new WasmEncoder();
-  out.bytes(binary.subarray(0, 8));
-  for (const { id, payload } of code.parts)
-    out.section(id, (s) => {
-      if (id !== 10) return s.bytes(payload);
-      s.vector(code.functions, ({ j, body }) => {
-        const bytes = replacements.get(j) ?? body;
-        s.u32(bytes.length);
-        s.bytes(bytes);
-      });
-    });
-  const result = out.finish();
-  return WebAssembly.validate(result as BufferSource) ? result : binary;
+  return rewriteBodies(binary, code, replacements);
 }
