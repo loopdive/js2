@@ -37,7 +37,7 @@ const holdsFromCharCode = (program: LegalizationProgram): boolean =>
 /**
  * The built-in functions a value of `program` may be that the caller answers: Function.prototype's methods the source
  * reads as values, and {@link valueRungs}' but (#8142) the constructors among them. `new` of one is IsConstructor's
- * TypeError (`dynamicConstruct`), never the caller's [[Call]].
+ * TypeError (`constructValue`), never the caller's [[Call]].
  */
 export const heldNonConstructors = (program: LegalizationProgram): readonly string[] => [
   ...[

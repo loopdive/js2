@@ -8,6 +8,7 @@
  */
 import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "../nodes.js";
+import { sharedConstruct } from "../program/dynamic-construct.js";
 import { sharedBuiltinFunction } from "../program/dynamic-realm-calls.js";
 import { retargetCalls } from "../program/retarget-calls.js";
 import type { SharedFunction } from "../program/shared-function.js";
@@ -17,6 +18,7 @@ import { sharedConversionFunction } from "../program/to-primitive-variants.js";
 const FAMILIES: readonly ((symbol: string) => SharedFunction | undefined)[] = [
   sharedConversionFunction,
   sharedBuiltinFunction,
+  sharedConstruct,
 ];
 
 function sharedFunction(symbol: string): SharedFunction | undefined {

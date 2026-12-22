@@ -91,6 +91,7 @@ const FAMILIES = [
     "NR:builtins:.*:(algorithm|lifted)",
     "NR:builtins:unmodelled(:.*)?",
     "__realm_builtin:.*", // added: the shared function of a built-in called through a value (#8455)
+    "__construct:\\d+", // added: the shared function of `new` of a value (#8585)
   ]),
   family("scan", "Fused scanner helpers (pattern-matched tokenizer loops)", [
     SO +
