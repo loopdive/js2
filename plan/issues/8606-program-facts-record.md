@@ -27,21 +27,23 @@ function of 300 lines on 2026-12-22 that also builds every contract from them.
 
 ## Implementation Plan
 
-1. **`ProgramFacts`** in a new module `src/ir/program/program-facts.ts`. The kind of a fact is the group it stands in, not a
-   table beside it, so a new fact cannot be added without a decision:
+1. **`ProgramFacts`** in a new module `src/ir/dynamic/source-program-facts.ts`. The kind of a fact is the group it stands
+   in, not a table beside it, so a new fact cannot be added without a decision:
 
    | Group | Facts | Rule for a library and its consumer (#8374) |
    |---|---|---|
    | `held` | `ProgramObjects` | the consumer takes the library's |
-   | `costs` | `catches`, `builtinCaller`, `observesNewTarget`, `closuresBindReceivers`, `closuresReadArgumentsEntry`, `coercesReceiver` | always set for both |
-   | `absent` | `isPristineGlobal`, `foldsBuiltinMember`, `isolatedSymbolBinding` | asked of one text alone |
+   | `costs` | `catches`, `builtinCaller`, `observesNewTarget`, `closuresBindReceivers`, `closuresReadArgumentsEntry` | always set for both |
+   | `absent` | the pristine built-ins (`globals`), `isolatedSymbolBinding`, `ambientThisMayBeGlobal` | each text answers for itself |
 
-2. **`programFacts(...)`** in a new module `src/ir/dynamic/source-program-facts.ts` computes them from the sources. It takes
-   the lines from `programDynamicContracts` with the helpers only they use (`receiverBindings`, `programIsolatesSymbol`).
+   The record is beside its computation, not in `src/ir/program/`: the `absent` facts are questions about TypeScript nodes.
+2. **`programFacts(...)`** computes them. It takes the lines from `programDynamicContracts` with the helpers only they use
+   (`receiverBindings`, `programIsolatesSymbol`, `readsCatchPayload`). `programAbsences(...)` comes first, because the script
+   variables are planned from it.
 3. **`programDynamicContracts` reads the record** and keeps what belongs to one source text: script variables, names an
    `eval` creates, declaration values, block functions, the top-level `this`, strictness, provenance. These are not facts
    for a consumer, so they are not in the record.
-4. **`LegalizationProgram`** takes `objects`, `catches` and `observesNewTarget` from the record instead of naming them again.
+4. **`LegalizationProgram`** is filled from the record.
 
 **Small in place.** About 46 of 165 open PRs change `source-dynamic-contracts.ts` (GitHub API, 2026-12-22). No name in use
 changes, and no line that stays is moved. The change is announced on PR 7526 before it is built.
@@ -56,3 +58,11 @@ changes, and no line that stays is moved. The change is announced on PR 7526 bef
 - Compile time does not change measurably.
 - Quality: `programDynamicContracts` gets shorter by what moves out; nothing is computed twice; every export has a user in
   `src/`.
+
+## Result (2026-12-22, base 9326a5a59 = PR 8536 at 53207c2de5 with main 8de701c9c)
+
+- **Prepared path:** 356 test262 files (every 60th of nine directories; the sample of #8584 took fewer), 239 pass before and
+  after, no verdict differs, all modules of these identical by SHA-256. Compile time of these 396 s before, 394 s after.
+- **Ordinary path:** 13 of 13 example programs identical.
+- **Related tests:** 21 files, 630 pass, 8 fail; the same 8 fail without the change.
+- `programDynamicContracts`: 300 lines before, 282 after.
