@@ -19182,6 +19182,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-array-copies.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-at.ts",
       "state": "clean",
       "layer": "ir-program"
