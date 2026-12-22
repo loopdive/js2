@@ -264,6 +264,7 @@ export function programObjects(
   const realmObjects = new Set<RealmObject>();
   let parsesJson = false;
   let reflectLists = false;
+  let listsOwnKeys = false;
   let readsDescriptors = false;
   let mathOwnProperties = false;
   let foldsObjectStatic = false;
@@ -353,9 +354,11 @@ export function programObjects(
     reflectLists ||=
       read?.object?.family === "reflect" &&
       (read.member === undefined || read.member === "apply" || read.member === "construct");
-    // (#8005) Reflect.ownKeys answers a realm array.
-    if (read?.object?.family === "reflect" && (read.member === undefined || ownKeyListOf("Reflect", read.member)))
-      realmFamilies.add("array");
+    // (#8005) Reflect.ownKeys answers a realm array, (#8547) which holds a built-in's well-known symbols as values.
+    if (read?.object?.family === "reflect" && (read.member === undefined || ownKeyListOf("Reflect", read.member))) {
+      realmFamilies.add("array").add("symbol");
+      listsOwnKeys = true;
+    }
     if (read?.object !== undefined) {
       realmObjects.add(read.object);
       // A reference to the pristine singleton needs its ordinary shape when it escapes, a different
@@ -508,6 +511,7 @@ export function programObjects(
   return {
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(reflectLists ? { reflectLists: true as const } : {}),
+    ...(listsOwnKeys ? { listsOwnKeys: true as const } : {}),
     ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) ? { readsDescriptors: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
