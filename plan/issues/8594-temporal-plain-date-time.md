@@ -1,0 +1,63 @@
+---
+id: 8594
+title: "Temporal library: Temporal.PlainDateTime"
+status: in-progress
+sprint: current
+created: 2026-12-22
+updated: 2026-12-22
+priority: high
+horizon: m
+feasibility: medium
+reasoning_effort: high
+task_type: feature
+area: runtime
+language_feature: Temporal
+goal: ir-full-coverage
+parent: 8341
+related: [8341, 8375, 8516, 8520, 8527, 8535, 8592]
+assignee: "ttraenkler/session-h"
+---
+
+# Temporal library: Temporal.PlainDateTime
+
+The PlainDateTime step of #8341, on top of #8592. The type exists with its slots and the getters of its fields; this
+issue adds everything else. It turns no test262 file green by itself: a program sees the library only when #8373 exists.
+
+## Implementation Plan
+
+### What the test files need
+
+`test/built-ins/Temporal/PlainDateTime` has 773 files. On the head of #8592, 114 of them pass in Node (run of
+`failingTemporalFiles`, 2026-12-22). One file each of PlainMonthDay and PlainYearMonth and up to six of PlainDate wait
+for this type.
+
+### Target structure
+
+| Module | Change |
+| --- | --- |
+| `plain-date-time.ts` | the static methods, the remaining getters, the methods, `ToTemporalDateTime`, `DifferenceTemporalPlainDateTime` |
+| `iso-date-time.ts` | the operations on a date with a time: `CompareISODateTime`, the check of the limits, the sum with a duration, and the slots of an object as a date with a time, which `plain-date.ts` reads in the same way |
+| `duration-relative.ts` | gives its private comparison and its private check of the limits to `iso-date-time.ts` |
+| `duration-round.ts` | `addToMidnight` becomes a call of the shared sum: today it holds a copy of the steps |
+| `time-record.ts` | `AddTime` as nanoseconds, so that the sum can carry the whole days |
+| `to-temporal-time.ts` | `ToTimeRecordOrMidnight`, which `plain-date.ts` has twice in its place |
+| `calendar-fields.ts` | the list of the field names of a date with a time |
+| `iso-format.ts` | `ISODateTimeToString` with the calendar annotation |
+| `options.ts` | `GetTemporalDisambiguationOption` |
+
+Reused as they are: `interpretTemporalDateTimeFields`, `mergeCalendarFields`, `getDateTimeRoundSettings`,
+`roundISODateTime`, `differencePlainDateTimeWithRounding`, `temporalDurationFromInternal`.
+
+`disambiguation` is read and validated, but no zone of the library has a time that occurs twice or never, so its value
+changes nothing.
+
+### Verification
+
+As in #8535: the test files in Node, random calls against `@js-temporal/polyfill` 0.5.1, and one program with every method
+on the Prepared path.
+
+### Acceptance
+
+- Every file passes in Node, or is listed with its cause. Every difference from the polyfill is explained.
+- The program compiles with no abort body and answers as in Node.
+- No operation exists twice, no function is without a use, the class has the shape of its siblings, no size grant.

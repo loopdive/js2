@@ -109,11 +109,14 @@ export function differenceTime(one: TimeRecord, two: TimeRecord): TimeDuration {
   return createTimeDuration(0, nanosecondsSinceMidnight(two) - nanosecondsSinceMidnight(one));
 }
 
-/** AddTime. */
+/** AddTime as nanoseconds since midnight, which can be those of another day. Whole days of `duration` are left out. */
+export function addToNanosecondsOfDay(time: TimeRecord, duration: TimeDuration): number {
+  return nanosecondsSinceMidnight(time) + (duration.seconds % SECONDS_PER_DAY) * 1e9 + duration.nanoseconds;
+}
+
+/** AddTime, without the days. */
 export function addTime(time: TimeRecord, duration: TimeDuration): TimeRecord {
-  return balanceTime(
-    nanosecondsSinceMidnight(time) + (duration.seconds % SECONDS_PER_DAY) * 1e9 + duration.nanoseconds,
-  );
+  return balanceTime(addToNanosecondsOfDay(time, duration));
 }
 
 /**

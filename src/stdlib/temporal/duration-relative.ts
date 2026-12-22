@@ -5,7 +5,8 @@
 import { calendarDateAdd, calendarDateUntil } from "./calendar-date.js";
 import { type DurationRecord, ZERO_DURATION, createDateDuration, durationSign } from "./duration-record.js";
 import { type EpochNanoseconds, getUTCEpochNanoseconds } from "./epoch.js";
-import { type ISODate, addDaysToISODate, compareISODate, isoDateTimeWithinLimits } from "./iso-calendar.js";
+import { type ISODate, addDaysToISODate, compareISODate } from "./iso-calendar.js";
+import { compareISODateTime, requireISODateTimeWithinLimits } from "./iso-date-time.js";
 import { abs, sign, truncate } from "./mathematical.js";
 import type { DifferenceSettings } from "./options.js";
 import { type RoundingMode, getUnsignedRoundingMode, roundNumberToIncrement, roundsToUpper } from "./rounding.js";
@@ -249,15 +250,6 @@ function differenceISODateTime(
   return { date: withUnit(date, "day", 0), time: add24HourDays(time, date.days) };
 }
 
-/** CompareISODateTime, only as the question whether the two are equal. */
-function isSameDateTime(one: PlainDateTimeSlots, two: PlainDateTimeSlots): boolean {
-  return compareISODate(one.isoDate, two.isoDate) === 0 && timeDurationSign(differenceTime(one.time, two.time)) === 0;
-}
-
-function requireWithinLimits(dateTime: PlainDateTimeSlots): void {
-  if (!isoDateTimeWithinLimits(dateTime.isoDate, dateTime.time)) throw new RangeError("date and time are out of range");
-}
-
 /** DifferencePlainDateTimeWithRounding. */
 export function differencePlainDateTimeWithRounding(
   one: PlainDateTimeSlots,
@@ -265,9 +257,9 @@ export function differencePlainDateTimeWithRounding(
   largestUnit: TemporalUnit,
   rounding: Rounding,
 ): InternalDuration {
-  if (isSameDateTime(one, two)) return { date: ZERO_DURATION, time: NO_TIME };
-  requireWithinLimits(one);
-  requireWithinLimits(two);
+  if (compareISODateTime(one, two) === 0) return { date: ZERO_DURATION, time: NO_TIME };
+  requireISODateTimeWithinLimits(one);
+  requireISODateTimeWithinLimits(two);
   const difference = differenceISODateTime(one, two, largestUnit);
   if (rounding.smallestUnit === "nanosecond" && rounding.roundingIncrement === 1) return difference;
   const destination = getUTCEpochNanoseconds(two.isoDate, two.time);
@@ -294,9 +286,9 @@ export function differencePlainDateTimeWithTotal(
   two: PlainDateTimeSlots,
   unit: TemporalUnit,
 ): number {
-  if (isSameDateTime(one, two)) return 0;
-  requireWithinLimits(one);
-  requireWithinLimits(two);
+  if (compareISODateTime(one, two) === 0) return 0;
+  requireISODateTimeWithinLimits(one);
+  requireISODateTimeWithinLimits(two);
   const difference = differenceISODateTime(one, two, unit);
   if (isCalendarUnit(unit)) {
     return totalCalendarUnits(difference, getUTCEpochNanoseconds(two.isoDate, two.time), one, unit);

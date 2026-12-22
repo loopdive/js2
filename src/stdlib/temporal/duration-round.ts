@@ -14,7 +14,8 @@ import {
 } from "./duration-record.js";
 import { differencePlainDateTimeWithRounding, differencePlainDateTimeWithTotal } from "./duration-relative.js";
 import { isoDateToEpochDays } from "./iso-calendar.js";
-import { abs, floor, truncate } from "./mathematical.js";
+import { addDurationToISODateTime } from "./iso-date-time.js";
+import { abs } from "./mathematical.js";
 import {
   getOptionsUnlessUnit,
   getRoundingIncrementOption,
@@ -36,10 +37,8 @@ import {
   timeDurationWith24HourDays,
   totalTimeDuration,
 } from "./time-duration.js";
-import { MIDNIGHT, balanceTime } from "./time-record.js";
+import { MIDNIGHT } from "./time-record.js";
 import {
-  NANOSECONDS_PER_DAY,
-  SECONDS_PER_DAY,
   type TemporalUnit,
   type TimeUnit,
   isCalendarUnit,
@@ -90,19 +89,15 @@ export function compareDurations(one: DurationRecord, two: DurationRecord, optio
   return compareTimeDuration(toComparableTime(one, relativeTo), toComparableTime(two, relativeTo));
 }
 
-/** The date and time `duration` after midnight of `relativeTo`, where the time of the duration first makes whole days. */
-function addToMidnight(relativeTo: PlainDateSlots, duration: DurationRecord): PlainDateTimeSlots {
-  const { isoDate, calendar } = relativeTo;
-  const time = timeDurationWith24HourDays(duration);
-  const nanoseconds = (time.seconds % SECONDS_PER_DAY) * 1e9 + time.nanoseconds;
-  const days = truncate(time.seconds / SECONDS_PER_DAY) + floor(nanoseconds / NANOSECONDS_PER_DAY);
-  const dateDuration = createDateDuration(duration.years, duration.months, duration.weeks, days);
-  const target = calendarDateAdd(calendar, isoDate, dateDuration, "constrain");
-  return { isoDate: target, time: balanceTime(nanoseconds), calendar };
-}
-
 function midnightOf(relativeTo: PlainDateSlots): PlainDateTimeSlots {
   return { isoDate: relativeTo.isoDate, time: MIDNIGHT, calendar: relativeTo.calendar };
+}
+
+/** The date and time `duration` after midnight of `relativeTo`. */
+function addToMidnight(relativeTo: PlainDateSlots, duration: DurationRecord): PlainDateTimeSlots {
+  const { calendar } = relativeTo;
+  const { isoDate, time } = addDurationToISODateTime(calendar, midnightOf(relativeTo), duration, "constrain");
+  return { isoDate, time, calendar };
 }
 
 /** Temporal.Duration.prototype.round, up to the creation of the object, which checks the range. */

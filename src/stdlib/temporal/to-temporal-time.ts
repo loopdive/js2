@@ -54,3 +54,8 @@ export function toTemporalTime(item: unknown, options: unknown): TimeRecord {
   const time = toTemporalTimeRecord(item, MIDNIGHT);
   return regulateTime(time, getTemporalOverflowOption(getOptionsObject(options)));
 }
+
+/** ToTimeRecordOrMidnight. */
+export function toTimeRecordOrMidnight(item: unknown): TimeRecord {
+  return item === undefined ? MIDNIGHT : toTemporalTime(item, undefined);
+}

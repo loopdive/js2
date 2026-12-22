@@ -49,6 +49,7 @@ import {
   isoWeekOfYear,
   requireISODateWithinLimits,
 } from "./iso-calendar.js";
+import { getDateTimeSlots } from "./iso-date-time.js";
 import { createMonthCode, temporalDateToString } from "./iso-format.js";
 import { parseTemporalDateTimeString } from "./iso-parse.js";
 import { truncate } from "./mathematical.js";
@@ -61,11 +62,10 @@ import {
 import type { PlainDateTime } from "./plain-date-time.js";
 import type { PlainMonthDay } from "./plain-month-day.js";
 import type { PlainYearMonth } from "./plain-year-month.js";
-import { type PlainDateSlots, plainDateSlots, plainDateTimeSlots, zonedDateTimeSlots } from "./slots.js";
+import { type PlainDateSlots, plainDateSlots } from "./slots.js";
 import { timeDurationWith24HourDays } from "./time-duration.js";
-import { MIDNIGHT } from "./time-record.js";
-import { getEpochNanosecondsFor, getISODateTimeFor, toTemporalTimeZoneIdentifier } from "./time-zone.js";
-import { toTemporalTime } from "./to-temporal-time.js";
+import { getEpochNanosecondsFor, toTemporalTimeZoneIdentifier } from "./time-zone.js";
+import { toTimeRecordOrMidnight } from "./to-temporal-time.js";
 import { SECONDS_PER_DAY } from "./units.js";
 import type { ZonedDateTime } from "./zoned-date-time.js";
 
@@ -83,13 +83,6 @@ function requireISOPlainDate(value: object): ISODate {
   return isoDate;
 }
 
-/** The date and calendar of an object of a type that has them, or undefined for any other object. */
-function getDateSlots(item: object): PlainDateSlots | undefined {
-  const zoned = zonedDateTimeSlots.get(item);
-  if (zoned === undefined) return plainDateSlots.get(item) || plainDateTimeSlots.get(item);
-  return { isoDate: getISODateTimeFor(zoned.timeZone, zoned.epochNanoseconds).isoDate, calendar: zoned.calendar };
-}
-
 /** ToTemporalDate, up to the creation of the object. The options are read even where no overflow is possible. */
 function toTemporalDate(item: unknown, options: unknown): PlainDateSlots {
   if (!isObject(item)) {
@@ -99,7 +92,7 @@ function toTemporalDate(item: unknown, options: unknown): PlainDateSlots {
     getTemporalOverflowOption(getOptionsObject(options));
     return { isoDate: requireISODateWithinLimits(date), calendar };
   }
-  const slots = getDateSlots(item);
+  const slots = getDateTimeSlots(item);
   if (slots !== undefined) {
     getTemporalOverflowOption(getOptionsObject(options));
     return slots;
@@ -290,14 +283,14 @@ export class PlainDate {
 
   toPlainDateTime(temporalTime: unknown = undefined): PlainDateTime {
     const { isoDate, calendar } = requirePlainDate(this);
-    const time = temporalTime === undefined ? MIDNIGHT : toTemporalTime(temporalTime, undefined);
+    const time = toTimeRecordOrMidnight(temporalTime);
     return createTemporalDateTime(isoDate, time, calendar);
   }
 
   toZonedDateTime(item: unknown): ZonedDateTime {
     const { isoDate, calendar } = requirePlainDate(this);
     const { timeZone, plainTime } = readZonedArgument(item);
-    const time = plainTime === undefined ? MIDNIGHT : toTemporalTime(plainTime, undefined);
+    const time = toTimeRecordOrMidnight(plainTime);
     const epochNanoseconds = getEpochNanosecondsFor(timeZone, isoDate, time);
     return createTemporalZonedDateTime({ epochNanoseconds, timeZone, calendar });
   }

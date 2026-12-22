@@ -5,9 +5,8 @@ import { existsSync } from "node:fs";
 import { expect, it } from "vitest";
 import { failingTemporalFiles } from "./helpers/temporal-test262.js";
 
-/** They call methods that Temporal.PlainDateTime and Temporal.ZonedDateTime do not have yet. */
+/** They call methods that Temporal.ZonedDateTime does not have yet. */
 const NEED_METHODS = [
-  "prototype/toPlainDateTime/argument-propertybag-optional-properties.js",
   "prototype/toPlainDateTime/basic.js",
   "prototype/toZonedDateTime/argument-propertybag-optional-properties.js",
   "prototype/toZonedDateTime/basic.js",

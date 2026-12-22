@@ -21,6 +21,7 @@ import {
 } from "./units.js";
 
 export type Overflow = "constrain" | "reject";
+export type Disambiguation = "compatible" | "earlier" | "later" | "reject";
 export type OffsetOption = "prefer" | "use" | "ignore" | "reject";
 
 export interface DifferenceSettings {
@@ -66,6 +67,12 @@ function getOption(options: PropertyBag, property: string, values: readonly stri
 /** GetTemporalOverflowOption. */
 export function getTemporalOverflowOption(options: PropertyBag): Overflow {
   return getOption(options, "overflow", ["constrain", "reject"], "constrain") as Overflow;
+}
+
+/** GetTemporalDisambiguationOption. */
+export function getTemporalDisambiguationOption(options: PropertyBag): Disambiguation {
+  const values = ["compatible", "earlier", "later", "reject"];
+  return getOption(options, "disambiguation", values, "compatible") as Disambiguation;
 }
 
 /** GetRoundingModeOption. */

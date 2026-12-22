@@ -2,6 +2,7 @@
 //
 // #8375 — formatting dates and times as ISO 8601 strings.
 import type { ISODate } from "./iso-calendar.js";
+import type { ISODateTime } from "./iso-date-time.js";
 import { abs } from "./mathematical.js";
 import type { TimeRecord } from "./time-record.js";
 import type { TimeUnit } from "./units.js";
@@ -91,7 +92,7 @@ function isoDateToString(date: ISODate): string {
   return `${padISOYear(date.year)}-${isoMonthDayToString(date)}`;
 }
 
-/** ISODateTimeToString without a calendar annotation. */
+/** ISODateTimeToString, without the calendar annotation. */
 export function isoDateTimeToString(date: ISODate, time: TimeRecord, precision: SecondsPrecision): string {
   return `${isoDateToString(date)}T${timeRecordToString(time, precision)}`;
 }
@@ -102,6 +103,18 @@ export type ShowCalendar = "auto" | "always" | "never" | "critical";
 function formatCalendarAnnotation(calendar: string, showCalendar: ShowCalendar): string {
   if (showCalendar === "never" || (showCalendar === "auto" && calendar === "iso8601")) return "";
   return `[${showCalendar === "critical" ? "!" : ""}u-ca=${calendar}]`;
+}
+
+/** ISODateTimeToString. */
+export function temporalDateTimeToString(
+  dateTime: ISODateTime,
+  calendar: string,
+  precision: SecondsPrecision,
+  showCalendar: ShowCalendar,
+): string {
+  return (
+    isoDateTimeToString(dateTime.isoDate, dateTime.time, precision) + formatCalendarAnnotation(calendar, showCalendar)
+  );
 }
 
 /** TemporalDateToString. */

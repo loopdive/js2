@@ -30,6 +30,19 @@ export const DATE_FIELDS = ["day", "month", "monthCode", "year"];
 
 export const YEAR_MONTH_FIELDS = ["month", "monthCode", "year"];
 
+export const DATE_TIME_FIELDS = [
+  "day",
+  "hour",
+  "microsecond",
+  "millisecond",
+  "minute",
+  "month",
+  "monthCode",
+  "nanosecond",
+  "second",
+  "year",
+];
+
 export const ZONED_DATE_TIME_FIELDS = [
   "day",
   "hour",
