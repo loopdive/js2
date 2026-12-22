@@ -35,14 +35,21 @@ of calls has no way to run a built-in there.
 
 ## Implementation Plan
 
-- `programObjects` reserves the family where the source spells a member `split`, next to the rule for a match. The
-  scan knows no receiver types, so an own method of that name counts as well.
+- `programObjects` reserves the family where the source spells a member `split`, next to the rules for a TypedArray and a
+  Proxy. The scan knows no receiver types, so an own method of that name counts as well.
 - Quality criterion: one rule at the place that holds the others, no new state in the scan.
 - Correctness: the programs above agree with node; no census file loses its pass.
 
 ## Result
 
-RESULT
+Measured 2026-12-22 against main b8631823f1.
+
+- The six programs of `tests/issue-8500.test.ts`, the three above among them, agree with node.
+- 136 test262 files whose source calls `.split(`, real harness: 115 pass, 13 fail, 8 compile errors on both sides, no
+  file changes.
+- Bytes: of 29 small programs compared by hash only those that spell a member `split` change.
+  `"a,b".split(/,/).length` grows from 83,466 to 85,768 bytes; a program with an own method of that name from 64,286 to
+  66,850.
 
 ### The trap without a name
 
