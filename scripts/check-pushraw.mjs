@@ -3,11 +3,16 @@
 //
 // #2953 — BackendEmitter.pushRaw escape-hatch ratchet.
 //
-// The default gate is change-scoped: compare the five lowering modules with this
+// The default gate is change-scoped: compare the lowering modules with this
 // change-set's own git base and reject every newly-added `pushRaw(` call that
 // does not carry `// pushraw-ok(#NNNN)` on the same or immediately preceding
 // line. Tagged additions are explicit, reviewable debt; untagged additions are
 // never allowed, even when another raw site is removed in the same change.
+//
+// One tolerance (#8447): `lower-generic.ts` hands its instruction arms to the
+// modules under `src/ir/lowering/`. An untagged call may move between those
+// files when the whole call expression is unchanged and its old site is gone;
+// that is a relocation, not an addition.
 //
 // The committed baseline is the whole-tree fallback and count dashboard. It
 // records the untagged legacy residue, while tagged sites are excluded from the
@@ -22,7 +27,7 @@
 //   node scripts/check-pushraw.mjs --json
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -41,8 +46,33 @@ export const LOWERING_TARGETS = Object.freeze([
   "src/ir/backend/wasm-lowering.ts",
 ]);
 
+// #8447 — the directory `lower-generic.ts` hands its instruction arms to. It is
+// listed, not enumerated here, so a new module cannot stay outside the gate.
+export const LOWERING_FAMILY_DIR = "src/ir/lowering";
+
+function loweringPaths(root) {
+  const directory = join(root, LOWERING_FAMILY_DIR);
+  const family = existsSync(directory)
+    ? readdirSync(directory, { recursive: true, encoding: "utf8" })
+        .filter((name) => name.endsWith(".ts"))
+        .map((name) => `${LOWERING_FAMILY_DIR}/${name.split("\\").join("/")}`)
+        .sort()
+    : [];
+  return [...LOWERING_TARGETS, ...family];
+}
+
 const PUSHRAW_RE = /\bpushRaw\s*\(/g;
 const TAG_RE = /\/\/\s*pushraw-ok\(#([1-9]\d*)\)(?:\s*:\s*[^\r\n]+)?/;
+
+/** The call from `pushRaw(` through its closing parenthesis, with whitespace removed. */
+function callText(source, start) {
+  let depth = 0;
+  for (let index = source.indexOf("(", start); index < source.length; index++) {
+    if (source[index] === "(") depth++;
+    else if (source[index] === ")" && --depth === 0) return source.slice(start, index + 1).replace(/\s+/g, "");
+  }
+  return source.slice(start).replace(/\s+/g, "");
+}
 
 function tagOn(line) {
   const match = line?.match(TAG_RE);
@@ -53,9 +83,12 @@ function tagOn(line) {
 export function scanPushRaw(source) {
   const lines = source.split(/\r?\n/);
   const sites = [];
+  let offset = 0;
 
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
+    const lineStart = offset;
+    offset += line.length + (source[offset + line.length] === "\r" ? 2 : 1);
     PUSHRAW_RE.lastIndex = 0;
     for (const match of line.matchAll(PUSHRAW_RE)) {
       const issue = tagOn(line) ?? tagOn(lines[index - 1]);
@@ -65,6 +98,7 @@ export function scanPushRaw(source) {
         issue,
         tagged: issue !== undefined,
         source: line.trim(),
+        call: callText(source, lineStart + match.index),
       });
     }
   }
@@ -125,6 +159,7 @@ export function evaluatePushRawChange(baseSource, currentSource, addedLines) {
 // split only, generic lowering is compared with the old monolithic file; the
 // facade and new wrapper/contracts/constants receive no inherited site credit.
 function sourceDiff(before, after) {
+  if (before === after) return "";
   const directory = mkdtempSync(join(tmpdir(), "js2-pushraw-diff-"));
   try {
     const left = join(directory, "before.ts");
@@ -145,7 +180,7 @@ function sourceDiff(before, after) {
 }
 
 function scanLowering(root) {
-  const scans = LOWERING_TARGETS.map((path) => {
+  const scans = loweringPaths(root).map((path) => {
     // Required regardless of the inventory/baseline: a missing moved module
     // must not silently turn its escape hatches into zero sites.
     const source = readFileSync(join(root, path), "utf8");
@@ -175,17 +210,59 @@ function evaluateLoweringChange(root, base, current) {
     const result = evaluatePushRawChange(before, source, addedLineNumbers(sourceDiff(before, source)));
     return {
       ...result,
+      path,
       added: result.added.map((site) => ({ path, ...site })),
       untaggedAdded: result.untaggedAdded.map((site) => ({ path, ...site })),
     };
   });
+  const inGenericGroup = (path) => path === TARGET || path.startsWith(`${LOWERING_FAMILY_DIR}/`);
+  const relocatable = relocatableCalls(results.filter((result) => inGenericGroup(result.path)));
+  const untaggedAdded = results
+    .flatMap((result) => result.untaggedAdded)
+    .filter((site) => !(inGenericGroup(site.path) && takeOne(relocatable, site.call)));
+  const unattributedGrowth = results.reduce((count, result) => count + result.unattributedGrowth, 0);
   return {
-    ok: results.every((result) => result.ok),
+    ok: untaggedAdded.length === 0 && unattributedGrowth === 0,
     growth: results.reduce((count, result) => count + result.growth, 0),
     added: results.flatMap((result) => result.added),
-    untaggedAdded: results.flatMap((result) => result.untaggedAdded),
-    unattributedGrowth: results.reduce((count, result) => count + result.unattributedGrowth, 0),
+    untaggedAdded,
+    unattributedGrowth,
   };
+}
+
+/**
+ * How many untagged calls, per call text, left their place in the generic
+ * group: the base's untagged calls minus the untagged calls that still stand
+ * on an unchanged line. A call that stayed and only gained a tag has not left
+ * either, so tagging a site frees no credit for a new one.
+ */
+function relocatableCalls(groupResults) {
+  const pool = new Map();
+  for (const { base, current, added } of groupResults) {
+    const addedLines = new Set(added.map((site) => site.line));
+    const standing = current.sites.filter((site) => !addedLines.has(site.line));
+    const tally = (sites, tagged) => {
+      const counts = new Map();
+      for (const site of sites) if (site.tagged === tagged) counts.set(site.call, (counts.get(site.call) ?? 0) + 1);
+      return counts;
+    };
+    const baseTagged = tally(base.sites, true);
+    const standingUntagged = tally(standing, false);
+    const standingTagged = tally(standing, true);
+    for (const [call, baseUntagged] of tally(base.sites, false)) {
+      const newlyTagged = Math.max(0, (standingTagged.get(call) ?? 0) - (baseTagged.get(call) ?? 0));
+      const left = baseUntagged - (standingUntagged.get(call) ?? 0) - newlyTagged;
+      pool.set(call, (pool.get(call) ?? 0) + left);
+    }
+  }
+  return pool;
+}
+
+function takeOne(pool, call) {
+  const available = pool.get(call) ?? 0;
+  if (available <= 0) return false;
+  pool.set(call, available - 1);
+  return true;
 }
 
 function loadBaseline(path) {
