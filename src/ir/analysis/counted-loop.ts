@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#8394) A `for` over an `i32` counter that only its update steps, upwards and by a constant. */
+/** (#8394) A `for` over an `i32` counter that starts at a constant and that only its update steps, by a positive one. */
 import { forEachInstrDeep, type IrInstrForLoop, type IrInstrSlotWrite, type IrValueId } from "../core/nodes.js";
 import type { SlotFacts } from "./affine-index.js";
 import type { SlotDef } from "./slot-ssa.js";
@@ -9,8 +9,7 @@ export interface CountedLoop {
   /** What a read of the counter sees in the condition, in the body, and after the loop. */
   readonly header: SlotDef;
   readonly step: number;
-  /** The first value, when it is a constant. */
-  readonly first: number | undefined;
+  readonly first: number;
   /** The greatest value the condition accepts, when it is a constant; otherwise the bound is a vector's length. */
   readonly last: number | undefined;
 }
@@ -39,14 +38,15 @@ export function countedLoopOf(loop: IrInstrForLoop, { defs, ssa }: SlotFacts): C
   const next = writes.length === 1 && loop.update.includes(writes[0]!) ? defs.get(writes[0]!.value) : undefined;
   if (next?.kind !== "binary" || next.op !== "i32.add" || ssa.reaching.get(next.lhs) !== header) return undefined;
   const step = constant(next.rhs);
-  if (step === undefined || step <= 0) return undefined;
-
   const before = header.inputs[0]!;
+  const first = before.kind === "write" ? constant(before.write.value) : undefined;
+  if (step === undefined || step <= 0 || first === undefined) return undefined;
+
   return {
     slot: read.slotIndex,
     header,
     step,
-    first: before.kind === "write" ? constant(before.write.value) : undefined,
+    first,
     last: belowConstant ? (compare.op === "i32.lt_s" ? bound - 1 : bound) : undefined,
   };
 }

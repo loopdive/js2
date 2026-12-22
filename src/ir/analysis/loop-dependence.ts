@@ -80,11 +80,12 @@ export function jammableNest(outer: IrInstrForLoop, copies: number, facts: SlotF
   return jammable ? { counter, inner, ...variance } : undefined;
 }
 
-/** The counter reaches a full group, and counting one group past the bound does not wrap. */
+/** The counter reaches a full group, and counting one group past the start or the bound does not wrap. */
 function hasFullGroup({ first, last, step }: CountedLoop, copies: number): boolean {
+  const group = copies * step;
   // The bound is a length: an array of nearly 2^31 numbers would take 16 GB.
-  if (last === undefined) return copies * step < 2 ** 16;
-  return last + copies * step < 2 ** 31 && (first === undefined || first + (copies - 1) * step <= last);
+  if (last === undefined) return group < 2 ** 16 && first + group < 2 ** 31;
+  return last + group < 2 ** 31 && first + group - step <= last;
 }
 
 /** Known instructions only, and the outer condition and update, which run once for a whole group, only count. */
@@ -243,7 +244,7 @@ function elementsAreApart(accesses: readonly VecAccess[], copies: number, { coun
 /** Two values of the inner counter, whose steps of one move an index by `perInner`, make up for `gap`. */
 function innerCounterCloses(gap: number, perInner: number, counter: CountedLoop | undefined): boolean {
   if (gap === 0 || perInner === 0) return gap === 0;
-  if (counter?.first === undefined || counter.last === undefined) return true;
+  if (counter?.last === undefined) return true;
   // After the loop the counter is at most one step past the last value.
   const range = counter.last + counter.step - counter.first;
   return gap + perInner * range >= 2 ** 32 || (gap % perInner === 0 && gap / perInner <= range);

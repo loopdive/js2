@@ -69,9 +69,9 @@ the hygiene round for what the copies leave behind.
 
 An outer `for` whose body is `before; inner for; after`, with these facts, each checked on the IR:
 
-1. **Counter.** One slot, `i32`, stepped by a positive constant in the update and written nowhere else in the loop. The
-   condition compares it with a constant by `<` or `<=`, or with a vector's length by `<`. A group of four fits into the
-   range, and counting one group past the bound does not wrap.
+1. **Counter.** One slot, `i32`, that starts at a constant, is stepped by a positive constant in the update and written
+   nowhere else in the loop. The condition compares it with a constant by `<` or `<=`, or with a vector's length by `<`. A
+   group of four fits into the range, and counting one group past the start or the bound does not wrap.
 2. **Only known instructions**, from an allow-list: arithmetic, slots, vector reads, in-place vector stores, `if`. No
    call, no `break`, `continue` or `return`. The outer condition and update, which run once for a group, only count, and
    the body uses no value the condition computed.
@@ -162,6 +162,8 @@ SIMD registers.
 - One hole was found by reading the proof again, not by the random programs: in `if (a[j] > 0) found = j;` with `found`
   read after the loop, a value an earlier copy stored was lost. This is condition 4 now. The generator had never written
   such a local; it does now and finds the hole when the condition is off.
+- A second hole was found the same way: a counter that starts just below 2^31 made the test for a full group wrap, so a
+  loop JavaScript never enters ran. The start must be a known constant now (condition 1).
 
 ### Known limits
 

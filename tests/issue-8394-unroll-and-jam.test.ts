@@ -112,6 +112,8 @@ const LEFT_ALONE: Record<string, string> = {
     "c[i - 2147483638] = s;",
     "let i = 2147483638; i < 2147483647; i++",
   ),
+  "a counter that may start close to the greatest int32": `let n = 0; if (a.length > 5) n = 2147483646; let s = 0; for (; n < 21; n++) { s = n; for (let k = 0; k < 9; k++) s += a[k] * n; } c[0] = s * 1; c[1] = n * 1;`,
+  "a counter that starts past every length": `let s = 0; for (let n = 2147483646; n < a.length; n++) { s = n; for (let k = 0; k < 9; k++) s += a[k] * n; } c[0] = s * 1;`,
   "a break": sum("if (a[k] > -1) break; s += a[i + k];"),
   "a continue of the outer loop": sum("s += a[i + k];").replace("let s = 0;", "if (a[i] < 0) continue; let s = 0;"),
   "an array that grows": sum("s += a[i + k];", "c[i] = s; d.push(s);"),
