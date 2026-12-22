@@ -1,12 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7354 O4, O2b) The realm calls the dynamic-value legalization writes: a `js.object.*` contract call
- * ({@link realmCall}), a caller-route callable ({@link closureCall}), a named Get ({@link getNamed}), the test of a
+ * ({@link realmCall}), a caller-route callable ({@link closureCall}), a named Get ({@link getNamed}), a fresh object
+ * of data properties ({@link dataObject}), the test of a
  * String object ({@link isStringObject}), and the TypeError the legalization raises itself (a nullish member read, an
  * object without a usable conversion method), also as an arm answering `undefined` ({@link typeErrorAnswer}, and the
  * RangeError's and SyntaxError's siblings), and a realm constructor's call without `new` ({@link requiresNew}), and
  * (#8071) the catch of what a call throws ({@link attempt}).
  */
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import {
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
@@ -186,6 +188,26 @@ export interface NamedGet {
 export function namedKey(b: Pick<ChainBuilders, "fresh" | "text">, name: string): Omit<NamedGet, "get"> {
   const [text, key] = [b.fresh(), b.fresh()];
   return { key, instrs: [b.text(name, text), carried(text, key)] };
+}
+
+/**
+ * OrdinaryObjectCreate(%Object.prototype%) into `result`, then CreateDataProperty of each of `properties` in order:
+ * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`.
+ */
+export function dataObject(
+  b: Pick<ChainBuilders, "fresh" | "text">,
+  properties: readonly (readonly [name: string, value: IrValueId])[],
+  result: IrValueId,
+): IrInstr[] {
+  const word = b.fresh();
+  return [
+    realmCall("js.object.create-default", [], result),
+    numberConst(FULL_DATA_DESCRIPTOR, word),
+    ...properties.flatMap(([name, value]) => {
+      const { key, instrs } = namedKey(b, name);
+      return [...instrs, realmCall("js.object.define-data", [result, key, value, word])];
+    }),
+  ];
 }
 
 /** Get(`object`, `name`) into `result`, and the key it reads. */
