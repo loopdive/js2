@@ -93,3 +93,30 @@ var out = o.__detached__ + "," + a.__detached__ + "|" + b.byteLength + "," + b._
   ArrayBuffer.isView.length, ArrayBuffer.isView.name, typeof ArrayBuffer.isView].join();`),
   SLOW,
 );
+
+it(
+  "copies the selected bytes into independent storage and preserves species side effects",
+  async () =>
+    agrees(`var b = new ArrayBuffer(6); var v = new DataView(b); v.setUint8(1, 21); v.setUint8(2, 22);
+ var saved = ArrayBuffer.prototype.slice;
+ var c = saved.call(b, -5.8, 3.9);
+ var log = "";
+ b.constructor = { [Symbol.species]: function(n) { log += n; v.setUint8(1, 99); return new ArrayBuffer(n + 1); } };
+ var x = b.slice({valueOf: function(){ log += "s"; return 1; }}, {valueOf: function(){ log += "e"; return 3; }});
+ var a = new DataView(c), z = new DataView(x);
+ var out = log + "|" + c.byteLength + "|" + a.getUint8(0) + "|" + a.getUint8(1) + "|" + x.byteLength + "|" + z.getUint8(0) + "|" + z.getUint8(2);`),
+  SLOW,
+);
+
+it(
+  "checks detachment before conversion and again after species construction",
+  async () =>
+    agrees(`${DETACH}var a = new ArrayBuffer(3), b = new ArrayBuffer(3), d = new ArrayBuffer(3);
+ var log = ""; detach(a);
+ var first = kind(function(){ a.slice({valueOf: function(){log += "bad";return 1;}}); });
+ b.constructor = { [Symbol.species]: function(n){log += n;detach(b);return new ArrayBuffer(n);} };
+ var second = kind(function(){b.slice(1);});
+ d.constructor = { [Symbol.species]: function(n){var r = new ArrayBuffer(n);detach(r);return r;} };
+ var out = first + second + kind(function(){d.slice();}) + log;`),
+  SLOW,
+);
