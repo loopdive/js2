@@ -55,7 +55,7 @@ of another type was left refused. Of 14 one-function probes, 2 returned node's a
 ## Result
 
 13 of the 14 first probes return node's answer, and so do the 12 union programs the review added. Regression test:
-`tests/issue-8391-prepared-retyped-local.test.ts`. Measured 2026-12-22 against the `main` merged into the branch: the
+`tests/issue-8391-prepared-retyped-local.test.ts`. Measured 2026-12-22 at e2cfa12145 against main cf1d8e8887: the
 805 programs of `check:prepared-bytes` compile to identical bytes. The 7337, 7354-d1, 7687, 7831, 8049 and 8135 suites
 pass, except two assertions of `tests/issue-7687-local-storage-join.test.ts` that expect an `externref` slot where
 clean `main` also gives `anyref`; its header still describes a store of another known type as refused.
