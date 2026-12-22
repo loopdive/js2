@@ -82,7 +82,9 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     strategy:
-      fail-fast: false
+      # A failed queue lane already prevents the group from landing.
+      # Keep full diagnostics on main and on manual runs.
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         include:
           - lane: lint
@@ -1079,8 +1081,12 @@ jobs:
   # `known-failures-allow:` in its own issue frontmatter — never by editing
   # the baseline, which main's bank alone writes.
   issue-tests-shard:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    # Preserve main's full baseline run even if a quality check fails.
+    # In the queue avoid starting twelve long jobs for an invalid candidate.
+    needs: [changes, quality-lane]
+    if: |
+      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.code == 'true' &&
+      (github.event_name != 'merge_group' || needs.quality-lane.result == 'success')
     runs-on: ubuntu-latest
     # Must exceed KNOWN_FAILURES_STEP_TIMEOUT_MIN plus setup; a job-level timeout cannot read `env`.
     timeout-minutes: 120
@@ -1153,7 +1159,7 @@ jobs:
     # first): there is nothing to score, and a failure there would park the
     # PR. On main a cancelled shard (job timeout) still reaches the gate, which
     # fails on the missing partial.
-    if: always() && needs.changes.outputs.code == 'true' && !(github.event_name == 'merge_group' && needs.issue-tests-shard.result == 'cancelled')
+    if: always() && needs.changes.outputs.code == 'true' && !(github.event_name == 'merge_group' && (needs.issue-tests-shard.result == 'cancelled' || needs.issue-tests-shard.result == 'skipped'))
     runs-on: ubuntu-latest
     steps:
       # The gate needs only node builtins: its own scripts, the baseline, the

@@ -11,7 +11,7 @@
  * constructor other than %Promise% is.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { realmConstructorId } from "./builtin-prototype-keys.js";
+import { REGEXP_ID, realmConstructorId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { constructOr } from "./dynamic-function-operations.js";
@@ -235,7 +235,9 @@ export function speciesConstructor(
           instr,
           defaultId === PROMISE_ID
             ? "The promise's constructor is not an object"
-            : "ArrayBuffer constructor is not an object",
+            : defaultId === REGEXP_ID
+              ? "The RegExp constructor property is not an object"
+              : "ArrayBuffer constructor is not an object",
           s,
         ),
       r,
