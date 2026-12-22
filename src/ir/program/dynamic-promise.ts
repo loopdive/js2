@@ -30,12 +30,12 @@ import {
   callbackCall,
   getNamed,
   operand,
-  realmCall,
   ownAllocation,
+  realmCall,
   requiresNew,
-  type Allocation,
   typeErrorAnswer,
   vectorOf,
+  type Allocation,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { PROMISE_FINALLY_ALGORITHMS } from "./dynamic-promise-finally.js";

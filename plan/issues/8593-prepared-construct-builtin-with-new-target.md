@@ -1,10 +1,11 @@
 ---
 id: 8593
 title: "Prepared: Reflect.construct of a built-in constructor with another newTarget"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
@@ -52,7 +53,8 @@ prototype, but takes that prototype from an object the derived constructor made 
 **Code quality.** No construction is written twice, no new module, no new realm contract or instruction kind; one test
 finds a TypedArray constructor for `new` through a value and for `Reflect.construct`.
 
-**Correctness.** Node agreement on the order of every read and conversion per family, on the fallback to the built-in's
+**Correctness.** Node agreement on the order of every read and conversion per family (except a TypedArray's length, which
+V8 converts after the read and §23.2.5.1 before it: tested without node), on the fallback to the built-in's
 own prototype and on the TypeErrors (`tests/issue-8593-prepared-construct-builtin-with-new-target.test.ts`); no pass lost
 in the files that use `Reflect.construct`, extend a built-in or test the buffers.
 
@@ -61,5 +63,30 @@ in the files that use `Reflect.construct`, extend a built-in or test the buffers
 - RegExp: newTarget's `prototype` is read between two reads of the pattern, and its construction refuses a program that
   names `Symbol`. It stays the named abort.
 - `Function` and `Proxy` as a target (dynamic code; no `prototype`).
-- A newTarget that is a Proxy is taken for no constructor, as before.
+- A newTarget that is a Proxy is taken for no constructor, as before; one whose `prototype` is a function or another
+  exotic object is a named abort.
 - A second realm's newTarget (`$262.createRealm`), and `maxByteLength` (resizable buffers).
+
+## Result (2026-12-22, base 72401081, standalone, `TEST262_COMPILER_PATH=ir`)
+
+| Files | Before | After |
+| --- | --- | --- |
+| the 58 of the problem | 0 pass | 20 pass |
+| 1,241 with `Reflect.construct`, a built-in heritage or the buffers | 694 pass | 718 pass, none lost |
+
+Two of the 24 gains in the second row were timeouts of the loaded machine on the base. What the 38 others wait for:
+
+| Files | Reason |
+| --- | --- |
+| 27 `proto-from-ctor-realm*` | a second realm (`$262.createRealm`) |
+| 6 (`options-maxbytelength-compared…` ×2, DataView `custom-proto-access-resizes-buffer…` ×4) | resizable buffers (#8571) |
+| 3 `SuppressedError` | the constructor (#8459, PR 8487) |
+| `AggregateError/newtarget-proto-fallback` | the text of `Function(…)` |
+| `AggregateError/newtarget-proto-custom` | a newTarget that is a Proxy |
+
+**Review.** A reviewer without the author's conclusion found no wrong step order. Fixed: a test that took V8's order for a
+TypedArray's length (§23.2.5.1 differs); `Object`'s construction in every program with a `Reflect.construct` (13.5 KB in
+`Reflect.construct(function () {}, [], N)`; the arm is now written only where the program names `Object`); a prototype
+test on every RegExp in a program with `Reflect.construct(RegExp, …)`; the missing test of DataView's second check; two
+styles of the default allocation. Kept: `dynamicRealmConstruction` takes an `allocate` that seven families do not use,
+because their whole construction precedes or follows the read and the caller writes it around them; its comment says so.

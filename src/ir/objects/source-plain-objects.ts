@@ -57,6 +57,7 @@ import {
   familiesOfMethodValue,
   type FamilyPrimitive,
   type HeritageConstructor,
+  type RealmConstructor,
   type RealmFamily,
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
@@ -150,6 +151,10 @@ const newTargetCallee = (node: ts.Node): ts.Expression | undefined =>
 /** (#8167) Whether the class has a heritage other than `null`. */
 const derives = (node: ts.ClassLikeDeclaration): boolean =>
   (classHeritage(node)?.kind ?? ts.SyntaxKind.NullKeyword) !== ts.SyntaxKind.NullKeyword;
+
+/** Whether `node` makes `builtin`'s objects with another prototype: `Reflect.construct(RegExp, …)` is not served. */
+const takesNewTarget = (node: ts.Node, builtin: RealmConstructor): builtin is HeritageConstructor =>
+  isHeritageConstructor(builtin) && (builtin.family !== "regexp" || !ts.isCallExpression(node));
 
 /** The constructor whose object `node` may make from an argument: a `new`'s, or a {@link newTargetCallee}. */
 const argumentConstructor = (node: ts.Node): ts.Expression | undefined =>
@@ -394,7 +399,7 @@ export function programObjects(
     derivedClasses ||= ts.isClassLike(node) && derives(node);
     const callee = newTargetCallee(node);
     const builtin = callee && ts.isIdentifier(callee) ? realmRead(callee)?.ctor : undefined;
-    if (builtin && isHeritageConstructor(builtin)) newTargetConstructors.add(builtin);
+    if (builtin && takesNewTarget(node, builtin)) newTargetConstructors.add(builtin);
     if (ts.isRegularExpressionLiteral(node)) {
       realmFamilies.add("regexp");
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));

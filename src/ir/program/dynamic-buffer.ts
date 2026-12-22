@@ -89,14 +89,14 @@ function byteBuffer(
   instr: IrInstr,
   name: ByteBuffer,
   args: readonly IrValueId[],
-  allocate: Allocation | undefined,
   result: IrValueId,
+  allocate: Allocation = ownAllocation,
 ) {
   const [byteLength, options] = args;
   const create: Arm = (r) => {
     const length = b.fresh();
     const make: Arm = (made) => [realmCall(BYTE_BUFFERS[name].create, [length], made)];
-    return [...toIndex(b, instr, byteLength, length), ...(allocate ?? ownAllocation)(make)(r)];
+    return [...toIndex(b, instr, byteLength, length), ...allocate(make)(r)];
   };
   const object = options === undefined ? undefined : holdsObject(b, instr, options);
   if (object === undefined || object.known === false) return create(result);
@@ -113,8 +113,8 @@ function dataView(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   args: readonly IrValueId[],
-  allocate: Allocation | undefined,
   result: IrValueId,
+  allocate?: Allocation,
 ) {
   const message = "First argument to DataView constructor must be an ArrayBuffer";
   const [buffer, byteOffset, byteLength] = args;
@@ -165,8 +165,8 @@ export function dynamicBufferConstruction(
   const withoutNew = requiresNew(b, instr, ctor.name, result);
   if (withoutNew) return withoutNew;
   return ctor.name === "DataView"
-    ? dataView(b, instr, args, allocate, result)
-    : byteBuffer(b, instr, ctor.name, args, allocate, result);
+    ? dataView(b, instr, args, result, allocate)
+    : byteBuffer(b, instr, ctor.name, args, result, allocate);
 }
 
 /**

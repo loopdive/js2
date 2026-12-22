@@ -75,7 +75,7 @@ export type FunctionOperationBuilders = Builders;
 export const throwing = (b: Builders, message: string, answer: (result: IrValueId) => IrInstr) => (result: IrValueId) =>
   typeErrorThen({ ...b, carrier: CARRIER }, message, answer(result));
 
-/** Get(C, "prototype") of the once-evaluated function value `callee` into `prototype` (its own data property). */
+/** Get(C, "prototype") of the once-evaluated function value `callee` into `prototype`; an accessor runs here. */
 export function getPrototype(b: Builders, callee: IrValueId, prototype: IrValueId): IrInstr[] {
   const [name, key] = [b.fresh(), b.fresh()];
   return [b.text("prototype", name), carried(name, key), realmCall("js.object.get", [callee, key, callee], prototype)];

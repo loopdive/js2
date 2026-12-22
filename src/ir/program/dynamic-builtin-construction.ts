@@ -67,7 +67,7 @@ const OBJECT = realmConstructorId("Object") as HeritageConstructor;
 
 /** The realm constructors the program names as a class heritage or as the target of a `Reflect.construct`. */
 const namedConstructors = (b: ObjectStaticBuilders): HeritageConstructor[] => [
-  ...new Set([OBJECT, ...(b.program.objects.newTargetConstructors ?? [])]),
+  ...(b.program.objects.newTargetConstructors ?? []),
 ];
 
 /** The parents' identity tests of a `super(…)`. */
@@ -89,7 +89,7 @@ export function builtinSuperTests(
     prototype: () => ({ instrs: [], link }),
     object: () => (r) => [carried(receiver, r)],
   };
-  return namedConstructors(b).map((ctor) => () => {
+  return [...new Set([OBJECT, ...namedConstructors(b)])].map((ctor) => () => {
     const construct = constructed(b, operands, ctor);
     const answer = ctor.id === OBJECT.id ? construct : unlessDefaultPrototype(b, instr, receiver, construct);
     return identityTest(b, instr, ctor.id, parent, answer);
@@ -115,8 +115,8 @@ function unlessDefaultPrototype(b: ObjectStaticBuilders, instr: IrInstr, receive
 
 /**
  * (#8593) `Reflect.construct`'s [[Construct]] of a built-in target: a TypedArray constructor, which any value may be,
- * or one the program names; only `known` where the call spells its target. RegExp is not served: it reads newTarget's `prototype` between its reads of the pattern,
- * and its construction refuses a program that names `Symbol`.
+ * or one the program names; only `known` where the call spells its target. RegExp is not served: it reads newTarget's
+ * `prototype` between its reads of the pattern, and its construction refuses a program that names `Symbol`.
  */
 export const constructBuiltin =
   (b: ObjectStaticBuilders, instr: IrInstr, known: RealmConstructor | undefined): BuiltinConstruct =>

@@ -3,8 +3,14 @@
 // #8593 — `Reflect.construct(X, args, newTarget)` of a realm built-in on the Prepared path, against node: the object has
 // X's slots and newTarget's `prototype`, which is read at the step X's specification reads it (the log holds each read
 // and conversion), or X's own prototype where that is no object.
-import { afterEach, describe, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  runPrepared,
+  runnerOptions,
+  yieldToRpc,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(yieldToRpc);
 
@@ -42,7 +48,6 @@ note("offset", function () { return Reflect.construct(DataView, [new ArrayBuffer
 note("in range", function () { return Reflect.construct(DataView, [new ArrayBuffer(8), 1], stops); });
 note("no buffer", function () { return Reflect.construct(DataView, [{}], stops); });
 note("Uint8Array", function () { return kin(Reflect.construct(Uint8Array, [arg(2)], logs), Uint8Array); });
-note("a length", function () { return Reflect.construct(Uint8Array, [-1], stops); });
 note("bound", function () { return kin(Reflect.construct(ArrayBuffer.bind(null, 3), [], N), ArrayBuffer); });
 note("own", function () { return kin(Reflect.construct(DataView, [new ArrayBuffer(1)]), DataView); });`));
 
@@ -90,4 +95,28 @@ note("subclass", function () { return Reflect.construct(SharedArrayBuffer, [3], 
       runnerOptions(),
       "Reflect.construct of a built-in target",
     ));
+
+  // V8 reads newTarget's `prototype` before a TypedArray's length, so node is no reference for the first; the second
+  // detaches through the Test262 host's entry, which node has not.
+  it.each([
+    [
+      "converts a TypedArray's length before it reads `prototype` (§23.2.5.1)",
+      `Reflect.construct(Uint8Array, [-1], stops);`,
+      "RangeError",
+    ],
+    [
+      "checks a DataView's buffer again after it reads `prototype` (§25.3.2.1 step 11)",
+      `var buffer = new ArrayBuffer(8);
+Reflect.construct(DataView, [buffer, 0], Object.defineProperty(function () {}.bind(), "prototype", {
+  get: function () { __js2wasm_detach_array_buffer(buffer); return own; }
+}));`,
+      "TypeError",
+    ],
+  ])("%s", async (_name, body, error) => {
+    const source = `${PRELUDE}
+var thrown = "none";
+try { ${body} } catch (e) { thrown = e.name; }
+if (thrown !== "${error}") throw thrown;`;
+    expect(await runPrepared(source, runnerOptions())).toBe("returned");
+  });
 });

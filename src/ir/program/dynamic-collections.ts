@@ -33,11 +33,11 @@ import {
   callbackCall,
   getNamed,
   operand,
-  realmCall,
   ownAllocation,
+  realmCall,
   requiresNew,
-  type Allocation,
   typeErrorAnswer,
+  type Allocation,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
