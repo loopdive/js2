@@ -158,6 +158,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8100) Array.prototype.find, findIndex, lastIndexOf, map, reduce, reduceRight and some
       "%Array.prototype.find%",
       "%Array.prototype.findIndex%",
+      "%Array.prototype.findLast%",
+      "%Array.prototype.findLastIndex%",
       "%Array.prototype.forEach%",
       // (#8122) Array.prototype.includes
       "%Array.prototype.includes%",

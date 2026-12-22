@@ -226,6 +226,8 @@ const ARRAY_ALGORITHMS = {
   some: arrayCallback("some", arrayLikeElements),
   find: arrayCallback("find", arrayLikeElements),
   findIndex: arrayCallback("findIndex", arrayLikeElements),
+  findLast: arrayCallback("findLast", arrayLikeElements),
+  findLastIndex: arrayCallback("findLastIndex", arrayLikeElements),
   filter: arrayCallback("filter", arrayLikeElements),
   map: arrayCallback("map", arrayLikeElements),
   reduce: arrayReduce("reduce", UP)(arrayLikeElements),

@@ -82,6 +82,8 @@ const ALGORITHMS: ReadonlyMap<TypedArrayMethod, Algorithm> = new Map([
   ["filter", callbackMethod("filter", typedArrayFilter, typedArrayElements)],
   ["find", arrayCallback("find", typedArrayElements)],
   ["findIndex", arrayCallback("findIndex", typedArrayElements)],
+  ["findLast", arrayCallback("findLast", typedArrayElements)],
+  ["findLastIndex", arrayCallback("findLastIndex", typedArrayElements)],
   ["forEach", arrayCallback("forEach", typedArrayElements)],
   ["includes", arrayIncludes(typedArrayElements)],
   ["indexOf", arrayIndexOf(typedArrayElements)],
