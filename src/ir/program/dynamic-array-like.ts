@@ -330,6 +330,25 @@ export function copyPresent(
   ];
 }
 
+/**
+ * pop and (#8512) shift of a realm array whose elements the realm proves to be plain own data: `remove` answers the
+ * removed value, or `null` before any change, where `ordinary` runs the specified steps.
+ */
+export function unlessRemovedByRealm(
+  b: ObjectStaticBuilders,
+  call: InPlaceCall,
+  remove: "js.object.try-array-pop" | "js.object.try-array-shift",
+  ordinary: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const [removed, missed] = [b.fresh(), b.fresh()];
+  return [
+    realmCall(remove, [call.receiver], removed),
+    { kind: "unary", op: "ref.is_null", rand: removed, result: missed, resultType: BOOLEAN },
+    b.branch(missed, ordinary, (r) => [carried(removed, r)], result, CARRIER),
+  ];
+}
+
 /** Nothing where `ok` holds, else the TypeError `message` (the `true` of Set and DeletePropertyOrThrow). */
 function requireSuccess(b: ObjectStaticBuilders, ok: IrValueId, message: string): IrInstr {
   return statementIf(ok, [], typeError({ ...b, carrier: CARRIER }, message));

@@ -106,9 +106,11 @@ import { arrayJoin, arrayToLocaleString } from "./dynamic-array-join.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
 import { regexpSymbolSplit } from "./dynamic-regexp-split.js";
 import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
+import { arrayAt } from "./dynamic-array-at.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
 import { arrayReverse } from "./dynamic-array-reverse.js";
+import { arrayShift, arrayUnshift } from "./dynamic-array-shift.js";
 import { arraySort } from "./dynamic-array-sort.js";
 import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
@@ -209,6 +211,7 @@ const ARRAY_STATIC_ALGORITHMS = { isArray, from: arrayFrom, of: arrayOf };
 const TYPED_ARRAY_STATIC_ALGORITHMS = { from: typedArrayFrom, of: typedArrayOf };
 
 const ARRAY_ALGORITHMS = {
+  at: arrayAt(arrayLikeElements),
   concat: arrayConcat,
   pop: arrayPop,
   push: arrayPush,
@@ -226,6 +229,8 @@ const ARRAY_ALGORITHMS = {
   map: arrayCallback("map", arrayLikeElements),
   reduce: arrayReduce("reduce", UP)(arrayLikeElements),
   reduceRight: arrayReduce("reduceRight", DOWN)(arrayLikeElements),
+  shift: arrayShift,
+  unshift: arrayUnshift,
   slice: arraySlice,
   reverse: arrayReverse,
   sort: arraySort(arrayLikeElements),

@@ -19023,6 +19023,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-array-at.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-shift.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-push.ts",
       "state": "clean",
       "layer": "ir-program"
