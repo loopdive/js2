@@ -470,8 +470,8 @@ What this removes: the counters in closure keys, and the realm's rule that the f
 |---|---|---|
 | 1 | Keys from content, root wrapper with a type of its own | Two programs compiled apart give one key to the same resource; a test compares keys over a set of programs, brands and merged shapes among them. Output changes only by the root type. Useful alone: no counters, and the root no longer depends on the first signature. |
 | 2 | The record of facts with its kinds | Output byte-identical. A field without a kind does not compile. |
-| 3 | Isolated library text | The driver takes a text as isolated library. Programs that replace built-ins give the answer the specification asks for. |
-| 4 | Smallest link from end to end: image format, functions declared without a body, reservation against an image, append | A small library in `tests/` and a consumer, through the public compile option. Peak memory of a worker with the Temporal image is measured first; above 1,024 MB the step stops here. |
+| 3 | Isolated library text in one program with its consumer | Moved behind step 7, see "Step 3 is not needed first". |
+| 4 | Smallest link from end to end: image format, functions declared without a body, reservation against an image, append | A small library in `tests/` and a consumer, through the public compile option. Memory was measured first, see below. |
 | 5 | Digests, comparison of facts, all refusals, appended operations | One program for every refusal. A consumer that gets a value of a kind it never names. The programs that replace built-ins. |
 | 6 | Generator, command, CI artifact | Same input, same bytes. Its peak memory fits the CI step. |
 | 7 | Driver and test runner for `Temporal`, library only | The acceptance below. |
@@ -482,6 +482,32 @@ therefore come together in step 4. If it grows too large for a review, it is spl
 Quality, for every step: no list of names in the compiler or the linker; no knowledge of test262; no second ledger or encoder;
 new modules below the size budgets without a grant.
 
+### Step 3 is not needed first
+
+2026-12-22, on 2941b5a9c (step 2 on PR 8536). Only a compile from source with the library in front needs a text that is
+isolated from the rest of its program. An image compiles the library alone, and a consumer is compiled alone, so each asks
+the facts of the kind "absent" of its own text without a new mechanism.
+
+It would also not work yet for Temporal: a class in a program of more than one source is refused (issue 7842,
+`prepared-class-refusals.ts`), and the library consists of classes. Checked with two sources: a program that replaces
+`Math.floor`, `Math.abs` or `Math.trunc` changes what the library in the other source computes. That is the case step 3 has
+to answer once there is a compile from source to fall back on. Until then a key the image lacks is an error for a user's
+program too.
+
+The rule for a consumer stays in step 5: where the image may write a built-in, the consumer does not take it as absent.
+
+### Memory of a worker, the condition of step 4
+
+2026-12-22, prototype compiler, library image with 122 operations, 12 sampled files in one process, one of them refused:
+
+| Limit of the JavaScript heap | Result | Peak of the whole process |
+|---|---|---:|
+| 1,024 MB, as in CI | the 11 others pass | 1,568 MB |
+| 768 MB | the 11 others pass | 1,527 MB |
+
+The image as JavaScript objects takes 106 MB of heap and about 27 MB outside it. Without the function bodies, which the linker never decodes, nothing
+measurable remains. CI limits the heap, not the process. So the condition holds and step 4 may start.
+
 ### Acceptance
 
 - **Correctness.** The sampled files give the same verdict linked and from source, compared side by side with the kind of
@@ -489,7 +515,7 @@ new modules below the size budgets without a grant.
 - **Time.** The gate was at most 2 s added CPU and 100 ms start. The prototype needs 1.9 s in the median and 3.2 s at most to
   compile, and starts in 48 ms in the median and 451 ms at most. Kept for the median. The slowest file must stay below 8 s
   CPU in a fresh process on a CI runner, so that it fits a retry; that is a limit for the test run, not a goal. No start may take longer than 500 ms.
-- **Memory.** A worker with the image stays below its 1,024 MB. Not measured yet; step 4 begins with it.
+- **Memory.** A worker with the image stays below its 1,024 MB. Measured with the prototype: it does, see above.
 
 ### Storage and cache
 
