@@ -1,10 +1,11 @@
 ---
 id: 8527
 title: "Temporal library: Temporal.ZonedDateTime, and one place that creates objects"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 feasibility: medium
@@ -113,15 +114,32 @@ RangeError comes before a zone is looked up. `withPlainTime/argument-string-time
 string; there only the form of the annotation is checked. Counter-check: with a failed lookup that throws another error type,
 every count in the table is the same, so no file passes only because a zone is missing.
 
-**Against the polyfill** (js-temporal 0.5.1): 1,020,000 random calls. There are three kinds of difference:
+**Against the polyfill** (js-temporal 0.5.1): 1,020,000 random calls. There are three kinds of difference: Z with
+`offset: "ignore"` (85 calls), the end of the last day (26 calls) and the shifted window of #8520 (2 calls). In the first
+two this library follows the text of ES2026 and the polyfill does not:
 
-- `offset: "ignore"` with a string that ends in Z: 85 calls. The specification and this library use the exact time that Z
-  names. The polyfill drops the Z and reads the wall clock.
-- The end of the day must be an exact time, also where a rounded difference does not reach it: 26 calls near the last
-  instant. This library throws the RangeError in every zone, the polyfill not where the zone is a name of UTC.
-- The shifted window of #8520: 2 calls.
+1. **Z with `offset: "ignore"`.** `Temporal.ZonedDateTime.from("2020-01-01T00:00Z[+01:00]", { offset: "ignore" })` is
+   `2020-01-01T01:00:00+01:00[+01:00]` here. The polyfill drops the Z, reads the wall clock and answers `T00:00:00+01:00`.
+   - Text: ToTemporalZonedDateTime sets the offset behaviour to "exact" when the string has a Z, before it looks at the
+     option. InterpretISODateTimeOffset then never comes to "ignore".
+   - test262: no file decides it. A run with a trap on this path (Z, "ignore", a zone other than UTC) reached it in none of
+     the ZonedDateTime, Duration, PlainDate, PlainTime and Instant files.
+2. **The end of the last day.** A duration of 0 has no `total({ unit: "days" })` relative to
+   `+275760-09-12T00:00:01+00:00[UTC]`: this library throws the RangeError. The polyfill answers 0, but it throws where the
+   zone is an offset.
+   - Text: ComputeNudgeWindow (day and larger) and NudgeToZonedTime (hour and smaller) call GetEpochNanosecondsFor for the
+     end of the day. Its result must be a valid exact time (GetPossibleEpochNanoseconds, last step but one), also when the
+     rounded value does not need it.
+   - test262: `Duration/prototype/total/relativeto-date-limits.js` decides it for days. The polyfill fails that file. For
+     hours, `Duration/prototype/round/next-day-out-of-range.js` asks for the same error at the last instant itself.
 
 **Planted faults**: 17 faults in the new code, one at a time. The test262 files or the unit tests find each of them.
+
+### Compiled on the Prepared path
+
+- The program of `tests/issue-8527-temporal-zoned-date-time.test.ts` calls every method of the type. The test compiles it,
+  compares the answers with Node and finds no abort body. The pre-push hook runs it.
+- No test262 file was compiled with the library. A value check of 153 calls exists and passes in Node; it was not compiled.
 
 ### Which shared modules each type pulls in
 
