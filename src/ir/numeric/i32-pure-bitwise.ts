@@ -177,7 +177,10 @@ function isHoisted({ parent: list }: ts.VariableDeclaration): boolean {
   return ts.isVariableDeclarationList(list) && isVarDeclarationList(list);
 }
 
-/** The store leaves an int32 in a counter: `++`, `--`, or an int32 literal assigned or added. */
+/**
+ * The store leaves an int32 in a counter that stays inside int32: `++`, `--`, or an int32 literal assigned or added. A
+ * counter that leaves it wraps in its own i32 slot, whatever this answers.
+ */
 function keepsInt32(store: ts.Node): boolean {
   if (ts.isPrefixUnaryExpression(store) || ts.isPostfixUnaryExpression(store)) return true;
   if (!ts.isBinaryExpression(store)) return ts.isVariableDeclaration(store);
