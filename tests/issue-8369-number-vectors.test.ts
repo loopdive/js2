@@ -210,6 +210,14 @@ describe("#8369 number vectors", () => {
     expect((await build(program(body))).value).toBe(await expected(program(body)));
   });
 
+  it("follows a value through a long chain of functions", async () => {
+    const chain = Array.from({ length: 420 }, (_, n) => {
+      const next = n < 419 ? `f${n + 1}(p)` : "1";
+      return `function f${n}(p) { let x = 1; x = x + ${next}; return x; }`;
+    });
+    expect((await build(`${chain.join("\n")}\n${program("return f0(1);")}`)).value).toBe(421);
+  });
+
   it("reads an array empty before the loop that fills it, on the ordinary pipeline", async () => {
     const body = `const a: number[] = [], m = a.length; for (let i = 0; i < 5; i++) a[i] = i; return m * 100 + a.length;`;
     const result = await compile(`export function run(): number { ${body} }`, { target: "standalone" });

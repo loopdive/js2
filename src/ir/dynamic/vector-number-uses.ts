@@ -20,7 +20,7 @@ import {
 import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { enclosingFunction } from "../functions/function-declaration-values.js";
-import { everyReturn, someReturnedValue } from "../functions/function-returns.js";
+import { everyReturn } from "../functions/function-returns.js";
 import { asVal, irDynamic, type IrValueId } from "../nodes.js";
 import type { SourceNumberVectors } from "./source-number-vectors.js";
 
@@ -66,6 +66,10 @@ export function vectorNumberStaysDynamic(program: VectorNumberProgram): (express
   };
 }
 
+/** What hands out values: a variable the ones it is given, a function the ones it returns. */
+type Place = ts.VariableDeclaration | ts.FunctionDeclaration;
+type Source = ts.Expression | Place;
+
 /** Whether a value may be a number out of a vector, passed on by operators, variables and function results. */
 function vectorNumberFlow({
   oracle,
@@ -74,53 +78,45 @@ function vectorNumberFlow({
   calleeOf,
 }: VectorNumberProgram): (expression: ts.Expression) => boolean {
   const answers = new Map<ts.Node, boolean>();
-  /** Some value that `place` hands out satisfies `predicate`. */
-  const holdsSome = (
-    place: ts.VariableDeclaration | ts.FunctionDeclaration,
-    predicate: (value: ts.Expression) => boolean,
-  ): boolean => {
-    if (ts.isFunctionDeclaration(place)) return someReturnedValue(place.body!, predicate);
-    const { name, initializer } = place;
-    return (
-      (initializer !== undefined && predicate(initializer)) ||
-      (ts.isIdentifier(name) &&
-        otherWrites(name)?.some((write) => write.kind === "value" && predicate(write.expr)) === true)
-    );
+  const isPlace = (node: Source): node is Place => ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node);
+  const valuesOf = (place: Place): readonly ts.Expression[] => {
+    const values: ts.Expression[] = [];
+    if (ts.isFunctionDeclaration(place)) {
+      everyReturn(place.body!, (value) => {
+        if (value) values.push(value);
+        return true;
+      });
+      return values;
+    }
+    if (place.initializer) values.push(place.initializer);
+    const writes = ts.isIdentifier(place.name) ? otherWrites(place.name) : undefined;
+    for (const write of writes ?? []) if (write.kind === "value") values.push(write.expr);
+    return values;
   };
-  /** Some value that `node` passes on satisfies `predicate`. */
-  const passesSome = (node: ts.Expression, predicate: (value: ts.Expression) => boolean): boolean => {
-    if (yieldsRight(node)) return predicate(node.right);
-    if (yieldsOperandOrSum(node)) return predicate(node.left) || predicate(node.right);
-    if (ts.isConditionalExpression(node)) return predicate(node.whenTrue) || predicate(node.whenFalse);
-    const place = ts.isIdentifier(node)
-      ? oracle.variableDeclarationOf(node)
-      : ts.isCallExpression(node)
-        ? calleeOf(node)
-        : undefined;
-    return place !== undefined && reaches(place, () => holdsSome(place, predicate));
-  };
-  let visited = new Set<ts.Node>();
-  const reaches = (node: ts.Node, search: () => boolean): boolean => {
-    const known = answers.get(node);
-    if (known !== undefined || visited.has(node)) return known === true;
-    visited.add(node);
-    const found = search();
-    if (found) answers.set(node, true);
-    return found;
-  };
-  const visit = (expression: ts.Expression): boolean => {
-    const node = skipOuterExpressions(expression);
-    return reaches(node, () => vectors.readsNumber(node) || passesSome(node, visit));
+  /** Where the value of `node` comes from: the operands it may be, the variable it reads or the function it calls. */
+  const sourcesOf = (node: ts.Expression): readonly (Source | undefined)[] => {
+    if (ts.isIdentifier(node)) return [oracle.variableDeclarationOf(node)];
+    if (ts.isCallExpression(node)) return [calleeOf(node)];
+    if (ts.isConditionalExpression(node)) return [node.whenTrue, node.whenFalse];
+    if (yieldsRight(node)) return [node.right];
+    return yieldsOperandOrSum(node) ? [node.left, node.right] : [];
   };
   return (expression) => {
-    // Asking for a vector may ask here again: every question has its own search.
-    const outer = visited;
-    visited = new Set();
-    const found = visit(expression);
-    // A search that ends without a vector has followed everything it met to its end.
-    if (!found) for (const node of visited) answers.set(node, false);
-    visited = outer;
-    return found;
+    // Everything met, with what led to it. The map grows while it is walked: a flow may pass through any number of
+    // functions.
+    const met = new Map<Source, Source | undefined>([[expression, undefined]]);
+    for (const [node] of met) {
+      const known = answers.get(node);
+      if (known === false) continue;
+      if (known || (!isPlace(node) && vectors.readsNumber(node))) {
+        for (let at: Source | undefined = node; at; at = met.get(at)) answers.set(at, true);
+        return true;
+      }
+      for (const source of isPlace(node) ? valuesOf(node) : sourcesOf(skipOuterExpressions(node)))
+        if (source && !met.has(source)) met.set(source, node);
+    }
+    for (const node of met.keys()) answers.set(node, false);
+    return false;
   };
 }
 
