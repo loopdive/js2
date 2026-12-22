@@ -67,7 +67,12 @@ function parseJobs(text: string): Job[] {
     for (let k = 0; k < block.length; k++) {
       const line = block[k]!;
       const display = /^ {4}name:\s*(.*)$/.exec(line);
-      if (display) job.display = display[1]!.trim().replace(/^"(.*)"$/, "$1");
+      if (display) {
+        job.display = display[1]!.trim().replace(/^"(.*)"$/, "$1");
+        // This graph models a normal run (no deferred successor output).
+        if (job.display.startsWith("merge shard reports${{") && job.display.endsWith("|| '' }}"))
+          job.display = "merge shard reports";
+      }
       const needs = /^ {4}needs:\s*(.*)$/.exec(line);
       if (needs) {
         let value = needs[1]!.trim();

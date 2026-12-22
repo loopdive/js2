@@ -966,7 +966,12 @@ if (isMain()) {
   // Resolve the run's head_branch + event so we can map and double-check it was
   // a merge_group run (the workflow already gates on this, but be defensive).
   const runJson = JSON.parse(
-    gh(["api", `repos/${REPO}/actions/runs/${runId}`, "--jq", "{head_branch, head_sha, event, conclusion, name}"]),
+    gh([
+      "api",
+      `repos/${REPO}/actions/runs/${runId}`,
+      "--jq",
+      "{head_branch, head_sha, event, conclusion, name, created_at}",
+    ]),
   );
   if (runJson.event !== "merge_group") {
     console.log(`auto-park: run ${runId} event=${runJson.event} (not merge_group) — skipping.`);
@@ -976,6 +981,34 @@ if (isMain()) {
   if (!prNumber) {
     console.log(`auto-park: run ${runId} head_branch="${runJson.head_branch}" is not a queue ref — skipping.`);
     process.exit(0);
+  }
+
+  // A combined measurement can implicate either member. Keep GitHub's red
+  // verdict and let the sweeper retry the deferred prefix before blaming B.
+  // Read attempt one explicitly: recovery may already have rerun A.
+  const base = baseShaFromQueueBranch(runJson.head_branch);
+  if (runJson.name === "Test262 Sharded" && base?.length === 40) {
+    const ids = gh([
+      "api",
+      `repos/${REPO}/actions/workflows/test262-sharded.yml/runs?event=merge_group&head_sha=${base}`,
+      "--jq",
+      ` .workflow_runs[] | select(.run_attempt == 1 or .conclusion != "success" or .updated_at >= "${runJson.created_at}") | .id`,
+    ])
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    for (const id of ids) {
+      const names = gh([
+        "api",
+        `repos/${REPO}/actions/runs/${id}/attempts/1/jobs?per_page=100`,
+        "--jq",
+        ".jobs[].name",
+      ]).split("\n");
+      if (names.includes("merge shard reports deferred to " + runJson.head_sha)) {
+        console.log("auto-park: combined Test262 result. Wait for independent attribution.");
+        process.exit(0);
+      }
+    }
   }
 
   const jobs = annotateFailedJobs(fetchJobs(runId));
