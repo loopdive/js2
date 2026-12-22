@@ -19232,6 +19232,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-json-stringify.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-concat.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19517,6 +19522,11 @@
     },
     {
       "path": "src/ir/program/dynamic-function-methods.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-literal-prototype.ts",
       "state": "clean",
       "layer": "ir-program"
     },
