@@ -241,7 +241,6 @@ const CHAIN_FEATURES: ReadonlySet<string> = new Set([
   "js.object.get",
   "js.object.set",
   "js.object.has",
-  "js.object.computed-known",
   "js.object.unheld",
 ]);
 const readsRestrictedFunctionKey = (use: Use): boolean =>
