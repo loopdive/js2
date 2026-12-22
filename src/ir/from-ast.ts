@@ -75,6 +75,7 @@ import { bindLexicalForInKey, forInDeclaration, type ForInHead } from "./binding
 import { ts } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./functions/function-member-closure-plan.js";
 import {
+  assignedIdentifier,
   updatedIdentifier,
   isCommaExpression,
   isLexicalBindingWrite,
@@ -3488,10 +3489,11 @@ function collectPotentialStringEncodingWrites(root: ts.Node): readonly Potential
       // Assignment-expression side effects in the RHS happen before the outer
       // identifier write, so record them first for the abstract transfer.
       visit(node.right);
-      if (ts.isIdentifier(node.left)) {
+      const target = assignedIdentifier(node);
+      if (target) {
         const op = node.operatorToken.kind;
         writes.push({
-          name: node.left.text,
+          name: target.text,
           ...(op === ts.SyntaxKind.EqualsToken || op === ts.SyntaxKind.PlusEqualsToken ? { rhs: node.right } : {}),
           append: op === ts.SyntaxKind.PlusEqualsToken,
         });
@@ -10108,7 +10110,7 @@ function lowerPropertyAssignment(expr: ts.BinaryExpression, cx: LowerCtx, receiv
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr) {
     return withNodeSourceSite(cx, expr, () => lowerPropertyAssignment(expr, cx, receiver));
   }
-  const lhs = expr.left;
+  const lhs = peelParensExpr(expr.left);
   // #3000 — private-field write (`this.#x = v`). Same mangling as the read
   // path so the write targets the identical legacy struct slot.
   const fieldName = ts.isPropertyAccessExpression(lhs)
@@ -10551,7 +10553,7 @@ function lowerUpdateTarget(
   if (expr.operator !== ts.SyntaxKind.PlusPlusToken && expr.operator !== ts.SyntaxKind.MinusMinusToken) return null;
   const operand = peelParensExpr(expr.operand);
   if (ts.isIdentifier(operand)) return lowerIncrementDecrement(operand, expr, cx);
-  return lowerMemberCompound(expr.operand, expr.operator, null, cx);
+  return lowerMemberCompound(operand, expr.operator, null, cx);
 }
 
 /**
@@ -14796,7 +14798,7 @@ function lowerPreparedAsyncConcat(expr: ts.BinaryExpression, cx: LowerCtx): IrVa
 
 /** `x op= v` as a value, and (#7690) on the Prepared lane `o.x op= v`; `null` for any other binary expression. */
 function lowerCompoundAssignmentValue(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId | null {
-  const claimed = ts.isIdentifier(expr.left) || functionObjects.onPreparedDynamicLane(cx.resolver);
+  const claimed = assignedIdentifier(expr) !== undefined || functionObjects.onPreparedDynamicLane(cx.resolver);
   return claimed ? lowerCompoundTarget(expr, cx) : null;
 }
 
@@ -14805,7 +14807,8 @@ function lowerCompoundAssignmentValue(expr: ts.BinaryExpression, cx: LowerCtx): 
  * `null` for any other target.
  */
 function lowerAssignmentValue(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId | null {
-  const { left, right } = expr;
+  const { right } = expr;
+  const left = peelParensExpr(expr.left);
   if (ts.isIdentifier(left)) return lowerIdentifierAssignment(left, right, cx);
   if (ts.isPropertyAccessExpression(left)) return lowerPropertyAssignment(expr, cx);
   if (ts.isElementAccessExpression(left)) return lowerElementStore(left, right, cx);

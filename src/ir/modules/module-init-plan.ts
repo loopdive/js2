@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { directlyWrittenIdentifier } from "../../shared/binding-writes.js";
 import { hasStartupWork } from "../program/startup.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
 import { ts } from "../../ts-api.js";
@@ -191,13 +192,9 @@ function collectReassignedTopLevelFunctions(
   const reassigned = new Set<ts.FunctionDeclaration>();
   const declarationSet = new Set(declarations);
   const visit = (node: ts.Node): void => {
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
-      ts.isIdentifier(node.left)
-    ) {
-      const symbol = checker.getSymbolAtLocation(node.left);
+    const target = ts.isBinaryExpression(node) ? directlyWrittenIdentifier(node) : undefined;
+    if (target) {
+      const symbol = checker.getSymbolAtLocation(target);
       for (const declaration of symbol?.declarations ?? []) {
         if (ts.isFunctionDeclaration(declaration) && declarationSet.has(declaration)) reassigned.add(declaration);
       }

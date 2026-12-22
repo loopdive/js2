@@ -387,6 +387,12 @@ function assignmentWrites(node: ts.BinaryExpression): readonly IdentifierWrite[]
   return out;
 }
 
+/** The identifier on the left of an assignment, including a parenthesized one (§13.15.1: `(x) = 1` assigns to `x`). */
+export function assignedIdentifier(node: ts.BinaryExpression): ts.Identifier | undefined {
+  const left = skipOuterExpressions(node.left);
+  return ts.isIdentifier(left) ? left : undefined;
+}
+
 /** Binding written by an update, including a parenthesized identifier. */
 export function updatedIdentifier(
   node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression,
@@ -395,6 +401,15 @@ export function updatedIdentifier(
     return undefined;
   const operand = skipOuterExpressions(node.operand);
   return ts.isIdentifier(operand) ? operand : undefined;
+}
+
+/** The identifier an assignment of any operator or an update writes, no pattern's: `x = 1`, `(x) ??= 1`, `x++`. */
+export function directlyWrittenIdentifier(node: ts.Node): ts.Identifier | undefined {
+  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) return updatedIdentifier(node);
+  if (!ts.isBinaryExpression(node)) return undefined;
+  const operator = node.operatorToken.kind;
+  const assigns = operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment;
+  return assigns ? assignedIdentifier(node) : undefined;
 }
 
 function updateWrites(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): readonly IdentifierWrite[] {
