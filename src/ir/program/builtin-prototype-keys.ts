@@ -33,6 +33,7 @@ import {
   BIGINT_PROTOTYPE_ID,
   BIGINT_PROTOTYPE_METHODS,
   ARRAY_BUFFER_IS_VIEW,
+  ERROR_IS_ERROR,
   BUFFER_CONSTRUCTORS,
   BUFFER_GETTER_IDS,
   REGEXP_GETTER_IDS,
@@ -162,6 +163,8 @@ export const NATIVE_STRING_METHOD_NAMES: ReadonlySet<string> = new Set(NATIVE_ST
 /** (#7354 G1) The catalog ids of `%Error%` and of `Error.prototype.toString`. */
 export const ERROR_ID = "%Error%";
 export const ERROR_TO_STRING_ID = realmMethodId("Error.prototype", "toString");
+/** (#8353) The catalog id of `Error.isError`. */
+export const ERROR_IS_ERROR_ID = realmMethodId("Error", ERROR_IS_ERROR);
 /** §23.1.3.36 Array.prototype.toString, a conversion method (`dynamic-builtin-methods.ts`). */
 export const ARRAY_TO_STRING_ID = realmMethodId("Array.prototype", "toString");
 /**
@@ -676,6 +679,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   dateTime: DATE_TIME_METHODS,
   dataView: DATA_VIEW_METHODS,
   arrayBufferIsView: ARRAY_BUFFER_IS_VIEW,
+  errorIsError: ERROR_IS_ERROR,
   typedArray: TYPED_ARRAY_METHODS,
   typedArrayStatics: TYPED_ARRAY_STATICS,
   uint8Array: UINT8_ARRAY_METHODS,
