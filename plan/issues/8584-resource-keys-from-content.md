@@ -72,7 +72,8 @@ Not in this issue: a check that equal keys have equal content (digest). It has a
   program: whether the ordinary object has subtypes (generators, promises, buffers, `RegExp` objects). With another answer
   `native-realm:objects:object` is an open type instead of a final one. #8374 settles such facts by lowering the consumer
   with the image's facts, and its digest compares the type.
-- The bodies of functions change only by type indices. Size and speed: no measurable change.
+- The bodies of functions change only by indices, and where equal capture structs or equal regular-expression arrays are now
+  one. Modules do not grow, compile time does not change measurably.
 - The ordinary pipeline is byte-identical.
 - Quality: no new module, no second cache. Fields without a reader are removed.
 
@@ -90,12 +91,16 @@ Measured 2026-12-22, branch against main 6e0105ee7, Prepared standalone path.
 | 63 test files that use these modules | 40 tests fail | 29 of these 40 fail, no other |
 
 The keys that still differ are string and regular-expression literals, the program's own units and bindings, and resources only some programs need.
+Function bodies of four programs (closures, `assert.js`, two regular expressions, `propertyHelper.js`; 83 to 612 functions)
+were compared without names and indices: in each program all but two are equal, and those two differ only in constants that
+are a type's index, one higher because of the root type.
+
 The size falls because the file name was part of the name of every helper function in the name section.
 
 35 async test262 files were compared too, but the Prepared path refuses all of them before and after, so they show nothing.
 
 Two tests built a second population of closures or vectors on one ledger. The ledger now refuses that by the key, so the tests
-expect the refusal.
+expect the refusal; a copied vector carrier covers the check they no longer reach.
 
 A capture struct that two closure shapes share is new: two functions that each hold a function value had a struct each.
 
@@ -110,3 +115,6 @@ Eleven tests in the changed files failed on main already and are repaired:
 A review by an agent with fresh context found the counters in the keys of regular expressions and the missing brand in the
 key of a cell. Both are fixed, and the test covers them. It also found that `native-realm:objects:object` is final or open
 depending on the program; the acceptance criterion now says so.
+
+A second review found no fault in the code. It asked for the comparison of function bodies, the test of the copied vector
+carrier, and small clean-ups; all are done.

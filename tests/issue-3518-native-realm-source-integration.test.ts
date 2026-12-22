@@ -298,6 +298,13 @@ describe("realm join ownership and phase completion", () => {
       alternate = realmInput(prepareGetterProgram(REALM_CALL_SOURCE, false, "./alternate.ts"));
     expect(() => reserveNativeVectorTypes(f.tx, alternate.vectorPlan)).toThrow("duplicate resource key");
   });
+  it("refuses a copied vector carrier as the expected shared one", () => {
+    const f = realmSource(realmFoundation(source())),
+      expected = { ...shared(f), vectors: { ...f.foundation.vectorTypes } };
+    expect(() =>
+      requireNativeSourceClosureTypes(f.tx, f.source!.types, f.requirements.source!, f.realm.requests, expected),
+    ).toThrow("foreign shared source carriers");
+  });
   it.each(["accessor", "hidden", "extra"] as const)(
     "refuses %s expected-carrier records without running getters",
     (kind) => {

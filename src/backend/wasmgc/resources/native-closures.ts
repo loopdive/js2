@@ -147,9 +147,9 @@ function walkClosureDeclarations(requirements: NativeClosureDeclarationRequireme
             shape: createSignatureWrapperShape("__fn_wrap_root_struct", { kind: "root" }),
           });
         const name = `__fn_wrap_${counter++}`,
-          signatureKey = `${declaredTypesKey(request.params)}->${declaredTypesKey(request.results)}`,
-          wrapperKey = `closure-wrapper:${signatureKey}`,
-          liftedSignatureKey = `closure-lifted:${signatureKey}`;
+          contentKey = `${declaredTypesKey(request.params)}->${declaredTypesKey(request.results)}`,
+          wrapperKey = `closure-wrapper:${contentKey}`,
+          liftedSignatureKey = `closure-lifted:${contentKey}`;
         add({
           key: wrapperKey,
           role: ["closure-wrapper", request.id],
