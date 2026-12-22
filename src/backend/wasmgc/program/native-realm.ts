@@ -30,6 +30,7 @@ import {
   usesCollectionStorage,
 } from "../resources/native-realm-collections.js";
 import { reserveNativeRealmGenerators } from "../resources/native-realm-generators.js";
+import type { KeyedCollection } from "../../../shared/contracts/keyed-collections.js";
 import { ITERATOR_PROTOTYPE_IDS, reserveNativeRealmIterators } from "../resources/native-realm-iterators.js";
 import { reserveNativeRealmProxies, usesProxies } from "../resources/native-realm-proxies.js";
 import { reserveNativeRealmPromises, usesPromises } from "../resources/native-realm-promises.js";
@@ -534,6 +535,28 @@ function reserveOrdinarySlotSubtype(
   });
 }
 
+/** What the realm keeps in a subtype of the ordinary object, besides wrappers and RegExp literals. */
+function heldObjectSubtypes(
+  rows: ReturnType<typeof heldCatalogRows>,
+  features: readonly string[],
+  collectionSizes: readonly KeyedCollection[],
+) {
+  const holds = (...ids: readonly string[]) => rows.some(({ id }) => ids.includes(id));
+  return {
+    // The descriptor pack delegates array definitions, including length changes, to this resource.
+    arrays: rows.some((row) => row.array),
+    date: holds(DATE_PROTOTYPE_ID),
+    buffers: holds(ARRAY_BUFFER_PROTOTYPE_ID),
+    asciiMethodBag: features.includes("js.object.init-ascii-method"),
+    derivedConstructors: features.includes("js.object.link-constructor-heritage"),
+    // (#7933) It stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
+    collections: collectionSizes.length > 0 || usesCollectionStorage(features),
+    generators: holds(GENERATOR_PROTOTYPE_ID),
+    iterators: holds(...ITERATOR_PROTOTYPE_IDS),
+    promises: usesPromises(features),
+  };
+}
+
 function reserveKernelResources(
   tx: PhysicalModuleReservations,
   pack: NativeRealmReservations,
@@ -556,52 +579,35 @@ function reserveKernelResources(
   const bigintPlan = declareNativeBigIntResources(key + ":bigints"),
     bigints = reserveNativeBigIntResources(tx, key + ":bigints", bigintPlan);
   const symbols = reserveNativeSymbolCarrierResources(tx, key + ":symbols", strings);
-  // Keep ordinary storage extensible only when the realm reserves an object subtype.
   const heldRows = heldCatalogRows(pack.requirements.description);
   const wrapperKinds = heldWrapperKinds(heldRows);
-  const holdsDate = heldRows.some(({ id }) => id === DATE_PROTOTYPE_ID);
-  const holdsBuffers = heldRows.some(({ id }) => id === ARRAY_BUFFER_PROTOTYPE_ID);
   const regexpLiterals = pack.strings.regexp?.literals;
   const features = pack.requirements.description.objectUses.map((use) => use.feature);
-  const holdsAsciiMethodBag = features.includes("js.object.init-ascii-method");
-  const holdsDerivedConstructors = features.includes("js.object.link-constructor-heritage");
-  // (#7933) A realm stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
   const collectionSizes = heldCollectionSizes(intrinsics);
-  const holdsCollections = collectionSizes.length > 0 || usesCollectionStorage(features);
-  const holdsGenerators = heldRows.some(({ id }) => id === GENERATOR_PROTOTYPE_ID);
-  const holdsIterators = heldRows.some(({ id }) => ITERATOR_PROTOTYPE_IDS.includes(id));
-  const holdsPromises = usesPromises(features);
-  // The descriptor pack delegates array definitions, including length changes, to this resource.
-  const holdsArrays = heldRows.some((row) => row.array);
+  const holds = heldObjectSubtypes(heldRows, features, collectionSizes);
   // (#7350 B3c) Arrays format their index keys, and so does a for-in over a String object's virtual indices.
   const indexKeys =
-    holdsArrays ||
+    holds.arrays ||
     (features.includes("js.object.for-in-keys") && wrapperKinds.includes(NATIVE_WRAPPER_CONSTRUCTORS.indexOf("String")))
       ? reserveNativeIndexKeys(tx, key, strings.layout.nativeStrTypeIdx)
       : undefined;
-  const arrays = holdsArrays && indexKeys ? reserveNativeRealmArrays(tx, key, indexKeys) : undefined;
   const layoutRequirements = {
       key: key + ":objects",
-      ...(wrapperKinds.length ||
-      holdsDate ||
-      holdsBuffers ||
-      regexpLiterals ||
-      holdsAsciiMethodBag ||
-      holdsDerivedConstructors ||
-      holdsCollections ||
-      holdsGenerators ||
-      holdsIterators ||
-      holdsPromises
+      // Ordinary storage is extensible only when the realm reserves an object subtype.
+      ...(wrapperKinds.length || regexpLiterals || Object.values(holds).includes(true)
         ? { extensible: true as const }
         : {}),
     },
     layoutPlan = declareNativeObjectLayouts(layoutRequirements);
   const layouts = reserveNativeObjectLayouts(tx, layoutRequirements, layoutPlan);
+  const vectors = nativeBuiltinFunctionRequestDependencies(tx, pack.requests).arguments;
+  const arrays =
+    holds.arrays && indexKeys ? reserveNativeRealmArrays(tx, key, indexKeys, layouts, vectors.array) : undefined;
   const wrappers = wrapperKinds.length
     ? reserveNativeRealmWrappers(tx, key, wrapperKinds, { objects: layouts, objectPlan: layoutPlan, strings, symbols })
     : undefined;
-  const date = holdsDate ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "date") : undefined;
-  const buffers = holdsBuffers
+  const date = holds.date ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "date") : undefined;
+  const buffers = holds.buffers
     ? reserveNativeRealmBuffers(
         tx,
         key,
@@ -651,32 +657,40 @@ function reserveKernelResources(
   const regexpAccessors = heldAccessors.length
     ? reserveNativeRealmRegExpAccessors(tx, key + ":regexp-accessors", heldAccessors)
     : undefined;
-  const collections = holdsCollections
+  const collections = holds.collections
     ? reserveNativeRealmCollections(
         tx,
         key + ":collections",
         {
           object: layouts.object,
-          vector: nativeBuiltinFunctionRequestDependencies(tx, pack.requests).arguments.carrier,
+          vector: vectors.carrier,
         },
         collectionSizes,
       )
     : undefined;
-  const generators = holdsGenerators
+  const generators = holds.generators
     ? reserveNativeRealmGenerators(tx, key + ":generators", layouts.object)
     : undefined;
-  const iterators = holdsIterators ? reserveNativeRealmIterators(tx, key + ":iterators", layouts.object) : undefined;
+  const iterators = holds.iterators ? reserveNativeRealmIterators(tx, key + ":iterators", layouts.object) : undefined;
   const proxies = usesProxies(features) ? reserveNativeRealmProxies(tx, key + ":proxies") : undefined;
-  const promises = holdsPromises ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object) : undefined;
+  const promises = holds.promises ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object) : undefined;
   const realmSymbols = reserveNativeRealmSymbols(tx, key + ":symbols", features, intrinsics, symbols, equality.equals);
   const species = reserveNativeRealmSpecies(tx, key, intrinsics);
-  const asciiMethodBag = holdsAsciiMethodBag
+  const asciiMethodBag = holds.asciiMethodBag
     ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "ascii-method-bag")
     : undefined;
-  const derivedConstructorBag = holdsDerivedConstructors
+  const derivedConstructorBag = holds.derivedConstructors
     ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "derived-constructor-bag")
     : undefined;
-  const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
+  const lookupDependencies = {
+    layouts,
+    layoutPlan,
+    strings,
+    flatten,
+    equality,
+    symbols,
+    ...(arrays ? { arrays: arrays.dense } : {}),
+  };
   const lookup = reserveNativeObjectLookupResources(
     tx,
     key + ":lookup",
@@ -922,6 +936,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.wrappers ? nativeRealmWrapperInventory(tx, k.wrappers).types : []),
     ...kernel.types,
     ...nativeSourceObjectTypes(tx, k.sourceObjects),
+    ...(k.arrays ? [k.arrays.dense.type] : []),
     ...(k.date ? [k.date] : []),
     ...(k.collections ? [k.collections.carrier] : []),
     ...(k.generators ? [k.generators.carrier] : []),
@@ -942,6 +957,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...kernel.globals,
     ...nativeSourceObjectGlobals(tx, k.sourceObjects),
     ...(indexKeys?.globals ?? []),
+    ...(k.arrays ? [k.arrays.dense.checkedKeys] : []),
     ...(k.regexpMatch?.globals ?? []),
     ...(k.promises ? [k.promises.queue] : []),
   ];

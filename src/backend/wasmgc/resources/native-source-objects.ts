@@ -98,7 +98,15 @@ import {
   buildOrdinaryDataGroup,
   buildOrdinaryFourCopies,
 } from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
-import { buildArrayTail } from "../../../runtime/wasmgc/values/array-tail-read-body.js";
+import {
+  buildElementRead,
+  buildFieldRead,
+  buildFieldTailRead,
+  buildPop,
+  buildPush,
+} from "../../../runtime/wasmgc/values/array-tail-read-body.js";
+import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
+import type { NativeDenseArrays } from "./native-dense-arrays.js";
 import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
@@ -167,7 +175,6 @@ import {
   buildHasBrandDefinition,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import {
-  nativeArrayPrototypeGlobal,
   nativePartialOwnKeyReceivers,
   nativeRealmOwnKeyListDefinition,
   type NativeRealmArrays,
@@ -402,20 +409,15 @@ function sourceFunctionInit(
 const RECORD_SIGNATURES = {
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
 } as const;
-function arrayOperation(kind: "read" | "pop" | "push" | "index" | "field"): Row {
-  const params = kind === "pop" ? [EXTERNREF] : [EXTERNREF, kind === "index" ? F64 : EXTERNREF];
-  const body: Body = ({ kernel, arrays }, tx) => {
-    const miss: SourceObjectDefinition = { locals: [], body: [{ op: "value.null" }] };
-    if (!arrays) return miss;
-    const operands = nativeBuiltinFunctionOperands(tx, kernel);
-    if (kind !== "push") return buildArrayTail(operands, arrays.indexKey.handle, { kind });
-    return buildArrayTail(operands, arrays.indexKey.handle, {
-      kind,
-      arrayPrototype: nativeArrayPrototypeGlobal(operands.objects),
-      objectPrototype: operands.objectPrototype,
-      defineData: operands.defineDataBody,
-    });
-  };
+/** An operation on a dense array: a program without arrays has none that it applies to. */
+function arrayOperation(
+  params: readonly ValType[],
+  build: (dense: NativeDenseArrays, operands: () => BuiltinFunctionPrototypeOperands) => SourceObjectDefinition,
+): Row {
+  const body: Body = ({ kernel, arrays }, tx) =>
+    arrays
+      ? build(arrays.dense, () => nativeBuiltinFunctionOperands(tx, kernel))
+      : { locals: [], body: [{ op: "value.null" }] };
   return { signature: { params, results: [EXTERNREF] }, body };
 }
 
@@ -1131,11 +1133,17 @@ const ROWS = {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) => buildSourceObjectGetPrototypeOfDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
-  "js.object.try-array-push-one": arrayOperation("push"),
-  "js.object.try-array-pop": arrayOperation("pop"),
-  "js.object.try-array-tail-read": arrayOperation("read"),
-  "js.object.try-array-index-read": arrayOperation("index"),
-  "js.object.try-element-field-read": arrayOperation("field"),
+  "js.object.try-array-push-one": arrayOperation([EXTERNREF, EXTERNREF], ({ types, append, indexFreeChain }) =>
+    buildPush({ ...types, append: append.handle, indexFreeChain: indexFreeChain.handle }),
+  ),
+  "js.object.try-array-pop": arrayOperation([EXTERNREF], ({ types }) => buildPop(types)),
+  "js.object.try-array-tail-read": arrayOperation([EXTERNREF, EXTERNREF], ({ types }, operands) =>
+    buildFieldTailRead(operands(), types),
+  ),
+  "js.object.try-array-index-read": arrayOperation([EXTERNREF, F64], ({ types }) => buildElementRead(types)),
+  "js.object.try-element-field-read": arrayOperation([EXTERNREF, EXTERNREF], (_, operands) =>
+    buildFieldRead(operands()),
+  ),
   "js.object.try-copy-own-data": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) => buildOrdinaryDataGroup(nativeBuiltinFunctionOperands(tx, kernel), "copy"),

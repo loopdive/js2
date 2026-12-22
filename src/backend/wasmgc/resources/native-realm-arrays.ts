@@ -24,7 +24,14 @@ import {
 } from "../../../runtime/wasmgc/values/realm-array-bodies.js";
 import type { PartialOwnKeyReceiver } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
+import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeValueReservations } from "./native-values.js";
+import {
+  fillNativeDenseArrays,
+  type NativeDenseArrays,
+  nativeDenseArrayFunctions,
+  reserveNativeDenseArrays,
+} from "./native-dense-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import {
   buildStringIndexKeyDefinition,
@@ -42,6 +49,7 @@ export interface NativeIndexKeys {
 }
 
 export interface NativeRealmArrays {
+  readonly dense: NativeDenseArrays;
   readonly create: FunctionReservation;
   readonly define: FunctionReservation;
   /** The realm's shared {@link NativeIndexKeys} formatter, which the arrays borrow. */
@@ -54,8 +62,11 @@ export function reserveNativeRealmArrays(
   tx: PhysicalModuleReservations,
   key: string,
   { indexKey }: NativeIndexKeys,
+  layouts: NativeObjectLayoutReservations,
+  elements: TypeReservation,
 ): NativeRealmArrays {
   return Object.freeze({
+    dense: reserveNativeDenseArrays(tx, key + ":arrays:dense", layouts, elements),
     create: tx.reserveFunction(key + ":arrays:create", key + ":array-create", {
       params: [{ kind: "f64" }],
       results: [EXTERNREF],
@@ -101,6 +112,7 @@ export const nativeIndexKeyInventory = (keys: NativeIndexKeys) => ({
 export const nativeRealmArrayInventory = (arrays: NativeRealmArrays): readonly FunctionReservation[] => [
   arrays.create,
   arrays.define,
+  ...nativeDenseArrayFunctions(arrays.dense),
 ];
 
 /** The realm's RangeError selector (`js.object.create-error`). */
@@ -142,15 +154,17 @@ export function fillNativeRealmArrays(
 ): void {
   const { kernel, values } = dependencies;
   const d = nativeBuiltinFunctionOperands(tx, kernel);
+  const arrayPrototype = nativeArrayPrototypeGlobal(d.objects);
+  const { dense } = arrays;
   const operands: RealmArrayOperands = {
+    dense: { ...dense.types, expose: dense.expose.handle, append: dense.append.handle },
     kernel: d,
     read: kernel.functions.get.handle,
     objectTypeIdx: d.objectTypeIdx,
     entryTypeIdx: d.entryTypeIdx,
     mapTypeIdx: d.mapTypeIdx,
     boxedBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
-    readPrototype: readBuiltinRealmGlobal(d, nativeArrayPrototypeGlobal(d.objects)),
-    createWithPrototype: d.createWithPrototype,
+    readPrototype: readBuiltinRealmGlobal(d, arrayPrototype),
     findOwn: d.findOrdinary,
     deleteOwn: kernel.functions.deleteOwn.handle,
     indexKey: arrays.indexKey.handle,
@@ -166,6 +180,7 @@ export function fillNativeRealmArrays(
     throwTypeError: (message) => builtinTypeError(d, d.text(message)),
     throwRangeError: realmRangeError(d, kernel),
   };
+  fillNativeDenseArrays(tx, dense, d, { indexKey: arrays.indexKey, arrayPrototype });
   tx.fillFunction(arrays.create, buildArrayCreateDefinition(operands));
   tx.fillFunction(arrays.define, buildArrayDefineDefinition(operands));
 }
