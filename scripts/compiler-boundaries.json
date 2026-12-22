@@ -18862,6 +18862,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-regexp-split.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-builtin-methods.ts",
       "state": "clean",
       "layer": "ir-program"
