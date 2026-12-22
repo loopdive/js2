@@ -320,6 +320,16 @@ jobs:
         uses: ./.github/actions/setup-node-pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Check queue compiler boundaries and import cycles before fan-out
+        if: github.event_name == 'merge_group'
+        run: |
+          # The PR gate can have tested an older base. Check the actual merge.
+          if ! git rev-parse --verify --quiet HEAD^1 >/dev/null; then
+            git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+          fi
+          git rev-parse --verify HEAD^1
+          node --max-old-space-size=2048 scripts/check-compiler-boundaries.mjs --mode inventory --base HEAD^1 > compiler-boundaries-report.json
+          pnpm run check:import-cycles
       - name: Typecheck + lint (parallel)
         run: |
           # Run both in parallel; capture each to its own tail-buffer; wait;
@@ -1389,13 +1399,14 @@ jobs:
 
   test262-ir-measurement-shard:
     name: test262 IR standalone measurement shard ${{ matrix.chunk }}
-    needs: [compiler-path-measurement-plan]
+    needs: [compiler-path-measurement-plan, gate]
     # (#7551) `!cancelled()` + explicit results: `changes` (an ancestor of the
     # plan) does not run on schedule, and GitHub propagates a skipped ancestor
     # through the plan's always() into any dependant without a status function
     # (the #3611 hazard) — the daily full run would be skipped silently.
     if: |
       !cancelled() &&
+      (github.event_name != 'merge_group' || needs.gate.result == 'success') &&
       needs.compiler-path-measurement-plan.result == 'success' &&
       needs.compiler-path-measurement-plan.outputs.run == 'true'
     runs-on: ubuntu-latest
