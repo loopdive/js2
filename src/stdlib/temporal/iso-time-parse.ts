@@ -6,6 +6,7 @@ import {
   type TextCursor,
   atDecimalSeparator,
   atDigit,
+  atEnd,
   takeCharacter,
   takeFraction,
   takeSign,
@@ -45,4 +46,12 @@ export function takeUTCOffset(cursor: TextCursor): number | undefined {
   if (sign === 0) return undefined;
   const time = takeTime(cursor, 59);
   return time === undefined ? undefined : sign * nanosecondsSinceMidnight(time);
+}
+
+/** ParseDateTimeUTCOffset. */
+export function parseDateTimeUTCOffset(text: string): number {
+  const cursor = { text, position: 0 };
+  const offset = takeUTCOffset(cursor);
+  if (offset === undefined || !atEnd(cursor)) throw new RangeError(`${text} is not a UTC offset`);
+  return offset;
 }

@@ -2,7 +2,7 @@
 //
 // #8375 — the time zones that need no database: UTC, under its names, and fixed offsets.
 import { isObject, valueOr } from "./abstract-ops.js";
-import type { EpochNanoseconds } from "./epoch.js";
+import { type EpochNanoseconds, getOffsetEpochNanoseconds } from "./epoch.js";
 import { type ParsedTimeZone, parseTimeZoneIdentifier } from "./iso-annotations.js";
 import { type ISODate, epochDaysToISODate } from "./iso-calendar.js";
 import { MINUTE_PRECISION, timeRecordToString } from "./iso-format.js";
@@ -70,4 +70,9 @@ export function getISODateTimeFor(timeZone: string, epoch: EpochNanoseconds): IS
   const nanoseconds = secondsOfDay * 1e9 + epoch.nanoseconds + getOffsetNanosecondsFor(timeZone);
   const days = (epoch.seconds - secondsOfDay) / SECONDS_PER_DAY + floor(nanoseconds / NANOSECONDS_PER_DAY);
   return { isoDate: epochDaysToISODate(days), time: balanceTime(nanoseconds) };
+}
+
+/** GetEpochNanosecondsFor and GetStartOfDay: with a fixed offset every wall-clock time occurs exactly once. */
+export function getEpochNanosecondsFor(timeZone: string, isoDate: ISODate, time: TimeRecord): EpochNanoseconds {
+  return getOffsetEpochNanoseconds(isoDate, time, getOffsetNanosecondsFor(timeZone));
 }

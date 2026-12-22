@@ -3,7 +3,7 @@
 // #8516 — from an exact time duration to the components of a duration.
 import { type DurationRecord, ZERO_DURATION } from "./duration-record.js";
 import { truncate } from "./mathematical.js";
-import { getOptionsObject, getTimeDifferenceSettings } from "./options.js";
+import { getOptionsObject, getDifferenceSettings } from "./options.js";
 import { type TimeDuration, inUnitsOfSecond, negateTimeDuration, roundTimeDuration } from "./time-duration.js";
 import { type TemporalUnit, type TimeUnit, temporalUnitCategory } from "./units.js";
 
@@ -83,9 +83,9 @@ export function balanceTimeDifference(
   options: unknown,
   smallestLargestDefaultUnit: TimeUnit,
 ): DurationRecord {
-  const settings = getTimeDifferenceSettings(operation, getOptionsObject(options), smallestLargestDefaultUnit);
+  const settings = getDifferenceSettings(operation, getOptionsObject(options), "time", smallestLargestDefaultUnit);
   const { roundingIncrement, smallestUnit, roundingMode, largestUnit } = settings;
-  const rounded = roundTimeDuration(difference, roundingIncrement, smallestUnit, roundingMode);
+  const rounded = roundTimeDuration(difference, roundingIncrement, smallestUnit as TimeUnit, roundingMode);
   const directed = operation === "since" ? negateTimeDuration(rounded) : rounded;
   return temporalDurationFromInternal(ZERO_DURATION, directed, largestUnit);
 }

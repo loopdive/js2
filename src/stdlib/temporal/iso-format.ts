@@ -71,9 +71,30 @@ function padISOYear(year: number): string {
   return (year < 0 ? "-" : "+") + toZeroPaddedDecimalString(abs(year), 6);
 }
 
+/** CreateMonthCode for a month that is not a leap month. */
+export function createMonthCode(month: number): string {
+  return `M${toZeroPaddedDecimalString(month, 2)}`;
+}
+
+/** The ISO 8601 form of a date. */
+function isoDateToString(date: ISODate): string {
+  return `${padISOYear(date.year)}-${toZeroPaddedDecimalString(date.month, 2)}-${toZeroPaddedDecimalString(date.day, 2)}`;
+}
+
 /** ISODateTimeToString without a calendar annotation. */
 export function isoDateTimeToString(date: ISODate, time: TimeRecord, precision: SecondsPrecision): string {
-  const month = toZeroPaddedDecimalString(date.month, 2);
-  const day = toZeroPaddedDecimalString(date.day, 2);
-  return `${padISOYear(date.year)}-${month}-${day}T${timeRecordToString(time, precision)}`;
+  return `${isoDateToString(date)}T${timeRecordToString(time, precision)}`;
+}
+
+export type ShowCalendar = "auto" | "always" | "never" | "critical";
+
+/** FormatCalendarAnnotation. */
+function formatCalendarAnnotation(calendar: string, showCalendar: ShowCalendar): string {
+  if (showCalendar === "never" || (showCalendar === "auto" && calendar === "iso8601")) return "";
+  return `[${showCalendar === "critical" ? "!" : ""}u-ca=${calendar}]`;
+}
+
+/** TemporalDateToString. */
+export function temporalDateToString(date: ISODate, calendar: string, showCalendar: ShowCalendar): string {
+  return isoDateToString(date) + formatCalendarAnnotation(calendar, showCalendar);
 }

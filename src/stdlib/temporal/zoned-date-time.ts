@@ -14,14 +14,15 @@ function requireZonedDateTime(value: object): ZonedDateTimeSlots {
   return zoned;
 }
 
-/** CreateTemporalZonedDateTime with the ISO 8601 calendar. */
+/** CreateTemporalZonedDateTime for a valid exact time. */
 export function createTemporalZonedDateTime(
   newTarget: typeof ZonedDateTime,
   epochNanoseconds: EpochNanoseconds,
   timeZone: string,
+  calendar: string,
 ): ZonedDateTime {
   const object = Object.create(newTarget.prototype);
-  zonedDateTimeSlots.set(object, { epochNanoseconds, timeZone, calendar: "iso8601" });
+  zonedDateTimeSlots.set(object, { epochNanoseconds, timeZone, calendar });
   return object;
 }
 

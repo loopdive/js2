@@ -12,8 +12,8 @@ it.skipIf(!existsSync(new URL("../test262/harness/assert.js", import.meta.url)))
     expect(failingTemporalFiles("PlainTime")).toEqual({
       count: 493,
       failures: {
-        // It calls `from` of PlainDate, which does not exist, and of four more types without that method.
-        "prototype/with/plaintimelike-invalid.js": "Cannot read properties of undefined (reading 'from')",
+        // It calls `from` of PlainDateTime and of three more types, which do not have it yet.
+        "prototype/with/plaintimelike-invalid.js": "Temporal.PlainDateTime.from is not a function",
       },
     });
   },

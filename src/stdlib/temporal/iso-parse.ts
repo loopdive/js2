@@ -3,7 +3,7 @@
 // #8375 — ParseISODateTime: ISO 8601 / RFC 9557 strings, one function for each goal that a Temporal type reads.
 import { type ParsedAnnotations, takeAnnotations } from "./iso-annotations.js";
 import { type ISODate, isValidISODate } from "./iso-calendar.js";
-import { takeSeparator, takeTime, takeUTCOffset } from "./iso-time-parse.js";
+import { parseDateTimeUTCOffset, takeSeparator, takeTime, takeUTCOffset } from "./iso-time-parse.js";
 import { type TextCursor, atEnd, takeCharacter, takeDigits, takeSign, takeTwoDigits } from "./text-cursor.js";
 import type { TimeRecord } from "./time-record.js";
 
@@ -123,16 +123,31 @@ export function parseTemporalTimeString(text: string): TimeRecord {
   return parsed.time;
 }
 
+/** A Parse Record that has a date. */
+export interface ParsedDate extends ParsedDateTime {
+  readonly date: ISODate;
+}
+
+/**
+ * ParseISODateTime with the goal TemporalDateTimeString. The designator of UTC needs a time zone annotation, and only
+ * where `isZonedAllowed`.
+ */
+export function parseTemporalDateTimeString(text: string, isZonedAllowed: boolean): ParsedDate {
+  const parsed = parseAnnotatedDateTime(text);
+  if (
+    parsed === undefined ||
+    (parsed.offset === UTC_DESIGNATOR && !(isZonedAllowed && parsed.annotations.timeZone !== ""))
+  ) {
+    throw new RangeError(`${text} is not a valid ISO 8601 date`);
+  }
+  return parsed as ParsedDate;
+}
+
 /** A Parse Record of an exact time: `offsetNanoseconds` is 0 for the designator of UTC. */
 export interface ParsedInstant {
   readonly date: ISODate;
   readonly time: TimeRecord;
   readonly offsetNanoseconds: number;
-}
-
-/** ParseDateTimeUTCOffset, for a text that is an offset, or "Z". */
-function parseDateTimeUTCOffset(offset: string): number {
-  return offset === UTC_DESIGNATOR ? 0 : (takeUTCOffset({ text: offset, position: 0 }) as number);
 }
 
 /** ParseISODateTime with the goal TemporalInstantString. */
@@ -141,7 +156,23 @@ export function parseTemporalInstantString(text: string): ParsedInstant {
   if (parsed === undefined || parsed.date === undefined || parsed.time === undefined || parsed.offset === "") {
     throw new RangeError(`${text} is not a valid ISO 8601 date and time with a UTC offset`);
   }
-  return { date: parsed.date, time: parsed.time, offsetNanoseconds: parseDateTimeUTCOffset(parsed.offset) };
+  const offsetNanoseconds = parsed.offset === UTC_DESIGNATOR ? 0 : parseDateTimeUTCOffset(parsed.offset);
+  return { date: parsed.date, time: parsed.time, offsetNanoseconds };
+}
+
+/** ParseISODateTime with all goals that a string for a time zone or a calendar may have. */
+function parseAnyTemporalString(text: string): ParsedDateTime | undefined {
+  let parsed = parseAnnotatedDateTime(text);
+  if (parsed === undefined) parsed = parseAnnotatedTime(text);
+  if (parsed === undefined) parsed = parseAnnotatedPartialDate(text);
+  return parsed;
+}
+
+/** ParseTemporalCalendarString: the calendar that a string of any Temporal type names, or else the string itself. */
+export function parseTemporalCalendarString(text: string): string {
+  const parsed = parseAnyTemporalString(text);
+  if (parsed === undefined) return text;
+  return parsed.annotations.calendar === "" ? "iso8601" : parsed.annotations.calendar;
 }
 
 /**
@@ -149,9 +180,7 @@ export function parseTemporalInstantString(text: string): ParsedInstant {
  * its annotation or else by its offset.
  */
 export function parseTimeZoneOfDateTimeString(text: string): string {
-  let parsed = parseAnnotatedDateTime(text);
-  if (parsed === undefined) parsed = parseAnnotatedTime(text);
-  if (parsed === undefined) parsed = parseAnnotatedPartialDate(text);
+  const parsed = parseAnyTemporalString(text);
   if (parsed !== undefined) {
     if (parsed.annotations.timeZone !== "") return parsed.annotations.timeZone;
     if (parsed.offset === UTC_DESIGNATOR) return "UTC";

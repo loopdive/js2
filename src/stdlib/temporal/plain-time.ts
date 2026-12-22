@@ -26,6 +26,7 @@ import {
 import { plainDateTimeSlots, plainTimeSlots, zonedDateTimeSlots } from "./slots.js";
 import { negateTimeDuration, timeDurationFromComponents } from "./time-duration.js";
 import {
+  MIDNIGHT,
   type TimeRecord,
   addTime,
   compareTimeRecord,
@@ -53,8 +54,6 @@ function getTimeSlot(item: object): TimeRecord | undefined {
   return plainTimeSlots.get(item);
 }
 
-const MIDNIGHT: TimeRecord = { hour: 0, minute: 0, second: 0, millisecond: 0, microsecond: 0, nanosecond: 0 };
-
 /** ToTemporalTimeRecord. `absent` gives the fields that `bag` does not have: midnight for a complete record. */
 function toTemporalTimeRecord(bag: PropertyBag, absent: TimeRecord): TimeRecord {
   const hour = readField(bag, "hour", toIntegerWithTruncation);
@@ -77,7 +76,7 @@ function toTemporalTimeRecord(bag: PropertyBag, absent: TimeRecord): TimeRecord 
 }
 
 /** ToTemporalTime, up to the creation of the object. The options are read even where no overflow is possible. */
-function toTemporalTime(item: unknown, options: unknown): TimeRecord {
+export function toTemporalTime(item: unknown, options: unknown): TimeRecord {
   if (!isObject(item)) {
     if (typeof item !== "string") throw new TypeError("expected a time, an object or a string");
     const parsed = parseTemporalTimeString(item);

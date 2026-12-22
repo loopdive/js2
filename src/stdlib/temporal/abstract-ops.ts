@@ -2,7 +2,7 @@
 //
 // #8375 — conversions of a language value that every Temporal type shares.
 import { abs, truncate } from "./mathematical.js";
-import { plainDateTimeSlots, plainTimeSlots, zonedDateTimeSlots } from "./slots.js";
+import { plainDateSlots, plainDateTimeSlots, plainTimeSlots, zonedDateTimeSlots } from "./slots.js";
 
 /** An object whose properties the specification reads by name. */
 export type PropertyBag = Readonly<Record<string, unknown>>;
@@ -47,6 +47,13 @@ export function toIntegerWithTruncation(argument: unknown): number {
   return truncate(toFiniteNumber(argument)) + 0;
 }
 
+/** ToPositiveIntegerWithTruncation. */
+export function toPositiveIntegerWithTruncation(argument: unknown): number {
+  const integer = toIntegerWithTruncation(argument);
+  if (integer <= 0) throw new RangeError("expected a positive number");
+  return integer;
+}
+
 /** ToIntegerIfIntegral. */
 export function toIntegerIfIntegral(argument: unknown): number {
   const number = toFiniteNumber(argument);
@@ -63,6 +70,7 @@ export function readField(bag: PropertyBag, name: string, convert: (value: unkno
 /** IsPartialTemporalObject. */
 export function isPartialTemporalObject(value: unknown): value is PropertyBag {
   if (!isObject(value)) return false;
-  if (plainTimeSlots.has(value) || plainDateTimeSlots.has(value) || zonedDateTimeSlots.has(value)) return false;
+  if (plainDateSlots.has(value) || plainTimeSlots.has(value)) return false;
+  if (plainDateTimeSlots.has(value) || zonedDateTimeSlots.has(value)) return false;
   return value.calendar === undefined && value.timeZone === undefined;
 }

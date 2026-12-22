@@ -33,8 +33,7 @@ export function negateTimeDuration(duration: TimeDuration): TimeDuration {
 
 /** CompareTimeDuration, and CompareEpochNanoseconds for two exact times. */
 export function compareTimeDuration(one: TimeDuration, two: TimeDuration): number {
-  const difference = addTimeDuration(one, negateTimeDuration(two));
-  return sign(difference.seconds + difference.nanoseconds);
+  return timeDurationSign(addTimeDuration(one, negateTimeDuration(two)));
 }
 
 /**
@@ -63,10 +62,19 @@ export function timeDurationFromComponents(duration: DurationRecord): TimeDurati
   return createTimeDuration(duration.hours * 3600 + duration.minutes * 60 + seconds, nanoseconds);
 }
 
+/** Add24HourDaysToTimeDuration, before its range check. */
+export function add24HourDays(duration: TimeDuration, days: number): TimeDuration {
+  return createTimeDuration(duration.seconds + days * SECONDS_PER_DAY, duration.nanoseconds);
+}
+
 /** The [[Time]] of ToInternalDurationRecordWith24HourDays. */
 export function timeDurationWith24HourDays(duration: DurationRecord): TimeDuration {
-  const time = timeDurationFromComponents(duration);
-  return createTimeDuration(time.seconds + duration.days * SECONDS_PER_DAY, time.nanoseconds);
+  return add24HourDays(timeDurationFromComponents(duration), duration.days);
+}
+
+/** TimeDurationSign. */
+export function timeDurationSign(duration: TimeDuration): number {
+  return sign(duration.seconds + duration.nanoseconds);
 }
 
 /**
@@ -89,12 +97,23 @@ export function roundTimeDuration(
  * RoundTimeDuration for days, of which `increment` can be up to 10^9, in days. Rounding only compares the part of a day
  * with nothing and with one half, so a quarter stands for every smaller part and three quarters for every larger one.
  */
-export function roundTimeDurationToDays(duration: TimeDuration, increment: number, roundingMode: RoundingMode): number {
+function roundTimeDurationToDays(duration: TimeDuration, increment: number, roundingMode: RoundingMode): number {
   const restSeconds = duration.seconds % SECONDS_PER_DAY;
   const days = (duration.seconds - restSeconds) / SECONDS_PER_DAY;
   const rest = restSeconds * 1e9 + duration.nanoseconds;
   const part = (2 + sign(abs(rest) - NANOSECONDS_PER_DAY / 2)) / 4;
   return roundNumberToIncrement(days + sign(rest) * part, increment, roundingMode);
+}
+
+/** RoundTimeDuration for the units of a fixed length. */
+export function roundTimeDurationToUnit(
+  duration: TimeDuration,
+  increment: number,
+  unit: TimeUnit | "day",
+  roundingMode: RoundingMode,
+): TimeDuration {
+  if (unit !== "day") return roundTimeDuration(duration, increment, unit, roundingMode);
+  return createTimeDuration(roundTimeDurationToDays(duration, increment, roundingMode) * SECONDS_PER_DAY, 0);
 }
 
 /**
@@ -107,34 +126,39 @@ export function inUnitsOfSecond(seconds: number, perSecond: number, rest: number
 }
 
 /**
- * `whole` + `rest` / `divisor` as the nearest Number, for `whole` below 2^53 and `rest` below `divisor`. The quotient is
+ * `whole` + `rest` / `divisor` as the nearest Number, for `whole` below 2^53 and 0 ≤ `rest` < `divisor`. The quotient is
  * extended bit by bit to the 53 that a Number holds; what is left then decides the only rounding.
  */
-function nearestQuotient(whole: number, rest: number, divisor: number): number {
+export function nearestQuotient(whole: number, rest: TimeDuration, divisor: TimeDuration): number {
+  const negatedDivisor = negateTimeDuration(divisor);
   let quotient = whole;
   let scale = 1;
-  while (rest !== 0 && quotient < 2 ** 52) {
-    const bit = 2 * rest >= divisor ? 1 : 0;
-    quotient = 2 * quotient + bit;
-    rest = 2 * rest - bit * divisor;
+  let double = addTimeDuration(rest, rest);
+  while (quotient < 2 ** 52 && timeDurationSign(double) !== 0) {
+    const difference = addTimeDuration(double, negatedDivisor);
+    const isOne = timeDurationSign(difference) >= 0;
+    quotient = isOne ? 2 * quotient + 1 : 2 * quotient;
     scale *= 2;
+    const left = isOne ? difference : double;
+    double = addTimeDuration(left, left);
   }
-  const isUp = 2 * rest > divisor || (2 * rest === divisor && quotient % 2 === 1);
-  return (isUp ? quotient + 1 : quotient) / scale;
+  const half = compareTimeDuration(double, divisor);
+  return (half > 0 || (half === 0 && quotient % 2 === 1) ? quotient + 1 : quotient) / scale;
 }
 
 /** The total of a time duration that is not negative. */
-function totalMagnitude(seconds: number, nanoseconds: number, divisor: number): number {
-  if (divisor >= 1e9) {
-    const restSeconds = seconds % (divisor / 1e9);
-    return nearestQuotient((seconds - restSeconds) / (divisor / 1e9), restSeconds * 1e9 + nanoseconds, divisor);
+function totalMagnitude(seconds: number, nanoseconds: number, unitLength: number): number {
+  const divisor = createTimeDuration(0, unitLength);
+  if (unitLength >= 1e9) {
+    const restSeconds = seconds % divisor.seconds;
+    return nearestQuotient((seconds - restSeconds) / divisor.seconds, { seconds: restSeconds, nanoseconds }, divisor);
   }
-  const rest = nanoseconds % divisor;
-  const units = (nanoseconds - rest) / divisor;
-  const whole = inUnitsOfSecond(seconds, 1e9 / divisor, units);
-  if (whole < 2 ** 53) return nearestQuotient(whole, rest, divisor);
+  const rest = nanoseconds % unitLength;
+  const units = (nanoseconds - rest) / unitLength;
+  const whole = inUnitsOfSecond(seconds, 1e9 / unitLength, units);
+  if (whole < 2 ** 53) return nearestQuotient(whole, { seconds: 0, nanoseconds: rest }, divisor);
   // Numbers are whole here, and so are the midpoints between them: any part of a unit does what one half does.
-  return inUnitsOfSecond(seconds, 1e9 / divisor, rest === 0 ? units : units + 0.5);
+  return inUnitsOfSecond(seconds, 1e9 / unitLength, rest === 0 ? units : units + 0.5);
 }
 
 /** TotalTimeDuration. */

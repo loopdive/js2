@@ -11,7 +11,7 @@ import {
   epochMillisecondsToNanoseconds,
   epochNanosecondsToBigInt,
   epochNanosecondsToMilliseconds,
-  getUTCEpochNanoseconds,
+  getOffsetEpochNanoseconds,
   roundTemporalInstant,
   timeDurationFromEpochDifference,
   toEpochNanoseconds,
@@ -61,7 +61,7 @@ function toTemporalInstant(item: unknown): EpochNanoseconds {
   const text = toPrimitive(item, "string");
   if (typeof text !== "string") throw new TypeError("expected an instant or a string");
   const { date, time, offsetNanoseconds } = parseTemporalInstantString(text);
-  return getUTCEpochNanoseconds(date, time, offsetNanoseconds);
+  return getOffsetEpochNanoseconds(date, time, offsetNanoseconds);
 }
 
 /** The duration that AddDurationToInstant adds: a day has no fixed length here, so no date unit is allowed. */
@@ -182,6 +182,6 @@ export class Instant {
 
   toZonedDateTimeISO(timeZone: unknown): ZonedDateTime {
     const epoch = requireInstant(this);
-    return createTemporalZonedDateTime(ZonedDateTime, epoch, toTemporalTimeZoneIdentifier(timeZone));
+    return createTemporalZonedDateTime(ZonedDateTime, epoch, toTemporalTimeZoneIdentifier(timeZone), "iso8601");
   }
 }

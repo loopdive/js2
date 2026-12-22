@@ -76,19 +76,24 @@ export function toDurationRecord(bag: PropertyBag, base: DurationRecord): Durati
   };
 }
 
+/** CreateDateDurationRecord, whose range the constructor of the duration checks. */
+export function createDateDuration(years: number, months: number, weeks: number, days: number): DurationRecord {
+  return {
+    years,
+    months,
+    weeks,
+    days,
+    hours: 0,
+    minutes: 0,
+    seconds: 0,
+    milliseconds: 0,
+    microseconds: 0,
+    nanoseconds: 0,
+  };
+}
+
 /** ZeroDateDuration, and the base of a duration that is read from an object. */
-export const ZERO_DURATION: DurationRecord = {
-  years: 0,
-  months: 0,
-  weeks: 0,
-  days: 0,
-  hours: 0,
-  minutes: 0,
-  seconds: 0,
-  milliseconds: 0,
-  microseconds: 0,
-  nanoseconds: 0,
-};
+export const ZERO_DURATION = createDateDuration(0, 0, 0, 0);
 
 /** CreateNegatedTemporalDuration. The constructor turns -0 into 0. */
 export function negateDuration(duration: DurationRecord): DurationRecord {

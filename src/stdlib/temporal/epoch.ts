@@ -65,10 +65,19 @@ export function epochNanosecondsToMilliseconds(epoch: EpochNanoseconds): number 
   return epoch.seconds * 1e3 + floor(epoch.nanoseconds / 1e6) + 0;
 }
 
-/** GetUTCEpochNanoseconds, for a wall-clock time that is `offsetNanoseconds` ahead of UTC. */
-export function getUTCEpochNanoseconds(date: ISODate, time: TimeRecord, offsetNanoseconds: number): EpochNanoseconds {
-  const seconds = isoDateToEpochDays(date) * SECONDS_PER_DAY;
-  return requireValidEpochNanoseconds(createTimeDuration(seconds, nanosecondsSinceMidnight(time) - offsetNanoseconds));
+/** GetUTCEpochNanoseconds. The result can be up to a day out of range. */
+export function getUTCEpochNanoseconds(date: ISODate, time: TimeRecord): EpochNanoseconds {
+  return createTimeDuration(isoDateToEpochDays(date) * SECONDS_PER_DAY, nanosecondsSinceMidnight(time));
+}
+
+/** The valid exact time of a wall-clock time that is `offsetNanoseconds` ahead of UTC. */
+export function getOffsetEpochNanoseconds(
+  date: ISODate,
+  time: TimeRecord,
+  offsetNanoseconds: number,
+): EpochNanoseconds {
+  const local = getUTCEpochNanoseconds(date, time);
+  return requireValidEpochNanoseconds(createTimeDuration(local.seconds, local.nanoseconds - offsetNanoseconds));
 }
 
 /** AddInstant. */

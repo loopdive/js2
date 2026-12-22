@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8516 — Temporal.Duration, without the option `relativeTo` (see duration-round.ts).
+// #8516 — Temporal.Duration.
 import { isObject, toIntegerIfIntegral } from "./abstract-ops.js";
 import { parseTemporalDurationString } from "./duration-parse.js";
 import { temporalDurationFromInternal } from "./duration-balance.js";

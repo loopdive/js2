@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — dates of the ISO 8601 calendar.
-import { floor } from "./mathematical.js";
+import { floor, modulo, sign } from "./mathematical.js";
+import type { Overflow } from "./options.js";
 import { type TimeRecord, nanosecondsSinceMidnight } from "./time-record.js";
 
 export interface ISODate {
@@ -10,12 +11,12 @@ export interface ISODate {
   readonly day: number;
 }
 
-function isLeapYear(year: number): boolean {
+export function isLeapYear(year: number): boolean {
   return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
 }
 
 /** ISODaysInMonth. */
-function isoDaysInMonth(year: number, month: number): number {
+export function isoDaysInMonth(year: number, month: number): number {
   if (month === 2) return isLeapYear(year) ? 29 : 28;
   return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
 }
@@ -24,6 +25,21 @@ function isoDaysInMonth(year: number, month: number): number {
 export function isValidISODate(date: ISODate): boolean {
   const { year, month, day } = date;
   return month >= 1 && month <= 12 && day >= 1 && day <= isoDaysInMonth(year, month);
+}
+
+/** RegulateISODate, for a month and a day of at least 1. */
+export function regulateISODate(date: ISODate, overflow: Overflow): ISODate {
+  if (overflow === "constrain") {
+    const month = Math.min(date.month, 12);
+    return { year: date.year, month, day: Math.min(date.day, isoDaysInMonth(date.year, month)) };
+  }
+  if (!isValidISODate(date)) throw new RangeError("date is out of range");
+  return date;
+}
+
+/** CompareISODate. */
+export function compareISODate(one: ISODate, two: ISODate): number {
+  return sign(one.year - two.year) || sign(one.month - two.month) || sign(one.day - two.day);
 }
 
 /** ISODateToEpochDays. The year is taken to begin in March, so that the leap day is its last day. */
@@ -38,6 +54,17 @@ export function isoDateToEpochDays(date: ISODate): number {
 export function isoDateTimeWithinLimits(date: ISODate, time: TimeRecord): boolean {
   const days = isoDateToEpochDays(date);
   return days >= -100000001 && days <= 100000000 && (days > -100000001 || nanosecondsSinceMidnight(time) > 0);
+}
+
+/** ISODateWithinLimits. */
+export function isoDateWithinLimits(date: ISODate): boolean {
+  const days = isoDateToEpochDays(date);
+  return days >= -100000001 && days <= 100000000;
+}
+
+export function requireISODateWithinLimits(date: ISODate): ISODate {
+  if (!isoDateWithinLimits(date)) throw new RangeError("date is out of range");
+  return date;
 }
 
 /** The ISO date of a day counted from the epoch, the inverse of ISODateToEpochDays. The year begins in March here too. */
@@ -56,4 +83,25 @@ export function epochDaysToISODate(epochDays: number): ISODate {
     month: month < 10 ? month + 3 : month - 9,
     day: dayOfYear - floor((month * 153 + 2) / 5) + 1,
   };
+}
+
+/** AddDaysToISODate. */
+export function addDaysToISODate(date: ISODate, days: number): ISODate {
+  return epochDaysToISODate(isoDateToEpochDays(date) + days);
+}
+
+/** ISODayOfWeek: Monday is 1. The epoch was a Thursday. */
+export function isoDayOfWeek(date: ISODate): number {
+  return modulo(isoDateToEpochDays(date) + 3, 7) + 1;
+}
+
+/** ISODayOfYear. */
+export function isoDayOfYear(date: ISODate): number {
+  return isoDateToEpochDays(date) - isoDateToEpochDays({ year: date.year, month: 1, day: 1 }) + 1;
+}
+
+/** ISOWeekOfYear: a week belongs to the year of its Thursday. */
+export function isoWeekOfYear(date: ISODate): { readonly week: number; readonly year: number } {
+  const thursday = addDaysToISODate(date, 4 - isoDayOfWeek(date));
+  return { week: floor((isoDayOfYear(thursday) - 1) / 7) + 1, year: thursday.year };
 }
