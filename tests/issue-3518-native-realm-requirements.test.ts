@@ -150,6 +150,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.from%",
       "%Array.isArray%",
       "%Array.of%",
+      // (#8512) Array.prototype.at, shift and unshift
+      "%Array.prototype.at%",
       "%Array.prototype.concat%",
       // (#8114) entries, keys and values create an array iterator
       "%Array.prototype.entries%",
@@ -171,12 +173,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.reduce%",
       "%Array.prototype.reduceRight%",
       "%Array.prototype.reverse%",
+      "%Array.prototype.shift%",
       // (#8070) Array.prototype.slice
       "%Array.prototype.slice%",
       "%Array.prototype.some%",
       // (#8122) Array.prototype.sort
       "%Array.prototype.sort%",
       "%Array.prototype.toLocaleString%",
+      "%Array.prototype.unshift%",
       "%Array.prototype.values%",
       "%Date%",
       "%Date.UTC%",

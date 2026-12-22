@@ -420,6 +420,9 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "slice",
   "reverse",
   "sort",
+  "shift",
+  "unshift",
+  "at",
   ...ITERATION_KINDS,
 ] as const;
 export const REGEXP_ID = "%RegExp%";

@@ -147,6 +147,7 @@ export function collectIrUses(instr: IrInstr): readonly IrValueId[] {
       return [instr.vec];
     // Slice 6 part 3 (#1182) — coercion + iterator protocol ops.
     case "coerce.to_externref":
+    case "coerce.from_externref":
       return [instr.value];
     case "iter.new":
       return [instr.iterable];
