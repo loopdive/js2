@@ -13,6 +13,7 @@ import { MATH_METHOD_LENGTHS } from "../../shared/contracts/math-methods.js";
 import {
   NATIVE_PROMISE_METHODS,
   NATIVE_PROMISE_STATICS,
+  ASYNC_GENERATOR_FUNCTIONS,
   AWAIT_FUNCTIONS,
   PROMISE_ABSTRACT_FUNCTIONS,
   PROMISE_FAMILY,
@@ -80,7 +81,12 @@ export type NativeRealmPropertyKey =
   | { readonly kind: "string"; readonly value: string }
   | {
       readonly kind: "symbol";
-      readonly value: "Symbol.hasInstance" | "Symbol.toStringTag" | "Symbol.species" | "Symbol.iterator";
+      readonly value:
+        | "Symbol.hasInstance"
+        | "Symbol.toStringTag"
+        | "Symbol.species"
+        | "Symbol.iterator"
+        | "Symbol.asyncIterator";
     };
 export type NativeRealmPropertyValue =
   | { readonly kind: "undefined" }
@@ -391,6 +397,8 @@ export const REALM_BRAND = {
   setIterator: 0x4000000,
   /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
   stringIterator: 0x8000000,
+  /** (#8386) An async generator object's record (`realm-generator-bodies.ts`), which no generator method accepts. */
+  asyncGenerator: 0x10000000,
 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
@@ -556,6 +564,12 @@ export const GENERATOR_FUNCTION_PROTOTYPE_ID = "%GeneratorFunction.prototype%";
  */
 export const GENERATOR_FUNCTION_ID = "%GeneratorFunction%";
 export const GENERATOR_METHODS = ["next", "return", "throw"] as const;
+/** (#8386) §27.1.3, §27.6.1, §27.4: the async generator family's objects, as the generator family's. */
+export const ASYNC_ITERATOR_PROTOTYPE_ID = "%AsyncIteratorPrototype%";
+export const ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID = "%AsyncIteratorPrototype[@@asyncIterator]%";
+export const ASYNC_GENERATOR_PROTOTYPE_ID = "%AsyncGeneratorPrototype%";
+export const ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID = "%AsyncGeneratorFunction.prototype%";
+export const ASYNC_GENERATOR_FUNCTION_ID = "%AsyncGeneratorFunction%";
 export type GeneratorMethod = (typeof GENERATOR_METHODS)[number];
 /** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
 const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
@@ -586,6 +600,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   TypedArray: TYPED_ARRAY_STATICS,
   "TypedArray.prototype": TYPED_ARRAY_METHODS,
   GeneratorPrototype: GENERATOR_METHODS,
+  AsyncGeneratorPrototype: GENERATOR_METHODS,
   ArrayIteratorPrototype: ITERATOR_OBJECT_METHODS,
   MapIteratorPrototype: ITERATOR_OBJECT_METHODS,
   SetIteratorPrototype: ITERATOR_OBJECT_METHODS,
@@ -623,6 +638,9 @@ export const realmMethodId = (parent: string, name: string) => `%${parent}.${nam
 export const ARRAY_ITERATOR_NEXT_ID = iteratorNextId("Array");
 const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map((name) => realmMethodId("IteratorPrototype", name));
 export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
+export const ASYNC_GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) =>
+  realmMethodId("AsyncGeneratorPrototype", name),
+);
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
 const regexpMethods: readonly Method[] = [
@@ -1606,15 +1624,78 @@ const ordinaryObject = (
   initialStringKeys,
 });
 /**
+ * (#8130, #8138) §27.3, §27.5.1: %GeneratorFunction%, its `prototype`, %GeneratorFunction.prototype%, whose
+ * `constructor` it is, and %GeneratorPrototype% with a row per method (each performing `requires`), which inherits
+ * `iteratorPrototype`; (#8386) §27.4, §27.6.1: with the name `AsyncGenerator` the async family's alike.
+ */
+function generatorObjectRows(
+  name: "Generator" | "AsyncGenerator",
+  iteratorPrototype: string,
+  requires: readonly string[],
+): NativeRealmIntrinsic[] {
+  const [ctor, functionProto, proto] = [`%${name}Function%`, `%${name}Function.prototype%`, `%${name}Prototype%`];
+  const methods = GENERATOR_METHODS.map((method): Method => [method, 1, requires]);
+  return [
+    // (#8138) Every own key is listed (§27.3.3). Where the realm does not hold its `constructor`, %GeneratorFunction%,
+    // the key stays in `initialStringKeys`: the kernel aborts a read of it (a partial shape's hidden key), never a miss.
+    {
+      ...ordinaryObject(
+        functionProto,
+        functionPrototype,
+        [reference("prototype", proto, false), reference("constructor", ctor, false), toStringTag(`${name}Function`)],
+        ["prototype", "constructor"],
+      ),
+      identityOnly: ["prototype", "constructor"],
+      listsEveryOwnKey: true as const,
+    },
+    // (#8138) Not identity-only, so a walk over its own keys (`verifyProperty`'s) is exact; %Function%'s row lists its
+    // own keys whole too, but stays identity-only so that no ES5 program's output changes.
+    { ...dynamicFunctionConstructor(ctor, `${name}Function`, functionProto), prototype: "%Function%" },
+    ordinaryObject(
+      proto,
+      iteratorPrototype,
+      [
+        reference("constructor", functionProto, false),
+        ...methodProperties(`${name}Prototype`, methods),
+        toStringTag(name),
+      ],
+      ["constructor", ...GENERATOR_METHODS],
+    ),
+    ...members(`${name}Prototype`, methods),
+  ];
+}
+/** (#8386) §27.1.3, §27.4, §27.6.1: %AsyncIteratorPrototype%, whose one own property is @@asyncIterator, and the rows of its heirs. */
+const asyncGeneratorRows = (): NativeRealmIntrinsic[] =>
+  [
+    ordinaryObject(
+      ASYNC_ITERATOR_PROTOTYPE_ID,
+      objectPrototype,
+      [symbolKeyed(reference("", ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID), "Symbol.asyncIterator")],
+      [],
+    ),
+    callable(
+      ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
+      "[Symbol.asyncIterator]",
+      0,
+      "%AsyncIteratorPrototype%[@@asyncIterator]",
+      [],
+      [],
+      false,
+      "native",
+    ),
+    ...generatorObjectRows("AsyncGenerator", ASYNC_ITERATOR_PROTOTYPE_ID, [
+      "AsyncGeneratorValidate",
+      "AsyncGeneratorEnqueue",
+    ]),
+  ].map((row) => ({ ...row, heldWith: row.id }));
+/**
  * (#8038) §27.1.2 and §27.5.1, in `collectionRows`' shape: %IteratorPrototype% and %GeneratorPrototype% (the
  * [[Prototype]] of every generator function's `prototype`), and a row per method and accessor function,
  * `unavailable` if unmodelled; (#8119) the row of %IteratorPrototype%[@@iterator], its own property
  * (`withSymbolKeys`). (#8121) Every own key of both is listed, so a walk over them is exact: a read of one the realm
  * does not hold (an iterator helper, %IteratorPrototype%'s `constructor` and @@toStringTag) aborts instead of missing.
- * (#8130, #8138) %GeneratorFunction% and its `prototype`, %GeneratorFunction.prototype%, whose `constructor` it is.
  */
 function generatorRows(): NativeRealmIntrinsic[] {
-  const methods = GENERATOR_METHODS.map((name): Method => [name, 1, ["GeneratorValidate", "GeneratorResume"]]);
   // Each takes one argument (§27.1.4.2-13) but `toArray`.
   const helpers = ITERATOR_HELPERS.map((name): Method => [name, name === "toArray" ? 0 : 1, ["GetIteratorDirect"]]);
   const iteratorAccessor = (name: string) =>
@@ -1637,39 +1718,7 @@ function generatorRows(): NativeRealmIntrinsic[] {
         "SetterThatIgnoresPrototypeProperties",
       ]),
     ]),
-    // (#8138) Every own key is listed (§27.3.3). Where the realm does not hold its `constructor`, %GeneratorFunction%,
-    // the key stays in `initialStringKeys`: the kernel aborts a read of it (a partial shape's hidden key), never a miss.
-    {
-      ...ordinaryObject(
-        GENERATOR_FUNCTION_PROTOTYPE_ID,
-        functionPrototype,
-        [
-          reference("prototype", GENERATOR_PROTOTYPE_ID, false),
-          reference("constructor", GENERATOR_FUNCTION_ID, false),
-          toStringTag("GeneratorFunction"),
-        ],
-        ["prototype", "constructor"],
-      ),
-      identityOnly: ["prototype", "constructor"],
-      listsEveryOwnKey: true as const,
-    },
-    // (#8138) Not identity-only, so a walk over its own keys (`verifyProperty`'s) is exact; %Function%'s row lists its
-    // own keys whole too, but stays identity-only so that no ES5 program's output changes.
-    {
-      ...dynamicFunctionConstructor(GENERATOR_FUNCTION_ID, "GeneratorFunction", GENERATOR_FUNCTION_PROTOTYPE_ID),
-      prototype: "%Function%",
-    },
-    ordinaryObject(
-      GENERATOR_PROTOTYPE_ID,
-      ITERATOR_PROTOTYPE_ID,
-      [
-        reference("constructor", GENERATOR_FUNCTION_PROTOTYPE_ID, false),
-        ...methodProperties("GeneratorPrototype", methods),
-        toStringTag("Generator"),
-      ],
-      ["constructor", ...GENERATOR_METHODS],
-    ),
-    ...members("GeneratorPrototype", methods),
+    ...generatorObjectRows("Generator", ITERATOR_PROTOTYPE_ID, ["GeneratorValidate", "GeneratorResume"]),
     callable(
       ITERATOR_PROTOTYPE_ITERATOR_ID,
       "[Symbol.iterator]",
@@ -1921,6 +1970,8 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     // (#8136) Last, so no earlier row moves; (#8333) Await's closures after it, alike.
     ...intlRows(),
     ...abstractFunctionRows(AWAIT_FUNCTIONS, "Await"),
+    ...asyncGeneratorRows(),
+    ...abstractFunctionRows(ASYNC_GENERATOR_FUNCTIONS, "AsyncGenerator"),
   ]);
   return rows.map((row) => ({
     ...row,
@@ -2025,6 +2076,9 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("ArrayBuffer", ARRAY_BUFFER_IS_VIEW),
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
+  // (#8386) Appended, so no earlier selector moves.
+  ...asyncGeneratorRows().map(({ id }) => id),
+  ...Object.values(ASYNC_GENERATOR_FUNCTIONS).map(({ id }) => id),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

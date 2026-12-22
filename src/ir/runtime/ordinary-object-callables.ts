@@ -169,6 +169,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.generator-resume": declaration("js.object.generator-resume", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
   "js.object.generator-done": declaration("js.object.generator-done", [EXTERNAL], [BOOLEAN]),
   "js.object.generator-delegated": declaration("js.object.generator-delegated", [EXTERNAL], [BOOLEAN]),
+  // (#8386) Whether it stopped at an `await` of an async generator; and a new async generator over its record (the
+  // coroutine, the state and the request queue), then that record.
+  "js.object.generator-awaited": declaration("js.object.generator-awaited", [EXTERNAL], [BOOLEAN]),
+  "js.object.create-async-generator": declaration("js.object.create-async-generator", [EXTERNAL], [EXTERNAL]),
+  "js.object.async-generator-record": declaration("js.object.async-generator-record", [EXTERNAL], [EXTERNAL]),
   // (#8114) A new array iterator over an object, of the kind `selector` (`ITERATION_KINDS`), and (#8126) a new
   // Map or Set iterator over a collection; an iterator's [[IteratedObject]] (`null` once exhausted), next index and
   // kind; and the write of the first two.

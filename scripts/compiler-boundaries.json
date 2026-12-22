@@ -20000,6 +20000,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-async-generator-queue.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-async-generators.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/runtime/wasmgc/values/realm-promise-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"

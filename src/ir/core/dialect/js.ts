@@ -722,11 +722,14 @@ export interface IrInstrGenStart extends IrInstrBase {
  * inner iterator's result object `operand` as it is, and the result is not read. How the generator is resumed is
  * written to two slots: the value `next(v)`, `throw(e)` or `return(v)` sends to `receivedSlot`, and its `RESUME_MODE`
  * to `modeSlot` (an `i32`), so that a throw or a return is delivered to the inner iterator instead of the generator.
+ *
+ * (#8386) With `awaited`, an `await` of an async generator, whose frame also yields: the step says which it stopped at.
  */
 export interface IrInstrGenYield extends IrInstrBase {
   readonly kind: "gen.yield";
   readonly operand: IrValueId;
   readonly delegation?: { readonly receivedSlot: number; readonly modeSlot: number };
+  readonly awaited?: true;
 }
 
 /**

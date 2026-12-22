@@ -39,6 +39,7 @@ import { irIntrinsicFuncRef, irUnitFuncRef } from "../core/callable-bindings.js"
 import { buildSharedPropertyReadBase } from "../objects/property-read-base-helper.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { ownRefusal } from "../control-flow/abort-bodies.js";
+import { isAsyncFunction } from "../async/generator-selection.js";
 import { unframedGeneratorBody } from "../async/async-linear-prepare.js";
 import type { IrUnitId } from "../identity.js";
 import {
@@ -189,14 +190,15 @@ export const stringTypedOf =
     mayBeString(checker.getTypeAtLocation(node));
 
 /**
- * Whether `declaration`'s contracts are on the native lane, which is for synchronous functions no host calls: an
+ * Whether `declaration`'s contracts are on the native lane, which is for functions no host calls, (#8386) async generators
+ * included and async functions not: an
  * `export` modifier (also `export default`) leaves it here, unless (#7833) the export is the declaration's function
  * value or (#8050) the export does not leave the program. A function exported by name (`export { f }`) keeps the
  * native contract, and the presentation's export join refuses it unless its export is its value, since its slots are
  * not the host's.
  */
 function nativeContractLane(policy: LanePolicy, declaration: ts.FunctionDeclaration | undefined): boolean {
-  if (policy.backend !== "wasmgc" || hasModifier(declaration, ts.SyntaxKind.AsyncKeyword)) return false;
+  if (policy.backend !== "wasmgc" || (declaration && isAsyncFunction(declaration))) return false;
   const hostCalled = declaration !== undefined && policy.hostCalled(declaration);
   return policy.target === "standalone" && !hostCalled;
 }
@@ -276,7 +278,6 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
     !(objectClosure && !nativeContractLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration))) &&
     expression.type === undefined &&
     (expression.asteriskToken === undefined || ts.isFunctionExpression(expression) || objectMember) &&
-    !(expression.asteriskToken !== undefined && hasModifier(expression, ts.SyntaxKind.AsyncKeyword)) &&
     expression.parameters.every(
       (parameter) =>
         parameter.type === undefined && parameter.dotDotDotToken === undefined && parameter.questionToken === undefined,
@@ -290,8 +291,8 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. (#7926) A parameter's default is evaluated in the body's
  * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). A rest
- * parameter, an async generator and a generator other than a function expression or an object method have no such
- * contract; (#8123) a sync generator expression, (#8124) a generator method and (#8333) an async function have it
+ * parameter and a generator other than a function expression or an object method have no such
+ * contract; (#8123) a generator expression, (#8124) a generator method and (#8333) an async function have it
  * (`generator-closures.ts`).
  * (#7354 O2) Object methods and accessors use the realm's receiver-aware dispatcher. They and function expressions in
  * descriptor literals follow the lane of their enclosing declaration. In an exported function they keep the checker's

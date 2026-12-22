@@ -12,9 +12,11 @@
 //
 // (#8333) An async function's body is such a unit too, a coroutine: each `await` suspends its frame with the awaited
 // value, and its closure answers the promise AsyncFunctionStart makes for it (`IR_DYN_ASYNC_START`), which resumes
-// the frame as the awaited promises settle (`dynamic-async-functions.ts`).
+// the frame as the awaited promises settle (`dynamic-async-functions.ts`). (#8386) So is an async generator's, whose
+// frame suspends at each `yield` too, and whose closure answers an object of its own over that coroutine
+// (`dynamic-async-generators.ts`).
 
-import { IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
+import { IR_DYN_ASYNC_GENERATOR_START, IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
 import type { ts } from "../../ts-api.js";
 import type { ArgumentsFrame } from "../functions/arguments-object.js";
 import { unframedGeneratorBody } from "./async-linear-prepare.js";
@@ -56,16 +58,21 @@ export interface GeneratorBodyLowering<C extends GeneratorClosureContext> {
   storeSlot(binding: EntryValue, cx: C): void;
   /** The source body, in the body unit: a statement list, or (#8333) an async arrow's concise body. */
   lowerBody(cx: C): void;
-  /** (#8333) An async function's: the closure answers the promise of its body unit's coroutine. */
-  readonly async?: true;
+  readonly kind: FrameKind;
 }
+
+/**
+ * What the closure answers over its body unit's frame: a generator object, (#8333) an async function's promise or
+ * (#8386) an async generator object. The last two resume the frame from a driver, as a coroutine.
+ */
+export type FrameKind = "generator" | "async-function" | "async-generator";
 
 /**
  * End the closure or unit of a generator expression, (#8125) declaration or (#8124) method, whose entry `cx` has bound,
  * with `return body(F, ...entry, count?)`: `F` is the function object, `entry` the value of every entry binding and
  * `count` the arguments count the entry took, which is all of a generator's arguments object the body unit reads
  * (`arguments.length`). A binding that holds `self` (a named expression's own name; a declaration or class method has
- * none) is `F` in the body. (#8333) An async function's returns the promise its body unit's coroutine settles.
+ * none) is `F` in the body. (#8333, #8386) `lowering.kind` says what a coroutine's closure returns instead ({@link FrameKind}).
  */
 export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   self: IrValueId | undefined,
@@ -117,7 +124,7 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
       // A coroutine is no object a program reads: its frame starts from a null-prototype object, so that the frame's
       // object is made without the read of `prototype` a generator function's is made with (§27.5.3.1).
       builder.emitGenStart(
-        lowering.async
+        lowering.kind !== "generator"
           ? builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }))!
           : fn,
       );
@@ -128,9 +135,14 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   if (unframed) demoteToLegacy("body-shape-rejected", `ir/from-ast: ${name}: ${unframed}`);
   const call = [functionObject, ...entry.map((binding) => binding.value), ...counted];
   const generator = cx.builder.emitCall(irUnitFuncRef(body), call, irDynamic())!;
-  const result = lowering.async
-    ? cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_START), [generator], irDynamic())!
-    : generator;
+  const start = (helper: string, args: readonly IrValueId[]) =>
+    cx.builder.emitCall(irRuntimeFuncRef(helper), args, irDynamic())!;
+  const result =
+    lowering.kind === "generator"
+      ? generator
+      : lowering.kind === "async-function"
+        ? start(IR_DYN_ASYNC_START, [generator])
+        : start(IR_DYN_ASYNC_GENERATOR_START, [functionObject, generator]);
   cx.builder.terminate({ kind: "return", values: [result] });
 }
 

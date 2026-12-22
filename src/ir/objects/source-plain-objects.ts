@@ -17,7 +17,7 @@
 import { materializesStableArguments } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
-import { isAsyncFunction, isSyncGeneratorFunction } from "../async/generator-selection.js";
+import { isAsyncFunction, isAsyncGeneratorFunction, isSyncGeneratorFunction } from "../async/generator-selection.js";
 import {
   isNonReferenceName,
   occurrenceIsWriteTarget,
@@ -333,6 +333,9 @@ export function programObjects(
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator");
     // (#8333) An async function's body is a coroutine, a generator frame, and its call answers a promise.
     if (generatorObjects && isAsyncFunction(node)) realmFamilies.add("generator").add("promise").add("asyncFunction");
+    // (#8386) An async generator's body is a coroutine too, and its methods answer promises.
+    if (generatorObjects && isAsyncGeneratorFunction(node))
+      realmFamilies.add("generator").add("promise").add("asyncGenerator");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
     derivedClasses ||=
       ts.isClassLike(node) && ![undefined, ts.SyntaxKind.NullKeyword].includes(classHeritage(node)?.kind);
