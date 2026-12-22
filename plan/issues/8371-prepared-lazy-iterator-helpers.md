@@ -69,7 +69,9 @@ with its change added at an earlier commit). The rest: 20 a dynamic value stored
 `__proto__` key in an object literal, 4 `class extends Error` (#8167), 4 a free `toString`, and an object literal as an arm
 of `? :` inside a function, which has no box: `function f(c) { return c ? { v: 1 } : { w: 2 }; }`.
 
-**Size.** The harness program of an `Iterator.from` test grows from 427,502 to 466,208 bytes.
+**Size.** Harness programs, before the review fixes and after: `from/result-proto.js` 426,807 to 417,578 bytes,
+`prototype/map/callable.js` 214,408 to 213,972, `prototype/reduce/callable.js` (no lazy helper) 222,431 to 204,038, its
+size before this issue.
 
 **Review fixes (2026-12-22).**
 

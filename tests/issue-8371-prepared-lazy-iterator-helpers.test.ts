@@ -57,6 +57,7 @@ try { it(3, "h").flatMap(function (x) { return 1; }).next(); } catch (e) { note(
 var u = it(2, "k").map(function (x) { return x; }); u.return(); u.return(); note(u.next().done);
 var f2 = it(2, "l").flatMap(function (x) { return it(3, "m"); }); f2.next(); f2.return();
 var flat = { [Symbol.iterator]: function () { log.push("iter"); return { next: function () { log.push("n"); return { done: true }; } }; } };
+note(it(1, "s").flatMap(function () { return new String("xy"); }).toArray().join());
 note(IP.flatMap.call({ i: 0, next: function () { this.i++; return { done: this.i > 2, value: flat }; } }, function (v) { return v; }).next().done);`,
     ],
     [
