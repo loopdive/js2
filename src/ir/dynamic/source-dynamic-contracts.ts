@@ -684,11 +684,12 @@ export function programDynamicContracts(
         : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
   );
   // Array.toString can call join, whose length and elements may themselves
-  // require ToPrimitive. Break that cycle with a lifted call even for a
-  // declaration-only entry. Other initializer-free programs still inline.
+  // require ToPrimitive; (#8424) so may the source and flags RegExp.toString
+  // reads. Break that cycle with a lifted call even for a declaration-only
+  // entry. Other initializer-free programs still inline.
   const toPrimitiveOwner =
     (input.entrySource && identity.moduleInitUnitIdBySourceFile.get(input.entrySource)) ??
-    (objects.realmFamilies.has("array") ? conversionFallback : undefined);
+    (objects.realmFamilies.has("array") || objects.realmFamilies.has("regexp") ? conversionFallback : undefined);
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {

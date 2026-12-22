@@ -300,9 +300,9 @@ export interface ConversionMethod {
 /**
  * The realm's conversion methods a method read under `name` may be, in the order a call tests them:
  * Error.prototype.toString where a value may be an error, a wrapper prototype's `valueOf` / `toString` where a value
- * may be a wrapper, (#7732, #7934) a family primitive's prototype's where a value may be a BigInt or a Symbol, (#7574) Object.prototype's where the
- * program can obtain the root, (#8424) RegExp.prototype.toString where a value may be a RegExp. The one list OrdinaryToPrimitive,
- * P1's call, the object tag and (#7557) the built-in caller share.
+ * may be a wrapper, (#7732, #7934) a family primitive's prototype's where a value may be a BigInt or a Symbol, (#7574)
+ * Object.prototype's where the program can obtain the root, (#8424) RegExp.prototype.toString where a value may be a
+ * RegExp. The one list OrdinaryToPrimitive, P1's call, the object tag and (#7557) the built-in caller share.
  */
 export function conversionMethods(program: LegalizationProgram, name: string): ConversionMethod[] {
   if (name !== "valueOf" && name !== "toString") return [];
