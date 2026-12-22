@@ -1,0 +1,83 @@
+---
+id: 8365
+title: "Prepared: SharedArrayBuffer beside ArrayBuffer, and views over it (ES2017)"
+status: in-progress
+sprint: current
+created: 2026-12-22
+updated: 2026-12-22
+priority: high
+horizon: m
+feasibility: medium
+reasoning_effort: high
+task_type: feature
+area: ir
+language_feature: shared-array-buffer
+es_edition: ES2017
+goal: ir-full-coverage
+related: [674, 1354, 7011, 7932, 7978, 8070, 8168, 8362, 8419, 8510]
+assignee: "ttraenkler/session-f"
+loc-budget-allow:
+  # 2026-12-22: +12 lines: the SharedArrayBuffer rows, its brand bit and its selectors belong in the one catalog table.
+  - src/runtime/contracts/native-realm-catalog.ts
+---
+
+# #8365 — SharedArrayBuffer on the Prepared path
+
+## Problem
+
+The realm of the Prepared path has no `SharedArrayBuffer` and no `Atomics`: a program that reads either name stops at
+the compile error for an unheld global. On main eb67fb97 (2026-12-22, test262 b363f29d3c43), 342 ES2017 files use one
+of the two names (classified by `scripts/test262-edition-scope.ts`):
+
+| Files | Group |
+| --- | --- |
+| 209 | `built-ins/Atomics/**`, of which 42 need `$262.agent` |
+| 62 | `built-ins/SharedArrayBuffer/**` |
+| 71 | DataView, TypedArrays and ArrayBuffer over a shared buffer (`-sab.js`, `buffer-arg/`) |
+
+None of the 342 needs BigInt; the 90 `bigint` files are ES2020.
+
+This issue is the object and its views. Atomics is its own issue on top.
+
+## Implementation Plan
+
+### Decision: a family of its own on the buffers' carrier
+
+A SharedArrayBuffer is the carrier an ArrayBuffer already is (`realm-buffer-bodies.ts`: an ordinary object with the
+bytes and a window), with a brand bit of its own. A view does not care which of the two it is on, so every body of
+DataView and the TypedArrays stays as it is; only the test "is this a buffer" admits a second brand.
+
+The realm holds it as a family `sharedBuffer`, beside `buffer`, which it brings with it (as `typedArray` does). A
+program that does not name `SharedArrayBuffer` keeps its module byte for byte.
+
+### Threads
+
+A GC array cannot be shared between threads, so this object is shared by name only: one agent, as every program of
+the Prepared path has. #8510 (threads on linear memory) is about loops the program does not see and does not touch
+this object. If a later backend gives a shared buffer linear memory, the change is in the carrier's `[[ArrayBufferData]]`
+and the bodies that read it (`readBits`, `writeBits`), not in the IR.
+
+### Structure
+
+| Module | Change |
+| --- | --- |
+| `realm-buffer-family.ts` | `SHARED_BUFFER_CONSTRUCTORS`, its accessor `byteLength`, its one contract `js.object.create-shared-array-buffer`, its row ids |
+| `native-realm-catalog.ts` | one `bufferRows` call, the brand bit, the `slice` member, selectors appended at the end |
+| `realm-species.ts` | `SharedArrayBuffer` has a `get [Symbol.species]` |
+| `realm-buffer-bodies.ts` | the ArrayBuffer creation body takes which of the two it allocates |
+| `native-realm-buffers.ts` | reserves and fills the shared rows where the realm holds them |
+| `native-realm-requirements.ts` | the family entry of the buffers becomes a function of its constructors, used twice |
+| `dynamic-buffer.ts`, `dynamic-buffer-slice.ts` | `new` and `slice` take the byte buffer they serve (brand, creation contract, name) from one table |
+| `dynamic-buffer.ts`, `dynamic-typed-array.ts` | "is this a buffer" asks one function, which adds the shared brand where the program holds the family |
+
+No new module, no copy of a body. The growable form (`maxByteLength`, `grow`, `growable`; ES2024) is not part of this:
+`grow` is absent, as `ArrayBuffer.prototype.resize` is, and the two accessors are listed as not modelled.
+
+### Acceptance criteria
+
+- Correctness: the files under `built-ins/SharedArrayBuffer/` of ES2017 and the `-sab` files of DataView and the
+  TypedArrays pass, or the file and its other blocker are named below. No file of the ES2017 list that passes today fails.
+- Agreement with node: `tests/issue-8365-prepared-shared-array-buffer.test.ts` compares creation, `byteLength`, `slice`
+  with a species, the TypeErrors of a wrong receiver both ways, and views over a shared buffer.
+- Quality: no body and no lowering arm exists twice for the two buffers; a program without `SharedArrayBuffer` compiles
+  to the same bytes as on main.

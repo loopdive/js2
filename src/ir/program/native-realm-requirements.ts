@@ -15,6 +15,9 @@ import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
   BUFFER_CONSTRUCTORS,
   BUFFER_CONTRACTS,
+  SHARED_BUFFER_CONSTRUCTORS,
+  SHARED_BUFFER_CONTRACTS,
+  SHARED_BUFFER_GETTER_IDS,
   TYPED_ARRAY_CONTRACTS,
   BUFFER_GETTER_IDS,
   TYPED_ARRAY_BASE_IDS,
@@ -429,11 +432,36 @@ const PROMISE_HELD = [
   ...familyIntrinsics(["Promise"]),
   ...Object.values(PROMISE_ABSTRACT_FUNCTIONS).map(({ id }) => id),
 ];
-/** (#7932) What a realm holding the buffers holds whatever the program reads. */
-const BUFFER_BASE = [
-  ...BUFFER_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
-  ...BUFFER_GETTER_IDS,
+/** The constructors `names` with their prototypes and the prototypes' getters `getters`. */
+const bufferBase = (names: readonly string[], getters: readonly string[]): readonly string[] => [
+  ...names.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
+  ...getters,
 ];
+/** (#7932) What a realm holding the buffers holds whatever the program reads. */
+const BUFFER_BASE = bufferBase(BUFFER_CONSTRUCTORS, BUFFER_GETTER_IDS);
+/**
+ * (#7932) A family of buffers: its constructors and prototypes with the prototypes' getters; its methods and statics as
+ * pinned. `creators`: each constructor with the contract that creates its objects. ToIndex and a view past its buffer
+ * throw the realm's RangeError.
+ */
+const bufferFamily = (
+  creators: Readonly<Record<string, string>>,
+  getters: readonly string[],
+  contracts: readonly string[],
+  base: readonly string[],
+): HeldFamily => ({
+  members: [...familyIntrinsics(Object.keys(creators)), ...getters],
+  contracts: new Set(contracts),
+  base,
+  pinned: pinnedMembers(
+    Object.entries(creators).map(([name, contract]) => ({
+      name,
+      creates: (use) => use.feature === contract,
+      always: [],
+    })),
+  ),
+  throws: ["%RangeError%"],
+});
 /**
  * (#8038) The generator family: the objects on every generator function's and generator object's chain, and
  * %GeneratorPrototype%'s methods.
@@ -536,18 +564,19 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       },
     ]),
   },
-  // (#7932) The buffer family: both constructors and prototypes with the prototypes' getters; DataView.prototype's
-  // accessors as pinned. ToIndex and a view past its buffer throw the realm's RangeError.
-  {
-    members: [...familyIntrinsics(BUFFER_CONSTRUCTORS), ...BUFFER_GETTER_IDS],
-    contracts: new Set(BUFFER_CONTRACTS),
-    base: BUFFER_BASE,
-    pinned: pinnedMembers([
-      { name: "ArrayBuffer", creates: (use) => use.feature === "js.object.create-array-buffer", always: [] },
-      { name: "DataView", creates: (use) => use.feature === "js.object.create-data-view", always: [] },
-    ]),
-    throws: ["%RangeError%"],
-  },
+  bufferFamily(
+    { ArrayBuffer: "js.object.create-array-buffer", DataView: "js.object.create-data-view" },
+    BUFFER_GETTER_IDS,
+    BUFFER_CONTRACTS,
+    BUFFER_BASE,
+  ),
+  // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
+  bufferFamily(
+    { SharedArrayBuffer: "js.object.create-shared-array-buffer" },
+    SHARED_BUFFER_GETTER_IDS,
+    SHARED_BUFFER_CONTRACTS,
+    [...BUFFER_BASE, ...bufferBase(SHARED_BUFFER_CONSTRUCTORS, SHARED_BUFFER_GETTER_IDS)],
+  ),
   // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone, and (#8136) the rows held
   // with it (%Intl%'s services with their getters).
   ...REALM_OBJECT_ROWS.map(({ name, id }): HeldFamily => {
