@@ -66,5 +66,15 @@ f1df84e337), head this change on #8441 at bea870be55: the 263 test262 files unde
 answers (151 pass, 104 compile errors, 8 fail on both). No test262 file waits for the two fixes; the three programs of
 the new test do.
 
+The change does not slow the test "Map and Set read the adder a subclass defines" of #8441, which had passed its limit
+of 240 s; those runs were long because of the machine's load. Measured 2026-12-22 back to back in one slot, #8441 at
+6479bf4f48 against this change on it, user and system time:
+
+|                                                        | #8441          | This change    |
+| ------------------------------------------------------ | -------------- | -------------- |
+| The test's program, compiled and run (two runs)        | 18.8 s, 18.1 s | 18.1 s, 17.0 s |
+| The test, the whole vitest process (one run each)      | 133.6 s        | 124.9 s        |
+| The same runs of the test, wall time by vitest's count | 110.0 s        | 111.4 s        |
+
 Not changed, each named at select or at run time: a proxy as parent, and a program that reads `new.target` beside a
 derived class.
