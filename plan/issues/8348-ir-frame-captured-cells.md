@@ -20,7 +20,7 @@ loc-budget-allow:
   - src/ir/from-ast.ts
   # 2026-12-22 (#8348, review): +5 lines in `lowerYield`, which coerced a closure operand to `externref` raw: the
   # frame refusal hid that until a closure could live in a generator body. It now takes the function-value
-  # conversion a store's operand takes (`dynamicStoreOperand`).
+  # conversion (`functionObjectDynamicValue`).
   - src/ir/builder.ts
   - src/ir/runtime/verify.ts
   - src/ir/core/nodes.ts
@@ -187,7 +187,7 @@ CI settings (`TEST262_COMPILER_PATH=ir`, standalone, honest oracle), pool 2.
 
 - `yield f` of a closure over a captured cell was a whole-program compile error (`coerce.to_externref of a value of
   type closure`): `lowerYield` coerced the operand raw, and on main the frame refusal stopped the body before the
-  legalization saw it. `lowerYield` now converts a closure as a store's operand is converted; the program is in the
+  legalization saw it. `lowerYield` now yields a closure as its function value (`functionObjectDynamicValue`); the program is in the
   test file, with the yielded function's identity.
 - The class generator method row this PR had removed from `tests/issue-8124-ir-generator-methods.test.ts` is back
   as a positive row here (an instance and a static method with an inner closure).
@@ -196,8 +196,11 @@ CI settings (`TEST262_COMPILER_PATH=ir`, standalone, honest oracle), pool 2.
   two functions, not a few lines.
 - The same class remains for one shape, and is not fixed here: `throw f` of a closure-typed local. In a generator
   whose body this change now admits it is a refusal of the program by name at compile time, where main had the
-  generator's abort body. A plain function with `throw f` does not compile on main either (`js.closure.call:1 needs
-  runtime function materialization`): the throw operand needs the function-value conversion on every path.
+  generator's abort body; a plain function with `throw f` does not compile on main either. PR 8412 (#8344, the ES5
+  lane) closes it for every function: its `lowerThrowStatement` throws a closure as its function value, by the
+  value's type, so the generator shape is covered. Both sites end in the same rule, `functionObjectDynamicValue`
+  (`functions/function-object-lowering.ts`): `lowerYield` calls it directly, as #8344's throw does. Once both are on
+  main, `lowerYield`'s test `type.kind === "closure"` should become #8344's predicate `isFunctionObjectValue`.
 
 ### Remaining
 

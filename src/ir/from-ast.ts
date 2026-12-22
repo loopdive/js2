@@ -10656,11 +10656,11 @@ function lowerYield(expr: ts.YieldExpression, cx: LowerCtx): IrValueId {
     : cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
   const type = cx.builder.typeOf(value);
   const native = asVal(type)?.kind;
-  // (#8348) A closure is yielded as the function value it is, as a store's operand is.
+  // (#8348) A closure is yielded as its function value: the coercion of the bare closure has no carrier kind.
   const boxed = irTypeIsBoolean(type)
     ? boxConcreteToDynamic(value, type, expr.expression!, cx)
     : type.kind === "closure"
-      ? functionObjects.dynamicStoreOperand(value, expr.expression!, functionObjectLoweringHost(cx), "yield")
+      ? functionObjects.functionObjectDynamicValue(value, expr.expression!, functionObjectLoweringHost(cx))
       : null;
   return cx.builder.emitGenYield(
     boxed ?? (native === "f64" || native === "i32" ? value : coerceIrValueToExternref(cx.builder, value)),
