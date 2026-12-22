@@ -606,9 +606,9 @@ export function programDynamicContracts(
   const globalEvalSources = new Set(literalCode.evalCalls.values());
   const literalFunctions = new Set(literalCode.functionSites.values());
   const entry = startupSources[0];
+  const soleScript = startupSources.length === 1 && sourceGoal(startupSources[0]!) === "script";
   const scriptReceiverWrites =
-    entry !== undefined &&
-    sourceGoal(entry) === "script" &&
+    soleScript &&
     !globalEvalSources.size &&
     !literalCode.isolatedEvalOwners?.size &&
     sourceFiles.every((source) => source === entry || literalFunctions.has(source));
@@ -619,10 +619,7 @@ export function programDynamicContracts(
     [...(literalCode.publishingEvalSources?.values() ?? [])].flatMap((names) => [...names]),
   );
   const propertyVars =
-    nativeDynamicLane(policy) &&
-    startupSources.length === 1 &&
-    sourceGoal(startupSources[0]!) === "script" &&
-    (onlyEntryAndGlobalEval || scriptReceiverWrites)
+    nativeDynamicLane(policy) && soleScript && (onlyEntryAndGlobalEval || scriptReceiverWrites)
       ? scriptVarProperties(
           checker,
           startupSources[0]!,
@@ -701,11 +698,12 @@ export function programDynamicContracts(
         : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
   );
   // Array.toString can call join, whose length and elements may themselves
-  // require ToPrimitive. Break that cycle with a lifted call even for a
-  // declaration-only entry. Other initializer-free programs still inline.
+  // require ToPrimitive, and (#8363) JSON.stringify's serializer re-enters
+  // itself for a nested container. Break those cycles with a lifted call even
+  // for a declaration-only entry. Other initializer-free programs still inline.
   const toPrimitiveOwner =
     (input.entrySource && identity.moduleInitUnitIdBySourceFile.get(input.entrySource)) ??
-    (objects.realmFamilies.has("array") ? conversionFallback : undefined);
+    (objects.realmFamilies.has("array") || objects.realmFamilies.has("json") ? conversionFallback : undefined);
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {
@@ -1020,7 +1018,7 @@ function inferredResult(checker: ts.TypeChecker, value: ts.Expression): ts.Type 
 
 /**
  * `node`'s value is its parent's (a parenthesis, a conditional's branch, a comma's result, since #7354 T an
- * operand of `||`/`&&`, which yields one of its operands): the parent's flow counts. A conditional's test has no
+ * operand of `||`/`&&`/`??`, which yields one of its operands): the parent's flow counts. A conditional's test has no
  * contextual type, so skipping it too loses no check.
  */
 function passedOn(node: ts.Expression): boolean {
@@ -1031,7 +1029,8 @@ function passedOn(node: ts.Expression): boolean {
   return (
     (operator === ts.SyntaxKind.CommaToken && parent.right === node) ||
     operator === ts.SyntaxKind.BarBarToken ||
-    operator === ts.SyntaxKind.AmpersandAmpersandToken
+    operator === ts.SyntaxKind.AmpersandAmpersandToken ||
+    operator === ts.SyntaxKind.QuestionQuestionToken
   );
 }
 
