@@ -25,6 +25,7 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
+import { computedReadKey } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import {
   holdsRegExpExec,
@@ -77,10 +78,7 @@ import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
   parseRegExpLiteralText(text).flags.includes("d") ? ["indices"] : [];
 
-/**
- * `node` spells a member the source calls or defines at that site, so reads no value there: the `m` of `x.m(…)`, of
- * `{ m: v }` or of `x.m = v`.
- */
+/** A direct member call or definition does not take the method as a value. */
 const isCalledOrDefinedMember = (node: ts.Node): boolean => {
   const access = node.parent;
   if (ts.isPropertyAssignment(access) || ts.isMethodDeclaration(access)) return access.name === node;
@@ -91,6 +89,34 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
     (ts.isBinaryExpression(site) && site.left === access && site.operatorToken.kind === ts.SyntaxKind.EqualsToken)
   );
 };
+
+/**
+ * A function name takes no method value. Keep the existing spelling-based
+ * reservation when a computed or reflective read can recover the same method.
+ * Defer the decision until all files and their realm families are known.
+ */
+function methodValueSurvey() {
+  const reads = new Set<string>();
+  const bindings = new Set<string>();
+  let reflective = false;
+  return {
+    note(node: ts.Identifier | ts.StringLiteralLike) {
+      const { text, parent } = node;
+      reflective ||= text === "Reflect" || text === DESCRIPTOR_READ || text === "getOwnPropertyDescriptors";
+      if (!VALUE_BUILTIN_NAMES.has(text) || isCalledOrDefinedMember(node)) return;
+      if ((ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent)) && parent.name === node)
+        bindings.add(text);
+      else reads.add(text);
+    },
+    reserve(values: Set<string>, families: ReadonlySet<RealmFamily>, indirect: boolean) {
+      if (indirect || reflective) for (const name of bindings) reads.add(name);
+      for (const name of reads) {
+        const owners = familiesOfMethodValue(name);
+        if (owners.length === 0 || owners.some((family) => families.has(family))) values.add(name);
+      }
+    },
+  };
+}
 
 /**
  * How a read of a wrapper constructor obtains a wrapper of it: (#7561) `new X(…)` and `X.prototype` do; (#8142) so
@@ -224,7 +250,8 @@ export function programObjects(
   let derivedClasses = false;
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
-  const gatedMethodValues = new Map<string, readonly RealmFamily[]>();
+  const methods = methodValueSurvey();
+  let computedRead = false;
   let globalObject = false;
   let argumentsObjects = false;
   const familyPrototypes = new Set<FamilyPrimitive>();
@@ -283,6 +310,7 @@ export function programObjects(
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
   const staticValues = new Set<string>();
   const visit = (node: ts.Node): void => {
+    computedRead ||= computedReadKey(node) !== undefined;
     argumentsObjects ||= materializesStableArguments(
       node,
       hasArgumentsFrame(node) && codeStrictness?.(node) !== undefined,
@@ -404,18 +432,11 @@ export function programObjects(
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
       namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
-      if (VALUE_BUILTIN_NAMES.has(node.text) && !valueOfPresenceKeys?.has(node) && !isCalledOrDefinedMember(node)) {
-        const families = familiesOfMethodValue(node.text);
-        if (families.length === 0) methodValues.add(node.text);
-        else gatedMethodValues.set(node.text, families);
-      }
+      if (!valueOfPresenceKeys?.has(node)) methods.note(node);
     }
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  // A program that names `Symbol` without holding the realm's refuses ToPrimitive of an object, which a detached
-  // concat's body needs. A read of the property alone still returns the builtin.
-  if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
   if (mathOwnProperties) realmFamilies.add("math");
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
   if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists
@@ -447,10 +468,10 @@ export function programObjects(
   // can also yield Object without an explicit escape of the global identifier.
   if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
     methodValues.add("Object");
-  // (#7709, #7933) A method name of a realm plain object or a keyed collection reads that method only where the
-  // program holds its family (`var log`).
-  for (const [name, families] of gatedMethodValues)
-    if (families.some((family) => realmFamilies.has(family))) methodValues.add(name);
+  methods.reserve(methodValues, realmFamilies, computedRead || withEnvironment);
+  // A program that names `Symbol` without holding the realm's refuses ToPrimitive of an object, which a detached
+  // concat's body needs. A read of the property alone still returns the builtin.
+  if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
   if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   // Indirect Object(value) takes an arbitrary primitive too.
