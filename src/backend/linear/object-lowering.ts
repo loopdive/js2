@@ -109,7 +109,8 @@ export class ObjectLowering {
         for (const field of [...this.#types.record(instr.type).fields].reverse()) this.popAs(stack, field.type);
         const primitive = this.#types.primitive(instr.type);
         const code = primitive ? PRIMITIVES[primitive].box() : [call(heap.record(instr.type))];
-        return this.#produce(stack, code, reference(instr.type));
+        this.#produce(stack, code, reference(instr.type));
+        break;
       }
       case "record.get": {
         const primitive = this.#types.primitive(instr.type);
@@ -118,77 +119,100 @@ export class ObjectLowering {
           this.#popAddress(stack);
           stack.emit(load(this.#field(instr)));
         }
-        return stack.push(this.#types.record(instr.type).fields[instr.field]!.type);
+        stack.push(this.#types.record(instr.type).fields[instr.field]!.type);
+        break;
       }
       case "record.set": {
         const { type } = this.#types.record(instr.type).fields[instr.field]!;
         this.popAs(stack, type);
         const record = this.#unboxBelow(stack);
         const trap = this.known(record).nonNull ? [] : this.#trapOnNullBelow(type);
-        return stack.emit([...trap, ...store(this.#field(instr))]);
+        stack.emit([...trap, ...store(this.#field(instr))]);
+        break;
       }
       case "sequence.new":
         for (const type of [I32, this.#element(instr.type)]) this.popAs(stack, type);
-        return this.#produce(stack, [call(heap.filled(instr.type))], reference(instr.type));
+        this.#produce(stack, [call(heap.filled(instr.type))], reference(instr.type));
+        break;
       case "sequence.new_default":
         this.popAs(stack, I32);
-        return this.#produce(stack, [call(heap.sequence(instr.type))], reference(instr.type));
+        this.#produce(stack, [call(heap.sequence(instr.type))], reference(instr.type));
+        break;
       case "sequence.new_fixed":
-        return this.#fixedSequence(instr.type, instr.length, stack);
+        this.#fixedSequence(instr.type, instr.length, stack);
+        break;
       case "sequence.get":
       case "sequence.get_unsigned":
-        return this.#readElement(instr.type, stack);
+        this.#readElement(instr.type, stack);
+        break;
       case "sequence.set":
-        return this.#writeElement(instr.type, stack);
+        this.#writeElement(instr.type, stack);
+        break;
       case "sequence.length": {
         const { typeIdx } = stack.peek().type as { typeIdx: number };
         this.#popAddress(stack);
-        return this.#produce(stack, load(this.#module.layouts.sequence(typeIdx).length), I32);
+        this.#produce(stack, load(this.#module.layouts.sequence(typeIdx).length), I32);
+        break;
       }
       case "sequence.copy":
         for (const type of [I32, I32]) this.popAs(stack, type);
         this.#unboxBelow(stack);
         this.popAs(stack, I32);
         this.#unboxBelow(stack);
-        return stack.emit([call(heap.copy(instr.to, instr.from))]);
+        stack.emit([call(heap.copy(instr.to, instr.from))]);
+        break;
       case "sequence.fill":
         for (const type of [I32, this.#element(instr.type), I32]) this.popAs(stack, type);
         this.#unboxBelow(stack);
-        return stack.emit([call(heap.fill(instr.type))]);
+        stack.emit([call(heap.fill(instr.type))]);
+        break;
       case "object.null":
-        return this.#null(instr.type === undefined ? OBJECT : { kind: "ref_null", typeIdx: instr.type }, stack);
+        this.#null(instr.type === undefined ? OBJECT : { kind: "ref_null", typeIdx: instr.type }, stack);
+        break;
       case "object.is_null":
-        return this.#testNull(stack);
+        this.#testNull(stack);
+        break;
       case "object.non_null": {
         const operand = stack.pop();
         const { type, of, known } = operand;
-        return this.#produce(stack, this.#trapOnNull(operand), withoutNull(type), {
+        this.#produce(stack, this.#trapOnNull(operand), withoutNull(type), {
           of,
           known: { ...known, nonNull: true },
         });
+        break;
       }
       case "object.same":
-        return this.#compare(stack);
+        this.#compare(stack);
+        break;
       case "object.is":
-        return this.#test(instr.type, stack);
+        this.#test(instr.type, stack);
+        break;
       case "object.as":
-        return this.#cast(instr.type, instr.nullable ?? false, stack);
+        this.#cast(instr.type, instr.nullable ?? false, stack);
+        break;
       case "value.null":
-        return this.#null(JS_VALUE, stack);
+        this.#null(JS_VALUE, stack);
+        break;
       case "value.to_object":
-        return this.#retype(JS_VALUE, OBJECT, stack);
+        this.#retype(JS_VALUE, OBJECT, stack);
+        break;
       case "value.from_object":
-        return this.#retype(OBJECT, JS_VALUE, stack);
+        this.#retype(OBJECT, JS_VALUE, stack);
+        break;
       case "integer.box":
         this.popAs(stack, I32);
-        return this.#produce(stack, boxInteger(), reference(SMALL_INTEGER));
+        this.#produce(stack, boxInteger(), reference(SMALL_INTEGER));
+        break;
       case "integer.unbox":
-        return this.#produce(stack, [...this.#trapOnNull(stack.pop()), ...unboxInteger()], I32);
+        this.#produce(stack, [...this.#trapOnNull(stack.pop()), ...unboxInteger()], I32);
+        break;
       case "function.null":
-        return this.#null({ kind: "funcref" }, stack);
+        this.#null({ kind: "funcref" }, stack);
+        break;
       case "function.value": {
         const { slot, type } = this.#module.functions.value(instr.function);
-        return this.#produce(stack, [i32(slot)], reference(type));
+        this.#produce(stack, [i32(slot)], reference(type));
+        break;
       }
     }
   }
@@ -256,7 +280,10 @@ export class ObjectLowering {
 
   #testNull(stack: OperandStack): void {
     const operand = stack.pop();
-    if (this.known(operand).nonNull) return this.#produce(stack, [op("drop"), i32(0)], I32);
+    if (this.known(operand).nonNull) {
+      this.#produce(stack, [op("drop"), i32(0)], I32);
+      return;
+    }
     const whenFalse = this.#facts(operand, { nonNull: true });
     this.#produce(stack, this.#isNull(operand.type), I32, { outcome: { whenTrue: [], whenFalse } });
   }
@@ -273,7 +300,10 @@ export class ObjectLowering {
     const operand = stack.pop();
     const { nonNull } = this.known(operand);
     const proven = this.#isProven(operand, type);
-    if (proven && nonNull) return this.#produce(stack, [op("drop"), i32(1)], I32);
+    if (proven && nonNull) {
+      this.#produce(stack, [op("drop"), i32(1)], I32);
+      return;
+    }
     this.#convertTested(operand, type);
     const test = proven ? [...this.#isNull(operand.type), op("i32.eqz")] : this.#isOf(operand.type, type);
     const whenTrue = this.#facts(operand, { nonNull: true, type: proven ? undefined : type });
