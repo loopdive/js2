@@ -69,6 +69,7 @@ import {
 } from "./dynamic-function-operations.js";
 import {
   dynamicHasProperty,
+  dynamicIsObject,
   dynamicWithBinding,
   dynamicObjectStatic,
   dynamicPropertyKey,
@@ -110,6 +111,7 @@ import { classHeritageAlgorithm, derivedResult, superConstruct } from "./dynamic
 import {
   CLASS_HERITAGE_HELPER,
   DERIVED_RESULT_HELPER,
+  IS_OBJECT_HELPER,
   KEY_FUNCTION_NAME_HELPER,
   PROPERTY_KEY_HELPER,
   SUPER_CONSTRUCT_HELPER,
@@ -231,6 +233,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
   [SUPER_CONSTRUCT_HELPER, superConstruct],
   [DERIVED_RESULT_HELPER, derivedResult],
+  [IS_OBJECT_HELPER, dynamicIsObject],
   [ARRAY_TO_STRING_HELPER, sharedArrayToString],
   [ARRAY_TO_LOCALE_STRING_HELPER, sharedArrayToLocaleString],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],

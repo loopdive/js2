@@ -34,8 +34,10 @@ import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js"
 import { emitComputedElementKey, emitPropertyKey } from "../objects/element-key.js";
 import { emitRecord, setRecordSlot } from "../objects/realm-record.js";
 import { runInitializer } from "./class-initializers.js";
+import { classRecordContract, holdsClassRecord } from "./class-record.js";
 import { classHeritage, derivedConstructorContract, isDerivedConstructor } from "./derived-constructors.js";
-import { evaluatedFieldKey, evaluatedKey, evaluatesFieldKeys, isStaticElement } from "../../shared/class-syntax.js";
+import { emitPrivateBrands, privateMethodSlot } from "./private-elements.js";
+import { evaluatedFieldKey, evaluatedKey, isPrivateMethod, isStaticElement } from "../../shared/class-syntax.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 const BOOLEAN = irVal({ kind: "i32", boolean: true });
@@ -74,6 +76,7 @@ export function classMemberContract(member: ClassMemberDeclaration, lane: boolea
     returnType: result ? DYNAMIC : null,
     ...newTargetContract(member, lane),
     ...derivedConstructorContract(member),
+    ...classRecordContract(member, lane),
     ...(generator && { leadingFunctionObject: true as const }),
   };
 }
@@ -98,9 +101,10 @@ export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHo
  * derived constructor's `super` reads) and the checks and links of its heritage (`__ir_class_heritage`): its
  * `prototype`'s and its constructor's [[Prototype]]; then each method and accessor in source order, on its
  * `prototype` or, when static, on the constructor itself (§15.7.14 steps 8, 13 and 29, ClassElementEvaluation of each
- * element). (#8356) A field's computed key is evaluated in that order too and kept in the class's record, a fresh one
- * for each evaluation of the class, which its function object holds for the constructions. (#8336) The static
- * initializer unit defines the static fields after every element (step 31), once `initializeBinding` has initialized
+ * element). (#8356) A field's computed key is evaluated in that order too and kept in the class's record
+ * (`class-record.ts`), a fresh one for each evaluation of the class; (#8385) so is the function object of a private
+ * method or accessor, which is no property of either home. (#8336) The static
+ * initializer unit defines the static elements after every element (step 31), once `initializeBinding` has initialized
  * the class's name binding, which an initializer may read (step 27).
  */
 export function emitClassValue(
@@ -114,9 +118,10 @@ export function emitClassValue(
   const heritageExpression = classHeritage(node);
   const heritage = heritageExpression && cx.lowerDynamic(heritageExpression);
   const unit = unitOf(node);
-  const record = evaluatesFieldKeys(node) ? emitRecord(b) : undefined;
+  const record = holdsClassRecord(node) ? emitRecord(b) : undefined;
   const classValue = emitSourceCallableObject(cx, unit, name, { heritage, record });
-  const elements = node.members.filter(isClassElement);
+  if (record !== undefined) emitPrivateBrands(b, node, record);
+  const elements = node.members.filter(isClassElement).filter((member) => !isPrivateMethod(member));
   // A value id of 0 is a value: the first one a module-init chunk makes.
   const derived = heritage !== undefined;
   const homes = {
@@ -135,10 +140,17 @@ export function emitClassValue(
     if (fieldKey && record !== undefined)
       setRecordSlot(b, record, fieldKeySlot(node, member), emitPropertyKey(cx, fieldKey));
     if (!isClassElement(member)) continue;
+    const memberUnit = unitOf(member);
+    const functionObject = (functionName?: IrValueId) =>
+      emitSourceCallableObject(cx, memberUnit, functionName, memberUnit.contract.leadingClassRecord && { record });
+    if (record !== undefined && isPrivateMethod(member)) {
+      setRecordSlot(b, record, privateMethodSlot(member), functionObject());
+      continue;
+    }
     const home = homes[isStaticElement(member) ? "constructor" : "prototype"]!;
     const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
     const key = elementKey(cx, member);
-    const callable = emitSourceCallableObject(cx, unitOf(member), key.functionName);
+    const callable = functionObject(key.functionName);
     defineElement(b, home, key.value, { field, value: callable, enumerable: false });
   }
   initializeBinding?.(classValue);

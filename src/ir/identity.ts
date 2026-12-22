@@ -26,7 +26,7 @@ export type {
 
 import { ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
-import { classFields, isStaticElement, type ClassPlacement } from "../shared/class-syntax.js";
+import { runsInitializer, isStaticElement, type ClassPlacement } from "../shared/class-syntax.js";
 import {
   createDerivedIrUnitId,
   createIrBindingId,
@@ -1070,7 +1070,7 @@ class SourceInventoryBuilder {
       !!this.options.classInitializerUnits &&
       (topLevelDeclaration || (directNestedClass && ts.isClassExpression(node)));
     const initializerUnit = (placement: ClassPlacement): IrUnitId | undefined => {
-      if (!initializerUnits || classFields(node, placement).length === 0) return undefined;
+      if (!initializerUnits || !runsInitializer(node, placement)) return undefined;
       const name = `${displayName}.<${placement}-initializer>`;
       return this.addTerminalUnit(
         `class-${placement}-initializer`,

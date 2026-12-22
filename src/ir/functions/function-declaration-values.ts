@@ -293,7 +293,7 @@ export interface SourceCallableUnit {
 /** The part of a unit's direct-call signature a function object's trampoline calls it with. */
 type UnitContract = Pick<
   IrDirectCallSignature,
-  "params" | "returnType" | "leadingNewTarget" | "leadingFunctionObject" | "leadingDerivedFrame"
+  "params" | "returnType" | "leadingNewTarget" | "leadingFunctionObject" | "leadingDerivedFrame" | "leadingClassRecord"
 >;
 const NO_UNIT: UnitContract = Object.freeze({ params: [], returnType: null });
 
@@ -471,7 +471,10 @@ export function emitFunctionDeclarationValues(
   for (const value of values) cx.builder.emitGlobalSet(value.home.globalRef, emitSourceCallableObject(cx, value));
 }
 
-/** What a class's function object captures: (#8167) a derived class's heritage and (#8356) the class's record. */
+/**
+ * What a class's function object captures: (#8167) a derived class's heritage and (#8356) the class's record; (#8385) a
+ * member's, the record where its unit takes it.
+ */
 interface ClassCaptures {
   readonly heritage?: IrValueId;
   readonly record?: IrValueId;
@@ -516,7 +519,7 @@ export function dynamicFunctionObject(
  * `(__self, ...args) => carrier(unit(...args))`: a derived function of the lowering unit. (#7844) A class's trampoline,
  * and an observer declaration's, first takes [[Construct]]'s record (`takeNewTarget`): a class throws without one
  * (`throwUnlessConstructed`), and a unit that leads with `new.target` receives it. (#8124) A unit that leads with its
- * function object (a generator method) receives `__self`. (#8167) A derived class's runs its [[Construct]] over the
+ * function object (a generator method) receives `__self`; (#8385) one that leads with its class's record, its capture. (#8167) A derived class's runs its [[Construct]] over the
  * heritage it holds (`derived-constructors.ts`). (#8336) As a class's [[Construct]] it runs the instance initializer
  * unit too: on a base class's receiver before the constructor's code, on the answer of an implicit constructor's
  * `super(...args)`; an explicit derived constructor runs it itself (`derivedSuperCall`).
@@ -546,15 +549,20 @@ function liftTrampoline(
       return [instance];
     }
     const target = irUnitFuncRef({ unitId: value.unit.id, name: value.unit.name });
-    const call = (leading: readonly IrValueId[]) =>
-      intoCarrier(builder, builder.emitCall(target, [...leading, ...args], contract.returnType), contract.returnType);
-    if (heritage !== undefined) return [derivedConstruction(builder, heritage, record, call)];
-    const leading = contract.leadingNewTarget
-      ? [newTarget!]
-      : contract.leadingFunctionObject
-        ? [dynamicFunctionObject(builder, self!, signature)]
-        : [];
-    return [call(leading)];
+    const call = (environment: readonly IrValueId[]) => {
+      const leading = [
+        ...environment,
+        ...(contract.leadingClassRecord ? [record!] : []),
+        ...(contract.leadingFunctionObject ? [dynamicFunctionObject(builder, self!, signature)] : []),
+      ];
+      return intoCarrier(
+        builder,
+        builder.emitCall(target, [...leading, ...args], contract.returnType),
+        contract.returnType,
+      );
+    };
+    if (heritage !== undefined) return [derivedConstruction(builder, heritage, call)];
+    return [call(contract.leadingNewTarget ? [newTarget!] : [])];
   };
   return liftFunction(
     cx,

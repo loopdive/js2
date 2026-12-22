@@ -259,6 +259,8 @@ export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
 export const CLASS_HERITAGE_HELPER = "__ir_class_heritage";
 export const SUPER_CONSTRUCT_HELPER = "__ir_super_construct";
 export const DERIVED_RESULT_HELPER = "__ir_derived_result";
+/** (#8385) The front end's helper symbol for `Type(value) is Object`, a Boolean (`#x in value`, `private-elements.ts`). */
+export const IS_OBJECT_HELPER = "__ir_is_object";
 
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;

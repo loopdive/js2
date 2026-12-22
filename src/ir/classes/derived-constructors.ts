@@ -29,9 +29,9 @@ import {
 import { throwRealmError } from "../functions/function-object-lowering.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { evaluatesFieldKeys } from "../../shared/class-syntax.js";
 import { emitRecord, recordSlot, setRecordSlot } from "../objects/realm-record.js";
 import { runInitializer } from "./class-initializers.js";
+import { CLASS_RECORD } from "./class-record.js";
 import type { ClassValueResolver } from "./class-values.js";
 import { DERIVED_RESULT_HELPER, SUPER_CONSTRUCT_HELPER } from "../program/dynamic-realm-calls.js";
 
@@ -41,13 +41,12 @@ const NUMBER = irVal({ kind: "f64" });
 
 /**
  * The scope names of a derived constructor's frame: its heritage, the object `new` made, and the record of its `this`
- * binding (`realm-record.ts`), in whose other slot (#8356) the trampoline leaves the class's record.
+ * binding (`realm-record.ts`).
  */
 const HERITAGE = "super";
 const NEW_OBJECT = "super.object";
 const THIS_RECORD = "super.this";
 const THIS_SLOT = "this";
-const CLASS_RECORD_SLOT = "class";
 
 /** The expression of a class's `extends` clause, `null` included; none for a base class. */
 export function classHeritage(node: ts.ClassLikeDeclaration): ts.Expression | undefined {
@@ -121,12 +120,8 @@ export function derivedSuperCall(
   const bound = recordSlot(builder, record, THIS_SLOT);
   throwReferenceErrorIf(builder, bound, "bound", "Super constructor may only be called once");
   setRecordSlot(builder, record, THIS_SLOT, value);
-  const node = ts.findAncestor(expr, ts.isClassLike)!;
-  const initializer = resolver!.sourceCallableUnit!(node).initializers?.instance;
-  if (initializer) {
-    const classRecord = evaluatesFieldKeys(node) ? recordSlot(builder, record, CLASS_RECORD_SLOT) : undefined;
-    runInitializer(builder, initializer, value, classRecord);
-  }
+  const initializer = resolver!.sourceCallableUnit!(ts.findAncestor(expr, ts.isClassLike)!).initializers?.instance;
+  if (initializer) runInitializer(builder, initializer, value, scope.get(CLASS_RECORD)?.value);
   return value;
 }
 
@@ -137,12 +132,10 @@ export function derivedSuperCall(
 export function derivedConstruction(
   builder: IrFunctionBuilder,
   heritage: IrValueId,
-  classRecord: IrValueId | undefined,
   call: (frame: readonly IrValueId[]) => IrValueId,
 ): IrValueId {
   const object = builder.emitDynCurrentThis(true);
   const record = emitRecord(builder);
-  if (classRecord !== undefined) setRecordSlot(builder, record, CLASS_RECORD_SLOT, classRecord);
   const result = call([heritage, object, record]);
   const checked = builder.emitCall(irRuntimeFuncRef(DERIVED_RESULT_HELPER), [result], DYNAMIC)!;
   return builder.emitIfElseValue(

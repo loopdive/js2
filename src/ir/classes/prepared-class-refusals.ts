@@ -7,7 +7,7 @@
  * - (#7840) A class takes part in the value path when it has member units, a read of its binding, or is an expression.
  *   Such a class is refused when it is not a top-level declaration or a top-level or self-contained expression in a program's
  *   only source (#7842), off the standalone native lane, or for a member the path does not make yet: (#8336) a field
- *   `fieldRefusal` names, a static block, a private name, an async method, or a static method named `constructor`. A
+ *   `fieldRefusal` names, a static block, a private field, an async method, or a static method named `constructor`. A
  *   read of its binding must follow the class statement (its TDZ, #7842), and nothing may write it.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
@@ -31,6 +31,7 @@ import {
   isErasedField,
   isStaticElement,
 } from "../../shared/class-syntax.js";
+import { refersToPrivateName } from "../../shared/private-names.js";
 import type { IrClassId } from "../identity.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
@@ -229,11 +230,12 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
       ts.getCombinedModifierFlags(parameter) & ts.ModifierFlags.ParameterPropertyModifier;
     if (member.parameters.some(isParameterProperty)) return "a parameter property";
   } else {
-    if (ts.isPrivateIdentifier(member.name)) return "a private name";
     if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Async) return "an async method";
     // (#8159) The inventory owns a function made in a computed key by the class, which is no unit to lift it in.
     if (evaluatedKey(member.name) && holds(member.name, ts.isFunctionLike))
       return "a computed key that makes a function";
+    // (#8385) The class's record, which a private name is read from, is no binding of the code that evaluates a key.
+    if (evaluatedKey(member.name) && refersToPrivateName(member.name)) return "a private name in a computed key";
   }
   return bodyRefusal(member);
 }
@@ -247,6 +249,7 @@ function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
   if (ts.isPrivateIdentifier(field.name)) return "a private name";
   if (ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Accessor) return "an auto-accessor";
   if (evaluatedKey(field.name) && holds(field.name, ts.isFunctionLike)) return "a computed key that makes a function";
+  if (evaluatedKey(field.name) && refersToPrivateName(field.name)) return "a private name in a computed key";
   if (!field.initializer) return undefined;
   if (anyNode(field.initializer, (node) => node.kind === ts.SyntaxKind.SuperKeyword))
     return "a `super` reference in a field initializer";

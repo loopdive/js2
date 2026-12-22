@@ -31,6 +31,7 @@ import { irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { demoteToLegacy, IrInvariantError } from "../outcomes.js";
 import { classInitializerParameters, type ClassInitializer } from "../classes/class-initializers.js";
+import { classRecordParameter, takesClassRecord } from "../classes/class-record.js";
 import { derivedFrameParameters, derivedThisRecord, derivedThisRead } from "../classes/derived-constructors.js";
 
 interface LocalThis {
@@ -81,7 +82,8 @@ export function newTargetContract(fn: ts.Node, lane: boolean): { readonly leadin
 /**
  * A unit's leading environment parameters, which come first, before any other: the scope entries that bind them, which
  * a function's scope starts with. (#7844) Its `new.target`, where it has one; (#8167) a derived constructor's frame;
- * (#8336) an initializer unit's receiver and evaluated keys.
+ * (#8336) an initializer unit's receiver and its class's record; (#8385) any other unit's class record, where it takes
+ * one.
  */
 export function leadingEnvironment(
   fn: ts.Node,
@@ -89,15 +91,17 @@ export function leadingEnvironment(
   builder: IrFunctionBuilder,
   derivedFrame: boolean,
 ): readonly (readonly [string, LocalThis])[] {
+  const lane = onPreparedDynamicLane(resolver);
   const newTarget = (): LocalThis => ({
     kind: "local",
     value: builder.addParam("__new_target", irDynamic()),
     type: irDynamic(),
   });
   return [
-    ...(newTargetParameter(fn, onPreparedDynamicLane(resolver)) ? [[NEW_TARGET, newTarget()] as const] : []),
+    ...(newTargetParameter(fn, lane) ? [[NEW_TARGET, newTarget()] as const] : []),
     ...(derivedFrame ? derivedFrameParameters(builder) : []),
     ...(classInitializer ? classInitializerParameters(classInitializer, builder) : []),
+    ...(takesClassRecord(fn, lane) ? [classRecordParameter(builder)] : []),
   ];
 }
 

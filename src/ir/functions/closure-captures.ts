@@ -8,8 +8,10 @@ import {
   isNonReferenceName,
   varDeclaratorWrittenNames,
 } from "../../shared/binding-writes.js";
+import { isPrivateNameReference } from "../../shared/private-names.js";
 import { collectPatternBindingNames } from "../analysis/ast-scope.js";
 import type { IrFunctionBuilder } from "../builder.js";
+import { CLASS_RECORD } from "../classes/class-record.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { asVal, irVal, irDynamic, type IrType, type IrValueId } from "../nodes.js";
@@ -183,7 +185,10 @@ function declaredInside(declaration: ts.Node, fn: CapturingFunction): boolean {
   return false;
 }
 
-/** Names read or written outside the closure, including those its descendants need. */
+/**
+ * Names read or written outside the closure, including those its descendants need. (#8385) A reference to a private name
+ * reads its class's record.
+ */
 export function collectFreeBindings(
   roots: readonly ts.Node[],
   fn: CapturingFunction,
@@ -192,6 +197,7 @@ export function collectFreeBindings(
   const referenced = new Set<string>();
   const written = new Set<string>();
   const visit = (node: ts.Node, nested: boolean): void => {
+    if (isPrivateNameReference(node)) referenced.add(CLASS_RECORD);
     if (ts.isIdentifier(node) && !isNonReferenceName(node)) {
       const symbol = checker && identifierValueSymbol(checker, node);
       const lexical = ts.SymbolFlags.Variable | ts.SymbolFlags.Function | ts.SymbolFlags.Class;

@@ -43,6 +43,32 @@ export function classFields(node: ts.ClassLikeDeclaration, placement?: ClassPlac
   );
 }
 
+/** A private method or accessor: `#m() {}`, `get #x() {}`, `set #x(v) {}`, static or not. */
+export type PrivateMethodDeclaration = (ts.MethodDeclaration | ts.AccessorDeclaration) & {
+  readonly name: ts.PrivateIdentifier;
+};
+
+export const isPrivateMethod = (member: ts.ClassElement): member is PrivateMethodDeclaration =>
+  (ts.isMethodDeclaration(member) || ts.isAccessor(member)) &&
+  ts.isPrivateIdentifier(member.name) &&
+  member.body !== undefined;
+
+/** The private methods and accessors of a class, in order: at `placement`, what the brand of that placement stands for. */
+export const privateMethods = (
+  node: ts.ClassLikeDeclaration,
+  placement?: ClassPlacement,
+): readonly PrivateMethodDeclaration[] =>
+  node.members
+    .filter(isPrivateMethod)
+    .filter((member) => placement === undefined || isStaticElement(member) === (placement === "static"));
+
+/**
+ * (#8336) Whether a class has an initializer unit of `placement`: one that defines its fields and (#8385) adds its
+ * private methods and accessors.
+ */
+export const runsInitializer = (node: ts.ClassLikeDeclaration, placement?: ClassPlacement): boolean =>
+  classFields(node, placement).length > 0 || privateMethods(node, placement).length > 0;
+
 /**
  * The expression a computed key evaluates; none for a key that evaluates nothing: a name, or a computed string or
  * numeric literal. Syntactic on purpose: `[('x')]` and `[-1]` are evaluated as any other expression.

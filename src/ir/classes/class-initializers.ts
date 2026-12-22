@@ -1,14 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8336) The initializer units of a class value on the Prepared path: the code that defines its fields
- * (ClassFieldDefinitionEvaluation, §15.7.10, and DefineField, §7.3.32), one unit for the instance fields and one for
- * the static ones (`class-instance-initializer`, `class-static-initializer`), made only where a class has them.
+ * (#8336) The initializer units of a class value on the Prepared path: the code that adds its
+ * private methods and accessors (#8385, `private-elements.ts`) and defines its fields (ClassFieldDefinitionEvaluation,
+ * §15.7.10, and DefineField, §7.3.32), one unit for the instance elements and one for the static ones
+ * (`class-instance-initializer`, `class-static-initializer`), made only where a class has them.
  *
  * An initializer is a method of its own: its scope is the class's, with a `this` and nothing of the constructor's, and
  * it is strict as all class code. So a unit is lowered from a synthetic function without a statement (`makeUnitSynthetic`)
  * and takes the object it defines the fields of as `this`. (#8356) A field's computed key is evaluated and converted
- * once, by the class's definition, which keeps it in the class's record (`emitClassValue`); the units of such a class
- * take that record too.
+ * once, by the class's definition, which keeps it in the class's record (`class-record.ts`); the units of a class with a
+ * record take it too.
  *
  * - The static unit runs at the end of the class's definition (§15.7.14 step 31, `class-values.ts`).
  * - The instance unit is InitializeInstanceElements (§7.3.34). A base class's [[Construct]] runs it before the
@@ -24,7 +25,7 @@ import {
   classFields,
   classInitializerPlacement,
   evaluatedKey,
-  evaluatesFieldKeys,
+  privateMethods,
   type ClassPlacement,
 } from "../../shared/class-syntax.js";
 import type { IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
@@ -37,8 +38,10 @@ import { elementKeyFunctionName } from "../objects/element-key.js";
 import { recordSlot } from "../objects/realm-record.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
+import { CLASS_RECORD, holdsClassRecord } from "./class-record.js";
 import { defineElement, fieldKeySlot, literalNameKey } from "./class-values.js";
 import { classHeritage, type FrameScope } from "./derived-constructors.js";
+import { addPrivateMethods } from "./private-elements.js";
 
 /** Which initializer unit a body is lowered for. */
 export interface ClassInitializer {
@@ -57,7 +60,7 @@ export function classInitializerOf(
 
 /** The scope names of an initializer unit's parameters: the receiver, and the class's record where it has one. */
 const parameterNames = ({ node }: ClassInitializer): readonly string[] =>
-  evaluatesFieldKeys(node) ? ["this", CLASS_RECORD] : ["this"];
+  holdsClassRecord(node) ? ["this", CLASS_RECORD] : ["this"];
 
 /** Run a class's initializer unit on `receiver`, with the class's record where it has one. */
 export const runInitializer = (
@@ -66,9 +69,6 @@ export const runInitializer = (
   receiver: IrValueId,
   classRecord: IrValueId | undefined,
 ) => builder.emitCall(unit, classRecord === undefined ? [receiver] : [receiver, classRecord], null);
-
-/** No identifier, so no source name reads it. */
-const CLASS_RECORD = "class.record";
 
 /** An initializer unit's contract: its parameters, and no result. */
 export function classInitializerContract(initializer: ClassInitializer): IrDirectCallSignature {
@@ -87,7 +87,10 @@ export function classInitializerParameters(initializer: ClassInitializer, builde
   });
 }
 
-/** An initializer unit's body: DefineField of each of its fields on the receiver, in order. */
+/**
+ * An initializer unit's body: (#8385) PrivateMethodOrAccessorAdd of its placement's private methods and accessors, then
+ * DefineField of each of its fields, on the receiver, in order.
+ */
 export function emitClassInitializer(
   b: IrFunctionBuilder,
   { node, placement }: ClassInitializer,
@@ -95,6 +98,7 @@ export function emitClassInitializer(
   /** The initializer's value; an anonymous function whose key was evaluated takes `functionName`. */
   initializerValue: (initializer: ts.Expression, functionName: IrValueId | undefined) => IrValueId,
 ): void {
+  if (privateMethods(node, placement).length > 0) addPrivateMethods(b, scope, placement);
   const home = b.emitCoerceToExternref(scope.get("this")!.value!);
   // A derived class's `this` is any object its base constructor returns; a base class's is the one [[Construct]] made.
   const homeKind = placement === "instance" && classHeritage(node) ? "any" : "ordinary";
