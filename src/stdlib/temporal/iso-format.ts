@@ -1,0 +1,64 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #8375 — formatting times as ISO 8601 strings.
+import type { TimeRecord } from "./time-record.js";
+import type { TimeUnit } from "./units.js";
+
+/**
+ * Digits after the decimal separator of the seconds, or one of the two constants below. These are numbers because the
+ * Prepared path refuses a function that returns a number or a string.
+ */
+export type SecondsPrecision = number;
+/** The precision ~auto~: as many digits as needed. */
+export const AUTO_PRECISION = -1;
+/** The precision ~minute~: no seconds. */
+export const MINUTE_PRECISION = -2;
+
+export interface SecondsStringPrecision {
+  readonly precision: SecondsPrecision;
+  readonly unit: TimeUnit;
+  readonly increment: number;
+}
+
+/** ToSecondsStringPrecisionRecord. */
+export function toSecondsStringPrecisionRecord(
+  smallestUnit: TimeUnit | undefined,
+  fractionalDigitCount: SecondsPrecision,
+): SecondsStringPrecision {
+  if (smallestUnit === "minute") return { precision: MINUTE_PRECISION, unit: "minute", increment: 1 };
+  if (smallestUnit === "second") return { precision: 0, unit: "second", increment: 1 };
+  if (smallestUnit === "millisecond") return { precision: 3, unit: "millisecond", increment: 1 };
+  if (smallestUnit === "microsecond") return { precision: 6, unit: "microsecond", increment: 1 };
+  if (smallestUnit === "nanosecond") return { precision: 9, unit: "nanosecond", increment: 1 };
+  const precision = fractionalDigitCount;
+  if (precision === AUTO_PRECISION) return { precision, unit: "nanosecond", increment: 1 };
+  if (precision === 0) return { precision, unit: "second", increment: 1 };
+  if (precision <= 3) return { precision, unit: "millisecond", increment: 10 ** (3 - precision) };
+  if (precision <= 6) return { precision, unit: "microsecond", increment: 10 ** (6 - precision) };
+  return { precision, unit: "nanosecond", increment: 10 ** (9 - precision) };
+}
+
+/** ToZeroPaddedDecimalString. */
+function toZeroPaddedDecimalString(value: number, minimumLength: number): string {
+  let digits = String(value);
+  while (digits.length < minimumLength) digits = "0" + digits;
+  return digits;
+}
+
+/** FormatFractionalSeconds. */
+function formatFractionalSeconds(subSecondNanoseconds: number, precision: SecondsPrecision): string {
+  if (precision === 0 || (precision === AUTO_PRECISION && subSecondNanoseconds === 0)) return "";
+  const digits = toZeroPaddedDecimalString(subSecondNanoseconds, 9);
+  let length = precision === AUTO_PRECISION ? 9 : precision;
+  if (precision === AUTO_PRECISION) while (digits[length - 1] === "0") length--;
+  return "." + digits.slice(0, length);
+}
+
+/** TimeRecordToString, with FormatTimeString in it. */
+export function timeRecordToString(time: TimeRecord, precision: SecondsPrecision): string {
+  const minutes = toZeroPaddedDecimalString(time.hour, 2) + ":" + toZeroPaddedDecimalString(time.minute, 2);
+  if (precision === MINUTE_PRECISION) return minutes;
+  const subSecondNanoseconds = time.millisecond * 1e6 + time.microsecond * 1e3 + time.nanosecond;
+  const seconds = toZeroPaddedDecimalString(time.second, 2);
+  return minutes + ":" + seconds + formatFractionalSeconds(subSecondNanoseconds, precision);
+}

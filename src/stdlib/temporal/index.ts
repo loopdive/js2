@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #8375 — the namespace object Temporal, with the types that exist so far.
+import { Duration } from "./duration.js";
+import { PlainDateTime } from "./plain-date-time.js";
+import { PlainTime } from "./plain-time.js";
+import { ZonedDateTime } from "./zoned-date-time.js";
+
+/** @@toStringTag of a prototype or of the namespace object. */
+function defineToStringTag(target: object, tag: string): void {
+  Object.defineProperty(target, Symbol.toStringTag, { value: tag, configurable: true });
+}
+
+export const Temporal: object = {};
+
+function defineType(name: string, type: { readonly prototype: object }): void {
+  defineToStringTag(type.prototype, `Temporal.${name}`);
+  Object.defineProperty(Temporal, name, { value: type, writable: true, configurable: true });
+}
+
+defineToStringTag(Temporal, "Temporal");
+defineType("Duration", Duration);
+defineType("PlainDateTime", PlainDateTime);
+defineType("PlainTime", PlainTime);
+defineType("ZonedDateTime", ZonedDateTime);
