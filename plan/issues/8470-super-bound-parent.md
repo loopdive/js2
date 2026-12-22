@@ -1,0 +1,70 @@
+---
+id: 8470
+title: "Prepared IR path: `super(…)` calls a parent made with `bind` instead of constructing it"
+status: done
+assignee: ttraenkler/claude-ir-8470-super-construct
+created: 2026-12-22
+updated: 2026-12-22
+completed: 2026-12-22
+priority: medium
+horizon: s
+feasibility: medium
+reasoning_effort: high
+task_type: bugfix
+area: ir
+goal: ir-full-coverage
+sprint: current
+parent: 7838
+depends_on: [8441]
+related: [8167, 8337, 8471]
+---
+
+# #8470 — Prepared IR path: `super(…)` calls a parent made with `bind` instead of constructing it
+
+## Problem
+
+`superConstruct` (`src/ir/program/dynamic-class-heritage.ts`) takes a bound function for a source function, since both
+have a source closure's layout, and calls it. Its bound `this` then receives the parent's writes. Found in the review
+of PR 8484 (2026-12-22, head 474d83a909, standalone Prepared path):
+
+```js
+var t = {};
+function Q(a, b) { this.s = a + "/" + b; }
+var X = Q.bind(t, "b");
+X.prototype = {};
+class B extends X { constructor(...a) { super(...a); } }
+new B("c").s; // node: "b/c"; Prepared: undefined, and t.s is "b/c"
+```
+
+With a bound class as the parent it throws a TypeError where node constructs. Older than #8337; the spread plays no
+part.
+
+## Implementation Plan
+
+#8471 has the same cause: `superConstruct` (`src/ir/program/dynamic-class-heritage.ts`) holds a second, simpler copy of
+`new`'s construction of a source function. The copy goes; both answers follow from that, so both land together.
+
+1. **`superConstruct`** constructs a source parent with `ordinaryConstruct`, whose `readPrototype` parameter answers
+   new.target's `prototype`: the [[Prototype]] of the object the derived class's own [[Construct]] made. That object is
+   only read for this. Each `super(…)` so makes its own object (#8471).
+2. **A bound parent** is walked to its target by `unwrapConstructor` (`dynamic-bound-construction.ts`), as for `new` and
+   `Reflect.construct`, with the bound arguments first (§10.4.1.2). Its `newTarget` becomes optional: new.target is the
+   derived class there, never the bound function. Only a program that holds `bind` gets the walk.
+3. **A built-in parent** (`dynamic-builtin-super.ts`, #8441) takes that prototype in place of the shared object, from
+   which each arm read it; `Object` makes an ordinary object from it.
+
+**Code quality acceptance.** No new module and no new helper; the copied construction is deleted.
+
+**Correctness acceptance.** `tests/issue-8470-super-construct.test.ts` agrees with node; the tests of #8167, #8441 and
+#7560 keep their answers; no pass lost in the files with a derived class.
+
+## Result
+
+Measured 2026-12-22, standalone, `TEST262_COMPILER_PATH=ir`, base 283b04e81b (#8441 at 12d272963c with main
+f1df84e337), head this change on #8441 at bea870be55: the 263 test262 files under `class/subclass`, `class/subclass-builtins`,
+`class/definition`, `expressions/super` and `Reflect/construct` that hold a derived class or `super(…)` keep their
+answers (151 pass, 104 compile errors, 8 fail on both). No test262 file waits for the two fixes; the three programs of
+the new test do.
+
+Not changed, each named at select or at run time: a proxy as parent, and a program that reads `new.target` beside a
+derived class.

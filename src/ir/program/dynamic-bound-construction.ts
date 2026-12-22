@@ -7,12 +7,13 @@ import { argumentOf, closureCall } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
 /** §10.4.1.2. A bound target always predates its wrapper. Walk that finite chain
- * without calling user code. IsConstructor only needs the final target. */
+ * without calling user code. IsConstructor only needs the final target, and (#8470) `super(…)` no newTarget, which is
+ * never the bound function there. */
 export function unwrapConstructor(
   b: FunctionOperationBuilders,
   instr: IrInstr,
   fn: IrValueId,
-  call?: { list: IrValueId; newTarget: IrValueId },
+  call?: { list: IrValueId; newTarget?: IrValueId },
 ) {
   const init: IrInstr[] = [],
     body: IrInstr[] = [],
@@ -38,15 +39,11 @@ export function unwrapConstructor(
     ...next.instrs,
     writeSlot(target.slot, next.value),
   );
-  let args;
-  if (call) {
-    const list = state("bound arguments", call.list);
-    const nt = state("bound newTarget", call.newTarget);
-    const [start, combined, same, updated] = Array.from({ length: 4 }, b.fresh);
+  /** The newTarget, which becomes a bound function's target where it is that function. */
+  const substituted = (newTarget: IrValueId): IrValueId => {
+    const nt = state("bound newTarget", newTarget);
+    const [same, updated] = [b.fresh(), b.fresh()];
     body.push(
-      numberConst(2, start),
-      closureCall(IR_CLOSURE_ARGUMENTS, [record, start, list.current], combined),
-      writeSlot(list.slot, combined),
       b.intrinsic(instr, "js.value.strict_eq", [nt.current, target.current], same),
       b.branch(
         same,
@@ -57,7 +54,19 @@ export function unwrapConstructor(
       ),
       writeSlot(nt.slot, updated),
     );
-    args = { list: list.final, newTarget: nt.final };
+    return nt.final;
+  };
+  let args;
+  if (call) {
+    const list = state("bound arguments", call.list);
+    const [start, combined] = [b.fresh(), b.fresh()];
+    body.push(
+      numberConst(2, start),
+      closureCall(IR_CLOSURE_ARGUMENTS, [record, start, list.current], combined),
+      writeSlot(list.slot, combined),
+    );
+    const { newTarget } = call;
+    args = { list: list.final, newTarget: newTarget === undefined ? undefined : substituted(newTarget) };
   }
   const loop: IrInstr = {
     kind: "while.loop",
