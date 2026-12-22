@@ -1,10 +1,11 @@
 ---
 id: 8541
 title: "IR path: Array.prototype methods on a proxy, through one shared function per object operation"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 feasibility: medium
@@ -36,7 +37,7 @@ One concept: an *object operation* ([[Get]], [[HasProperty]], [[Set]], [[Delete]
 
 - **`src/ir/program/dynamic-object-operations.ts` (new)** holds the operations' operands, answer types and helper
   symbols, and `objectOperation`, which a site calls. An object known to be no proxy keeps the realm call it has
-  today, so a program without proxies compiles to the same bytes. Otherwise the site calls the operation's function.
+  today, so a program without proxies compiles to the same bytes (`Array.isArray` alone gets shorter, see Result). Otherwise the site calls the operation's function.
 - **The functions are lifted by the mechanism of #7777** (`src/ir/objects/to-primitive-helpers.ts`), one per operation
   the program calls. Its table takes parameter names and an answer type instead of the fixed conversion signature.
 - **`dynamic-proxy.ts` supplies their bodies**: the proxy's internal method, which existed, else the realm's body. The
@@ -55,4 +56,37 @@ Not in this issue: OrdinarySet with a receiver other than the target (`Reflect.s
 - Correctness: answers, trap order and the target's final state agree with node for the methods in
   `tests/prepared-array-methods-on-proxies.test.ts`; no test262 file that passes on main is lost.
 - Quality: no second path for a proxy in an Array algorithm (no `proxy` test in the Array modules but `IsArray`); no
-  in-place trap walk left at a member access; a program without proxies is byte-identical.
+  in-place trap walk left at a member access; a program without proxies is
+  byte-identical but for `Array.isArray`.
+
+## Result (2026-12-22)
+
+test262, Prepared path, standalone; base main `66092419`, head this branch:
+
+| Files | Base | Head |
+|---|---|---|
+| `built-ins/{Array,Proxy,Reflect,Object}` files that name `Proxy` or `Reflect.set` (429) | 181 pass, 10 timeouts | 191 pass, no timeout, none lost |
+| the other files that name them, without TypedArray and ShadowRealm (110) | 8 pass | 8 pass, none lost |
+
+Three of the ten gains were timeouts on the base, so they may be machine load. The other seven are real: ES2016
+`includes/get-prop` and `slice/length-exceeding-integer-limit-proxied-array`, and
+`concat/arg-length-exceeding-integer-limit`, `map/create-species-undef-invalid-len`,
+`slice/create-proxied-array-invalid-len`, `Array/isArray/proxy`, `Proxy/apply/trap-is-undefined-target-is-proxy`.
+
+Binary bytes of small programs (`var p = new Proxy({}, {}); var a = [1, 2, 3]; var o = { x: 1 }` plus the sites; base
+main `eb67fb97`):
+
+| Sites | Base | Head |
+|---|---:|---:|
+| none | 60,563 | 98,800 |
+| 1 / 4 reads of `p` | 90,898 / 100,361 | 103,526 / 112,978 |
+| 4 writes to `p` | 98,894 | 114,581 |
+| 4 `in p` | 94,753 | 105,729 |
+| five Array methods on a value that may be a proxy | 92,664 (stop at a proxy) | 165,995 |
+
+A program with proxies pays a fixed 12 to 16 KB for the Symbol family and 26 KB for the shared functions its built-ins
+call; a further read costs about 2.4 KB instead of 3.2 KB. Compared by hash with the base `66092419`, five programs
+without proxies are identical and `Array.isArray` in one with a TypedArray is 36 bytes shorter.
+
+PR 8386 (revocable proxies) has to make `isArrayValue` throw for a revoked proxy: `concatSpreadable` runs it before the
+Get, which is not observable only while no proxy can be revoked.
