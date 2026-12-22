@@ -195,3 +195,32 @@ file, `native-realm-catalog.ts`, no conflict). PR #8432 (`Math.sumPrecise`,
 on hold) edits the same Math contract, rung table and catalog rows:
 whichever lands second adds `sumPrecise` as one more entry of the
 derived Math algorithm map.
+
+### After the adversarial review (2026-12-22, b276bb0761)
+
+A fresh-context review (six findings, listed in the PR's Review section)
+found one regression: an earlier head held the Math members by use only, so
+a computed read (`Math[k]`, `Reflect.get(Math, k)`) of `max`, `min` or `pow`
+trapped where main answers. All natively called members are held again; the
+reviewer's twelve programs agree with node, `"flo" + "or"`, which traps on
+main, included. It costs about 11 KB in a program that uses `Math` as an
+object (first program: 53,337 bytes in the reviewer's run on main
+`c5609537b1`, 64,735 at this head).
+
+Measured on the branch merged with main `1a4b9638f5`:
+
+- test262, Prepared path, `--target standalone`, 179 files (the cluster, the
+  80 ES5 files of `built-ins/Math`, every file that did not pass in the two
+  earlier runs, and a quarter of the rest; runs `mathrev1` and `mathrev2`,
+  09:50–10:02 UTC): 155 pass, 14 compile_error, 10 fail. No file that passed
+  before lost its pass; `function/S13_A11_T2` and `S13_A15_T4` now pass
+  through main's changes. Cluster 2/7, as before. Main was not run again.
+- Ordinary-pipeline output of nine Math programs, `Math.random` included, is
+  byte-identical to main `1a4b9638f5` for `standalone` and `wasi`; `gc`
+  refuses to compile on both sides (#8057).
+- Scoped vitest: the eight files above, `math-library`, `math-inline`,
+  `issue-1437` and six Prepared files that read a Math member pass.
+  `issue-7564-prepared-math` pinned a call of a saved `Math.exp` as an abort
+  and `Math.random()` as a refusal; those two rows are removed, since both
+  now answer. `issue-7350-slice1-expando-escape` fails the same three tests
+  on main `1a4b9638f5` and here.

@@ -133,25 +133,17 @@ add(max(arg("a", 1), arg("b", NaN), arg("c", 3), arg("d", 4)));`,
     );
   });
 
-  it.each([
-    ["sin", "1"],
-    ["exp", "0"],
-  ])(
-    "holds Math.%s and traps when its unavailable algorithm is called",
-    { timeout: SLOW },
-    async (method, argument) => {
-      expect(await abortsAtRunTime(`var keep = Math.${method}; var out = keep(${argument});`, runnerOptions())).toBe(
-        "__js_value_unsupported_at",
-      );
-    },
-  );
+  it("holds Math.sin and traps when its unavailable algorithm is called", { timeout: SLOW }, async () => {
+    expect(await abortsAtRunTime("var keep = Math.sin; var out = keep(1);", runnerOptions())).toBe(
+      "__js_value_unsupported_at",
+    );
+  });
 });
 
 describe("#7564 — Math members without a node-exact Prepared lowering refuse", () => {
   it.each([
     ["Math.sin (a legacy formula)", "var r = Math.sin(1);"],
     ["Math.tan (a legacy formula)", "var r = Math.tan(1);"],
-    ["Math.random", "var r = Math.random();"],
   ])("%s", { timeout: SLOW }, async (_name, source) => {
     await refusal(source, runnerOptions());
   });
