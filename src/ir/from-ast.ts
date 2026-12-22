@@ -13218,8 +13218,6 @@ function lowerCompoundAssignment(
     return lowerCarrierCompound(id, compoundOp, rhs, immutable, cx).updated;
   }
   if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id)) {
-    if (compoundOp === ts.SyntaxKind.AsteriskAsteriskEqualsToken)
-      demoteToLegacy("compound-assign-unsupported", "exponentiation assignment to a dynamic Script property");
     return lowerCarrierCompound(id, compoundOp, rhs, memberReference(scriptPropertyReference(id, cx), cx), cx).updated;
   }
   const binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
@@ -13308,15 +13306,15 @@ function lowerCompoundAssignment(
   const binaryOp = numberCompoundBinaryOperator(compoundOp);
   // invariant (producer-promise): every caller passes a numeric compound operator (`isNumberCompoundAssignOperator`).
   if (binaryOp === undefined) throw new Error(`ir/from-ast: compound operator has no binary form in ${cx.funcName}`);
-  // (#7354 O7) A dynamic slot reads the binding before the RHS, then takes the dynamic compound step; `**=` has none.
+  // (#7354 O7) A dynamic slot reads the binding before the RHS, then takes the dynamic compound step.
   // (#7354 L0c) A captured cell of the dynamic value exists only on the Prepared lane, where the carrier's cells are
   // native.
-  if (slotFamily === "dynamic" && compoundOp !== ts.SyntaxKind.AsteriskAsteriskEqualsToken) {
+  if (slotFamily === "dynamic") {
     const { updated, stored } = dynamicCompoundStep(compoundOp, read(), id, rhs, cx);
     write(stored);
     return updated;
   }
-  if (slotFamily === "dynamic" || !compoundWriteAdmissible(compoundOp, slotFamily, "number", toNumber)) {
+  if (!compoundWriteAdmissible(compoundOp, slotFamily, "number", toNumber)) {
     demoteToLegacy(
       "compound-assign-unsupported",
       `ir/from-ast: compound assign ${ts.tokenToString(compoundOp)} to "${id.text}" (${describeIrType(logicalType)}) not in slice 6 (${cx.funcName})`,
@@ -14860,16 +14858,6 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   // contradiction. Check before operands so the original failure stays visible.
   assertNotDeferred(binaryOpCapability(op), `binary operator '${ts.tokenToString(op) ?? op}'`, cx);
 
-  // #4787 — the exact numeric exponentiation checkpoint. Once selection has
-  // published this claim, a missing checker proof, a non-f64 operand, or any
-  // nested lowering failure is a selection/build invariant, not a residual
-  // demotion. Emit the semantic intrinsic only after lowering the left value
-  // and then the right value so JavaScript's left-to-right evaluation order is
-  // retained in the IR.
-  if (op === ts.SyntaxKind.AsteriskAsteriskToken) {
-    return lowerExactNumericExponentiation(expr, cx);
-  }
-
   // === / !== / == / != with a `null` literal: fold where the operand's representation decides it.
   // A declined fold hands its lowered operand to the general lowering below — an operand is evaluated once.
   const nullCompare = tryFoldNullCompare(expr, op, cx);
@@ -15049,9 +15037,7 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
     );
   }
   // (#7183) Every numeric compound assignment reaches the same emitter through
-  // its binary operator. `**` cannot arrive here: the unconditional early
-  // dispatch above narrows it out of `op`, and the emitter itself enforces the
-  // exact-operand proofs, so a lost dispatch fails as an invariant.
+  // its binary operator.
   if (isNumberBinaryOperator(op)) return emitNumberBinary(op, lhs, rhs, expr.left, expr.right, cx);
 
   const isF64 = ltVal.kind === "f64";
@@ -15101,7 +15087,7 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
     case ts.SyntaxKind.ExclamationEqualsToken:
       binop = isF64 ? "f64.ne" : "i32.ne";
       break;
-    // `&&` / `||` (#1820), `??`, `,`, `in`, `instanceof` and `**` are
+    // `&&` / `||` (#1820), `??`, `,`, `in` and `instanceof` are
     // intercepted at the top of `lowerBinary`. If any reach here the early
     // dispatch is missing.
     default:
@@ -15250,9 +15236,9 @@ function numericReaderOperandToF64(value: IrValueId, source: ts.Expression, cx: 
  * one producer of number arithmetic, shared by `lowerBinary` and every
  * compound assignment (`x op= v` is `x = x op v`). `left` / `right` are the
  * operands' source expressions: `%` reads its range proofs and divisor helper
- * from them, `**` its operand proofs and intrinsic site. `right` is `null` for
- * a member `++`/`--`, whose synthetic `1` has no source; only `%` and `**` read
- * it, and `numberOperandSource` refuses the null there.
+ * from them, `**` its intrinsic site. `right` is `null` for a member `++`/`--`,
+ * whose synthetic `1` has no source; only `%` reads it, and
+ * `numberOperandSource` refuses the null there.
  */
 function emitNumberBinary(
   op: NumberBinaryOperator,
@@ -15291,7 +15277,7 @@ function emitNumberBinary(
       );
     }
     case ts.SyntaxKind.AsteriskAsteriskToken:
-      return emitExactNumericExponentiation(lhs, rhs, left, numberOperandSource(right, op, cx), cx);
+      return emitNumberExponentiation(lhs, rhs, left, cx);
     // Slice 11 (#1169n) — ToInt32 each operand, the i32 op, back to f64: the
     // lowerer's `js.*` arm emits that sequence, and (#1126 Stage 3) the native
     // `i32.*` op alone when both operands are already i32. The result stays
@@ -15441,103 +15427,11 @@ function lowerShortCircuit(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: Low
   return emitLogicalSelect(cx.builder, rightWhenHeld, { cond, lhs: selectedLhs, rhsBody, rhs }, resultType);
 }
 
-function checkerProvesExactNumericExponentOperand(expr: ts.Expression, cx: LowerCtx): boolean {
-  const checker = cx.checker;
-  if (!checker) return false;
-  try {
-    const type = checker.getTypeAtLocation(expr);
-    return (
-      !type.isUnionOrIntersection() &&
-      (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter | ts.TypeFlags.Never)) ===
-        0 &&
-      (type.flags & ts.TypeFlags.NumberLike) !== 0
-    );
-  } catch {
-    return false;
-  }
-}
-
-function lowerExactNumericExponentiation(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId {
-  if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
-    return withNodeSourceSite(cx, expr, () => lowerExactNumericExponentiation(expr, cx));
-  let lhs: IrValueId;
-  let rhs: IrValueId;
-  try {
-    lhs = lowerExpr(expr.left, cx, irVal({ kind: "f64" }));
-    rhs = lowerExpr(expr.right, cx, irVal({ kind: "f64" }));
-  } catch (error) {
-    if (error instanceof IrUnsupportedError) {
-      throw new IrInvariantError(
-        "selection-preparation-mismatch",
-        "build",
-        `ir/from-ast: #4787 exponentiation operand demoted after claim in ${cx.funcName}: ${error.message}`,
-        error,
-      );
-    }
-    throw error;
-  }
-  return emitNumberBinary(ts.SyntaxKind.AsteriskAsteriskToken, lhs, rhs, expr.left, expr.right, cx);
-}
-
-/**
- * (#4787, #7183) `**` through the semantic `math.pow` intrinsic, sited at its
- * left operand (where both `a ** b` and `a **= b` start). The selector admits
- * both forms through one exact-operand predicate, so a missing checker proof or
- * a non-f64 value is a claim/build mismatch.
- */
-function emitExactNumericExponentiation(
-  lhs: IrValueId,
-  rhs: IrValueId,
-  left: ts.Expression,
-  right: ts.Expression,
-  cx: LowerCtx,
-): IrValueId {
-  // (#7354 D1) No dynamic `**`: the selector never claims a dynamic operand.
-  if (cx.builder.typeOf(lhs).kind === "dynamic" || cx.builder.typeOf(rhs).kind === "dynamic")
-    refuseUnselected(
-      cx.unselected,
-      "operand-coercion-unsupported",
-      `ir/from-ast: '**' on a dynamic operand in ${cx.funcName}`,
-    );
-  if (!checkerProvesExactNumericExponentOperand(left, cx) || !checkerProvesExactNumericExponentOperand(right, cx)) {
-    throw new IrInvariantError(
-      "selection-preparation-mismatch",
-      "build",
-      `ir/from-ast: #4787 exponentiation operands lost their exact checker-proven number types in ${cx.funcName}`,
-    );
-  }
-  const plan = IR_MATH_METHOD_TABLE.pow;
-  if (plan.intrinsic !== "math.pow") {
-    throw new IrInvariantError(
-      "selection-preparation-mismatch",
-      "build",
-      `ir/from-ast: #4787 exponentiation plan is not math.pow in ${cx.funcName}`,
-    );
-  }
-  const lhsType = cx.builder.typeOf(lhs);
-  const rhsType = cx.builder.typeOf(rhs);
-  if (lhsType.kind !== "val" || lhsType.val.kind !== "f64" || rhsType.kind !== "val" || rhsType.val.kind !== "f64") {
-    throw new IrInvariantError(
-      "selection-preparation-mismatch",
-      "build",
-      `ir/from-ast: #4787 exponentiation requires f64 operands, got ${describeIrType(lhsType)} and ${describeIrType(rhsType)} in ${cx.funcName}`,
-    );
-  }
+/** (#4787) `**` through the semantic `math.pow` intrinsic, sited at its left operand (where `a ** b` and `a **= b` start). */
+function emitNumberExponentiation(lhs: IrValueId, rhs: IrValueId, left: ts.Expression, cx: LowerCtx): IrValueId {
   const source = left.getSourceFile();
   const position = source.getLineAndCharacterOfPosition(left.getStart(source));
-  const result = cx.builder.emitIntrinsic(plan.intrinsic, [lhs, rhs], {
-    line: position.line + 1,
-    column: position.character,
-  });
-  const resultType = cx.builder.typeOf(result);
-  if (resultType.kind !== "val" || resultType.val.kind !== "f64") {
-    throw new IrInvariantError(
-      "selection-preparation-mismatch",
-      "build",
-      `ir/from-ast: #4787 math.pow returned ${describeIrType(resultType)} in ${cx.funcName}`,
-    );
-  }
-  return result;
+  return cx.builder.emitIntrinsic("math.pow", [lhs, rhs], { line: position.line + 1, column: position.character });
 }
 
 function typeOfValue(v: IrValueId, cx: LowerCtx): IrType {
@@ -15857,7 +15751,7 @@ function isPreparedObjectLiteral(expr: ts.Expression, cx: LowerCtx): boolean {
  * conversion and the right's.
  * - `+` (#2949 S5.2) puts a concrete operand on the carrier ({@link carrierOperand}) and applies the dynamic `+`, which
  *   takes both ToPrimitives first.
- * - (#2949 S5.5) A ToNumeric operator (`- * / %`, the bitwise operators) ToNumbers each dynamic operand in turn, then
+ * - (#2949 S5.5) A ToNumeric operator (`- * / % **`, the bitwise operators) ToNumbers each dynamic operand in turn, then
  *   applies the number arithmetic. Exact for every run-time value but a BigInt, which `dyn.to_number` throws for.
  * `null` = another operator, or an operand the step cannot carry (an unboxable `+` operand, a non-f64 numeric one).
  */
