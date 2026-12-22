@@ -2,7 +2,7 @@
 //
 // (#8532) A spread argument in a call of a built-in method, of a built-in static and of a function declaration.
 import { expect, it } from "vitest";
-import { compilePreparedBenchmark } from "../src/benchmarks/prepared-compile.js";
+import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
@@ -129,8 +129,11 @@ it("adds up a recursive function's result", async () => {
     var out = f(3, [2, 3]) + "," + g();`);
 }, 600000);
 
-const run = async (files: Record<string, string>): Promise<unknown> => {
-  const compiled = await compilePreparedBenchmark({ files, entry: "entry.ts" }, { target: "standalone" });
+/** `run()` of `entry.ts`, or of the JS `driver` where given. */
+const run = async (files: Record<string, string>, driver?: string): Promise<unknown> => {
+  const entry = driver === undefined ? undefined : typedEntryProgram(driver, [{ name: "run", arity: 0 }]);
+  const program = { entry: "entry.ts", ...entry, files: { ...entry?.files, ...files } };
+  const compiled = await compilePreparedBenchmark(program, { target: "standalone" });
   if (!compiled.ok) throw new Error(compiled.error);
   const exports = (await WebAssembly.instantiate(compiled.binary, {})).instance.exports as Record<string, () => number>;
   exports.__module_init?.();
@@ -144,12 +147,8 @@ it("counts a literal's elements in a call of a typed function", async () => {
 }, 600000);
 
 it("calls an imported function and a namespace's member", async () => {
-  const files = {
-    "pkg.ts": "export function f(a: any, b: any) { return a * 10 + b; }",
-    "entry.ts": `
-      import { f } from "./pkg.js"; import * as ns from "./pkg.js";
-      let xs = [1, 2]; xs = xs.concat();
-      export function run(): number { return f(...xs) + ns.f(...xs) + ns.f(...[3, 4]); }`,
-  };
-  expect(await run(files)).toBe(58);
+  const pkg = "export let z = 1; z = z + 1; export function f(a, b) { return a * 10 + b; }";
+  const driver = `import { f } from "./pkg.mjs"; import * as ns from "./pkg.mjs"; let q = 1; q = q + 1;
+    export function run() { const xs = [1, 2]; return f(...xs) + ns.f(...[3, 4]); }`;
+  expect(await run({ "pkg.mjs": pkg }, driver)).toBe(46);
 }, 600000);

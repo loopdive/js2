@@ -60,7 +60,13 @@ array literal's spread does (`f(...[a, b])`), any other spread does not.
 Measured 2026-12-22.
 
 - The programs of the table and the forms around them agree with node: `tests/issue-8532.test.ts`.
-TEST262
+- test262: all 218 files with a spread argument in a call, before (62056781bc: #8316's head with main eb67fb97e8) and
+  after: 41 to 43 pass, none lost, 63 are negative tests, which the census skips. New:
+  `Array/prototype/toLocaleString/invoke-element-tolocalestring` and
+  `arguments-object/func-decl-args-trailing-comma-spread-operator`.
+- The review's 167 programs (functions, typed functions, modules): 94 agree with node on main fa8a250c62, 126 here, none
+  lost. A hot `f(...[a, b])` stays main's direct call: 20,000 of them in 0.2 ms, the program's size unchanged.
+- The 805 programs of `prepared-byte-identity.mts` keep their bytes.
 - Time per call with 10,000 elements, load 60 on the machine: `Math.max(...xs)` 5 ms, `a.push(...xs)` 10 ms, `f(...xs)`
   with a rest parameter 7 ms; node 0.07 ms. `Math.max.apply(null, xs)` takes 1 ms here. The difference is #8316's
   collecting: each element is defined on the list under a string key. Dense array storage (#8434) is the cure.
@@ -75,7 +81,7 @@ TEST262
   a spread in an optional call (`o?.m(...xs)`) and in a call of a parenthesised callee are refused.
 - `new C(...xs)` belongs to #8337, a spread in an array literal to #8261.
 - `a.unshift(...xs)`, `Array(...xs)` and `Function(...xs)` end in the named abort of a built-in the realm cannot call.
-- `f(...xs)`, where `f` is in a module without top-level code: such a module gives its functions no value home, and the
-  call has no plan ("no exact AST-site plan").
+- In a module graph `ns.f(...xs)` of a namespace import is refused, and `f(...xs)` aborts by name where `f`'s module
+  imports another or runs no top-level code, since such a module gives its functions no value home: #8620.
 - A spread literal ignores a replaced array iterator, as a pattern's literal does on main: #8604.
 - `r += sq(i)`, where `sq` is a closure without annotations, aborts as on main: #8609.
