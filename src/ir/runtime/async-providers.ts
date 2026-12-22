@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { RUNTIME_BACKENDS } from "../../runtime/contracts/provider-policy.js";
 import { ASYNC_HOST_CAPABILITY_IDS } from "../../runtime/contracts/async-provider-schema.js";
 import type {
   AsyncHostCapabilityId,
@@ -32,7 +31,11 @@ import {
   RUNTIME_HOST_CAPABILITY_RECORDS,
   type RuntimeHostCapabilityRecord,
 } from "./host-capabilities.js";
-import type { RuntimeProviderDefinition, RuntimeProviderImplementation } from "./contracts/manifest.js";
+import {
+  RUNTIME_BACKENDS,
+  type RuntimeProviderDefinition,
+  type RuntimeProviderImplementation,
+} from "./contracts/manifest.js";
 
 import type { AsyncRuntimeFeature } from "../core/async-intents.js";
 export {

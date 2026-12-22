@@ -6,9 +6,9 @@ import type { IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { irVecElemSetSymbol } from "../core/vector-runtime.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { RUNTIME_BACKENDS, type RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
+import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
-import type { RuntimeFeature, RuntimeProviderDefinition } from "./contracts/manifest.js";
+import { RUNTIME_BACKENDS, type RuntimeFeature, type RuntimeProviderDefinition } from "./contracts/manifest.js";
 import {
   nativeAsyncCallMismatch,
   nativeAsyncCallableValueTypes,

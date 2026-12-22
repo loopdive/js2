@@ -70,8 +70,8 @@ QuickJS placement of objects, functions and arrays; speed; reclaiming memory. Th
 
 - Acorn's corpus on linear memory: 23/23 files and 2/2 API cases, Acorn's source unchanged. The module has 3,883,799
   bytes, no import, and only function types.
-- The 805 proving programs, compiled for both backends by `scripts/prepared-backend-parity.mts`: 765 behave the same,
-  and both backends refuse the other 40 with the same message.
+- The 805 proving programs, compiled for both backends by `scripts/prepared-backend-parity.mts`: 764 behave the same,
+  and both backends refuse the other 41 with the same message.
 - Array literals, object literals and the benchmark `mixed/fibonacci` were refused on linear before; they run now.
 - WasmGC output is byte-identical to main `b96f08b9a0`.
 

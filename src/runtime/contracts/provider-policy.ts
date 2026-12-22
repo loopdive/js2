@@ -2,9 +2,7 @@
 
 export type RuntimeTarget = "host" | "strict-no-host" | "standalone" | "wasi";
 
-/** (#8427) A native provider serves both: its body is neutral, and the backend is chosen below it. */
-export const RUNTIME_BACKENDS = Object.freeze(["linear", "wasmgc"] as const);
-export type RuntimeBackend = (typeof RUNTIME_BACKENDS)[number];
+export type RuntimeBackend = "wasmgc" | "linear";
 
 /**
  * (#3526 F1-S1) The exact, already-resolved number-boundary provider policy of

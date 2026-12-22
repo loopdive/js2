@@ -3,12 +3,13 @@
 import { INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import { DYNAMIC_VALUE_RUNTIME_FEATURES, type DynamicValueRuntimeFeature } from "./contracts/intrinsics.js";
 import {
+  RUNTIME_BACKENDS,
   DYNAMIC_VALUE_RUNTIME_PROVIDER_IDS,
   type RuntimeFeature,
   type RuntimeProviderDefinition,
 } from "./contracts/manifest.js";
 import { canonicalProviderMismatch } from "./canonical-provider-mismatch.js";
-import { RUNTIME_BACKENDS, type RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
+import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 
 /**
  * (#7354 D1) The physical function behind each dynamic-value operation. The

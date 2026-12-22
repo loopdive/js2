@@ -1,13 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { RUNTIME_BACKENDS } from "../../runtime/contracts/provider-policy.js";
 import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrType } from "../core/types.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
 import { canonicalProviderMismatch } from "./canonical-provider-mismatch.js";
-import type { RuntimeProviderDefinition } from "./contracts/manifest.js";
+import { RUNTIME_BACKENDS, type RuntimeProviderDefinition } from "./contracts/manifest.js";
 
 const F64: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
 const PARAMS = Object.freeze([F64, F64]);

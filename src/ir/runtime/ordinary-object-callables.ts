@@ -13,6 +13,7 @@ import type { IrFuncRef } from "../core/value-references.js";
 import type { IrType } from "../core/types.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
 import {
+  RUNTIME_BACKENDS,
   ORDINARY_OBJECT_RUNTIME_FEATURES,
   ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS,
   type OrdinaryObjectRuntimeFeature,
@@ -20,7 +21,7 @@ import {
   type RuntimeProviderDefinition,
 } from "./contracts/manifest.js";
 import { canonicalProviderMismatch } from "./canonical-provider-mismatch.js";
-import { RUNTIME_BACKENDS, type RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
+import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 
 const EXTERNAL: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "externref" }) });
 const FLAGS: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });

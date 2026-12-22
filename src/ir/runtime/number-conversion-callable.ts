@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { RUNTIME_BACKENDS } from "../../runtime/contracts/provider-policy.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
-import type { RuntimeProviderDefinition } from "./contracts/manifest.js";
+import { RUNTIME_BACKENDS, type RuntimeProviderDefinition } from "./contracts/manifest.js";
 
 /** Full Number(value), including observable ToPrimitive(number), Symbol error
  * and BigInt conversion. This must never alias primitive numeric unboxing.

@@ -9,6 +9,7 @@ import {
   type RuntimeHostCapabilityValueType,
 } from "./host-capabilities.js";
 import {
+  RUNTIME_BACKENDS,
   NATIVE_ASYNC_CALLABLE_RUNTIME_FEATURES,
   type RuntimeFeature,
   type RuntimeProviderDefinition,
@@ -48,7 +49,7 @@ import {
   dynamicValuePolicyMismatch,
   dynamicValueProviderMismatch,
 } from "./dynamic-value-callables.js";
-import { RUNTIME_BACKENDS, type RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
+import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 
 /** Policy-independent callable contracts; physical providers are selected by the manifest. */
 export interface IrRuntimeCallableDeclaration {

@@ -13,9 +13,10 @@ import { forEachInstrDeep, type IrFunction, type IrInstr, type IrInstrCall, type
 import { irTypeEquals, type IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { RUNTIME_BACKENDS, type RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
+import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
 import {
+  RUNTIME_BACKENDS,
   NATIVE_ASYNC_CALLABLE_RUNTIME_FEATURES,
   NATIVE_STDOUT_APPEND_FEATURE,
   STRING_CONCAT_MANY_NATIVE_ARITY,
