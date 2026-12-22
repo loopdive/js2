@@ -46,7 +46,10 @@ export function assertNeutralInstructions(
       case "record.get":
       case "record.set": {
         const type = physicalType(module, instr.type);
-        if (type.kind !== "struct") return wrongKind(instr.op);
+        if (type.kind !== "struct") {
+          wrongKind(instr.op);
+          return;
+        }
         if ("field" in instr) checkIndex(instr.field, type.fields.length, "record field");
         break;
       }
