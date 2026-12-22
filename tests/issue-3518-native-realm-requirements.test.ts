@@ -174,7 +174,6 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.some%",
       // (#8122) Array.prototype.sort
       "%Array.prototype.sort%",
-      // (#8402) rows the catalog already served on main, missing from this pin (#8142, #8205, #8316)
       "%Array.prototype.toLocaleString%",
       "%Array.prototype.values%",
       "%Date%",
@@ -342,6 +341,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7932) the buffer family: the constructors, their prototypes' getters and DataView's accessors
       "%ArrayBuffer%",
       "%get ArrayBuffer.prototype.byteLength%",
+      "%ArrayBuffer.prototype.slice%",
       "%ArrayBuffer.isView%",
       "%DataView%",
       "%get DataView.prototype.buffer%",
