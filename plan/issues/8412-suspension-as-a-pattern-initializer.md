@@ -60,7 +60,8 @@ tree with this change.
 in the way of the 736 `for-await-of` files with such a pattern (#8401) and of parameters bound inside a frame.
 
 **Bytes:** 336 of the 442 compile on both trees, 228 of them with a generator or an async function; every binary is the
-same. A generator with a declared array pattern whose names nothing reads later compiled before, and its bytes do change.
+same. Four small generators that declare an array pattern and compiled before, its names read inside a loop or not at all, are
+the same too.
 
 The change needs nothing of #8386: main crashes on `var [x] = z; yield x` in a sync generator too. Only one of the tests
 uses an async generator.
