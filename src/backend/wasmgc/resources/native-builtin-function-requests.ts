@@ -48,6 +48,7 @@ export type NativeBuiltinPropertyValue =
   | { readonly kind: "well-known-symbol"; readonly id: number }
   | { readonly kind: "string"; readonly value: string }
   | { readonly kind: "number"; readonly value: number }
+  | { readonly kind: "boolean"; readonly value: boolean }
   | { readonly kind: "intrinsic"; readonly id: string }
   | { readonly kind: "accessor"; readonly get: string; readonly set?: string };
 /** (#7354 G1) A property the kernel seeds on an entry's bag or on a realm object, non-enumerable unless marked. */
@@ -65,7 +66,8 @@ export interface NativeBuiltinProperty {
  */
 export interface NativeBuiltinObject {
   readonly id: string;
-  readonly prototype: string;
+  /** (#8589) `null` for a null-prototype object (%Array.prototype[@@unscopables]%). */
+  readonly prototype: string | null;
   readonly primitiveData?: string | number | boolean;
   /** (#7352) %Array.prototype%, itself an array. */
   readonly array?: true;

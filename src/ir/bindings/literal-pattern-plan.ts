@@ -7,8 +7,9 @@
 // then. Destructuring `null` or `undefined` throws a TypeError.
 //
 // Sound while the array iterator, `Array.prototype` and `Object.prototype` are
-// the realm's own: selection refuses every destructuring declaration of a
-// program that patches one (`programPatchesDestructuringRealm`). A missing key
+// the realm's own: (#8589) a program that may patch either prototype (delete
+// `Array.prototype[Symbol.iterator]`, give it a key) has no plan, so its
+// declarations take the iterator protocol. A missing key
 // that `Object.prototype` owns, and any key but `length` or an index inside an
 // array literal, is refused here. So is any `undefined` identifier as the
 // value `undefined` in a program that binds the name (`programBindsUndefined`).
@@ -27,6 +28,7 @@ import {
 } from "./binding-pattern-plan.js";
 import { phase1PropertyName } from "../../shared/property-key-fold.js";
 import { OBJECT_PROTOTYPE_KEYS } from "../program/builtin-prototype-keys.js";
+import { sourceMayPatchPrototype } from "../../shared/intrinsic-prototype-writes.js";
 
 /** A position in the literal source. */
 type SourceNode =
@@ -58,7 +60,9 @@ interface Reading {
 
 /** The plan of `pattern = source`, or null when `source` is not a literal the plan can decompose. */
 export function planLiteralPattern(pattern: ts.BindingPattern, source: ts.Expression): PatternPlan | null {
-  const undefinedIsGlobal = !programBindsUndefined(source.getSourceFile());
+  const file = source.getSourceFile();
+  if (sourceMayPatchPrototype(file, "Array") || sourceMayPatchPrototype(file, "Object")) return null;
+  const undefinedIsGlobal = !programBindsUndefined(file);
   return planOver(pattern, source, new Set(collectPatternBindingNames(pattern)), undefinedIsGlobal);
 }
 

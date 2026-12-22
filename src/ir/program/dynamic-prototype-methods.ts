@@ -36,6 +36,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
   ITERATOR_PROTOTYPE_ITERATOR_ID,
+  HAS_INSTANCE_ID,
   STRING_ITERATOR_ID,
   BIGINT_ID,
   SYMBOL_ID,
@@ -58,6 +59,7 @@ import {
   wrapperMethodId,
 } from "./builtin-prototype-keys.js";
 import {
+  functionHasInstance,
   isArray,
   isView,
   jsonParse,
@@ -420,6 +422,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
       ? [identityRung(ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {})]
       : []),
+    // (#8589) Function.prototype[@@hasInstance], whose key only a source that names `Symbol` reads.
+    ...(objects.namesSymbol ? [identityRung(HAS_INSTANCE_ID, functionHasInstance, {})] : []),
     // (#8129) String.prototype[@@iterator] alike.
     ...(holdsFamily(program, "stringIterator") && objects.iteratorKey
       ? [identityRung(STRING_ITERATOR_ID, stringIteratorMethod, {})]

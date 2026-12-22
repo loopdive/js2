@@ -77,19 +77,54 @@ export function unlessUnheldOwnKey(
   then: Arm,
   keyValue?: IrValueId,
 ): Arm {
+  const computed = key === undefined ? keyValue : undefined;
+  const symbolOnly = computed !== undefined && b.kinds.kindsOf(computed).every((kind) => kind === "symbol");
   const partial = (
     [
       ["object", OBJECT_PROTOTYPE_ID, OBJECT_PROTOTYPE_UNHELD_KEYS, ROOT_OWN],
       ["function", FUNCTION_PROTOTYPE_ID, FUNCTION_PROTOTYPE_UNHELD_KEYS, FUNCTION_PROTOTYPE_OWN],
     ] as const
   ).flatMap(([family, id, unheld, reason]) =>
-    holdsFamily(program, family) && (key === undefined || unheld.has(key))
-      ? [() => identityTest(b, instr, id, object, (r) => b.abort(instr, reason, r))]
+    holdsFamily(program, family) && (key === undefined ? !symbolOnly : unheld.has(key))
+      ? [
+          () =>
+            stringKeyed(
+              b,
+              instr,
+              computed,
+              identityTest(b, instr, id, object, (r) => b.abort(instr, reason, r)),
+            ),
+        ]
       : [],
   );
   const symbols =
     key === undefined && keyValue !== undefined ? unheldSymbolKeyTests(b, instr, program, object, keyValue) : [];
   return builtinMethodChain(b, [...partial, ...symbols], then, CARRIER);
+}
+
+/**
+ * (#8589) `test`, but false where the computed `key` (if any) is a Symbol at run time: the unheld keys are strings.
+ */
+function stringKeyed(
+  b: ChainBuilders,
+  instr: IrInstr,
+  key: IrValueId | undefined,
+  test: BuiltinMethodTest,
+): BuiltinMethodTest {
+  if (key === undefined) return test;
+  const symbol = b.holds(instr, key, ["symbol"]);
+  if (symbol.known !== undefined) return test;
+  const [string, cond] = [b.fresh(), b.fresh()];
+  return {
+    ...test,
+    instrs: [
+      ...test.instrs,
+      ...symbol.instrs,
+      { kind: "unary", op: "i32.eqz", rand: symbol.cond, result: string, resultType: BOOLEAN },
+      { kind: "binary", op: "i32.and", lhs: test.cond, rhs: string, result: cond, resultType: BOOLEAN },
+    ],
+    cond,
+  };
 }
 
 /**
@@ -105,7 +140,7 @@ function unheldSymbolKeyTests(
   key: IrValueId,
 ): (() => BuiltinMethodTest)[] {
   if (!b.kinds.kindsOf(key).includes("symbol")) return [];
-  return [...unheldSymbolKeyOwners(program, b.admitted)].flatMap(([name, owners]) =>
+  return [...unheldSymbolKeyOwners(program)].flatMap(([name, owners]) =>
     owners.map((id) => () => {
       const owner = identityTest(b, instr, id, object, (r) =>
         b.abort(instr, `the realm does not hold ${id}[Symbol.${name}]`, r),

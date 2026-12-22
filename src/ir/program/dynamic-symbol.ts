@@ -2,7 +2,7 @@
 /**
  * (#7934) The Symbol family on the dynamic-value legalization: `Symbol(description)` (§20.4.1.1), the well-known
  * symbols read off the realm's `Symbol`, thisSymbolValue's two methods and `description` (§20.4.3), and the guard of
- * an operation whose protocol property (`@@hasInstance`, `@@toStringTag`) the realm does not honour.
+ * an operation whose protocol property (`@@toStringTag`, `@@species`) the realm does not honour.
  * A Symbol's carrier is the realm's
  * (`native-symbol-carrier.ts`): a well-known one is interned by its id, any other is made once with a fresh id, so
  * strict equality and a property key compare them by identity.
@@ -36,7 +36,6 @@ import {
 import {
   COLLECTION_ITERATOR_KINDS,
   FAMILY_PRIMITIVES,
-  FUNCTION_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
 } from "./builtin-prototype-keys.js";
@@ -107,16 +106,14 @@ export function wellKnownSymbolOf(
 
 /**
  * The built-in objects a realm of `program` holds whose own property under a well-known symbol (§20.4.2) the realm
- * leaves out, by symbol: a walk for the key that reaches one unanswered has no exact answer. Function.prototype is on
- * every function's chain, so it counts wherever a value may be a function. (#8119) A default iterator
- * (`DEFAULT_ITERATORS`: Array.prototype's, %TypedArray%.prototype's, %IteratorPrototype%'s) is held wherever the
- * program reads @@iterator, so no walk for that key finds its owner unanswered.
+ * leaves out, by symbol: a walk for the key that reaches one unanswered has no exact answer. (#8119) A default
+ * iterator (`DEFAULT_ITERATORS`: Array.prototype's, %TypedArray%.prototype's, %IteratorPrototype%'s), (#8589)
+ * Function.prototype's @@hasInstance and Array.prototype's @@unscopables are held wherever the program reads the key,
+ * so no walk for it finds its owner unanswered.
  */
 export function unheldSymbolKeyOwners(
   program: LegalizationProgram,
-  admitted: readonly CarrierKind[],
 ): ReadonlyMap<WellKnownSymbolName, readonly string[]> {
-  const array = holdsFamily(program, "array") ? ["%Array.prototype%"] : [];
   // (#8129) String.prototype's @@iterator, held with the String iterators.
   const string =
     program.objects.wrappers.has("String") && !holdsFamily(program, "stringIterator") ? ["%String.prototype%"] : [];
@@ -131,8 +128,6 @@ export function unheldSymbolKeyOwners(
   return new Map<WellKnownSymbolName, readonly string[]>([
     ["iterator", [...string, ...iterableCollections]],
     ["toStringTag", iteratorTag],
-    ["unscopables", array],
-    ["hasInstance", admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : []],
     [
       "toPrimitive",
       [
@@ -373,7 +368,7 @@ export function requireOwnSpecies(b: ChainBuilders, instr: IrInstr, ctor: IrValu
 
 /**
  * `ordinary`, unless Get(`object`, `@@name`) is neither `undefined` nor `null`: then the run-time abort, since the
- * realm honours no protocol property of a program's object (it calls no `@@toPrimitive` or `@@hasInstance` method and
+ * realm honours no protocol property of a program's object (it calls no `@@toPrimitive` method and
  * reads no `@@toStringTag`). The Get is the operation's own first step, so a getter runs where the specification
  * runs it.
  */

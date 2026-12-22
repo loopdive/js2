@@ -344,7 +344,7 @@ export function legalizeDynamicValues(
     keyTextOf,
     root: holdsFamily(program, "object"),
     functionPrototype: holdsFamily(program, "function"),
-    unheldSymbolKeys: unheldSymbolKeyOwners(program, admitted),
+    unheldSymbolKeys: unheldSymbolKeyOwners(program),
     ...(holdsFamily(program, "typedArray") && {
       typedArrayWrite: (...args: Parameters<NonNullable<MemberAccessBuilders["typedArrayWrite"]>>) =>
         typedArrayElementWrite(objectStatics, ...args),

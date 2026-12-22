@@ -8,6 +8,7 @@ import {
   type KeyedCollection,
 } from "../../shared/contracts/keyed-collections.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { ARRAY_UNSCOPABLES } from "../../shared/contracts/array-unscopables.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { MATH_METHOD_LENGTHS } from "../../shared/contracts/math-methods.js";
 import {
@@ -90,14 +91,16 @@ export type NativeRealmPropertyKey =
         | "Symbol.toStringTag"
         | "Symbol.species"
         | "Symbol.iterator"
-        | "Symbol.split";
+        | "Symbol.split"
+        | "Symbol.unscopables";
     };
 export type NativeRealmPropertyValue =
   | { readonly kind: "undefined" }
   | { readonly kind: "well-known-symbol"; readonly id: number }
   | { readonly kind: "intrinsic"; readonly id: string }
   | { readonly kind: "string"; readonly value: string }
-  | { readonly kind: "number"; readonly value: number };
+  | { readonly kind: "number"; readonly value: number }
+  | { readonly kind: "boolean"; readonly value: boolean };
 export type NativeRealmProperty = {
   readonly key: NativeRealmPropertyKey;
   /** Enumerable only on (#7709) the console's methods, which node's console makes enumerable. */
@@ -321,6 +324,10 @@ export type NativeObjectPrototypeConversion = (typeof NATIVE_OBJECT_PROTOTYPE_CO
 export const OBJECT_PROTOTYPE_ID = objectPrototype;
 /** (#7557) The catalog id of every function's [[Prototype]]. */
 export const FUNCTION_PROTOTYPE_ID = functionPrototype;
+/** (#8589) §20.2.3.6: Function.prototype[@@hasInstance], which answers OrdinaryHasInstance(this, V). */
+export const HAS_INSTANCE_ID = "%Function.prototype[@@hasInstance]%";
+/** (#8589) §23.1.3.41: the object Array.prototype[@@unscopables] holds. */
+export const ARRAY_UNSCOPABLES_ID = "%Array.prototype[@@unscopables]%";
 /** (#7354 G1) The ES5 Error constructors (§20.5.1, §20.5.6.1): `Error` first, then the six NativeErrors. */
 const ES5_ERROR_CONSTRUCTORS = [
   "Error",
@@ -767,7 +774,8 @@ export const DEFAULT_ITERATORS: ReadonlyMap<string, string> = new Map([
 ]);
 /**
  * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
- * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` (writable, configurable).
+ * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` (writable, configurable), (#8589)
+ * then Array.prototype's `@@unscopables` (read-only, configurable).
  */
 function withSymbolKeys(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntrinsic[] {
   return rows.map((row) => {
@@ -775,6 +783,9 @@ function withSymbolKeys(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntri
     const own = [
       ...(getter === undefined ? [] : [symbolKeyed(accessor("", getter), "Symbol.species")]),
       ...(iterator === undefined ? [] : [symbolKeyed(reference("", iterator), "Symbol.iterator")]),
+      ...(row.id === "%Array.prototype%"
+        ? [symbolKeyed(reference("", ARRAY_UNSCOPABLES_ID, false), "Symbol.unscopables")]
+        : []),
     ];
     return own.length === 0 ? row : { ...row, properties: [...row.properties, ...own] };
   });
@@ -1274,6 +1285,17 @@ function arrayRows(): NativeRealmIntrinsic[] {
     ]),
     ...members("Array", arrayStatics),
     ...members("Array.prototype", arrayMethods),
+    {
+      id: ARRAY_UNSCOPABLES_ID,
+      aliases: [ARRAY_UNSCOPABLES_ID],
+      prototype: null,
+      extensible: true,
+      immutablePrototype: false,
+      constructible: false,
+      normativeOptional: false,
+      legacy: false,
+      properties: ARRAY_UNSCOPABLES.map((name) => data(name, { kind: "boolean", value: true }, true, true, true)),
+    },
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 function freeze<T>(value: T): T {
@@ -1846,7 +1868,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
         reference("constructor", "%Function%"),
         ...methodProperties("Function.prototype", functionMethods.slice(3)),
         {
-          ...reference("", "%Function.prototype[@@hasInstance]%", false, false),
+          ...reference("", HAS_INSTANCE_ID, false, false),
           key: { kind: "symbol", value: "Symbol.hasInstance" },
         },
         accessor("caller", throwTypeError, throwTypeError),
@@ -1910,9 +1932,19 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ),
     ...members("Object.prototype", legacyMethods, true),
     ...members("Function.prototype", functionMethods),
-    callable("%Function.prototype[@@hasInstance]%", "[Symbol.hasInstance]", 1, "OrdinaryHasInstance", [
-      "OrdinaryHasInstance",
-    ]),
+    {
+      ...callable(
+        HAS_INSTANCE_ID,
+        "[Symbol.hasInstance]",
+        1,
+        "OrdinaryHasInstance",
+        ["OrdinaryHasInstance"],
+        [],
+        false,
+        "native",
+      ),
+      heldWith: HAS_INSTANCE_ID,
+    },
     ...NATIVE_ERROR_CONSTRUCTORS.flatMap(errorRows),
     ...NATIVE_WRAPPER_CONSTRUCTORS.flatMap(wrapperRows),
     globalObjectRow,
@@ -2046,6 +2078,9 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
   realmMethodId("ArrayBuffer.prototype", "slice"),
   REGEXP_SPLIT_ID,
+  // (#8589) Appended, so no earlier selector moves.
+  HAS_INSTANCE_ID,
+  ARRAY_UNSCOPABLES_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

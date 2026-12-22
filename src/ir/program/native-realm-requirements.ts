@@ -53,6 +53,8 @@ import {
   iteratorNextId,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
+  HAS_INSTANCE_ID,
+  ARRAY_UNSCOPABLES_ID,
   STRING_ITERATOR_ID,
   ITERATOR_PROTOTYPE_ACCESSOR_IDS,
   type RaisedErrorName,
@@ -631,7 +633,12 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // The iterator and native getter identity tests read these functions directly, even when the
   // corresponding owner is absent. A symbol property on a held owner also retains its value below.
   {
-    members: [ITERATOR_PROTOTYPE_ITERATOR_ID, STRING_ITERATOR_ID, ...SPECIES_CONSTRUCTORS.map(speciesGetterId)],
+    members: [
+      ITERATOR_PROTOTYPE_ITERATOR_ID,
+      STRING_ITERATOR_ID,
+      HAS_INSTANCE_ID,
+      ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
+    ],
     contracts: new Set<string>(),
     base: [],
   },
@@ -711,13 +718,16 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
   ]);
 }
 /**
- * The functions a well-known symbol key reaches on a held owner, by the symbol: (#8108) each constructor's
- * `get [Symbol.species]`, (#8119) each default iterator (`DEFAULT_ITERATORS`).
+ * The values a well-known symbol key reaches on a held owner, by the symbol: (#8108) each constructor's
+ * `get [Symbol.species]`, (#8119) each default iterator (`DEFAULT_ITERATORS`), (#8589) Function.prototype's
+ * `@@hasInstance` and Array.prototype's `@@unscopables` object.
  */
 const SYMBOL_KEYED_VALUES: readonly (readonly [symbol: number, owner: string, value: string])[] = [
   [WELL_KNOWN_SYMBOL_IDS.split, REGEXP_PROTOTYPE_ID, REGEXP_SPLIT_ID],
   ...SPECIES_CONSTRUCTORS.map((name) => [WELL_KNOWN_SYMBOL_IDS.species, `%${name}%`, speciesGetterId(name)] as const),
   ...[...DEFAULT_ITERATORS].map(([owner, value]) => [WELL_KNOWN_SYMBOL_IDS.iterator, owner, value] as const),
+  [WELL_KNOWN_SYMBOL_IDS.hasInstance, FUNCTION_PROTOTYPE_ID, HAS_INSTANCE_ID],
+  [WELL_KNOWN_SYMBOL_IDS.unscopables, "%Array.prototype%", ARRAY_UNSCOPABLES_ID],
 ];
 /**
  * The {@link SYMBOL_KEYED_VALUES} of each held owner, where the program reads the symbol: the realm then holds the
@@ -730,7 +740,9 @@ function heldSymbolKeyedValues(uses: readonly Use[], held: ReadonlySet<string>):
   // A computed read or a property descriptor on %Symbol% exposes the same key without a selector call.
   const fromConstructor = held.has(SYMBOL_ID);
   return SYMBOL_KEYED_VALUES.flatMap(([symbol, owner, value]) =>
-    (fromConstructor || read.has(symbol)) && held.has(owner) ? [value] : [],
+    (fromConstructor || read.has(symbol)) && (held.has(owner) || NATIVE_REALM_CATALOG.bootstrap.includes(owner))
+      ? [value]
+      : [],
   );
 }
 /** A property whose value is an intrinsic outside `ids` is no property the realm seeds (`Array.prototype.map`). */

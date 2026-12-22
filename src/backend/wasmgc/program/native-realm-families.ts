@@ -21,13 +21,16 @@ import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-sym
 import type { NativeRealmPropertyKey } from "../../../runtime/contracts/native-realm-catalog.js";
 /**
  * The symbol keys the kernel seeds, by catalog key: (#8108) a species constructor's `@@species` and (#8119) a default
- * iterator's owner's `@@iterator` beside `@@toStringTag`.
+ * iterator's owner's `@@iterator` beside `@@toStringTag`, and (#8589) Function.prototype's `@@hasInstance` and
+ * Array.prototype's `@@unscopables`.
  */
 const SEEDED_SYMBOLS: Partial<Record<string, number>> = {
   "Symbol.toStringTag": WELL_KNOWN_SYMBOL_IDS.toStringTag,
   "Symbol.species": WELL_KNOWN_SYMBOL_IDS.species,
   "Symbol.iterator": WELL_KNOWN_SYMBOL_IDS.iterator,
   "Symbol.split": WELL_KNOWN_SYMBOL_IDS.split,
+  "Symbol.hasInstance": WELL_KNOWN_SYMBOL_IDS.hasInstance,
+  "Symbol.unscopables": WELL_KNOWN_SYMBOL_IDS.unscopables,
 };
 const realmStorageKey = (key: NativeRealmPropertyKey) =>
   key.kind === "string" ? key.value : SEEDED_SYMBOLS[key.value];
@@ -135,7 +138,7 @@ export function familyObjects(
     .filter((row) => row.heldWith !== undefined && row.callable === undefined)
     .map((row) => ({
       id: row.id,
-      prototype: kernelId(row.prototype!),
+      prototype: row.prototype === null ? null : kernelId(row.prototype),
       ...(row.primitiveData === undefined ? {} : { primitiveData: row.primitiveData }),
       ...(row.array ? { array: row.array } : {}),
       // (#7739) An accessor of a family's object (%RegExp.prototype%'s `source`) is seeded where its getter is held.

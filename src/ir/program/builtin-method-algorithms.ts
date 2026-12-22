@@ -14,12 +14,20 @@ import { builtinMethodChain, conversionMethodTests, receiverKinds } from "./dyna
 import { arrayLikeObject } from "./dynamic-array-like.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { TO_OBJECT, argumentCount, callbackCall, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import {
+  TO_OBJECT,
+  argumentCount,
+  callbackCall,
+  namedKey,
+  operand,
+  realmCall,
+  typeErrorAnswer,
+} from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { functionChainAnswer } from "./dynamic-function-operations.js";
+import { functionChainAnswer, ordinaryHasInstance } from "./dynamic-function-operations.js";
 import type { RadixArgument } from "./number-to-string-radix.js";
 import { ownPropertyOfKind } from "./own-property-guards.js";
 
@@ -193,6 +201,14 @@ export function prototypeOf(b: ObjectStaticBuilders, call: BuiltinCall, result: 
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
     kind === "function" || isOrdinaryObject(kind) ? onObject(kind, r) : boxedBoolean(b, instr, constant(false), r);
   return b.kindChain(instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
+}
+
+/** (#8589) §20.2.3.6 Function.prototype[@@hasInstance](V): OrdinaryHasInstance(this, V), `false` for a non-callable `this`. */
+export function functionHasInstance(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  const { instr, receiver } = call;
+  const value = operand(b, instr, call.args[0]);
+  const test = ordinaryHasInstance(b.functionOperations, instr, value.value, receiver, constant(false));
+  return [...value.instrs, ...boxedBoolean(b, instr, test, result)];
 }
 
 /**

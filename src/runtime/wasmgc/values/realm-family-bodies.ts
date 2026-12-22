@@ -33,6 +33,7 @@ export interface RealmFamilyProperty {
     | { readonly kind: "well-known-symbol"; readonly id: number }
     | { readonly kind: "string"; readonly value: string }
     | { readonly kind: "number"; readonly value: number }
+    | { readonly kind: "boolean"; readonly value: boolean }
     | { readonly kind: "intrinsic"; readonly id: string }
     | { readonly kind: "accessor"; readonly get: string; readonly set?: string };
   readonly writable: boolean;
@@ -49,6 +50,8 @@ export interface RealmFamilyOperands {
   /** (#7489) The kernel's accessor define `(object, key, getter, setter, word) -> object`. */
   readonly defineAccessorBody: FuncHandle;
   readonly boxNumber: FuncHandle;
+  /** (#8589) The boxed Boolean's struct type: a Boolean property value is a fresh box of its bit. */
+  readonly boxedBooleanTypeIdx: number;
   readonly boxFamilySymbol?: FuncHandle;
   /** A realm string literal as an externref. */
   readonly text: (value: string) => Instr[];
@@ -66,7 +69,8 @@ export interface RealmFamilyOperands {
   readonly objects: readonly {
     readonly id: string;
     readonly global: number;
-    readonly prototype: string;
+    /** (#8589) `null`: the object is created with a null [[Prototype]]. */
+    readonly prototype: string | null;
     /** (#7561) A wrapper prototype's primitive data (`NativeRealmIntrinsic.primitiveData`). */
     readonly primitiveData?: string | number | boolean;
     /** (#7352) %Array.prototype%, itself an array. */
@@ -139,18 +143,20 @@ export function entryLinkedObjects(
 
 /**
  * Each object, linked to the realm's Object.prototype or to an object created before it, into its global; (#7561) an
- * object with primitive data is a wrapper; (#8130) one linked to an entry is created with an unresolved link.
+ * object with primitive data is a wrapper; (#8130) one linked to an entry is created with an unresolved link, (#8589)
+ * one with a null prototype with a known-null one.
  */
 export function realmFamilyAllocation(d: RealmFamilyOperands): Instr[] {
   const entryLinked = new Set(entryLinkedObjects(d).map(({ object }) => object));
   return d.objects.flatMap((object): Instr[] => {
     const unresolved = entryLinked.has(object.global);
-    const prototype = unresolved
-      ? [{ op: "ref.null", typeIdx: d.objectTypeIdx } as Instr]
-      : intrinsic(d, object.prototype);
+    const linked = !unresolved && object.prototype !== null;
+    const prototype = linked
+      ? intrinsic(d, object.prototype!)
+      : [{ op: "ref.null", typeIdx: d.objectTypeIdx } as Instr];
     const created =
       object.primitiveData === undefined
-        ? [...prototype, ...(unresolved ? [] : asObject(d)), { op: "call", funcIdx: d.createWithPrototype } as Instr]
+        ? [...prototype, ...(linked ? asObject(d) : []), { op: "call", funcIdx: d.createWithPrototype } as Instr]
         : d.wrapperAllocation!(object.id, object.primitiveData, prototype);
     return [
       ...created,
@@ -179,6 +185,12 @@ function value(d: RealmSeedOperands, property: RealmFamilyProperty): Instr[] {
       return [
         { op: "f64.const", value: property.value.value },
         { op: "call", funcIdx: d.boxNumber },
+      ];
+    case "boolean":
+      return [
+        { op: "i32.const", value: Number(property.value.value) },
+        { op: "struct.new", typeIdx: d.boxedBooleanTypeIdx },
+        { op: "extern.convert_any" },
       ];
     case "intrinsic":
       return intrinsic(d, property.value.id);
