@@ -24,7 +24,7 @@ type NestedOp = "block" | "loop" | "if" | "try" | "try_table";
 /** Arithmetic, variables, calls and branches: what a neutral body and a backend's body have in common. */
 export type PlainInstr = Exclude<Instr, { op: GcOp | MemoryOp | NestedOp }>;
 
-type NestedInstr =
+export type NestedInstr =
   | { op: "block" | "loop"; blockType: BlockType; body: NeutralInstr[] }
   | { op: "if"; blockType: BlockType; then: NeutralInstr[]; else?: NeutralInstr[] };
 

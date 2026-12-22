@@ -253,3 +253,26 @@ describe("#8402 — a refusal belongs to the innermost function a lifted body is
     ]);
   });
 });
+
+describe("#8402 — a generator expression of a literal dynamic source agrees with node", () => {
+  // Its frame's rows belong to the source that holds the generator, not to the program's entry source.
+  it.each([
+    [
+      "made by an indirect eval, with Math.random()",
+      'var g = (0, eval)("(function* (x) { yield Math.random(); })"); var out = typeof g;',
+    ],
+    [
+      "made by a new Function and run",
+      `var make = new Function("return function* (x) { yield Math.random(); yield x; }"), i = make()(4);
+var r = i.next().value; var out = (r >= 0 && r < 1) + "," + i.next().value + i.next().done;`,
+    ],
+    [
+      "beside one of another eval and one of the program",
+      `function* p() { yield 7; }
+var g = eval("(function* () { yield 1; })"), h = eval("(function* () { yield* [2, 3]; })"), out = "";
+for (var v of g()) out += v; for (var w of h()) out += w; for (var z of p()) out += z;`,
+    ],
+  ])("%s", { timeout: SLOW }, async (_name, source) => {
+    await agreesWithNode(source, true, runnerOptions());
+  });
+});

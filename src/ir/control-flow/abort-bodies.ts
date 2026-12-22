@@ -33,6 +33,7 @@ import type { IntrinsicGap } from "../program/prepared-contracts.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import type { IrDerivedUnitProvenance, IrUnitId } from "../identity.js";
+import { nearestKnownUnit } from "../../shared/contracts/identity-values.js";
 
 type OrdinaryFunction = ts.FunctionExpression | ts.FunctionDeclaration;
 
@@ -178,11 +179,9 @@ export class AbortBodies {
     derivedUnits: readonly Pick<IrDerivedUnitProvenance, "id" | "parentId">[],
   ): boolean {
     const known = this.#refusals.size;
-    const parents = new Map(derivedUnits.map(({ id, parentId }) => [id, parentId]));
+    const loweredOf = nearestKnownUnit(derivedUnits, this.#lowered);
     for (const { unitId, intrinsic, detail } of gaps) {
-      let origin: IrUnitId | undefined = unitId;
-      while (origin && !this.#lowered.has(origin)) origin = parents.get(origin);
-      const lowered = origin && this.#lowered.get(origin);
+      const lowered = loweredOf(unitId);
       if (!lowered?.source || !holdsIntrinsic(lowered.fn, intrinsic)) continue;
       const owner = ordinaryOwner(lowered.source);
       if (owner && !this.#refusals.has(owner))

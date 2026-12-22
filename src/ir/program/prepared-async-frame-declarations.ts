@@ -35,7 +35,11 @@ export type FrameAuxiliaries<K extends IrAsyncPlan["kind"]> = Readonly<
 export class FrameDeclarations {
   readonly entries: ProgramAbiPlanEntry[] = [];
   private next: number;
-  constructor(readonly input: PreparedFrameInput) {
+  /** `owner` is the ABI row of the function the frame belongs to: the frame's own rows sit in its source. */
+  constructor(
+    readonly input: PreparedFrameInput,
+    private readonly owner: ProgramAbiPlanEntry,
+  ) {
     this.next = input.declarationOrderStart;
     if (
       input.anchor.kind !== "entry" ||
@@ -48,7 +52,7 @@ export class FrameDeclarations {
   }
   order() {
     return {
-      sourceOrder: this.input.anchor.order,
+      sourceOrder: this.owner.order.sourceOrder,
       declarationOrder: this.next++,
     };
   }
