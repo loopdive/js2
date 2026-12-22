@@ -9,10 +9,15 @@
  * protocol, `split`'s, and `concat`'s variadic arguments.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { NativeStringPrototypeAlgorithm } from "../../runtime/contracts/native-realm-catalog.js";
+import {
+  isStringHtmlMethod,
+  type NativeStringPrototypeAlgorithm,
+  type StringHtmlMethod,
+} from "../../runtime/contracts/native-realm-catalog.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { stringConcat } from "./dynamic-string-concat.js";
+import { createHtml } from "./dynamic-string-html.js";
 import { repeat } from "./dynamic-string-repeat.js";
 import { split } from "./dynamic-string-split.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
@@ -60,7 +65,7 @@ interface AlgorithmStringMethod {
 
 type StringMethod = NativeStringMethod | AlgorithmStringMethod;
 
-const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = {
+const METHODS: Readonly<Record<Exclude<NativeStringPrototypeAlgorithm, StringHtmlMethod>, StringMethod>> = {
   toLowerCase: { args: [], native: "js.object.string-to-lower", answer: "string" },
   toUpperCase: { args: [], native: "js.object.string-to-upper", answer: "string" },
   toLocaleLowerCase: { defaultLocaleOnly: true, args: [], native: "js.object.string-to-lower", answer: "string" },
@@ -128,9 +133,12 @@ export function stringMethod(
   name: NativeStringPrototypeAlgorithm,
   result: IrValueId,
 ): IrInstr[] {
-  const method = METHODS[name];
-  const run = (r: IrValueId): IrInstr[] =>
-    "algorithm" in method ? method.algorithm(b, call, r) : nativeRow(b, call, name, method, r);
+  const run = (r: IrValueId): IrInstr[] => {
+    // (#8588) §B.2.2.2–§B.2.2.14, one row for the 13 methods (`dynamic-string-html.ts`).
+    if (isStringHtmlMethod(name)) return createHtml(b, call, name, r);
+    const method = METHODS[name];
+    return "algorithm" in method ? method.algorithm(b, call, r) : nativeRow(b, call, name, method, r);
+  };
   return requireObjectCoercible(b, call, `String.prototype.${name}`, run, result);
 }
 

@@ -470,6 +470,7 @@
         "src/runtime/wasmgc/values/string-substring-body.ts",
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/string-repeat-body.ts",
+        "src/runtime/wasmgc/values/string-html-escape-body.ts",
         "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
         "src/runtime/wasmgc/values/scan-proven-trivia.ts",
@@ -16673,6 +16674,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-html-escape-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-affix-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -19502,6 +19508,11 @@
     },
     {
       "path": "src/ir/program/dynamic-string-repeat.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-string-html.ts",
       "state": "clean",
       "layer": "ir-program"
     },

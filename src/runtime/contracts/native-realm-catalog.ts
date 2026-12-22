@@ -291,8 +291,14 @@ export const NATIVE_OBJECT_PROTOTYPE_METHODS = Object.freeze([
   "propertyIsEnumerable",
 ] as const);
 export type NativeObjectPrototypeMethod = (typeof NATIVE_OBJECT_PROTOTYPE_METHODS)[number];
-export const NUMBER_DECIMAL_FORMAT_METHODS = ["toFixed", "toPrecision"] as const;
+export const NUMBER_DECIMAL_FORMAT_METHODS = ["toFixed", "toPrecision", "toExponential"] as const;
 export type NativeNumberDecimalFormatMethod = (typeof NUMBER_DECIMAL_FORMAT_METHODS)[number];
+/** (#8588) The `mode` operand of `js.object.number-format-exact`: which digits the method's argument counts. */
+export const NUMBER_FORMAT_MODE: Readonly<Record<NativeNumberDecimalFormatMethod, number>> = {
+  toFixed: 0,
+  toPrecision: 1,
+  toExponential: 2,
+};
 export function isNativeNumberDecimalFormatMethod(name: string | undefined): name is NativeNumberDecimalFormatMethod {
   return NUMBER_DECIMAL_FORMAT_METHODS.some((method) => method === name);
 }
@@ -480,6 +486,29 @@ export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
 /** (#8154) `Date.parse`: held as a value, so its descriptor and identity are the realm's; its call is not modelled. */
 const DATE_PARSE_METHOD = "parse";
+const html = (tag: string, attribute?: string) => ({ tag, attribute });
+/**
+ * (#3069, #8588) §B.2.2.2–§B.2.2.14: the Annex B String.prototype HTML methods, each CreateHTML of its tag and, for a
+ * method of one argument, of the attribute that argument's value fills.
+ */
+export const STRING_HTML_METHODS = {
+  anchor: html("a", "name"),
+  big: html("big"),
+  blink: html("blink"),
+  bold: html("b"),
+  fixed: html("tt"),
+  fontcolor: html("font", "color"),
+  fontsize: html("font", "size"),
+  italics: html("i"),
+  link: html("a", "href"),
+  small: html("small"),
+  strike: html("strike"),
+  sub: html("sub"),
+  sup: html("sup"),
+} as const;
+export type StringHtmlMethod = keyof typeof STRING_HTML_METHODS;
+const STRING_HTML_METHOD_NAMES = Object.keys(STRING_HTML_METHODS) as StringHtmlMethod[];
+export const isStringHtmlMethod = (name: string): name is StringHtmlMethod => Object.hasOwn(STRING_HTML_METHODS, name);
 export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "toLowerCase",
   "toUpperCase",
@@ -502,6 +531,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "startsWith",
   "endsWith",
   "repeat",
+  ...STRING_HTML_METHOD_NAMES,
 ] as const;
 export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];
 /** (#7732) §21.2: the BigInt constructor and its prototype's methods answered natively (thisBigIntValue). */
@@ -972,19 +1002,9 @@ const WRAPPER_MEMBERS: Readonly<
     ],
     legacy: [
       ["substr", 2, ["RequireObjectCoercible", "ToString", "ToIntegerOrInfinity"]],
-      ["anchor", 1, ["CreateHTML"]],
-      ["big", 0, ["CreateHTML"]],
-      ["blink", 0, ["CreateHTML"]],
-      ["bold", 0, ["CreateHTML"]],
-      ["fixed", 0, ["CreateHTML"]],
-      ["fontcolor", 1, ["CreateHTML"]],
-      ["fontsize", 1, ["CreateHTML"]],
-      ["italics", 0, ["CreateHTML"]],
-      ["link", 1, ["CreateHTML"]],
-      ["small", 0, ["CreateHTML"]],
-      ["strike", 0, ["CreateHTML"]],
-      ["sub", 0, ["CreateHTML"]],
-      ["sup", 0, ["CreateHTML"]],
+      ...STRING_HTML_METHOD_NAMES.map(
+        (name): Method => [name, STRING_HTML_METHODS[name].attribute === undefined ? 0 : 1, ["CreateHTML"]],
+      ),
     ],
   },
   Number: {
