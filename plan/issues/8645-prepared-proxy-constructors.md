@@ -11,7 +11,7 @@ area: ir
 goal: ir-full-coverage
 sprint: current
 related: [8039, 8589, 8593, 8602, 8629]
-depends_on: [8585, 8593, 8602]
+depends_on: [8593, 8602]
 # 2026-12-22: the merge of 8593 and 8602 with their bases brings programObjects to 301 lines; issue 8643 takes a part
 # out of it. This change adds no line there. To be removed when 8643 is merged in.
 func-budget-allow:
@@ -56,7 +56,7 @@ for (`%Reflect.construct%` writes its algorithm twice), so this change answers b
   the algorithm in `Reflect.construct`.
 
 **Order.** It needs 8593 (PR 8578), 8602 (PR 8584) and 8585 (PR 8571) on main. The first two are merged here, with their
-conflicts resolved; the code starts when the third has landed.
+conflicts resolved; the code starts when the third has landed (its issue file is not on this branch, so `depends_on` gets it then).
 
 **Left out.** `new.target` seen through a forwarded proxy (its own abort), `instanceof` (issue 8589), a bound proxy.
 
