@@ -62,3 +62,7 @@ named abort.
   Object and Function: 257 pass, 3 skipped, 0 lost.
 - `built-ins/Iterator/newtarget-or-active-function-object.js` asserts exactly these TypeErrors and still fails: it calls the
   harness's function. It needs a global `Iterator` binding, and a harness that declares none where the global exists.
+
+**Size.** An iterator program that changes grows by about 200 bytes (`g().map(f)`: 99,102 to 99,302), one with
+`Reflect.construct` by up to 515 and one with a derived class by up to 11 (the last two measured in the review);
+`Array.from(g())` and a program without either keep their size.

@@ -361,6 +361,9 @@ const constructorBit =
     return [realmCall("js.object.is-constructor", [value], test), b.branch(test, then, otherwise, r, CARRIER)];
   };
 
+/** The [[Construct]] of the built-in `target` for `newTarget`. */
+type BuiltinConstruct = (target: IrValueId, newTarget: IrValueId) => Arm;
+
 /**
  * (#7979) §28.1.2 Reflect.construct(target, argumentsList, newTarget) after its operands: IsConstructor(target), then
  * IsConstructor(newTarget) where one is passed, then `withList`'s CreateListFromArrayLike and [[Construct]] of the
@@ -382,9 +385,6 @@ export function reflectConstruct(
   const checked = newTarget === undefined ? construct : whereConstructor(b, instr, newTarget, construct, typeError);
   return whereConstructor(b, instr, target, checked, typeError)(result);
 }
-
-/** The [[Construct]] of the built-in `target` for `newTarget`. */
-type BuiltinConstruct = (target: IrValueId, newTarget: IrValueId) => Arm;
 
 /** Apply bound arguments only after validating both constructors and reading the argument list. */
 function constructList(
@@ -439,10 +439,10 @@ function boundConstruct(
 ): Arm {
   return (r) => {
     const site = b.fresh();
-    const boundBuiltin = () => (s: IrValueId) => b.abort(instr, "new on a bound built-in function", s);
+    const refuse: Arm = (s) => b.abort(instr, "new on a bound built-in function", s);
     return [
       ...siteVector(b, args, site),
-      ...constructList(b, instr, callee, site, callee, boundBuiltin, nonConstructor)(r),
+      ...constructList(b, instr, callee, site, callee, () => refuse, nonConstructor)(r),
     ];
   };
 }
