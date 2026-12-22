@@ -10,6 +10,7 @@
  * record `[resolve, reject]` it fills; the construction is `new`'s (`constructOr`), whose run-time abort a built-in
  * constructor other than %Promise% is.
  */
+import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmConstructorId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
@@ -195,8 +196,8 @@ export function callCapability(
 }
 
 /**
- * SpeciesConstructor(`receiver`, defaultConstructor) (§7.3.22) into `result`: the default where `constructor` is `undefined` or has
- * an `undefined` or `null` @@species; a `constructor` that is no object is a TypeError. (#8108) %Promise% itself skips
+ * SpeciesConstructor (§7.3.22) into `result`: the default intrinsic where `constructor` is `undefined` or has
+ * an `undefined` or `null` @@species; a `constructor` that is no object is a TypeError. The default constructor itself skips
  * the read of its @@species, whose getter answers it, unless the program holds Symbols and so can redefine it.
  */
 export function speciesConstructor(
@@ -204,11 +205,11 @@ export function speciesConstructor(
   instr: IrInstr,
   receiver: IrValueId,
   result: IrValueId,
-  defaultConstructor: string = PROMISE_ID,
+  defaultId: string = PROMISE_ID,
 ): IrInstr[] {
   const [ctor, key, species] = Array.from({ length: 3 }, b.fresh);
   const read = getNamed(b, receiver, "constructor", ctor);
-  const intrinsic: Arm = (r) => b.realmIntrinsic(defaultConstructor, r);
+  const intrinsic: Arm = (r) => b.realmIntrinsic(defaultId, r);
   const unset = (value: IrValueId, kinds: readonly CarrierKind[], otherwise: Arm): Arm => {
     const test = b.holds(instr, value, kinds);
     return (r) => [...test.instrs, b.branch(test.cond, intrinsic, otherwise, r, CARRIER)];
@@ -225,7 +226,7 @@ export function speciesConstructor(
       object.cond,
       builtinMethodChain(
         b,
-        b.admitted.includes("symbol") ? [] : [() => identityTest(b, instr, defaultConstructor, ctor, intrinsic)],
+        b.admitted.includes("symbol") ? [] : [() => identityTest(b, instr, defaultId, ctor, intrinsic)],
         fromSpecies,
         CARRIER,
       ),
@@ -233,9 +234,11 @@ export function speciesConstructor(
         typeErrorAnswer(
           b,
           instr,
-          defaultConstructor === PROMISE_ID
+          defaultId === PROMISE_ID
             ? "The promise's constructor is not an object"
-            : "The RegExp constructor property is not an object",
+            : defaultId === REGEXP_ID
+              ? "The RegExp constructor property is not an object"
+              : "ArrayBuffer constructor is not an object",
           s,
         ),
       r,

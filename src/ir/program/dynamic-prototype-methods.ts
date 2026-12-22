@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
@@ -8,6 +9,7 @@ import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
+import { bufferSlice } from "./dynamic-buffer-slice.js";
 import { dataViewMethod } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
 import { typedArrayFrom, typedArrayOf } from "./dynamic-typed-array-from.js";
@@ -39,6 +41,7 @@ import {
   SYMBOL_STATICS,
   FUNCTION_PROTOTYPE_ID,
   BUILTIN_RUNG_NAMES,
+  realmConstructorId,
   NATIVE_GETTER_IDS,
   GENERATOR_METHODS,
   REGEXP_EXEC_ID,
@@ -135,8 +138,10 @@ type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId)
  * without one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
-  [realmMethodId("Math", "pow"), (b, call, r) => mathFixed(b, call, "math.pow", r)],
-  [realmMethodId("Math", "log"), (b, call, r) => mathFixed(b, call, "math.log", r)],
+  ...(["pow", "log", "atan2"] as const).map((name): [string, Algorithm] => [
+    realmMethodId("Math", name),
+    (b, call, r) => mathFixed(b, call, name, r),
+  ]),
   ...MATH_EXTREMA_NAMES.map((name): [string, Algorithm] => [
     realmMethodId("Math", name),
     (b, call, r) => mathExtrema(b, call, name, r),
@@ -195,6 +200,14 @@ const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
 /** (#8157) One rung for every native getter of the program's families: one membership test, one call. */
 function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
   const ids = NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held);
+  // A descriptor can expose any held @@species getter. TypedArray is reached
+  // through the concrete constructors, not through a global of its own.
+  if (holdsFamily(program, "symbol")) {
+    for (const name of SPECIES_CONSTRUCTORS) {
+      const family = name === "TypedArray" ? "typedArray" : realmConstructorId(name)?.family;
+      if (family && holdsFamily(program, family)) ids.push(speciesGetterId(name));
+    }
+  }
   return ids.length === 0 ? [] : [identityRung(ids, nativeGetter, {})];
 }
 
@@ -274,6 +287,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(holdsFamily(program, "buffer")
       ? [
+          identityRung(realmMethodId("ArrayBuffer.prototype", "slice"), bufferSlice, { name: "slice" }),
           identityRung(realmMethodId("ArrayBuffer", BUILTIN_RUNG_NAMES.arrayBufferIsView), isView, {
             name: BUILTIN_RUNG_NAMES.arrayBufferIsView,
             thisless: true,
