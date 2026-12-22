@@ -48,7 +48,8 @@ observed), joined with ",".
 - `src/ir/objects/source-plain-objects.ts` (`reserveArrayWrappers`): a program holding the TypedArray family that
   names `toLocaleString` holds the Number wrapper, as the Array case reserves the wrappers.
 - `src/ir/program/dynamic-prototype-methods.ts`: the Number wrapper rungs also hold `toLocaleString` (the existing
-  `numberDecimalFormat` already answers it with the locale-independent decimal text).
+  `numberDecimalFormat` already answers it with the locale-independent decimal text). The held toLocaleString rungs
+  (Number's, Object's) become `localeStringRungs`, which the element Invoke tests in place instead of repeating them.
 
 Code-quality criterion: no second join loop or second element Invoke; the TypedArray method is one data row in the
 same shape as its siblings.
@@ -68,4 +69,18 @@ Still failing, out of scope:
 - `intl402/Array/.../calls-toLocaleString-number-elements.js`: a direct `n.toLocaleString(…)` on an f64 is refused at
   compile time ("not in slice 4").
 
-Test: `tests/issue-8590-typed-array-to-locale-string.test.ts`.
+The answer is locale-independent: standalone has no Intl, so `Number.prototype.toLocaleString` is ToString
+(§21.1.3.4 without ECMA-402, as #2160 decided for the direct call): `new Float64Array([1234.5]).toLocaleString()` is
+`"1234.5"`, where Node answers `"1,234.5"`. Array.prototype.toLocaleString already answered so on main.
+
+A call through a value runs only where the program holds the Number wrapper, which the Array or TypedArray family
+reserves for `toLocaleString` (`reserveArrayWrappers`). A program with neither (`f = v => v.toLocaleString(); f(1)`)
+still ends at the honest run-time abort "member read 'toLocaleString' of a number needs Number.prototype's
+properties", as on main.
+
+Adversarial review (fresh context, READY, minors): the Number and Object toLocaleString identity tests of the element
+Invoke were written a second time beside their rungs; both now come from `localeStringRungs`
+(`dynamic-prototype-methods.ts`), which `heldBuiltinRungs` spreads and the element Invoke tests in place.
+
+Test: `tests/issue-8590-typed-array-to-locale-string.test.ts` (the last case asserts the decimal answer for values
+≥ 1000 directly).

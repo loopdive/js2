@@ -1,14 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import {
-  objectToLocaleString,
-  isUncoercible,
-  type BuiltinCall,
-  type InPlaceCall,
-  type Call,
-} from "./builtin-method-algorithms.js";
-import { objectPrototypeMethodId, realmMethodId } from "./builtin-prototype-keys.js";
-import { builtinMethodChain, identityTest, tagAnswer } from "./dynamic-builtin-methods.js";
+import { isUncoercible, type BuiltinCall, type InPlaceCall, type Call } from "./builtin-method-algorithms.js";
+import { realmMethodId } from "./builtin-prototype-keys.js";
+import { builtinMethodChain, identityTest, localeStringRungs, tagAnswer } from "./dynamic-builtin-methods.js";
 import {
   STRING_ELEMENTS,
   typedArrayElements,
@@ -23,7 +17,6 @@ import { indexLoop, readSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, getNamed, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { holdsFamily, IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
-import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 import {
   ARRAY_TO_LOCALE_STRING_HELPER,
   ARRAY_TO_STRING_HELPER,
@@ -88,22 +81,7 @@ function elementToLocaleString(b: ObjectStaticBuilders, instr: Call, receiver: I
   const invoke = builtinMethodChain(
     b,
     [
-      ...(holdsFamily(b.program, "object")
-        ? [
-            () =>
-              identityTest(b, instr, objectPrototypeMethodId("toLocaleString"), callee, (r) =>
-                objectToLocaleString(b, elementCall, r),
-              ),
-          ]
-        : []),
-      ...(b.program.objects.wrappers.has("Number")
-        ? [
-            () =>
-              identityTest(b, instr, realmMethodId("Number.prototype", "toLocaleString"), callee, (r) =>
-                numberDecimalFormat(b, elementCall, "toLocaleString", r),
-              ),
-          ]
-        : []),
+      ...localeStringRungs(b.program).map((rung) => () => rung.test(b, elementCall)),
       ...(b.program.sharedToPrimitive
         ? [
             () =>

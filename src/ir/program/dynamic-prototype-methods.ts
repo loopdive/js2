@@ -62,7 +62,6 @@ import {
   isView,
   jsonParse,
   mathFixed,
-  objectToLocaleString,
   mathExtrema,
   ownProperty,
   prototypeOf,
@@ -74,7 +73,10 @@ import {
   builtinMethodChain,
   conversionMethods,
   functionMethodTest,
-  identityTest,
+  identityRung,
+  localeStringRungs,
+  numberMethodRung,
+  type Algorithm,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import { bigintOf } from "./dynamic-bigint.js";
@@ -113,7 +115,6 @@ import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
 import { arrayReverse } from "./dynamic-array-reverse.js";
 import { arraySort } from "./dynamic-array-sort.js";
-import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
 
 /**
@@ -132,7 +133,6 @@ export interface BuiltinRung {
   readonly ids: readonly string[];
   readonly test: (b: ObjectStaticBuilders, call: BuiltinCall) => BuiltinMethodTest;
 }
-type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /**
  * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow`, `Math.min`, `Math.max`,
  * (#7771) `JSON.parse` (`JSON.stringify` has a rung of its own), (#7709) the console's output methods and (#7979) the
@@ -154,17 +154,6 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
     algorithm,
   ]),
 ]);
-
-/** The rung of the one function object `id`, answering `algorithm` where the callee is it. */
-const identityRung = (
-  id: string | readonly string[],
-  algorithm: Algorithm,
-  named: Pick<BuiltinRung, "name" | "thisless" | "realmCalls">,
-): BuiltinRung => ({
-  ...named,
-  ids: typeof id === "string" ? [id] : id,
-  test: (b, call) => identityTest(b, call.instr, id, call.callee, (r) => algorithm(b, call, r)),
-});
 
 /**
  * Whether a value of the program may be `rung`'s built-in: the source reads its name as a value
@@ -352,22 +341,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         ]
       : []),
     ...(objects.wrappers.has("Number")
-      ? [
-          ...BUILTIN_RUNG_NAMES.number.filter((name) => objects.prototypeMethodNames.has(name)),
-          BUILTIN_RUNG_NAMES.localeString,
-        ].map((name) =>
-          identityRung(wrapperMethodId("Number", name), (b, call, r) => numberDecimalFormat(b, call, name, r), {
-            name,
-          }),
-        )
+      ? BUILTIN_RUNG_NAMES.number.filter((name) => objects.prototypeMethodNames.has(name)).map(numberMethodRung)
       : []),
-    ...(holdsFamily(program, "object")
-      ? [
-          identityRung(objectPrototypeMethodId(BUILTIN_RUNG_NAMES.localeString), objectToLocaleString, {
-            name: BUILTIN_RUNG_NAMES.localeString,
-          }),
-        ]
-      : []),
+    ...localeStringRungs(program),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
         ({ ids, test }): BuiltinRung => ({

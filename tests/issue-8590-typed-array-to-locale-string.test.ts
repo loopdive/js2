@@ -44,3 +44,19 @@ Number.prototype.toLocaleString = 1;
 out += t(function () { return new Int8Array(1).toLocaleString(); }) + t(function () { return new Int8Array(0).toLocaleString(); });`),
   SLOW,
 );
+
+// Standalone has no ECMA-402: Number.prototype.toLocaleString is ToString (§21.1.3.4, as #2160), so the answer is
+// asserted directly, not against Node's Intl grouping ("1,234.5").
+it(
+  "answers ToString for each Number element, without locale grouping",
+  async () =>
+    agreesWithNode(
+      `var f = new Float64Array([1234.5, -1000, -0, Infinity]);
+function locale(v) { return v.toLocaleString(); }
+var out = f.toLocaleString() + "|" + locale(f[0]);`,
+      true,
+      runnerOptions(),
+      () => "1234.5,-1000,0,Infinity|1234.5",
+    ),
+  SLOW,
+);
