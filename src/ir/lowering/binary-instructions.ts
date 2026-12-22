@@ -65,15 +65,9 @@ function jsBitwiseToI32(
 //
 // (#3739) `S = Instr[]` (WasmGC and linear both use this sink type — see
 // `linear-emitter.ts`'s own comment on `emitBinary` for the shared-sink
-// rationale) takes a FAST bit-manipulation path instead: a handwritten-Wasm
-// bisection found the float-based algorithm below (f64.div/f64.floor/f64.mul)
-// never gets tiered up by V8 in a tight loop — stuck at baseline-interpreter
-// speed indefinitely, ~12x slower than an equivalent pure-f64 loop with no
-// floor at all. The bit-manipulation version (decompose the f64's IEEE-754
-// sign/exponent/significand and shift directly) avoids f64.floor entirely;
-// see `emitToInt32` in `src/codegen/binary-ops.ts` for the byte-identical
-// algorithm with full derivation comments (kept here without re-deriving to
-// avoid drift — the two are intentionally the same instruction sequence).
+// rationale) takes the conversion that `emitToInt32` in `src/codegen/binary-ops.ts`
+// uses too (`emitWasmInt32Coercion`, #8485). The float-based algorithm below
+// (f64.div/f64.floor/f64.mul) never gets tiered up by V8 in a tight loop.
 // Non-Instr[] sinks (Porffor) keep the portable float-based algorithm: Porffor
 // doesn't model i64 bit-cast/shift ops in its expression tree, and extending
 // it to do so is out of scope here (see plan/issues/3739 for the follow-up).

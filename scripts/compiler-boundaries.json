@@ -2927,6 +2927,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/prepared-value-types.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/native-value-definitions.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19074,6 +19079,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-builtin-super.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-class-heritage.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20261,6 +20271,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-realm-iterators.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-slot-carriers.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
