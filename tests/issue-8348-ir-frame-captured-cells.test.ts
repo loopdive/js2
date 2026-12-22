@@ -96,7 +96,7 @@ out += all(o.m(1));`,
   );
 
   it(
-    "a closure over a captured cell is yielded and returned as the function value it is, with its identity",
+    "a closure, over a captured cell or none, is yielded and returned as the function value it is; class methods",
     async () =>
       agreesWithNode(
         `var g = function* () {
@@ -105,7 +105,17 @@ out += all(o.m(1));`,
 };
 var it = g(), h = it.next().value, a = h(), k = it.next().value;
 var out = [typeof h, a, h(), k(), it.next(h).value === h, it.next().value === h].join();
-var uncalled = function* () { var m = 1; var q = function () { return m; }; yield q; yield 2; };`,
+var esc = function* () { var m = 1; var q = function () { return m++; }; yield q; yield 2; };
+function never() { return esc(); }
+var plain = function* () { var q = function () { return 7; }; yield q; yield 2; };
+var e = esc(), eq = e.next().value;
+out += "|" + [eq(), eq(), e.next().value, plain().next().value()].join();
+class C {
+  *m(a) { var f = function () { return a; }; yield f(); }
+  static *s(a) { var f = function () { return a + 1; }; yield f(); a = 5; yield f(); }
+}
+var s = C.s(1);
+out += "|" + [new C().m(3).next().value, s.next().value, s.next().value].join();`,
         true,
         runnerOptions(),
       ),

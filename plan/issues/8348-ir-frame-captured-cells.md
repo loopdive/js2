@@ -1,10 +1,11 @@
 ---
 id: 8348
 title: "Prepared IR path: a captured cell across a suspension of the native generator frame"
-status: in-progress
+status: done
+completed: 2026-12-22
 assignee: ttraenkler/sendev-async-closures
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 priority: high
 horizon: m
 feasibility: hard
@@ -188,6 +189,11 @@ CI settings (`TEST262_COMPILER_PATH=ir`, standalone, honest oracle), pool 2.
   type closure`): `lowerYield` coerced the operand raw, and on main the frame refusal stopped the body before the
   legalization saw it. `lowerYield` now converts a closure as a store's operand is converted; the program is in the
   test file, with the yielded function's identity.
+- The class generator method row this PR had removed from `tests/issue-8124-ir-generator-methods.test.ts` is back
+  as a positive row here (an instance and a static method with an inner closure).
+- F2 (a verifier rule that a flagged view is read only by `coerce.from_externref` or passed to the body unit) is not
+  taken: the view crosses a function boundary as a call argument and a parameter, so the rule is a use walk over
+  two functions, not a few lines.
 - The same class remains for one shape, and is not fixed here: `throw f` of a closure-typed local. In a generator
   whose body this change now admits it is a refusal of the program by name at compile time, where main had the
   generator's abort body. A plain function with `throw f` does not compile on main either (`js.closure.call:1 needs
