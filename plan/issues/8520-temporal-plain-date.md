@@ -43,7 +43,7 @@ The arithmetic goes into modules that know no type. PlainDateTime, ZonedDateTime
 | `iso-calendar.ts` (grows) | a date by itself: regulate, compare, add days, day and week of the year, limits |
 | `calendar-id.ts` (grows) | the calendar of a value or of a string, and the RangeError for a calendar without arithmetic |
 | `calendar-date.ts` | CalendarDateAdd and CalendarDateUntil |
-| `calendar-fields.ts` | PrepareCalendarFields, CalendarMergeFields, CalendarDateFromFields |
+| `calendar-fields.ts` | PrepareCalendarFields for any list of fields, CalendarMergeFields, CalendarDateFromFields |
 | `duration-relative.ts` | the difference of two dates and times, RoundRelativeDuration, TotalRelativeDuration |
 | `relative-to.ts` | GetTemporalRelativeToOption |
 | `plain-date.ts` | the type |
@@ -115,3 +115,21 @@ An addition to the table of #8375. Found on 7fc6ff9a0c on 2026-12-22.
 | `c ? { a: 1 } : { a: 2 }`, an object literal in both arms | the function body aborts | two `return` statements | #8492, PR 8518: the form works on 52d357d6d2 |
 
 One literal and `undefined`, or one literal and a parameter, work.
+
+## What each type pulls in
+
+Counted on 2026-12-22 over the imports of values in the 32 modules of the library, without `index.ts`.
+
+| Type | Modules | Lines | Not needed |
+| --- | --- | --- | --- |
+| `Temporal.PlainDateTime` (getters only) | 15 | 1378 | everything of Duration, time zones, the arithmetic |
+| `Temporal.ZonedDateTime` (three getters) | 17 | 1498 | the same, but not time zones |
+| `Temporal.Duration` | 27 | 2877 | the modules of the other five types |
+| `Temporal.PlainTime` | 28 | 3098 | Instant, PlainDate, PlainDateTime, ZonedDateTime |
+| `Temporal.Instant` | 29 | 3113 | PlainDate, PlainDateTime, PlainTime |
+| `Temporal.PlainDate` | 31 | 3568 | Instant |
+
+Six modules hold a type and only that. But a program that uses one type cannot leave out much. `since` and `until` return
+a Duration, a Duration has `round` and `total`, and these need dates and their calendar as soon as `relativeTo` is given.
+So PlainTime saves four of 32 modules. Cutting more needs a decision about methods, not about modules: a program that never
+names `relativeTo` could do without `duration-relative.ts`, `relative-to.ts`, `calendar-date.ts` and `calendar-fields.ts`.

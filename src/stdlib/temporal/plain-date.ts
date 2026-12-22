@@ -3,7 +3,7 @@
 // #8520 — Temporal.PlainDate. The conversions to PlainYearMonth and PlainMonthDay come with these types.
 import { type PropertyBag, isObject, isPartialTemporalObject, toIntegerWithTruncation } from "./abstract-ops.js";
 import { calendarDateAdd, calendarDateUntil } from "./calendar-date.js";
-import { calendarDateFromFields, mergeDateFields, prepareDateFields } from "./calendar-fields.js";
+import { DATE_FIELDS, calendarDateFromFields, mergeCalendarFields, prepareCalendarFields } from "./calendar-fields.js";
 import {
   getTemporalCalendarIdentifierWithISODefault,
   requireISOCalendar,
@@ -81,7 +81,7 @@ function toTemporalDate(item: unknown, options: unknown): PlainDateSlots {
     return slots;
   }
   const calendar = getTemporalCalendarIdentifierWithISODefault(item);
-  const fields = prepareDateFields(item);
+  const fields = prepareCalendarFields(item, DATE_FIELDS);
   const overflow = getTemporalOverflowOption(getOptionsObject(options));
   return { isoDate: calendarDateFromFields(calendar, fields, overflow), calendar };
 }
@@ -240,7 +240,7 @@ export class PlainDate {
       throw new TypeError("expected an object with date properties and neither calendar nor timeZone");
     }
     requireISOCalendar(calendar);
-    const fields = mergeDateFields(isoDate, temporalDateLike);
+    const fields = mergeCalendarFields(isoDate, temporalDateLike, DATE_FIELDS);
     const overflow = getTemporalOverflowOption(getOptionsObject(options));
     return createTemporalDate(PlainDate, calendarDateFromFields(calendar, fields, overflow), calendar);
   }

@@ -1,14 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8520 — PrepareCalendarFields and what it feeds: the fields of a date in a property bag, and the date that they name.
+// #8520 — PrepareCalendarFields and what it feeds: the fields of a property bag, and the date that they name.
 // The fields are read in alphabetical order, which a program can observe.
 import {
   type PropertyBag,
-  readField,
   toIntegerWithTruncation,
   toPositiveIntegerWithTruncation,
   toPrimitive,
-  valueOr,
 } from "./abstract-ops.js";
 import { requireISOCalendar } from "./calendar-id.js";
 import { type ISODate, regulateISODate, requireISODateWithinLimits } from "./iso-calendar.js";
@@ -17,13 +15,31 @@ import type { Overflow } from "./options.js";
 import { isDigitCode } from "./text-cursor.js";
 import { toTemporalTimeZoneIdentifier } from "./time-zone.js";
 
-/** A Calendar Fields Record for a date. */
-export interface DateFields {
-  readonly day: number | undefined;
-  readonly month: number | undefined;
-  readonly monthCode: string | undefined;
-  readonly year: number | undefined;
+/** A Calendar Fields Record. An absent field is undefined. */
+export interface CalendarFields {
+  readonly day?: number;
+  readonly month?: number;
+  readonly monthCode?: string;
+  readonly year?: number;
+  readonly timeZone?: string;
 }
+
+export const DATE_FIELDS = ["day", "month", "monthCode", "year"];
+
+export const ZONED_DATE_TIME_FIELDS = [
+  "day",
+  "hour",
+  "microsecond",
+  "millisecond",
+  "minute",
+  "month",
+  "monthCode",
+  "nanosecond",
+  "offset",
+  "second",
+  "timeZone",
+  "year",
+];
 
 /** ToPrimitive with hint string, and the TypeError for any other type. */
 function requireString(value: unknown, name: string): string {
@@ -32,10 +48,8 @@ function requireString(value: unknown, name: string): string {
   return text;
 }
 
-/** ToMonthCode, or undefined where the field is absent. A code is "M", two digits and, for a leap month, "L". */
-function readMonthCode(bag: PropertyBag): string | undefined {
-  const value = bag.monthCode;
-  if (value === undefined) return undefined;
+/** ToMonthCode. A code is "M", two digits and, for a leap month, "L". */
+function toMonthCode(value: unknown): string {
   const code = requireString(value, "monthCode");
   const isLeap = code.length === 4 && code.endsWith("L");
   const hasDigits = isDigitCode(code.charCodeAt(1)) && isDigitCode(code.charCodeAt(2));
@@ -45,53 +59,44 @@ function readMonthCode(bag: PropertyBag): string | undefined {
   return code;
 }
 
-/** PrepareCalendarFields for a date. */
-export function prepareDateFields(bag: PropertyBag): DateFields {
-  const day = readField(bag, "day", toPositiveIntegerWithTruncation);
-  const month = readField(bag, "month", toPositiveIntegerWithTruncation);
-  const monthCode = readMonthCode(bag);
-  const year = readField(bag, "year", toIntegerWithTruncation);
-  return { day, month, monthCode, year };
+/** The conversion that the table of the Calendar Fields Record names for a field. An offset becomes nanoseconds. */
+function convertField(name: string, value: unknown): number | string {
+  if (name === "monthCode") return toMonthCode(value);
+  if (name === "offset") return parseDateTimeUTCOffset(requireString(value, name));
+  if (name === "timeZone") return toTemporalTimeZoneIdentifier(value);
+  if (name === "day" || name === "month") return toPositiveIntegerWithTruncation(value);
+  return toIntegerWithTruncation(value);
 }
 
-/** The fields of a property bag that can name a point in a time zone. */
-export interface ZonedDateFields {
-  readonly date: DateFields;
-  readonly timeZone: string | undefined;
-}
-
-/** PrepareCalendarFields for the property bag that a `relativeTo` option can be. A date has no use for the time. */
-export function prepareZonedDateFields(bag: PropertyBag): ZonedDateFields {
-  const day = readField(bag, "day", toPositiveIntegerWithTruncation);
-  for (const name of ["hour", "microsecond", "millisecond", "minute"]) readField(bag, name, toIntegerWithTruncation);
-  const month = readField(bag, "month", toPositiveIntegerWithTruncation);
-  const monthCode = readMonthCode(bag);
-  readField(bag, "nanosecond", toIntegerWithTruncation);
-  const offset = bag.offset;
-  if (offset !== undefined) parseDateTimeUTCOffset(requireString(offset, "offset"));
-  readField(bag, "second", toIntegerWithTruncation);
-  const timeZoneLike = bag.timeZone;
-  const timeZone = timeZoneLike === undefined ? undefined : toTemporalTimeZoneIdentifier(timeZoneLike);
-  const year = readField(bag, "year", toIntegerWithTruncation);
-  return { date: { day, month, monthCode, year }, timeZone };
+/** PrepareCalendarFields. `names` is in alphabetical order. */
+export function prepareCalendarFields(bag: PropertyBag, names: readonly string[]): CalendarFields {
+  const fields: Record<string, number | string> = {};
+  for (const name of names) {
+    const value = bag[name];
+    if (value !== undefined) fields[name] = convertField(name, value);
+  }
+  return fields;
 }
 
 /** PrepareCalendarFields with ~partial~ and CalendarMergeFields: `month` and `monthCode` replace the month together. */
-export function mergeDateFields(date: ISODate, bag: PropertyBag): DateFields {
-  const { day, month, monthCode, year } = prepareDateFields(bag);
-  if (day === undefined && month === undefined && monthCode === undefined && year === undefined) {
-    throw new TypeError("expected an object with at least one date property");
+export function mergeCalendarFields(
+  fields: CalendarFields,
+  bag: PropertyBag,
+  names: readonly string[],
+): CalendarFields {
+  const merged = prepareCalendarFields(bag, names) as Record<string, unknown>;
+  if (Object.keys(merged).length === 0) throw new TypeError("expected an object with at least one of its properties");
+  const hasMonth = merged.month !== undefined || merged.monthCode !== undefined;
+  for (const name of names) {
+    if (merged[name] === undefined && !(name === "month" && hasMonth)) {
+      merged[name] = (fields as Record<string, unknown>)[name];
+    }
   }
-  return {
-    day: valueOr(day, date.day),
-    month: monthCode === undefined ? valueOr(month, date.month) : month,
-    monthCode,
-    year: valueOr(year, date.year),
-  };
+  return merged;
 }
 
 /** The month that CalendarResolveFields finds in `month` and `monthCode`. */
-function resolveMonth(fields: DateFields): number {
+function resolveMonth(fields: CalendarFields): number {
   const { month, monthCode } = fields;
   if (monthCode === undefined) {
     if (month === undefined) throw new TypeError("month or monthCode is required");
@@ -104,7 +109,7 @@ function resolveMonth(fields: DateFields): number {
 }
 
 /** CalendarDateFromFields. */
-export function calendarDateFromFields(calendar: string, fields: DateFields, overflow: Overflow): ISODate {
+export function calendarDateFromFields(calendar: string, fields: CalendarFields, overflow: Overflow): ISODate {
   requireISOCalendar(calendar);
   const { day, year } = fields;
   if (year === undefined) throw new TypeError("year is required");
