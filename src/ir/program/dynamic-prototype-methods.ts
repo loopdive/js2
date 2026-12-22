@@ -13,6 +13,7 @@ import { bufferSlice } from "./dynamic-buffer-slice.js";
 import { dataViewMethod } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
 import { typedArrayFrom, typedArrayOf } from "./dynamic-typed-array-from.js";
+import { UINT8_ARRAY_METHOD_ALGORITHMS, UINT8_ARRAY_STATIC_ALGORITHMS } from "./dynamic-uint8-array-text.js";
 import { dateFieldMethod, dateNow, dateTimeMethod, dateUTC } from "./dynamic-date.js";
 import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
 /**
@@ -306,6 +307,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
               (b, call, r) => typedArrayMethod(b, call, name, r),
               { name },
             ),
+          ),
+          ...BUILTIN_RUNG_NAMES.uint8ArrayStatics.map((name) =>
+            identityRung(realmMethodId("Uint8Array", name), UINT8_ARRAY_STATIC_ALGORITHMS[name], { name }),
+          ),
+          ...BUILTIN_RUNG_NAMES.uint8Array.map((name) =>
+            identityRung(realmMethodId("Uint8Array.prototype", name), UINT8_ARRAY_METHOD_ALGORITHMS[name], { name }),
           ),
         ]
       : []),
