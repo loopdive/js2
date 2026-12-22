@@ -92,7 +92,7 @@ Measured 2026-12-22 on this branch (base `7220feebbe`), Prepared path, against N
   names of String.prototype and Array.prototype). Three more rows of its table were stale on the base already: two now
   compare with Node, the third asserts the abort's present place.
 - `tests/issue-8138-ir-generator-function-constructor.test.ts` fails 4 rows on the base and the same 4 here; its row that
-  asserted an abort for the own names of Date.prototype is removed, because they now answer. One of the four is a wrong
+  asserted an abort for the own names of Date.prototype is removed, because they now answer. The four are marked `it.fails` (#8117). One of them is a wrong
   answer on the base that needs its own fix: `Function.isPrototypeOf(X)` is false for `class X extends GeneratorFunction`.
 
 Still an abort by name, not a wrong answer:

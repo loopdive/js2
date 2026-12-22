@@ -223,6 +223,12 @@ function readsDescriptor(
   );
 }
 
+/** Whether `read` names a member of Reflect that `reaches` holds for, or reads Reflect as a value, which may reach any. */
+const mayReadReflect = (
+  read: { readonly object?: RealmObject; readonly member?: string } | undefined,
+  reaches: (member: string) => boolean,
+): boolean => read?.object?.family === "reflect" && (read.member === undefined || reaches(read.member));
+
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
@@ -351,11 +357,9 @@ export function programObjects(
     reflectLists ||= spreadCall;
     // (#7979) Reflect.apply and Reflect.construct read their argument list through the built-in caller; a Reflect read
     // as a value may reach either.
-    reflectLists ||=
-      read?.object?.family === "reflect" &&
-      (read.member === undefined || read.member === "apply" || read.member === "construct");
+    reflectLists ||= mayReadReflect(read, (member) => member === "apply" || member === "construct");
     // (#8005) Reflect.ownKeys answers a realm array, (#8547) which holds a built-in's well-known symbols as values.
-    if (read?.object?.family === "reflect" && (read.member === undefined || ownKeyListOf("Reflect", read.member))) {
+    if (mayReadReflect(read, (member) => ownKeyListOf("Reflect", member) !== undefined)) {
       realmFamilies.add("array").add("symbol");
       listsOwnKeys = true;
     }
