@@ -108,6 +108,16 @@ describe("#7377 — for-in over a dynamic receiver, script-level heads", () => {
         "out += '|' + o[Symbol.iterator];",
       ].join("\n"),
     ],
+    [
+      // (#8403) A head nothing binds is an implicit global: each key is written to the global object's property.
+      "writes a head nothing binds as the global property it creates",
+      "var o = { a: 1, b: 2 }; var out = typeof undeclaredHead; for (undeclaredHead in o) {} out += '|' + undeclaredHead;",
+    ],
+    [
+      // A `let` head is a module binding: the loop writes each key into it, whatever its initializer's type.
+      "writes a let identifier head",
+      'var o = { a: 1 }; let k = ""; for (k in o) {} var out = k;',
+    ],
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 });
 
@@ -150,19 +160,11 @@ describe("#7377 — refusals by name", () => {
       "var o = { ab: 1 }; for (var [a] in o) {}",
       "module-init unit contains a nested var declaration",
     ],
-    // (N3) An undeclared head would be an implicit global: never the loop's private slot.
-    ["an undeclared head", "var o = { a: 1 }; for (k in o) {}", 'assignment to undeclared identifier "k"'],
     // (#7434) A const head would write the const: refused like every other write to one (`refuseImmutableWrite`).
     [
       "a const identifier head",
       'var o = { a: 1 }; const k = "x"; for (k in o) {}',
       'const-write: for-in head write to "k"',
-    ],
-    // A `let` head is no const: it reaches the typed module binding's own refusal (a string binding, a dynamic key).
-    [
-      "a let identifier head over a typed binding",
-      'var o = { a: 1 }; let k = ""; for (k in o) {}',
-      'assignment to module binding "k" (string) got dynamic',
     ],
   ])(
     "refuses %s",
@@ -199,14 +201,21 @@ describe("#7377 — function-local heads", () => {
 
 describe("#7377 — the script-var model", () => {
   /** Every `var` list of `source`, with each model's answer. */
-  function answers(source: string): { text: string; loopHead: boolean; answer: Record<ScriptVarModel, boolean> }[] {
+  interface Row {
+    text: string;
+    loopHead: boolean;
+    inWith: boolean;
+    answer: Record<ScriptVarModel, boolean>;
+  }
+  function answers(source: string): Row[] {
     const file = ts.createSourceFile("m.js", source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
-    const rows: { text: string; loopHead: boolean; answer: Record<ScriptVarModel, boolean> }[] = [];
+    const rows: Row[] = [];
     const visit = (node: ts.Node): void => {
       if (ts.isVariableDeclarationList(node))
         rows.push({
           text: node.getText(),
           loopHead: ts.isForInStatement(node.parent) || ts.isForOfStatement(node.parent),
+          inWith: ts.findAncestor(node, ts.isWithStatement) !== undefined,
           answer: {
             "statement-and-for-heads": isModuleInitVarList(node, "statement-and-for-heads"),
             "with-for-in-of-heads": isModuleInitVarList(node, "with-for-in-of-heads"),
@@ -227,14 +236,25 @@ describe("#7377 — the script-var model", () => {
     "try {} catch (s) { var s; for (var s in o) {} for (var s of o) {} }",
   ].join("\n");
 
-  it("answers alike on every list that is not a for-in or for-of head", () => {
-    const rows = answers(SOURCE).filter((row) => !row.loopHead);
-    expect(rows.length).toBeGreaterThan(7);
+  it("answers alike on every list that is not a for-in or for-of head or in a with body", () => {
+    const rows = answers(SOURCE).filter((row) => !row.loopHead && !row.inWith);
+    expect(rows.length).toBeGreaterThanOrEqual(7);
     for (const row of rows)
       expect(row.answer["with-for-in-of-heads"], row.text).toBe(row.answer["statement-and-for-heads"]);
   });
 
-  it("admits a for-in head only under the Prepared model, and only a plain script-level one; (#8115) any script-level for-of var head", () => {
+  // (#8135) Only the Prepared producer lowers `with`, as an object Environment Record, so only its model owns a `var`
+  // of a with body.
+  it("admits a with body's var statement only under the Prepared model", () => {
+    const rows = answers(SOURCE).filter((row) => !row.loopHead && row.inWith);
+    expect(rows.map((row) => row.text)).toEqual(["var q"]);
+    for (const row of rows) {
+      expect(row.answer["statement-and-for-heads"], row.text).toBe(false);
+      expect(row.answer["with-for-in-of-heads"], row.text).toBe(true);
+    }
+  });
+
+  it("admits a for-in head only under the Prepared model, and only a plain script-level one (#8135: a with body's too); (#8115) any script-level for-of var head", () => {
     const heads = answers(SOURCE).filter((row) => row.loopHead);
     for (const row of heads) expect(row.answer["statement-and-for-heads"], row.text).toBe(false);
     expect(heads.filter((row) => row.answer["with-for-in-of-heads"]).map((row) => row.text)).toEqual([
@@ -242,6 +262,8 @@ describe("#7377 — the script-var model", () => {
       "var e",
       "var n",
       "var [u, { v }]",
+      "var r",
+      "var x",
     ]);
   });
 });

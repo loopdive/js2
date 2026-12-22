@@ -35,12 +35,7 @@ import {
   type MemberWrite,
   type NameBinding,
 } from "./realm-member-writes.js";
-import {
-  REALM_GLOBAL_NAMES,
-  inheritedGlobalKey,
-  isUnheldGlobalName,
-  realmGlobalMayHold,
-} from "../program/builtin-prototype-keys.js";
+import { REALM_GLOBAL_NAMES, inheritedGlobalKey, realmGlobalMayHold } from "../program/builtin-prototype-keys.js";
 
 /** The names a global-object alias reaches the global bindings through. */
 export const GLOBAL_ALIASES: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
@@ -370,8 +365,9 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
           (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
           !(lexicalEvalSources?.has(file) && declarations.get(file)?.has(name)) &&
           (inherited || !realmGlobalMayHold(name)) &&
-          // (#7978) A provided global the realm does not hold is unbound where only the lib declares it.
-          (!hasBinding(identifier) || (isUnheldGlobalName(name) && libOnly(identifier))) &&
+          // (#7978, #8403) A name the realm does not hold (`realmGlobalMayHold` above) is unbound where only the lib
+          // declares it: a provided global the realm leaves out (`Float16Array`), or a host's (`document`).
+          (!hasBinding(identifier) || libOnly(identifier)) &&
           sourceFiles.includes(file);
         if (!unbound) return undefined;
         const unwritten =

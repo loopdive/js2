@@ -100,7 +100,10 @@ export function scriptVarProperties(
         }
       } else if (
         (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) ||
-        (ts.isIdentifier(node) && isAssignedByPatternOrForOfHead(node))
+        (ts.isIdentifier(node) &&
+          // (#8403) A `for (p in o)` head's PutValue of each key creates the property as an assignment does.
+          (isAssignedByPatternOrForOfHead(node) ||
+            (ts.isForInStatement(node.parent) && node.parent.initializer === node)))
       ) {
         const name = ts.isIdentifier(node) ? node : skipOuterExpressions(node.left);
         if (

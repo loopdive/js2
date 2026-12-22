@@ -38,7 +38,7 @@ import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.j
 import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 import { describeIrType } from "../describe-ir-type.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
-import { realmIntrinsicRead } from "../bindings/identifier-read.js";
+import { type IdentifierRead, readsGlobalValue, realmIntrinsicRead } from "../bindings/identifier-read.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
@@ -578,14 +578,23 @@ export function readsDynamicGlobal(node: ts.Identifier, resolver: IrFromAstResol
 }
 
 /**
- * Whether a callee no scope binds is called through a property of the global object: a mutable Script property (it
- * outranks a source callee plan for its initializer), a global direct eval's `var` (#7363), or (#8004) a name nothing
- * binds that code may create there, but only where the program creates a function value: without one no dispatcher
- * calls it, and the call keeps its by-name refusal (from-ast `lowerCall`).
+ * Whether a callee is called through the value the global environment holds (`readsGlobalValue`): a mutable Script
+ * property (it outranks a source callee plan for its initializer); a global direct eval's `var` (#7363), (#8004) a
+ * name nothing binds that code may create there, or (#8403) the global `undefined` only where the program creates a
+ * function value: without one no dispatcher calls it, and the call keeps its by-name refusal (from-ast `lowerCall`).
  */
-export const callsGlobalObjectProperty = (name: ts.Identifier, resolver: IrFromAstResolver | undefined): boolean =>
-  resolver?.readsScriptVarProperty?.(name) === true ||
-  (resolver?.createsFunctionValues?.() === true && resolver.unboundGlobalName?.(name) === "global-object");
+export const callsGlobalValue = (read: IdentifierRead<unknown>, resolver: IrFromAstResolver | undefined): boolean =>
+  readsGlobalValue(read) && (read.kind === "script-property" || resolver?.createsFunctionValues?.() === true);
+
+/**
+ * (#8403) Whether `new` of a callee constructs the value the global environment holds, on the lane where functions
+ * are objects (`lowerDynamicConstruct`); elsewhere the global `undefined` keeps its by-name refusal (from-ast
+ * `lowerNewExpression`).
+ */
+export const constructsGlobalValue = (
+  read: IdentifierRead<unknown>,
+  resolver: IrFromAstResolver | undefined,
+): boolean => createsFunctionObjects(resolver) && readsGlobalValue(read);
 
 const REALM_CALLABLES: ReadonlySet<string> = new Set(
   NATIVE_REALM_CATALOG.intrinsics.flatMap(({ id, callable }) => (callable ? [id] : [])),

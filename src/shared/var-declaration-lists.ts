@@ -36,7 +36,8 @@ export function isLetOrConstDeclarationList(list: ts.VariableDeclarationList): b
  * owns an ES module's storage, so only under its model do a module's nested lists bind module-init globals
  * (`isModuleInitGlobalDeclaration`).
  *
- * The two answer alike on every list of a script that is not a for-in or for-of head. No caller has a default: each names its model.
+ * The two answer alike on every list of a script that is not a for-in or for-of head or (#8135) in a `with` body. No
+ * caller has a default: each names its model.
  */
 export type ScriptVarModel = "statement-and-for-heads" | "with-for-in-of-heads";
 

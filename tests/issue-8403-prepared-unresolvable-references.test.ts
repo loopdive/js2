@@ -1,0 +1,76 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #8403 — on the Prepared path a reference no scope binds resolves through the global environment (§9.1.1.4): a read
+// throws the ReferenceError, a sloppy write (an assignment, a `for (p in o)` head) creates the property of the global
+// object, `delete` is the global object's [[Delete]] (`true` while the property is absent), `typeof` is "undefined", and
+// a call or `new` of a name whose value is not callable (the global `undefined`) throws the TypeError. A host's global
+// the realm does not hold (`document`) is such a name. Node's answers come from a fresh realm, which has no host's
+// globals either.
+import { it } from "vitest";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+const SLOW = 300_000;
+const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
+const CAUGHT = `function caught(f) {
+  try { f(); return "ok"; } catch (e) { return e instanceof ReferenceError ? "R" : e instanceof TypeError ? "T" : "?"; }
+}`;
+
+it(
+  "calls and constructs the global undefined as the TypeError",
+  () =>
+    agrees(`${CAUGHT}
+var threw = "";
+try { undefined(); } catch (e) { threw = e instanceof TypeError ? "T" : "?"; }
+var x = undefined;
+var out = threw + caught(function () { new undefined; }) + caught(function () { new undefined(); }) +
+  caught(function () { x(); }) + caught(function () { new x; });`),
+  SLOW,
+);
+
+it(
+  "constructs a name nothing binds as the ReferenceError, before its arguments",
+  () =>
+    agrees(`${CAUGHT}
+var n = 0;
+var out = caught(function () { new missingCtor; }) + caught(function () { new missingCtor(n = 1); }) + n;`),
+  SLOW,
+);
+
+it(
+  "deletes a name nothing binds as true",
+  () =>
+    agrees(`${CAUGHT}
+var out = "" + (delete (missingName)) + (delete missingName) + caught(function () { return missingName; });`),
+  SLOW,
+);
+
+it(
+  "a sloppy for-in head creates the global property its keys are written to",
+  () =>
+    agrees(`${CAUGHT}
+var count = 0;
+for (createdByForIn in { a: 1, b: 2 }) count++;
+var seen = createdByForIn + count + typeof neverWritten;
+for (neverWritten in {}) count++;
+var out = seen + caught(function () { return neverWritten; }) + (delete createdByForIn) + typeof createdByForIn;`),
+  SLOW,
+);
+
+it(
+  "a strict for-in head of a name nothing binds throws the ReferenceError at its first key",
+  () =>
+    agrees(`${CAUGHT}
+function strictLoop() { "use strict"; for (strictHead in { a: 1 }) {} }
+var out = caught(strictLoop) + typeof strictHead;`),
+  SLOW,
+);
+
+it(
+  "a host's global the realm does not hold is absent",
+  () =>
+    agrees(`${CAUGHT}
+var visited = false;
+if (typeof document !== "undefined" && typeof document.createElement === "function") visited = document.createElement("form");
+var out = typeof document + visited + caught(function () { return document; });`),
+  SLOW,
+);
