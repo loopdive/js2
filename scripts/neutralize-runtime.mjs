@@ -2,14 +2,19 @@
 //
 // (#8417, #8446) Rewrites the GC instructions of runtime bodies and program passes into neutral object operations, in
 // place: the instructions a module writes, those it compares with, and the properties it reads of them. For branches that
-// changed such a module before it was converted: on a conflict, take the branch's side and run this on the file.
-// It goes away with the rename of `src/runtime/wasmgc/`.
+// changed such a module before it was converted. It goes away with the rename of `src/runtime/wasmgc/`.
 //
-// Usage: node scripts/neutralize-runtime.mjs <file>...   (then run prettier on the files)
+// Usage, from the root of the checkout:
+//   node scripts/neutralize-runtime.mjs <file>...
+//   node scripts/neutralize-runtime.mjs --merge   during a merge: converts each side of every conflict in `src`, then
+//                                                 merges again; what both sides changed otherwise stays a conflict
 // It writes no file before all are converted, and names every GC instruction it left for a person to convert.
-import { readFileSync, writeFileSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import prettier from "prettier";
 import ts from "typescript";
 
 const TYPE = { typeIdx: "type" };
@@ -55,9 +60,16 @@ const AMBIGUOUS = {
   "ref.cast": "nullable",
   "ref.cast_null": "nullable",
 };
+/** What a module imported for its GC instructions, and what it needs instead. */
+const MOVED = {
+  __proto__: null,
+  Instr: "type NeutralInstr",
+  EQ_HEAP_TYPE: "COMPARABLE_OBJECT",
+  I31_HEAP_TYPE: "SMALL_INTEGER",
+};
 const GC_NAME = /"((?:struct|array|ref|i31|any|extern)\.[a-z_0-9.]+|(?:return_)?call_ref)"/g;
 const NESTED = /^(block|loop|if|try|try_table)$/;
-/** Records of a module that hold instructions. */
+/** Records of a module that hold instructions. A pass reads those; runtime code only refers to a function by its record. */
 const HOLDER = /^(PhysicalModuleStorage|WasmFunction|GlobalDef|Element)$/;
 const MODEL = "wasm/model/neutral-instructions.js";
 const MODEL_FILE = fileURLToPath(new URL(`../src/${MODEL}`, import.meta.url));
@@ -69,6 +81,7 @@ function neutralize(file, source, checker) {
   const replace = (node, value) => edits.push({ start: node.getStart(source), end: node.getEnd(), value });
   /** Names the file has to import from the model of neutral instructions. */
   const used = new Set();
+  const isPass = file.includes("/wasmgc/program/");
   const byHand = new Set();
 
   const opOf = (literal) => {
@@ -118,6 +131,8 @@ function neutralize(file, source, checker) {
     if (added.includes("COMPARABLE_OBJECT")) used.add("COMPARABLE_OBJECT");
   };
 
+  /** `{ op: "ref.cast" }` or `{ op: "ref.cast" as const }`, which `instruction` converts. */
+  const isWritten = ({ parent }) => ts.isPropertyAssignment(ts.isAsExpression(parent) ? parent.parent : parent);
   /** `(index: number): Instr => ({ op: "local.get", index })` serves GC code as well. */
   const isPlainHelper = (reference) => {
     const fn = reference.parent;
@@ -128,18 +143,19 @@ function neutralize(file, source, checker) {
   };
 
   let model;
-  const importInstr = (declaration) => {
+  const convertImport = (declaration) => {
     const names = declaration.importClause?.namedBindings?.elements;
     if (!names) return;
     const from = declaration.moduleSpecifier.text;
     if (from.endsWith(MODEL)) model = { declaration, from, names: names.map(text) };
-    const at = names.findIndex((name) => text(name).replace("type ", "") === "Instr");
+    const imported = names.map((name) => text(name).replace("type ", ""));
     if (names.some((name) => name.propertyName?.text === "Instr")) byHand.add("an alias of Instr");
-    if (at < 0) return;
-    const rest = names.filter((_, index) => index !== at).map(text);
+    if (!imported.some((name) => MOVED[name])) return;
+    const rest = names.filter((_, index) => !MOVED[imported[index]]).map(text);
     const word = declaration.importClause.isTypeOnly ? "import type" : "import";
     if (rest.length) replace(declaration, `${word} { ${rest.join(", ")} } from "${from}";`);
     else edits.push({ start: declaration.getStart(source), end: declaration.getEnd() + 1, value: "" });
+    if (!imported.includes("Instr")) return;
     model ??= {
       after: declaration,
       from: from.replace(/(wasm\/model\/instructions|ir\/types)\.js$/, MODEL),
@@ -148,7 +164,7 @@ function neutralize(file, source, checker) {
   };
 
   const visit = (node) => {
-    if (ts.isImportDeclaration(node)) return importInstr(node);
+    if (ts.isImportDeclaration(node)) return convertImport(node);
     if (ts.isObjectLiteralExpression(node)) instruction(node);
     if (ts.isPropertyAccessExpression(node)) renameRead(node.name, node.expression);
     // What a pass takes from a runtime body is in its own notation now.
@@ -156,11 +172,11 @@ function neutralize(file, source, checker) {
       edits.push({ start: node.getStart(source), end: node.arguments[0].getStart(source), value: "" });
       edits.push({ start: node.arguments.end, end: node.getEnd(), value: "" });
     }
-    if (ts.isStringLiteral(node) && OPERATIONS[node.text] && !ts.isPropertyAssignment(node.parent)) {
+    if (ts.isStringLiteral(node) && OPERATIONS[node.text] && !isWritten(node)) {
       if (AMBIGUOUS[node.text]) byHand.add(`${AMBIGUOUS[node.text]} at ${node.text}`);
       replace(node, `"${OPERATIONS[node.text][0]}"`);
     }
-    if (ts.isTypeReferenceNode(node) && !node.typeArguments && HOLDER.test(text(node.typeName))) {
+    if (ts.isTypeReferenceNode(node) && !node.typeArguments && isPass && HOLDER.test(text(node.typeName))) {
       used.add("type NeutralInstr");
       replace(node, `${text(node.typeName)}<NeutralInstr>`);
     }
@@ -169,6 +185,10 @@ function neutralize(file, source, checker) {
       used.add(`type ${type}`);
       replace(node, type);
       return;
+    }
+    if (ts.isIdentifier(node) && MOVED[node.text] && node.text !== "Instr") {
+      used.add(MOVED[node.text]);
+      replace(node, MOVED[node.text]);
     }
     ts.forEachChild(node, visit);
   };
@@ -196,12 +216,60 @@ function neutralize(file, source, checker) {
   return { file, out, note: `${edits.length} edits${byHand.size ? `, by hand: ${[...byHand].join(" ")}` : ""}` };
 }
 
-const files = process.argv.slice(2).map((file) => resolve(file));
 const { config } = ts.readConfigFile(CONFIG, ts.sys.readFile);
 const { options } = ts.parseJsonConfigFileContent(config, ts.sys, resolve(CONFIG, ".."));
-const program = ts.createProgram(files, options);
-const converted = files.map((file) => neutralize(file, program.getSourceFile(file), program.getTypeChecker()));
-for (const { file, out, note } of converted) {
-  writeFileSync(file, out);
-  console.log(`${file}: ${note}`);
+/** The files as they lie in the checkout, converted and formatted. */
+async function convert(files) {
+  const program = ts.createProgram(files, options);
+  const converted = files.map((file) => neutralize(file, program.getSourceFile(file), program.getTypeChecker()));
+  const format = async ({ file, out, note }) => {
+    console.log(`${relative(".", file)}: ${note}`);
+    return prettier.format(out, { ...(await prettier.resolveConfig(file)), filepath: file });
+  };
+  return Promise.all(converted.map(format));
+}
+const write = (files, contents) => files.forEach((file, index) => writeFileSync(file, contents[index]));
+
+async function mergeAgain() {
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28 });
+  const stages = git("ls-files", "--unmerged", "--", "src").split("\n").filter(Boolean);
+  const paths = stages.map((line) => line.split("\t")[1]);
+  const files = [...new Set(paths)].filter((path) => paths.filter((other) => other === path).length === 3);
+  const sides = [];
+  for (const [stage, side] of [
+    [2, "ours"],
+    [1, "base"],
+    [3, "theirs"],
+  ]) {
+    console.log(`\n${side}`);
+    write(
+      files,
+      files.map((file) => git("show", `:${stage}:${file}`)),
+    );
+    sides.push(await convert(files.map((file) => resolve(file))));
+  }
+  const folder = mkdtempSync(join(tmpdir(), "neutralize-"));
+  const names = ["ours", "base", "theirs"].map((side) => join(folder, side));
+  const merged = files.map((_, index) => {
+    write(
+      names,
+      sides.map((side) => side[index]),
+    );
+    return spawnSync("git", ["merge-file", "-p", "-L", "ours", "-L", "base", "-L", "theirs", ...names], {
+      encoding: "utf8",
+    });
+  });
+  rmSync(folder, { recursive: true });
+  write(
+    files,
+    merged.map(({ stdout }) => stdout),
+  );
+  console.log("\nconflicts left for a person");
+  merged.forEach(({ status }, index) => status && console.log(`${files[index]}: ${status}`));
+}
+
+if (process.argv[2] === "--merge") await mergeAgain();
+else {
+  const files = process.argv.slice(2).map((file) => resolve(file));
+  write(files, await convert(files));
 }

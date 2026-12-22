@@ -1,6 +1,7 @@
 # Neutral object operations
 
-The runtime and the IR lowering write one form of a program, for WasmGC and for linear memory alike. It consists of Wasm
+The runtime and the IR lowering write one form of a program, for WasmGC and for linear memory alike, and the passes over
+the whole program (`src/backend/wasmgc/program/`) read and write it. It consists of Wasm
 instructions for arithmetic, variables, calls and branches, and of operations on objects that name no GC type and no
 address: create a record, read a field, test a type, box a small integer, call through a function value.
 
@@ -15,19 +16,27 @@ Example: `{ op: "record.get", type: 7, field: 1 }` becomes `struct.get 7 1`, or 
 
 ## Rules
 
-- A body under `src/runtime` is a list of `NeutralInstr`. The type checker rejects a GC instruction in it.
+- A body under `src/runtime` or in a program pass is a list of `NeutralInstr`. The type checker rejects a GC instruction
+  in it.
+- `lowerPreparedProgram` in `src/compiler.ts` is the one place that turns a Prepared program into its WasmGC or linear
+  form, behind the passes.
 - GC code that takes such a body converts it with `neutralToGc`. GC code handed into one is marked with `gcFragment`; only
   the frozen direct compiler does that.
 - No runtime body branches on the backend.
 
-## A branch that changed the runtime before #8417
+## A branch that changed the runtime before #8417 or a pass before #8446
 
 ```bash
-node scripts/neutralize-runtime.mjs <files>
+git merge origin/main
+node scripts/neutralize-runtime.mjs --merge
+node scripts/neutralize-runtime.mjs $(git diff --name-only --diff-filter=d MERGE_HEAD...HEAD -- src/backend/wasmgc src/runtime/wasmgc)
 ```
 
-On a conflict, take the branch's side of the file and run the script on it, then prettier. It names every GC instruction
-that a person has to convert.
+The first call converts both sides and the base of every conflict in `src` and merges again, so only what both sides
+changed in substance stays a conflict: resolve those before the second call, which converts what merged without a
+conflict. The script names every GC instruction it left, and the type checker finds the rest. Most often that is an
+instruction a Prepared program never contains (`try`, `return_call_ref`). A cast needs a look: `ref.cast` and
+`ref.cast_null` are both `object.as`, told apart by `nullable`.
 
 ## Checking a change on both backends
 
