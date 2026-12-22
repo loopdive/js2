@@ -2,6 +2,7 @@
 //
 // #8614 — the prebuilt copy of `src/` the vitest suites load: what a test may rely on in it, and that it never serves
 // an outdated file.
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -81,4 +82,15 @@ describe("prebuilt src", () => {
     writeFileSync(join(root, "tests/mocking.test.ts"), `vi.${"mock"}("../src/main.js");\n`);
     expect(testsOnSource(root)).toEqual(["tests/mocking.test.ts"]);
   });
+
+  // Node's module cache outlives a test file, so files may not share a process, not even when CI asks for a single fork.
+  it("gives each test file fresh modules in a single-fork run", () => {
+    const vitest = [require.resolve("vitest/vitest.mjs"), "run", "tests/issue-8614-isolation/"];
+    const run = spawnSync(
+      process.execPath,
+      [...vitest, "--pool=forks", "--poolOptions.forks.singleFork=true", "--no-file-parallelism"],
+      { cwd: join(import.meta.dirname, ".."), encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } },
+    );
+    expect(run.stdout + run.stderr).toMatch(/Test Files {2}2 passed/);
+  }, 120_000);
 });

@@ -61,6 +61,8 @@ export default defineConfig({
   test: {
     server: { deps: { external: [/\/\.test-src\//] } },
     // (#8614) The same settings twice: test files load `src/` prebuilt, except those that mock its modules.
+    // Vitest does not hand `--poolOptions.*` flags to projects: `singleFork=true` still gives each file its own process,
+    // which the prebuilt modules need, because Node keeps them loaded for the life of a process.
     projects: [
       {
         extends: true,

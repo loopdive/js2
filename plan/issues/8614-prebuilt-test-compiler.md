@@ -59,7 +59,26 @@ Verdicts per test, old against new:
   which exists only because vite falls back to the project root, and the plugin did not follow that. Fixed; the 46 files
   that import `src/` that way or without an extension: 427 tests, none differ.
 
-The root suite has 5,315 files; the others are not compared.
+The root suite has 5,315 files. All of them were loaded without running their tests (291846b9): three fail, and the same
+three fail without this change (`issue-1438`, `issue-863`, `map-set-basic`). Verdicts outside the samples are not compared.
+
+### Runs that ask for a single fork
+
+Several CI jobs pass `--poolOptions.forks.singleFork=true`. Vitest does not hand that flag to `projects`, so each file
+now gets its own process. That is needed: Node keeps the prebuilt modules loaded for the life of a process, and module
+state would pass from file to file (forced with `--no-isolate`, the new isolation test fails). It is also faster than the
+old single fork (2026-12-22, main 7220feeb, CPU / wall in seconds):
+
+| Case                                   | Old           | New          | Verdicts that differ |
+| -------------------------------------- | ------------- | ------------ | -------------------- |
+| 15 pinned issue tests, median of three | 159.1 / 115.9 | 130.3 / 87.4 | 0 of 276             |
+| linear, C-ABI and SIMD files, one run  | 92.4 / 78.6   | 81.9 / 59.6  | 0 of 243             |
+
+### Test262 through this config
+
+Chunk 28 of 40 of the ES5 IR job, with the environment of the merge queue, once with each config: 224 files and 224
+verdicts both times (215 pass, 5 compile errors, 4 fail), none differ.
+
 
 ## Implementation Plan
 
