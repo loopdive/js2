@@ -278,8 +278,8 @@ A type adds 39 to 87 kB and 4 to 9 s. Eight types come to about a minute of comp
 
 ## Production plan
 
-Second version, 2026-12-22, after a review by a fresh agent (verdict on the first: not ready; its findings are answered at
-the end). Conditions: #8455 and #8509 before step 5, #8373 (`Temporal` as a provided global) before step 7, #8375 (the
+Third version, 2026-12-22, after two reviews by a fresh agent (first version: not ready; second: step 1 ready after text
+fixes, the whole not ready). The findings are answered at the end. Conditions: #8455 and #8509 before step 4, #8373 (`Temporal` as a provided global) before step 7, #8375 (the
 library).
 
 Conditions for the acceptance of step 7, both with Session F: a Proxy as key of a WeakMap, and a bound function as `new.target`.
@@ -318,38 +318,54 @@ position. Matching by those would bind a consumer's closure to a wrong layout wi
 |---|---|---|---|
 | Realm and runtime functions, globals, types | fixed name under the realm's key, which contains the source identity | the fixed name alone | image |
 | String literal global | its text | unchanged | image if held, else consumer |
-| Closure wrapper and its lifted function type | counter, name `__fn_wrap_<n>` | the lowered parameter and result types | image if held, else consumer |
+| Closure wrapper and its lifted function type | counter, name `__fn_wrap_<n>` | the lowered parameter and result types with their brand (`boolean`, `symbol`, `bigint` share a Wasm type with others) | image if held, else consumer |
 | Root wrapper | the first signature a program happens to use | a fixed key and a type of its own | image |
-| Capture shape | counter | the wrapper's key and the capture types | image if held, else consumer |
+| Capture shape | counter | the wrapper's key and the lowered capture types. Two logical shapes that lower alike are one shape: they are merged before anything is reserved. | image if held, else consumer |
+| Cell of a captured variable that changes | its content, under a prefix with the source identity | the content alone | image if held, else consumer |
+| Vector types, number format and f64 helpers | fixed names, partly with the source identity | the fixed name alone | image |
+| Frames of async functions and generators | the unit's identity | the same under the text's namespace | whoever compiled it |
 | Built-in metadata type | the request's id | the built-in's catalog id | image |
 | Shared operation (#8509) | none on main | operation, constant operand and operand types | image if held, else consumer |
 | Function, global and initialization of a source text | source identity and ordinal | the same under a namespace per text | whoever compiled it |
 | Startup adapter | one fixed key | the same under the namespace | whoever compiled it |
 | Exception tag | fixed | unchanged | image |
 
-- **A match is checked, not trusted.** The index stores a digest of the descriptor (type structure, signature, mutability).
-  A key with a different digest is the refusal `image holds another <key>`.
-- **Merged properties of a wrapper are part of the check.** Signatures that lower to the same types share a wrapper, and
-  their smallest argument count is merged (`native-closures.ts`). The consumer may not lower what the image was built with.
+- **A match is checked, not trusted.** The index stores a digest of the descriptor (type structure, brands, signature,
+  mutability). A key with a different digest is the refusal `image holds another <key>`.
+- **The digest does not cover bodies.** A fixed name stands for one body only under the same facts and options. That is why the
+  consumer is lowered with the image's facts, next section.
 
 ### Facts about the whole program
 
 The compiler decides much by looking at every source: whether a global is untouched, whether `Math.floor` may be called
 directly, whether a function needs `new.target`. The image cannot know its later consumer. Each kind of fact gets one rule.
 
-| Kind of fact | Examples in `programDynamicContracts` | In the image | In the consumer |
-|---|---|---|---|
-| What the program holds | `programObjects`: families, method names, wrappers | held at the generator's setting | must be a subset, else refusal |
-| Something is absent from the program | `isPristineGlobal`, `foldsBuiltinMember` | for library text: about that text alone (see below); in shared operations: never used | about the consumer's text alone |
-| Something is present and costs code | `coercesReceiver`, `observesNewTarget`, `catches`, `sharedBuiltinCaller` | always taken as present | always taken as present |
+**The consumer is lowered with the image's facts, not with its own.** A value of the library can be of a kind the consumer
+never names, and a consumer lowered with a smaller set would have no arm for it. What the consumer's own text needs is
+collected too, but only to refuse what the image does not hold. The prototype does the same by forcing both sides.
 
-- **A library does not see a program's changes to built-ins.** The specification's Temporal does not call a replaced
-  `Number.isFinite`. So a direct call in library text is right even when the consumer replaces the function. Where the
-  library reads a built-in at run time, it must keep the original itself: that is written in the library (#8375), never done
-  by the generator.
-- **A library may not write to a built-in.** Otherwise the consumer's own answer to "untouched" would be wrong. The generator
-  refuses such a text.
-- **The record of facts is one closed type.** Each field says which of the three kinds it is, so a new fact does not compile
+| Kind of fact | Fields in `programDynamicContracts` | Image | Consumer |
+|---|---|---|---|
+| Held | `programObjects`: families, method names, wrappers, primitives, object features | the generator's setting | takes the image's; refused if its text needs more |
+| Restriction | `regexpUnbuiltMatchParts`, `namesUnheldSymbol` | none may be set, else the generator refuses | refused if its text sets one |
+| Absent | `isPristineGlobal`, `foldsBuiltinMember`, `isolatedSymbolBinding` | asked of the isolated text alone; never used in a shared operation | asked of its own text; if the image may write a built-in, taken as "not absent" |
+| Present, costs code | `coercesReceiver`, `observesNewTarget`, `catches`, `builtinCaller`, `sharedToPrimitive` | always set | always set |
+| Owned by one text | `scriptVarProperties`, `evalGlobalNames`, `declarationValues`, `blockFunctions`, `topLevelThis`, `codeStrictness`, `carries`, literal dynamic code | about the text that was compiled | about its own text |
+| Owner of a shared part | `toPrimitiveOwner`, the owner of the number format | the image | none: it calls the image's |
+| Work at start | installing the built-in caller, draining the job queue | installs the caller | does not install it again; drains the queue at the end of its own initialization |
+
+- **"Isolated library" is a property of a source text, in both ways of compiling.** Such a text does not see changes a program
+  makes to built-ins, as far as the compiler decides it: the facts of the kind "absent" are asked of that text alone. This
+  holds in an image and also when the driver puts the library in front, so an unrelated missing key cannot change a result.
+  A caller declares a text isolated; for Temporal the specification asks for it. In this plan "from source" means with the
+  library declared isolated.
+- **What the library reads at run time it keeps itself.** That is written in the library (#8375), never done by the generator.
+- **A library may write to a built-in, but then the consumer gives up the shortcuts.** The existing predicate is careful: a
+  `defineProperty` with a computed key counts as a write of every key. The library of #8375 has two such calls
+  (`Object.defineProperty(Temporal, name, ...)`), so a refusal would refuse the library itself. The image stores the
+  predicate's answer. A consumer whose image may write reads the built-in and compares, which is right in every case and
+  costs a little time.
+- **The record of facts is one closed type.** Each field says which kind it is, so a new fact does not compile
   until someone decides.
 
 First check, 13 programs that replace a built-in or add to a prototype (2026-12-22, main 999d893268 with the prototype):
@@ -403,13 +419,16 @@ What this removes: the counters in closure keys, and the realm's rule that the f
 
 | # | Step | Done when |
 |---|---|---|
-| 1 | Keys from content, root wrapper with a type of its own | Two programs compiled apart give one key to the same resource; a test compares keys and digests over a set of programs. Output changes only by the root type. |
-| 2 | The record of facts, with kinds and comparison | Output byte-identical. A field without a kind does not compile. |
-| 3 | Declared functions without a body in the IR | Output byte-identical. No pass can copy such a function. |
-| 4 | Image format, write and read | Written and read image equal byte for byte. |
-| 5 | Reservation against an image, append, refusals | A small library in `tests/` linked with programs that pass, and with one for every refusal. The programs that replace built-ins give the from-source answer or a refusal. |
+| 1 | Keys from content, root wrapper with a type of its own | Two programs compiled apart give one key to the same resource; a test compares keys over a set of programs, brands and merged shapes among them. Output changes only by the root type. Useful alone: no counters, and the root no longer depends on the first signature. |
+| 2 | The record of facts with its kinds | Output byte-identical. A field without a kind does not compile. |
+| 3 | Isolated library text | The driver takes a text as isolated library. Programs that replace built-ins give the answer the specification asks for. |
+| 4 | Smallest link from end to end: image format, functions declared without a body, reservation against an image, append | A small library in `tests/` and a consumer, through the public compile option. Peak memory of a worker with the Temporal image is measured first; above 1,024 MB the step stops here. |
+| 5 | Digests, comparison of facts, all refusals, appended operations | One program for every refusal. A consumer that gets a value of a kind it never names. The programs that replace built-ins. |
 | 6 | Generator, command, CI artifact | Same input, same bytes. Its peak memory fits the CI step. |
 | 7 | Driver and test runner for `Temporal`, library only | The acceptance below. |
+
+No step leaves an export without a user: the gate for dead exports does not count tests. Format, bodyless functions and append
+therefore come together in step 4. If it grows too large for a review, it is split by resource kind, never by layer.
 
 Quality, for every step: no list of names in the compiler or the linker; no knowledge of test262; no second ledger or encoder;
 new modules below the size budgets without a grant.
@@ -420,8 +439,8 @@ new modules below the size budgets without a grant.
   failure. Wrong copies fail. What the image holds beyond the ordinary realm cannot be observed (own keys, `in`, `typeof`).
 - **Time.** The gate was at most 2 s added CPU and 100 ms start. The prototype needs 1.9 s in the median and 3.2 s at most to
   compile, and starts in 48 ms in the median and 451 ms at most. Kept for the median. The slowest file must stay below 8 s
-  CPU in a fresh process on a CI runner, so that it fits a retry; that is a limit for the test run, not a goal.
-- **Memory.** A worker with the image stays below its 1,024 MB. Not measured yet; step 4 measures it.
+  CPU in a fresh process on a CI runner, so that it fits a retry; that is a limit for the test run, not a goal. No start may take longer than 500 ms.
+- **Memory.** A worker with the image stays below its 1,024 MB. Not measured yet; step 4 begins with it.
 
 ### Storage and cache
 
@@ -471,7 +490,13 @@ What B needs beyond A:
 | No target structure | Accepted: section "Modules" |
 | Steps too large | Accepted: seven steps |
 | CI variants uneven | Accepted: A first, costs of B named |
-| Wrapper signature undefined | Accepted: lowered types, merged minimum is checked |
+| Wrapper signature undefined | Accepted: lowered types with brands. The merged smallest argument count has no reader outside `native-closures.ts` (searched on main 1fe6d49b9), so it is not checked |
+| Second review: which facts the consumer is lowered with | Accepted: the image's |
+| Second review: isolated text means something else in the fallback | Accepted: a property of the text, step 3 |
+| Second review: "may not write a built-in" cannot be decided | Accepted: checked, the library itself would be refused; the consumer gives up the shortcuts |
+| Second review: gaps in the key table, kinds of facts | Accepted: brands, cells, merged shapes, frames; seven kinds |
+| Second review: steps 2 to 4 leave dead exports | Accepted: new order |
+| Second review: direction `src/wasm/image` to `src/emit` | Open: checked against `compiler-boundaries.json` in step 4 |
 
 ### Open
 
@@ -479,7 +504,8 @@ What B needs beyond A:
   `Object.hasOwn(globalThis, "Temporal")` answer false until #8373 removes the name there.
 - Regular expression literals of a consumer: the matcher table needs slots a consumer fills. Until then they are refused.
 - Generators of a consumer: their resume functions need the key of a consumer's own function. Until then they are refused.
-- The script's own global properties belong to the consumer's initialization and need the same treatment.
+- The script's own global properties (`var` and function declarations at the top level) are data in the realm today. In a
+  consumer its initialization has to define them. Delivery 1 needs this; it belongs to step 5.
 
 ## Corrections to earlier premises
 
