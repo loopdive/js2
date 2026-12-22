@@ -49,6 +49,10 @@ generated property classes and most of `String.prototype.split` and of the synta
 - 8 files pass that failed in the censuses of #8410 and #8423: the six compile files, `Symbol.species/return-value.js` and
   `staging/sm/RegExp/constructor-IsRegExp.js`.
 - No file that passed in a census of #8234 to #8423 fails now. No single base run over the 985 files was made.
-- Size: programs without a RegExp keep their bytes. One that holds a RegExp and converts an object grows by 794 to 803
-  bytes (four measured, `/a(b)/g.exec("xab")[1] + /q/.test("q")` 80,144 to 80,938).
+- Size: programs without a RegExp keep their bytes. One that holds a RegExp and converts an object grows by 722 to 1,240
+  bytes (the review's measurement over more programs than the first four). A program that also uses `Symbol` pays 770 to
+  933 of them while its conversion still aborts (#8426).
 - Aborts by name: a Proxy receiver. In a program that uses `Symbol`, the conversion of a RegExp still aborts (#8426).
+- A module that runs no top-level code writes its conversions in place. There the conversion of `source` reached
+  RegExp.prototype.toString again without end, and the compiler ran out of stack. Such a module now shares the
+  conversions, as it does with the Array family.

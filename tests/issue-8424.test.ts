@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { it } from "vitest";
+import { expect, it } from "vitest";
+import { compile } from "../src/test262/test262-prepared-entry.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
@@ -44,4 +45,19 @@ it("uses a replaced RegExp.prototype.toString, and the root's once it is deleted
     delete RegExp.prototype.toString;
     out += /b/;
   `);
+}, 180000);
+
+it("shares the conversion in a module that runs no top-level code", async () => {
+  const source = `export function test(): number { return /b/.test("abc") ? 1 : 0; }`;
+  // Written in place, the conversion of `source` contained itself, and the compiler threw a RangeError.
+  const options = {
+    wholeProgram: { kind: "prepared-program-required", version: 1 },
+    target: "standalone",
+    fileName: "module.ts",
+    sourceMap: false,
+    optimize: false,
+    emitWat: false,
+    skipSemanticDiagnostics: true,
+  } as const;
+  await expect(compile(source, options, undefined, "refuse")).resolves.toBeDefined();
 }, 180000);
