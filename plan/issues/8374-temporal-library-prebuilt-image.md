@@ -322,6 +322,27 @@ Only the last two rows come from linking, both rules for step 4:
 
 The reason for "a built-in called through a value" is read off the place of the abort, not traced to the built-in.
 
+### Library alone in the image, helper compiled with each test
+
+2026-12-22, the same 32 files with `temporalHelpers.js`, compiler tree with PR 8484 for `super(...args)`, two processes at once.
+Variant A of the question below, measured.
+
+| | Pass | CPU per file, median / most |
+|---|---:|---:|
+| From source (two files) | | about 260 s |
+| **Library in the image, helper in the consumer** | **24 of 32** | **14.9 / 18.9 s** |
+| Library and helper in the image | 24 of 32 | see the table above |
+
+- The same 24 pass and the same 8 fail, each for the same reason, in both variants.
+- Three of them also pass with the heap limited to 1,024 MB as in CI (peak of the process 2.6 GB, 17 to 21 s CPU each).
+- 22 wrong copies: 4 do not compile, 18 fail, none passes.
+- It fits the limit of a first compile (30 s), not that of a retry (10 s). A CI runner was not measured.
+- **Not a clean run of the prototype:** the helper's two regular expressions were put first into the image's text. A consumer
+  names a literal by its number in the image's table, so without that every file aborts at its start. With another order a
+  consumer could get a wrong expression without a word. Step 4 has to append a consumer's own matchers or refuse; a number
+  may never cross from one program to the other.
+- The image held the operations of these 32 files. With those of three of them only, the first compile of a file took 12 to 55 s.
+
 ## Production plan
 
 Third version, 2026-12-22, after two reviews by a fresh agent (first version: not ready; second: step 1 ready after text
@@ -531,7 +552,7 @@ measurable remains. CI limits the heap, not the process. So the condition holds 
 2,792 of 6,632 Temporal files load `temporalHelpers.js`, which takes about 100 s to compile today. Two ways:
 
 - **A, library only in the image.** The harness is still compiled with each test. 58 % of the files profit. The other 42 %
-  wait for #8455, #8509 and #8538 to shrink the helper. Nothing about the measurement changes.
+  compile the helper themselves: measured at 15 s CPU in the median. Nothing about the measurement changes.
 - **B, library and harness.** All files profit, 1.4 to 5.5 s per file. The measurement changes: harness and test are no longer
   one text. CLAUDE.md already knows such a mode, `TEST262_ORACLE_MODE=linked`, and expects a small disagreement with the
   whole text.
@@ -577,7 +598,8 @@ What B needs beyond A:
 
 - `Temporal` is in `STANDALONE_ABSENT_GLOBAL_NAMES` (`provided-global-name.ts`). With PR 8480 `"Temporal" in globalThis` and
   `Object.hasOwn(globalThis, "Temporal")` answer false until #8373 removes the name there.
-- Regular expression literals of a consumer: the matcher table needs slots a consumer fills. Until then they are refused.
+- Regular expression literals of a consumer: the matcher table is numbered per program, see "Library alone in the image".
+  `temporalHelpers.js` has two, so delivery 1 needs them.
 - Generators of a consumer: their resume functions need the key of a consumer's own function. Until then they are refused.
 - The script's own global properties (`var` and function declarations at the top level) are data in the realm today. In a
   consumer its initialization has to define them. Delivery 1 needs this; it belongs to step 5.
