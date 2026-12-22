@@ -75,7 +75,7 @@ Measured 2026-12-22, branch against main 1fe6d49b9, Prepared standalone path.
 
 | | Before | After |
 |---|---|---|
-| Keys that are the same in all compiles (5 programs, 2 file names each) | 2 of 684 (4 programs, the fifth was refused) | 190 of 375 |
+| Keys that are the same in all compiles (5 programs, 2 file names each) | 2 of 700 | 190 of 375 |
 | 251 test262 files (language, Array, Object, Function, Promise, String, Map; every 83rd) | 169 pass | the same 169, every other verdict the same |
 | Size of the 169 modules | 23.5 MB | 22.1 MB (-6 %) |
 | Compile time of the 169 | 303 s | 301 s |
