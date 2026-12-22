@@ -471,7 +471,9 @@ export function buildJsonQuoteDefinition(
     flattenHandle,
   });
   return {
-    locals: locals.map(({ type }, index) => ({ name: `quote${index}`, type })),
+    locals: locals
+      .flatMap(({ count, type }) => Array.from({ length: count }, () => type))
+      .map((type, index) => ({ name: `quote${index}`, type })),
     body: [...body, { op: "extern.convert_any" }],
   };
 }

@@ -32,12 +32,13 @@ import {
   realmConstructorId,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   WRAPPER_DATA,
+  WRAPPER_OF_PRIMITIVE,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
 
 const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
 
@@ -473,6 +474,41 @@ export function accessFunctionArguments(
 
 type StringObjectBuilders = Pick<ChainBuilders, "fresh" | "selectorCall" | "intrinsic">;
 
+/**
+ * `data` := the realm's `js.object.wrapper-data` of `object`: its primitive where it is a Number, String or Boolean
+ * object, else `undefined`; `absent` carries the `null` the realm answers for no wrapper.
+ */
+const readWrapperData = (
+  b: Pick<ChainBuilders, "selectorCall">,
+  object: IrValueId,
+  absent: IrValueId,
+  data: IrValueId,
+): IrInstr[] => [
+  { kind: "const", value: { kind: "null", ty: CARRIER }, result: absent, resultType: CARRIER },
+  ...b.selectorCall("js.object.wrapper-data", [object, absent], WRAPPER_DATA.slot, data),
+];
+
+/**
+ * (#7561) The object `object` by the kind of its wrapped primitive (thisXValue), `undefined` for an object that is no
+ * wrapper: `arm` of each kind the program admits, with the `data` read, into `result` of `type`. The caller decides
+ * what a program without wrappers answers.
+ */
+export function wrapperKindChain(
+  b: Pick<ChainBuilders, "fresh" | "selectorCall" | "admitted" | "kindChain">,
+  instr: IrInstr,
+  object: IrValueId,
+  arm: (kind: CarrierKind, data: IrValueId, result: IrValueId) => IrInstr[],
+  result: IrValueId,
+  type: IrType = STRING,
+): IrInstr[] {
+  const [absent, data] = [b.fresh(), b.fresh()];
+  const slots = b.admitted.filter((kind) => kind === "undefined" || kind in WRAPPER_OF_PRIMITIVE);
+  return [
+    ...readWrapperData(b, object, absent, data),
+    ...b.kindChain(instr, data, result, (kind, r) => arm(kind, data, r), slots, type),
+  ];
+}
+
 /** The test of a String object: its instructions, the Boolean `string`, and the wrapped `data` it reads. */
 export interface StringObjectTest {
   readonly instrs: IrInstr[];
@@ -486,11 +522,7 @@ export function isStringObject(b: StringObjectBuilders, instr: IrInstr, object: 
   return {
     data,
     string,
-    instrs: [
-      { kind: "const", value: { kind: "null", ty: CARRIER }, result: absent, resultType: CARRIER },
-      ...b.selectorCall("js.object.wrapper-data", [object, absent], WRAPPER_DATA.slot, data),
-      b.intrinsic(instr, "js.value.is_string", [data], string),
-    ],
+    instrs: [...readWrapperData(b, object, absent, data), b.intrinsic(instr, "js.value.is_string", [data], string)],
   };
 }
 

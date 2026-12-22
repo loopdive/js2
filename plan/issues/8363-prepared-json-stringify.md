@@ -180,8 +180,51 @@ above:
   the Array brand is now tested at run time for every object. A second pass on
   the fixed diff found nothing.
 
-Limit left for a follow-up: from-ast defers `JSON.stringify(v)` whose operand
-the checker types (a string literal, an array or object literal variable),
-so only a dynamic operand reaches the new arm; most `test/built-ins/JSON/stringify`
-files pass literal operands. Widening the from-ast admission touches the
-ordinary pipeline and needs its own issue.
+### Second review (2026-12-22, fresh-context reviewer on the PR diff and this plan)
+
+Six findings, each fixed on the branch:
+
+- F1 (major): the built-in `Date.prototype.toJSON` went through the closure
+  dispatcher, whose realm function object has no body, so `JSON.stringify(new
+  Date(0))` trapped with an undiagnosed `unreachable`. `throughToJson` now
+  tests the method's identity against `%Date.prototype.toJSON%`
+  (`identityTest`, as `dynamic-array-join.ts` does for `toLocaleString`) where
+  the program holds Dates, and answers the named run-time abort
+  `JSON.stringify of a Date needs Date.prototype.toISOString`; the regression
+  test pins it at the root and nested. Serializing a Date is listed under "Not
+  done".
+- F2 (major): `unwrapped` repeated the wrapper-data kind chain of `objectTagOf`
+  (and `numberDecimalFormat.readWrapper` a third, partial copy). One helper,
+  `wrapperKindChain` in `dynamic-realm-calls.ts` (next to `isStringObject`,
+  the other reader of `js.object.wrapper-data`), owns the absent constant, the
+  selector call, the admitted slots and the kind chain; all three call it.
+- F3 (minor): `JSON.stringify(v, null)` and `(v, null, null)` aborted; ES5
+  §15.12.3 applies neither a `null` replacer nor a `null` space. The rung admits
+  `null` with `undefined`; the agreement test covers both forms and the abort
+  test uses a function replacer.
+- F4 (minor): `buildJsonQuoteDefinition` dropped a local's `count`; the locals
+  are now expanded by count.
+- F5 (minor): the accumulator's `literal` shadowed the module's; `append` now
+  takes a constant too. `unwrapped` no longer aliases the value to narrow its
+  kind: `toNumber` is typed as the `Conversion` it is and takes `held` like
+  `stringOf`. One fresh-id idiom per function; `element` and `property` are
+  module-level siblings of `opened`, with comments that say what the spec
+  distinguishes (a `null` element keeps an array's positions, a property is
+  left out).
+- F6 (minor): the branch was 17 commits behind main; merged, and the LOC gate
+  re-run against the new main tip.
+
+## Not done
+
+- Serializing a Date: the realm's `Date.prototype.toJSON` and `toISOString`
+  have no native body (the legacy `__date_iso_string` helper,
+  `codegen/expressions/builtins.ts`, is written against a `CodegenContext`,
+  not as a realm row). `JSON.stringify` of a Date is the named run-time abort
+  above; a `js.object.date-iso` row next to `js.object.date-time` would lift it
+  (follow-up).
+- from-ast defers `JSON.stringify(v)` whose operand the checker types (a
+  string literal, an array or object literal variable), so only a dynamic
+  operand reaches the new arm; most `test/built-ins/JSON/stringify` files pass
+  literal operands. Widening the from-ast admission touches the ordinary
+  pipeline and needs its own issue.
+- A replacer or space other than `undefined`/`null` is the run-time abort.
