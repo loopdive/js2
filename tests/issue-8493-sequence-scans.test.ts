@@ -139,9 +139,12 @@ describe.each(BACKENDS)("#8493 scans on %s", (backend) => {
       fill(exports, "A", text(next, aStart, 3) + haystack);
       fill(exports, "B", text(next, bStart, 3) + needle);
       const from = next(haystack.length + 1);
-      const found = exports.search!(aStart, bStart, needle.length, from, haystack.length - needle.length);
-      const expected = haystack.indexOf(needle, from);
-      if (found !== expected) wrong.push({ haystack, needle, from, found, expected });
+      // Half of the searches end early, so what stands behind the last place must not count.
+      const last = haystack.length - needle.length - next(2) * next(20);
+      const found = exports.search!(aStart, bStart, needle.length, from, last);
+      const place = haystack.indexOf(needle, from);
+      const expected = place <= last ? place : -1;
+      if (found !== expected) wrong.push({ haystack, needle, from, last, found, expected });
     }
     expect(wrong).toEqual([]);
   });
@@ -197,7 +200,8 @@ describe("#8493 the code of a scan", () => {
       );
     };
     expect(reached("equal")).toContain("v128.xor");
-    expect(reached("search")).toContain("i16x8.eq");
+    // Two comparisons, of the first and of the last character.
+    expect(reached("search")).toContain("v128.and");
   });
   it("leaves operands on WasmGC in the variables they come from", () => {
     const { functions } = lower("wasmgc", (tx) => {
@@ -237,13 +241,15 @@ describe("#8493 a sequence that ends with the last byte of memory", () => {
     return length;
   })();
 
-  it.each([4, 8, 12, 16, 20, 40])("%i characters", (length) => {
+  const lengths = [4, 8, 12, 16, 20, 40];
+  it.each(lengths.flatMap((length) => [`${length} A`, `${length} B`]))("%s", (which) => {
+    const [length, atEnd] = [parseInt(which), which.slice(-1) as "A" | "B"];
     const exports = program("linear");
     const base = text(random(3), length, 3);
-    fill(exports, "A", base);
+    fill(exports, atEnd === "A" ? "B" : "A", base);
     // Three blocks take what one block of `free` characters takes; a header is as long as four characters.
     exports.skip!(free - 2 * length - 2 * 4);
-    fill(exports, "B", base);
+    fill(exports, atEnd, base);
     const { buffer } = exports.memory as unknown as WebAssembly.Memory;
     const last = new DataView(buffer).getUint16(buffer.byteLength - 2, true);
     expect(last).toBe(base.charCodeAt(length - 1));
