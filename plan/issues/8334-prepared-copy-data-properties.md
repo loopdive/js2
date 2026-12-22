@@ -142,3 +142,9 @@ B. In a generator the key's `toString` ran more than once. With the fix for A th
 including the form with a `yield` before the rest (tested). The non-pattern forms the reviewer named (`{x:1}[k]`,
 `{[k]:1}` in a generator) are main's and not this change's; main a45100cc3f restricts `rematerializes`
 (`src/ir/async/async-linear-prepare.ts`) to constants for this reason.
+
+Measured after the re-check fix (2026-12-22, head with origin/main merged, `scripts/run-test262-vitest.sh`, runs
+`20261222-003321` and, for the 48 files that hit the compile timeout under machine load, `20261222-005537`): 252 of
+261 cluster files, 851 of 852 files of the regression sample (the last one timed out twice and passes in the
+lock-free census), 136 of the 205 computed-key files with the same 69 non-passing as before. No file that passed in
+run `20261221-231453` stopped passing.
