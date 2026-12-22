@@ -19109,6 +19109,21 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/realm-uint8-array-alphabets.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-uint8-array-decode.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-uint8-array-encode.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/realm-typed-array-access.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -19265,6 +19280,11 @@
     },
     {
       "path": "src/ir/program/dynamic-typed-array-set.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-uint8-array-text.ts",
       "state": "clean",
       "layer": "ir-program"
     },
