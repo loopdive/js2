@@ -34,17 +34,18 @@ ES2015, 5 of ES2021, 3 of ES2023, 2 of ES2018, 1 each of ES2020 and ES2026.
 
 ## Implementation Plan
 
-`src/ir/dynamic/source-dynamic-provenance.ts`, `bindingCarries`: a module-init `let` or `const` without an annotation
-whose type has the `Any` flag (`inferredAny`: `any`, the error type or the evolving one) may hold the dynamic value. The flow rule and the function-result contract both ask
-`carries`, so the one answer closes both gaps.
+The rule of #8436 covers this: a `let` or `const` without an annotation has the dynamic home unless its checker type is a
+number, boolean or string. The error type and the evolving type are neither, so the binding's reads and stores are the
+dynamic value's, and the flow rule and the function-result contract accept them.
 
-**Not in the flow rule.** Testing the flag at the comparison there also accepts `let i: Missing = …`, whose annotation
+**Not in the flow rule.** Testing the `Any` flag at the comparison there also accepts `let i: Missing = …`, whose annotation
 names no type: it has the error type too, and refusing it is right.
 
-**The other identity comparisons stay.** `checkerAny`, `annotatedAny` and `irOwnedScriptVarHome` judge an annotation, for
-which the error type is not `any`. `sourceDynamicResult` falls back to `carries` where the result is unannotated.
+**The other identity comparisons with `getAnyType()` stay.** `checkerAny`, `annotatedAny` and `irOwnedScriptVarHome` judge an
+annotation, for which the error type is not `any`. `sourceDynamicResult` falls back to `carries` where the result is
+unannotated.
 
-**Code quality.** One predicate beside the binding question it belongs to; no change at the two callers.
+**Code quality.** No rule of its own.
 
 ## Acceptance criteria
 

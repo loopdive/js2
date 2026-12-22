@@ -3,6 +3,7 @@
 // (#8436) A top-level `let` or `const` without an annotation whose initializer is a dynamic value holds that value, whatever
 // type the checker gives it: the boolean, number or string a realm method returns is a dynamic value.
 import { expect, it } from "vitest";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it("the result of a realm method keeps its kind when read, returned, updated and passed on, as in node", async () => {
@@ -40,6 +41,32 @@ var out = log.join();`,
     true,
     runnerOptions(),
   );
+}, 180_000);
+
+it("an object the realm did not type, and a conversion's number, are held as before", async () => {
+  await agreesWithNode(
+    `
+var log = [];
+function* g() { yield 1; }
+const iterator = g();
+let half = Math.floor(5 / 2), parsed = parseInt("12"), empty = null, unset;
+half++; half = Math.max(half, parsed);
+function read() { return iterator.next().value + half; }
+log.push(read(), typeof half, empty, unset);
+var out = log.join();`,
+    true,
+    runnerOptions(),
+  );
+}, 180_000);
+
+it("a binding that only holds numbers keeps an f64 global", async () => {
+  const storage = async (source: string) => {
+    const { wat } = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
+    return wat?.match(/\(global \$n \(mut ([^)]+)/)?.[1];
+  };
+  for (const store of ["let n = 0; n++;", "let n = 0; n = Math.floor(n / 2);", "let n = Number('3'); n += 1;"])
+    expect(await storage(store)).toBe("f64");
+  expect(await storage("let n = 'abc'.indexOf('c'); n++;")).toBe("anyref");
 }, 180_000);
 
 it("an annotated binding is a contract and stays refused", async () => {
