@@ -71,3 +71,4 @@ Review (2026-12-22, head `bf99aeba`): the goal was not met. A field on Object.pr
 let a write replace a getter; a TypedArray's element took no conversion where the call names the array as the Receiver.
 Both are fixed and in the test. A copy of `dataObject`, a second test of the Receiver in `Reflect.set` and a second test
 for the key `length` are gone.
+Measured again on the fixed head `e7d05904`: 75 of the 202 files pass, 72 before the fixes, none lost.

@@ -228,12 +228,22 @@ const brandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKin
 export const arrayBrandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind): Arm =>
   brandOfKind(b, value, kind, REALM_BRAND.array);
 
+/**
+ * The boxed Boolean of whether the call's first argument is an object with one of the realm's brands `brands`. (#8541)
+ * A proxy has none: it lacks its target's internal slots.
+ */
+const argumentBranded =
+  (brands: number) =>
+  (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
+    const argument = call.args[0];
+    if (argument === undefined) return boxedBoolean(b, call.instr, constant(false), result);
+    const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
+      boxedBoolean(b, call.instr, brandOfKind(b, argument, kind, brands), r);
+    return b.answeringProxies.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
+  };
+
+/** (#8353) §20.5.2.1 Error.isError: whether the call's first argument has an [[ErrorData]]. */
+export const isError = argumentBranded(REALM_BRAND.error);
+
 /** (#8168) §25.1.5.1 ArrayBuffer.isView: whether the call's first argument has a [[ViewedArrayBuffer]]. */
-export function isView(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const argument = call.args[0];
-  if (argument === undefined) return boxedBoolean(b, call.instr, constant(false), result);
-  const views = REALM_BRAND.dataView | REALM_BRAND.typedArray;
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    boxedBoolean(b, call.instr, brandOfKind(b, argument, kind, views), r);
-  return b.answeringProxies.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
-}
+export const isView = argumentBranded(REALM_BRAND.dataView | REALM_BRAND.typedArray);
