@@ -2,17 +2,17 @@
 //
 // #8516 — Temporal.Duration.
 import { isObject, toIntegerIfIntegral } from "./abstract-ops.js";
-import { parseTemporalDurationString } from "./duration-parse.js";
+import { constructors, createTemporalDuration } from "./create.js";
 import { temporalDurationFromInternal } from "./duration-balance.js";
 import { temporalDurationToString } from "./duration-format.js";
 import {
   type DurationRecord,
-  ZERO_DURATION,
   defaultTemporalLargestUnit,
   durationSign,
   negateDuration,
   requireValidDuration,
   toDurationRecord,
+  toTemporalDurationRecord,
 } from "./duration-record.js";
 import { addDurations, compareDurations, roundDuration, totalDuration } from "./duration-round.js";
 import { AUTO_PRECISION, MINUTE_PRECISION } from "./iso-format.js";
@@ -35,37 +35,11 @@ function requireDuration(value: object): DurationRecord {
   return duration;
 }
 
-/** ToTemporalDuration, up to the creation of the object. The result is a valid duration. */
-export function toTemporalDurationRecord(item: unknown): DurationRecord {
-  if (isObject(item)) {
-    const slots = durationSlots.get(item);
-    return slots === undefined ? requireValidDuration(toDurationRecord(item, ZERO_DURATION)) : slots;
-  }
-  if (typeof item !== "string") throw new TypeError("expected a duration, an object or a string");
-  return requireValidDuration(parseTemporalDurationString(item));
-}
-
 /** The steps of Temporal.Duration.prototype.toString that follow the options, when they ask for rounding. */
 function roundToPrecision(duration: DurationRecord, increment: number, unit: TimeUnit, mode: RoundingMode) {
   const time = roundTimeDuration(timeDurationFromComponents(duration), increment, unit, mode);
   const largestUnit = largerOfTwoTemporalUnits(defaultTemporalLargestUnit(duration), "second");
   return requireValidDuration(temporalDurationFromInternal(duration, time, largestUnit));
-}
-
-/** CreateTemporalDuration. `newTarget` is a parameter because the Prepared path refuses a hoisted read of a class (#7842). */
-export function createTemporalDuration(newTarget: typeof Duration, duration: DurationRecord): Duration {
-  return new newTarget(
-    duration.years,
-    duration.months,
-    duration.weeks,
-    duration.days,
-    duration.hours,
-    duration.minutes,
-    duration.seconds,
-    duration.milliseconds,
-    duration.microseconds,
-    duration.nanoseconds,
-  );
 }
 
 export class Duration {
@@ -97,7 +71,7 @@ export class Duration {
   }
 
   static from(item: unknown): Duration {
-    return createTemporalDuration(Duration, toTemporalDurationRecord(item));
+    return createTemporalDuration(toTemporalDurationRecord(item));
   }
 
   static compare(one: unknown, two: unknown, options: unknown = undefined): number {
@@ -156,30 +130,30 @@ export class Duration {
   with(temporalDurationLike: unknown): Duration {
     const duration = requireDuration(this);
     if (!isObject(temporalDurationLike)) throw new TypeError("expected an object with duration properties");
-    return createTemporalDuration(Duration, toDurationRecord(temporalDurationLike, duration));
+    return createTemporalDuration(toDurationRecord(temporalDurationLike, duration));
   }
 
   negated(): Duration {
-    return createTemporalDuration(Duration, negateDuration(requireDuration(this)));
+    return createTemporalDuration(negateDuration(requireDuration(this)));
   }
 
   abs(): Duration {
     const duration = requireDuration(this);
-    return createTemporalDuration(Duration, durationSign(duration) < 0 ? negateDuration(duration) : duration);
+    return createTemporalDuration(durationSign(duration) < 0 ? negateDuration(duration) : duration);
   }
 
   add(other: unknown): Duration {
     const duration = requireDuration(this);
-    return createTemporalDuration(Duration, addDurations(duration, toTemporalDurationRecord(other)));
+    return createTemporalDuration(addDurations(duration, toTemporalDurationRecord(other)));
   }
 
   subtract(other: unknown): Duration {
     const duration = requireDuration(this);
-    return createTemporalDuration(Duration, addDurations(duration, negateDuration(toTemporalDurationRecord(other))));
+    return createTemporalDuration(addDurations(duration, negateDuration(toTemporalDurationRecord(other))));
   }
 
   round(roundTo: unknown): Duration {
-    return createTemporalDuration(Duration, roundDuration(requireDuration(this), roundTo));
+    return createTemporalDuration(roundDuration(requireDuration(this), roundTo));
   }
 
   total(totalOf: unknown): number {
@@ -210,3 +184,5 @@ export class Duration {
     throw new TypeError("use compare() to compare Temporal.Duration");
   }
 }
+
+constructors.Duration = Duration;

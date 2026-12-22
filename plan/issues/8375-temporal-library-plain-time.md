@@ -130,7 +130,7 @@ fix" names a pull request that was not merged on that day. "Refused" means a com
 | `Math.abs`, `floor`, `trunc` of a value from a computed read, `Math.abs(o[k])` | refused | `mathematical.ts` | PR 8454 |
 | BigInt literals, arithmetic, comparison, `Number(bigint)` | refused | `epoch.ts` splits the decimal text of the BigInt | PRs 8378, 8408 |
 | `BigInt.asIntN` | refused | not used | none |
-| a hoisted function that reads a class of the script | refused (#7842) | the class is a parameter, as `newTarget` in the specification | none |
+| a function or method that reads a class of the script | refused (#7842) | the record `constructors` in `create.ts` (#8527) | none |
 | a `const` function called from another function | throws a ReferenceError at run time | hoisted functions only | PR 8427 |
 | object spread in a function | refused | the fields are written out | none |
 | `Object.create(null)` that is then written to | refused | reads only | PR 8488 |

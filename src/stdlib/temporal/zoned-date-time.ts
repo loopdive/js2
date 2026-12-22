@@ -3,7 +3,8 @@
 // #8375 — Temporal.ZonedDateTime as far as Temporal.PlainTime converts from it: an instance and its internal slots. The
 // methods come with the ZonedDateTime step of #8341.
 import { toConstructorCalendar } from "./calendar-id.js";
-import { type EpochNanoseconds, epochNanosecondsToBigInt, toEpochNanoseconds } from "./epoch.js";
+import { constructors } from "./create.js";
+import { epochNanosecondsToBigInt, toEpochNanoseconds } from "./epoch.js";
 import { type ZonedDateTimeSlots, zonedDateTimeSlots } from "./slots.js";
 import { toConstructorTimeZone } from "./time-zone.js";
 
@@ -12,18 +13,6 @@ function requireZonedDateTime(value: object): ZonedDateTimeSlots {
   const zoned = zonedDateTimeSlots.get(value);
   if (zoned === undefined) throw new TypeError("receiver is not a Temporal.ZonedDateTime");
   return zoned;
-}
-
-/** CreateTemporalZonedDateTime for a valid exact time. */
-export function createTemporalZonedDateTime(
-  newTarget: typeof ZonedDateTime,
-  epochNanoseconds: EpochNanoseconds,
-  timeZone: string,
-  calendar: string,
-): ZonedDateTime {
-  const object = Object.create(newTarget.prototype);
-  zonedDateTimeSlots.set(object, { epochNanoseconds, timeZone, calendar });
-  return object;
 }
 
 export class ZonedDateTime {
@@ -47,3 +36,5 @@ export class ZonedDateTime {
     return epochNanosecondsToBigInt(requireZonedDateTime(this).epochNanoseconds);
   }
 }
+
+constructors.ZonedDateTime = ZonedDateTime;

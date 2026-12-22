@@ -11,8 +11,20 @@ import {
   toConstructorCalendar,
   toTemporalCalendarIdentifier,
 } from "./calendar-id.js";
-import { Duration, createTemporalDuration, toTemporalDurationRecord } from "./duration.js";
-import { type DurationRecord, createDateDuration, negateDuration } from "./duration-record.js";
+import {
+  constructors,
+  createTemporalDate,
+  createTemporalDateTime,
+  createTemporalDuration,
+  createTemporalZonedDateTime,
+} from "./create.js";
+import type { Duration } from "./duration.js";
+import {
+  type DurationRecord,
+  createDateDuration,
+  negateDuration,
+  toTemporalDurationRecord,
+} from "./duration-record.js";
 import { roundRelativeDuration } from "./duration-relative.js";
 import { getUTCEpochNanoseconds } from "./epoch.js";
 import {
@@ -36,14 +48,14 @@ import {
   getTemporalOverflowOption,
   getTemporalShowCalendarNameOption,
 } from "./options.js";
-import { PlainDateTime, createTemporalDateTime } from "./plain-date-time.js";
-import { toTemporalTime } from "./plain-time.js";
+import type { PlainDateTime } from "./plain-date-time.js";
 import { type PlainDateSlots, plainDateSlots, plainDateTimeSlots, zonedDateTimeSlots } from "./slots.js";
 import { timeDurationWith24HourDays } from "./time-duration.js";
 import { MIDNIGHT } from "./time-record.js";
 import { getEpochNanosecondsFor, getISODateTimeFor, toTemporalTimeZoneIdentifier } from "./time-zone.js";
+import { toTemporalTime } from "./to-temporal-time.js";
 import { SECONDS_PER_DAY } from "./units.js";
-import { ZonedDateTime, createTemporalZonedDateTime } from "./zoned-date-time.js";
+import type { ZonedDateTime } from "./zoned-date-time.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalDate]]). */
 function requirePlainDate(value: object): PlainDateSlots {
@@ -84,11 +96,6 @@ function toTemporalDate(item: unknown, options: unknown): PlainDateSlots {
   const fields = prepareCalendarFields(item, DATE_FIELDS);
   const overflow = getTemporalOverflowOption(getOptionsObject(options));
   return { isoDate: calendarDateFromFields(calendar, fields, overflow), calendar };
-}
-
-/** CreateTemporalDate for a valid date. */
-function createTemporalDate(newTarget: typeof PlainDate, isoDate: ISODate, calendar: string): PlainDate {
-  return new newTarget(isoDate.year, isoDate.month, isoDate.day, calendar);
 }
 
 /** AddDurationToDate, with ToDateDurationRecordWithoutTime in it. */
@@ -145,7 +152,7 @@ export class PlainDate {
 
   static from(item: unknown, options: unknown = undefined): PlainDate {
     const { isoDate, calendar } = toTemporalDate(item, options);
-    return createTemporalDate(PlainDate, isoDate, calendar);
+    return createTemporalDate(isoDate, calendar);
   }
 
   static compare(one: unknown, two: unknown): number {
@@ -225,13 +232,13 @@ export class PlainDate {
   add(temporalDurationLike: unknown, options: unknown = undefined): PlainDate {
     const date = requirePlainDate(this);
     const duration = toTemporalDurationRecord(temporalDurationLike);
-    return createTemporalDate(PlainDate, addDurationToDate(date, duration, options), date.calendar);
+    return createTemporalDate(addDurationToDate(date, duration, options), date.calendar);
   }
 
   subtract(temporalDurationLike: unknown, options: unknown = undefined): PlainDate {
     const date = requirePlainDate(this);
     const duration = negateDuration(toTemporalDurationRecord(temporalDurationLike));
-    return createTemporalDate(PlainDate, addDurationToDate(date, duration, options), date.calendar);
+    return createTemporalDate(addDurationToDate(date, duration, options), date.calendar);
   }
 
   with(temporalDateLike: unknown, options: unknown = undefined): PlainDate {
@@ -242,24 +249,24 @@ export class PlainDate {
     requireISOCalendar(calendar);
     const fields = mergeCalendarFields(isoDate, temporalDateLike, DATE_FIELDS);
     const overflow = getTemporalOverflowOption(getOptionsObject(options));
-    return createTemporalDate(PlainDate, calendarDateFromFields(calendar, fields, overflow), calendar);
+    return createTemporalDate(calendarDateFromFields(calendar, fields, overflow), calendar);
   }
 
   withCalendar(calendarLike: unknown): PlainDate {
     const { isoDate } = requirePlainDate(this);
-    return createTemporalDate(PlainDate, isoDate, toTemporalCalendarIdentifier(calendarLike));
+    return createTemporalDate(isoDate, toTemporalCalendarIdentifier(calendarLike));
   }
 
   until(other: unknown, options: unknown = undefined): Duration {
     const date = requirePlainDate(this);
     const difference = differenceTemporalPlainDate("until", date, toTemporalDate(other, undefined), options);
-    return createTemporalDuration(Duration, difference);
+    return createTemporalDuration(difference);
   }
 
   since(other: unknown, options: unknown = undefined): Duration {
     const date = requirePlainDate(this);
     const difference = differenceTemporalPlainDate("since", date, toTemporalDate(other, undefined), options);
-    return createTemporalDuration(Duration, difference);
+    return createTemporalDuration(difference);
   }
 
   equals(other: unknown): boolean {
@@ -271,19 +278,15 @@ export class PlainDate {
   toPlainDateTime(temporalTime: unknown = undefined): PlainDateTime {
     const { isoDate, calendar } = requirePlainDate(this);
     const time = temporalTime === undefined ? MIDNIGHT : toTemporalTime(temporalTime, undefined);
-    return createTemporalDateTime(PlainDateTime, isoDate, time, calendar);
+    return createTemporalDateTime(isoDate, time, calendar);
   }
 
   toZonedDateTime(item: unknown): ZonedDateTime {
     const { isoDate, calendar } = requirePlainDate(this);
     const { timeZone, plainTime } = readZonedArgument(item);
     const time = plainTime === undefined ? MIDNIGHT : toTemporalTime(plainTime, undefined);
-    return createTemporalZonedDateTime(
-      ZonedDateTime,
-      getEpochNanosecondsFor(timeZone, isoDate, time),
-      timeZone,
-      calendar,
-    );
+    const epochNanoseconds = getEpochNanosecondsFor(timeZone, isoDate, time);
+    return createTemporalZonedDateTime({ epochNanoseconds, timeZone, calendar });
   }
 
   toString(options: unknown = undefined): string {
@@ -305,3 +308,5 @@ export class PlainDate {
     throw new TypeError("use compare() or equals() to compare Temporal.PlainDate");
   }
 }
+
+constructors.PlainDate = PlainDate;

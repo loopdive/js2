@@ -1,18 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — Temporal.PlainTime.
-import {
-  isObject,
-  isPartialTemporalObject,
-  type PropertyBag,
-  readField,
-  toIntegerWithTruncation,
-  valueOr,
-} from "./abstract-ops.js";
-import { Duration, createTemporalDuration, toTemporalDurationRecord } from "./duration.js";
+import { isPartialTemporalObject, toIntegerWithTruncation } from "./abstract-ops.js";
+import { constructors, createTemporalDuration, createTemporalTime } from "./create.js";
+import type { Duration } from "./duration.js";
 import { balanceTimeDifference } from "./duration-balance.js";
+import { toTemporalDurationRecord } from "./duration-record.js";
 import { AUTO_PRECISION, timeRecordToString } from "./iso-format.js";
-import { parseTemporalTimeString } from "./iso-parse.js";
 import {
   getOptionsObject,
   getRoundingModeOption,
@@ -23,10 +17,9 @@ import {
   resolveSecondsStringPrecision,
   validateTemporalRoundingIncrement,
 } from "./options.js";
-import { plainDateTimeSlots, plainTimeSlots, zonedDateTimeSlots } from "./slots.js";
+import { plainTimeSlots } from "./slots.js";
 import { negateTimeDuration, timeDurationFromComponents } from "./time-duration.js";
 import {
-  MIDNIGHT,
   type TimeRecord,
   addTime,
   compareTimeRecord,
@@ -35,7 +28,7 @@ import {
   regulateTime,
   roundTime,
 } from "./time-record.js";
-import { getISODateTimeFor } from "./time-zone.js";
+import { toTemporalTime, toTemporalTimeRecord } from "./to-temporal-time.js";
 import { maximumTemporalDurationRoundingIncrement } from "./units.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalTime]]), answering the slot [[Time]]. */
@@ -43,58 +36,6 @@ function requirePlainTime(value: object): TimeRecord {
   const time = plainTimeSlots.get(value);
   if (time === undefined) throw new TypeError("receiver is not a Temporal.PlainTime");
   return time;
-}
-
-/** The slot [[Time]] of a type that has a time of day, or undefined for any other object. */
-function getTimeSlot(item: object): TimeRecord | undefined {
-  const dateTime = plainDateTimeSlots.get(item);
-  if (dateTime !== undefined) return dateTime.time;
-  const zoned = zonedDateTimeSlots.get(item);
-  if (zoned !== undefined) return getISODateTimeFor(zoned.timeZone, zoned.epochNanoseconds).time;
-  return plainTimeSlots.get(item);
-}
-
-/** ToTemporalTimeRecord. `absent` gives the fields that `bag` does not have: midnight for a complete record. */
-function toTemporalTimeRecord(bag: PropertyBag, absent: TimeRecord): TimeRecord {
-  const hour = readField(bag, "hour", toIntegerWithTruncation);
-  const microsecond = readField(bag, "microsecond", toIntegerWithTruncation);
-  const millisecond = readField(bag, "millisecond", toIntegerWithTruncation);
-  const minute = readField(bag, "minute", toIntegerWithTruncation);
-  const nanosecond = readField(bag, "nanosecond", toIntegerWithTruncation);
-  const second = readField(bag, "second", toIntegerWithTruncation);
-  if ([hour, minute, second, millisecond, microsecond, nanosecond].every((field) => field === undefined)) {
-    throw new TypeError("expected an object with at least one time property");
-  }
-  return {
-    hour: valueOr(hour, absent.hour),
-    minute: valueOr(minute, absent.minute),
-    second: valueOr(second, absent.second),
-    millisecond: valueOr(millisecond, absent.millisecond),
-    microsecond: valueOr(microsecond, absent.microsecond),
-    nanosecond: valueOr(nanosecond, absent.nanosecond),
-  };
-}
-
-/** ToTemporalTime, up to the creation of the object. The options are read even where no overflow is possible. */
-export function toTemporalTime(item: unknown, options: unknown): TimeRecord {
-  if (!isObject(item)) {
-    if (typeof item !== "string") throw new TypeError("expected a time, an object or a string");
-    const parsed = parseTemporalTimeString(item);
-    getTemporalOverflowOption(getOptionsObject(options));
-    return parsed;
-  }
-  const slot = getTimeSlot(item);
-  if (slot !== undefined) {
-    getTemporalOverflowOption(getOptionsObject(options));
-    return slot;
-  }
-  const time = toTemporalTimeRecord(item, MIDNIGHT);
-  return regulateTime(time, getTemporalOverflowOption(getOptionsObject(options)));
-}
-
-/** CreateTemporalTime. `newTarget` is a parameter because the Prepared path refuses a hoisted read of a class (#7842). */
-function createTemporalTime(newTarget: typeof PlainTime, time: TimeRecord): PlainTime {
-  return new newTarget(time.hour, time.minute, time.second, time.millisecond, time.microsecond, time.nanosecond);
 }
 
 export class PlainTime {
@@ -119,7 +60,7 @@ export class PlainTime {
   }
 
   static from(item: unknown, options: unknown = undefined): PlainTime {
-    return createTemporalTime(PlainTime, toTemporalTime(item, options));
+    return createTemporalTime(toTemporalTime(item, options));
   }
 
   static compare(one: unknown, two: unknown): number {
@@ -154,13 +95,13 @@ export class PlainTime {
   add(temporalDurationLike: unknown): PlainTime {
     const time = requirePlainTime(this);
     const duration = timeDurationFromComponents(toTemporalDurationRecord(temporalDurationLike));
-    return createTemporalTime(PlainTime, addTime(time, duration));
+    return createTemporalTime(addTime(time, duration));
   }
 
   subtract(temporalDurationLike: unknown): PlainTime {
     const time = requirePlainTime(this);
     const duration = timeDurationFromComponents(toTemporalDurationRecord(temporalDurationLike));
-    return createTemporalTime(PlainTime, addTime(time, negateTimeDuration(duration)));
+    return createTemporalTime(addTime(time, negateTimeDuration(duration)));
   }
 
   with(temporalTimeLike: unknown, options: unknown = undefined): PlainTime {
@@ -170,26 +111,26 @@ export class PlainTime {
     }
     const merged = toTemporalTimeRecord(temporalTimeLike, time);
     const overflow = getTemporalOverflowOption(getOptionsObject(options));
-    return createTemporalTime(PlainTime, regulateTime(merged, overflow));
+    return createTemporalTime(regulateTime(merged, overflow));
   }
 
   until(other: unknown, options: unknown = undefined): Duration {
     const time = requirePlainTime(this);
     const difference = differenceTime(time, toTemporalTime(other, undefined));
-    return createTemporalDuration(Duration, balanceTimeDifference("until", difference, options, "hour"));
+    return createTemporalDuration(balanceTimeDifference("until", difference, options, "hour"));
   }
 
   since(other: unknown, options: unknown = undefined): Duration {
     const time = requirePlainTime(this);
     const difference = differenceTime(time, toTemporalTime(other, undefined));
-    return createTemporalDuration(Duration, balanceTimeDifference("since", difference, options, "hour"));
+    return createTemporalDuration(balanceTimeDifference("since", difference, options, "hour"));
   }
 
   round(roundTo: unknown): PlainTime {
     const time = requirePlainTime(this);
     const { smallestUnit, roundingMode, roundingIncrement } = getTimeRoundSettings(roundTo);
     validateTemporalRoundingIncrement(roundingIncrement, maximumTemporalDurationRoundingIncrement(smallestUnit), false);
-    return createTemporalTime(PlainTime, roundTime(time, roundingIncrement, smallestUnit, roundingMode));
+    return createTemporalTime(roundTime(time, roundingIncrement, smallestUnit, roundingMode));
   }
 
   equals(other: unknown): boolean {
@@ -219,3 +160,5 @@ export class PlainTime {
     throw new TypeError("use compare() or equals() to compare Temporal.PlainTime");
   }
 }
+
+constructors.PlainTime = PlainTime;
