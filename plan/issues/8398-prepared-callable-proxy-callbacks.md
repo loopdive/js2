@@ -26,6 +26,12 @@ callable too, but is of the kind `proxy`, so the built-in throws a TypeError. 20
 
 ## Implementation Plan
 
-To be written before the code. One IsCallable shared by every such site (`dynamic-realm-calls.ts` already has the call
-half, `callbackCall`), so that no built-in tests the kind itself. Acceptance: both probes agree with node, and a program
-that holds no Proxy keeps its bytes.
+To be written before the code. Starting point:
+
+- **Reuse** `whereCallableProxy` in `src/ir/program/dynamic-proxy-invocation.ts` (from PR 8424) as the predicate, so that
+  no built-in tests the kind itself.
+- **Assumption, not tested** (the RegExp lane's reading of the code): one change inside `callbackCall`
+  (`dynamic-realm-calls.ts`) would cure array callbacks, iterator-helper callbacks and `next`. To check first: the
+  `holds(…, ["function"])` tests that run before `callbackCall` throw the TypeError themselves.
+
+Acceptance: both probes agree with node, and a program that holds no Proxy keeps its bytes.

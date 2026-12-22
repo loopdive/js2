@@ -1,10 +1,11 @@
 ---
 id: 8371
 title: "Prepared IR path: the lazy iterator helpers (map, filter, take, drop, flatMap) and Iterator.from"
-status: in-progress
+status: done
+completed: 2026-12-22
 assignee: ttraenkler/claude-es2025
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 priority: high
 horizon: m
 feasibility: medium
@@ -50,3 +51,24 @@ and 19 under `Iterator/from`; 29 of these 203 pass with #8358, none of which cal
 
 - Laziness, closing order, re-entrancy, limits and flattening agree with node.
 - No pass lost on at least 300 related files.
+
+## Result
+
+2026-12-22, on this branch over #8358's `13c5c9e9e5`:
+
+| Measurement | Before | After |
+|---|---|---|
+| 393 files (`built-ins/Iterator`, `Object/prototype/toString`), `prepared-census.mts --harness real` | 135 pass | 222 pass, 116 fail, 55 compile errors |
+| The same files and 60 passing ones, official runner (IR, standalone) | 195 of 453 | 281 of 453, 116 fail, 55 compile errors, 1 compile timeout |
+| 330 related passing files, census | 279 pass, 51 skipped | the same, 0 lost |
+
+The timeout (`map/returned-iterator-yields-mapper-return-values.js`) passes in the census; the machine was overloaded.
+
+**What still stops the others.** 96 files pass once a class without a constructor keeps its base class (#8311, measured
+with its change added at an earlier commit). The rest: 20 a dynamic value stored in a typed local, 15 a class inside a function (#7842), 10 a
+`__proto__` key in an object literal, 4 `class extends Error` (#8167), 4 a free `toString`, and an object literal as an arm
+of `? :` inside a function, which has no box: `function f(c) { return c ? { v: 1 } : { w: 2 }; }`.
+
+**Size.** The harness program of an `Iterator.from` test grows from 427,502 to 466,208 bytes.
+
+**Limit.** `take` and `drop` refuse a finite limit above 2^53 - 1 with a RangeError, as the current specification asks; node 25 accepts it.

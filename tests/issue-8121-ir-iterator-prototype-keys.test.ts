@@ -87,13 +87,13 @@ var out = [t.call(it), t.call(GP), t.call(g.prototype), t.call([].values())].joi
     SLOW,
   );
 
-  it.each([
-    ["a write of an accessor through an heir", "Object.create(IP).constructor = 1"],
-    ["a call of a lazy iterator helper", "it.take(1)"],
-  ])(
-    "ends at the run-time abort for %s",
-    async (_, read) => {
-      await abortsAtRunTime(`var O = Object;\n${generators}var out = String(${read});`, runnerOptions());
+  it(
+    "ends at the run-time abort for a write of an accessor through an heir",
+    async () => {
+      await abortsAtRunTime(
+        `var O = Object;\n${generators}var out = String(Object.create(IP).constructor = 1);`,
+        runnerOptions(),
+      );
     },
     SLOW,
   );
