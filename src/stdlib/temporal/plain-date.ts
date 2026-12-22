@@ -1,9 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8520 — Temporal.PlainDate. The conversions to PlainYearMonth and PlainMonthDay come with these types.
+// #8520 — Temporal.PlainDate. The conversion to PlainMonthDay comes with that type.
 import { type PropertyBag, isObject, isPartialTemporalObject, toIntegerWithTruncation } from "./abstract-ops.js";
-import { calendarDateAdd, calendarDateUntil } from "./calendar-date.js";
-import { DATE_FIELDS, calendarDateFromFields, mergeCalendarFields, prepareCalendarFields } from "./calendar-fields.js";
+import { calendarDateAdd } from "./calendar-date.js";
+import {
+  DATE_FIELDS,
+  calendarDateFromFields,
+  calendarYearMonthFromFields,
+  mergeCalendarFields,
+  prepareCalendarFields,
+} from "./calendar-fields.js";
 import {
   getTemporalCalendarIdentifierWithISODefault,
   requireISOCalendar,
@@ -16,6 +22,7 @@ import {
   createTemporalDate,
   createTemporalDateTime,
   createTemporalDuration,
+  createTemporalYearMonth,
   createTemporalZonedDateTime,
 } from "./create.js";
 import type { Duration } from "./duration.js";
@@ -25,8 +32,7 @@ import {
   negateDuration,
   toTemporalDurationRecord,
 } from "./duration-record.js";
-import { roundRelativeDuration } from "./duration-relative.js";
-import { getUTCEpochNanoseconds } from "./epoch.js";
+import { differenceISODateWithRounding } from "./duration-relative.js";
 import {
   type ISODate,
   compareISODate,
@@ -50,6 +56,7 @@ import {
   getTemporalShowCalendarNameOption,
 } from "./options.js";
 import type { PlainDateTime } from "./plain-date-time.js";
+import type { PlainYearMonth } from "./plain-year-month.js";
 import { type PlainDateSlots, plainDateSlots, plainDateTimeSlots, zonedDateTimeSlots } from "./slots.js";
 import { timeDurationWith24HourDays } from "./time-duration.js";
 import { MIDNIGHT } from "./time-record.js";
@@ -117,17 +124,7 @@ function differenceTemporalPlainDate(
   const { calendar } = date;
   if (calendar !== other.calendar) throw new RangeError("the calendars differ");
   const settings = getDifferenceSettings(operation, getOptionsObject(options), "date", "day");
-  const { largestUnit, smallestUnit, roundingIncrement } = settings;
-  let difference = calendarDateUntil(calendar, date.isoDate, other.isoDate, largestUnit);
-  if (compareISODate(date.isoDate, other.isoDate) !== 0 && (smallestUnit !== "day" || roundingIncrement !== 1)) {
-    difference = roundRelativeDuration(
-      { date: difference, time: { seconds: 0, nanoseconds: 0 } },
-      getUTCEpochNanoseconds(other.isoDate, MIDNIGHT),
-      { isoDate: date.isoDate, time: MIDNIGHT, calendar },
-      largestUnit,
-      settings,
-    ).date;
-  }
+  const difference = differenceISODateWithRounding(calendar, date.isoDate, other.isoDate, "day", settings);
   return operation === "since" ? negateDuration(difference) : difference;
 }
 
@@ -274,6 +271,11 @@ export class PlainDate {
     const date = requirePlainDate(this);
     const { isoDate, calendar } = toTemporalDate(other, undefined);
     return compareISODate(date.isoDate, isoDate) === 0 && date.calendar === calendar;
+  }
+
+  toPlainYearMonth(): PlainYearMonth {
+    const { isoDate, calendar } = requirePlainDate(this);
+    return createTemporalYearMonth(calendarYearMonthFromFields(calendar, isoDate, "constrain"), calendar);
   }
 
   toPlainDateTime(temporalTime: unknown = undefined): PlainDateTime {

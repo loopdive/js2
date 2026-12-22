@@ -22,9 +22,9 @@ it.skipIf(!existsSync(new URL("../test262/harness/assert.js", import.meta.url)))
     const { count, failures } = failingTemporalFiles("PlainDate");
     const failed = Object.keys(failures);
     expect(count).toBe(652);
-    expect(failed.length).toBe(27);
+    expect(failed.length).toBe(19);
     // In calendar-temporal-object.js a function of the harness creates the PlainMonthDay.
-    const needed = /PlainMonthDay|PlainYearMonth|calendar-temporal-object/;
+    const needed = /PlainMonthDay|calendar-temporal-object/;
     const others = failed.filter((file) => !needed.test(file + readFileSync(new URL(file, FILES), "utf8")));
     expect(others).toEqual(NEED_METHODS);
   },

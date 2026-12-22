@@ -11,7 +11,7 @@ import {
   valueOr,
 } from "./abstract-ops.js";
 import { requireISOCalendar } from "./calendar-id.js";
-import { type ISODate, regulateISODate, requireISODateWithinLimits } from "./iso-calendar.js";
+import { type ISODate, isoYearMonthWithinLimits, regulateISODate, requireISODateWithinLimits } from "./iso-calendar.js";
 import type { ISODateTime } from "./iso-date-time.js";
 import { parseDateTimeUTCOffset } from "./iso-time-parse.js";
 import type { Overflow } from "./options.js";
@@ -27,6 +27,8 @@ export interface CalendarFields extends Partial<ISODate>, Partial<TimeRecord> {
 }
 
 export const DATE_FIELDS = ["day", "month", "monthCode", "year"];
+
+export const YEAR_MONTH_FIELDS = ["month", "monthCode", "year"];
 
 export const ZONED_DATE_TIME_FIELDS = [
   "day",
@@ -112,13 +114,26 @@ function resolveMonth(fields: CalendarFields): number {
   return number;
 }
 
-/** CalendarDateFromFields. */
-export function calendarDateFromFields(calendar: string, fields: CalendarFields, overflow: Overflow): ISODate {
+/** CalendarResolveFields and CalendarDateToISO. */
+function calendarDateToISO(calendar: string, fields: CalendarFields, overflow: Overflow): ISODate {
   requireISOCalendar(calendar);
   const { day, year } = fields;
   if (year === undefined) throw new TypeError("year is required");
   if (day === undefined) throw new TypeError("day is required");
-  return requireISODateWithinLimits(regulateISODate({ year, month: resolveMonth(fields), day }, overflow));
+  return regulateISODate({ year, month: resolveMonth(fields), day }, overflow);
+}
+
+/** CalendarDateFromFields. */
+export function calendarDateFromFields(calendar: string, fields: CalendarFields, overflow: Overflow): ISODate {
+  return requireISODateWithinLimits(calendarDateToISO(calendar, fields, overflow));
+}
+
+/** CalendarYearMonthFromFields: the first day of the month. */
+export function calendarYearMonthFromFields(calendar: string, fields: CalendarFields, overflow: Overflow): ISODate {
+  const { year, month, monthCode } = fields;
+  const date = calendarDateToISO(calendar, { year, month, monthCode, day: 1 }, overflow);
+  if (!isoYearMonthWithinLimits(date)) throw new RangeError("year and month are out of range");
+  return date;
 }
 
 /** InterpretTemporalDateTimeFields. An absent part of the time is 0. */

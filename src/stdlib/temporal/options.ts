@@ -121,21 +121,31 @@ export function getTemporalUnitValuedOption(options: PropertyBag, key: string): 
   return value === undefined ? undefined : toTemporalUnitValue(value, key);
 }
 
-type UnitGroup = "date" | "time" | "datetime";
+/** A unit group of the specification, or "year-month": the group ~date~ where ~week~ and ~day~ are disallowed. */
+type UnitGroup = "date" | "year-month" | "time" | "datetime";
 
-/** ValidateTemporalUnitValue. No unit group holds ~auto~. */
+/** Whether the group holds a value of the option. No group holds "auto". */
+function isInUnitGroup(value: TemporalUnit | "auto", unitGroup: UnitGroup): value is TemporalUnit {
+  if (unitGroup === "year-month") return value === "year" || value === "month";
+  return unitGroup === "datetime" ? value !== "auto" : temporalUnitCategory(value) === unitGroup;
+}
+
+function smallestUnitOfGroup(unitGroup: UnitGroup): TemporalUnit {
+  if (unitGroup === "year-month") return "month";
+  return unitGroup === "date" ? "day" : "nanosecond";
+}
+
+/** ValidateTemporalUnitValue. */
 export function validateTemporalUnitValue(
   value: TemporalUnit | "auto" | undefined,
   unitGroup: UnitGroup,
 ): TemporalUnit | undefined {
   if (value === undefined) return undefined;
-  if (value === "auto" || (unitGroup !== "datetime" && temporalUnitCategory(value) !== unitGroup)) {
-    throw new RangeError(`${value} is not a ${unitGroup} unit`);
-  }
+  if (!isInUnitGroup(value, unitGroup)) throw new RangeError(`${value} is not a ${unitGroup} unit`);
   return value;
 }
 
-/** GetDifferenceSettings, with no disallowed unit and the smallest unit of the group as the fallback for smallestUnit. */
+/** GetDifferenceSettings, with the smallest unit of the group as the fallback for smallestUnit. */
 export function getDifferenceSettings(
   operation: "since" | "until",
   options: PropertyBag,
@@ -147,10 +157,7 @@ export function getDifferenceSettings(
   const roundingMode = getRoundingModeOption(options, "trunc");
   const smallestOption = getTemporalUnitValuedOption(options, "smallestUnit");
   const requestedLargest = largestOption === "auto" ? undefined : validateTemporalUnitValue(largestOption, unitGroup);
-  const smallestUnit = valueOr(
-    validateTemporalUnitValue(smallestOption, unitGroup),
-    unitGroup === "date" ? "day" : "nanosecond",
-  );
+  const smallestUnit = valueOr(validateTemporalUnitValue(smallestOption, unitGroup), smallestUnitOfGroup(unitGroup));
   const largestUnit = valueOr(requestedLargest, largerOfTwoTemporalUnits(smallestLargestDefaultUnit, smallestUnit));
   if (largerOfTwoTemporalUnits(largestUnit, smallestUnit) !== largestUnit) {
     throw new RangeError("smallestUnit must not be larger than largestUnit");

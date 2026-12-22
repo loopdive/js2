@@ -10,6 +10,7 @@ import type { ISODate } from "./iso-calendar.js";
 import type { PlainDate } from "./plain-date.js";
 import type { PlainDateTime } from "./plain-date-time.js";
 import type { PlainTime } from "./plain-time.js";
+import type { PlainYearMonth } from "./plain-year-month.js";
 import { type ZonedDateTimeSlots, instantSlots, zonedDateTimeSlots } from "./slots.js";
 import type { TimeRecord } from "./time-record.js";
 import type { ZonedDateTime } from "./zoned-date-time.js";
@@ -20,6 +21,7 @@ interface Constructors {
   PlainDate: typeof PlainDate;
   PlainDateTime: typeof PlainDateTime;
   PlainTime: typeof PlainTime;
+  PlainYearMonth: typeof PlainYearMonth;
   ZonedDateTime: typeof ZonedDateTime;
 }
 
@@ -52,6 +54,11 @@ export function createTemporalInstant(epoch: EpochNanoseconds): Instant {
 /** CreateTemporalDate. */
 export function createTemporalDate(isoDate: ISODate, calendar: string): PlainDate {
   return new constructors.PlainDate(isoDate.year, isoDate.month, isoDate.day, calendar);
+}
+
+/** CreateTemporalYearMonth. */
+export function createTemporalYearMonth(isoDate: ISODate, calendar: string): PlainYearMonth {
+  return new constructors.PlainYearMonth(isoDate.year, isoDate.month, calendar, isoDate.day);
 }
 
 /** CreateTemporalTime. */

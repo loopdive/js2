@@ -42,6 +42,7 @@ export const TEMPORAL_MODULES = [
   "zoned-date-time",
   "instant",
   "plain-time",
+  "plain-year-month",
   "plain-date",
   "index",
 ] as const;

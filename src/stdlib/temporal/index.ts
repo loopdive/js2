@@ -6,6 +6,7 @@ import { Instant } from "./instant.js";
 import { PlainDate } from "./plain-date.js";
 import { PlainDateTime } from "./plain-date-time.js";
 import { PlainTime } from "./plain-time.js";
+import { PlainYearMonth } from "./plain-year-month.js";
 import { ZonedDateTime } from "./zoned-date-time.js";
 
 /** @@toStringTag of a prototype or of the namespace object. */
@@ -26,4 +27,5 @@ defineType("Instant", Instant);
 defineType("PlainDate", PlainDate);
 defineType("PlainDateTime", PlainDateTime);
 defineType("PlainTime", PlainTime);
+defineType("PlainYearMonth", PlainYearMonth);
 defineType("ZonedDateTime", ZonedDateTime);

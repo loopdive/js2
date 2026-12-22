@@ -76,9 +76,14 @@ export function createMonthCode(month: number): string {
   return `M${toZeroPaddedDecimalString(month, 2)}`;
 }
 
+/** The ISO 8601 form of the year and month of a date. */
+function isoYearMonthToString(date: ISODate): string {
+  return `${padISOYear(date.year)}-${toZeroPaddedDecimalString(date.month, 2)}`;
+}
+
 /** The ISO 8601 form of a date. */
 function isoDateToString(date: ISODate): string {
-  return `${padISOYear(date.year)}-${toZeroPaddedDecimalString(date.month, 2)}-${toZeroPaddedDecimalString(date.day, 2)}`;
+  return `${isoYearMonthToString(date)}-${toZeroPaddedDecimalString(date.day, 2)}`;
 }
 
 /** ISODateTimeToString without a calendar annotation. */
@@ -97,4 +102,15 @@ function formatCalendarAnnotation(calendar: string, showCalendar: ShowCalendar):
 /** TemporalDateToString. */
 export function temporalDateToString(date: ISODate, calendar: string, showCalendar: ShowCalendar): string {
   return isoDateToString(date) + formatCalendarAnnotation(calendar, showCalendar);
+}
+
+/** Whether the string of a year and month, or of a month and day, has the whole date: another calendar needs it. */
+function showsReferenceDate(calendar: string, showCalendar: ShowCalendar): boolean {
+  return showCalendar === "always" || showCalendar === "critical" || calendar !== "iso8601";
+}
+
+/** TemporalYearMonthToString. */
+export function temporalYearMonthToString(date: ISODate, calendar: string, showCalendar: ShowCalendar): string {
+  if (showsReferenceDate(calendar, showCalendar)) return temporalDateToString(date, calendar, showCalendar);
+  return isoYearMonthToString(date);
 }

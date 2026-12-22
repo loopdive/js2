@@ -40,12 +40,14 @@ function takeDate(cursor: TextCursor): ISODate | undefined {
   return isValidISODate(date) ? date : undefined;
 }
 
-/** Whether `text` is a DateSpecYearMonth. */
-function isYearMonth(text: string): boolean {
+/** The first day of the month that `text` names as a DateSpecYearMonth. */
+function parseYearMonth(text: string): ISODate | undefined {
   const cursor = { text, position: 0 };
-  if (takeYear(cursor) === undefined) return false;
+  const year = takeYear(cursor);
+  if (year === undefined) return undefined;
   takeCharacter(cursor, "-");
-  return takeTwoDigits(cursor, 1, 12) !== undefined && atEnd(cursor);
+  const month = takeTwoDigits(cursor, 1, 12);
+  return month === undefined || !atEnd(cursor) ? undefined : { year, month, day: 1 };
 }
 
 /** Whether `text` is a DateSpecMonthDay. */
@@ -89,7 +91,7 @@ function parseAnnotatedTime(text: string): ParsedDateTime | undefined {
   const parsed = parseTimeAndRest(cursor, undefined);
   if (parsed === undefined || parsed.offset === UTC_DESIGNATOR) return undefined;
   const timeText = withoutAnnotations(text);
-  if (!hasDesignator && (isMonthDay(timeText) || isYearMonth(timeText))) return undefined;
+  if (!hasDesignator && (isMonthDay(timeText) || parseYearMonth(timeText) !== undefined)) return undefined;
   return parsed;
 }
 
@@ -106,11 +108,12 @@ function parseAnnotatedDateTime(text: string): ParsedDateTime | undefined {
 /** AnnotatedYearMonth or AnnotatedMonthDay: without a full date, only the ISO 8601 calendar has a meaning. */
 function parseAnnotatedPartialDate(text: string): ParsedDateTime | undefined {
   const dateText = withoutAnnotations(text);
-  if (!isYearMonth(dateText) && !isMonthDay(dateText)) return undefined;
+  const date = parseYearMonth(dateText);
+  if (date === undefined && !isMonthDay(dateText)) return undefined;
   const annotations = takeAnnotations({ text, position: dateText.length });
   if (annotations === undefined) return undefined;
   if (annotations.calendar !== "" && annotations.calendar.toLowerCase() !== "iso8601") return undefined;
-  return { date: undefined, time: undefined, offset: "", annotations };
+  return { date, time: undefined, offset: "", annotations };
 }
 
 /** ParseISODateTime with the goal TemporalTimeString, of whose result a PlainTime uses the time. */
@@ -141,6 +144,13 @@ export function parseTemporalDateTimeString(text: string, isZonedAllowed: boolea
     throw new RangeError(`${text} is not a valid ISO 8601 date`);
   }
   return parsed as ParsedDate;
+}
+
+/** ParseISODateTime with the goal TemporalYearMonthString. Without a day, the date is the first of the month. */
+export function parseTemporalYearMonthString(text: string): ParsedDate {
+  const partial = parseAnnotatedPartialDate(text);
+  if (partial === undefined || partial.date === undefined) return parseTemporalDateTimeString(text, false);
+  return partial as ParsedDate;
 }
 
 /** A Parse Record of an exact time: `offsetNanoseconds` is 0 for the designator of UTC. */

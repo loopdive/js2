@@ -5,8 +5,9 @@
 import { calendarDateAdd, calendarDateUntil } from "./calendar-date.js";
 import { type DurationRecord, ZERO_DURATION, createDateDuration, durationSign } from "./duration-record.js";
 import { type EpochNanoseconds, getUTCEpochNanoseconds } from "./epoch.js";
-import { addDaysToISODate, compareISODate, isoDateTimeWithinLimits } from "./iso-calendar.js";
+import { type ISODate, addDaysToISODate, compareISODate, isoDateTimeWithinLimits } from "./iso-calendar.js";
 import { abs, sign, truncate } from "./mathematical.js";
+import type { DifferenceSettings } from "./options.js";
 import { type RoundingMode, getUnsignedRoundingMode, roundNumberToIncrement, roundsToUpper } from "./rounding.js";
 import type { PlainDateTimeSlots } from "./slots.js";
 import {
@@ -20,8 +21,9 @@ import {
   timeDurationSign,
   totalTimeDuration,
 } from "./time-duration.js";
-import { differenceTime } from "./time-record.js";
+import { MIDNIGHT, differenceTime } from "./time-record.js";
 import {
+  type DateUnit,
   SECONDS_PER_DAY,
   type TemporalUnit,
   type TimeUnit,
@@ -211,6 +213,22 @@ export function roundRelativeDuration(
   if (!nudged.didExpand || smallestUnit === "week") return nudged.duration;
   const startUnit = largerOfTwoTemporalUnits(smallestUnit, "day");
   return bubbleRelativeDuration(direction, nudged, origin, largestUnit, startUnit);
+}
+
+/** CalendarDateUntil, then RoundRelativeDuration unless every whole `finestUnit` counts. */
+export function differenceISODateWithRounding(
+  calendar: string,
+  one: ISODate,
+  two: ISODate,
+  finestUnit: DateUnit,
+  settings: DifferenceSettings,
+): DurationRecord {
+  const { largestUnit, smallestUnit, roundingIncrement } = settings;
+  const date = calendarDateUntil(calendar, one, two, largestUnit);
+  if (compareISODate(one, two) === 0 || (smallestUnit === finestUnit && roundingIncrement === 1)) return date;
+  const origin = { isoDate: one, time: MIDNIGHT, calendar };
+  const destination = getUTCEpochNanoseconds(two, MIDNIGHT);
+  return roundRelativeDuration({ date, time: NO_TIME }, destination, origin, largestUnit, settings).date;
 }
 
 /** DifferenceISODateTime. */

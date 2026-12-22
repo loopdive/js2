@@ -2,7 +2,13 @@
 //
 // #8375 — conversions of a language value that every Temporal type shares.
 import { abs, truncate } from "./mathematical.js";
-import { plainDateSlots, plainDateTimeSlots, plainTimeSlots, zonedDateTimeSlots } from "./slots.js";
+import {
+  plainDateSlots,
+  plainDateTimeSlots,
+  plainTimeSlots,
+  plainYearMonthSlots,
+  zonedDateTimeSlots,
+} from "./slots.js";
 
 /** An object whose properties the specification reads by name. */
 export type PropertyBag = Readonly<Record<string, unknown>>;
@@ -71,7 +77,7 @@ export function readField(bag: PropertyBag, name: string, convert: (value: unkno
 /** IsPartialTemporalObject. */
 export function isPartialTemporalObject(value: unknown): value is PropertyBag {
   if (!isObject(value)) return false;
-  if (plainDateSlots.has(value) || plainTimeSlots.has(value)) return false;
+  if (plainDateSlots.has(value) || plainYearMonthSlots.has(value) || plainTimeSlots.has(value)) return false;
   if (plainDateTimeSlots.has(value) || zonedDateTimeSlots.has(value)) return false;
   return value.calendar === undefined && value.timeZone === undefined;
 }

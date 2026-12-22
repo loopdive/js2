@@ -1,10 +1,11 @@
 ---
 id: 8535
 title: "Temporal library: Temporal.PlainYearMonth"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 feasibility: medium
@@ -41,11 +42,12 @@ PlainYearMonth, PlainDate, PlainTime and Duration.
 | `iso-parse.ts` | the goal TemporalYearMonthString. The check for an ambiguous time uses the same reader of DateSpecYearMonth |
 | `iso-format.ts` | `TemporalYearMonthToString`, on the shared year padding and calendar annotation |
 | `create.ts` | `CreateTemporalYearMonth` |
+| `options.ts` | a unit group "year-month" of `GetDifferenceSettings`, for the disallowed units ~week~ and ~day~ |
+| `duration-relative.ts` | the difference of two dates with rounding, moved out of `plain-date.ts`: both types use it |
 | `abstract-ops.ts` | `IsPartialTemporalObject` rejects the new type |
 | `plain-date.ts` | `toPlainYearMonth` |
 
-Reused as they are: `prepareCalendarFields`, `calendarMergeFields`, `calendarDateFromFields`, `calendarDateAdd`,
-`calendarDateUntil`, `getDifferenceSettings`, the rounding of relative durations.
+Reused as they are: `prepareCalendarFields`, `mergeCalendarFields`, `calendarDateFromFields`, `calendarDateAdd`.
 
 The difference of two months needs both as dates. The specification takes day 1 of each, so April of the year -271821,
 whose first day is out of range, throws a RangeError in `add`, `subtract`, `since` and `until`.
@@ -69,3 +71,32 @@ Quality:
 - No operation exists twice, and no function is without a use.
 - The class has the shape of `PlainDate`: same order of members, same helper pattern.
 - No size grant.
+
+## Result
+
+Measured on 2026-12-22 on e016032f7d with this change. Node runs the library's source; only the last row is compiled.
+
+| What | Result |
+| --- | --- |
+| PlainYearMonth files in Node, sloppy and strict | 503 of 509 |
+| PlainDate files in Node | 633 of 652, before 625: `toPlainYearMonth` |
+| 600,000 random calls against the polyfill | every difference has the cause below |
+| Program of `tests/issue-8535-temporal-plain-year-month.test.ts` on the Prepared path | no abort body, Node's answer |
+
+The six failing files need `Temporal.PlainMonthDay` (five) or `Temporal.PlainDateTime.from` (one).
+
+### Array iteration that a program can observe
+
+`for (const name of names)` over a list of the library calls `Array.prototype[Symbol.iterator]`, which a program can
+replace. Two test files check that a method does not iterate an array (`builtin-calendar-no-array-iteration.js` in `since`
+and in `subtract`). The three such loops of the library count now.
+
+### Where the polyfill differs
+
+The js-temporal polyfill 0.5.1 has an older text of AddDurationToYearMonth, in three points:
+
+- It accepts units below the month and drops what makes no month. Now they are a RangeError.
+- For a negative duration it counts from the last day of the month, so `{ overflow: "reject" }` throws where the target
+  month is shorter. Now the count starts at day 1.
+- For the same reason the two differ at the limits. From September 275760, whose last day is out of range, the polyfill
+  throws for every negative duration. A result in April -271821, whose first day is out of range, throws here.

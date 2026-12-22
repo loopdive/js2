@@ -3,7 +3,7 @@
 // #8375 — the identifiers of the calendars. Only iso8601 has arithmetic; the others are accepted and kept as names.
 import { type PropertyBag, isObject } from "./abstract-ops.js";
 import { parseTemporalCalendarString } from "./iso-parse.js";
-import { plainDateSlots, plainDateTimeSlots, zonedDateTimeSlots } from "./slots.js";
+import { plainDateSlots, plainDateTimeSlots, plainYearMonthSlots, zonedDateTimeSlots } from "./slots.js";
 
 /** AvailableCalendars, without the two aliases below. */
 const CALENDARS = [
@@ -48,7 +48,8 @@ export function toAnnotatedCalendar(annotation: string): string {
 
 /** The slot [[Calendar]], or undefined for an object of a type without one. */
 function getCalendarSlot(item: object): string | undefined {
-  const slots = plainDateSlots.get(item) || plainDateTimeSlots.get(item) || zonedDateTimeSlots.get(item);
+  const dateSlots = plainDateSlots.get(item) || plainYearMonthSlots.get(item);
+  const slots = dateSlots || plainDateTimeSlots.get(item) || zonedDateTimeSlots.get(item);
   return slots === undefined ? undefined : slots.calendar;
 }
 

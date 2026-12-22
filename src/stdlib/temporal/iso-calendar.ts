@@ -77,6 +77,12 @@ export function requireISODateWithinLimits(date: ISODate): ISODate {
   return date;
 }
 
+/** ISOYearMonthWithinLimits: from April of the year -271821 to September of 275760, both whole. */
+export function isoYearMonthWithinLimits(date: ISODate): boolean {
+  const months = date.year * 12 + date.month;
+  return months >= -271821 * 12 + 4 && months <= 275760 * 12 + 9;
+}
+
 /** The ISO date of a day counted from the epoch, the inverse of ISODateToEpochDays. The year begins in March here too. */
 export function epochDaysToISODate(epochDays: number): ISODate {
   const days = epochDays + 719468;
