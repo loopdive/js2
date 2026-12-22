@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
-import { TYPED_ARRAY_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { SYMBOL_ID, TYPED_ARRAY_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { COLLECTION_FIELD } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { REALM_REGEXP_MATCHER_FIELD } from "./native-realm-regexp.js";
@@ -92,9 +91,11 @@ import {
   NATIVE_WRAPPER_CONSTRUCTORS,
   initialObjectStringKeys,
   listsEveryOwnKey,
+  isPartialConstructor,
   provesConstructorOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { TYPED_ARRAY_PROTOTYPE_ID } from "../../../runtime/contracts/realm-buffer-family.js";
+import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS as symbolIds } from "../../../runtime/contracts/well-known-symbols.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
@@ -381,6 +382,9 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   same(declaration.signature, { params: [ext, ext, ext, f64], results: [ext] }, "wrong descriptor return-target ABI");
   return inventory;
 }
+/** The held getters by which a realm shows that its program reads @@species. */
+const SPECIES_GETTER_IDS: ReadonlySet<string> = new Set(SPECIES_CONSTRUCTORS.map(speciesGetterId));
+const ownsSpecies = (id: string): boolean => SPECIES_CONSTRUCTORS.some((name) => id === `%${name}%`);
 /** Named refusals for incomplete rows reached by kernel operations or a complete own-name or own-key query. */
 const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: NativeBuiltinFunctionRequests): string[] => [
   ...new Set([
@@ -680,7 +684,9 @@ function operands(
     calls = owner.dependencies.accessorCalls,
     wrappers = owner.dependencies.wrappers,
     algorithms = owner.dependencies.algorithms,
-    requirementObjects = pack.requests.requirements.objects ?? [];
+    requirementObjects = pack.requests.requirements.objects ?? [],
+    holdsSymbol = pack.requests.requirements.intrinsics.some(({ id }) => id === SYMBOL_ID),
+    readsSpecies = pack.requests.requirements.intrinsics.some(({ id }) => SPECIES_GETTER_IDS.has(id));
   const unmodelledAbort = (id: string) => {
     const row = pack.unmodelled?.rows.find((candidate) => candidate.id === id);
     return row && { unmodelledAbort: row.abort.handle };
@@ -781,11 +787,16 @@ function operands(
           keys.add(member.initialName);
       }
       const misses: (readonly Instr[])[] = Array.from(keys, (key) => literal(key));
-      // %TypedArray% inherits @@hasInstance from Function.prototype. Its own storage
-      // has already been checked, including any getter installed by the program.
-      if (row.id === TYPED_ARRAY_ID)
+      // A constructor inherits @@hasInstance from Function.prototype, and (#8441) most own no @@species, which a method
+      // reads off any constructor. Its own storage has already been checked, including any getter the program installed.
+      const partial = isPartialConstructor(row.id);
+      const symbols = [
+        ...(row.id === TYPED_ARRAY_ID || (holdsSymbol && partial) ? [symbolIds.hasInstance] : []),
+        ...(readsSpecies && partial && !ownsSpecies(row.id) ? [symbolIds.species] : []),
+      ];
+      for (const id of symbols)
         misses.push([
-          { op: "i32.const", value: WELL_KNOWN_SYMBOL_IDS.hasInstance },
+          { op: "i32.const", value: id },
           { op: "call", funcIdx: lookup.symbols.functions.box.handle },
         ]);
       return [{ singleton: tx.physicalIndex(pack.entries[index]!.singleton), keys: misses }];

@@ -2027,6 +2027,8 @@ const PARTIAL_CONSTRUCTORS = new Map(
     .filter((row) => row.identityOnly && row.callable && row.constructible)
     .map((row) => [row.id, row] as const),
 );
+/** (#8441) Whether `id` is a constructor row that lists its full own properties but holds only some of them. */
+export const isPartialConstructor = (id: string): boolean => PARTIAL_CONSTRUCTORS.has(id);
 export function provesConstructorOwnMiss(id: string, name: string): boolean {
   const row = PARTIAL_CONSTRUCTORS.get(id);
   return (

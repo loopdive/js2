@@ -79,6 +79,20 @@ export function dateUTC(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVa
   return [...dateCalendarTime(b, call, time), b.intrinsic(call.instr, "js.number.box", [time], result)];
 }
 
+/** (#8441) A new Date of the calendar parts in the argument vector `vector`, which holds at least two, into `result`. */
+export function dateOfArguments(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  vector: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const time = b.fresh();
+  return [
+    ...dateCalendarTime(b, { instr, args: [], argumentVector: vector }, time),
+    realmCall("js.object.create-date", [time], result),
+  ];
+}
+
 /** Construct a Date from evaluated arguments, copying a Date input by its private slot. */
 export function dynamicDateConstruction(
   b: ObjectStaticBuilders,
