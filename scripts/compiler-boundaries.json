@@ -2379,6 +2379,14 @@
       "nextBoundary": "Frontend lowering of an element of a function's own arguments object (literal and run-time keys) over arguments-object.ts's entry frame; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/functions/spread-arguments.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Frontend evaluation of an argument list with a spread (AST in, IR builder out) over the iteration helpers of src/ir/dynamic/; moves with from-ast's frontend half."
+    },
+    {
       "path": "src/ir/functions/function-declaration-values.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

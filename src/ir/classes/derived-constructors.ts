@@ -27,6 +27,7 @@ import {
   irClosureVectorReference,
 } from "../core/closure-invocation-callables.js";
 import { throwRealmError } from "../functions/function-object-lowering.js";
+import { hasSpread, spreadArgumentList } from "../functions/spread-arguments.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
@@ -117,8 +118,13 @@ export function derivedSuperCall(
 ): IrValueId | undefined {
   const [heritage, object, record] = [HERITAGE, NEW_OBJECT, THIS_RECORD].map((name) => scope.get(name)?.value);
   if (heritage === undefined || object === undefined || record === undefined) return undefined;
-  const args = expr.arguments.map((argument) => builder.emitCoerceToExternref(lowerArgument(argument)));
-  const value = superConstruct(builder, heritage, object, argumentVector(builder, args));
+  const args = hasSpread(expr.arguments)
+    ? spreadArgumentList(builder, expr.arguments, lowerArgument)
+    : argumentVector(
+        builder,
+        expr.arguments.map((argument) => builder.emitCoerceToExternref(lowerArgument(argument))),
+      );
+  const value = superConstruct(builder, heritage, object, args);
   throwReferenceErrorIf(builder, boundThis(builder, record), "bound", "Super constructor may only be called once");
   const flags = builder.emitConst({ kind: "f64", value: FULL_DATA_DESCRIPTOR }, NUMBER);
   const [target, bound] = [record, value].map((each) => builder.emitCoerceToExternref(each));

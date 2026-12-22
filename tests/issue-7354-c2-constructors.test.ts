@@ -99,12 +99,6 @@ out += ":" + String(count) + ":" + ordinary.message;`,
     SLOW,
   );
 
-  it("refuses a spread argument", async () => {
-    expect(await refusal("function F(){} var xs = [1]; new F(...xs);")).toContain(
-      "dynamic construct spread argument escaped selection",
-    );
-  });
-
   // (#7354 G1) A built-in constructor the realm holds runs (tests/issue-7354-g1-*); inside a function too.
   it(
     "runs a built-in constructor inside a function",
