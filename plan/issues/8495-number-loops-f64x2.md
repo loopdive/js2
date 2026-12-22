@@ -16,7 +16,8 @@ language_feature: arrays
 es_edition: multi
 goal: ir-full-coverage
 parent: 8379
-depends_on: [8369, 8382, 8394, 8456]
+# Also 8369, 8382 and 8394: their files are not on main yet (PRs 8461, 8463, 8464).
+depends_on: [8456]
 related: [8493, 3760, 8485]
 origin: "Project lead, 2026-12-22: SIMD on the linear backend, number loops from the IR with f64x2"
 ---
