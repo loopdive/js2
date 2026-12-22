@@ -101,20 +101,20 @@ var out = String(s.foo) + s[Symbol.iterator] + s["9"] + s["8"];`,
   ])("%s", (_name, body) => agreesWithNode(PRELUDE + body, true, runnerOptions(), freshRealmOut), SLOW);
 
   it.each([
-    ["Object.prototype's `__proto__`", 'get(Object.prototype, key("__pro", "to__"));', ROOT_OWN],
+    ["Object.prototype's `__proto__`", 'var out = typeof get(Object.prototype, key("__pro", "to__"));', ROOT_OWN],
     [
       "a Function.prototype method the source does not spell",
-      'get(Function.prototype, key("ca", "ll"));',
+      'var out = typeof get(Function.prototype, key("ca", "ll"));',
       FUNCTION_PROTOTYPE_OWN,
     ],
     [
       "the list of every key of a prototype read off a value",
-      "Object.getOwnPropertyNames(Object.getPrototypeOf({ a: 1 }));",
+      "var out = String(Object.getOwnPropertyNames(Object.getPrototypeOf({ a: 1 })).length);",
       ROOT_OWN,
     ],
     [
       "an index of a String object",
-      'try { define(new String("abc"), "1", { value: "q" }); } catch (e) {}',
+      'var out = ""; try { define(new String("abc"), "1", { value: "q" }); } catch (e) { out = e.name; }',
       STRING_OBJECT_OWN,
     ],
   ])(
