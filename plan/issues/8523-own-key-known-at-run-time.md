@@ -1,9 +1,10 @@
 ---
 id: 8523
 title: "Prepared path: a call of a built-in with a constant key is written out at its site, and a key known at run time aborts"
-status: in-progress
+status: done
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
@@ -62,7 +63,7 @@ Acceptance
 
 - Correctness: programs with keys known only at run time equal node or end in the named abort, never another answer.
   Typed output and the JS host byte-identical.
-- Speed: no loop more than 5 % slower.
+- Speed: no loop more than 5 % slower (not met for two calls, see Result).
 - Quality: one exception less, no second list of keys.
 
 ## Test cases moved here
@@ -80,4 +81,54 @@ Each pinned an abort or a refusal. The first is right since this change; the oth
 
 ## Result
 
-To be filled in.
+Measured 2026-12-22, 19:27 to 20:26Z, three compilers on the same main (059edb3e54): main, #8455 (53207c2de5), and this
+change. Target `standalone`, Prepared path required, a fresh process for each compile and start, in turn, on a shared
+machine.
+
+| File | main | #8455 | #8523 |
+|---|---|---|---|
+| `Object/defineProperty/15.2.3.6-4-100.js`, compile CPU, 2 runs | 8.8 / 8.3 s | 9.1 / 8.8 s | 7.5 / 7.6 s |
+| the same, bytes | 303,823 | 304,479 | 282,605 |
+| `Array/prototype/map/name.js`, 2 runs | 8.7 / 7.6 s | 8.5 / 8.1 s | 7.9 / 7.8 s |
+| the same, bytes | 302,883 | 303,539 | 281,660 |
+| `TypedArray/prototype/reverse/name.js`, 3 runs | 33.8 / 30.3 / 32.3 s | 32.1 / 31.2 / 34.9 s | 28.5 / 30.8 / 29.9 s |
+| the same, bytes | 1,050,294 | 1,051,947 | 1,015,617 |
+| the first two files at start: CPU, peak memory | 36 to 51 ms, 67 MB | 27 to 32 ms, 67 MB | 19 to 24 ms, 50 MB |
+
+- Answers: of 93 programs that query or write built-in prototypes, main answers 16 wrongly. Here 14 of them equal node and
+  2 end in the named abort (`Object.getOwnPropertyNames` of the root, and all own keys of Function.prototype). No program
+  gives a wrong answer.
+- Byte-identical to main: typed code (`standalone`, JS host, and Prepared), untyped code for the JS host and in the ordinary
+  pipeline, and a Prepared program without a built-in as a value.
+- Bytes of small programs. The fourth holds the root's methods now, which it needs for a right answer:
+
+| Program | main | #8455 | #8523 |
+|---|---|---|---|
+| only `Object.getPrototypeOf(x) === null` | 27,319 | 27,319 | 27,319 |
+| only `x.hasOwnProperty(k)`, the key known at run time | 87,485 | 87,485 | 87,485 |
+| only `Object.getPrototypeOf(Int8Array)` | 64,262 | 64,262 | 64,262 |
+| both of the first two in one program | 87,961 | 87,961 | 94,484 |
+| the loops below (built-ins held as values) | 132,289 | 132,682 | 133,512 |
+
+### Loops: what gets slower, and why that is accepted
+
+Calls through a value, 100,000 calls. Median of 41 runs; `defineProperty`: of 25 runs, the best of three rounds.
+
+| Call | main | #8523 |
+|---|---|---|
+| a source function, `f(o, "x")` | 4.2 ms | 1.7 ms |
+| a source function, `f(o, k)` | 1.9 ms | 1.9 ms |
+| `f = Object.getOwnPropertyDescriptor`, `f(o, "x")` | 24.6 ms | **35.0 ms** |
+| the same, `f(o, k)` | 26.2 ms | 28.0 ms |
+| `f = Object.defineProperty`, `f(o, "x", d)` | 16.0 ms | **28.8 ms** |
+
+- The two bold rows break the limit of 5 %. They are accepted (project coordination, 2026-12-22): these calls had a copy of
+  the algorithm at their site; they now use the shared caller, as a call with a variable key already does on main. The copies
+  cost about 21 KB in each of the first two files above, and 1.0 s and 0.3 s of compile time (mean of two runs).
+- A source function called with a constant string gains, because main tested for every built-in in front of it.
+- The limit: only a call through a value is affected. A direct call, `Object.defineProperty(o, "x", d)`, is not:
+  the program of direct calls is byte-identical (31,310 bytes).
+- The shared caller can get cheaper for every built-in called through a value: it compares with the general `===` for each
+  built-in and reads arguments it does not use. Patched by hand in the finished module, the fastest of 7 runs (3 million
+  calls) went from 660 to 527 ms and from 785 to 619 ms; the medians, on a loaded machine, from 775 to 694 ms and from 873
+  to 880 ms. It is a step of its own after this one.
