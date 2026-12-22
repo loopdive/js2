@@ -5,10 +5,13 @@
  * `for (let i = 0; i < n; i++)` keeps its counter in an `i32` slot only while `n` leaves room for it, which no proof
  * can say of a parameter. The check runs once, before the loop: with `Math.abs(n) <= 2 ** 30` the copy whose counters
  * are int32 runs, and otherwise (a greater bound, or NaN) the general one, whose counters are Numbers.
+ *
+ * No loop is emitted more than twice: a copy is not split again, and a loop stays whole around one that needs a check
+ * of its own, since that one runs more often.
  */
 import { unwrittenBindingOf } from "../analysis/ast-scope.js";
 import type { I32PureNames } from "../numeric/i32-pure-bitwise.js";
-import { CheckedBounds, detectI32LoopVar, GENERAL_COPY, MAX_DENSE_LENGTH } from "../analysis/loop-counter.js";
+import { CheckedBounds, detectI32LoopVar, MAX_DENSE_LENGTH, NOTHING_CHECKED } from "../analysis/loop-counter.js";
 import { irVal, type IrType, type IrValueId } from "../nodes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { forEachChild, ts } from "../../ts-api.js";
@@ -35,7 +38,7 @@ interface NumberBinding {
 interface CheckedLoopContext<Binding> extends CounterPlan {
   readonly builder: IrFunctionBuilder;
   readonly scope: Map<string, Binding>;
-  readonly pendingLoopLabel?: unknown;
+  readonly countedStringAppends?: ReadonlyMap<ts.ForStatement, unknown>;
   readonly planCounters?: (checked: CheckedBounds) => CounterPlan;
   readonly checkedBounds?: CheckedBounds;
 }
@@ -50,7 +53,9 @@ export function lowerCheckedCounterLoop<Binding extends NumberBinding, Cx extend
   lower: (stmt: ts.ForStatement, copy: Cx) => void,
 ): readonly Cx["scope"][] | undefined {
   const { builder, planCounters } = cx;
-  if (!planCounters || cx.pendingLoopLabel !== undefined) return undefined;
+  // A counted string append is planned for one place in the function.
+  if (!planCounters || [...(cx.countedStringAppends?.keys() ?? [])].some((loop) => isInside(loop, stmt)))
+    return undefined;
   const bounds = checkableBounds(stmt, cx.checkedBounds, ({ text }) => {
     const binding = cx.scope.get(text);
     // A bound in a slot, a cell or the dynamic carrier is not one value the check could speak for.
@@ -64,13 +69,15 @@ export function lowerCheckedCounterLoop<Binding extends NumberBinding, Cx extend
     builder.emitBinary("f64.le", builder.emitUnary("f64.abs", value, F64), limit, I32),
   );
   const allFit = fits.reduce((all, fit) => builder.emitBinary("i32.and", all, fit, I32));
+  const inside = planCounters(bounds.checked);
   const int32Copy: Cx = {
     ...cx,
     scope: new Map(cx.scope),
-    ...planCounters(bounds.checked),
+    i32Slots: new Set([...(cx.i32Slots ?? []), ...(inside.i32Slots ?? [])]),
+    i32PureNames: new Set([...cx.i32PureNames, ...inside.i32PureNames]),
     checkedBounds: bounds.checked,
   };
-  const generalCopy: Cx = { ...cx, scope: new Map(cx.scope), checkedBounds: GENERAL_COPY };
+  const generalCopy: Cx = { ...cx, scope: new Map(cx.scope), checkedBounds: NOTHING_CHECKED };
   builder.emitIfStmt({
     cond: allFit,
     then: builder.collectBodyInstrs(() => lower(stmt, int32Copy)),
@@ -80,53 +87,72 @@ export function lowerCheckedCounterLoop<Binding extends NumberBinding, Cx extend
 }
 
 /**
- * The bounds whose check proves the counter of `stmt`, for a loop that has no proof under `known` and may be emitted
- * twice. `numberOf` answers a name's Number, or `undefined` for one the check cannot read.
+ * The bounds whose check proves the counter of `stmt`, for a loop that has no proof without and may be emitted twice.
+ * `within` is the check around the copy `stmt` is in, if any. `numberOf` answers a name's Number, or `undefined` for one
+ * the check cannot read.
  */
 export function checkableBounds<Value>(
   stmt: ts.ForStatement,
-  known: CheckedBounds | undefined,
+  within: CheckedBounds | undefined,
   numberOf: (name: ts.Identifier) => Value | undefined,
 ): { readonly checked: CheckedBounds; readonly values: readonly Value[] } | undefined {
-  if (known?.mayGrow === false || detectI32LoopVar(stmt, known) || !isCopyable(stmt)) return undefined;
+  if (within || detectI32LoopVar(stmt) || !isCopyable(stmt)) return undefined;
+  const loops = loopsIn(stmt);
   const values = new Map<ts.Node, Value>();
-  for (const [declaration, name] of boundsToCheck(stmt, known)) {
-    const value = numberOf(name);
+  for (const [declaration, name] of loops.flatMap(boundsOf)) {
+    const value = isInside(declaration, stmt) ? undefined : numberOf(name);
     if (value !== undefined) values.set(declaration, value);
   }
-  const checked = new CheckedBounds(new Set([...(known?.declarations ?? []), ...values.keys()]));
-  return detectI32LoopVar(stmt, checked) ? { checked, values: [...values.values()] } : undefined;
+  const checked = new CheckedBounds(stmt, new Set(values.keys()));
+  if (!detectI32LoopVar(stmt, checked)) return undefined;
+  const needsOwnCheck = (loop: ts.ForStatement): boolean =>
+    !detectI32LoopVar(loop, checked) &&
+    detectI32LoopVar(loop, new CheckedBounds(loop, new Set(boundsOf(loop).map(([declaration]) => declaration)))) !==
+      null;
+  return loops.some(needsOwnCheck) ? undefined : { checked, values: [...values.values()] };
 }
 
-/** Whether `stmt` may be lowered twice: it is small, and creates no function or class and suspends nowhere. */
+/**
+ * Whether `stmt` may be lowered twice: it is small, suspends nowhere, and creates nothing whose identity belongs to its
+ * place in the source, which are functions, classes and the strings array of a tagged template.
+ */
 function isCopyable(stmt: ts.ForStatement): boolean {
   let nodes = 0;
   const visit = (node: ts.Node): boolean =>
     ++nodes <= MAX_NODES &&
     !ts.isFunctionLike(node) &&
     !ts.isClassLike(node) &&
+    !ts.isTaggedTemplateExpression(node) &&
     !ts.isAwaitExpression(node) &&
     !ts.isYieldExpression(node) &&
     forEachChild(node, (child) => !visit(child) || undefined) !== true;
   return visit(stmt);
 }
 
-/**
- * The names declared outside `stmt` that its condition and those of the loops in it compare a counter with, when
- * `known` does not prove that counter. Each is never written, so one check holds for the whole loop.
- */
-function boundsToCheck(stmt: ts.ForStatement, known: CheckedBounds | undefined): ReadonlyMap<ts.Node, ts.Identifier> {
-  const bounds = new Map<ts.Node, ts.Identifier>();
-  const namesIn = (node: ts.Node): void => {
-    const binding = ts.isIdentifier(node) ? unwrittenBindingOf(node) : undefined;
-    const isOutside = binding && (binding.end <= stmt.pos || binding.pos >= stmt.end);
-    if (isOutside && !known?.declarations.has(binding)) bounds.set(binding, node as ts.Identifier);
-    forEachChild(node, namesIn);
-  };
+/** `stmt` and the `for` loops in it. */
+function loopsIn(stmt: ts.ForStatement): readonly ts.ForStatement[] {
+  const loops: ts.ForStatement[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isForStatement(node) && node.condition && !detectI32LoopVar(node, known)) namesIn(node.condition);
+    if (ts.isForStatement(node)) loops.push(node);
     forEachChild(node, visit);
   };
   visit(stmt);
+  return loops;
+}
+
+/** The never written names in the condition of `loop`, when its counter has no proof without a check. */
+function boundsOf(loop: ts.ForStatement): readonly (readonly [ts.Node, ts.Identifier])[] {
+  if (!loop.condition || detectI32LoopVar(loop)) return [];
+  const bounds: [ts.Node, ts.Identifier][] = [];
+  const visit = (node: ts.Node): void => {
+    const binding = ts.isIdentifier(node) ? unwrittenBindingOf(node) : undefined;
+    if (binding) bounds.push([binding, node as ts.Identifier]);
+    forEachChild(node, visit);
+  };
+  visit(loop.condition);
   return bounds;
+}
+
+function isInside(node: ts.Node, stmt: ts.ForStatement): boolean {
+  return node.pos >= stmt.pos && node.end <= stmt.end && node.getSourceFile() === stmt.getSourceFile();
 }

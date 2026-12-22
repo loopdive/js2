@@ -5,7 +5,7 @@ import { loopBodyMutatesIndexOrArray } from "./loop-shape.js";
 
 export interface StaticIntegerRangeContext {
   readonly oracle: Pick<TypeOracle, "variableDeclarationOf">;
-  /** The range of an expression this proof has none for. */
+  /** The range of an expression this proof has none for. Its value may be a fraction, and so may one computed from it. */
   readonly otherRange?: (expression: ts.Expression) => StaticIntegerRange | undefined;
 }
 
@@ -93,7 +93,7 @@ function provenIntegerRange(
       }
     case ts.SyntaxKind.PercentToken:
       if (!left || !right || left.min < 0 || right.min !== right.max || right.min <= 0) return undefined;
-      return { min: 0, max: Math.min(left.max, right.min - 1) };
+      return { min: 0, max: Math.min(left.max, ctx.otherRange ? right.min : right.min - 1) };
     default:
       return undefined;
   }

@@ -78,7 +78,7 @@ import {
   loopBodyMutatesIndexOrArray,
   loopBodyMutatesStringReadInvariants,
 } from "../../ir/analysis/loop-shape.js";
-import { detectI32LoopVar } from "../../ir/analysis/loop-counter.js";
+import { detectI32LoopVar, isConfinedVarCounter } from "../../ir/analysis/loop-counter.js";
 import { compileCheckedCounterLoop } from "./checked-counter-loop.js";
 import {
   emitForAwaitElementUnwrap,
@@ -730,7 +730,7 @@ export function compileForStatement(ctx: CodegenContext, fctx: FunctionContext, 
         const { index: localIdx, type: wasmType } = forHeadLocal(
           fctx,
           name,
-          isVar,
+          isVar && !isConfinedVarCounter(stmt),
           i32Candidate ? { kind: "i32" } : resolvedType,
         );
         // A hoisted externref slot stays externref, so the counter is not promoted.

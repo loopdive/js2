@@ -123,22 +123,29 @@ for (let i = 0; i < n; i += 500000000) {} // never ends for n = 3e9
 
 1. **One proof.** `src/ir/analysis/loop-counter.ts` takes over `detectI32LoopVar` from `loop-shape.ts`. A counter is an
    int32 if it starts at an int32 literal and steps by an integer literal, if the last value its bound lets through still
-   fits after one more step, and if every other store into it is a step or an int32 constant with room under the same
-   bound. A `var` counter needs that of every loop and store of its function. The arithmetic on the bound (`counter-bounds.ts`) is
-   shared with the IR proof of #7683 (`induction.ts`), which accepts what it did before.
-2. **Lengths.** A `.length` counts as at most 2^30: no engine allocates a longer string or dense array.
+   fits after one more step, and if every other store into it is a step or an int32 literal with room under the same
+   bound. A direct `eval` or a `with` in the loop refuses. A `var` counter that only loops starting it name is proven per
+   loop, as for `let`; any other needs the proof of every loop and store of its function. The arithmetic on the bound
+   (`counter-bounds.ts`) is shared with the IR proof of #7683 (`induction.ts`), which accepts what it did before.
+2. **Known bounds.** A `.length` counts as at most 2^30. A bitwise operation is an int32 (`i < (n | 0)`, `i < n >> 1`).
+   A `let` that is never written has the range of its initializer.
 3. **Unknown bounds** (ADR-0023 B). For `i < n` with an `n` that is never written, `Math.abs(n) <= 2 ** 30` is checked once
    before the loop. The loop is emitted twice: with int32 counters, and with Number counters for a greater bound or NaN.
-   Loops inside share the check. A loop stays in one copy with a Number counter if it is long, has a label, or creates a
-   function or class. The rule is in `src/ir/control-flow/checked-counter-loop.ts`; the legacy lowering uses it through
-   `src/codegen/statements/checked-counter-loop.ts`.
-4. **Consumers.** The other analyses that kept their own lists of counter names ask the shared proof
+   Loops inside share the check. No loop is emitted more than twice: a copy is not split again, and a loop stays whole
+   around one that needs a check of its own. The rule is in `src/ir/control-flow/checked-counter-loop.ts`; the legacy
+   lowering uses it through `src/codegen/statements/checked-counter-loop.ts`.
+4. **What a check proves holds inside its loop only.** A local declared outside may still hold what an earlier run of the
+   general copy stored, so only locals declared in the loop gain int32 storage or an int32 name from the check.
+5. **Consumers.** The other analyses that kept their own lists of counter names ask the shared proof
    (`i32-coerced-locals.ts`, `i32-pure-bitwise.ts`, `array-element-typing.ts`).
 
 ### Not covered
 
-A `.length` above 2^31 that a program sets by hand (a sparse array, `{ length: 3e9 }`) still wraps a counter with a large
-step, as before.
+- A `.length` above 2^30 that a program sets by hand (a sparse array, `{ length: 3e9 }`) can still wrap a counter with a
+  large step, as before.
+- These loops now have a Number counter unless their bound is known, and are slower than with the unsound int32 one: a
+  loop that creates a function or class, holds a tagged template or (on the IR path) a counted string append, or has more
+  than 400 syntax nodes; and a bound that is written somewhere, such as a module variable with a setter.
 
 ## Acceptance criteria
 

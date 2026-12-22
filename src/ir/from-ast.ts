@@ -3620,7 +3620,7 @@ function i32PureNamesOf(
   return computeI32PureNames(fn, (d) => widensLocalToDynamic(d, resolver, widenedStringLocals), checked);
 }
 
-/** (#3760) The int32 storage of `fn`'s locals once a loop's copy has checked bounds. */
+/** (#3760) The int32 storage of the locals a loop of `fn` declares, in the copy that has checked bounds. */
 const counterPlansOf =
   (
     fn: ts.FunctionLikeDeclaration,

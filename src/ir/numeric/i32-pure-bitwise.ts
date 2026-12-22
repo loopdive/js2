@@ -88,7 +88,8 @@ const FUNCTION_SCOPE_KINDS = (node: ts.Node): boolean =>
 /**
  * Union of `collectI32CoercedLocals` (mutated/const locals whose every
  * write is bitwise-coerced or an in-range literal) and every `for` counter
- * `detectI32LoopVar` accepts, under the bounds `checked` by the code around.
+ * `detectI32LoopVar` accepts. With `checked`, the names that count inside that
+ * loop because of locals declared in it.
  * Computed once per top-level function declaration; nested functions get
  * their own independent set (never merged with an outer scope's).
  * (#8049) Minus every name of a local held in the dynamic carrier (`carrier`):
@@ -105,6 +106,7 @@ export function computeI32PureNames(
   checked?: CheckedBounds,
 ): I32PureNames {
   if (!fn.body || !ts.isBlock(fn.body)) return new Set();
+  const region = checked?.loop ?? fn.body;
   const coerced = collectI32CoercedLocals(fn, checked);
   const scopes = new Map<string, ts.Node[]>();
   const proven = new Set<ts.Node>();
@@ -124,7 +126,7 @@ export function computeI32PureNames(
     }
     forEachChild(node, collect);
   };
-  forEachChild(fn.body, collect);
+  collect(region);
   if (scopes.size === 0) return new Set();
 
   const check = (node: ts.Node, nested: boolean): void => {
@@ -147,7 +149,7 @@ export function computeI32PureNames(
     if (source !== undefined) copies.push({ name, source });
   };
   for (const parameter of fn.parameters) check(parameter, false);
-  check(fn.body, false);
+  check(region, false);
 
   const names = new Set([...scopes.keys()].filter((name) => !refused.has(name)));
   for (let size = -1; size !== names.size; ) {

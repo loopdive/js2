@@ -31,6 +31,19 @@ const PROGRAMS: Record<string, string> = {
   "a body that multiplies the counter": "let s = 0; for (let i = 1; i < 10; i++) { i *= 1.25; s++; } return s;",
   "a body that moves the counter past int32": `let s = 0; for (let i = 0; i < 10; i++) { if (s === 3) i += 4294967290; ${LIMITED} } return s;`,
   "a body that steps the counter": "let s = 0; for (let i = 0; i < 10; i++) { if (s % 2) i++; s += i; } return s;",
+  "a name from outside that holds what a general copy stored": `let x = 0, s = 0; for (let k = 0; k < 2; k++) { const n = Number(k === 0 ? "3000000001" : "2"); for (let i = 0; i < n; i += 1000000000) { s += x >>> 1; x = i; } } return s;`,
+  "a bound inside the loop around it": `let s = 0; const n = Number("3"); for (let i = 0; i < n; i++) { const p = i === 1 ? ${big} : 2; for (let k = 0; k < p; k += 1000000000) s += k + i; } return s;`,
+  "a bitwise bound": `let s = 0; const n = Number("2147483647"); for (let i = 2147483640; i < (n | 0); i++) { ${LIMITED} } for (let i = 2147483640; i <= (n | 0); i++) { ${LIMITED} } return s;`,
+  "a fractional remainder as the bound": `const n = Number("0.5"); let s = 0; for (let i = 0; i < (n + 1073741824) % 1073741825; i += 1073741824) { ${LIMITED} } return s;`,
+  "a body that stores a fractional remainder": `const n = Number("2.5"); let s = 0, c = 0; for (let i = 0; i < n; i++) { if (c++ === 0) i = (n + 1073741824) % 1; s += i; } return s;`,
+  "a body that stores -0":
+    "let z = 0; for (let i = 0; i < 5; i++) { if (z === 0) { z = 1; i = -0 % 5; if (1 / i < 0) z = 2; } } return z;",
+  "two loops of one var, one of them past int32": `let s = 0; const n = ${big}; for (var i = 0; i < n; i += 1000000000) s += i; for (var i = 0; i < 3; i++) s += (i * 2) | 0; return s;`,
+  "a var counter read after its loop": `const n = ${big}; for (var i = 0; i < n; i += 1000000000); return i;`,
+  "a var bound that changes":
+    "let s = 0; var n = Number('4'); for (let i = 0; i < n; i++) { s += i; if (i === 1) n = 8; } return s;",
+  "labels around both copies": `let s = 0; const n = Number('4'); outer: for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { if (j === 2) continue outer; if (i === 3) break outer; s += i * j + 1; } return s;`,
+  "a counted string append in the loop": `let s = 0; const n = Number('3'); for (let i = 0; i < n; i++) { let t = ""; for (let j = 0; j < 4; j++) t += "ab"; s += t.length; } return s;`,
   "a var counter stored into after its loop": "let s = 0; for (var i = 0; i < 4; i++) s += i; i += 0.5; return s + i;",
 };
 
@@ -69,6 +82,39 @@ describe("#3760 the range of a for counter", () => {
     const result = await compilePreparedBenchmark(typedEntryProgram(untyped, entries), { target: "standalone" });
     if (!result.ok) throw new Error(result.error);
     expect(results(result.binary)).toEqual(inJs);
+  });
+
+  it.each([
+    [
+      "a direct eval that stores into the counter",
+      `export function run(): number { let c = 0; for (let i = 0; i < 5; i++) { eval("i += 0.5"); if (++c > 40) break; } return c; }`,
+      4,
+    ],
+    [
+      "one strings array per tagged template",
+      `const tag = (s: TemplateStringsArray): any => s;
+       function f(n: number): any { let r: any; for (let i = 0; i < n; i++) { r = tag\`a\`; if (i >= 1) break; } return r; }
+       export function run(): number { return f(3) === f(3000000000) ? 1 : 0; }`,
+      1,
+    ],
+  ])("keeps %s", async (_, source, expected) => {
+    for (const options of [{}, { experimentalIR: false } as const]) {
+      const module = new WebAssembly.Module((await ordinary(source, options)).binary as BufferSource);
+      const exports = new WebAssembly.Instance(module, {}).exports as Record<string, () => number>;
+      exports.__module_init?.();
+      expect(exports.run!()).toBe(expected);
+    }
+  });
+
+  it.each([{}, { experimentalIR: false } as const])("emits no loop more than twice (%o)", async (options) => {
+    const nested = `export function run(n: number): number { let s = 0;
+      for (let i = 0; i < n; i++) { const p = n + i;
+        for (let j = 0; j < p; j++) { const q = p + j;
+          for (let k = 0; k < q; k++) s = (s + k) | 0; } }
+      return s; }`;
+    const { wat } = await ordinary(nested, options);
+    const start = wat.indexOf("(func $run ");
+    expect(wat.slice(start, wat.indexOf("(func ", start + 6)).split("(loop").length - 1).toBe(4);
   });
 
   const part = (step: string): string =>
@@ -111,6 +157,11 @@ describe("#3760 the range of a for counter", () => {
     ["for (let i = 0; i < 9; i++) { while (use(i)) i++; }", undefined],
     ["for (let i = 0; i < 9; i++) { use(() => i++); }", undefined],
     ["for (let i = 0; i < 9; i++) { i -= 2; }", undefined],
+    ["for (let i = 0; i < 9; i++) eval(code);", undefined],
+    ["for (let i = 0; i < (n | 0); i++) use(i);", { min: 0, max: 2147483647 }],
+    ["for (let i = 0; i <= n >> 1; i++) use(i);", { min: 0, max: 1073741824 }],
+    ["for (let i = 0; i < (m | n); i++) use(i);", undefined],
+    ["for (let i = 0; i < n >>> 0; i++) use(i);", undefined],
   ])("%s", (source, range) => {
     const file = ts.createSourceFile("t.ts", source, ts.ScriptTarget.Latest, true);
     const counter = detectI32LoopVar(file.statements[0] as ts.ForStatement);

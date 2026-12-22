@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The legacy lowering of a `for` loop in two copies; `ir/control-flow/checked-counter-loop.ts` has the rule (#3760). */
-import { GENERAL_COPY, MAX_DENSE_LENGTH, type CheckedBounds } from "../../ir/analysis/loop-counter.js";
+import { MAX_DENSE_LENGTH, NOTHING_CHECKED, type CheckedBounds } from "../../ir/analysis/loop-counter.js";
 import { checkableBounds } from "../../ir/control-flow/checked-counter-loop.js";
 import type { Instr } from "../../ir/types.js";
 import type { ts } from "../../ts-api.js";
@@ -16,8 +16,7 @@ export function compileCheckedCounterLoop(
   stmt: ts.ForStatement,
   compile: (ctx: CodegenContext, fctx: FunctionContext, stmt: ts.ForStatement) => void,
 ): boolean {
-  const known = fctx.checkedBounds;
-  const bounds = checkableBounds(stmt, known, ({ text }) => {
+  const bounds = checkableBounds(stmt, fctx.checkedBounds, ({ text }) => {
     const index = fctx.boxedCaptures?.has(text) ? undefined : fctx.localMap.get(text);
     return index !== undefined && getLocalType(fctx, index)?.kind === "f64" ? index : undefined;
   });
@@ -33,7 +32,7 @@ export function compileCheckedCounterLoop(
     shiftLoopDepths(fctx, 1);
     fctx.checkedBounds = checked;
     compile(ctx, fctx, stmt);
-    fctx.checkedBounds = known;
+    fctx.checkedBounds = undefined;
     shiftLoopDepths(fctx, -1);
     const body = fctx.body;
     popBody(fctx, outer);
@@ -41,7 +40,7 @@ export function compileCheckedCounterLoop(
   };
   const then = copy(bounds.checked);
   fctx.savedBodies.push(then); // an import added while the other copy is emitted shifts its indices too
-  const otherwise = copy(GENERAL_COPY);
+  const otherwise = copy(NOTHING_CHECKED);
   fctx.savedBodies.pop();
   fctx.body.push({ op: "if", blockType: { kind: "empty" }, then, else: otherwise });
   return true;

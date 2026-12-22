@@ -277,30 +277,46 @@ export function lexicalVariableDeclarationOf(identifier: ts.Identifier): ts.Vari
   return undefined;
 }
 
-const unwrittenBindings = new WeakMap<ts.Node, boolean>();
+const unwrittenBindings = new WeakMap<ts.Node, Map<string, ts.Node | undefined>>();
 
-/** The `let`, `const` or parameter `identifier` names, when nothing ever stores into it after its declaration. */
+/**
+ * The `let`, `const`, parameter or function `var` `identifier` names, when nothing stores into it but its declaration.
+ * A `var` may be read before that.
+ */
 export function unwrittenBindingOf(identifier: ts.Identifier): ts.Node | undefined {
   const scope = bindingScope(identifier, false);
   if (!scope) return undefined;
   const { text } = identifier;
-  const parameters = isFunctionScopeBoundary(scope) ? (scope as ts.SignatureDeclaration).parameters : [];
-  const binding =
-    lexicalVariableDeclarationOf(identifier) ??
-    parameters.find(({ name, dotDotDotToken }) => !dotDotDotToken && ts.isIdentifier(name) && name.text === text);
-  if (!binding) return undefined;
-  let unwritten = unwrittenBindings.get(binding);
-  if (unwritten === undefined) unwrittenBindings.set(binding, (unwritten = !mayStoreInto(scope, text)));
-  return unwritten ? binding : undefined;
+  const answers = unwrittenBindings.get(scope) ?? new Map<string, ts.Node | undefined>();
+  unwrittenBindings.set(scope, answers);
+  if (!answers.has(text)) {
+    const binding = lexicalVariableDeclarationOf(identifier) ?? variableOfFunction(scope, text);
+    answers.set(text, binding && !mayStoreInto(scope, text, binding) ? binding : undefined);
+  }
+  return answers.get(text);
 }
 
-/** Whether code in `scope` may store into its binding `name`: by an assignment, `eval`, `with` or `arguments[0]`. */
-function mayStoreInto(scope: ts.Node, name: string): boolean {
+/** The parameter `name` of the function `scope`, or else its first `var` declarator of that name with a value. */
+function variableOfFunction(scope: ts.Node, name: string): ts.Node | undefined {
+  if (!isFunctionScopeBoundary(scope)) return undefined;
+  const isNamed = (binding: ts.BindingName): boolean => ts.isIdentifier(binding) && binding.text === name;
+  const { parameters } = scope as ts.SignatureDeclaration;
+  const declarator = (node: ts.Node): ts.Node | undefined => {
+    if (node !== scope && isFunctionScopeBoundary(node)) return undefined;
+    const declarations = ts.isVariableDeclarationList(node) && isVarList(node) ? node.declarations : [];
+    return declarations.find((v) => v.initializer && isNamed(v.name)) ?? forEachChild(node, declarator);
+  };
+  return parameters.find((parameter) => !parameter.dotDotDotToken && isNamed(parameter.name)) ?? declarator(scope);
+}
+
+/** Whether anything in `scope` but `declaration` may store into its `name`: also `eval`, `with` or `arguments[0]`. */
+function mayStoreInto(scope: ts.Node, name: string, declaration: ts.Node): boolean {
   if (hasDynamicScope(scope)) return true;
   if (isFunctionScopeBoundary(scope) && ownArgumentsObjectUse(scope as ts.SignatureDeclaration) !== "none") return true;
   const stores = (node: ts.Node): boolean =>
     (ts.isFunctionDeclaration(node) && node !== scope && node.name?.text === name) ||
-    identifierWritesOf(node).some(({ target }) => target.text === name && !bindsBelow(target, scope)) ||
+    (node !== declaration &&
+      identifierWritesOf(node).some(({ target }) => target.text === name && !bindsBelow(target, scope))) ||
     forEachChild(node, (child) => stores(child) || undefined) === true;
   return stores(scope);
 }
@@ -412,6 +428,16 @@ function ownsArgumentsObject(scope: ts.Node): boolean {
  * arguments object leaves out its `var`s and its own name: neither keeps the object from being created.
  */
 function scopeNames(scope: ts.Node, argumentsObject: boolean): ReadonlySet<string> {
+  const cache = argumentsObject ? argumentsObjectScopeNames : ownScopeNames;
+  let names = cache.get(scope);
+  if (!names) cache.set(scope, (names = collectScopeNames(scope, argumentsObject)));
+  return names;
+}
+
+const ownScopeNames = new WeakMap<ts.Node, ReadonlySet<string>>();
+const argumentsObjectScopeNames = new WeakMap<ts.Node, ReadonlySet<string>>();
+
+function collectScopeNames(scope: ts.Node, argumentsObject: boolean): ReadonlySet<string> {
   const names = new Set<string>();
   if (argumentsObject && ownsArgumentsObject(scope)) {
     for (const parameter of (scope as ts.SignatureDeclaration).parameters) addBindingNames(parameter.name, names);

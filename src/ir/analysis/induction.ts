@@ -125,7 +125,7 @@ function conditionBounds(loop: IrLoop, header: SlotDef, delta: number, defs: IrD
   const counterOnLeft = ssa.reaching.get(compare.lhs) === header;
   if (!counterOnLeft && ssa.reaching.get(compare.rhs) !== header) return false;
   const relation = RELATIONS.get(compare.op);
-  const limit = limitOf(defs.get(counterOnLeft ? compare.rhs : compare.lhs));
+  const limit = limitOf(defs.get(counterOnLeft ? compare.rhs : compare.lhs), delta);
   if (!relation || limit === undefined) return false;
   const last = lastCounterValue(counterOnLeft ? relation : mirroredRelation(relation), limit, delta);
   return last !== undefined && fitsInt32(last + delta);
@@ -138,9 +138,9 @@ const RELATIONS: ReadonlyMap<string, CounterRelation> = new Map([
   ["f64.ge", "ge"],
 ]);
 
-/** The greatest value of a loop bound: a constant's own, or that of the int32 a length is stored in. */
-function limitOf(bound: IrInstr | undefined): number | undefined {
-  if (bound?.kind === "vec.len" || bound?.kind === "string.len") return I32_MAX;
+/** The value of a constant loop bound, or on the way up the greatest one of the int32 a length is stored in. */
+function limitOf(bound: IrInstr | undefined, delta: number): number | undefined {
+  if (bound?.kind === "vec.len" || bound?.kind === "string.len") return delta > 0 ? I32_MAX : undefined;
   if (bound?.kind !== "const" || bound.value.kind !== "f64") return undefined;
   return Number.isFinite(bound.value.value) ? bound.value.value : undefined;
 }

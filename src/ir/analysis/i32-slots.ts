@@ -285,7 +285,10 @@ function declarationScope(d: ts.VariableDeclaration): ts.Node {
 }
 
 /** Every `let`/`const`/`var` declaration and parameter name in `fn`'s own scope. */
-function collectDeclarationSites(fn: ts.FunctionLikeDeclaration): {
+function collectDeclarationSites(
+  fn: ts.FunctionLikeDeclaration,
+  region: ts.Node,
+): {
   readonly byName: ReadonlyMap<string, readonly ts.VariableDeclaration[]>;
   readonly paramNames: ReadonlySet<string>;
 } {
@@ -303,7 +306,7 @@ function collectDeclarationSites(fn: ts.FunctionLikeDeclaration): {
     }
     forEachChild(node, walk);
   };
-  if (fn.body) forEachChild(fn.body, walk);
+  walk(region);
   return { byName, paramNames };
 }
 
@@ -504,6 +507,8 @@ interface Candidate {
  * `mutatedLets` is from-ast's own "this name is reassigned somewhere" set —
  * only those names get a slot at all, so only those can be promoted.
  *
+ * With `checked` it plans the locals declared in that loop only.
+ *
  * Returns the set of DECLARATION NODES (not names): `from-ast.ts` matches on
  * node identity at `lowerVarDecl`, and every read/write already resolves
  * through `cx.scope`, so shadowing can never mis-target a promotion.
@@ -514,12 +519,13 @@ export function planI32Slots(
   checked?: CheckedBounds,
 ): ReadonlySet<ts.VariableDeclaration> {
   if (!fn.body || !ts.isBlock(fn.body) || mutatedLets.size === 0) return EMPTY;
+  const region = checked?.loop ?? fn.body;
 
   // (1) Q-CANON — legacy's hardened value proof, reused verbatim. Name-keyed,
   // and it already drops any name declared twice among `VariableStatement`s.
   const canonNames = collectI32CoercedLocals(fn, checked);
 
-  // (1b) for-loop counters, via legacy's `detectI32LoopVar` (also verbatim).
+  // (1b) for-loop counters, via `detectI32LoopVar`.
   // `collectI32CoercedLocals` deliberately does NOT return these (it only
   // records them as dependencies) because legacy promotes them through the
   // separate loop path.
@@ -535,9 +541,9 @@ export function planI32Slots(
     }
     forEachChild(node, collectCounters);
   };
-  forEachChild(fn.body, collectCounters);
+  collectCounters(region);
 
-  const { byName, paramNames } = collectDeclarationSites(fn);
+  const { byName, paramNames } = collectDeclarationSites(fn, region);
 
   // (2) Build candidates, resolving each to its binding scope. A name whose
   // declarations do NOT have pairwise-disjoint scopes (genuine shadowing, e.g.

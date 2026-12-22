@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** How far a loop condition lets a counter go: shared by the proof on the source and the one on the IR (#3760, #7683). */
 
-const I32_MIN = -2147483648;
+export const I32_MIN = -2147483648;
 export const I32_MAX = 2147483647;
 
 /** How a loop condition relates the counter (on the left) to its bound. */

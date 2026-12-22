@@ -51,10 +51,14 @@ import { skipTransparentExpressions } from "../../shared/transparent-expressions
  * The set is fixpoint-iterated because membership of one local can depend
  * on membership of another (e.g. `a = b; b = next;` requires all three
  * to reach the i32 set together).
+ *
+ * With `checked` it answers for the locals declared in that loop only: one outside may still hold what it got where
+ * the checks failed.
  */
 export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration, checked?: CheckedBounds): Set<string> {
   const i32Set = new Set<string>();
   if (!decl.body || !ts.isBlock(decl.body)) return i32Set;
+  const region = checked?.loop ?? decl.body;
 
   // Map of candidate name -> initializer + every later mutation
   type Mutation =
@@ -109,7 +113,7 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration, checke
     }
     forEachChild(node, collectDecls);
   }
-  forEachChild(decl.body, collectDecls);
+  forEachChild(region, collectDecls);
 
   // Drop shadowed names — they are not safe to promote because the
   // hoist/codegen split would see two scopes with the same name.
@@ -195,7 +199,7 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration, checke
     }
     forEachChild(node, (child) => collectCaptures(child, insideNested));
   }
-  forEachChild(decl.body, (child) => collectCaptures(child, false));
+  forEachChild(region, (child) => collectCaptures(child, false));
 
   // Pass 2: collect every mutation of each candidate
   function collectMutations(node: ts.Node): void {
@@ -260,7 +264,7 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration, checke
     }
     forEachChild(node, collectMutations);
   }
-  forEachChild(decl.body, collectMutations);
+  forEachChild(region, collectMutations);
 
   // Drop disqualified candidates so they cannot be promoted.
   for (const name of disqualified) {
