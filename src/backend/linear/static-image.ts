@@ -14,7 +14,7 @@ import {
   JS_TAG,
   jsValue,
 } from "../../shared/contracts/quickjs-layout.js";
-import type { DeclaredTypes } from "./declared-types.js";
+import { type DeclaredTypes, isNeverNull } from "./declared-types.js";
 import type { FunctionTable } from "./function-table.js";
 import { align, type FieldLayout, HEADER_COUNT, HEADER_TYPE, type Layouts } from "./record-layout.js";
 
@@ -89,7 +89,7 @@ export class StaticImage {
           stack.push(this.#record(instr.type, take(this.#types.record(instr.type).fields.length)));
           break;
         case "sequence.new_default": {
-          const zero = this.#null(this.#types.sequence(instr.type).element);
+          const zero = this.#null(this.#types.defaultElement(instr.type));
           stack.push(this.#sequence(instr.type, Array(take(1)[0]!.value as number).fill(zero)));
           break;
         }
@@ -109,6 +109,8 @@ export class StaticImage {
   }
 
   #convert({ type: from, value }: Constant, type: ValType): number | bigint {
+    if (isNeverNull(type) && !isNeverNull(from))
+      throw new Error(`linear backend: a constant that may be null is used as ${JSON.stringify(type)}`);
     if (!this.#types.isValue(type) || this.#types.isValue(from)) return value;
     return value === 0 ? JS_NULL : jsValue(this.#types.tag((from as { typeIdx: number }).typeIdx), value as number);
   }

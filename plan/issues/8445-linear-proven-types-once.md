@@ -38,9 +38,11 @@ compare, a load and a number compare, and V8 does not know that they always answ
   knows what every branch to it knows; a loop and a `catch` forget the variables their body assigns.
 - `object-lowering.ts` asks the facts before it emits a test, a cast or a null check, and adds what a passed one proves.
 - `operand-stack.ts`: an operand knows the variable it was read from, and what follows from it as a condition.
-- No new pass and no second walk: the lowering already visits every instruction in order with declared types.
-- A variable declared without null has none only once it is set. The facts know that, so the backend refuses a program
-  that reads one too early; WasmGC traps there.
+- No new pass: the lowering already visits every instruction in order with declared types. Only a loop and a `catch` look
+  ahead, for the variables their body assigns.
+- A variable declared without null has none only once it is set. Until then it reads as null, as on WasmGC, which gives
+  every declared type a null. Elsewhere the backend relies on the declared type: it refuses a program that may bring
+  null into a variable, parameter, field, element or global whose type has none. WasmGC accepts such a program.
 - Only the linear backend changes. V8 does this for WasmGC, so WasmGC would gain nothing.
 
 ### Acceptance
@@ -52,7 +54,7 @@ compare, a load and a number compare, and V8 does not know that they always answ
 ## Result (2026-12-22)
 
 - Acorn: 23/23 files, 2/2 API cases. Proving programs: 764 the same, 41 refused by both, 0 different.
-- The module shrinks from 3,884,065 to 3,828,010 bytes, trap sites from 5,748 to 3,693.
+- The module shrinks from 3,884,065 to 3,828,010 bytes, trap sites from 5,748 to 3,649.
 - WasmGC output cannot change: only `src/backend/linear/` is touched.
 
 Acorn parsing itself, thread CPU in ms (median / minimum of 11 blocks after 20 warm-ups, one run, load 28 to 41):
@@ -74,7 +76,23 @@ So the passes are what linear is missing, and letting them run on the neutral pr
 
 ### Tests
 
-- `tests/issue-8445-linear-local-facts.test.ts`: one program for each place where a fact has to end, compared with
-  WasmGC, and the number of tests left where a fact holds. Each rule was removed once to see its test fail.
-- Random programs over four variables with nested conditions, loops, branches and exceptions, both backends compared:
-  105,000 calls, no difference. The generator found each of eight planted mistakes. It is not part of the PR.
+- `tests/issue-8445-linear-local-facts.test.ts`: programs for each place where a fact has to end or a declared type says
+  less than it seems to, compared with WasmGC, and the number of tests left where a fact holds.
+- 85 single mistakes were planted in the lowering. Every one that changes an answer fails a test. Six pass: five only
+  emit a needless test, and one drops a copy that another copy makes harmless.
+- Random programs with a type hierarchy, nested conditions, loops, branch tables and exceptions, both backends compared:
+  no difference (see the review). The generators are not part of the PR.
+
+## Review (2026-12-22)
+
+One adversarial reviewer with fresh context. Verdict: fix first. No wrong answer in the control-flow facts themselves.
+
+| Finding | What was done |
+|---|---|
+| Null in an element or global whose type has none was then taken for "not null", a wrong answer. No program of the corpus does that. | Refused: `sequence.new_default` of such elements, and a constant that may be null |
+| Programs that read a variable without null too early were refused, though WasmGC runs them | They run: such a read is null |
+| 53 of 84 planted mistakes passed the tests, 20 of them with wrong answers | 45 more rows; see "Tests" |
+| Trap sites are 3,649, not 3,693; "no second walk" was wrong | Corrected above |
+| The null rule for operands below others was repeated and missing for copy and fill; `isNeverNull` sat in the wrong module | One place each |
+
+The look-ahead costs 21 % more instruction visits on Acorn and is quadratic for nested loops: 800 levels take 0.4 s.

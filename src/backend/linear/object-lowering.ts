@@ -11,7 +11,7 @@ import {
   SMALL_INTEGER,
 } from "../../wasm/model/neutral-instructions.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
-import type { DeclaredTypes } from "./declared-types.js";
+import { type DeclaredTypes, isNeverNull, withoutNull } from "./declared-types.js";
 import { call, get, I32, i32, i64, op, set, tee, trapIf } from "./emit.js";
 import type { FunctionTable } from "./function-table.js";
 import type { Heap } from "./heap.js";
@@ -42,9 +42,6 @@ export interface FunctionLocals {
 const JS_VALUE: ValType = { kind: "externref" };
 const OBJECT: ValType = { kind: "anyref" };
 const reference = (typeIdx: number): ValType => ({ kind: "ref", typeIdx });
-/** Whether a declared type says that its values are never null. */
-export const isNeverNull = (type: ValType): boolean => type.kind === "ref" || type.kind === "ref_extern";
-const nonNull = (type: ValType): ValType => (type.kind === "ref_null" ? { ...type, kind: "ref" } : type);
 
 export class ObjectLowering {
   readonly #module: ObjectModule;
@@ -128,7 +125,6 @@ export class ObjectLowering {
         this.popAs(stack, type);
         const record = this.#unboxBelow(stack);
         const trap = this.known(record).nonNull ? [] : this.#trapOnNullBelow(type);
-        this.#learn(record, { nonNull: true });
         return stack.emit([...trap, ...store(this.#field(instr))]);
       }
       case "sequence.new":
@@ -166,7 +162,7 @@ export class ObjectLowering {
       case "object.non_null": {
         const operand = stack.pop();
         const { type, of, known } = operand;
-        return this.#produce(stack, this.#trapOnNull(operand), nonNull(type), {
+        return this.#produce(stack, this.#trapOnNull(operand), withoutNull(type), {
           of,
           known: { ...known, nonNull: true },
         });
@@ -234,12 +230,13 @@ export class ObjectLowering {
     stack.emit([...this.#trapOnNull(operand), ...(this.#types.isValue(operand.type) ? unboxAddress() : [])]);
   }
   /**
-   * The same for a reference other operands lie on, but it may be null, whose address is zero: the operation traps, and
-   * only after the other operands have run, because one of them may throw.
+   * The same for a reference other operands lie on, but it may be null, whose address is zero: the operation must trap
+   * then, and only after the other operands have run, because one of them may throw.
    */
   #unboxBelow(stack: OperandStack): Operand {
     const operand = stack.pop();
     if (this.#types.isValue(operand.type)) operand.behind.push(...unboxAddress());
+    this.#learn(operand, { nonNull: true });
     return operand;
   }
   /** `[address, value of `type`] -> [address, value]`. */
@@ -346,7 +343,7 @@ export class ObjectLowering {
 
   #readElement(type: number, stack: OperandStack): void {
     this.popAs(stack, I32);
-    this.#learn(this.#unboxBelow(stack), { nonNull: true });
+    this.#unboxBelow(stack);
     const read = [...this.#elementBase(type), ...load(this.#module.layouts.sequence(type).elements)];
     this.#produce(stack, read, this.#element(type));
   }
@@ -354,7 +351,7 @@ export class ObjectLowering {
   #writeElement(type: number, stack: OperandStack): void {
     const element = this.#element(type);
     for (const operand of [element, I32]) this.popAs(stack, operand);
-    this.#learn(this.#unboxBelow(stack), { nonNull: true });
+    this.#unboxBelow(stack);
     const value = this.#locals.scratch(this.#kind(element), 2);
     const { elements } = this.#module.layouts.sequence(type);
     stack.emit([set(value), ...this.#elementBase(type), get(value), ...store(elements)]);

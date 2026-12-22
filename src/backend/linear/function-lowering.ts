@@ -8,12 +8,12 @@ import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
+import { isNeverNull, withNull } from "./declared-types.js";
 import { call, get, I32, i64, op, set } from "./emit.js";
 import { LocalFacts, outcomeOf, type State } from "./local-facts.js";
 import {
   type CoreKind,
   type FunctionLocals,
-  isNeverNull,
   ObjectLowering,
   type ObjectModule,
   type StoredObjectOperation,
@@ -65,6 +65,8 @@ class FunctionLowering implements FunctionLocals {
   /** The declared type of every parameter and local. */
   readonly #locals: ValType[];
   readonly #scratches = new Map<string, number>();
+  /** The variables without null that the body may read before it sets them. */
+  readonly #readUnset = new Set<number>();
   readonly facts: LocalFacts;
   readonly #objects: ObjectLowering;
   /** The innermost label last. */
@@ -95,9 +97,11 @@ class FunctionLowering implements FunctionLocals {
     const { signature, locals, exported } = this.#fn;
     const parameters = signature.params.length;
     const body = this.#sequence(this.#fn.body, signature.results);
-    // A nullable reference starts as null, and the null `JSValue` is not zero.
+    // What may be read before it is set starts as null, and the null `JSValue` is not zero.
+    const startsNull = (type: ValType, local: number): boolean =>
+      types.isValue(type) && (!isNeverNull(type) || this.#readUnset.has(local));
     const nulls = locals.flatMap(({ type }, index) =>
-      types.isValue(type) && type.kind !== "ref" ? [i64(JS_NULL), set(parameters + index)] : [],
+      startsNull(type, parameters + index) ? [i64(JS_NULL), set(parameters + index)] : [],
     );
     const numbers = signature.params.flatMap(({ kind }, index) =>
       exported && kind === "f64" ? hostNumber(index) : [],
@@ -212,12 +216,13 @@ class FunctionLowering implements FunctionLocals {
         stack.push({ kind: instr.op.slice(0, 3) as CoreKind });
         return true;
       case "local.get": {
+        // A variable without null has none once it is set; until then it is null.
         const type = this.#locals[instr.index]!;
         const proof = this.#proof(instr.index);
-        if (isNeverNull(type) && !proof.known.nonNull)
-          throw new Error(`linear backend: local ${instr.index} is never null and read before it is set`);
+        const unset = isNeverNull(type) && !proof.known.nonNull;
+        if (unset) this.#readUnset.add(instr.index);
         stack.emit([instr]);
-        stack.push(type, proof);
+        stack.push(unset ? withNull(type) : type, proof);
         return true;
       }
       case "local.set":
