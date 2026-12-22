@@ -529,6 +529,18 @@ export function tryLowerVecPush(
   return host.builder.emitBinary("f64.add", lenF64, one, IR_F64);
 }
 
+/** (#8369) A vec of `length` default elements, which the loop of a dense fill (`allocatedFill`) then stores. */
+export function emitVecToFill(
+  builder: IrFunctionBuilder,
+  elementType: IrType,
+  vecType: IrType,
+  length: number,
+): IrValueId {
+  const vec = builder.emitVecNewFixed([], elementType, vecType, length);
+  builder.emitVecSetLength(vec, builder.emitConst({ kind: "i32", value: length }, IR_I32));
+  return vec;
+}
+
 /** Linear vec length reader that follows a forwarded growable header. */
 export function emitForwardingAwareLinearVecLen(
   recv: IrValueId,

@@ -15,41 +15,65 @@ import {
   type IrNativeAsyncCallableDemand,
 } from "./native-async-callables.js";
 
-const EXTERNREF: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "externref" }) });
-const SYMBOL = irVecElemSetSymbol(EXTERNREF);
+/** The element carriers the native backend lays a vector out with, in the order a plan names them. */
+export const VECTOR_CALLABLE_ELEMENTS = Object.freeze(["f64", "externref"] as const);
+export type VectorCallableElement = (typeof VECTOR_CALLABLE_ELEMENTS)[number];
 
-/** The existing grow/copy/store helper, not a general vector or allocation catalog. */
-export const VECTOR_CALLABLE_DECLARATION: IrRuntimeCallableDeclaration = Object.freeze({
-  feature: "js.vector.elem-set.externref",
-  ref: irIntrinsicFuncRef(SYMBOL),
-  params: Object.freeze([
-    Object.freeze({ kind: "vec", elementType: EXTERNREF, nullable: true } as const),
-    Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" } as const) } as const),
-    EXTERNREF,
-  ]),
-  results: Object.freeze([]),
-});
+function elementSetDeclaration(element: VectorCallableElement): IrRuntimeCallableDeclaration {
+  const elementType: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: element }) });
+  return Object.freeze({
+    feature: `js.vector.elem-set.${element}` as const,
+    ref: irIntrinsicFuncRef(irVecElemSetSymbol(elementType)),
+    params: Object.freeze([
+      Object.freeze({ kind: "vec", elementType, nullable: true } as const),
+      Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" } as const) } as const),
+      elementType,
+    ]),
+    results: Object.freeze([]),
+  });
+}
+
+/** The grow/copy/store helper of each element carrier, not a general vector or allocation catalog. */
+export const VECTOR_CALLABLE_DECLARATIONS = Object.freeze({
+  f64: elementSetDeclaration("f64"),
+  externref: elementSetDeclaration("externref"),
+} satisfies Record<VectorCallableElement, IrRuntimeCallableDeclaration>);
+
+const DECLARATIONS: readonly IrRuntimeCallableDeclaration[] = Object.values(VECTOR_CALLABLE_DECLARATIONS);
+
+function declarationOfSymbol(ref: IrFuncRef, binding: "intrinsic" | "runtime") {
+  if (ref.binding.kind !== binding) return undefined;
+  const { symbol } = ref.binding;
+  return DECLARATIONS.find(({ ref: { binding: known } }) => known.kind === "intrinsic" && known.symbol === symbol);
+}
 
 export function irVectorCallableDeclaration(ref: IrFuncRef): IrRuntimeCallableDeclaration | undefined {
-  return ref.binding.kind === "intrinsic" && ref.binding.symbol === SYMBOL ? VECTOR_CALLABLE_DECLARATION : undefined;
+  return declarationOfSymbol(ref, "intrinsic");
 }
 
 /** Symbolic resolver obligation only; physical vector/growth resources remain backend-owned. */
-export const VECTOR_CALLABLE_RUNTIME_PROVIDERS: readonly RuntimeProviderDefinition[] = Object.freeze([
-  Object.freeze({
-    id: "native.js.vector.elem-set.externref",
-    feature: VECTOR_CALLABLE_DECLARATION.feature,
-    dependencies: Object.freeze([]),
-    hostCapabilities: Object.freeze([]),
-    supportedTargets: Object.freeze(["standalone"] as const),
-    supportedBackends: RUNTIME_BACKENDS,
-    implementation: Object.freeze({ kind: "runtime-callable", symbol: SYMBOL } as const),
-  }),
-]);
+export const VECTOR_CALLABLE_RUNTIME_PROVIDERS: readonly RuntimeProviderDefinition[] = Object.freeze(
+  VECTOR_CALLABLE_ELEMENTS.map((element) =>
+    Object.freeze({
+      id: `native.js.vector.elem-set.${element}` as const,
+      feature: VECTOR_CALLABLE_DECLARATIONS[element].feature,
+      dependencies: Object.freeze([]),
+      hostCapabilities: Object.freeze([]),
+      supportedTargets: Object.freeze(["standalone"] as const),
+      supportedBackends: RUNTIME_BACKENDS,
+      implementation: Object.freeze({
+        kind: "runtime-callable",
+        symbol: VECTOR_CALLABLE_DECLARATIONS[element].ref.name,
+      } as const),
+    }),
+  ),
+);
 
 export function vectorProviderMismatch(provider: RuntimeProviderDefinition): string | undefined {
-  const canonical = VECTOR_CALLABLE_RUNTIME_PROVIDERS[0]!;
-  if (provider.id !== canonical.id && provider.feature !== canonical.feature) return undefined;
+  const canonical = VECTOR_CALLABLE_RUNTIME_PROVIDERS.find(
+    ({ id, feature }) => provider.id === id || provider.feature === feature,
+  );
+  if (!canonical) return undefined;
   for (const field of ["id", "feature", "signature", "implementation"] as const)
     if (JSON.stringify(provider[field]) !== JSON.stringify(canonical[field]))
       return `vector callable provider ${field} mismatch`;
@@ -64,7 +88,7 @@ export function vectorCallablePolicyMismatch(
   feature: RuntimeFeature,
   policy: RuntimeManifestPolicy,
 ): string | undefined {
-  if (feature !== VECTOR_CALLABLE_DECLARATION.feature) return undefined;
+  if (!DECLARATIONS.some((declaration) => declaration.feature === feature)) return undefined;
   return policy.target === "standalone" ? undefined : `${feature} requires the standalone target`;
 }
 
@@ -105,7 +129,7 @@ export function collectVectorCallableDemands(functions: readonly IrFunction[]): 
             const ref =
               instr.kind === "call" ? instr.target : instr.kind === "closure.new" ? instr.liftedFunc : undefined;
             if (!ref) return;
-            if (ref.binding.kind === "runtime" && ref.binding.symbol === SYMBOL)
+            if (declarationOfSymbol(ref, "runtime"))
               throw new IrVectorCallableError(fn.unitId, "vector callable requires its exact intrinsic binding");
             const contract = irVectorCallableDeclaration(ref);
             if (!contract) return;

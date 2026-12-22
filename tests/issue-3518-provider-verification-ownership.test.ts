@@ -387,112 +387,115 @@ describe("provider ownership historical receipts after checked extension reconst
 });
 
 describe("canonical provider identities and catalogs", () => {
-  // (#8483) Already fails on main: expected to fail until triaged.
-  for (const { name, historical, canonical } of [
+  it.each([
     { name: "host", historical: oldHost, canonical: host },
     { name: "async providers", historical: oldProviders, canonical: providers },
     { name: "callables", historical: oldCallables, canonical: callables },
     { name: "manifest", historical: oldManifest, canonical: manifest },
     { name: "async plan", historical: oldPlan, canonical: { ...semanticPlan, ...attachment } },
-  ])
-    (name === "async plan" ? it.fails : it)(`forwards every existing ${name} value by identity`, () => {
-      const names = Object.keys(historical).sort();
-      expect(names.length).toBeGreaterThan(0);
-      const added =
-        historical === oldCallables
-          ? [
-              "REFERENCE_ERROR_RUNTIME_PROVIDERS",
-              "REFERENCE_ERROR_SIGNATURE",
-              "SEMANTIC_CALLABLE_RUNTIME_PROVIDERS",
-              "semanticCallablePolicyMismatch",
-              "semanticCallableProviderMismatch",
-            ]
-          : [];
-      expect([...names, ...added].sort()).toEqual(Object.keys(canonical).sort());
-      for (const name of names) {
-        expect(Reflect.get(canonical, name)).toBeDefined();
-        expect(Reflect.get(historical, name)).toBe(Reflect.get(canonical, name));
-      }
-      if (historical === oldCallables) {
-        expect(names).toEqual(["irRuntimeCallableDeclaration"]);
-        expect(callables.REFERENCE_ERROR_RUNTIME_PROVIDERS).toBe(manifest.REFERENCE_ERROR_RUNTIME_PROVIDERS);
-        expect(callables.REFERENCE_ERROR_SIGNATURE).toBe(
-          manifest.RUNTIME_FEATURE_SIGNATURES["error.reference.construct"],
-        );
-        expect(NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS).toHaveLength(5);
-        expect(VECTOR_CALLABLE_RUNTIME_PROVIDERS).toHaveLength(1);
-        // The ordinary-object catalog grows with each object operation the IR admits (#7354 M1 onward), so its
-        // providers' positions are read from the catalogs, not counted.
-        expect(ORDINARY_OBJECT_RUNTIME_PROVIDERS.length).toBeGreaterThan(0);
-        const semanticProviders = callables.SEMANTIC_CALLABLE_RUNTIME_PROVIDERS;
-        expect(Object.isFrozen(semanticProviders)).toBe(true);
-        const canonicalProviders = [
-          ...NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS,
-          ...VECTOR_CALLABLE_RUNTIME_PROVIDERS,
-          ...ORDINARY_OBJECT_RUNTIME_PROVIDERS,
-        ];
-        for (const [index, provider] of canonicalProviders.entries()) expect(semanticProviders[index]).toBe(provider);
-        expect(NUMBER_REMAINDER_RUNTIME_PROVIDERS).toHaveLength(2);
-        expect(Object.isFrozen(NUMBER_REMAINDER_RUNTIME_PROVIDERS)).toBe(true);
-        expect(NUMBER_REMAINDER_RUNTIME_PROVIDERS.map((provider) => [provider.id, provider.feature])).toEqual([
-          ["backend.js.number.remainder", "js.number.remainder"],
-          ["backend.js.number.remainder.early-magnitude", "js.number.remainder.early-magnitude"],
-        ]);
-        for (const [index, provider] of NUMBER_REMAINDER_RUNTIME_PROVIDERS.entries()) {
-          expect(semanticProviders[canonicalProviders.length + index]).toBe(provider);
-          expect(callables.semanticCallableProviderMismatch(provider)).toBeUndefined();
-          expect(provider.supportedBackends).toEqual(["linear", "wasmgc"]);
-          const altered: RuntimeProviderDefinition = { ...provider, supportedBackends: ["wasmgc"] };
-          const mismatch = callables.semanticCallableProviderMismatch(altered);
-          expect(mismatch).toBe("number remainder callable provider supportedBackends mismatch");
-          expect(mismatch).toBe(numberRemainderProviderMismatch(altered));
-          for (const backend of ["linear", "wasmgc"] as const)
-            expect(
-              callables.semanticCallablePolicyMismatch(provider.feature, { target: "host", backend }),
-            ).toBeUndefined();
-        }
-        for (const provider of callables.REFERENCE_ERROR_RUNTIME_PROVIDERS)
-          expect(semanticProviders).not.toContain(provider);
-        for (const [provider, familyMismatch] of [
-          [NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS[0]!, nativeAsyncProviderMismatch],
-          [VECTOR_CALLABLE_RUNTIME_PROVIDERS[0]!, vectorProviderMismatch],
-          [ORDINARY_OBJECT_RUNTIME_PROVIDERS[0]!, ordinaryObjectProviderMismatch],
-        ] as const) {
-          expect(callables.semanticCallableProviderMismatch(provider)).toBeUndefined();
-          expect(provider.supportedBackends).toEqual(["linear", "wasmgc"]);
-          const altered: RuntimeProviderDefinition = { ...provider, supportedBackends: ["linear"] };
-          const mismatch = callables.semanticCallableProviderMismatch(altered);
-          expect(typeof mismatch).toBe("string");
-          expect(mismatch?.length).toBeGreaterThan(0);
-          expect(mismatch).toBe(familyMismatch(altered));
-        }
-        const nativePolicy: RuntimeManifestPolicy = {
-          target: "standalone",
-          backend: "wasmgc",
-          stringConst: { storage: "native" },
-        };
-        const policyFeatures: readonly RuntimeFeature[] = [
-          "async.native.delay",
-          "js.vector.elem-set.externref",
-          "js.object.get",
-        ];
-        for (const feature of policyFeatures) {
-          expect(callables.semanticCallablePolicyMismatch(feature, nativePolicy)).toBeUndefined();
+  ])("forwards every existing $name value by identity", ({ historical, canonical }) => {
+    const names = Object.keys(historical).sort();
+    expect(names.length).toBeGreaterThan(0);
+    // What the canonical modules gained after the split; the historical paths do not grow.
+    const added = new Map<object, readonly string[]>([
+      [
+        oldCallables,
+        [
+          "REFERENCE_ERROR_RUNTIME_PROVIDERS",
+          "REFERENCE_ERROR_SIGNATURE",
+          "SEMANTIC_CALLABLE_RUNTIME_PROVIDERS",
+          "semanticCallablePolicyMismatch",
+          "semanticCallableProviderMismatch",
+        ],
+      ],
+      // #7886 and #8137: the native frames.
+      [oldPlan, ["PLAN_FUNC_KIND", "frameBindsResume", "frameEntries", "planSuspendOperand"]],
+    ]);
+    expect([...names, ...(added.get(historical) ?? [])].sort()).toEqual(Object.keys(canonical).sort());
+    for (const name of names) {
+      expect(Reflect.get(canonical, name)).toBeDefined();
+      expect(Reflect.get(historical, name)).toBe(Reflect.get(canonical, name));
+    }
+    if (historical === oldCallables) {
+      expect(names).toEqual(["irRuntimeCallableDeclaration"]);
+      expect(callables.REFERENCE_ERROR_RUNTIME_PROVIDERS).toBe(manifest.REFERENCE_ERROR_RUNTIME_PROVIDERS);
+      expect(callables.REFERENCE_ERROR_SIGNATURE).toBe(
+        manifest.RUNTIME_FEATURE_SIGNATURES["error.reference.construct"],
+      );
+      expect(NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS).toHaveLength(5);
+      expect(VECTOR_CALLABLE_RUNTIME_PROVIDERS).toHaveLength(2);
+      // The ordinary-object catalog grows with each object operation the IR admits (#7354 M1 onward), so its
+      // providers' positions are read from the catalogs, not counted.
+      expect(ORDINARY_OBJECT_RUNTIME_PROVIDERS.length).toBeGreaterThan(0);
+      const semanticProviders = callables.SEMANTIC_CALLABLE_RUNTIME_PROVIDERS;
+      expect(Object.isFrozen(semanticProviders)).toBe(true);
+      const canonicalProviders = [
+        ...NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS,
+        ...VECTOR_CALLABLE_RUNTIME_PROVIDERS,
+        ...ORDINARY_OBJECT_RUNTIME_PROVIDERS,
+      ];
+      for (const [index, provider] of canonicalProviders.entries()) expect(semanticProviders[index]).toBe(provider);
+      expect(NUMBER_REMAINDER_RUNTIME_PROVIDERS).toHaveLength(2);
+      expect(Object.isFrozen(NUMBER_REMAINDER_RUNTIME_PROVIDERS)).toBe(true);
+      expect(NUMBER_REMAINDER_RUNTIME_PROVIDERS.map((provider) => [provider.id, provider.feature])).toEqual([
+        ["backend.js.number.remainder", "js.number.remainder"],
+        ["backend.js.number.remainder.early-magnitude", "js.number.remainder.early-magnitude"],
+      ]);
+      for (const [index, provider] of NUMBER_REMAINDER_RUNTIME_PROVIDERS.entries()) {
+        expect(semanticProviders[canonicalProviders.length + index]).toBe(provider);
+        expect(callables.semanticCallableProviderMismatch(provider)).toBeUndefined();
+        expect(provider.supportedBackends).toEqual(["linear", "wasmgc"]);
+        const altered: RuntimeProviderDefinition = { ...provider, supportedBackends: ["wasmgc"] };
+        const mismatch = callables.semanticCallableProviderMismatch(altered);
+        expect(mismatch).toBe("number remainder callable provider supportedBackends mismatch");
+        expect(mismatch).toBe(numberRemainderProviderMismatch(altered));
+        for (const backend of ["linear", "wasmgc"] as const)
           expect(
-            callables.semanticCallablePolicyMismatch(feature, { ...nativePolicy, backend: "linear" }),
+            callables.semanticCallablePolicyMismatch(provider.feature, { target: "host", backend }),
           ).toBeUndefined();
-          expect(callables.semanticCallablePolicyMismatch(feature, { ...nativePolicy, target: "host" })).toBe(
-            `${feature} requires the standalone target`,
-          );
-        }
-        const noStringPolicy: RuntimeManifestPolicy = { target: "standalone", backend: "wasmgc" };
-        expect(callables.semanticCallablePolicyMismatch("async.native.delay", noStringPolicy)).toBe(
-          "async.native.delay requires explicit native string storage",
-        );
-        for (const feature of ["js.vector.elem-set.externref", "js.object.get"] as const)
-          expect(callables.semanticCallablePolicyMismatch(feature, noStringPolicy)).toBeUndefined();
       }
-    });
+      for (const provider of callables.REFERENCE_ERROR_RUNTIME_PROVIDERS)
+        expect(semanticProviders).not.toContain(provider);
+      for (const [provider, familyMismatch] of [
+        [NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS[0]!, nativeAsyncProviderMismatch],
+        [VECTOR_CALLABLE_RUNTIME_PROVIDERS[1]!, vectorProviderMismatch],
+        [ORDINARY_OBJECT_RUNTIME_PROVIDERS[0]!, ordinaryObjectProviderMismatch],
+      ] as const) {
+        expect(callables.semanticCallableProviderMismatch(provider)).toBeUndefined();
+        expect(provider.supportedBackends).toEqual(["linear", "wasmgc"]);
+        const altered: RuntimeProviderDefinition = { ...provider, supportedBackends: ["linear"] };
+        const mismatch = callables.semanticCallableProviderMismatch(altered);
+        expect(typeof mismatch).toBe("string");
+        expect(mismatch?.length).toBeGreaterThan(0);
+        expect(mismatch).toBe(familyMismatch(altered));
+      }
+      const nativePolicy: RuntimeManifestPolicy = {
+        target: "standalone",
+        backend: "wasmgc",
+        stringConst: { storage: "native" },
+      };
+      const policyFeatures: readonly RuntimeFeature[] = [
+        "async.native.delay",
+        "js.vector.elem-set.externref",
+        "js.object.get",
+      ];
+      for (const feature of policyFeatures) {
+        expect(callables.semanticCallablePolicyMismatch(feature, nativePolicy)).toBeUndefined();
+        expect(
+          callables.semanticCallablePolicyMismatch(feature, { ...nativePolicy, backend: "linear" }),
+        ).toBeUndefined();
+        expect(callables.semanticCallablePolicyMismatch(feature, { ...nativePolicy, target: "host" })).toBe(
+          `${feature} requires the standalone target`,
+        );
+      }
+      const noStringPolicy: RuntimeManifestPolicy = { target: "standalone", backend: "wasmgc" };
+      expect(callables.semanticCallablePolicyMismatch("async.native.delay", noStringPolicy)).toBe(
+        "async.native.delay requires explicit native string storage",
+      );
+      for (const feature of ["js.vector.elem-set.externref", "js.object.get"] as const)
+        expect(callables.semanticCallablePolicyMismatch(feature, noStringPolicy)).toBeUndefined();
+    }
+  });
 
   it("shares the semantic guard and combined verifier with their historical paths", () => {
     expect(providers.isAsyncRuntimeFeature).toBe(isAsyncRuntimeFeature);
