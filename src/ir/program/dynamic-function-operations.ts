@@ -50,7 +50,7 @@ import {
 
 import { callWithList } from "./dynamic-function-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
-import { readSymbolProperty, wellKnownSymbol } from "./dynamic-symbol.js";
+import { getMethod } from "./dynamic-symbol.js";
 
 type CurrentThis = Extract<IrInstr, { kind: "dyn.current_this" }>;
 /** A `new` of a dynamic callee; (#7978, #8142) a constructor reached through a value is tested before it. */
@@ -439,9 +439,9 @@ const notInstance: Arm = (r) => [unread(r)];
 
 /**
  * InstanceofOperator(`value`, `target`) as a boolean arm. Where the realm holds `Symbol`, a non-object `target` is a
- * TypeError and (#8589) GetMethod(`target`, @@hasInstance) decides: none is IsCallable(`target`), else a TypeError,
- * then OrdinaryHasInstance; the realm's own (§20.2.3.6) is OrdinaryHasInstance itself; any other is called, its
- * answer converted by ToBoolean.
+ * TypeError and (#8589) GetMethod(`target`, @@hasInstance) decides: a method other than the realm's own is called, its
+ * answer converted by ToBoolean; else OrdinaryHasInstance, whose non-callable `target` is a TypeError only where there
+ * is no method (the realm's own, §20.2.3.6, answers false).
  */
 function instanceofOperator(
   b: Builders,
@@ -451,16 +451,7 @@ function instanceofOperator(
   unwrapsBound: boolean,
 ): Arm {
   const notCallable = throwing(b, "Right-hand side of 'instanceof' is not callable", unread);
-  const withoutMethod = hasInstanceSteps(b, instr, value, target, notCallable, unwrapsBound);
-  if (!b.admitted.includes("symbol")) return withoutMethod;
-  const realms = (method: IrValueId) => () =>
-    identityTest(
-      b,
-      instr,
-      HAS_INSTANCE_ID,
-      method,
-      hasInstanceSteps(b, instr, value, target, notInstance, unwrapsBound),
-    );
+  if (!b.admitted.includes("symbol")) return hasInstanceSteps(b, instr, value, target, notCallable, unwrapsBound);
   const called =
     (method: IrValueId): Arm =>
     (r) => {
@@ -471,11 +462,20 @@ function instanceofOperator(
       ];
     };
   const byMethod: Arm = (r) => {
-    const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
+    const [method, absent, ordinary] = [b.fresh(), b.fresh(), b.fresh()];
+    const realms = identityTest(b, instr, HAS_INSTANCE_ID, method, notInstance);
+    const absentNotCallable: Arm = (s) => [b.branch(absent, notCallable, notInstance, s, BOOLEAN)];
     return [
-      ...wellKnownSymbol(b, "hasInstance", key),
-      ...readSymbolProperty(b, instr, target, key, ["undefined", "null"], method, absent),
-      b.branch(absent, withoutMethod, builtinMethodChain(b, [realms(method)], called(method), BOOLEAN), r, BOOLEAN),
+      ...getMethod(b, instr, target, "hasInstance", method, absent),
+      ...realms.instrs,
+      { kind: "binary", op: "i32.or", lhs: absent, rhs: realms.cond, result: ordinary, resultType: BOOLEAN },
+      b.branch(
+        ordinary,
+        hasInstanceSteps(b, instr, value, target, absentNotCallable, unwrapsBound),
+        called(method),
+        r,
+        BOOLEAN,
+      ),
     ];
   };
   return (r) => {

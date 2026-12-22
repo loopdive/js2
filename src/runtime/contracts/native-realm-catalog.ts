@@ -327,7 +327,7 @@ export const FUNCTION_PROTOTYPE_ID = functionPrototype;
 /** (#8589) §20.2.3.6: Function.prototype[@@hasInstance], which answers OrdinaryHasInstance(this, V). */
 export const HAS_INSTANCE_ID = "%Function.prototype[@@hasInstance]%";
 /** (#8589) §23.1.3.41: the object Array.prototype[@@unscopables] holds. */
-export const ARRAY_UNSCOPABLES_ID = "%Array.prototype[@@unscopables]%";
+const ARRAY_UNSCOPABLES_ID = "%Array.prototype[@@unscopables]%";
 /** (#7354 G1) The ES5 Error constructors (§20.5.1, §20.5.6.1): `Error` first, then the six NativeErrors. */
 const ES5_ERROR_CONSTRUCTORS = [
   "Error",
@@ -772,20 +772,24 @@ export const DEFAULT_ITERATORS: ReadonlyMap<string, string> = new Map([
   ]),
   ["%String.prototype%", STRING_ITERATOR_ID],
 ]);
+/** (#8589) §23.1.3.41: the owner of an `@@unscopables` object, with the object. */
+export const UNSCOPABLES_OBJECTS: ReadonlyMap<string, string> = new Map([["%Array.prototype%", ARRAY_UNSCOPABLES_ID]]);
 /**
  * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
  * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` (writable, configurable), (#8589)
- * then Array.prototype's `@@unscopables` (read-only, configurable).
+ * then an `@@unscopables` owner's object (read-only, configurable).
  */
 function withSymbolKeys(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntrinsic[] {
   return rows.map((row) => {
-    const [getter, iterator] = [SPECIES_ROWS.get(row.id), DEFAULT_ITERATORS.get(row.id)];
+    const [getter, iterator, unscopables] = [
+      SPECIES_ROWS.get(row.id),
+      DEFAULT_ITERATORS.get(row.id),
+      UNSCOPABLES_OBJECTS.get(row.id),
+    ];
     const own = [
       ...(getter === undefined ? [] : [symbolKeyed(accessor("", getter), "Symbol.species")]),
       ...(iterator === undefined ? [] : [symbolKeyed(reference("", iterator), "Symbol.iterator")]),
-      ...(row.id === "%Array.prototype%"
-        ? [symbolKeyed(reference("", ARRAY_UNSCOPABLES_ID, false), "Symbol.unscopables")]
-        : []),
+      ...(unscopables === undefined ? [] : [symbolKeyed(reference("", unscopables, false), "Symbol.unscopables")]),
     ];
     return own.length === 0 ? row : { ...row, properties: [...row.properties, ...own] };
   });

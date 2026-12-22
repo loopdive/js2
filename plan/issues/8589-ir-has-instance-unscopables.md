@@ -20,6 +20,9 @@ loc-budget-allow:
   # 2026-12-22 (#8589): +35 lines. Catalog data only: the two ids, the boolean value kind and the
   # `Symbol.unscopables` key, the %Array.prototype[@@unscopables]% row (the catalog's first null-prototype object), the
   # native @@hasInstance row, Array.prototype's symbol key in `withSymbolKeys` and two appended selectors.
+  - src/ir/from-ast.ts
+  # 2026-12-22 (#8589, review finding 2): +1 line, the import of `planFlatPatternReads`, which replaces the inline
+  # object/array plan choice here and in `isPhase1BindingPattern`; the Prepared-lane condition itself adds no line.
 ---
 
 # #8589 — Function.prototype[@@hasInstance] and Array.prototype[@@unscopables] on the Prepared path

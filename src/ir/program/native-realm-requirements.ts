@@ -54,7 +54,7 @@ import {
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   HAS_INSTANCE_ID,
-  ARRAY_UNSCOPABLES_ID,
+  UNSCOPABLES_OBJECTS,
   STRING_ITERATOR_ID,
   ITERATOR_PROTOTYPE_ACCESSOR_IDS,
   type RaisedErrorName,
@@ -727,7 +727,7 @@ const SYMBOL_KEYED_VALUES: readonly (readonly [symbol: number, owner: string, va
   ...SPECIES_CONSTRUCTORS.map((name) => [WELL_KNOWN_SYMBOL_IDS.species, `%${name}%`, speciesGetterId(name)] as const),
   ...[...DEFAULT_ITERATORS].map(([owner, value]) => [WELL_KNOWN_SYMBOL_IDS.iterator, owner, value] as const),
   [WELL_KNOWN_SYMBOL_IDS.hasInstance, FUNCTION_PROTOTYPE_ID, HAS_INSTANCE_ID],
-  [WELL_KNOWN_SYMBOL_IDS.unscopables, "%Array.prototype%", ARRAY_UNSCOPABLES_ID],
+  ...[...UNSCOPABLES_OBJECTS].map(([owner, value]) => [WELL_KNOWN_SYMBOL_IDS.unscopables, owner, value] as const),
 ];
 /**
  * The {@link SYMBOL_KEYED_VALUES} of each held owner, where the program reads the symbol: the realm then holds the
@@ -739,6 +739,7 @@ function heldSymbolKeyedValues(uses: readonly Use[], held: ReadonlySet<string>):
   );
   // A computed read or a property descriptor on %Symbol% exposes the same key without a selector call.
   const fromConstructor = held.has(SYMBOL_ID);
+  // A bootstrap owner (Function.prototype, whose @@hasInstance is the one such row) is held in every realm.
   return SYMBOL_KEYED_VALUES.flatMap(([symbol, owner, value]) =>
     (fromConstructor || read.has(symbol)) && (held.has(owner) || NATIVE_REALM_CATALOG.bootstrap.includes(owner))
       ? [value]

@@ -75,6 +75,25 @@ export const readSymbolProperty = (
   ...b.anyKind(instr, absentKinds, value, absent),
 ];
 
+/**
+ * (#8589) GetMethod(`object`, @@`name`)'s read (§7.3.11): the property into `method`, and into `absent` whether it is
+ * `undefined` or `null`, which leave the operation on its ordinary path.
+ */
+export function getMethod(
+  b: Pick<ChainBuilders, "anyKind" | "fresh" | "selectorCall">,
+  instr: IrInstr,
+  object: IrValueId,
+  name: WellKnownSymbolName,
+  method: IrValueId,
+  absent: IrValueId,
+): IrInstr[] {
+  const key = b.fresh();
+  return [
+    ...wellKnownSymbol(b, name, key),
+    ...readSymbolProperty(b, instr, object, key, ["undefined", "null"], method, absent),
+  ];
+}
+
 /** The well-known symbol the member `name` of the realm's `Symbol` is, if it is one. */
 export const wellKnownSymbolNamed = (name: string): WellKnownSymbolName | undefined =>
   wellKnownSymbolId(name) === undefined ? undefined : (name as WellKnownSymbolName);
@@ -382,10 +401,9 @@ export function unlessSymbolProtocol(
   resultType: IrType,
   unread: Arm,
 ): IrInstr[] {
-  const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
+  const [method, absent] = [b.fresh(), b.fresh()];
   return [
-    ...wellKnownSymbol(b, name, key),
-    ...readSymbolProperty(b, instr, object, key, ["undefined", "null"], method, absent),
+    ...getMethod(b, instr, object, name, method, absent),
     b.branch(
       absent,
       ordinary,
@@ -407,7 +425,7 @@ export function exoticToPrimitive(
   ordinary: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
+  const [method, absent] = [b.fresh(), b.fresh()];
   const convert: Arm = (r) => {
     const callable = b.fresh();
     const invoke: Arm = (dest) => {
@@ -435,8 +453,7 @@ export function exoticToPrimitive(
     ];
   };
   return [
-    ...wellKnownSymbol(b, "toPrimitive", key),
-    ...readSymbolProperty(b, instr, object, key, ["undefined", "null"], method, absent),
+    ...getMethod(b, instr, object, "toPrimitive", method, absent),
     b.branch(absent, ordinary, convert, result, CARRIER),
   ];
 }
