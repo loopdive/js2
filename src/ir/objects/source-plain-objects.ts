@@ -57,7 +57,7 @@ import {
   type RealmFamily,
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
-import type { NativeObjectStatic, NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
+import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/intrinsic-prototype-writes.js";
 import {
   OBJECT_STATIC_NAMES,
@@ -359,8 +359,6 @@ export function programObjects(
       isClassDefinition(node) ||
       objectStatic !== undefined;
     if (ownKeyListOf("Object", objectStatic) !== undefined) realmFamilies.add("array");
-    if (ts.isCallExpression(node) && objectStatic !== undefined && convertsStringLiteral(node, objectStatic))
-      wrappers.add(WRAPPER_OF_PRIMITIVE.string);
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
@@ -528,29 +526,6 @@ function reserveArrayWrappers(
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
     if (methodValues.has("concat")) wrappers.add(WRAPPER_OF_PRIMITIVE.string);
   }
-}
-
-/**
- * (#8399) The Object statics that read the own properties of their first argument's String object. `hasOwn` and
- * `getPrototypeOf` answer a string without making one, as does a properties map (`defineAll`).
- */
-const READS_STRING_OBJECT: ReadonlySet<NativeObjectStatic> = new Set([
-  "keys",
-  "getOwnPropertyNames",
-  "getOwnPropertyDescriptor",
-]);
-
-/**
- * (#8399) Whether `call` of the Object static `name` makes a String object of a string literal
- * ({@link READS_STRING_OBJECT}). Unlike {@link objectWraps}, an argument that is no literal reserves nothing: a String
- * object reserved for every `Object.keys(x)` would cost every such program, so a string there is the run-time abort
- * unless the program holds String objects for another reason.
- */
-function convertsStringLiteral(call: ts.CallExpression, name: NativeObjectStatic): boolean {
-  const [argument] = call.arguments;
-  return (
-    READS_STRING_OBJECT.has(name) && argument !== undefined && ts.isStringLiteralLike(skipOuterExpressions(argument))
-  );
 }
 
 // (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.

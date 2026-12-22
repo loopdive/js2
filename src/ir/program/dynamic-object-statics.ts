@@ -13,7 +13,7 @@ import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { IterationSlots } from "./dynamic-iterator-record.js";
 import { numberConst } from "./dynamic-value-types.js";
-import { heldObjectOf } from "./dynamic-object-constructors.js";
+import { heldObjectOf, toObjectOf } from "./dynamic-object-constructors.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
@@ -548,8 +548,10 @@ function ordinaryObjectStatic(
   const nullish = (kind: CarrierKind) => MEMBER_ACCESS_ARM[kind] === "type-error";
   /**
    * (#8399) {@link byKind} after ToObject (§7.1.18) of a string: `object` over its String object, whose indices and
-   * `length` the kernel's own-property operations serve, where the program may hold one; the run-time abort otherwise.
-   * A number or a Boolean stays with `other`: its wrapper owns nothing.
+   * `length` the kernel's own-property operations serve, where the program may hold one or `value` is always a string
+   * (a literal); the run-time abort otherwise: a String object reserved for every value that may be a string would cost
+   * every program that calls `Object.keys(x)`. The object never leaves the operation, so no program obtains
+   * String.prototype through it. A number or a Boolean stays with `other`: its wrapper owns nothing.
    */
   const byConverted = (
     value: IrValueId,
@@ -559,7 +561,10 @@ function ordinaryObjectStatic(
   ) => {
     const string = (s: IrValueId): IrInstr[] => {
       const wrapper = b.fresh();
-      const converted = heldObjectOf(b, b.program.objects, value, "string", wrapper);
+      const converted =
+        b.kinds.kindsOf(value).length === 1
+          ? toObjectOf(b, value, "string", wrapper)?.instrs
+          : heldObjectOf(b, b.program.objects, value, "string", wrapper);
       return converted
         ? [...converted, ...object(wrapper)(s)]
         : b.abort(instr, `Object.${name} of a string: needs an unheld String object`, s);

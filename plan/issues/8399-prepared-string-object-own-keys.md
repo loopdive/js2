@@ -50,7 +50,9 @@ Modules and what each reuses:
 - `src/ir/program/dynamic-object-statics.ts`, `ordinaryObjectStatic`: one local `byConverted` over the existing
   `byKind` gives the statics that read their argument's own properties (`keys`/`getOwnPropertyNames`,
   `getOwnPropertyDescriptor`) the same string arm: ToObject into the String object, then the object arm over it, where
-  the program may hold String objects; the run-time abort otherwise. A string as the properties map of
+  the program may hold String objects or the argument is always a string (its only kind, as a literal's); the run-time
+  abort otherwise. The String object never leaves the operation, so the program obtains no String.prototype by it, and
+  `ProgramObjects` is unchanged: the realm holds the wrapper because the emitted code makes one. A string as the properties map of
   `defineProperties`/`create` needs no String object: with characters it is ToPropertyDescriptor's TypeError (its first
   own key is the enumerable index 0, whose value is a string), and `""` defines nothing. A String object there is
   answered alike. The three hand-written `kind === "string"` abort branches go away (duplicate removed).
@@ -60,10 +62,9 @@ Modules and what each reuses:
 - `ordinaryHasProperty` (`dynamic-object-statics.ts`): a constant index key's miss is an answer also where the program
   may hold String objects. The exception dated from when the realm lacked a String object's index properties, and would
   have turned `"0" in {}` into an abort in a program that merely spells `Object.keys("ab")`.
-- `src/ir/objects/source-plain-objects.ts`: beside `objectWraps` (the wrapper `Object("lit")` makes), the call of `keys`,
-  `getOwnPropertyNames` or `getOwnPropertyDescriptor` with a string literal as its first argument adds the String
-  wrapper to `wrappers`, so `mayHoldStringObjects` holds and the realm's String object exists. A computed string
-  argument stays the honest abort, to be widened when a run shows its yield.
+- `src/ir/objects/source-plain-objects.ts`: no change. (The first version added the String wrapper to `wrappers` for a
+  literal argument there; the second review showed what that costs, see Review.) A string only known at run time stays
+  the honest abort, to be widened when a run shows its yield.
 
 No runtime (`src/runtime`, `src/backend`) change: the native own-key walk and descriptor read already serve
 String objects.
@@ -119,10 +120,28 @@ in the 13 that use private names or a generator result, which the path refuses t
 `tests/issue-7574-object-value.test.ts` has four failing pins ("what the slice leaves out"); the same four fail on main
 cf1d8e8887 without this branch.
 
+After the second review (2026-12-22, main f1df84e337 merged; the 397 files above and
+`built-ins/Object/getOwnPropertyNames/non-object-argument-valid`; `sok-rv3-*`): 352 pass, 23 compile_error, 23 fail; the
+cluster 6 of 6. Against `sok-rv-*` no verdict changes but one compile_timeout that is now its known fail, against
+`sok-rv2-*` (47 files) none. The reviewer's 306 programs on this branch and on main f1df84e337: 195 agree with node here,
+and none that agrees on main is lost.
+
 ## Review
 
 Adversarial review of a215100f97: no blocker, no major, six minor findings, all fixed. A constant index key's `in` miss
 no longer aborts where String objects may be held; a string or String object as a properties map answers its TypeError;
 the literal test unwraps parentheses and documents why a non-literal reserves nothing; `heldObjectOf` replaces three
-copies; the nested ternary in `defineAll` and the check that could not fail are gone. Remaining limit: a non-literal
-string (`var s = "ab"; Object.keys(s)`) in a program that makes no String object is the named run-time abort.
+copies; the nested ternary in `defineAll` and the check that could not fail are gone.
+
+Second review, of 5adc579690: the six fixes hold; one new minor finding, a regression against main 1182c0c7e6. A
+string literal at `keys`, `getOwnPropertyNames` or `getOwnPropertyDescriptor`, executed or not, made the program one
+that can obtain String.prototype (`wrappers`), and a write of a built-in member name to a primitive string
+(`s.toString = f`, `s.valueOf = 3`) is the run-time abort in such a program (#7350 B3b-2). Fixed at its cause: the source
+scan reserves nothing any more (`convertsStringLiteral` and `READS_STRING_OBJECT` are gone,
+`source-plain-objects.ts` is main's again), and `byConverted` makes the String object where the argument's only kind is
+string.
+
+Remaining limits: a string only known at run time (a script-level `var s = "ab"; Object.keys(s)`, or `Object.keys` called
+through a value) in a program that makes no String object is the named run-time abort, as on main. A write of a built-in
+member name to a primitive string still aborts where the program holds String.prototype for another reason (it spells
+`"ab".charAt(0)`), as on main; that is #7350 B3b-2.
