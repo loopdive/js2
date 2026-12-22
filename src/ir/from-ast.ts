@@ -302,6 +302,7 @@ import {
   mutableCaptureCell,
   isCapturedByOrdinaryDescriptor,
   lowerClosureCaptureBindings,
+  refCellInnerType,
   type NestedCapture,
 } from "./functions/closure-captures.js";
 import { planArrayLiteralSpread } from "./arrays/array-spread-shape.js";
@@ -4566,6 +4567,16 @@ function stringBuilderRole(
   return { stringBuilder: { presize: { boundSlot, unitsPerIter: plan.presize.unitsPerIter } } };
 }
 
+/** (#8537) `lowerVarDecl` moves the local of a `let` that a closure shares into its cell: it needs no slot. */
+function movesIntoCell(declaration: ts.VariableDeclaration | ts.BindingElement, type: IrType, cx: LowerCtx): boolean {
+  return (
+    functionObjects.onPreparedDynamicLane(cx.resolver) &&
+    ts.isVariableDeclaration(declaration) &&
+    hoisting.sharesCell(declaration, cx.checker!) &&
+    refCellInnerType(type, cx) !== undefined
+  );
+}
+
 /**
  * Bind a declared local name: an identifier declaration or a destructuring
  * leaf. A name an accessor closure captures gets a ref cell, a reassigned
@@ -4590,7 +4601,7 @@ function bindLocalName(
   //
   // Logical string, dynamic, and vector values use resolver-selected
   // backend storage while identifier reads retain their logical IR type.
-  if (!isConst && cx.mutatedLets.has(name)) {
+  if (!isConst && cx.mutatedLets.has(name) && !movesIntoCell(declaration, inferred, cx)) {
     const representation = resolveMutableLocalRepresentation(inferred, widenDynamic, cx);
     if (representation) {
       const slotIndex = cx.builder.declareSlot(
