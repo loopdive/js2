@@ -80,3 +80,16 @@ it(
   `),
   SLOW,
 );
+
+it(
+  "a built-in function is a replacement too, and a throwing one leaves lastIndex as the collection set it",
+  () =>
+    agrees(`
+    var out = "a-b".replace(/-/, Number) + "|" + "abc".replace(/b/g, String) + "|" + "a1b2".replace(/\\d/g, Number);
+    var re = /a/g;
+    var caught = "";
+    try { "aa".replace(re, function (m, at) { if (at > 0) throw "boom"; return m; }); } catch (e) { caught = e; }
+    out += "|" + caught + "|" + re.lastIndex;
+  `),
+  SLOW,
+);

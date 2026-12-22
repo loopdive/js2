@@ -6,7 +6,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { unlessProxy } from "./dynamic-proxy.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { type Arm, booleanConst, holdsObject } from "./dynamic-value-chains.js";
-import { holdsFamily, objectKinds } from "./dynamic-value-kinds.js";
+import { holdsFamily, mayReplaceSymbolMethod, objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
 import { getSymbolProperty } from "./string-symbol-protocol.js";
 
@@ -26,9 +26,9 @@ export function isRealmRegExp(b: ObjectStaticBuilders, instr: IrInstr, value: Ir
 }
 
 /**
- * IsRegExp(`value`) (§7.2.8) into `result`, and whether `value` is a realm RegExp into `branded`. In a program that does
- * not name Symbol the original @@match is present on a realm RegExp, on %RegExp.prototype% itself and on an ordinary
- * object inheriting it, which a program reaches without allocating a branded RegExp. (#8410) One that names Symbol may
+ * IsRegExp(`value`) (§7.2.8) into `result`, and whether `value` is a realm RegExp into `branded`. In a program that
+ * cannot reach Symbol.match the original @@match is present on a realm RegExp, on %RegExp.prototype% itself and on an ordinary
+ * object inheriting it, which a program reaches without allocating a branded RegExp. (#8410) One that can may
  * hold @@match on any object: {@link byMatchProperty}.
  */
 export function isRegExp(
@@ -38,7 +38,7 @@ export function isRegExp(
   branded: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  if (b.program.objects.namesSymbol) return byMatchProperty(b, instr, value, branded, result);
+  if (mayReplaceSymbolMethod(b.program.objects, "match")) return byMatchProperty(b, instr, value, branded, result);
   const inherited = b.fresh();
   return [
     ...isRealmRegExp(b, instr, value, branded),
@@ -106,7 +106,7 @@ export function hasDefaultRegExpMatch(
 
 /**
  * (#8056) IsRegExp(`value`) (§7.2.8) is `method`'s TypeError, else `plain`. Only an object can be one, and none without
- * the RegExp family in a program that does not name Symbol.
+ * the RegExp family in a program that cannot reach Symbol.match.
  */
 export function unlessIsRegExp(
   b: ObjectStaticBuilders,
@@ -116,7 +116,7 @@ export function unlessIsRegExp(
   plain: Arm,
 ): Arm {
   if (value === undefined || objectKinds(b.kinds.kindsOf(value)).length === 0) return plain;
-  if (!b.program.objects.namesSymbol && !holdsFamily(b.program, "regexp")) return plain;
+  if (!mayReplaceSymbolMethod(b.program.objects, "match") && !holdsFamily(b.program, "regexp")) return plain;
   const regexp: Arm = (r) =>
     typeErrorAnswer(b, instr, `First argument to ${method} must not be a regular expression`, r);
   return (r) => {

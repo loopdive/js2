@@ -38,10 +38,11 @@ to `_T4`). Re-measured on main f7a235c5be (local standalone IR, `TEST262_COMPILE
 Target structure (§22.2.6.11 RegExp.prototype[@@replace] with a callable `replaceValue`, for the realm's own `exec`):
 
 - **New module `src/ir/program/regexp-function-replace.ts`** (layer `ir-program`), beside `dynamic-string-replace.ts`
-  and `regexp-global-match.ts`, in the same shape (one exported function over `ObjectStaticBuilders`, `Arm`s, the
-  realm's callables):
-  - the results of the realm's exec as one array: a non-global RegExp's one exec from `lastIndex` (0 or 1 element), a
-    global RegExp's every match (`globalResults`, below);
+  and `regexp-global-match.ts`, in the same shape (one exported function, `functionReplace`, over
+  `ObjectStaticBuilders`, `Arm`s and the realm's callables; the caller passes the continuation that chooses the
+  results collector by the realm's global answer, behind its own guards):
+  - the results of the realm's exec as one array: a non-global RegExp's one exec from `lastIndex` (0 or 1 element,
+    `firstMatch`), a global RegExp's every match (`everyMatch`, below);
   - for each result (`indexLoop`): `matched` = ToString(Get(result, "0")), `position` = Get(result, "index"), the
     replacer arguments « matched, captures…, position, S » plus `groups` where it is not `undefined`, Call(replaceValue,
     undefined, that list), ToString of the answer, and the subject between the matches joined with it; the tail after
@@ -59,16 +60,19 @@ Target structure (§22.2.6.11 RegExp.prototype[@@replace] with a callable `repla
   - CreateListFromArrayLike is the dispatcher's `argument-list` with the caller's element read (#7979
     `listElementTest`): the replacer arguments extend the realm's match array in place (it never escapes). The program
     fact `reflectLists` becomes `argumentLists`, also set by a `replace` member whose call may pass a callable (any use
-    but a call with no second argument or a string literal there); `callsBuiltinsThroughValues` installs the caller for
-    it. The same fact gates the function arm at the call site: a carried string literal has no known kind, so without
-    it the arm would reference the caller's callables in a program without the caller (an emission failure).
+    but a call with no second argument or a string literal there) in a program that holds the RegExp family (without
+    it no search value is a RegExp); `callsBuiltinsThroughValues` installs the caller for it. The same fact gates the
+    function arm at the call site: a carried string literal has no known kind, so without the fact a callable
+    replacement keeps the former abort ("with a function replacement") instead of an arm that would reference the
+    caller's callables in a program without the caller (an emission failure).
   - `callbackCall` (`dynamic-realm-calls.ts`) gains the list form (`callbackCallWithList`, which builds its list only
     where the dispatcher runs), sharing the no-dispatcher abort (`dispatchedCallback`); `callWithList` moves there next
     to `callSpliced`, which now uses it.
   - `indexLoop`, `getIndex`, `lengthOfArrayLike`, `appendAt`, `createDataElement`, `getNamed`, `positions`,
     `stringLength`, `emptyText`/`appendText`: no new position, element, key or accumulation helper.
 - The exec is the realm's (`ownProtocol`), so its results are the realm's arrays: their `length`, `index` and element 0
-  are exact and the spec's clamps for a program's own exec are not written.
+  are exact and the spec's provisions for a program's own exec are not written: neither the position clamps nor step
+  15.m's `position ≥ nextSourcePosition` test, which the realm's results, in match order, always satisfy.
 - `tests/issue-7700-string-regexp-replace.test.ts`: the function-replacement abort case goes; the prototype-exec case
   expected the kernel abort of a write to %RegExp.prototype%, which (#8150) no longer traps: the realm's global answer
   reports the changed prototype as shadowed, so that case now expects the shadowed abort (stale since #8150, failing
@@ -78,10 +82,12 @@ Acceptance:
 
 - the 6 census files pass; the ES5 and ES2015 files of `built-ins/String/prototype/replace` and
   `built-ins/RegExp/prototype/exec` (122) show no pass → not-pass;
-- gc (JS-host) output stays byte-identical (`scripts/equivalence-gate.mjs` on a shard);
+- the Prepared output of programs without a function replacement stays byte-identical
+  (`scripts/prepared-byte-identity.mts` on `origin/main` and on the branch, file-copy A/B: an empty diff);
 - a focused regression test (`tests/prepared-regexp-replace-function.test.ts`) agrees with node on captures, absent
   captures, global and non-global searches, empty matches, named groups, the callback's `this` and the argument count,
-  the ToString of the answer, the subject between matches and `lastIndex` after the call;
+  the ToString of the answer, the subject between matches, a built-in function as the replacement, a throwing
+  callback and `lastIndex` after the call;
 - quality: one global loop shared by `match` and `replace`; one callback-call helper family; no second list, flags or
   position helper; the `replace` fact names only the calls that may pass a callable.
 

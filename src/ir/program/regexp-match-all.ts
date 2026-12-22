@@ -16,7 +16,7 @@ import { getNamed, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { constructRegExp, regExpCreate } from "./dynamic-regexp-construction.js";
 import { NO_EXEC_RESULT, methodAbort, regexpSymbolMethod } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, objectKinds } from "./dynamic-value-kinds.js";
+import { holdsFamily, mayReplaceSymbolMethod, objectKinds } from "./dynamic-value-kinds.js";
 import { CARRIER, statementIf } from "./dynamic-value-types.js";
 import { hasDefaultRegExpMatch, isRegExp } from "./is-regexp.js";
 import { flagsString, setLastIndex } from "./regexp-global-match.js";
@@ -76,7 +76,7 @@ export function stringMatchAll(b: ObjectStaticBuilders, call: BuiltinCall, resul
     args: [regexp],
   } = call;
   if (!holdsFamily(b.program, "regexpStringIterator")) return methodAbort(b, instr, METHOD)(NO_EXEC_RESULT)(result);
-  const { namesSymbol } = b.program.objects;
+  const replaceable = mayReplaceSymbolMethod(b.program.objects, "matchAll");
   const created: Arm = (r) => {
     const [subject, made] = [b.fresh(), b.fresh()];
     const outside = methodAbort(b, instr, METHOD)("with a pattern outside the run-time compiler");
@@ -84,7 +84,7 @@ export function stringMatchAll(b: ObjectStaticBuilders, call: BuiltinCall, resul
     return [
       ...argumentString(b, instr, receiver, subject),
       ...regExpCreate(b, instr, regexp, "g", outside)(made),
-      ...(namesSymbol
+      ...(replaceable
         ? bySymbolMethod(b, instr, "matchAll", made, [subject], absent, r)
         : matchAll(b, instr, made, subject)(r)),
     ];
@@ -97,7 +97,7 @@ export function stringMatchAll(b: ObjectStaticBuilders, call: BuiltinCall, resul
   };
   return [
     ...requireGlobal(b, instr, regexp),
-    ...(namesSymbol
+    ...(replaceable
       ? bySymbolMethod(b, instr, "matchAll", regexp, [receiver], created, result)
       : [...hasDefaultRegExpMatch(b, instr, regexp, inherits), b.branch(inherits, own, created, result, CARRIER)]),
   ];

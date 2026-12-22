@@ -8,6 +8,7 @@
  * test that rules out every other kind proves the last one (`complement`), and a chain over all kinds may leave the
  * last kind untested (`KIND_ORDER`).
  */
+import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrFunction, IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import type { TagId } from "../core/tag-domain.js";
@@ -234,8 +235,8 @@ export interface ProgramObjects {
   readonly namesSymbol: boolean;
   /**
    * (#8389) The methods of RegExp.prototype under a well-known symbol a value may be, by the symbol's name: the source
-   * names `Symbol` and spells the name (`Symbol.match`; a String method of that name reads the same symbol), or hands
-   * `Symbol` on.
+   * names `Symbol` and spells the name other than to call it (`Symbol.match`, not `s.match(r)`), hands `Symbol` on, or
+   * asks for an object's symbol keys. Under any other symbol only the realm's own method can be ({@link mayReplaceSymbolMethod}).
    */
   readonly regexpSymbolMethods?: ReadonlySet<string>;
   /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
@@ -252,8 +253,9 @@ export interface ProgramObjects {
   /**
    * The program may build a dispatcher argument list from an array-like, which the built-in caller's element read
    * serves (`listElementTest`): (#7979) it may call Reflect.apply or Reflect.construct (it reads either, or Reflect as
-   * a value), whose CreateListFromArrayLike that is (`withArgumentList`); (#8347) it spells a `replace` member whose
-   * call may pass a function replacement, whose captures are such a list (`regexp-function-replace.ts`).
+   * a value), whose CreateListFromArrayLike that is (`withArgumentList`); (#8347) it holds the RegExp family and
+   * spells a `replace` member whose call may pass a function replacement, whose captures are such a list
+   * (`regexp-function-replace.ts`).
    */
   readonly argumentLists?: true;
   /**
@@ -413,6 +415,11 @@ export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): 
 /** (#8119) Whether the program holds %IteratorPrototype%, which is on every iterator family's chain. */
 export const holdsIteratorPrototype = (program: LegalizationProgram): boolean =>
   holdsFamily(program, "generator") || holdsIteratorObjects(program.objects.realmFamilies);
+/** (#8395) Whether the program can reach the symbol `name`, and so give an object a method of its own under it. */
+export const mayReplaceSymbolMethod = (
+  objects: Pick<ProgramObjects, "regexpSymbolMethods">,
+  name: RegExpSymbolMethod["name"],
+): boolean => objects.regexpSymbolMethods?.has(name) === true;
 /**
  * (#8037) Whether the program names `Symbol` without holding the realm's (a binding of its own): it may still hold a
  * protocol key the realm leaves unread, so ToPrimitive and the tag of an object refuse.

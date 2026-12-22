@@ -60,3 +60,11 @@ it("aborts by name for a Proxy", async () => {
     "IsRegExp of a Proxy",
   );
 }, 180000);
+
+it("keeps the realm's @@match and @@search in a program that calls Symbol and reaches neither", async () => {
+  await agrees(`
+    var s = Symbol("a"), thrown = "";
+    try { "axbx".includes(/x/); } catch (e) { thrown = e.constructor.name; }
+    var out = thrown + "axbx".includes("x") + "axbx".match(/x/g).length + "axbx".search(/x/) + typeof s;
+  `);
+}, 180000);

@@ -16,9 +16,9 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentString, holdsLiteral } from "./string-operands.js";
-import { realmCall, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
+import { getNamed, realmCall, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
-import { holdsFamily, holdsRegExpExec, objectKinds } from "./dynamic-value-kinds.js";
+import { holdsFamily, holdsRegExpExec, mayReplaceSymbolMethod, objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
 import { type Arm, I32, booleanConst, holdsObject } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
@@ -327,11 +327,11 @@ export function builtinExec<C extends MatchContract>(
   trailing: TrailingOperands<C>,
   result: IrValueId,
 ): IrInstr[] {
-  const [name, key, index, start] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  const [index, start] = [b.fresh(), b.fresh()];
+  const last = getNamed(b, regexp, "lastIndex", index);
   return [
-    b.text("lastIndex", name),
-    carried(name, key),
-    realmCall("js.object.get", [regexp, key, regexp], index),
+    ...last.instrs,
+    last.get,
     ...b.toNumber(instr, index, start),
     realmCall(contract, [regexp, subject, start, ...trailing], result),
   ];
@@ -412,7 +412,8 @@ export function regexpMatchOrSearch(
     args: [pattern],
   } = call;
   const unsupported = methodAbort(b, instr, `String.prototype.${method}`);
-  if (b.program.objects.namesSymbol) return unsupported(`in a program that may override Symbol.${method}`)(result);
+  if (mayReplaceSymbolMethod(b.program.objects, method))
+    return unsupported(`in a program that may override Symbol.${method}`)(result);
   if (!holdsRegExpExec(b.program.objects)) return unsupported(NO_EXEC_RESULT)(result);
   const [subject, reg] = [b.fresh(), b.fresh()];
   const match = matchOrSearch(b, instr, method, reg, subject);

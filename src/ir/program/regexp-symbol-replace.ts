@@ -12,7 +12,7 @@ import { INDEX, VALUE, indexLoop, readSlot, writeSlot } from "./dynamic-index-lo
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, operand } from "./dynamic-realm-calls.js";
-import { methodAbort, regexpExecution, regexpSymbolMethod } from "./dynamic-regexp-test.js";
+import { regexpExecution, regexpSymbolMethod } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { templateReplacement } from "./get-substitution.js";
@@ -53,10 +53,7 @@ export const regexpSymbolReplace = regexpSymbolMethod("replace", (b, { instr, re
   const [functional, replacement] = [b.fresh(), b.fresh()];
   const called: Replacement = b.program.objects.argumentLists
     ? functionReplacement(b, instr, METHOD, replacement)
-    : (_, text) => [
-        ...methodAbort(b, instr, METHOD)("with a function replacement the program does not spell")(b.fresh()),
-        b.text("", text),
-      ];
+    : (_, text) => b.abortAs(instr, `${METHOD} with a function replacement the program does not spell`, text, STRING);
   const template = templateReplacement(b, instr, replacement);
   const byKind: Replacement = (match, text) => [
     b.branch(
