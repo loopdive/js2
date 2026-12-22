@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8405) Functions as values. A function value is its slot in the module's one table. Slot 0 stays empty, so a call
-// through null traps. The slots are sorted by type number: the functions of a type and its subtypes are one interval.
+// through null traps. The slots are sorted by type number: the functions of a type are one interval.
 
 import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import { walkInstructionDag } from "../../wasm/model/instruction-walk.js";
@@ -44,7 +44,8 @@ export class FunctionTable {
   }
   /** The slots of the functions that are of `type`. */
   slots(type: number): { readonly first: number; readonly count: number } {
-    const members = this.#functions.filter((index) => this.#types.isSubtype(this.#type(index), type));
+    const number = this.#types.range(type).first;
+    const members = this.#functions.filter((index) => this.#number(index) === number);
     return { first: members.length ? this.#slots.get(members[0]!)! : 0, count: members.length };
   }
 

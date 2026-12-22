@@ -34,11 +34,11 @@ export function lowerToLinearMemory<M extends NeutralProgram>(program: M): M {
   return { ...program, ...new ModuleLowering(program).lower() };
 }
 
-function usesObjects({ types, functions }: NeutralProgram): boolean {
+function usesObjects({ types, functions, globals }: NeutralProgram): boolean {
   if (indexPhysicalTypes(types).entries.some(({ definition }) => definition.kind !== "func")) return true;
   let found = false;
-  for (const { body } of functions)
-    walkInstructionDag(body, (stored) => {
+  for (const code of [...functions.map((fn) => fn.body), ...globals.map((global) => global.init)])
+    walkInstructionDag(code, (stored) => {
       const instr = stored as NeutralInstr;
       found ||= isObjectOperation(instr) || instr.op === "function.call";
     });

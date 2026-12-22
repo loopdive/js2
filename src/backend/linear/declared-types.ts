@@ -20,10 +20,9 @@ type Definition = FuncTypeDef | StructTypeDef | ArrayTypeDef;
 export class DeclaredTypes {
   readonly #definitions: readonly Definition[];
   readonly #parents: readonly (number | undefined)[];
-  /** Two declarations of one structure are one type and share a canonical number. */
+  /** Two declarations of one structure and role are one type and share a canonical number. */
   readonly #canonical: readonly number[];
-  /** By canonical number. */
-  readonly #roles: ReadonlyMap<number, RecordRole>;
+  readonly #roles: RecordRoles;
   /**
    * By canonical number: preorder numbers over the subtype forest, from 1. A type and its subtypes are the interval
    * `[first, last]`.
@@ -37,9 +36,11 @@ export class DeclaredTypes {
       const parent = d.kind === "sub" ? d.superType : d.kind === "struct" ? d.superTypeIdx : undefined;
       return parent === null || parent === -1 ? undefined : parent;
     });
-    this.#canonical = canonicalTypes(types, new Map(), { id: 0 });
-    this.#roles = new Map([...roles].map(([type, role]) => [this.#canonical[type]!, role]));
+    this.#roles = roles;
+    this.#canonical = canonicalTypes(types, new Map(), { id: 0 }, roles);
     this.#number();
+    const subtype = this.#definitions.findIndex((d, type) => d.kind === "func" && this.#parents[type] !== undefined);
+    if (subtype >= 0) fail(`function type ${subtype} has a supertype`);
     // Only the tag tells the forms of a string apart, so each form needs a role that gives it one.
     const formless = this.objects().find((type) => {
       const parent = this.parent(type);
@@ -88,7 +89,7 @@ export class DeclaredTypes {
     return this.#parents[type];
   }
   role(type: number): RecordRole | undefined {
-    return this.#roles.get(this.#canonical[type]!);
+    return this.#roles.get(type);
   }
 
   /** The numbers of `type` and its subtypes; `type` itself has the first. */

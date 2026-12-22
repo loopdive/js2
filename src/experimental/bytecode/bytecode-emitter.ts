@@ -54,7 +54,8 @@
 // compile pipeline, so it carries zero conformance risk (issue AC #5).
 
 import type { IrBinop, IrInstr, IrType, IrUnop } from "../../ir/nodes.js";
-import type { BlockType, Instr } from "../../ir/types.js";
+import type { BlockType } from "../../ir/types.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { TypeConverter } from "../../ir/backend/contract.js";
 import type {
   BackendEmitter,
@@ -402,7 +403,7 @@ export class BytecodeEmitter implements BackendEmitter<BytecodeSink> {
    * silently mis-lowering. As each op family migrates (§2a), its `lower.ts`
    * sites move from `pushRaw` to a typed emitter primitive + opcode.
    */
-  pushRaw(_out: BytecodeSink, instr: Instr): void {
+  pushRaw(_out: BytecodeSink, instr: LoweredInstr): void {
     throw new Error(
       `BytecodeEmitter: raw Instr '${instr.op}' reached the bytecode sink — its ` +
         `op family has not migrated behind the BackendEmitter trait yet, so the ` +

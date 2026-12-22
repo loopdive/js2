@@ -9,10 +9,8 @@
 // CORE-OP families: const / binary / unary / locals / globals / drop /
 // select / return / unreachable / if / br / br_if / block / loop / direct
 // call. These emit CORE Wasm and both backends share the `Instr` encoding,
-// so the emitted stream is BYTE-IDENTICAL to `NeutralEmitter` for them (the
-// divergence is only in the representation-specific families). Those core
-// methods are literal 1:1 copies of `NeutralEmitter`'s (kept in sync
-// deliberately — a divergence there would be a bug, not a feature).
+// so the emitted stream equals `NeutralEmitter`'s for them. Only the
+// representation-specific families differ.
 //
 // What REMAINS `notImplemented` on LinearEmitter is only the genuinely
 // representation-divergent families, each annotated with the covering issue:
@@ -376,8 +374,8 @@ export class LinearEmitter implements BackendEmitter {
 
   // ---- core-op families (#2954) — CORE Wasm, byte-identical to WasmGc ------
   //
-  // Every method below is a literal 1:1 copy of the corresponding
-  // `NeutralEmitter` method. Both backends lower these node kinds to the same
+  // Every method below equals the corresponding `NeutralEmitter` method, except
+  // that `ref.is_null` has no neutral form here. Both backends lower these node kinds to the same
   // shared `Instr` variant (const / arithmetic / locals / globals / structured
   // control flow / direct call are backend-agnostic core Wasm), so the emitted
   // stream is byte-identical by construction. The divergence between the two

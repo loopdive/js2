@@ -76,10 +76,13 @@ export class ObjectLowering {
       case "record.get":
         this.#popAddress(stack);
         return this.#produce(stack, load(this.#field(instr)), this.#types.record(instr.type).fields[instr.field]!.type);
-      case "record.set":
-        this.popAs(stack, this.#types.record(instr.type).fields[instr.field]!.type);
-        this.#toAddress(stack.pop());
-        return stack.emit(store(this.#field(instr)));
+      case "record.set": {
+        const { type } = this.#types.record(instr.type).fields[instr.field]!;
+        this.popAs(stack, type);
+        const nullable = isNullable(stack.peek().type);
+        this.#unboxBelow(stack);
+        return stack.emit([...(nullable ? this.#trapOnNullBelow(type) : []), ...store(this.#field(instr))]);
+      }
       case "sequence.new":
         for (const type of [I32, this.#element(instr.type)]) this.popAs(stack, type);
         return this.#produce(stack, [call(heap.filled(instr.type))], reference(instr.type));
@@ -100,13 +103,13 @@ export class ObjectLowering {
       }
       case "sequence.copy":
         for (const type of [I32, I32]) this.popAs(stack, type);
-        this.#toAddress(stack.pop());
+        this.#unboxBelow(stack);
         this.popAs(stack, I32);
-        this.#toAddress(stack.pop());
+        this.#unboxBelow(stack);
         return stack.emit([call(heap.copy(instr.to, instr.from))]);
       case "sequence.fill":
         for (const type of [I32, this.#element(instr.type), I32]) this.popAs(stack, type);
-        this.#toAddress(stack.pop());
+        this.#unboxBelow(stack);
         return stack.emit([call(heap.fill(instr.type))]);
       case "object.null":
         return this.#null(instr.type === undefined ? ANY_OBJECT : { kind: "ref_null", typeIdx: instr.type }, stack);
@@ -169,17 +172,24 @@ export class ObjectLowering {
     const held = this.#locals.scratch(this.#kind(type));
     return [tee(held), ...this.#isNull(type), trapIf(), get(held)];
   }
-  /** `[reference] -> [address]`, not null. */
-  #addressOf(type: ValType): Instr[] {
-    return [...this.#trapOnNull(type), ...(this.#types.isValue(type) ? unboxAddress() : [])];
-  }
-  /** Turn the reference on top of the stack into its address. */
+  /** Turn the reference on top of the stack into its address, which is not null. */
   #popAddress(stack: OperandStack): void {
-    stack.emit(this.#addressOf(stack.pop().type));
+    const { type } = stack.pop();
+    stack.emit([...this.#trapOnNull(type), ...(this.#types.isValue(type) ? unboxAddress() : [])]);
   }
-  /** The same for a reference other operands lie on: behind its producer. */
-  #toAddress(operand: Operand): void {
-    operand.behind.push(...this.#addressOf(operand.type));
+  /**
+   * The same for a reference other operands lie on, but it may be null, whose address is zero: the operation traps, and
+   * only after the other operands have run, because one of them may throw.
+   */
+  #unboxBelow(stack: OperandStack): void {
+    const { type, behind } = stack.pop();
+    if (this.#types.isValue(type)) behind.push(...unboxAddress());
+  }
+  /** `[address, value of `type`] -> [address, value]`. */
+  #trapOnNullBelow(type: ValType): Instr[] {
+    const address = this.#locals.scratch("i32");
+    const value = this.#locals.scratch(this.#kind(type), 2);
+    return [set(value), tee(address), op("i32.eqz"), trapIf(), get(address), get(value)];
   }
 
   #compare(stack: OperandStack): void {
@@ -229,7 +239,10 @@ export class ObjectLowering {
     this.#produce(stack, [...(length ? [] : allocate), get(sequence)], reference(type));
   }
 
-  /** `[address, index] -> [address the element's offset counts from]`, trapping outside the sequence. */
+  /**
+   * `[address, index] -> [address the element's offset counts from]`, trapping outside the sequence. Null needs no test:
+   * its length is zero or lies outside of memory.
+   */
   #elementBase(type: number): Instr[] {
     const { length, elementSize } = this.#module.layouts.sequence(type);
     const sequence = this.#locals.scratch("i32");
@@ -251,7 +264,7 @@ export class ObjectLowering {
 
   #readElement(type: number, stack: OperandStack): void {
     this.popAs(stack, I32);
-    this.#toAddress(stack.pop());
+    this.#unboxBelow(stack);
     const read = [...this.#elementBase(type), ...load(this.#module.layouts.sequence(type).elements)];
     this.#produce(stack, read, this.#element(type));
   }
@@ -259,7 +272,7 @@ export class ObjectLowering {
   #writeElement(type: number, stack: OperandStack): void {
     const element = this.#element(type);
     for (const operand of [element, I32]) this.popAs(stack, operand);
-    this.#toAddress(stack.pop());
+    this.#unboxBelow(stack);
     const value = this.#locals.scratch(this.#kind(element), 2);
     const { elements } = this.#module.layouts.sequence(type);
     stack.emit([set(value), ...this.#elementBase(type), get(value), ...store(elements)]);

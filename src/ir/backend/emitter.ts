@@ -29,7 +29,7 @@
 //     NOT return `Instr[]` to be spliced.
 //
 // Phase 1 (#1713) began with the pass-through and vec groups;
-// `NeutralEmitter` produces a byte-identical `Instr` stream. Later slices route
+// `NeutralEmitter` writes neutral object operations (#8405). Later slices route
 // aggregate, union, closure, ref-coercion, and Promise operations as their
 // representation contracts become explicit. Strings remain behind the
 // existing `emit*` resolver methods.
@@ -169,8 +169,7 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   // The structured `block` / `loop` wrappers. The caller (real `lower.ts`)
   // pre-lowers the wrapped region into its own sink (via `newSink()`), embedding
   // any `br` / `br_if` whose `depth` counts block/loop nesting outward (De Bruijn).
-  // WasmGc realizes them as byte-identical `{op:"block",body}` / `{op:"loop",body}`
-  // — the WasmGC `Instr` stream is unchanged. Bytecode realizes them by splicing
+  // Neutral realizes them as `{op:"block",body}` / `{op:"loop",body}`. Bytecode realizes them by splicing
   // `body` and resolving its pending `br`/`br_if` jumps to `JZ`/`JNZ`/`JMP` with
   // backpatched targets (block ⇒ forward exit label, loop ⇒ backward header
   // label), exactly as `emitIf` already lowers structured `if` (issue §1c/§2a:
@@ -249,8 +248,8 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
 
   // ---- (a1) call family — MIGRATED behind the trait (#1584 §2a) -----------
   // The first op-family to move from inline `lower.ts` pushes to typed trait
-  // primitives. WasmGc/Linear realize them as byte-identical `{op:"call"}` /
-  // `{op:"call_ref"}`; Bytecode realizes `OP.CALL` / `OP.CALL_REF`. Generic
+  // primitives. Neutral realizes them as `{op:"call"}` / `{op:"function.call"}`,
+  // Linear only the first; Bytecode realizes `OP.CALL` / `OP.CALL_REF`. Generic
   // over the sink `S` (the a0-tail seam) so both backends drive the same arms.
   /** Direct call to compiled function `funcIdx`. Args already on the stack. */
   emitCall(funcIdx: number, out: S, prototypeMethod?: string): void;
@@ -258,9 +257,9 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   emitCallRef(funcTypeIdx: number, out: S): void;
 
   // ---- (a2) struct/object family — MIGRATED behind the trait (#1584 §2a) ---
-  // The object struct ops (object.new / object.get / object.set). WasmGc/Linear
-  // realize them as byte-identical `{op:"struct.new"}` / `{op:"struct.get"}` /
-  // `{op:"struct.set"}`; Bytecode realizes `OP.STRUCT_NEW` / `STRUCT_GET` /
+  // The object struct ops (object.new / object.get / object.set). Neutral
+  // realizes them as `{op:"record.new"}` / `{op:"record.get"}` /
+  // `{op:"record.set"}`; Bytecode realizes `OP.STRUCT_NEW` / `STRUCT_GET` /
   // `STRUCT_SET` over a VM heap (struct ref ≡ f64(heapIndex), null ≡ f64(-1)).
   /** Allocate an aggregate from `fieldCount` values already on the stack
    * (canonical field order, field0 deepest); leaves the new struct ref. */
@@ -274,7 +273,7 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   // The exception ops (throw / try / rethrow). The caller (real `lower.ts`)
   // pre-lowers the try/catch/finally regions into their own sinks (via
   // `newSink()`), exactly as it builds the WasmGC `try`'s body/catch/catchAll as
-  // separate `Instr[]`. WasmGc realizes them byte-identically (`{op:"throw"}` /
+  // separate `Instr[]`. Neutral realizes them (`{op:"throw"}` /
   // `{op:"try",body,catches,catchAll}` / `{op:"rethrow"}`); Bytecode realizes
   // `OP.THROW` / `OP.TRY_START`+`TRY_END` + an `exceptionTable` sink field
   // (issue §1c/§2a). Finally semantics are compiled away in `lower.ts` (inlined
@@ -291,11 +290,9 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
   emitTry(blockType: BlockType, body: S, catches: { tagIdx: number; body: S }[], catchAll: S | undefined, out: S): void;
 
   // ---- (a5) ref-cell family — MIGRATED behind the trait (#2953) ------------
-  // Mutable closure-capture cells (`struct (field $value (mut T))`). WasmGc
-  // realizes them byte-identically to the prior inline pushes in the
-  // refcell.new/get/set arms of lower.ts ({op:"struct.new"} / {op:"struct.get"}
-  // / {op:"struct.set"} over the cell's typeIdx/fieldIdx) — the WasmGC `Instr`
-  // stream is unchanged. A ref-cell is structurally a 1-field mutable struct, so
+  // Mutable closure-capture cells (`struct (field $value (mut T))`). Neutral
+  // realizes them as `{op:"record.new"}` / `{op:"record.get"}` / `{op:"record.set"}`
+  // over the cell's type and field. A ref-cell is structurally a 1-field mutable struct, so
   // a future bytecode/linear wiring mirrors the (a2) struct family
   // (STRUCT_NEW fieldCount=1 / STRUCT_GET|SET fieldIdx=0); until then those
   // backends fail loudly, exactly like the other not-yet-wired families.

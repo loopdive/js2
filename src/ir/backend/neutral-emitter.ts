@@ -52,9 +52,7 @@ export class NeutralEmitter implements BackendEmitter {
     readonly backend: IrBackendKind = "wasmgc",
   ) {}
 
-  // #1584: sink = Instr[]. The factory returns a plain array and the raw escape
-  // hatch is a direct `push` — so the emitted `Instr` stream is byte-identical
-  // to the pre-#1584 inline emission (the WasmGC path is unchanged).
+  // #1584: the sink is a plain array and the raw escape hatch a direct `push`.
   newSink(): LoweredInstr[] {
     return [];
   }
@@ -303,11 +301,8 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "br_if", depth });
   }
 
-  // ---- (a3) control-flow family (#1584 §2a) — byte-identical to the prior
-  // inline `out.push({op:"block"...})` / `{op:"loop"...}` in lower.ts's fenced
-  // loop arms. The WasmGC stream is unchanged; this only moves the push behind
-  // the trait so the bytecode backend can realize the same intent as
-  // JZ/JNZ/JMP + backpatch labels.
+  // ---- (a3) control-flow family (#1584 §2a). The bytecode backend realizes
+  // the same intent as JZ/JNZ/JMP + backpatch labels.
   emitBlock(blockType: BlockType, body: LoweredInstr[], out: LoweredInstr[]): void {
     out.push({ op: "block", blockType, body });
   }
@@ -316,8 +311,7 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "loop", blockType, body });
   }
 
-  // ---- (a6) union/boxing family (#2953) — byte-identical to the prior
-  // inline field-order orchestration and struct.get pushes in lower.ts.
+  // ---- (a6) union/boxing family (#2953) ----
   emitBox(layout: IrUnionLowering, member: ValType, value: LoweredInstr[], out: LoweredInstr[]): void {
     const fields: Array<() => void> = [];
     fields[layout.tagFieldIdx] = () => out.push({ op: "i32.const", value: layout.tagFor(member) });
@@ -334,9 +328,8 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "record.get", type: layout.typeIdx, field: layout.tagFieldIdx });
   }
 
-  // ---- ref-coercion / null family (#2953) — byte-identical to the prior
-  // ref.null.*, extern.convert_any, any.convert_extern, and ref.cast pushes in
-  // lower.ts. Operand evaluation remains with the caller.
+  // ---- ref-coercion / null family (#2953). Operand evaluation remains with
+  // the caller.
   emitNull(irType: IrType, out: LoweredInstr[]): void {
     const valType = asVal(irType);
     switch (valType?.kind) {
@@ -374,16 +367,13 @@ export class NeutralEmitter implements BackendEmitter {
     this.emitDowncast(target, out);
   }
 
-  // ---- function-reference family (#2953) — byte-identical to the prior
-  // inline ref.func push in lower.ts. Name/handle resolution and operand order
-  // remain with the caller.
+  // ---- function-reference family (#2953). Name/handle resolution and operand
+  // order remain with the caller.
   emitFuncRef(funcIdx: number, out: LoweredInstr[]): void {
     out.push({ op: "function.value", function: funcIdx });
   }
 
-  // ---- Promise aggregate family (#2953) — byte-identical to the prior
-  // inline struct.new/get pushes in lower.ts. The canonical WasmGC Promise
-  // layout is { state: i32, value: externref, callbacks: externref,
+  // ---- Promise aggregate family (#2953). The canonical Promise layout is { state: i32, value: externref, callbacks: externref,
   // $bag: externref, $handled: i32 }. The first three operands are already on
   // the stack; every new Promise starts without an expando bag or handler.
   emitPromiseNew(promiseTypeIdx: number, out: LoweredInstr[]): void {
@@ -400,10 +390,8 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "record.get", type: promiseTypeIdx, field: 1 });
   }
 
-  // ---- closure family (#2953) — byte-identical to the prior inline
-  // struct.new/get pushes in lower.ts. The caller has already emitted the
-  // lifted function reference through emitFuncRef, captures, and any required
-  // ref.cast.
+  // ---- closure family (#2953). The caller has already emitted the lifted
+  // function reference through emitFuncRef, captures, and any required cast.
   emitClosureNew(
     layout: IrClosureLowering,
     _captureCount: number,
@@ -441,10 +429,8 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "record.get", type: layout.structTypeIdx, field: layout.capFieldIdx(index) });
   }
 
-  // ---- (a1) call family (#1584 §2a) — byte-identical to the prior inline
-  // `out.push({op:"call"...})` / `{op:"call_ref"...}` in lower.ts. The WasmGC
-  // stream is unchanged; this only moves the push behind the trait so the
-  // bytecode backend can realize the same intent as OP.CALL / OP.CALL_REF.
+  // ---- (a1) call family (#1584 §2a). The bytecode backend realizes the same
+  // intent as OP.CALL / OP.CALL_REF.
   emitCall(funcIdx: number, out: LoweredInstr[], prototypeMethod?: string): void {
     out.push({ op: "call", funcIdx, ...(prototypeMethod && { prototypeMethod }) });
   }
@@ -453,11 +439,8 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "function.call", type: funcTypeIdx });
   }
 
-  // ---- (a2) struct/object family (#1584 §2a) — byte-identical to the prior
-  // inline `out.push({op:"struct.new"/"struct.get"/"struct.set"...})` in the
-  // object.new/get/set arms of lower.ts. The WasmGC stream is unchanged; this
-  // moves the push behind the trait so the bytecode backend realizes the same
-  // intent as OP.STRUCT_NEW / STRUCT_GET / STRUCT_SET over a VM heap.
+  // ---- (a2) struct/object family (#1584 §2a). The bytecode backend realizes
+  // the same intent as OP.STRUCT_NEW / STRUCT_GET / STRUCT_SET over a VM heap.
   emitAggregateNew(layout: IrObjectStructLowering, _fieldCount: number, out: LoweredInstr[]): void {
     out.push({ op: "record.new", type: layout.typeIdx });
   }
@@ -478,11 +461,8 @@ export class NeutralEmitter implements BackendEmitter {
     });
   }
 
-  // ---- (a4) try-throw family (#1584 §2a) — byte-identical to the prior inline
-  // `out.push({op:"throw"...})` / `{op:"try"...}` / `{op:"rethrow"...}` in the
-  // exception arms of lower.ts. The WasmGC stream is unchanged; this only moves
-  // the push behind the trait so the bytecode backend realizes the same intent
-  // as OP.THROW / OP.TRY_START+TRY_END + the exceptionTable.
+  // ---- (a4) try-throw family (#1584 §2a). The bytecode backend realizes the
+  // same intent as OP.THROW / OP.TRY_START+TRY_END + the exceptionTable.
   emitThrow(tagIdx: number, out: LoweredInstr[]): void {
     out.push({ op: "throw", tagIdx });
   }
@@ -537,11 +517,7 @@ export class NeutralEmitter implements BackendEmitter {
     );
   }
 
-  // ---- (a5) ref-cell family (#2953) — byte-identical to the prior inline
-  // `out.push({op:"struct.new"/"struct.get"/"struct.set"...})` in the
-  // refcell.new/get/set arms of lower.ts. The WasmGC stream is unchanged; this
-  // moves the push behind the trait so a second backend can realize the same
-  // intent (a 1-field mutable struct) as STRUCT_NEW / STRUCT_GET / STRUCT_SET.
+  // ---- (a5) ref-cell family (#2953): a 1-field mutable record. ----
   emitRefCellNew(layout: IrRefCellLowering, out: LoweredInstr[]): void {
     out.push({ op: "record.new", type: layout.typeIdx });
   }

@@ -31,19 +31,19 @@ const vec: IrVecLowering = {
 };
 
 describe("#1713 NeutralEmitter — vec group byte-identity", () => {
-  it("emitVecLen → struct.get $length (no f64.convert; caller owns that)", () => {
+  it("emitVecLen → record.get $length (no f64.convert; caller owns that)", () => {
     const out: LoweredInstr[] = [];
     emitter.emitVecLen(vec, out);
     expect(out).toEqual([{ op: "record.get", type: 7, field: 0 }]);
   });
 
-  it("emitVecDataPtr → struct.get $data", () => {
+  it("emitVecDataPtr → record.get $data", () => {
     const out: LoweredInstr[] = [];
     emitter.emitVecDataPtr(vec, out);
     expect(out).toEqual([{ op: "record.get", type: 7, field: 1 }]);
   });
 
-  it("emitElemGet → array.get $arr", () => {
+  it("emitElemGet → sequence.get $arr", () => {
     const out: LoweredInstr[] = [];
     emitter.emitElemGet(vec, out);
     expect(out).toEqual([{ op: "sequence.get", type: 4 }]);
@@ -126,19 +126,19 @@ describe("#2953 NeutralEmitter — ref-cell family byte-identity", () => {
   // refcell.new/get/set arms of lower.ts produced.
   const cell: IrRefCellLowering = { typeIdx: 11, fieldIdx: 0 };
 
-  it("emitRefCellNew → struct.new $cell (value already on the stack)", () => {
+  it("emitRefCellNew → record.new $cell (value already on the stack)", () => {
     const out: LoweredInstr[] = [];
     emitter.emitRefCellNew(cell, out);
     expect(out).toEqual([{ op: "record.new", type: 11 }]);
   });
 
-  it("emitRefCellGet → struct.get $cell $value", () => {
+  it("emitRefCellGet → record.get $cell $value", () => {
     const out: LoweredInstr[] = [];
     emitter.emitRefCellGet(cell, out);
     expect(out).toEqual([{ op: "record.get", type: 11, field: 0 }]);
   });
 
-  it("emitRefCellSet → struct.set $cell $value", () => {
+  it("emitRefCellSet → record.set $cell $value", () => {
     const out: LoweredInstr[] = [];
     emitter.emitRefCellSet(cell, out);
     expect(out).toEqual([{ op: "record.set", type: 11, field: 0 }]);
@@ -153,13 +153,13 @@ describe("#2953 NeutralEmitter — closure family byte-identity", () => {
     funcTypeIdx: 29,
   };
 
-  it("emitClosureNew → struct.new $closure (function and captures already on the stack)", () => {
+  it("emitClosureNew → record.new $closure (function and captures already on the stack)", () => {
     const out: LoweredInstr[] = [];
     emitter.emitClosureNew(closure, 2, out);
     expect(out).toEqual([{ op: "record.new", type: 17 }]);
   });
 
-  it("emitClosureFuncGet → struct.get $closure $func", () => {
+  it("emitClosureFuncGet → record.get $closure $func", () => {
     const out: LoweredInstr[] = [];
     emitter.emitClosureFuncGet(closure, out);
     expect(out).toEqual([{ op: "record.get", type: 17, field: 0 }]);
@@ -173,7 +173,7 @@ describe("#2953 NeutralEmitter — closure family byte-identity", () => {
 });
 
 describe("#2953 NeutralEmitter — function-reference family byte-identity", () => {
-  it("emitFuncRef → ref.func $lifted", () => {
+  it("emitFuncRef → function.value $lifted", () => {
     const out: LoweredInstr[] = [];
     emitter.emitFuncRef(23, out);
     expect(out).toEqual([{ op: "function.value", function: 23 }]);
@@ -181,19 +181,19 @@ describe("#2953 NeutralEmitter — function-reference family byte-identity", () 
 });
 
 describe("#2953 NeutralEmitter — Promise aggregate family byte-identity", () => {
-  it("emitPromiseNew → struct.new $Promise", () => {
+  it("emitPromiseNew → record.new $Promise", () => {
     const out: LoweredInstr[] = [];
     emitter.emitPromiseNew(43, out);
     expect(out).toEqual([{ op: "value.null" }, { op: "i32.const", value: 0 }, { op: "record.new", type: 43 }]);
   });
 
-  it("emitPromiseStateGet → struct.get $Promise $state", () => {
+  it("emitPromiseStateGet → record.get $Promise $state", () => {
     const out: LoweredInstr[] = [];
     emitter.emitPromiseStateGet(43, out);
     expect(out).toEqual([{ op: "record.get", type: 43, field: 0 }]);
   });
 
-  it("emitPromiseValueGet → struct.get $Promise $value", () => {
+  it("emitPromiseValueGet → record.get $Promise $value", () => {
     const out: LoweredInstr[] = [];
     emitter.emitPromiseValueGet(43, out);
     expect(out).toEqual([{ op: "record.get", type: 43, field: 1 }]);

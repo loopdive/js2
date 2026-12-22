@@ -3,7 +3,7 @@
 // (#8381) Lowering of one function body: control flow, variables and calls. The walk keeps the declared type of every
 // operand, because the same object operation becomes different code for a `JSValue` and for an address.
 
-import type { BlockType, Instr, LocalDef, ValType } from "../../wasm/model/instructions.js";
+import type { BlockType, Instr, LocalDef, TryTableCatch, ValType } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
@@ -124,9 +124,20 @@ class FunctionLowering implements ScratchLocals {
     } else {
       // A branch to a loop repeats it and carries nothing; to a block it leaves it with the results.
       const body = this.#labelled(instr.body, results, instr.op === "loop" ? [] : results);
+      if (instr.op === "try_table") for (const clause of instr.catches) this.#checkCatch(clause);
       stack.emit([instr.op === "try_table" ? { ...instr, blockType, body } : { op: instr.op, blockType, body }]);
     }
     for (const type of results) stack.push(type);
+  }
+  /** What a catch delivers goes straight to its label: no code can convert it on the way. */
+  #checkCatch({ kind, tagIdx, depth }: TryTableCatch): void {
+    const { types } = this.#module;
+    const payload = tagIdx === undefined ? [] : this.#module.payload(tagIdx);
+    const label = this.#label(depth);
+    const fits = (type: ValType, index: number): boolean =>
+      types.carrier(type).kind === types.carrier(label[index]!).kind;
+    if (kind.endsWith("_ref") || payload.length !== label.length || !payload.every(fits))
+      throw new Error(`linear backend: a ${kind} does not deliver what its label takes`);
   }
   #blockType(type: BlockType): { results: Label; blockType: BlockType } {
     if (type.kind === "type") throw new Error("linear backend: a block has parameters");

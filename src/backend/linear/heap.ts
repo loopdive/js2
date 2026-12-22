@@ -173,10 +173,13 @@ function header(address: number, { offset, storage }: FieldLayout, value: Instr[
   return [get(address), i32(-offset), op("i32.sub"), ...value, ...store({ offset: 0, storage })];
 }
 
-/** Traps unless `[start, start + count)` lies in the sequence. */
+/** Traps for null, and unless `[start, start + count)` lies in the sequence. */
 function checkRange(sequence: number, start: number, count: number, layout: SequenceLayout): Instr[] {
   const wide = op("i64.extend_i32_u");
   return [
+    get(sequence),
+    op("i32.eqz"),
+    trapIf(),
     get(start),
     wide,
     get(count),

@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { ValType } from "../src/wasm/model/instructions.js";
 import { type NeutralInstr, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
+import { createAnyStringType } from "../src/runtime/wasmgc/values/string-layouts.js";
 import type { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import {
   BACKENDS,
@@ -264,6 +265,56 @@ describe("#8405 neutral operations answer and trap alike", () => {
     );
   });
 
+  it("on null where a later operand throws", () => {
+    expectOnBoth(
+      ({ box, values, thrown }) => {
+        // Throws for an even input, else pushes the value.
+        const orThrow = (type: ValType, value: NeutralInstr[]): NeutralInstr => ({
+          op: "if",
+          blockType: { kind: "val", type },
+          then: value,
+          else: [{ op: "value.null" }, { op: "throw", tagIdx: thrown }],
+        });
+        const isOdd: NeutralInstr[] = [INPUT, constant(1), { op: "i32.and" }];
+        const caught = (access: NeutralInstr[]): NeutralInstr[] => [
+          {
+            op: "block",
+            blockType: EMPTY,
+            body: [
+              { op: "try_table", blockType: EMPTY, body: access, catches: [{ kind: "catch_all", depth: 0 }] },
+              constant(1),
+              { op: "return" },
+            ],
+          },
+          constant(7),
+        ];
+        const integer: NeutralInstr[] = [...isOdd, orThrow(I32, [constant(0)])];
+        const value: NeutralInstr[] = [...isOdd, orThrow(VALUE, [{ op: "value.null" }])];
+        const none: NeutralInstr = { op: "object.null", type: values };
+        return {
+          setsField: caught([{ op: "object.null", type: box }, ...integer, { op: "record.set", type: box, field: 0 }]),
+          getsElement: caught([none, ...integer, { op: "sequence.get", type: values }, { op: "drop" }]),
+          setsElement: caught([none, constant(0), ...value, { op: "sequence.set", type: values }]),
+          fills: caught([none, constant(0), { op: "value.null" }, ...integer, { op: "sequence.fill", type: values }]),
+          copies: caught([
+            none,
+            constant(0),
+            none,
+            constant(0),
+            ...integer,
+            { op: "sequence.copy", to: values, from: values },
+          ]),
+        };
+      },
+      Object.fromEntries(
+        ["setsField", "getsElement", "setsElement", "fills", "copies"].map((name) => [
+          name,
+          [7, "trap", 7, "trap", "trap"],
+        ]),
+      ),
+    );
+  });
+
   it("on exceptions", () => {
     expectOnBoth(
       ({ box, thrown }) => {
@@ -319,5 +370,69 @@ describe("#8405 neutral operations answer and trap alike", () => {
       },
       { catches: [100, 1, 100, 3, -1], catchesAll: [0, -100, 2, -100, -100] },
     );
+  });
+
+  it("on a record that has the structure of a string", () => {
+    for (const backend of BACKENDS) {
+      const { read } = run(backend, (tx, module) => {
+        const string = tx.reserveType("string", createAnyStringType()).typeIndex;
+        const tagged = tx.reserveType("tagged", { ...createAnyStringType(), name: "Tagged" }).typeIndex;
+        module.neutral = { recordRoles: new Map([[string, "string"]]) };
+        const read = tx.reserveFunction("read", "read", { params: [I32], results: [I32] });
+        tx.freezeReservations();
+        tx.defineExport("export:read", "read", read);
+        const body: NeutralInstr[] = [
+          INPUT,
+          { op: "record.new", type: tagged },
+          { op: "record.get", type: tagged, field: 0 },
+        ];
+        tx.fillFunction(read, { locals: [], body });
+      });
+      expect(
+        INPUTS.map((n) => read!(n)),
+        backend,
+      ).toEqual(INPUTS);
+    }
+  });
+
+  it("in a program whose only object operation starts a global", () => {
+    for (const backend of BACKENDS) {
+      const { read } = run(backend, (tx) => {
+        const nothing = tx.reserveGlobal("nothing", "nothing", FUNCTION, false);
+        const read = tx.reserveFunction("read", "read", { params: [I32], results: [I32] });
+        tx.freezeReservations();
+        tx.fillGlobal(nothing, [{ op: "function.null" }]);
+        tx.defineExport("export:read", "read", read);
+        tx.fillFunction(read, { locals: [], body: [INPUT] });
+      });
+      expect(read!(3), backend).toBe(3);
+    }
+  });
+});
+
+describe("#8405 the linear backend refuses", () => {
+  it("a caught value that its label takes in another carrier", () => {
+    const build = (tx: PhysicalModuleReservations): void => {
+      const box = tx.reserveType("box", {
+        kind: "struct",
+        name: "box",
+        fields: [{ name: "x", type: I32, mutable: true }],
+      }).typeIndex;
+      tx.reserveTag("boxed", { params: [nullable(box)], results: [] }, { kind: "defined", name: "boxed" });
+      const caught = tx.reserveFunction("caught", "caught", { params: [], results: [OBJECT] });
+      tx.freezeReservations();
+      const body: NeutralInstr[] = [
+        { op: "object.null", type: box },
+        { op: "throw", tagIdx: 0 },
+      ];
+      const attempt: NeutralInstr = {
+        op: "try_table",
+        blockType: EMPTY,
+        body,
+        catches: [{ kind: "catch", tagIdx: 0, depth: 0 }],
+      };
+      tx.fillFunction(caught, { locals: [], body: [attempt, { op: "unreachable" }] });
+    };
+    expect(() => run("linear", build)).toThrow("a catch does not deliver what its label takes");
   });
 });
