@@ -1002,7 +1002,7 @@ function inferredResult(checker: ts.TypeChecker, value: ts.Expression): ts.Type 
 
 /**
  * `node`'s value is its parent's (a parenthesis, a conditional's branch, a comma's result, since #7354 T an
- * operand of `||`/`&&`, which yields one of its operands): the parent's flow counts. A conditional's test has no
+ * operand of `||`/`&&`/`??`, which yields one of its operands): the parent's flow counts. A conditional's test has no
  * contextual type, so skipping it too loses no check.
  */
 function passedOn(node: ts.Expression): boolean {
@@ -1013,7 +1013,8 @@ function passedOn(node: ts.Expression): boolean {
   return (
     (operator === ts.SyntaxKind.CommaToken && parent.right === node) ||
     operator === ts.SyntaxKind.BarBarToken ||
-    operator === ts.SyntaxKind.AmpersandAmpersandToken
+    operator === ts.SyntaxKind.AmpersandAmpersandToken ||
+    operator === ts.SyntaxKind.QuestionQuestionToken
   );
 }
 
