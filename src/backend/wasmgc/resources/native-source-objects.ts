@@ -28,6 +28,7 @@ import {
 } from "../../../shared/contracts/ascii-token-region.js";
 import { GENERATOR_PROTOTYPE_ID, GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
+import { buildJsonQuoteDefinition } from "../../../runtime/wasmgc/values/json-bodies.js";
 import {
   FRESH_RECORD_OPERANDS,
   SHARED_RECORD_INITIALIZER,
@@ -915,6 +916,14 @@ const ROWS = {
         { op: "call", funcIdx: parser! },
       ],
     }),
+  },
+  "js.object.json-quote": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel, flatten }, tx) =>
+      buildJsonQuoteDefinition(
+        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+        flatten.flatten.handle,
+      ),
   },
   "js.object.parse-int": {
     signature: { params: [EXTERNREF, F64], results: [F64] },

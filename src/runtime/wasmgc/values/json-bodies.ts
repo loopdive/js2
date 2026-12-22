@@ -19,12 +19,12 @@
  *   of a valid high+low pair through verbatim
  * - copy all other code units verbatim
  */
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { counterLoopInstrs } from "./emit-idioms.js";
 import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { C_LC_A, hexDigitCodeUnit } from "./string-number-grammar.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
-import { nativeStringBoundsInstrs } from "./string-layouts.js";
+import { nativeStringBoundsInstrs, type NativeStringLayout } from "./string-layouts.js";
 
 /** Module resources the body reads. */
 export interface JsonBodyBindings {
@@ -447,5 +447,27 @@ export function buildJsonQuoteStringDefinition(b: JsonBodyBindings): JsonBodyDef
       { count: 1, type: I32 }, // L_NB
     ],
     body: [...flatStringPreamble(b), ...sizingLoop, ...allocOut, ...fillLoop, ...finalize],
+  };
+}
+
+/**
+ * (#8363) {@link buildJsonQuoteStringDefinition} as the realm's `js.object.json-quote` row: the locals named for the
+ * physical module's encoder, the native string converted to the contract's externref.
+ */
+export function buildJsonQuoteDefinition(
+  { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx }: NativeStringLayout,
+  flattenHandle: number,
+): { locals: LocalDef[]; body: Instr[] } {
+  const { locals, body } = buildJsonQuoteStringDefinition({
+    anyStrTypeIdx,
+    nativeStrTypeIdx,
+    nativeStrDataTypeIdx,
+    flattenHandle,
+  });
+  return {
+    locals: locals
+      .flatMap(({ count, type }) => Array.from({ length: count }, () => type))
+      .map((type, index) => ({ name: `quote${index}`, type })),
+    body: [...body, { op: "extern.convert_any" }],
   };
 }

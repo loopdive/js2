@@ -188,3 +188,16 @@ standalone, 396 files: the 122 above plus `built-ins/JSON`, `built-ins/parseInt`
   #3769, #3518 (compiler boundaries, runtime providers) pass. Eight rows fail on both checkouts: `json.test.ts` (5) and one row of
   #2500 (host imports, gone with #8057), one of `issue-1599.test.ts` (expects a refusal main no longer makes), and
   the reviver row of #7771 (`RuntimeError` instead of a throw).
+
+### Repair (2026-12-22, main `6e0105ee74` merged)
+
+- `carrierKindOf`: main's `js.object.create-null` (#8463) and this issue's two contracts are both kept.
+- Main's #8332 brought its own hex digit pair for Uint8Array (`nibbleOf`, `nibbleChar`). Both are now `hexDigitValue`
+  and `hexDigitCodeUnit`, so the runtime still has one classifier and one emitter. `escape-bodies.ts` uses the
+  instruction idioms that #8332 added to `emit-idioms.ts`.
+- IR path, standalone, run `esc-after5` against `esc-after4` (the head before this merge): of the 396 files 215 pass
+  (209 before), no pass lost. The six new passes are `JSON` files, which this issue does not touch (main's #8363
+  landed `JSON.stringify`). The two ES5 targets pass; the 35 Annex B files are unchanged (25 pass).
+- The 70 base64 and hex files of `built-ins/Uint8Array` in the same run: 66 pass. The other four are the two
+  `ignores-receiver.js` (#8167) and the two `throws-when-target-is-backed-by-immutable-arraybuffer.js` (proposal
+  files, not in #8332's list of 68).
