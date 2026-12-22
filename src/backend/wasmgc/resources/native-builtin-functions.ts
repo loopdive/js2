@@ -395,11 +395,11 @@ const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: Native
  * conversion (§23.2.3: no own @@toPrimitive) or (#8376) its tag (§21.4.4, §22.2.6: no own @@toStringTag) continue on the
  * live prototype chain.
  */
-const ABSENT_SYMBOLS: Readonly<Record<string, number>> = {
-  [TYPED_ARRAY_PROTOTYPE_ID]: symbolIds.toPrimitive,
-  [DATE_PROTOTYPE_ID]: symbolIds.toStringTag,
-  [REGEXP_PROTOTYPE_ID]: symbolIds.toStringTag,
-};
+const ABSENT_SYMBOLS: ReadonlyMap<string, number> = new Map([
+  [TYPED_ARRAY_PROTOTYPE_ID, symbolIds.toPrimitive],
+  [DATE_PROTOTYPE_ID, symbolIds.toStringTag],
+  [REGEXP_PROTOTYPE_ID, symbolIds.toStringTag],
+]);
 /**
  * The known initial shape of a held object the realm materializes partially (`partialObjectShapes`): the initial string
  * keys it does not store, and (#8138) whether it is `whole` (its row lists every own key and it stores each). (#8045) An
@@ -759,12 +759,13 @@ function operands(
     })),
     partialObjectShapes: requirementObjects.flatMap((row, index) => {
       const shape = partialShape(row);
+      const absentSymbolId = ABSENT_SYMBOLS.get(row.id);
       if (!shape) return [];
       return [
         {
           singleton: tx.physicalIndex(pack.objects[index]!.global),
           hiddenKeys: shape.hidden.map((name) => literal(name)),
-          ...(row.id in ABSENT_SYMBOLS ? { absentSymbolId: ABSENT_SYMBOLS[row.id]! } : {}),
+          ...(absentSymbolId === undefined ? {} : { absentSymbolId }),
           ...(shape.whole ? { whole: true as const } : {}),
         },
       ];

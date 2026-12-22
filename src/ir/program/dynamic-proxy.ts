@@ -41,7 +41,7 @@ import {
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { tagOr } from "./dynamic-object-tag.js";
-import { REALM_BRAND } from "./builtin-prototype-keys.js";
+import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
 import { statementIf } from "./dynamic-value-types.js";
 import {
@@ -575,7 +575,7 @@ function proxyTag(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, res
     if (kind === "function") return named("Function", r);
     const array = b.fresh();
     return [
-      ...b.selectorCall("js.object.has-brand", [base], REALM_BRAND.array, array),
+      ...arrayBrandOfKind(b, base, kind)(array),
       b.branch(
         array,
         (s) => named("Array", s),

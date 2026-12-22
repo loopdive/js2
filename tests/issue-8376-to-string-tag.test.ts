@@ -2,7 +2,7 @@
 //
 // #8376 — Object.prototype.toString on the Prepared path in a program that names `Symbol`: the tag is what the
 // object's ordinary [[Get]] reads under @@toStringTag, where that is a String (§20.1.3.6 steps 15-17).
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -106,11 +106,58 @@ it(
 it(
   "ends at the run-time abort for the global object, whose tag is the host's",
   async () => {
-    for (const receiver of ["globalThis", "(function () { return this; })()"]) {
+    for (const receiver of ["globalThis", "this", "(function () { return this; })()"]) {
       const source = `Symbol("s"); Object.prototype.toString.call(${receiver});`;
-      expect(await abortsAtRunTime(source, runnerOptions())).toContain("%GlobalObject%");
+      await abortsAtRunTime(source, runnerOptions(), "Object.prototype.toString of the global object");
     }
   },
+  SLOW,
+);
+
+it(
+  "names the run-time abort where the realm does not hold the tag, also in a program that names the key",
+  async () => {
+    const program = (value: string) =>
+      `var S = Object.prototype.toString, n = typeof Symbol.toStringTag; S.call(${value});`;
+    const iteratorPrototype = "Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()))";
+    await abortsAtRunTime(
+      program(iteratorPrototype),
+      runnerOptions(),
+      "Object.prototype.toString reaching %IteratorPrototype%'s @@toStringTag getter",
+    );
+    const own = `var o = Object.create(${iteratorPrototype});
+Object.defineProperty(o, Symbol.toStringTag, { value: "own" }); r.push(S.call(o), S.call([][Symbol.iterator]()));`;
+    await agrees(own);
+  },
+  SLOW,
+);
+
+// Whoever makes this callable: a revoked proxy's IsArray throws, which `proxyTag` (dynamic-proxy.ts) does not do.
+it(
+  "ends at the run-time abort for a revocable proxy",
+  async () =>
+    abortsAtRunTime(
+      "typeof Symbol; Object.prototype.toString.call(Proxy.revocable([], {}).proxy);",
+      runnerOptions(),
+      "call through a value of a built-in the realm cannot call",
+    ),
+  SLOW,
+);
+
+it(
+  "holds the console's tag as a property a program can read and redefine",
+  async () =>
+    agreesWithNode(
+      `var S = Object.prototype.toString, r = [typeof console.log, S.call(console)];
+var d = Object.getOwnPropertyDescriptor(console, Symbol.toStringTag);
+r.push(d.value, d.writable, d.enumerable, d.configurable);
+Object.defineProperty(console, Symbol.toStringTag, { value: "mine", configurable: true });
+r.push(S.call(console));
+Object.defineProperty(console, Symbol.toStringTag, { value: d.value });
+var out = r.join();`,
+      true,
+      runnerOptions(),
+    ),
   SLOW,
 );
 

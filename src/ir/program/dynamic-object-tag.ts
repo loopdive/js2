@@ -118,16 +118,26 @@ function readTag(
   const base = primitiveBase(bases, kind);
   if (kind === "undefined" || kind === "null" || (!IS_OBJECT[kind] && base === undefined)) return builtin(result);
   const holder = b.fresh();
-  return [
+  const read: Arm = (r) => [
     ...(IS_OBJECT[kind] ? [carried(value, holder)] : b.realmIntrinsic(base!, holder)),
     ...tagOr(
       b,
       instr,
-      (key, r) => [realmCall("js.object.get", [holder, key, value], r)],
-      family ? (r) => [b.text(`[object ${OBJECT_TAG.object}]`, r)] : builtin,
-      result,
+      (key, s) => [realmCall("js.object.get", [holder, key, value], s)],
+      family ? (s) => [b.text(`[object ${OBJECT_TAG.object}]`, s)] : builtin,
+      r,
     ),
   ];
+  if (kind !== "object") return read(result);
+  // By identity alone: an heir may have a tag of its own, which the read finds first.
+  const unheld = [...globalObjectTag(b, program, instr), ...iteratorPrototypeTag(b, program, instr)];
+  return byTaggedObject(
+    b,
+    instr,
+    value,
+    unheld.map(({ id, answer }) => ({ id, answer })),
+    read,
+  )(result);
 }
 
 /** Steps 15-17: the text of the tag `get` reads under @@toStringTag where that is a String, else `builtin`. */
@@ -172,6 +182,64 @@ function functionTag(b: ChainBuilders, instr: IrInstr, value: IrValueId, result:
   ];
 }
 
+/** A realm object with a @@toStringTag of its own, whose tag its heirs have too where it is `inherited`. */
+interface TaggedObject {
+  readonly id: string;
+  readonly inherited?: boolean;
+  readonly answer: Arm;
+}
+
+/** The first of `rows` that `value` is, or inherits from where its tag is inherited, else `otherwise`. */
+const byTaggedObject = (
+  b: ChainBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  rows: readonly TaggedObject[],
+  otherwise: Arm,
+): Arm =>
+  rows.reduceRight(
+    (rest, { id, inherited, answer }) =>
+      (r) => {
+        const [object, same] = [b.fresh(), b.fresh()];
+        const heir: Arm = inherited
+          ? (s) => {
+              const inherits = b.fresh();
+              return [realmCall("js.object.inherits", [value, object], inherits), b.branch(inherits, answer, rest, s)];
+            }
+          : rest;
+        return [
+          ...b.realmIntrinsic(id, object),
+          b.intrinsic(instr, "js.value.strict_eq", [value, object], same),
+          b.branch(same, answer, heir, r),
+        ];
+      },
+    otherwise,
+  );
+
+/** The global object's tag is the host's: the run-time abort. */
+const globalObjectTag = (b: ChainBuilders, program: LegalizationProgram, instr: IrInstr): TaggedObject[] =>
+  program.objects.globalObject
+    ? [
+        {
+          id: GLOBAL_OBJECT_ID,
+          answer: (r) => b.abortText(instr, "Object.prototype.toString of the global object", r),
+        },
+      ]
+    : [];
+
+/** (#8121) §27.1.4.14: %IteratorPrototype%'s @@toStringTag is an accessor the realm does not hold. */
+const iteratorPrototypeTag = (b: ChainBuilders, program: LegalizationProgram, instr: IrInstr): TaggedObject[] =>
+  holdsIteratorPrototype(program)
+    ? [
+        {
+          id: ITERATOR_PROTOTYPE_ID,
+          inherited: true,
+          answer: (r) =>
+            b.abortText(instr, "Object.prototype.toString reaching %IteratorPrototype%'s @@toStringTag getter", r),
+        },
+      ]
+    : [];
+
 /**
  * The tag of an object where no program can name @@toStringTag: the initial own one of a built-in object or of the
  * prototype it inherits from (a realm plain object's is its name, a family primitive's prototype's its kind's, the global
@@ -185,12 +253,7 @@ function initialTag(
   builtin: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const tagged: { id: string; inherited?: boolean; answer: Arm }[] = [];
-  if (program.objects.globalObject)
-    tagged.push({
-      id: GLOBAL_OBJECT_ID,
-      answer: (r) => b.abortText(instr, "Object.prototype.toString of the global object", r),
-    });
+  const tagged = globalObjectTag(b, program, instr);
   for (const { id, family, name } of REALM_OBJECT_ROWS)
     if (holdsFamily(program, family))
       tagged.push({
@@ -219,36 +282,9 @@ function initialTag(
   for (const [family, id, tag] of ITERATOR_TAGS)
     if (holdsFamily(program, family))
       tagged.push({ id, inherited: true, answer: (r) => [b.text(`[object ${tag}]`, r)] });
-  // (#8121) §27.1.4.14: %IteratorPrototype%'s @@toStringTag is an accessor the realm does not hold; checked after the
-  // rows above, whose own tags shadow it on their heirs.
-  if (holdsIteratorPrototype(program))
-    tagged.push({
-      id: ITERATOR_PROTOTYPE_ID,
-      inherited: true,
-      answer: (r) =>
-        b.abortText(instr, "Object.prototype.toString reaching %IteratorPrototype%'s @@toStringTag getter", r),
-    });
-  return tagged.reduceRight(
-    (otherwise, { id, inherited, answer }) =>
-      (r) => {
-        const [object, same] = [b.fresh(), b.fresh()];
-        const heir: Arm = inherited
-          ? (s) => {
-              const inherits = b.fresh();
-              return [
-                realmCall("js.object.inherits", [value, object], inherits),
-                b.branch(inherits, answer, otherwise, s),
-              ];
-            }
-          : otherwise;
-        return [
-          ...b.realmIntrinsic(id, object),
-          b.intrinsic(instr, "js.value.strict_eq", [value, object], same),
-          b.branch(same, answer, heir, r),
-        ];
-      },
-    builtin,
-  )(result);
+  // Last: the rows above have tags that shadow it on their heirs.
+  tagged.push(...iteratorPrototypeTag(b, program, instr));
+  return byTaggedObject(b, instr, value, tagged, builtin)(result);
 }
 
 /**
