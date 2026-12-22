@@ -2416,7 +2416,12 @@ export function makeIrLegacyModuleBindingResolver(
     // shares the IR dynamic carrier. Keep the general heterogeneous refusal
     // for every other home; do not infer storage from the checker type alone.
     const dynamicHome = ownsDynamicHome(declaration, options);
-    if (!dynamicHome && heterogeneousAssignmentRetypesModuleBinding(options.oracle ?? checker, declaration)) {
+    // (#8466) A write to a `const` stores nothing, but widens the slot the ordinary pipeline shares with legacy.
+    if (
+      (mutable || !options.lexicalHome) &&
+      !dynamicHome &&
+      heterogeneousAssignmentRetypesModuleBinding(options.oracle ?? checker, declaration)
+    ) {
       return { kind: "unsupported", declaration, arm: "heterogeneous-assignment-retype" };
     }
 
@@ -2479,8 +2484,7 @@ export function makeIrLegacyModuleBindingResolver(
     // carrier is `externref`, which in FAST mode is not the dynamic carrier; that disagreement is only reportable as
     // a hard Program-ABI invariant, so the arm excludes it by construction.
     //
-    // (#7831) A pipeline that allocates its own globals gives a `let`/`const` in its dynamic home the same carrier. The
-    // ordinary pipeline shares legacy's slots and names no `lexicalHome`, so it is unchanged.
+    // (#7831) So has a `let`/`const` in its dynamic home; the ordinary pipeline, on legacy's slots, names none.
     if (!valueKind && lexical && (isModuleDynamicStorageType(declaredType) || dynamicHome))
       valueKind = { kind: "dynamic" } as const;
     if (!valueKind) return { kind: "unsupported", declaration, arm: "no-value-kind" };

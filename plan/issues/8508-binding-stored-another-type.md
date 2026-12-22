@@ -1,9 +1,10 @@
 ---
 id: 8508
 title: "A binding that a later store gives another type has no storage on the Prepared path"
-status: in-progress
+status: done
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
@@ -11,7 +12,7 @@ task_type: bugfix
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [7354, 7687, 7831, 8049, 8391, 8413, 8503]
+related: [7354, 7687, 7831, 8049, 8391, 8413, 8466, 8503]
 assignee: "ttraenkler/session-e"
 ---
 
@@ -40,7 +41,7 @@ function still ended at the run-time abort. A top-level `const n = o.a` refused 
   boolean, string) asks the question a `var` asks, whether one of its stores may hold the dynamic value or another type
   (`storesDynamic`). The provenance walk behind it now counts the first value as a store. One of any other type, a Map
   (#8413) too, has the dynamic home. `holdsUntypedValue`, a second classifier of the first value with a special case for
-  method calls, goes.
+  method calls, goes. A write to a `const` throws (#8466), so its first value is its only store.
 - `src/ir/modules/module-bindings.ts`: the refusal of a store of another type and the string storage ask the same home.
 - In a function (`src/ir/dynamic/source-dynamic-locals.ts`): `storeRetypes` (#8391) asks its question for a first value of
   any JavaScript type, no longer only a primitive.
@@ -62,8 +63,13 @@ Measured on 2026-12-22 against main 37b130ef64 (which has #8391), comparing the 
 Measured on main 71ede5c91a (which has #8413): 184 small programs with a top-level `const` or `let` and one of 92 kinds of
 first value: 156 agree (122 before).
 
-No program that agreed before differs now. The test262 run before and after and the comparison of the JS-environment output
-are still open.
+No program that agreed before differs now. The JS-environment and standalone output of the ordinary pipeline is
+byte-identical for 263 programs (20d510a86c against 71ede5c91a).
+
+Test262, 1,124 files, 20d510a86c against 71ede5c91a: 613 pass on both sides, none lost, none gained. Only 2 of 652 compared
+programs change in size, so test262 hardly has a retyped binding: the evidence for those is this issue's test, which takes
+every pair of eight kinds of value, and the small programs. Neighbouring tests, 34 files: the same 48 of 1,138 rows fail
+before and after.
 
 Still refused, each for its own cause:
 

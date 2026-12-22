@@ -11,21 +11,38 @@ afterEach(() => vi.restoreAllMocks());
 const SLOW = 900_000;
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions());
 
+const KINDS = ["1", `"s"`, "true", "null", "undefined", "{ a: 2 }", "[3]", "() => 4"];
+/** A `let` per ordered pair of kinds: created with the first, assigned the second, seen after each. */
+const retypes = (omit?: string) =>
+  KINDS.flatMap((first) => KINDS.filter((then) => then !== first).map((then) => [first, then] as const))
+    .filter((pair) => pair.join() !== omit)
+    .map(([first, then], i) => `let v${i} = ${first}; see(v${i}); v${i} = ${then}; see(v${i});`)
+    .join("\n");
+
 it(
-  "a top-level let takes a store of any type, from the program and from a function",
+  "every pair of kinds of value, at the top level and in a function",
+  async () =>
+    // `typeof` of a local that only holds an object literal or null is refused (#8492).
+    agrees(`var t = [];
+function see(v) { t.push(typeof v + ":" + (typeof v === "function" ? v() : v !== null && typeof v === "object" ? [v.a, v[0], v.length] : v)); }
+${retypes()}
+function f() { ${retypes("{ a: 2 },null")} }
+f();
+var out = t.join();`),
+  SLOW,
+);
+
+it(
+  "a top-level let takes a store from a function, a pattern, a loop head and a call",
   async () =>
     agrees(`var O = { a: 1, s: "q", m() { return 3; } }, t = [];
 function see(v) { t.push(typeof v + ":" + (v !== null && typeof v === "object" ? v.a : v)); }
 function early() { return late; }
 try { early(); } catch (e) { see(e instanceof ReferenceError); }
 let late = "x"; late = 1; see(early());
-let a = "x"; a = { a: 1 }; see(a); a = "y"; see(a + 1);
 let b = 1; function setB() { b = "s"; } setB(); see(b);
-let c = true; c = null; see(c); c = O; see(c);
-let d = null; d = { a: 4 }; see(d); let e = undefined; e = 2; see(e);
 let f = 1, g = "x"; [f, g] = [g, f]; see(f); see(g);
 let h = 0; h = O.s; see(h); h = O.m(); see(h); let i = 0; for (i of ["p", "q"]); see(i);
-let j = 1; j = function () { return 8; }; see(j());
 var out = t.join();`),
   SLOW,
 );
@@ -48,28 +65,29 @@ it(
 function see(v) { t.push(typeof v + ":" + (v !== null && typeof v === "object" ? v.a : v)); }
 function one(c) { let v = 0; if (c) v = "s"; return v; }
 function loop() { var v = 1; for (let i = 0; i < 3; i++) { if (i === 1) v = "s" + v; else v = v + 1; } return v; }
-function kinds() { let b = true; see(b); b = 1; see(b); b++; see(b); let o = { a: 1 }; o = 2; see(o);
-  let f = () => 5; see(f()); f = "g"; see(f); let n = 1; n = null; see(n); n = { a: 6 }; see(n); let z = true; z++; see(z); }
-see(one(0)); see(one(1)); see(loop()); kinds();
+function count() { let z = true; z++; return z; }
+see(one(0)); see(one(1)); see(loop()); see(count());
 var out = t.join();`),
   SLOW,
 );
 
 it(
-  "bindings whose stores have one type stay typed",
+  "bindings whose stores have one type stay typed, a const whose write throws too",
   async () => {
     await yieldToRpc();
     const options = { ...runnerOptions(), emitWat: true } as Test262CompileOptions;
     const { wat = "" } = await compile(
       `let nTop = 1; nTop = nTop * 2; nTop++; let bTop = false; bTop = nTop > 2;
+const cTop = 4; let thrown = 0; try { cTop = "x"; } catch (e) { thrown = 1; }
 function f(n) { let nLoc = 0, bLoc = false; for (let i = 0; i < 3; i++) { nLoc = nLoc + i; bLoc = nLoc > 1; } return bLoc ? nLoc : 0; }
-if (f(1) !== 3 || !bTop) throw 1;`,
+if (f(1) !== 3 || !bTop || cTop + thrown !== 5) throw 1;`,
       options,
     );
     const slots = [...wat.matchAll(/\(local \$\$slot_([nb]Loc) (\w+)\)/g)].map(([, name, type]) => `${name}:${type}`);
     expect(slots).toEqual(["nLoc:f64", "bLoc:i32"]);
     expect(wat).toMatch(/\(global \$\S*nTop\S* \(mut f64\)/);
     expect(wat).toMatch(/\(global \$\S*bTop\S* \(mut i32\)/);
+    expect(wat).toMatch(/\(global \$\S*cTop\S* \(mut f64\)/);
   },
   SLOW,
 );
