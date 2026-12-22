@@ -1,10 +1,11 @@
 ---
 id: 8520
 title: "Temporal library: Temporal.PlainDate and durations relative to a date"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 feasibility: medium
@@ -84,6 +85,41 @@ Changed for a second user, not copied:
 - The compiled programs give Node's answers, with no abort body in the library.
 - No size grant. No operation exists twice.
 
+## Results
+
+2026-12-22, on the branch of this issue. In the first column the library's source runs in Node with the test262 harness. The
+test262 runner was not used, and the library was added by hand.
+
+| | Passes in Node, not compiled | Compiled on the Prepared path |
+| --- | --- | --- |
+| the 652 files of `built-ins/Temporal/PlainDate` | 625 | not run |
+| the 540 files of `built-ins/Temporal/Duration` | 478 | not run |
+| the 465 files of `built-ins/Temporal/Instant` | 465 | not run |
+| the program of the issue test, every method, 85 answers | equal to a literal | equal to Node, no abort body |
+
+The pre-push hook compiles the program. The programs of Duration and Instant ran compiled at b14d7f1365, before the last
+change of this issue. Of the 27 PlainDate files that fail in Node, 22 need
+PlainYearMonth or PlainMonthDay and 5 need methods of PlainDateTime or ZonedDateTime. The 62 Duration files need a time zone or
+PlainMonthDay. The planned value check was not run compiled.
+
+Cost, one run on a loaded machine with the compiler of 7dea763bf9: the library up to this type, without a program, takes
+31.1 s of compile CPU and 703,916 bytes. Up to PlainTime it takes 13.9 s and 532,004 bytes. That run was before the fix of the two
+function bodies that aborted.
+
+**Planted faults** (Node, one at a time), after the kinds that the review of #8527 found unnoticed there. Neither the test262
+files nor the program noticed these. The program now has a case for each:
+
+| Fault | Case |
+| --- | --- |
+| a getter does not ask the calendar | all 15 getters with the calendar gregory |
+| `add` or `until` does not ask the calendar | the same calendar |
+| `until` reads the options before it compares the calendars | two calendars, and a Symbol as `largestUnit` |
+| `until` compares equal dates before the calendars or the options | equal dates with two calendars, or with `largestUnit: "hour"` |
+| `relativeTo` does not constrain a property bag | February 31 |
+
+One of them was a fault of the library: two equal dates with the calendar gregory threw a RangeError in `until`, where the
+text returns the empty duration before it asks the calendar (DifferenceTemporalPlainDate, step 5). It is fixed.
+
 ## Where the polyfill differs: rounding to a month that lacks the start day
 
 The rule is in ComputeNudgeWindow and NudgeToCalendarUnit (`sec-temporal-computenudgewindow`,
@@ -100,7 +136,7 @@ the older text, which keeps the first window.
 | library, specification, test262 | 1.0134408602150538 | 1 + 10 hours of the 31 days that follow |
 | polyfill 0.5.1 | 1.014367816091954 | 1 + 10 hours of the 29 days before |
 
-In 1.86 million random calls (Node, 2026-12-22) there are 39 differences, and in all 39 the library moved the window.
+Random calls (Node, 2026-12-22) showed no other kind of difference.
 
 No test262 file expects the polyfill's answer. Of the 652 PlainDate and 540 Duration files, two reach the moved window,
 `Duration/prototype/round/rounding-window.js` and `Duration/prototype/total/rounding-window.js`. They were written for this

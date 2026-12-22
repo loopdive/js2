@@ -84,6 +84,9 @@ r.push(moon.toString({ smallestUnit: "minute", timeZone: "-05:00" }), moon.toStr
 for (var zone of ["utc", "+0130", "2020-01-01T00:00-08:00", "2020-01-01T00:00Z", "12:30[-03:00]", "2020-01-01", "+01:30:00"])
   r.push(attempt(() => moon.toZonedDateTimeISO(zone).timeZoneId));
 r.push(moon.toZonedDateTimeISO("UTC").epochNanoseconds);
+// the options before the difference and before the time zone, and the other methods
+r.push(attempt(() => moon.until(moon, { largestUnit: "day" })), attempt(() => moon.toString({ smallestUnit: "hour", timeZone: 5 })));
+r.push(At.fromEpochNanoseconds(BigInt("-1")).toJSON(), moon.toLocaleString());
 var out = r.join();`;
 
 const ANSWER =
@@ -92,7 +95,8 @@ const ANSWER =
   "2019-12-31T23:59:59.5Z,RangeError,RangeError,RangeError,RangeError,2020-01-01T00:00:00Z,RangeError," +
   "1969-07-21T08:18:03.876543211Z,1969-07-20T15:18:03.87654321Z,RangeError,478731,42,0,-1723434116," +
   "1969-07-21T00:00:00Z,1969-07-20T15:18-05:00,1969-07-20T20:18:03.87Z,UTC,+01:30,-08:00,UTC,-03:00," +
-  "RangeError,RangeError,-14182916123456789";
+  "RangeError,RangeError,-14182916123456789,RangeError,RangeError,1969-12-31T23:59:59.999999999Z," +
+  "1969-07-20T20:18:03.876543211Z";
 
 describe("with the library in front", () => {
   it("answers as the specification says, in node", () => {
