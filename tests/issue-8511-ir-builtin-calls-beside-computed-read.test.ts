@@ -2,7 +2,7 @@
 /**
  * (#8511) A read whose key the compiler does not know (`o[k()]`) may write a built-in's member, so `Math.floor(x)`
  * beside one reads the realm's `Math` and calls what it finds. The realm answers the Math methods this path writes; a
- * built-in it has no algorithm for ends in an abort with a name (#8501).
+ * built-in the program cannot call that way ends in an abort with a name (#8501).
  */
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { MATH_EXTREMA_NAMES } from "../src/shared/contracts/math-extrema.js";
@@ -26,7 +26,7 @@ afterEach(yieldToRpc);
 afterAll(() => vi.restoreAllMocks());
 
 const UNKNOWN_KEY = `var o = { p: 1, q: 2 }, k = function () { return "p"; }; o[k()];\n`;
-const ABORT = "__call_of_a_builtin_the_realm_has_no_algorithm_for";
+const ABORT = "__call_of_a_builtin_this_program_cannot_call_through_a_value";
 
 describe("#8511 a built-in called beside a read with an unknown key", () => {
   it("calls Math.floor in a loop beside the read", () =>
@@ -77,6 +77,17 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
     async (call) => expect(await abortsAtRunTime(`${UNKNOWN_KEY}${call};`)).toBe(ABORT),
   );
 
+  // A limit (#8543): a call through a value answers the built-ins whose names the source spells.
+  it.each([
+    ["called at once", `Math["flo" + "or"](1.5);`],
+    ["passed on", `[1.5].map(Math["ce" + "il"]);`],
+  ])("aborts by name where the source does not spell the method's name: %s", async (_, call) =>
+    expect(await abortsAtRunTime(`${UNKNOWN_KEY}${call}`)).toBe(ABORT),
+  );
+
+  it("calls such a method where the source spells its name elsewhere", () =>
+    agreesWithNode(`${UNKNOWN_KEY}var h = Math.floor; var out = "" + Math["flo" + "or"](1.5);`));
+
   it("marks as exact the Math plans whose body is in the exact library", () => {
     const marked = Object.entries(NUMERIC_MATH_METHODS).flatMap(([name, plan]) => ("library" in plan ? [name] : []));
     const exact = EXACT_MATH_LIBRARY.flatMap((fn) => mathLibraryMember(fn) ?? []);
@@ -92,7 +103,7 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
   });
 });
 
-describe("#8501 the dispatcher's arm for a built-in without an algorithm", () => {
+describe("#8501 the dispatcher's arm for a built-in", () => {
   it.each([
     ["an Array method with a callback", `var k = function (x) { return x; }; [1].findLast(k);`],
     ["another one", `var k = function (x) { return [x]; }; [1].flatMap(k);`],

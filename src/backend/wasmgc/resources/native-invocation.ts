@@ -376,7 +376,7 @@ export function reserveNativeInvocationResources(
       })
     : undefined;
   const builtinAbort = abortsBuiltins
-    ? tx.reserveFunction(key("builtin-abort"), "__call_of_a_builtin_the_realm_has_no_algorithm_for", {
+    ? tx.reserveFunction(key("builtin-abort"), "__call_of_a_builtin_this_program_cannot_call_through_a_value", {
         params: [],
         results: [],
       })

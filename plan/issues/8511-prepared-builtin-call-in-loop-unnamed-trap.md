@@ -14,7 +14,7 @@ area: ir
 language_feature: built-in-functions
 goal: ir-full-coverage
 sprint: current
-related: [7354, 7564, 7566, 8482, 8501]
+related: [7354, 7564, 7566, 8482, 8501, 8543]
 ---
 
 # #8511 — a Math call beside a read with an unknown key traps without a name
@@ -52,7 +52,7 @@ The loop is not needed; one read with a key the compiler does not know is enough
    backend writes in place and the ones marked `library: "exact"`. A test holds the mark equal to `EXACT_MATH_LIBRARY`,
    which the legalization may not import. Porting `sin` (#7896) means one mark. The realm catalog reads the same list.
    A rung for any other method would refuse a program that only holds it as a value, and such programs compile today.
-2. *The abort has a name.* The dispatcher's arm calls `__call_of_a_builtin_the_realm_has_no_algorithm_for`, an empty
+2. *The abort has a name.* The dispatcher's arm calls `__call_of_a_builtin_this_program_cannot_call_through_a_value`, an empty
    function that traps, as the realm's typed arrays and unmodelled rows do. The trap's innermost frame then says what is
    missing. The invocation owner reserves it where a dispatcher can meet a built-in. For that the fact "the realm holds
    built-ins" moves from the fill to the reservation, and `ClosureInvocationFailure` holds the closure root and the
@@ -68,6 +68,9 @@ Math methods, no new branch in the dispatcher.
   have no exact library body yet (#7566). A direct call is refused by name (a few constant inputs are folded); a call through the realm is the named abort.
   `hypot`, `f16round`, `random` and `sumPrecise` have no numeric intrinsic: likewise, refused by name or the named
   abort. A test pins the list of all 18.
+- A method whose name the source does not spell is not callable through a value, though this path can write it:
+  `Math["flo" + "or"](1.5)` and `[1.5].map(Math["ce" + "il"])` are the named abort. With `var h = Math.floor;` anywhere
+  in the program the first one runs. That was so before; #8543 is the plan to lift it. Two rows pin it.
 - `JSON.stringify` and the Array methods without an algorithm now abort by name; they still do not run.
 
 ## Results (2026-12-22, standalone, `prepared-program-required`)
@@ -82,6 +85,15 @@ Main e5731fa4c2 against this change (the source of 8723612340):
 
 The two changed rows hold a built-in as a value beside a dispatcher: `var g = Math.max;` 33,780 to 33,841 bytes (+61) and
 a program of conversions 58,775 to 58,837 (+62). That is the abort's function with its name.
+
+The rows understate the effect on ordinary programs. The review compiled 39 programs with a `print` prelude: all grew,
+most by 60 to 80 bytes. A program with `typeof` of a held `Math.floor` grew by 2,261 (32,550 to 34,811) and one that
+calls 14 held methods in a loop by 4,097, because each held method now has its code there.
+
+Speed, from the same review: a call of a held `Math.max` in a program that holds 14 other Math methods went from 65.7 to
+82.7 ms for 1,000,000 calls, because the callee is compared with one method after the other and `min` and `max` come
+late. That order is the catalog's, which `Object.getOwnPropertyNames(Math)` shows, so it stays. Calls of user functions
+through a value cost the same (270 and 264 ms).
 
 The fix gains no test262 file in these lists. Its use is ordinary code: any program with one read by an unknown key
 could not call `Math.floor`.
