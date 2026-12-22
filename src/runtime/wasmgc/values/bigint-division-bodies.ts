@@ -5,64 +5,57 @@
  * whose operand slots and canonical result these share). The answer is null where the spec throws a RangeError: a
  * zero divisor, a negative exponent.
  */
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import {
   allocate,
   canonicalCarrier,
+  compareLimbsBelow,
+  I32,
+  I64,
+  KERNEL_FLAG,
   limbOrZero,
   multiplyMagnitudes,
   operandMagnitudes,
   operandSlots,
   readOperands,
+  storeAndCarry,
+  subtractInto,
   trimLength,
+  type BigIntKernelDefinition,
   type Magnitude,
 } from "./bigint-arithmetic-bodies.js";
 import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
-import { counterLoopInstrs, i32Const, ifEmpty, localGet, localSet, whileLoopInstrs } from "./emit-idioms.js";
+import { counterLoopInstrs, i32Const, i64Const, ifEmpty, localGet, localSet, whileLoopInstrs } from "./emit-idioms.js";
 
-type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
-
-const I32: ValType = { kind: "i32" };
-const I64: ValType = { kind: "i64" };
-const i64Const = (value: bigint): Instr => ({ op: "i64.const", value });
-const FLAG = 2;
 const NO_ANSWER: Instr[] = [{ op: "ref.null.extern" }, { op: "return" }];
 /** The exponent past which a base other than 0, 1 and -1 has no result this runtime can hold. */
 const MAX_EXPONENT = 1n << 24n;
 
-/**
- * `a / b` (flag 0) or `a % b` (flag 1), truncating toward zero: binary long division of the magnitudes. The
- * remainder `R` takes each bit of `a` from the top; where it reaches `b`, `b` is taken off and the quotient gets the
- * bit. The quotient's sign is the signs' difference, the remainder's is the dividend's.
- */
-export function buildBigIntQuotientDefinition(types: BigIntCarrierTypes): Definition {
+const quotientSlots = (types: BigIntCarrierTypes) => {
   const limbs: ValType = { kind: "ref_null", typeIdx: types.limbs };
-  const { at, locals } = operandSlots(types, {
+  return operandSlots(types, {
     Q: { name: "q", type: limbs },
     R: { name: "r", type: limbs },
+    LEN_R: { name: "lenR", type: I32 },
     BIT: { name: "bit", type: I32 },
-    J: { name: "j", type: I32 },
-    REACHED: { name: "reached", type: I32 },
+    I: { name: "i", type: I32 },
+    ORDER: { name: "order", type: I32 },
     CARRY: { name: "carry", type: I64 },
   });
-  const { a, b } = operandMagnitudes(at);
-  const limb = (array: number, index: Instr[]): Instr[] => [
-    localGet(array),
-    ...index,
-    { op: "array.get", typeIdx: types.limbs },
-  ];
-  const setLimb = (array: number, index: Instr[], value: Instr[]): Instr[] => [
-    localGet(array),
-    ...index,
-    ...value,
-    { op: "array.set", typeIdx: types.limbs },
-  ];
+};
+
+/**
+ * The long division's step at bit `BIT` of `a`: `R = (R << 1) | that bit`, and where `R` reaches `b`, `b` is taken
+ * off it and the quotient gets the bit. `R` is one limb longer than `b`, which holds it before the subtraction.
+ */
+function divisionStep(types: BigIntCarrierTypes, at: ReturnType<typeof quotientSlots>["at"]): Instr[] {
+  const b = operandMagnitudes(at).b;
+  const r: Magnitude = { limbs: at.R, length: at.LEN_R };
   const word: Instr[] = [localGet(at.BIT), i32Const(5), { op: "i32.shr_u" }];
   const within: Instr[] = [localGet(at.BIT), i32Const(31), { op: "i32.and" }];
-  const remainderLength: Instr[] = [localGet(at.LEN_B), i32Const(1), { op: "i32.add" }];
-  /** `R = (R << 1) | bit BIT of a`. */
-  const shiftIn: Instr[] = [
-    ...limb(at.MAG_A, word),
+  const limb = (array: number): Instr[] => [localGet(array), ...word, { op: "array.get", typeIdx: types.limbs }];
+  return [
+    ...limb(at.MAG_A),
     ...within,
     { op: "i32.shr_u" },
     i32Const(1),
@@ -70,85 +63,49 @@ export function buildBigIntQuotientDefinition(types: BigIntCarrierTypes): Defini
     { op: "i64.extend_i32_u" },
     localSet(at.CARRY),
     i32Const(0),
-    localSet(at.J),
+    localSet(at.I),
     ...counterLoopInstrs({
-      i: at.J,
-      bound: remainderLength,
+      i: at.I,
+      bound: [localGet(at.LEN_R)],
       body: [
-        ...limb(at.R, [localGet(at.J)]),
-        { op: "i64.extend_i32_u" },
+        ...limbOrZero(types, r, [localGet(at.I)]),
         i64Const(1n),
         { op: "i64.shl" },
         localGet(at.CARRY),
         { op: "i64.or" },
         localSet(at.T),
-        ...setLimb(at.R, [localGet(at.J)], [localGet(at.T), { op: "i32.wrap_i64" }]),
-        localGet(at.T),
-        i64Const(32n),
-        { op: "i64.shr_u" },
-        localSet(at.CARRY),
+        ...storeAndCarry(types, at, at.R, [localGet(at.I)]),
       ],
     }),
-  ];
-  /** `REACHED = R >= b`, from the top limb down to the first that differs. */
-  const compare: Instr[] = [
-    i32Const(1),
-    localSet(at.REACHED),
-    ...remainderLength,
-    localSet(at.J),
-    ...whileLoopInstrs([
-      localGet(at.J),
-      { op: "i32.eqz" },
-      { op: "br_if", depth: 1 },
-      localGet(at.J),
+    ...compareLimbsBelow(types, [localGet(at.LEN_R)], r, b, at.I, at.ORDER),
+    localGet(at.ORDER),
+    i32Const(0),
+    { op: "i32.ge_s" },
+    ifEmpty([
+      ...subtractInto(types, at, at.R, [localGet(at.LEN_R)], r, b),
+      localGet(at.Q),
+      ...word,
+      ...limb(at.Q),
       i32Const(1),
-      { op: "i32.sub" },
-      localSet(at.J),
-      ...limb(at.R, [localGet(at.J)]),
-      { op: "i64.extend_i32_u" },
-      localSet(at.T),
-      localGet(at.T),
-      ...limbOrZero(types, b, [localGet(at.J)]),
-      { op: "i64.ne" },
-      ifEmpty([
-        localGet(at.T),
-        ...limbOrZero(types, b, [localGet(at.J)]),
-        { op: "i64.gt_u" },
-        localSet(at.REACHED),
-        { op: "br", depth: 2 },
-      ]),
+      ...within,
+      { op: "i32.shl" },
+      { op: "i32.or" },
+      { op: "array.set", typeIdx: types.limbs },
     ]),
   ];
-  /** `R -= b`, and bit BIT of the quotient. */
-  const take: Instr[] = [
-    i64Const(0n),
-    localSet(at.CARRY),
-    i32Const(0),
-    localSet(at.J),
-    ...counterLoopInstrs({
-      i: at.J,
-      bound: remainderLength,
-      body: [
-        ...limb(at.R, [localGet(at.J)]),
-        { op: "i64.extend_i32_u" },
-        ...limbOrZero(types, b, [localGet(at.J)]),
-        { op: "i64.sub" },
-        localGet(at.CARRY),
-        { op: "i64.sub" },
-        localSet(at.T),
-        ...setLimb(at.R, [localGet(at.J)], [localGet(at.T), { op: "i32.wrap_i64" }]),
-        localGet(at.T),
-        i64Const(63n),
-        { op: "i64.shr_u" },
-        localSet(at.CARRY),
-      ],
-    }),
-    ...setLimb(at.Q, word, [...limb(at.Q, word), i32Const(1), ...within, { op: "i32.shl" }, { op: "i32.or" }]),
-  ];
-  const answer = (array: number, length: Instr[], negative: Instr[]): Instr[] => [
+}
+
+/**
+ * `a / b` (flag 0) or `a % b` (flag 1), truncating toward zero: binary long division of the magnitudes, a
+ * {@link divisionStep} for each bit of `a` from the top. The quotient's sign is the signs' difference, the
+ * remainder's is the dividend's.
+ */
+export function buildBigIntQuotientDefinition(types: BigIntCarrierTypes): BigIntKernelDefinition {
+  const { at, locals } = quotientSlots(types);
+  const answer = (array: number, length: number, negative: Instr[]): Instr[] => [
     localGet(array),
     localSet(at.OUT),
-    ...length,
+    localGet(length),
     localSet(at.N),
     ...negative,
     localSet(at.NEG),
@@ -163,7 +120,11 @@ export function buildBigIntQuotientDefinition(types: BigIntCarrierTypes): Defini
       localGet(at.LEN_A),
       { op: "array.new_default", typeIdx: types.limbs },
       localSet(at.Q),
-      ...remainderLength,
+      localGet(at.LEN_B),
+      i32Const(1),
+      { op: "i32.add" },
+      localSet(at.LEN_R),
+      localGet(at.LEN_R),
       { op: "array.new_default", typeIdx: types.limbs },
       localSet(at.R),
       localGet(at.LEN_A),
@@ -178,15 +139,12 @@ export function buildBigIntQuotientDefinition(types: BigIntCarrierTypes): Defini
         i32Const(1),
         { op: "i32.sub" },
         localSet(at.BIT),
-        ...shiftIn,
-        ...compare,
-        localGet(at.REACHED),
-        ifEmpty(take),
+        ...divisionStep(types, at),
       ]),
-      localGet(FLAG),
+      localGet(KERNEL_FLAG),
       ifEmpty(
-        answer(at.R, remainderLength, [localGet(at.NEG_A)]),
-        answer(at.Q, [localGet(at.LEN_A)], [localGet(at.NEG_A), localGet(at.NEG_B), { op: "i32.xor" }]),
+        answer(at.R, at.LEN_R, [localGet(at.NEG_A)]),
+        answer(at.Q, at.LEN_A, [localGet(at.NEG_A), localGet(at.NEG_B), { op: "i32.xor" }]),
       ),
       ...canonicalCarrier(types, at),
     ],
@@ -198,7 +156,7 @@ export function buildBigIntQuotientDefinition(types: BigIntCarrierTypes): Defini
  * or -1 has a result at any exponent, which then counts only by its parity; any other base past
  * {@link MAX_EXPONENT} traps, as no memory holds the result.
  */
-export function buildBigIntPowerDefinition(types: BigIntCarrierTypes): Definition {
+export function buildBigIntPowerDefinition(types: BigIntCarrierTypes): BigIntKernelDefinition {
   const limbs: ValType = { kind: "ref_null", typeIdx: types.limbs };
   const { at, locals } = operandSlots(types, {
     X: { name: "x", type: limbs },

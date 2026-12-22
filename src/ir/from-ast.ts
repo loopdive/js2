@@ -411,6 +411,7 @@ import {
 } from "./strings/char-read-loop.js";
 import {
   computeI32PureNames,
+  computesWithBigInt,
   type I32PureNames,
   isI32PureExprIR,
   isIrBitwiseOperatorToken,
@@ -3629,13 +3630,23 @@ const IR_I64: IrType = irVal({ kind: "i64" });
  */
 const IR_BOOL: IrType = irBool();
 
-/** (#8049) A local in the dynamic carrier (`widensLocalToDynamic`) is never an i32-pure name. */
+/** (#8049) A local in the dynamic carrier (`widensLocalToDynamic`), or (#8377) typed as a BigInt, is never an i32-pure name. */
 function i32PureNamesOf(
   fn: ts.FunctionLikeDeclaration,
   resolver: IrFromAstResolver | undefined,
   widenedStringLocals?: ReadonlySet<string>,
 ): I32PureNames {
-  return computeI32PureNames(fn, (d) => widensLocalToDynamic(d, resolver, widenedStringLocals));
+  return computeI32PureNames(
+    fn,
+    (d) =>
+      widensLocalToDynamic(d, resolver, widenedStringLocals) ||
+      (ts.isIdentifier(d.name) && resolver?.isBigIntOperand?.(d.name) === true),
+  );
+}
+
+/** `isI32PureExprIR` of this function: its proven names and character reads, and the checker's BigInt operands. */
+function isI32Pure(e: ts.Expression, cx: LowerCtx): boolean {
+  return isI32PureExprIR(e, cx.i32PureNames, cx.provenCharReads, cx.resolver?.isBigIntOperand);
 }
 
 /** `cx`-bound "is this name an i32-promoted slot right now?" predicate. */
@@ -3669,7 +3680,7 @@ function lowerNarrowedI32Element(value: ts.Expression, cx: LowerCtx): IrValueId 
  * REGRESS an expression #3758 already handles.
  */
 function isFusedI32Lowerable(e: ts.Expression, cx: LowerCtx): boolean {
-  return isWrapI32Lowerable(e, promotedI32Probe(cx)) || isI32PureExprIR(e, cx.i32PureNames, cx.provenCharReads);
+  return isWrapI32Lowerable(e, promotedI32Probe(cx)) || isI32Pure(e, cx);
 }
 
 /** Invariant R — read a promoted slot and widen to the f64 every consumer expects. */
@@ -3766,7 +3777,7 @@ function lowerAsI32(expr: ts.Expression, cx: LowerCtx, mode: "canon" | "wrap"): 
   // `i32.sub`/guarded-`i32.mul` and narrows genuine leaves with the cheap
   // `i32.trunc_sat_f64_s`. Checked BEFORE the generic lowering below so a
   // mixed promoted/pure subtree never degrades to the full ToInt32 dance.
-  if (isI32PureExprIR(inner, cx.i32PureNames, cx.provenCharReads)) return emitI32PureExpr(inner, cx);
+  if (isI32Pure(inner, cx)) return emitI32PureExpr(inner, cx);
 
   // Comparisons (and anything else the predicates admit) already lower to i32
   // through the ordinary path — take it and assert the representation.
@@ -3904,6 +3915,8 @@ function lowerPromotedI32CompoundAssignment(
 function tryLowerFusedI32Binary(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: LowerCtx): IrValueId | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => tryLowerFusedI32Binary(expr, op, cx));
+  // (#8377) No arm below computes a BigInt: its operators answer on the carrier (`dynamic/bigint-operators.ts`).
+  if (computesWithBigInt(expr, cx.resolver?.isBigIntOperand)) return null;
   const promoted = promotedI32Probe(cx);
 
   // (0) `x | 0` / `x ^ 0` is the identity on the ToInt32 bit pattern, so the
@@ -6746,8 +6759,7 @@ function lowerElementIndex(
       oracle && ((inner) => constBindingNumber(inner, oracle)),
     ),
   );
-  const integral =
-    proven || staticIndex || isI32PureExprIR(access.argumentExpression, cx.i32PureNames, cx.provenCharReads);
+  const integral = proven || staticIndex || isI32Pure(access.argumentExpression, cx);
   return { index: emitVecIndex(key, integral, cx), proven, staticIndex };
 }
 
@@ -14899,10 +14911,7 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   // NEVER uses `i32.trunc_sat_f64_s` as a substitute for arithmetic
   // (that was the exact bug that made a prior version of this fast path
   // unsound; see #3745's revert history).
-  const i32PureBitwiseOperands =
-    isIrBitwiseOperatorToken(op) &&
-    isI32PureExprIR(expr.left, cx.i32PureNames, cx.provenCharReads) &&
-    isI32PureExprIR(expr.right, cx.i32PureNames, cx.provenCharReads);
+  const i32PureBitwiseOperands = isIrBitwiseOperatorToken(op) && isI32Pure(expr.left, cx) && isI32Pure(expr.right, cx);
   const [lhs, rhs] = lowerBinaryOperands(expr, op, i32PureBitwiseOperands, additive.proofs, nullCompare, cx);
   const lt = typeOfValue(lhs, cx);
   const rt = typeOfValue(rhs, cx);
@@ -15496,7 +15505,7 @@ function emitExactNumericExponentiation(
   right: ts.Expression,
   cx: LowerCtx,
 ): IrValueId {
-  // (#7354 D1) No dynamic `**`: the selector never claims a dynamic operand.
+  // (#7354 D1, #8377) A dynamic `**` computes on the BigInt route only: the selector claims no other dynamic operand.
   if (cx.builder.typeOf(lhs).kind === "dynamic" || cx.builder.typeOf(rhs).kind === "dynamic") {
     const carried = lowerBigIntCarryingBinary(
       cx,

@@ -9,14 +9,13 @@
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { compareMagnitudes, readMagnitude, trimLength, type Magnitude } from "./bigint-arithmetic-bodies.js";
 import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
-import { f64Const, i32Const, ifEmpty, localGet, localSet, localSlotTable } from "./emit-idioms.js";
+import { f64Const, i32Const, i64Const, ifEmpty, localGet, localSet, localSlotTable } from "./emit-idioms.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
 
 const I32: ValType = { kind: "i32" };
 const I64: ValType = { kind: "i64" };
 const F64: ValType = { kind: "f64" };
-const i64Const = (value: bigint): Instr => ({ op: "i64.const", value });
 const answer = (value: Instr[]): Instr[] => [...value, { op: "return" }];
 const X = 1;
 

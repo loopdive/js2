@@ -67,6 +67,7 @@ export const localGet = (index: number): Instr => ({ op: "local.get", index });
 export const localSet = (index: number): Instr => ({ op: "local.set", index });
 export const localTee = (index: number): Instr => ({ op: "local.tee", index });
 export const i32Const = (value: number): Instr => ({ op: "i32.const", value });
+export const i64Const = (value: bigint): Instr => ({ op: "i64.const", value });
 export const f64Const = (value: number): Instr => ({ op: "f64.const", value });
 
 /**

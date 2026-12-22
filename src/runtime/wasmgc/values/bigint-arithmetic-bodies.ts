@@ -14,6 +14,7 @@ import { WIDE_FIELD_MAG, WIDE_FIELD_SIGN } from "./bigint-carrier-layouts.js";
 import {
   counterLoopInstrs,
   i32Const,
+  i64Const,
   ifEmpty,
   localGet,
   localSet,
@@ -21,9 +22,8 @@ import {
   whileLoopInstrs,
 } from "./emit-idioms.js";
 
-const I32: ValType = { kind: "i32" };
-const I64: ValType = { kind: "i64" };
-const i64Const = (value: bigint): Instr => ({ op: "i64.const", value });
+export const I32: ValType = { kind: "i32" };
+export const I64: ValType = { kind: "i64" };
 
 /** A magnitude held in locals: its limbs (least significant first) and how many of them are significant. */
 export interface Magnitude {
@@ -131,7 +131,52 @@ export function readMagnitude(
   ];
 }
 
-/** The ordering of two magnitudes into `result`: -1, 0 or 1. `index` is an i32 local. */
+/** `result = x > y ? 1 : -1` for unsigned `type` values `x != y`. */
+const order = (type: "i32" | "i64", x: Instr[], y: Instr[], result: number): Instr[] => [
+  i32Const(1),
+  i32Const(-1),
+  ...x,
+  ...y,
+  { op: `${type}.gt_u` },
+  { op: "select" },
+  localSet(result),
+];
+
+/**
+ * The ordering of the limbs of `x` and `y` below `top`, from the highest down to the first that differs, into
+ * `result`: -1, 0 or 1. `index` is an i32 local; a limb past a magnitude's length reads as 0.
+ */
+export function compareLimbsBelow(
+  types: BigIntCarrierTypes,
+  top: Instr[],
+  x: Magnitude,
+  y: Magnitude,
+  index: number,
+  result: number,
+): Instr[] {
+  const limb = (magnitude: Magnitude): Instr[] => limbOrZero(types, magnitude, [localGet(index)]);
+  return [
+    i32Const(0),
+    localSet(result),
+    ...top,
+    localSet(index),
+    ...whileLoopInstrs([
+      localGet(index),
+      { op: "i32.eqz" },
+      { op: "br_if", depth: 1 },
+      localGet(index),
+      i32Const(1),
+      { op: "i32.sub" },
+      localSet(index),
+      ...limb(x),
+      ...limb(y),
+      { op: "i64.ne" },
+      ifEmpty([...order("i64", limb(x), limb(y), result), { op: "br", depth: 2 }]),
+    ]),
+  ];
+}
+
+/** The ordering of two trimmed magnitudes into `result`: -1, 0 or 1. `index` is an i32 local. */
 export function compareMagnitudes(
   types: BigIntCarrierTypes,
   a: Magnitude,
@@ -139,44 +184,14 @@ export function compareMagnitudes(
   index: number,
   result: number,
 ): Instr[] {
-  const limb = (magnitude: Magnitude): Instr[] => [
-    localGet(magnitude.limbs),
-    localGet(index),
-    { op: "array.get", typeIdx: types.limbs },
-  ];
-  /** `result = x > y ? 1 : -1` for unsigned `x != y`. */
-  const order = (x: Instr[], y: Instr[]): Instr[] => [
-    i32Const(1),
-    i32Const(-1),
-    ...x,
-    ...y,
-    { op: "i32.gt_u" },
-    { op: "select" },
-    localSet(result),
-  ];
   return [
-    i32Const(0),
-    localSet(result),
     localGet(a.length),
     localGet(b.length),
     { op: "i32.ne" },
-    ifEmpty(order([localGet(a.length)], [localGet(b.length)]), [
-      localGet(a.length),
-      localSet(index),
-      ...whileLoopInstrs([
-        localGet(index),
-        { op: "i32.eqz" },
-        { op: "br_if", depth: 1 },
-        localGet(index),
-        i32Const(1),
-        { op: "i32.sub" },
-        localSet(index),
-        ...limb(a),
-        ...limb(b),
-        { op: "i32.ne" },
-        ifEmpty([...order(limb(a), limb(b)), { op: "br", depth: 2 }]),
-      ]),
-    ]),
+    ifEmpty(
+      order("i32", [localGet(a.length)], [localGet(b.length)], result),
+      compareLimbsBelow(types, [localGet(a.length)], a, b, index, result),
+    ),
   ];
 }
 
@@ -245,12 +260,10 @@ const arithmeticSlots = (types: BigIntCarrierTypes) =>
     ORDER: { name: "order", type: I32 },
     CARRY: { name: "carry", type: I64 },
   });
+/** The locals of a carry or borrow loop: its counter, and `T` and `CARRY` of {@link storeAndCarry}. */
+export type CarryLoopSlots = Pick<OperandSlots, "T"> & { readonly I: number; readonly CARRY: number };
 /** The loop locals the magnitude operations below use, beside the result's. */
-export type MagnitudeLoopSlots = Pick<OperandSlots, "OUT" | "N" | "T"> & {
-  readonly I: number;
-  readonly J: number;
-  readonly CARRY: number;
-};
+export type MagnitudeLoopSlots = Pick<OperandSlots, "OUT" | "N"> & CarryLoopSlots & { readonly J: number };
 
 /** `OUT = new limbs[N]`, with `N` computed by `length`. */
 export function allocate(types: BigIntCarrierTypes, at: Pick<OperandSlots, "OUT" | "N">, length: Instr[]): Instr[] {
@@ -263,16 +276,25 @@ export function allocate(types: BigIntCarrierTypes, at: Pick<OperandSlots, "OUT"
   ];
 }
 
-/** `OUT[index] = low 32 bits of T; CARRY = T >> 32` (logical). */
-function storeAndCarry(types: BigIntCarrierTypes, at: MagnitudeLoopSlots, index: Instr[]): Instr[] {
+/**
+ * `target[index] = low 32 bits of T; CARRY = T >> 32` (logical), a sum's carry. With `borrow`, `CARRY` is the
+ * sign bit of `T` instead: the borrow of a difference.
+ */
+export function storeAndCarry(
+  types: BigIntCarrierTypes,
+  at: Pick<CarryLoopSlots, "T" | "CARRY">,
+  target: number,
+  index: Instr[],
+  borrow = false,
+): Instr[] {
   return [
-    localGet(at.OUT),
+    localGet(target),
     ...index,
     localGet(at.T),
     { op: "i32.wrap_i64" },
     { op: "array.set", typeIdx: types.limbs },
     localGet(at.T),
-    i64Const(32n),
+    i64Const(borrow ? 63n : 32n),
     { op: "i64.shr_u" },
     localSet(at.CARRY),
   ];
@@ -304,23 +326,29 @@ function addMagnitudes(types: BigIntCarrierTypes, at: MagnitudeLoopSlots, x: Mag
         localGet(at.CARRY),
         { op: "i64.add" },
         localSet(at.T),
-        ...storeAndCarry(types, at, [localGet(at.I)]),
+        ...storeAndCarry(types, at, at.OUT, [localGet(at.I)]),
       ],
     }),
   ];
 }
 
-/** `OUT = x - y` for `x >= y`, as long as `x`. The borrow is the difference's sign bit. */
-function subtractMagnitudes(types: BigIntCarrierTypes, at: MagnitudeLoopSlots, x: Magnitude, y: Magnitude): Instr[] {
+/** `target[0..length) = x - y` for `x >= y`; `target` may be `x`'s own limbs. */
+export function subtractInto(
+  types: BigIntCarrierTypes,
+  at: CarryLoopSlots,
+  target: number,
+  length: Instr[],
+  x: Magnitude,
+  y: Magnitude,
+): Instr[] {
   return [
-    ...allocate(types, at, [localGet(x.length)]),
     i64Const(0n),
     localSet(at.CARRY),
     i32Const(0),
     localSet(at.I),
     ...counterLoopInstrs({
       i: at.I,
-      bound: [localGet(at.N)],
+      bound: length,
       body: [
         ...limbOrZero(types, x, [localGet(at.I)]),
         ...limbOrZero(types, y, [localGet(at.I)]),
@@ -328,18 +356,15 @@ function subtractMagnitudes(types: BigIntCarrierTypes, at: MagnitudeLoopSlots, x
         localGet(at.CARRY),
         { op: "i64.sub" },
         localSet(at.T),
-        localGet(at.OUT),
-        localGet(at.I),
-        localGet(at.T),
-        { op: "i32.wrap_i64" },
-        { op: "array.set", typeIdx: types.limbs },
-        localGet(at.T),
-        i64Const(63n),
-        { op: "i64.shr_u" },
-        localSet(at.CARRY),
+        ...storeAndCarry(types, at, target, [localGet(at.I)], true),
       ],
     }),
   ];
+}
+
+/** `OUT = x - y` for `x >= y`, as long as `x`. */
+function subtractMagnitudes(types: BigIntCarrierTypes, at: MagnitudeLoopSlots, x: Magnitude, y: Magnitude): Instr[] {
+  return [...allocate(types, at, [localGet(x.length)]), ...subtractInto(types, at, at.OUT, [localGet(at.N)], x, y)];
 }
 
 /** `OUT = x * y`, schoolbook: a limb product plus two limbs never exceeds 64 bits. */
@@ -383,7 +408,7 @@ export function multiplyMagnitudes(
             localGet(at.CARRY),
             { op: "i64.add" },
             localSet(at.T),
-            ...storeAndCarry(types, at, position),
+            ...storeAndCarry(types, at, at.OUT, position),
           ],
         }),
         localGet(at.OUT),
@@ -468,7 +493,12 @@ export function canonicalCarrier(types: BigIntCarrierTypes, at: OperandSlots): I
   ];
 }
 
-/** An operation the arithmetic function hands to a function of its own, `(anyref a, anyref b, i32 flag) -> externref`. */
+/** A function the arithmetic function hands an operation to: `(anyref a, anyref b, i32 flag) -> externref`. */
+export type BigIntKernelDefinition = { readonly locals: LocalDef[]; readonly body: Instr[] };
+/** The kernel's `flag` parameter, which picks one of its operations. */
+export const KERNEL_FLAG = 2;
+
+/** An operation the arithmetic function hands to a kernel. */
 export interface BigIntArithmeticDelegate {
   readonly operation: BigIntArithmetic;
   readonly handle: FuncHandle;

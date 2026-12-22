@@ -83,9 +83,11 @@ export function lowerBigIntCarryingBinary(
   return host.builder.emitCall(irRuntimeFuncRef(operator.helper), [l, r], type);
 }
 
-const PREFIX_OPERATORS: Partial<Record<ts.SyntaxKind, keyof typeof UNARY_NUMERIC_OPERATORS>> = {
+const PREFIX_OPERATORS: Partial<Record<ts.SyntaxKind, "negate" | "complement">> = {
   [ts.SyntaxKind.MinusToken]: "negate",
   [ts.SyntaxKind.TildeToken]: "complement",
+};
+const UPDATE_OPERATORS: Partial<Record<ts.SyntaxKind, "increment" | "decrement">> = {
   [ts.SyntaxKind.PlusPlusToken]: "increment",
   [ts.SyntaxKind.MinusMinusToken]: "decrement",
 };
@@ -108,8 +110,8 @@ export function lowerBigIntCarryingPrefix(
   host: FunctionObjectLoweringHost,
 ): IrValueId | null {
   const operator = PREFIX_OPERATORS[expr.operator];
-  if (operator === undefined || operator === "increment" || operator === "decrement") return null;
-  if (host.builder.typeOf(value).kind !== "dynamic" || !takesBigIntRoute(cx, expr.operator, expr.operand)) return null;
+  if (operator === undefined || host.builder.typeOf(value).kind !== "dynamic") return null;
+  if (!takesBigIntRoute(cx, expr.operator, expr.operand)) return null;
   return unaryNumeric(operator, value, host);
 }
 
@@ -124,8 +126,9 @@ export function lowerBigIntCarryingUpdate(
   current: IrValueId,
   host: FunctionObjectLoweringHost,
 ): { readonly old: IrValueId; readonly updated: IrValueId; readonly stored: IrValueId } | null {
-  if (!takesBigIntRoute(cx, token, operand)) return null;
+  const step = UPDATE_OPERATORS[token];
+  if (step === undefined || !takesBigIntRoute(cx, token, operand)) return null;
   const old = unaryNumeric("numeric", current, host);
-  const updated = unaryNumeric(PREFIX_OPERATORS[token] as "increment" | "decrement", old, host);
+  const updated = unaryNumeric(step, old, host);
   return { old, updated, stored: updated };
 }

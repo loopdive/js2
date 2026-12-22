@@ -151,13 +151,36 @@ function isSignedBoundedBitwiseOpKind(k: ts.SyntaxKind): boolean {
   );
 }
 
+/** Whether an expression may evaluate to a BigInt; none can where the lane has no BigInt value. */
+export type MayBeBigInt = (e: ts.Expression) => boolean;
+
+/** Whether `e`, or an expression it is computed from (this function's own, not a nested one's), may be a BigInt. */
+export function computesWithBigInt(e: ts.Node, mayBeBigInt: MayBeBigInt | undefined): boolean {
+  if (mayBeBigInt === undefined || FUNCTION_SCOPE_KINDS(e)) return false;
+  if (ts.isExpression(e) && mayBeBigInt(e)) return true;
+  let found = false;
+  forEachChild(e, (child) => {
+    found ||= computesWithBigInt(child, mayBeBigInt);
+  });
+  return found;
+}
+
 /**
  * True iff `e`, when evaluated, is provably computable via genuine native
  * i32 arithmetic with NO ToInt32 dance anywhere in the subtree — safe to
  * hand to `emitI32PureExpr` (in `ir/from-ast.ts`). See this module's header
  * comment for the wrap-vs-saturate soundness argument.
+ * (#8377) The bitwise leaf holds for Numbers only: over BigInts the operator
+ * answers a BigInt of any size, so `mayBeBigInt` vetoes it. (The names exclude
+ * a BigInt local where they are computed.)
  */
-export function isI32PureExprIR(e: ts.Expression, names: I32PureNames, charReads?: ProvenCharReads): boolean {
+export function isI32PureExprIR(
+  e: ts.Expression,
+  names: I32PureNames,
+  charReads?: ProvenCharReads,
+  mayBeBigInt?: MayBeBigInt,
+): boolean {
+  const pure = (operand: ts.Expression): boolean => isI32PureExprIR(operand, names, charReads, mayBeBigInt);
   const inner = peel(e);
   if (ts.isIdentifier(inner)) return names.has(inner.text);
   if (ts.isNumericLiteral(inner)) {
@@ -176,17 +199,10 @@ export function isI32PureExprIR(e: ts.Expression, names: I32PureNames, charReads
   // its correct computation is independently handled (unchanged) by the
   // existing bitwise lowering, so no recursion into ITS operands is needed
   // here to establish that ITS result is a safe leaf.
-  if (isSignedBoundedBitwiseOpKind(k)) return true;
-  if (k === ts.SyntaxKind.PlusToken || k === ts.SyntaxKind.MinusToken) {
-    return isI32PureExprIR(inner.left, names, charReads) && isI32PureExprIR(inner.right, names, charReads);
-  }
-  if (k === ts.SyntaxKind.AsteriskToken) {
-    return (
-      isI32PureExprIR(inner.left, names, charReads) &&
-      isI32PureExprIR(inner.right, names, charReads) &&
-      isI32MulSafe(inner.left, inner.right)
-    );
-  }
+  if (isSignedBoundedBitwiseOpKind(k)) return !computesWithBigInt(inner, mayBeBigInt);
+  if (k === ts.SyntaxKind.PlusToken || k === ts.SyntaxKind.MinusToken) return pure(inner.left) && pure(inner.right);
+  if (k === ts.SyntaxKind.AsteriskToken)
+    return pure(inner.left) && pure(inner.right) && isI32MulSafe(inner.left, inner.right);
   return false;
 }
 

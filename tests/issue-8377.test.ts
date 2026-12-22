@@ -120,3 +120,46 @@ describe("#8377 — BigInt updates and compound assignments", () => {
     ["a compound division by zero", thrown("var x = 1n; x /= 0n", "RangeError"), ["RangeError", "TypeError"]],
   ]);
 });
+
+// The int32 fast path of a bitwise operator reads a nested bitwise operand as an int32 from its syntax. Over BigInts
+// that operand is a carrier of any size, so each of these was a wrong answer, a missing TypeError or a compiler crash.
+describe("#8377 — a bitwise operator nested in another one computes on BigInts", () => {
+  const VARS = "var x = 5n, y = 6n, h = 1n;\n";
+  accepted([
+    [
+      "bitwise operators on both sides of a bitwise operator",
+      VARS +
+        "if (((x << 8n) | (x >> 8n)) !== 1280n || ((x & 0xffn) ^ (y & 0xffn)) !== 3n) throw 1;\n" +
+        "if ((5n & 3n | 8n ^ 1n) !== 9n || ((x & 3n) + (x & 1n) | (x & 4n)) !== 6n) throw 1;",
+      ["!== 1280n", "!== 1281n"],
+    ],
+    [
+      "inside a function, and through names that hold bitwise results",
+      "function f(h) { return ((h << 13n) | (h >> 51n)) === 8192n; }\n" +
+        "function g() { var x = 7n; const y = x & 3n, z = x >> 1n; return (y | z) === 3n && String(y | z) === '3'; }\n" +
+        "var x = 7n; const y = x & 3n, z = x >> 1n;\n" +
+        "if (!f(1n) || !g() || (y | z) !== 3n) throw 1;",
+      ["=== 8192n", "=== 8193n"],
+    ],
+    [
+      "as an assigned value, a condition and a loop's step",
+      VARS +
+        "x = (x & 1n) | (x & 4n); var r = 0; if ((x & 4n) | (x & 1n)) r = 1;\n" +
+        "function s(v) { let y = v & 3n; for (let i = 0; i < 3; i++) y = (y << 1n) ^ 1n; return y; }\n" +
+        "if (x !== 5n || r !== 1 || s(7n) !== 31n) throw 1;",
+      ["s(7n) !== 31n", "s(7n) !== 30n"],
+    ],
+    ...["(x & 1n) | 2", "2 | (x & 1n)", "(x & 1n) << 2", "(x | 1n) ^ 2", "(x & 3n) >>> 0", "(x & 1n) | 0"].map(
+      (mix): [string, string, [string, string]] => [
+        `${mix} mixes a BigInt and a Number`,
+        VARS + thrown(mix, "TypeError"),
+        ["TypeError", "RangeError"],
+      ],
+    ),
+    [
+      "a binding typed as a BigInt that holds a Number",
+      "var x = 5n; x = 6;\nif (((x | 0) | 1) !== 7 || ((x & 3) | (x << 2)) !== 26 || ((x | 0) >>> 0) !== 6) throw 1;",
+      ["!== 26", "!== 27"],
+    ],
+  ]);
+});

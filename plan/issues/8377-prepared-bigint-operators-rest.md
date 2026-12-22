@@ -59,8 +59,12 @@ Target structure (the layering of #8349, extended, with no new arm beside an exi
    helper symbol through one map (`expansionOf`), which also takes two lines out of the legalization's dispatch.
    The Number arm is the operator's `IrBinop`, `math.pow`, or the exact remainder function the front end already
    uses.
-4. **Front end**: `lowerBigIntCarryingBinary` moves from `lowerBinary` into the shared producer
-   `lowerDynamicBinaryValues`, so a binary operator and its compound assignment take the same route.
+4. **Front end**: one lowering, `lowerBigIntCarryingBinary`, serves a binary operator, its compound assignment and
+   `**`. It is called from three places and not from inside the shared producer `lowerDynamicBinaryValues`, as first
+   planned (corrected after review, 2026-12-22), because each caller has to ask before its own step that a BigInt
+   does not survive: `lowerBinary` also sends the relational operators there, which the producer does not take;
+   `dynamicCompoundStep` has to ask before it turns the right-hand side into a Number; and `**` never reaches the
+   producer (`emitExactNumericExponentiation`).
    `lowerBigIntCarryingPrefix` (`-`, `~`) and `lowerBigIntCarryingUpdate` (`++`, `--`, inside `dynamicIncrement`)
    join it in `src/ir/dynamic/bigint-operators.ts`. Three refusal sites in `from-ast.ts` go away.
    `isBigIntCarryingOperator` names the full set; unary `+` stays refused (ToNumber of a BigInt, #7526).
@@ -97,3 +101,34 @@ files whose operand the checker cannot type as BigInt (`var x` redeclared as an 
 
 Seven TypedArray files of the list timed out in the census run under a machine load above 40; rerun alone they fail
 as they did at the base. They hold no operator of this issue.
+
+## Review (2026-12-22, at 6b31dc6c31): NOT MET, fixed
+
+1. **HIGH: the int32 fast path read a nested `& | ^ << >>` as an int32 from its syntax.** Over BigInts that operand
+   is a carrier of any size: wrong answers (`((x<<8n)|(x>>8n))`), missing TypeErrors (`(x&1n)|2`) and compiler
+   crashes (`x=(x&1n)|(x&4n)`). Fixed where the purity analysis decides its leaves
+   (`src/ir/numeric/i32-pure-bitwise.ts`): `isI32PureExprIR` takes the lane's BigInt predicate, and a nested bitwise
+   leaf holds only if nothing it is computed from may be a BigInt (`computesWithBigInt`, which is why
+   `(x&3n)+(x&1n)|…` is caught through the `+`). The pure names exclude a BigInt-typed local where they are
+   computed (`i32PureNamesOf`, beside the dynamic-carrier exclusion), which also covers the array-element user of
+   the names. `tryLowerFusedI32Binary` asks the same question once at its entry, since none of its arms computes a
+   BigInt. The five `from-ast.ts` users of the analysis go through one wrapper, `isI32Pure`. A lane without the
+   predicate, and a program without a BigInt-typed expression, take the same decisions as before: of 99 passing files without a BigInt, 99 compile to identical bytes (harness included); the 60 with one grow by 48 to 142 bytes, which is item 2's shared helpers.
+   Tests: 11 programs in `tests/issue-8377.test.ts` (every case of the review, bitwise operators nested on both
+   sides, names, loops, the six Number mixes, a BigInt-typed binding that holds a Number).
+2. **MEDIUM: duplication in the runtime bodies.** `storeAndCarry` is exported with a target array and a borrow form,
+   and is the only "store the low limb, keep the carry" step: sum, difference, product, the division's shift-in and
+   subtraction, the left shift, the right shift's rounding and the bitwise negation use it. `subtractInto` is the one
+   borrow loop (`subtractMagnitudes` and the division's `R -= b`); `compareLimbsBelow` is the one top-down limb
+   comparison (`compareMagnitudes` and the division's `R >= b`). `I32`, `I64`, the kernel's definition type and its
+   flag parameter are exported once from `bigint-arithmetic-bodies.ts`; `i64Const` moved to `emit-idioms.ts` beside
+   `i32Const` (four copies gone). `buildBigIntShiftDefinition` is 29 lines over `shiftLeft`, `shiftRight` and
+   `lostBits`; `buildBigIntQuotientDefinition` is 50 lines over `divisionStep`. The kernels' answers were compared
+   with node on 420 random operand pairs (0 to 5 limbs, both signs, limbs of all zeros and all ones) through
+   `/ % + - * << >> & | ^ < >=`: all equal.
+3. **LOW.** The comment on a dynamic `**` says what holds now. Plan step 4 is corrected above with the reason. The
+   prefix operators and the update operators have a table each (`PREFIX_OPERATORS`, `UPDATE_OPERATORS`), so neither
+   the exclusion by hand nor the cast is left.
+
+After the fix (census as above, `--jobs 2`, both lists): 336 BigInt files 144 pass, 640-file list 402 pass and 238
+skipped; no file changed its verdict against the run before the fix.
