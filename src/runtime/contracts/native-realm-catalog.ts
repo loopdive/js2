@@ -2056,8 +2056,6 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
   realmMethodId("ArrayBuffer.prototype", "slice"),
   REGEXP_SPLIT_ID,
-  // (#8572) Appended, so no earlier selector moves.
-  ...globalFunctionRows().map(({ id }) => id),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
