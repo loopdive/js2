@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { TypeFact, TypeOracle } from "../../checker/oracle.js";
-import { isNonReferenceName } from "../../shared/binding-writes.js";
+import { isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
+import { isDiscardedValue } from "../analysis/i32-slots.js";
 import type { ValType } from "../types.js";
+import { storedArguments, vectorMethodCall, vectorOfResult } from "./vector-methods.js";
 
 type ConcreteElementKind =
   | "number"
@@ -250,7 +252,7 @@ export function inferEmptyArrayElementTypes(
         addFact(group, oracle?.elementFactOf(node));
         if (inNested || !isSafeAliasUse(node)) group.escaped = true;
       }
-    } else if (ts.isArrayLiteralExpression(node)) {
+    } else if (ts.isArrayLiteralExpression(node) || (ts.isCallExpression(node) && vectorOfResult(node))) {
       const group = groupForExpression(node);
       if (group && (inNested || !isSafeAliasUse(node))) group.escaped = true;
     }
@@ -298,24 +300,13 @@ export function inferEmptyArrayElementTypes(
       }
     }
 
-    if (
-      !inNested &&
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === "push"
-    ) {
-      const group = groupForExpression(node.expression.expression);
-      if (group) {
-        for (const argument of node.arguments) {
-          if (ts.isSpreadElement(argument)) {
-            group.invalidJoin = true;
-            group.int32Stores = false;
-          } else {
-            addFact(group, oracle?.typeFactOf(argument), argument);
-            // (#3734) Every pushed value is a store into the backing array.
-            if (group.int32Stores && !proveInt32(argument)) group.int32Stores = false;
-          }
-        }
+    const call = inNested ? undefined : vectorMethodCall(node);
+    const receiver = call && groupForExpression(call.receiver);
+    if (receiver) {
+      for (const argument of storedArguments(call)) {
+        addFact(receiver, oracle?.typeFactOf(argument), argument);
+        // (#3734) Every value a method stores is a store into the backing array.
+        if (receiver.int32Stores && !proveInt32(argument)) receiver.int32Stores = false;
       }
     }
 
@@ -418,27 +409,15 @@ function connectAliasAssignment(target: string, source: ts.Expression, aliases: 
 }
 
 function expressionAliasKeys(expression: ts.Expression, aliases: AliasGraph): string[] {
-  const unwrapped = unwrapExpression(expression);
+  const unwrapped = skipOuterExpressions(expression);
   if (ts.isIdentifier(unwrapped)) return [aliases.keyForName(unwrapped.text)];
   if (ts.isArrayLiteralExpression(unwrapped)) return [aliases.keyForArray(unwrapped)];
   if (ts.isConditionalExpression(unwrapped)) {
     return [...expressionAliasKeys(unwrapped.whenTrue, aliases), ...expressionAliasKeys(unwrapped.whenFalse, aliases)];
   }
-  return [];
-}
-
-function unwrapExpression(expression: ts.Expression): ts.Expression {
-  let current = expression;
-  while (
-    ts.isParenthesizedExpression(current) ||
-    ts.isAsExpression(current) ||
-    ts.isTypeAssertionExpression(current) ||
-    ts.isNonNullExpression(current) ||
-    ts.isSatisfiesExpression(current)
-  ) {
-    current = current.expression;
-  }
-  return current;
+  // A new vector of the same elements belongs to the group too: one element type fits both.
+  const source = vectorOfResult(unwrapped);
+  return source ? expressionAliasKeys(source, aliases) : [];
 }
 
 function collectConcreteKinds(fact: TypeFact, out: Set<ConcreteElementKind>): void {
@@ -478,7 +457,7 @@ function collectConcreteKinds(fact: TypeFact, out: Set<ConcreteElementKind>): vo
 }
 
 function syntacticElementKind(expression: ts.Expression): ConcreteElementKind | undefined {
-  const value = unwrapExpression(expression);
+  const value = skipOuterExpressions(expression);
   if (ts.isNumericLiteral(value)) return "number";
   if (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value)) return "string";
   if (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword) return "boolean";
@@ -605,8 +584,6 @@ function isValueIdentifier(identifier: ts.Identifier): boolean {
   return (ts.isBindingElement(parent) && parent.name === identifier) || !isNonReferenceName(identifier);
 }
 
-const READ_OR_PUSH_METHODS: ReadonlySet<string> = new Set(["push", "indexOf", "includes", "join"]);
-
 function isSafeAliasUse(expression: ts.Expression): boolean {
   let current: ts.Expression = expression;
   for (;;) {
@@ -633,15 +610,8 @@ function isSafeAliasUse(expression: ts.Expression): boolean {
     }
     if (ts.isElementAccessExpression(parent) && parent.expression === current) return true;
     if (ts.isPropertyAccessExpression(parent) && parent.expression === current) {
-      if (parent.name.text === "length") return true;
-      // (#7108) indexOf / includes / join only READ the elements, so like
-      // `push` they neither escape the vector nor add element evidence.
-      return (
-        READ_OR_PUSH_METHODS.has(parent.name.text) &&
-        ts.isCallExpression(parent.parent) &&
-        parent.parent.expression === parent
-      );
+      return parent.name.text === "length" || vectorMethodCall(parent.parent)?.receiver === current;
     }
-    return false;
+    return isDiscardedValue(current);
   }
 }

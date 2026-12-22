@@ -12859,6 +12859,22 @@
       "nextBoundary": "IR of a relative index as the array methods take one (#8537), builder only; moves with vec-search-join.ts."
     },
     {
+      "path": "src/ir/arrays/vector-methods.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8537",
+      "nextBoundary": "Table of the array methods a vector has (#8537), syntax only; read by the element inference and the number vector proof."
+    },
+    {
+      "path": "src/ir/arrays/vector-method-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8537",
+      "nextBoundary": "IR of the array methods of a number vector (#8537), builder only; moves with array-element-lowering.ts."
+    },
+    {
       "path": "src/ir/static-predicates/lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

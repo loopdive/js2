@@ -368,6 +368,7 @@ import {
   planI32ArrayElements,
   tryLowerVecPush,
 } from "./arrays/array-element-lowering.js";
+import { tryLowerVectorMethod } from "./arrays/vector-method-lowering.js";
 import { lowerVecSearchOrJoinCall } from "./array-methods/vec-search-join.js";
 import { emitF64ToNumber, emitUndefinedStringOr, F64_UNDEFINED_BITS } from "./numeric/f64-undefined-marker.js";
 import {
@@ -9015,6 +9016,35 @@ function lowerAmbientMathCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId 
   const operands = mathParameters(plan, args, nan);
   return cx.builder.emitIntrinsic(plan.intrinsic, operands, { line: line + 1, column: character });
 }
+
+/** An array method of the vec `recv`, or `undefined` if `recv` is none or no lowering of vec methods has this one. */
+function lowerVecMethodCall(
+  expr: ts.CallExpression,
+  methodName: string,
+  recv: IrValueId,
+  cx: LowerCtx,
+  statementPosition: boolean,
+): IrValueId | null | undefined {
+  const recvType = cx.builder.typeOf(recv);
+  const lowerInContext = (expression: ts.Expression, expected: IrType) => lowerExpr(expression, cx, expected);
+  const searchJoin = lowerVecSearchOrJoinCall(expr, methodName, recv, recvType, cx, resolveIrVecType, lowerExpr);
+  if (searchJoin !== undefined) return searchJoin;
+  const push = tryLowerVecPush(expr, methodName, recv, recvType, statementPosition, cx, {
+    lowerExpr: lowerInContext,
+    lowerNarrowedElement: (expression) => lowerNarrowedI32Element(expression, cx),
+    coerceToExpectedExtern: (value, expected, detail) => coerceToExpectedExtern(value, expected, cx, detail),
+    describeType: describeIrType,
+  });
+  if (push !== undefined || !functionObjects.onPreparedDynamicLane(cx.resolver)) return push;
+  return tryLowerVectorMethod(methodName, {
+    builder: cx.builder,
+    funcName: cx.funcName,
+    vector: recv,
+    arguments: expr.arguments,
+    discarded: statementPosition,
+    lowerExpr: lowerInContext,
+  });
+}
 function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = false): IrValueId | null {
   if (!ts.isPropertyAccessExpression(expr.expression)) {
     demoteToLegacy("method-call-unsupported", `ir/from-ast: malformed method call in ${cx.funcName}`);
@@ -9724,16 +9754,8 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     return r;
   }
 
-  const vecSearchJoin = lowerVecSearchOrJoinCall(expr, methodName, recv, recvType, cx, resolveIrVecType, lowerExpr);
-  if (vecSearchJoin !== undefined) return vecSearchJoin;
-
-  const vecPush = tryLowerVecPush(expr, methodName, recv, recvType, statementPosition, cx, {
-    lowerExpr: (expression, expected) => lowerExpr(expression, cx, expected),
-    lowerNarrowedElement: (expression) => lowerNarrowedI32Element(expression, cx),
-    coerceToExpectedExtern: (value, expected, detail) => coerceToExpectedExtern(value, expected, cx, detail),
-    describeType: describeIrType,
-  });
-  if (vecPush !== undefined) return vecPush;
+  const vecMethod = lowerVecMethodCall(expr, methodName, recv, cx, statementPosition);
+  if (vecMethod !== undefined) return vecMethod;
 
   if (recvType.kind !== "class") {
     throwMethodCallNotInSlice(methodName, recvType, cx.funcName);
