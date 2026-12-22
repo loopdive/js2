@@ -16,7 +16,12 @@ import {
   withBodyReferenceSymbol,
 } from "../../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
-import { argumentsUsePlan, collectPatternBindingNames, mappedArgumentNames } from "../analysis/ast-scope.js";
+import {
+  argumentsUsePlan,
+  collectPatternBindingNames,
+  mappedArgumentNames,
+  rebindsStableArguments,
+} from "../analysis/ast-scope.js";
 import { patternLeaves } from "../bindings/binding-pattern-plan.js";
 import { isUndefinedCompareOperand } from "../analysis/operand-admissibility.js";
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "../from-ast.js";
@@ -32,9 +37,20 @@ export function matchingVarBinding(
   const { name, parent } = declaration;
   if (!ts.isIdentifier(name) || !ts.isVariableDeclarationList(parent) || !isVarDeclarationList(parent))
     return undefined;
-  const binding = scope.get(name.text);
+  return bodyVarBinding(scope.get(name.text), enclosingFunctionBody(declaration));
+}
+
+/**
+ * `binding` when `body`'s function made it its own `var` (`bodyVar`): a hoisted name's cell or slot, a mapped formal's
+ * cell, or (#8269) an arguments object the body rebinds. A `var` of the name writes it; hoisting keeps it. With `body`
+ * undefined (a script's `var`), any local, slot or mapped formal no function body marks.
+ */
+export function bodyVarBinding(
+  binding: ScopeBinding | undefined,
+  body: ts.Node | undefined,
+): Extract<ScopeBinding, { kind: "local" | "slot" | "mappedParameter" }> | undefined {
   return (binding?.kind === "local" || binding?.kind === "slot" || binding?.kind === "mappedParameter") &&
-    binding.bodyVar === enclosingFunctionBody(declaration)
+    binding.bodyVar === body
     ? binding
     : undefined;
 }
@@ -155,6 +171,11 @@ export type CapturedBinding = ts.VariableDeclaration | ts.ParameterDeclaration;
 interface BodyBindings {
   readonly names: ReadonlyMap<string, HoistedStorage>;
   readonly captured: ReadonlySet<CapturedBinding>;
+  /**
+   * (#8269) The names whose `var` is the binding the function's entry made before the body's hoisting: `arguments`
+   * where the entry builds the object the body rebinds (`rebindsStableArguments`).
+   */
+  readonly entryBound: ReadonlySet<string>;
 }
 
 const analysed = new WeakMap<ts.Block, BodyBindings>();
@@ -234,7 +255,8 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
   const captured = new Set(
     [...readByFunction].flatMap((symbol) => (symbol.declarations ?? []).filter((d) => isCellBinding(d, body))),
   );
-  const bindings = { names, captured };
+  const entryBound = new Set(rebindsStableArguments(body.parent) ? ["arguments"] : []);
+  const bindings = { names, captured, entryBound };
   analysed.set(body, bindings);
   return bindings;
 }
@@ -260,12 +282,9 @@ function isOwnName(identifier: ts.Identifier): boolean {
 /** A `var` declaration whose function body binds its name at entry: the provenance's dynamic local. */
 export function isHoistedVar(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
   const body = enclosingFunctionBody(declaration);
-  return (
-    body !== undefined &&
-    ts.isBlock(body) &&
-    isBodyVar(declaration, body) &&
-    hoistedBodyNames(body, checker).has(declaration.name.text)
-  );
+  if (body === undefined || !ts.isBlock(body) || !isBodyVar(declaration, body)) return false;
+  const { names, entryBound } = bodyBindings(body, checker);
+  return names.has(declaration.name.text) || entryBound.has(declaration.name.text);
 }
 
 /** The names a `var` declarator of `body`'s function binds: its plain name, or (#8115) a for-of head pattern's leaves. */

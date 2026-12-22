@@ -31,7 +31,8 @@ export const endsExpectedArguments = (parameter: ts.ParameterDeclaration): boole
 
 /**
  * A parameter whose binding evaluates code: a default, (#8383) a rest parameter (its Array is made), or a pattern
- * over a dynamic argument (its reads are [[Get]]s, its elements have defaults). These bind in the entry, in order; a pattern over a typed argument reads fields only.
+ * over a dynamic argument (its reads are [[Get]]s, its elements have defaults). These bind in the entry, in order; a
+ * pattern over a typed argument reads fields only.
  */
 export function bindsInEntry(parameter: ts.ParameterDeclaration, type: IrType): boolean {
   return endsExpectedArguments(parameter) || (!ts.isIdentifier(parameter.name) && type.kind === "dynamic");
