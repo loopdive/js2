@@ -49,4 +49,22 @@ pass; no function or file over budget.
 
 ## Result
 
-RESULT
+Census (`prepared-census.mts --harness real --jobs 2`), 2026-12-22, on efac1622eb, which holds this change and #8431:
+527 files (`replaceAll`, `replace`, `split`, `matchAll`, their RegExp methods, `staging/sm/RegExp` and `String`). Each
+has an earlier result in this stack's censuses.
+
+- No file that passed before fails now (377 of 377).
+- Of the 42 files that stopped at `replaceAll`, 20 pass. The rest:
+
+| Files | Cause |
+| --- | --- |
+| 11 | a method read as a value off a string primitive (`''.replaceAll.call(...)`), refused for every String method |
+| 4 | `RegExp.prototype` and a Symbol it does not own (#8426) |
+| 2 | a class with a rest parameter |
+| 2 | a function replacement with a rest parameter |
+| 3 | duplicate named groups, `IsHTMLDDA`, a dynamic value that flows into `void` |
+
+- `replace` with a string search and a `$` template still aborts by name.
+- A Proxy as the search value or the replacement aborts by name, as in `replace`.
+- Eleven programs without `replaceAll`, one of them with `replace`, are identical by hash to 60cdf2004b.
+- No official test262 runner run.
