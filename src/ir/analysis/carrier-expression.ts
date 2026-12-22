@@ -31,6 +31,8 @@ export interface CarrierLeaves {
   readonly conditional?: (conditional: ts.ConditionalExpression) => boolean;
   /** A `+` operand that adds as the carrier though it is not one (a fresh wrapper's ToPrimitive). */
   readonly addsAsCarrier?: (operand: ts.Expression) => boolean;
+  /** (#8369) A typed value that reaches its user boxed. */
+  readonly boxedForItsUser?: (value: ts.Expression) => boolean;
 }
 
 /** Every value `expression` can yield is the carrier. */
@@ -44,7 +46,7 @@ export function producesCarrier(expression: ts.Expression, leaves: CarrierLeaves
  * flows both questions share, this conservative check follows nullish coalescing and type projections.
  */
 export function mayYieldCarrier(expression: ts.Expression, leaves: CarrierLeaves): boolean {
-  return yieldsCarrier(expression, leaves, "some");
+  return leaves.boxedForItsUser?.(expression) === true || yieldsCarrier(expression, leaves, "some");
 }
 
 /** How the values an expression can yield combine: all of them, or any one. */
