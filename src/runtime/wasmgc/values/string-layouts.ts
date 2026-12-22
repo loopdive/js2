@@ -3,6 +3,8 @@
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { FieldDef, ArrayTypeDef } from "../../../wasm/model/module-records.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 
 type StringScalar = Exclude<ValType, { kind: "ref" | "ref_null" }>;
 interface StringStructShape<R, P> {
@@ -122,11 +124,11 @@ export const NATIVE_STR_FIELD_LEN = 0;
 export const NATIVE_STR_FIELD_OFF = 1;
 export const NATIVE_STR_FIELD_DATA = 2;
 
-/** Field `fieldIdx` of the `$NativeString` (type `nativeStrTypeIdx`) in local `local`, pushed. */
-export function nativeStrField(local: number, nativeStrTypeIdx: number, fieldIdx: number): Instr[] {
+/** Field `field` of the flat string (type `flatType`) in local `local`, pushed. */
+export function flatStringField(local: number, flatType: number, field: number): NeutralInstr[] {
   return [
     { op: "local.get", index: local },
-    { op: "struct.get", typeIdx: nativeStrTypeIdx, fieldIdx },
+    { op: "record.get", type: flatType, field },
   ];
 }
 
@@ -138,8 +140,8 @@ export function nativeStringBoundsInstrs(
   start: number,
   end: number,
 ): Instr[] {
-  const field = (fieldIdx: number): Instr[] => nativeStrField(flat, nativeStrTypeIdx, fieldIdx);
-  return [
+  const field = (index: number) => flatStringField(flat, nativeStrTypeIdx, index);
+  return neutralToGc([
     ...field(NATIVE_STR_FIELD_DATA),
     { op: "local.set", index: data },
     ...field(NATIVE_STR_FIELD_OFF),
@@ -148,7 +150,7 @@ export function nativeStringBoundsInstrs(
     { op: "local.get", index: start },
     { op: "i32.add" },
     { op: "local.set", index: end },
-  ];
+  ]);
 }
 
 export function createConsStringType(layout: NativeStringLayout): TypeDef {

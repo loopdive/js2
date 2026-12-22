@@ -36,9 +36,11 @@ import {
 import { buildFreshOrdinaryRecordDefinition } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import type {
   FunctionReservation,
+  PhysicalFunctionDefinition,
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { WELL_KNOWN_SYMBOL_DESCRIPTIONS } from "../../../runtime/wasmgc/values/symbol-realm-bodies.js";
 import type { NativeSymbolCarrierReservations } from "./native-symbol-carrier.js";
 import type { reserveNativeRealmSymbols } from "./native-realm-symbols.js";
@@ -284,7 +286,7 @@ function parseNumberBindings(
   tx: PhysicalModuleReservations,
 ): ParseNumberBindings {
   const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
-  const flat = flattenStringParam(layout.anyStrTypeIdx, flatten.flatten.handle);
+  const flat = neutralToGc(flattenStringParam(layout.anyStrTypeIdx, flatten.flatten.handle));
   return {
     nativeStrTypeIdx: layout.nativeStrTypeIdx,
     nativeStrDataTypeIdx: layout.nativeStrDataTypeIdx,
@@ -304,7 +306,7 @@ type Body = (
   tx: PhysicalModuleReservations,
   helpers: Helpers,
   own: readonly FuncHandle[],
-) => SourceObjectDefinition & { readonly intrinsicValues?: readonly IntrinsicValue[] };
+) => PhysicalFunctionDefinition & { readonly intrinsicValues?: readonly IntrinsicValue[] };
 /**
  * A function one adapter calls, reserved with it (Date.UTC's days-from-civil, a formatter). `servedAs`: the row whose
  * function it is (String split's indexOf); where the realm serves that row, the adapter calls the row's function, and
@@ -320,7 +322,7 @@ interface OwnHelper {
     dependencies: NativeSourceObjectDependencies,
     tx: PhysicalModuleReservations,
     needs: readonly FuncHandle[],
-  ) => SourceObjectDefinition;
+  ) => PhysicalFunctionDefinition;
   readonly servedAs?: string;
 }
 export type NativeSourceObjectOwnHelper = OwnHelper;
@@ -1480,7 +1482,7 @@ export function fillNativeSourceObjectResources(
     if (!adapter) continue;
     const own = (owner.own.get(feature) ?? []).map((token) => token.handle);
     const { locals, body, intrinsicValues } = adapter.body(owner.dependencies, tx, handles, own);
-    tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { locals, body }));
+    tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { locals, body: neutralToGc(body) }));
     for (const { selector, value } of intrinsicValues ?? []) realmValues.set(selector, value);
   }
   owner.filled = true;

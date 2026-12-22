@@ -39,6 +39,25 @@ function refCellInnerType(type: IrType, cx: CaptureCellContext): IrType | undefi
   return type.kind === "dynamic" && onPreparedDynamicLane(cx.resolver) ? irDynamic() : undefined;
 }
 
+/** What declaring a slot needs: the function's builder, and the resolver that names the carrier's storage. */
+export type SlotContext = Pick<CaptureCellContext, "builder" | "resolver" | "funcName">;
+
+/**
+ * A slot of the dynamic value for `name`, the storage of a binding no function captures. A `bodyVar` marks it as that
+ * body's own `var`, which a `var` declaration of the name writes. The caller emits its first write.
+ */
+export function declareDynamicSlot(
+  name: string,
+  bodyVar: ts.Block | undefined,
+  cx: SlotContext,
+): Extract<ScopeBinding, { kind: "slot" }> {
+  const storage = cx.resolver?.resolveDynamic?.();
+  if (!storage)
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: dynamic var '${name}' has no slot (${cx.funcName})`);
+  const slotIndex = cx.builder.declareSlot(name, storage);
+  return { kind: "slot", slotIndex, type: irVal(storage), asType: irDynamic(), ...(bodyVar ? { bodyVar } : {}) };
+}
+
 /** `name`'s local moves into a cell of its type, which this scope's later reads and writes go through. */
 export function bindCapturedLocal(name: string, cx: CaptureCellContext): void {
   const live = cx.scope.get(name);

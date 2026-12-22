@@ -13,6 +13,7 @@
  */
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { DATE_MONTH_ABBR } from "../../../shared/contracts/date-components.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
@@ -200,7 +201,7 @@ function prelude(layout: ParseLayout, flatten: FuncHandle): Instr[] {
     [L_TZM, 0n],
   ];
   return [
-    ...flattenStringParam(layout.anyStrTypeIdx, flatten),
+    ...neutralToGc(flattenStringParam(layout.anyStrTypeIdx, flatten)),
     setI(L_FLAT),
     ...field(2),
     setI(L_DATA),

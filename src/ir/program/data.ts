@@ -150,8 +150,8 @@ export function preparedIrFrozenCollectionMembers(value: object): readonly unkno
 
 /** Exact data comparison for replay/projection evidence, including recursive layouts and collection entries. */
 export function preparedIrDataMismatch(left: unknown, right: unknown): string | undefined {
-  const firstPair = new WeakMap<object, object>();
-  let extraPairs: WeakMap<object, WeakSet<object>> | undefined;
+  const firstPair = new Map<object, object>();
+  let extraPairs: Map<object, Set<object>> | undefined;
   const compare = (expected: unknown, actual: unknown): string | undefined => {
     if (typeof expected === "function" || typeof actual === "function") return " (executable function)";
     if (expected === null || actual === null || typeof expected !== "object" || typeof actual !== "object") {
@@ -163,11 +163,11 @@ export function preparedIrDataMismatch(left: unknown, right: unknown): string | 
     if (first === actual) return undefined;
     if (first === undefined) firstPair.set(expected, actual);
     else {
-      const pairs = (extraPairs ??= new WeakMap());
+      const pairs = (extraPairs ??= new Map());
       const extra = pairs.get(expected);
       if (extra?.has(actual)) return undefined;
       if (extra) extra.add(actual);
-      else pairs.set(expected, new WeakSet([actual]));
+      else pairs.set(expected, new Set([actual]));
     }
     const expectedMap = FrozenMap.branded(expected) || expected instanceof Map;
     const actualMap = FrozenMap.branded(actual) || actual instanceof Map;
