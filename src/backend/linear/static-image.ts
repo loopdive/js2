@@ -159,21 +159,29 @@ export class StaticImage {
     const at = address + offset;
     switch (storage) {
       case "i8":
-        return this.#view.setInt8(at, value as number);
+        this.#view.setInt8(at, value as number);
+        break;
       case "i16":
-        return this.#view.setInt16(at, value as number, true);
+        this.#view.setInt16(at, value as number, true);
+        break;
       case "i32":
-        return this.#view.setInt32(at, value as number, true);
+        this.#view.setInt32(at, value as number, true);
+        break;
       case "f32":
-        return this.#view.setFloat32(at, value as number, true);
+        this.#view.setFloat32(at, value as number, true);
+        break;
       case "f64":
-        return this.#view.setFloat64(at, value as number, true);
+        this.#view.setFloat64(at, value as number, true);
+        break;
       case "i64":
-        return this.#view.setBigInt64(at, value as bigint, true);
+        this.#view.setBigInt64(at, value as bigint, true);
+        break;
       case "string-length":
-        return this.#view.setInt32(at, (value as number) | JS_STRING_WIDE, true);
+        this.#view.setInt32(at, (value as number) | JS_STRING_WIDE, true);
+        break;
       case "string-start":
-        return this.#view.setInt32(at, (value as number) << 1, true);
+        this.#view.setInt32(at, (value as number) << 1, true);
+        break;
     }
   }
 }
