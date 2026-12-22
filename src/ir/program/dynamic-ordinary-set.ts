@@ -11,14 +11,13 @@ import { branded } from "./dynamic-builtin-methods.js";
 import { descriptorFlag, ownDescriptor } from "./dynamic-descriptor-objects.js";
 import { withProxies, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
-import { sharedObjectOperation } from "./dynamic-object-operations.js";
+import { sharedObjectOperation, type ObjectOperands } from "./dynamic-object-operations.js";
 import { callbackCall, getNamed, namedKey, realmCall } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, holdsFamily } from "./dynamic-value-kinds.js";
 import { numberConst } from "./dynamic-value-types.js";
 
-/** The object (no proxy), the property key, the value and the Receiver. */
-export type OrdinarySetOperands = readonly [IrValueId, IrValueId, IrValueId, IrValueId];
+type OrdinarySetOperands = ObjectOperands<"set">;
 
 const answers =
   (answer: boolean): Arm =>
@@ -163,7 +162,7 @@ const setOnOther =
 
 /** §10.1.9 [[Set]] of an object that is no proxy, a Boolean. */
 export const ordinarySet =
-  (b: ObjectStaticBuilders, instr: IrInstr, operands: OrdinarySetOperands): Arm =>
+  (b: ObjectStaticBuilders, instr: IrInstr, ...operands: OrdinarySetOperands): Arm =>
   (result) => {
     const [object, , , receiver] = operands;
     const same = b.fresh();

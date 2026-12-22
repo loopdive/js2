@@ -7,7 +7,7 @@ import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement
 const TRACED = `var out = "", log = [], A = Array.prototype;
 function traced(target) {
   return new Proxy(target, {
-    get: function (t, k, r) { log.push("g:" + String(k)); return typeof k === "symbol" ? undefined : Reflect.get(t, k, r); },
+    get: function (t, k, r) { log.push("g:" + String(k)); return Reflect.get(t, k, r); },
     has: function (t, k) { log.push("h:" + String(k)); return Object.prototype.hasOwnProperty.call(t, k); },
     set: function (t, k, v) { log.push("s:" + String(k)); t[k] = v; return true; },
     deleteProperty: function (t, k) { log.push("d:" + String(k)); return delete t[k]; }
@@ -40,6 +40,18 @@ run("reduceRight", [1, 2, 3], function (p) { return A.reduceRight.call(p, functi
 run("map", [1, 2], function (p) { return A.map.call(p, function (x) { return x * 2; }); });
 run("filter", [1, 2], function (p) { return A.filter.call(p, function (x) { return x > 1; }); });
 run("concat", [1, 2], function (p) { return A.concat.call(p, traced([3]), 4); });
+run("concat of forwarding proxies", [1], function () { return [].concat(new Proxy([3], {}), new Proxy({ length: 1 }, {})).length; });
+run("a proxy as constructor", [1], function () {
+  var a = [1, 2];
+  a.constructor = new Proxy({}, {});
+  return A.slice.call(new Proxy(a, {}), 1);
+});
+run("isView", [1], function (p) { return [ArrayBuffer.isView(p), ArrayBuffer.isView(new Uint8Array(1))]; });
+run("a TypedArray's proxy as constructor", [1], function () {
+  var u = new Uint8Array([1, 2]);
+  u.constructor = new Proxy({}, {});
+  return u.slice(1).length;
+});
 run("join", [1, 2, 3], function (p) { return A.join.call(p, "-"); });
 run("toString", [1, 2], function (p) { return A.toString.call(p); });
 run("toLocaleString", [1, 2], function (p) { return A.toLocaleString.call(p); });

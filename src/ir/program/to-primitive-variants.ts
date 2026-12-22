@@ -58,6 +58,11 @@ export const NUMBER_FALLBACK_HELPER = "__ir_to_number_slow";
 export const ARRAY_TO_STRING_HELPER = "__ir_array_to_string";
 /** Locale conversion can re-enter itself through a nested array. */
 export const ARRAY_TO_LOCALE_STRING_HELPER = "__ir_array_to_locale_string";
+/**
+ * (#8363) §25.5.2.2 SerializeJSONProperty of a value under its key, with the serializer's stack of open containers
+ * (`dynamic-json-stringify.ts`): a nested array or object re-enters it.
+ */
+export const JSON_SERIALIZE_HELPER = "__ir_json_serialize";
 
 const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(variant), variant]));
 
@@ -82,6 +87,7 @@ const SHARED_FUNCTIONS: ReadonlyMap<string, SharedFunction> = new Map<string, Sh
   [NUMBER_FALLBACK_HELPER, conversion("__to_number_slow", F64)],
   [ARRAY_TO_LOCALE_STRING_HELPER, conversion("__array_to_locale_string")],
   [ARRAY_TO_STRING_HELPER, conversion("__array_to_string")],
+  [JSON_SERIALIZE_HELPER, { name: "__json_serialize", parameters: ["value", "key", "stack"], resultType: CARRIER }],
   ...VARIANTS.map((variant) => [toPrimitiveHelper(variant), conversion(toPrimitiveName(variant))] as const),
   ...OBJECT_OPERATION_FUNCTIONS,
 ]);
@@ -89,14 +95,14 @@ const SHARED_FUNCTIONS: ReadonlyMap<string, SharedFunction> = new Map<string, Sh
 /** The shared function a helper symbol names, if it names one. */
 export const sharedFunction = (symbol: string): SharedFunction | undefined => SHARED_FUNCTIONS.get(symbol);
 
-/** A conversion site's call of the shared helper `symbol` on `value`, into `result` of `resultType`. */
+/** A conversion site's call of the shared helper `symbol` on `args`, into `result` of `resultType`. */
 export function sharedConversionCall(
   instr: IrInstr,
   symbol: string,
-  value: IrValueId,
+  args: readonly IrValueId[],
   result: IrValueId,
   resultType: IrType,
 ): IrInstr {
   const site = instr.site === undefined ? {} : { site: instr.site };
-  return { kind: "call", target: irRuntimeFuncRef(symbol), args: [value], result, resultType, ...site };
+  return { kind: "call", target: irRuntimeFuncRef(symbol), args, result, resultType, ...site };
 }

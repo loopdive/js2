@@ -1,10 +1,11 @@
 ---
 id: 8559
 title: "IR path: OrdinarySet with a Receiver other than the object"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
@@ -52,3 +53,13 @@ a proxy, and a define that may answer `false`.
 - Correctness: answers, stored attributes, setter calls and trap order agree with node in
   `tests/prepared-ordinary-set-receiver.test.ts`; no test262 file that passes on the base is lost.
 - Quality: the steps are written once per program (the shared operation); no second reader of descriptor fields.
+
+## Result (2026-12-22)
+
+test262, Prepared path, standalone, 202 files: `Proxy/{set,defineProperty}`, `Reflect/{set,defineProperty}` and the
+files of Array, Object and `language/` that name a proxy. 188 of them were also measured for #8541; against that
+branch (head `9c22d200`) this one (`fdb0f41a`) gains 13: 7 of `Reflect/set`, 4 of `Proxy/set`, 2 of
+`language/statements/with`. Two files that passed ran into the 10 s limit (`Proxy/defineProperty/trap-is-undefined`,
+`return-boolean-and-define-target`); run alone, both pass on either branch in the same time (16 to 26 s).
+
+ES2016 `reverse/length-exceeding-integer-limit-with-proxy` passes once #8574 is in as well.

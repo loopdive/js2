@@ -235,5 +235,5 @@ export function isView(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVal
   const views = REALM_BRAND.dataView | REALM_BRAND.typedArray;
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
     boxedBoolean(b, call.instr, brandOfKind(b, argument, kind, views), r);
-  return b.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
+  return b.answeringProxies.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
 }
