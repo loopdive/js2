@@ -884,10 +884,13 @@ export function emitPreparedNativeStringLiteral(
 }
 
 /** (#7354 Str) `string.len` reads the carrier field the selected `js.string.len` provider names. */
-function emitPreparedNativeStringLength(pack: NativeStringValueReservations): readonly Instr[] {
+function emitPreparedNativeStringLength(
+  tx: PhysicalModuleReservations,
+  pack: NativeStringValueReservations,
+): readonly Instr[] {
   const field = preparedStringLenProvider(ownerFor(pack).input.demands.projection.prepared);
   if (field?.arm !== "native") fail("string.len has no selected carrier field");
-  return [{ op: "struct.get", typeIdx: pack.strings.layout.anyStrTypeIdx, fieldIdx: field.fieldIndex }];
+  return tx.stored([{ op: "record.get", type: pack.strings.layout.anyStrTypeIdx, field: field.fieldIndex }]);
 }
 
 /**
@@ -918,6 +921,6 @@ export function preparedNativeStringResolver(
       emitPreparedNativeStringLiteral(tx, pack, ownerUnitId, value, alloc, storage, materializer),
     ...(output ? { emitStringConcat: () => [{ op: "call", funcIdx: output.concat.handle }] } : {}),
     emitStringEquals: () => [{ op: "call", funcIdx: equality!.equals.handle }],
-    emitStringLen: () => emitPreparedNativeStringLength(pack),
+    emitStringLen: () => emitPreparedNativeStringLength(tx, pack),
   };
 }
