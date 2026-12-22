@@ -1,7 +1,8 @@
 ---
 id: 8397
 title: "Prepared IR path: %Iterator% as an abstract constructor"
-status: in-progress
+status: done
+completed: 2026-12-22
 assignee: ttraenkler/claude-es2025
 created: 2026-12-22
 updated: 2026-12-22
@@ -26,8 +27,8 @@ related: [8142, 8167, 8358, 8371]
   built-in the realm cannot call", and so does `Reflect.construct(Iterator, [])`.
 - `class C extends Iterator {}` must construct an ordinary object with `C.prototype`; `super()` ends in the same abort.
 
-Files that stop at one of the three, by `prepared-census.mts --harness real` on #8371, 2026-12-22:
-`built-ins/Iterator/newtarget-or-active-function-object.js`. The subclassing files stop at other causes too.
+No test262 file changes with this alone. The harness declares its own `function Iterator() {}` with %Iterator%'s prototype
+and statics (`scripts/test262-iterator-binding.mjs`), so the tests call and extend that function, not %Iterator%.
 
 ## Implementation Plan
 
@@ -42,9 +43,19 @@ Files that stop at one of the three, by `prepared-census.mts --harness real` on 
 **Code quality.** No second OrdinaryCreateFromConstructor, no new flag, no identity test at a `new` site.
 
 **Not in scope.** The global name `Iterator`: still a compile error. It is a row in the checker's global tables, which the
-direct backend shares, and test262 binds the name by a shim, so no row waits for it. `new` of a bound %Iterator% stays a
+direct backend shares. `new` of a bound %Iterator% stays a
 named abort.
 
 ## Acceptance criteria
 
 - Call, `new`, `Reflect.construct` and subclassing agree with node; no pass lost on at least 300 related files.
+
+## Result
+
+2026-12-22, over #8371:
+
+- Call, `new`, `Reflect.construct` and subclassing of %Iterator% agree with node (5 tests).
+- 393 iterator files, census: 222 pass before and after. 260 passing files on classes, `super`, `Reflect.construct`,
+  Object and Function: 257 pass, 3 skipped, 0 lost.
+- `built-ins/Iterator/newtarget-or-active-function-object.js` asserts exactly these TypeErrors and still fails: it calls the
+  harness's function. It needs a global `Iterator` binding, and a harness that declares none where the global exists.
