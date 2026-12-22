@@ -1,6 +1,6 @@
 ---
 id: 8401
-title: "Prepared IR path: `yield*` in async generators and `for await` over the async iteration protocol (§7.4.4, §14.7.5, §15.5.5, §27.1.4)"
+title: "Prepared IR path: `yield*` in async generators and `for await` over the async iteration protocol (§7.4.4, §14.7.5, §15.5.5, §27.1.5)"
 status: done
 assignee: ttraenkler/claude-async
 created: 2026-12-22
@@ -42,7 +42,7 @@ GetMethod @@asyncIterator; a present method's iterator is the new family `async`
 unchanged.
 
 **2. No %AsyncFromSyncIteratorPrototype% object.** No program can reach that object, so the frame runs its steps
-(§27.1.4) itself and keeps the jobs: a sync step, `await` of its value, then one more `await` that stands for the
+(§27.1.5) itself and keeps the jobs: a sync step, `await` of its value, then one more `await` that stands for the
 promise of the result object. A throwing sync step costs one job, a rejected value two, and between those two the sync
 iterator of an unfinished result is closed (AsyncFromSyncIteratorContinuation).
 
@@ -96,5 +96,21 @@ The 75 sample files that still fail, by cause:
 | 6 | one each: `class extends Promise`, a computed `__proto__`, `eval`, an assignment to a `const` of a pattern, an iterated string, an undeclared name |
 
 **Limits.** A string that only a parameter holds aborts as an iterable, as in a sync `for (… of …)`. `for await` in a function
-without a frame (#8330) is refused by name. Where `next` of a sync iterator throws, V8 calls `return` and §27.1.4.4 does
-not; the test pins the spec's lines.
+without a frame (#8330) is refused by name.
+
+**A pattern whose initializer is an `await`.** `var [a] = await z` was an abort by name: the operand's type was not taken for
+the pattern's. `destructuredValue` (`src/ir/dynamic/source-dynamic-contracts.ts`) now looks through the `await`, because the
+head of a `for await` needs it. Such a program outside this feature therefore changes too.
+
+**Where V8 departs from the specification.** This path follows the text of ECMA-262 (section numbers of the 2026-12-22
+draft), so node prints other lines here. Rows marked "test" are pinned in `tests/issue-8401.test.ts`.
+
+| case, over a sync iterator unless named | specification | V8 | |
+|---|---|---|---|
+| `next` throws | rejects, no close (§27.1.5.2.1) | calls `return` first | test |
+| `next` answers a non-object | rejects, no close (§27.1.5.2.1) | calls `return` first | test |
+| `done` or `value` getter throws after `next` | rejects, no close (§27.1.5.4) | calls `return` first | test |
+| `done` or `value` getter throws after `throw` | rejects, no close (§27.1.5.4) | calls `return` first | |
+| `throw` throws or is not callable | rejects, no close (§27.1.5.2.3) | calls `return` first | |
+| `return` getter throws | rejects (§27.1.5.2.2) | rejects one job earlier | |
+| `return(rejected promise)` at a `yield*`, any iterator | goes on as a `throw` (§27.9.3.7) | calls `next` with the reason | test |
