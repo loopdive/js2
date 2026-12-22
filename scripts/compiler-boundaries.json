@@ -2888,6 +2888,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/profiled-field-order.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/profiled-method-inlining.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
