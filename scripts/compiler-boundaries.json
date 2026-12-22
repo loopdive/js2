@@ -2323,6 +2323,14 @@
       "nextBoundary": "Frontend emit helper for the realm's own-data-property define (object literal members, eval globals, array rest); separate the realm contract binding from the pure IR call when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/ir/dynamic/iteration-array.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8316",
+      "nextBoundary": "Separate realm array creation and own-property definition from the IR builder that collects values for rest and spread."
+    },
+    {
       "path": "src/ir/dynamic/dynamic-iteration.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -19224,6 +19232,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-json-stringify.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-concat.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19509,6 +19522,11 @@
     },
     {
       "path": "src/ir/program/dynamic-function-methods.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-literal-prototype.ts",
       "state": "clean",
       "layer": "ir-program"
     },
