@@ -87,8 +87,8 @@ export function objectTagOf(
       if (kind === "object" && namesUnheldSymbol(program.objects))
         gap("Object.prototype.toString of an object in a program that names 'Symbol'");
       if (kind === "object") return objectTag(b, program, instr, value, r);
-      return kind === "function" && holdsFamily(program, "generator")
-        ? functionTag(b, instr, value, r)
+      return kind === "function"
+        ? functionTag(b, program, instr, value, r)
         : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)];
     },
     kinds,
@@ -96,20 +96,46 @@ export function objectTagOf(
 }
 
 /**
- * (#8038) A function's tag where the program holds generator functions: (#8130) a generator function's is its
- * [[Prototype]]'s, %GeneratorFunction.prototype%'s @@toStringTag, unless (#7934) the program can redefine that (the
- * run-time abort); every other function has none.
+ * Steps 15-17 where the program can name the key: Get(`value`, @@toStringTag), read once with `value` as the receiver,
+ * is the tag where it is a String; else the `builtin` one is.
  */
-function functionTag(b: ChainBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
+const liveTag =
+  (b: ChainBuilders, instr: IrInstr, value: IrValueId, builtin: Arm): Arm =>
+  (r) => {
+    const [key, tag, string, text] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+    return [
+      ...wellKnownSymbol(b, "toStringTag", key),
+      ...readSymbolProperty(b, instr, value, key, ["string"], tag, string),
+      b.branch(
+        string,
+        (t) => [b.intrinsic(instr, "js.value.as_string", [tag], text), ...b.framed("[object ", text, "]", t)],
+        builtin,
+        r,
+        STRING,
+      ),
+    ];
+  };
+
+/**
+ * A function's tag: (#8350) its live @@toStringTag where the program can name the key; else (#8038, #8130) a generator
+ * function's is its [[Prototype]]'s, %GeneratorFunction.prototype%'s, and every other function has none.
+ */
+function functionTag(
+  b: ChainBuilders,
+  program: LegalizationProgram,
+  instr: IrInstr,
+  value: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const plain: Arm = (r) => [b.text(`[object ${OBJECT_TAG.function}]`, r)];
+  if (b.admitted.includes("symbol")) return liveTag(b, instr, value, plain)(result);
+  if (!holdsFamily(program, "generator")) return plain(result);
   const [prototype, generatorFunctionPrototype, generator] = [b.fresh(), b.fresh(), b.fresh()];
-  const generatorTag: Arm = b.admitted.includes("symbol")
-    ? (r) => b.abortText(instr, "Object.prototype.toString of a generator function in a program that names 'Symbol'", r)
-    : (r) => [b.text("[object GeneratorFunction]", r)];
   return [
     realmCall("js.object.get-prototype-of", [value], prototype),
     ...b.realmIntrinsic(GENERATOR_FUNCTION_PROTOTYPE_ID, generatorFunctionPrototype),
     b.intrinsic(instr, "js.value.strict_eq", [prototype, generatorFunctionPrototype], generator),
-    b.branch(generator, generatorTag, (r) => [b.text(`[object ${OBJECT_TAG.function}]`, r)], result),
+    b.branch(generator, (r) => [b.text("[object GeneratorFunction]", r)], plain, result),
   ];
 }
 
@@ -178,22 +204,6 @@ function objectTag(
       ? (r) => unlessSymbolProtocol(b, instr, value, "toStringTag", answer, r, STRING, (s) => [b.text("", s)])
       : answer;
   const ordinary = unlessTagged((r) => ownTag(b, program, instr, value, r));
-  // §20.1.3.6. A collection or buffer tag is a configurable property, not
-  // a brand. Get it once on the receiver, including after deletion or shadowing.
-  const liveTag: Arm = (r) => {
-    const [key, tag, string, text] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
-    return [
-      ...wellKnownSymbol(b, "toStringTag", key),
-      ...readSymbolProperty(b, instr, value, key, ["string"], tag, string),
-      b.branch(
-        string,
-        (t) => [b.intrinsic(instr, "js.value.as_string", [tag], text), ...b.framed("[object ", text, "]", t)],
-        (t) => ownTag(b, program, instr, value, t),
-        r,
-        STRING,
-      ),
-    ];
-  };
   return tagged.reduceRight(
     (otherwise, { id, inherited, answer }) =>
       (r) => {
@@ -213,9 +223,10 @@ function objectTag(
           b.branch(same, answer, heir, r),
         ];
       },
+    // A collection, buffer or TypedArray tag is a configurable property, not a brand: read it on the receiver.
     symbols &&
       (holdsFamily(program, "buffer") || holdsFamily(program, "collection") || holdsFamily(program, "typedArray"))
-      ? liveTag
+      ? liveTag(b, instr, value, (r) => ownTag(b, program, instr, value, r))
       : ordinary,
   )(result);
 }

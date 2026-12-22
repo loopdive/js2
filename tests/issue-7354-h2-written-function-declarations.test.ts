@@ -94,8 +94,9 @@ describe("#7354 H2 — a written function declaration", () => {
   ])("reads %s from the home", (_label, body) => agreesWithNode(body), SLOW);
 
   it(
-    "a sloppy function called through the home sees the global object as `this`",
-    () => agreesWithNode("function f(){ return typeof this; } var h = f; f = h; var out = f();"),
+    "a sloppy function called through the home has the global object as its `this`",
+    () =>
+      agreesWithNode("function f(){ return typeof this + (this === globalThis); } var h = f; f = h; var out = f();"),
     SLOW,
   );
 
@@ -115,9 +116,13 @@ describe("#7354 H2 — a written function declaration", () => {
     SLOW,
   );
 
+  // (#8505) A destructuring writes the home; a function read before it keeps its value.
   it(
-    "stores a destructuring of the name into the home",
-    () => agreesWithNode("function f(){ return 1; } [f] = [3]; var out = String(f);"),
+    "destructures into the home as node does",
+    () =>
+      agreesWithNode(
+        "function f(){ return 1; } var g = f; [f] = [function(){ return 2; }]; var out = String(f()) + g(); [f] = [3]; out += f;",
+      ),
     SLOW,
   );
 

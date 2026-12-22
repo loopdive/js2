@@ -4,7 +4,7 @@ title: "Prepared path: one binding per Script function name (ES5 §10.5 declarat
 status: done
 completed: 2026-12-21
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 priority: high
 horizon: s
 feasibility: medium
@@ -189,6 +189,13 @@ The only transitions are the 9 cluster files (compile_error → pass).
     which lowers destructuring assignment on the Prepared path;
   - the var in a source where the global object escapes: changed by #8143 (PR 8247),
     which makes such a var a property of the global object.
+- **Rest-parameter expectations re-pinned (2026-12-22).** PR 8426 (#8383) landed rest
+  parameters on main after this branch was reviewed. Three tests of
+  `tests/issue-7354-fa-function-values.test.ts` pinned them as refused and fail on main
+  alone (`151b6e556a`) as well. A function expression with a rest parameter now agrees
+  with node, has the all-dynamic signature with `length` ending at the rest parameter,
+  and is a static closure value. The refusal pins stay, on an async function, which still
+  has no all-dynamic contract. No source change.
 - **Not covered.** A `var` of a function's name in a loop head, a nested block or a
   pattern still refuses. A read of the binding through the global object (`this.f`)
   aborts at run time (`js.value.unsupported`), like other global-object reads on this
