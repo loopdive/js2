@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8332) The characters of a Uint8Array's text forms (ES2026, §23.3), which its decoding and its encoding share
- * (`realm-uint8-array-decode.ts`, `realm-uint8-array-encode.ts`): base64's two alphabets and the hexadecimal digits,
- * each way, as one translation by runs of consecutive characters.
+ * (`realm-uint8-array-decode.ts`, `realm-uint8-array-encode.ts`): base64's two alphabets, each way, as one
+ * translation by runs of consecutive characters, and the hexadecimal digits (`string-number-grammar.ts`).
  */
 import type { Instr } from "../../../wasm/model/instructions.js";
 import { UINT8_ARRAY_TEXT_ALPHABETS, type Uint8ArrayTextAlphabet } from "../../../shared/contracts/uint8-array-text.js";
 import { equals, i32Const as i32, i32If, localGet as get } from "./emit-idioms.js";
 import type { TypedArrayKeyOperands } from "./realm-typed-array-keys.js";
+import { C_LC_A, hexDigitCodeUnit, hexDigitValue } from "./string-number-grammar.js";
 
 /** What these bodies read: the buffer carrier, its bytes and the realm's strings. */
 export type Uint8ArrayTextOperands = Pick<
@@ -76,16 +77,6 @@ export const sextetChar = (sextet: number): Instr[] =>
     [...equals(sextet, LETTERS_AND_DIGITS), i32If(variant("+", "-"), variant("/", "_"))],
   );
 /** A hexadecimal digit's four bits, -1 for any other character. */
-export const nibbleOf = (char: number): Instr[] =>
-  translated(
-    char,
-    [
-      ["0", 10, -code("0")],
-      ["a", 6, 10 - code("a")],
-      ["A", 6, 10 - code("A")],
-    ],
-    [i32(-1)],
-  );
+export const nibbleOf = (char: number): Instr[] => hexDigitValue([get(char)], char);
 /** The lower-case hexadecimal digit of four bits. */
-export const nibbleChar = (nibble: number): Instr[] =>
-  translated(nibble, [[0, 10, code("0")]], [get(nibble), i32(code("a") - 10), { op: "i32.add" }]);
+export const nibbleChar = (nibble: number): Instr[] => hexDigitCodeUnit([get(nibble)], C_LC_A);
