@@ -12,7 +12,7 @@ import {
   toTemporalCalendarIdentifier,
 } from "./calendar-id.js";
 import { Duration, createTemporalDuration, toTemporalDurationRecord } from "./duration.js";
-import { type DurationRecord, createDateDuration, negateDuration } from "./duration-record.js";
+import { type DurationRecord, ZERO_DURATION, createDateDuration, negateDuration } from "./duration-record.js";
 import { roundRelativeDuration } from "./duration-relative.js";
 import { getUTCEpochNanoseconds } from "./epoch.js";
 import {
@@ -109,9 +109,10 @@ function differenceTemporalPlainDate(
   const { calendar } = date;
   if (calendar !== other.calendar) throw new RangeError("the calendars differ");
   const settings = getDifferenceSettings(operation, getOptionsObject(options), "date", "day");
+  if (compareISODate(date.isoDate, other.isoDate) === 0) return ZERO_DURATION;
   const { largestUnit, smallestUnit, roundingIncrement } = settings;
   let difference = calendarDateUntil(calendar, date.isoDate, other.isoDate, largestUnit);
-  if (compareISODate(date.isoDate, other.isoDate) !== 0 && (smallestUnit !== "day" || roundingIncrement !== 1)) {
+  if (smallestUnit !== "day" || roundingIncrement !== 1) {
     difference = roundRelativeDuration(
       { date: difference, time: { seconds: 0, nanoseconds: 0 } },
       getUTCEpochNanoseconds(other.isoDate, MIDNIGHT),
