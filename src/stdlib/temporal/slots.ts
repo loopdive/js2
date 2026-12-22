@@ -20,6 +20,7 @@ export interface ZonedDateTimeSlots {
 }
 
 export const durationSlots = new WeakMap<object, DurationRecord>();
+export const instantSlots = new WeakMap<object, EpochNanoseconds>();
 export const plainTimeSlots = new WeakMap<object, TimeRecord>();
 export const plainDateTimeSlots = new WeakMap<object, PlainDateTimeSlots>();
 export const zonedDateTimeSlots = new WeakMap<object, ZonedDateTimeSlots>();

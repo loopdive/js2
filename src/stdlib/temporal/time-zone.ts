@@ -1,12 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — the time zones that need no database: UTC, under its names, and fixed offsets.
-import { valueOr } from "./abstract-ops.js";
+import { isObject, valueOr } from "./abstract-ops.js";
 import type { EpochNanoseconds } from "./epoch.js";
+import { type ParsedTimeZone, parseTimeZoneIdentifier } from "./iso-annotations.js";
+import { type ISODate, epochDaysToISODate } from "./iso-calendar.js";
 import { MINUTE_PRECISION, timeRecordToString } from "./iso-format.js";
-import { type ParsedTimeZone, parseTimeZoneIdentifier } from "./iso-parse.js";
-import { abs } from "./mathematical.js";
-import { type TimeRecord, balanceTime } from "./time-record.js";
+import { parseTimeZoneOfDateTimeString } from "./iso-parse.js";
+import { abs, floor } from "./mathematical.js";
+import { zonedDateTimeSlots } from "./slots.js";
+import { NANOSECONDS_PER_DAY, type TimeRecord, balanceTime } from "./time-record.js";
+import { SECONDS_PER_DAY } from "./units.js";
 
 /** GetAvailableNamedTimeZoneIdentifier: every zone here is UTC, and each name keeps its own spelling. */
 function getAvailableNamedTimeZoneIdentifier(name: string): string {
@@ -19,27 +23,51 @@ function getAvailableNamedTimeZoneIdentifier(name: string): string {
 }
 
 /** FormatOffsetTimeZoneIdentifier. */
-function formatOffsetTimeZoneIdentifier(offsetNanoseconds: number): string {
+export function formatOffsetTimeZoneIdentifier(offsetNanoseconds: number): string {
   const sign = offsetNanoseconds < 0 ? "-" : "+";
   return sign + timeRecordToString(balanceTime(abs(offsetNanoseconds)), MINUTE_PRECISION);
+}
+
+/** The canonical spelling of a time zone identifier. */
+function toAvailableTimeZoneIdentifier(identifier: string): string {
+  const parsed = parseTimeZoneIdentifier(identifier);
+  if (parsed === undefined) throw new RangeError(`${identifier} is not a time zone identifier`);
+  if (parsed.offsetNanoseconds === undefined) return getAvailableNamedTimeZoneIdentifier(identifier);
+  return formatOffsetTimeZoneIdentifier(parsed.offsetNanoseconds);
 }
 
 /** The steps on `timeZone` in the constructor of ZonedDateTime. */
 export function toConstructorTimeZone(timeZone: unknown): string {
   if (typeof timeZone !== "string") throw new TypeError("time zone must be a string");
-  const parsed = parseTimeZoneIdentifier(timeZone);
-  if (parsed === undefined) throw new RangeError(`${timeZone} is not a time zone identifier`);
-  if (parsed.offsetNanoseconds === undefined) return getAvailableNamedTimeZoneIdentifier(timeZone);
-  return formatOffsetTimeZoneIdentifier(parsed.offsetNanoseconds);
+  return toAvailableTimeZoneIdentifier(timeZone);
+}
+
+/** ToTemporalTimeZoneIdentifier, with ParseTemporalTimeZoneString in it. */
+export function toTemporalTimeZoneIdentifier(timeZoneLike: unknown): string {
+  if (isObject(timeZoneLike)) {
+    const zoned = zonedDateTimeSlots.get(timeZoneLike);
+    if (zoned !== undefined) return zoned.timeZone;
+  }
+  if (typeof timeZoneLike !== "string") throw new TypeError("time zone must be a string or a Temporal.ZonedDateTime");
+  const isIdentifier = parseTimeZoneIdentifier(timeZoneLike) !== undefined;
+  return toAvailableTimeZoneIdentifier(isIdentifier ? timeZoneLike : parseTimeZoneOfDateTimeString(timeZoneLike));
 }
 
 /** GetOffsetNanosecondsFor: a named zone is UTC. */
-function getOffsetNanosecondsFor(timeZone: string): number {
+export function getOffsetNanosecondsFor(timeZone: string): number {
   const parsed = parseTimeZoneIdentifier(timeZone) as ParsedTimeZone;
   return valueOr(parsed.offsetNanoseconds, 0);
 }
 
-/** The time of GetISODateTimeFor. */
-export function getTimeFor(timeZone: string, epoch: EpochNanoseconds): TimeRecord {
-  return balanceTime((epoch.seconds % 86400) * 1e9 + epoch.nanoseconds + getOffsetNanosecondsFor(timeZone));
+export interface ISODateTime {
+  readonly isoDate: ISODate;
+  readonly time: TimeRecord;
+}
+
+/** GetISODateTimeFor. */
+export function getISODateTimeFor(timeZone: string, epoch: EpochNanoseconds): ISODateTime {
+  const secondsOfDay = epoch.seconds % SECONDS_PER_DAY;
+  const nanoseconds = secondsOfDay * 1e9 + epoch.nanoseconds + getOffsetNanosecondsFor(timeZone);
+  const days = (epoch.seconds - secondsOfDay) / SECONDS_PER_DAY + floor(nanoseconds / NANOSECONDS_PER_DAY);
+  return { isoDate: epochDaysToISODate(days), time: balanceTime(nanoseconds) };
 }

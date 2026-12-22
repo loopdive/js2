@@ -3,7 +3,12 @@
 // #8375 — reading options. The order in which a caller invokes these functions is observable, so each one reads a single
 // property and validates it at once.
 import { type PropertyBag, isObject, toIntegerWithTruncation, valueOr } from "./abstract-ops.js";
-import { AUTO_PRECISION, type SecondsPrecision } from "./iso-format.js";
+import {
+  AUTO_PRECISION,
+  type SecondsPrecision,
+  type SecondsStringPrecision,
+  toSecondsStringPrecisionRecord,
+} from "./iso-format.js";
 import { floor } from "./mathematical.js";
 import { type RoundingMode, negateRoundingMode } from "./rounding.js";
 import {
@@ -75,10 +80,10 @@ function getRoundingIncrementOption(options: PropertyBag): number {
   return increment;
 }
 
-/** ValidateTemporalRoundingIncrement with a dividend that the increment must not reach (`inclusive` is false). */
-export function validateTemporalRoundingIncrement(increment: number, dividend: number): void {
-  if (increment >= dividend || dividend % increment !== 0) {
-    throw new RangeError(`roundingIncrement must divide ${dividend} and be smaller`);
+/** ValidateTemporalRoundingIncrement: the increment divides the dividend and may equal it only if `inclusive`. */
+export function validateTemporalRoundingIncrement(increment: number, dividend: number, inclusive: boolean): void {
+  if (dividend % increment !== 0 || (increment === dividend && !inclusive)) {
+    throw new RangeError(`roundingIncrement must divide ${dividend}${inclusive ? "" : " and be smaller"}`);
   }
 }
 
@@ -110,28 +115,33 @@ export function getTemporalUnitValuedOption(options: PropertyBag, key: string): 
 }
 
 /** ValidateTemporalUnitValue with the unit group ~time~. */
-export function validateTimeUnitValue(value: TemporalUnit | "auto" | undefined): TimeUnit | undefined {
+function validateTimeUnitValue(value: TemporalUnit | "auto" | undefined): TimeUnit | undefined {
   if (value !== undefined && temporalUnitCategory(value) !== "time")
     throw new RangeError(`${value} is not a time unit`);
   return value as TimeUnit | undefined;
 }
 
 /**
- * GetDifferenceSettings with the arguments of DifferenceTemporalPlainTime: the unit group ~time~, no disallowed unit,
- * ~nanosecond~ as the fallback for smallestUnit and ~hour~ as the default for largestUnit.
+ * GetDifferenceSettings for the unit group ~time~, with no disallowed unit and ~nanosecond~ as the fallback for
+ * smallestUnit.
  */
-export function getTimeDifferenceSettings(operation: "since" | "until", options: PropertyBag): DifferenceSettings {
+export function getTimeDifferenceSettings(
+  operation: "since" | "until",
+  options: PropertyBag,
+  smallestLargestDefaultUnit: TimeUnit,
+): DifferenceSettings {
   const largestOption = getTemporalUnitValuedOption(options, "largestUnit");
   const roundingIncrement = getRoundingIncrementOption(options);
   const roundingMode = getRoundingModeOption(options, "trunc");
   const smallestOption = getTemporalUnitValuedOption(options, "smallestUnit");
   const requestedLargest = largestOption === "auto" ? undefined : validateTimeUnitValue(largestOption);
   const smallestUnit = valueOr(validateTimeUnitValue(smallestOption), "nanosecond");
-  const largestUnit = valueOr(requestedLargest, "hour");
+  const defaultLargest = largerOfTwoTemporalUnits(smallestLargestDefaultUnit, smallestUnit) as TimeUnit;
+  const largestUnit = valueOr(requestedLargest, defaultLargest);
   if (largerOfTwoTemporalUnits(largestUnit, smallestUnit) !== largestUnit) {
     throw new RangeError("smallestUnit must not be larger than largestUnit");
   }
-  validateTemporalRoundingIncrement(roundingIncrement, maximumTemporalDurationRoundingIncrement(smallestUnit));
+  validateTemporalRoundingIncrement(roundingIncrement, maximumTemporalDurationRoundingIncrement(smallestUnit), false);
   return {
     smallestUnit,
     largestUnit,
@@ -162,4 +172,14 @@ export function getTimeRoundSettings(roundTo: unknown): RoundSettings {
   const smallestUnit = validateTimeUnitValue(smallestOption);
   if (smallestUnit === undefined) throw new RangeError("smallestUnit is required");
   return { smallestUnit, roundingMode, roundingIncrement };
+}
+
+/** ToSecondsStringPrecisionRecord for the value of the smallestUnit option, which must be a time unit below ~hour~. */
+export function resolveSecondsStringPrecision(
+  smallestOption: TemporalUnit | "auto" | undefined,
+  fractionalDigitCount: SecondsPrecision,
+): SecondsStringPrecision {
+  const smallestUnit = validateTimeUnitValue(smallestOption);
+  if (smallestUnit === "hour") throw new RangeError("smallestUnit must not be hour");
+  return toSecondsStringPrecisionRecord(smallestUnit, fractionalDigitCount);
 }

@@ -31,6 +31,8 @@ export function temporalUnitCategory(value: string): "date" | "time" | undefined
   return index < 4 ? "date" : "time";
 }
 
+export const SECONDS_PER_DAY = 86400;
+
 /** The "Length in nanoseconds" column. */
 export function nanosecondsPerUnit(unit: TimeUnit): number {
   if (unit === "hour") return 3.6e12;

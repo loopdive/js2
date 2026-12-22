@@ -20,6 +20,8 @@ export const TEMPORAL_MODULES = [
   "time-record",
   "iso-calendar",
   "text-cursor",
+  "iso-time-parse",
+  "iso-annotations",
   "iso-parse",
   "duration-parse",
   "calendar-id",
@@ -28,6 +30,7 @@ export const TEMPORAL_MODULES = [
   "duration",
   "plain-date-time",
   "zoned-date-time",
+  "instant",
   "plain-time",
   "index",
 ] as const;

@@ -27,7 +27,7 @@ export function isValidISODate(date: ISODate): boolean {
 }
 
 /** ISODateToEpochDays. The year is taken to begin in March, so that the leap day is its last day. */
-function isoDateToEpochDays(date: ISODate): number {
+export function isoDateToEpochDays(date: ISODate): number {
   const year = date.month > 2 ? date.year : date.year - 1;
   const month = date.month > 2 ? date.month - 3 : date.month + 9;
   const leapDays = floor(year / 4) - floor(year / 100) + floor(year / 400);
@@ -38,4 +38,22 @@ function isoDateToEpochDays(date: ISODate): number {
 export function isoDateTimeWithinLimits(date: ISODate, time: TimeRecord): boolean {
   const days = isoDateToEpochDays(date);
   return days >= -100000001 && days <= 100000000 && (days > -100000001 || nanosecondsSinceMidnight(time) > 0);
+}
+
+/** The ISO date of a day counted from the epoch, the inverse of ISODateToEpochDays. The year begins in March here too. */
+export function epochDaysToISODate(epochDays: number): ISODate {
+  const days = epochDays + 719468;
+  const era = floor(days / 146097);
+  const dayOfEra = days - era * 146097;
+  const yearOfEra = floor(
+    (dayOfEra - floor(dayOfEra / 1460) + floor(dayOfEra / 36524) - floor(dayOfEra / 146096)) / 365,
+  );
+  const dayOfYear = dayOfEra - (yearOfEra * 365 + floor(yearOfEra / 4) - floor(yearOfEra / 100));
+  const month = floor((dayOfYear * 5 + 2) / 153);
+  const year = era * 400 + yearOfEra;
+  return {
+    year: month < 10 ? year : year + 1,
+    month: month < 10 ? month + 3 : month - 9,
+    day: dayOfYear - floor((month * 153 + 2) / 5) + 1,
+  };
 }

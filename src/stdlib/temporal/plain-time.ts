@@ -10,8 +10,8 @@ import {
   valueOr,
 } from "./abstract-ops.js";
 import { Duration, createTemporalDuration, toTemporalDurationRecord } from "./duration.js";
-import { type DurationRecord, balanceTimeDuration } from "./duration-record.js";
-import { AUTO_PRECISION, timeRecordToString, toSecondsStringPrecisionRecord } from "./iso-format.js";
+import { balanceTimeDifference } from "./duration-record.js";
+import { AUTO_PRECISION, timeRecordToString } from "./iso-format.js";
 import { parseTemporalTimeString } from "./iso-parse.js";
 import {
   getOptionsObject,
@@ -19,13 +19,12 @@ import {
   getTemporalFractionalSecondDigitsOption,
   getTemporalOverflowOption,
   getTemporalUnitValuedOption,
-  getTimeDifferenceSettings,
   getTimeRoundSettings,
+  resolveSecondsStringPrecision,
   validateTemporalRoundingIncrement,
-  validateTimeUnitValue,
 } from "./options.js";
 import { plainDateTimeSlots, plainTimeSlots, zonedDateTimeSlots } from "./slots.js";
-import { negateTimeDuration, roundTimeDuration, timeDurationFromComponents } from "./time-duration.js";
+import { negateTimeDuration, timeDurationFromComponents } from "./time-duration.js";
 import {
   type TimeRecord,
   addTime,
@@ -35,7 +34,7 @@ import {
   regulateTime,
   roundTime,
 } from "./time-record.js";
-import { getTimeFor } from "./time-zone.js";
+import { getISODateTimeFor } from "./time-zone.js";
 import { maximumTemporalDurationRoundingIncrement } from "./units.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalTime]]), answering the slot [[Time]]. */
@@ -50,7 +49,7 @@ function getTimeSlot(item: object): TimeRecord | undefined {
   const dateTime = plainDateTimeSlots.get(item);
   if (dateTime !== undefined) return dateTime.time;
   const zoned = zonedDateTimeSlots.get(item);
-  if (zoned !== undefined) return getTimeFor(zoned.timeZone, zoned.epochNanoseconds);
+  if (zoned !== undefined) return getISODateTimeFor(zoned.timeZone, zoned.epochNanoseconds).time;
   return plainTimeSlots.get(item);
 }
 
@@ -92,22 +91,6 @@ function toTemporalTime(item: unknown, options: unknown): TimeRecord {
   }
   const time = toTemporalTimeRecord(item, MIDNIGHT);
   return regulateTime(time, getTemporalOverflowOption(getOptionsObject(options)));
-}
-
-/** DifferenceTemporalPlainTime, up to the creation of the object. */
-function differenceTemporalPlainTime(
-  operation: "since" | "until",
-  time: TimeRecord,
-  other: unknown,
-  options: unknown,
-): DurationRecord {
-  const otherTime = toTemporalTime(other, undefined);
-  const settings = getTimeDifferenceSettings(operation, getOptionsObject(options));
-  const { roundingIncrement, smallestUnit, roundingMode } = settings;
-  const difference = differenceTime(time, otherTime);
-  const rounded = roundTimeDuration(difference, roundingIncrement, smallestUnit, roundingMode);
-  const signed = operation === "since" ? negateTimeDuration(rounded) : rounded;
-  return balanceTimeDuration(signed, settings.largestUnit);
 }
 
 /** CreateTemporalTime. `newTarget` is a parameter because the Prepared path refuses a hoisted read of a class (#7842). */
@@ -192,19 +175,21 @@ export class PlainTime {
   }
 
   until(other: unknown, options: unknown = undefined): Duration {
-    const difference = differenceTemporalPlainTime("until", requirePlainTime(this), other, options);
-    return createTemporalDuration(Duration, difference);
+    const time = requirePlainTime(this);
+    const difference = differenceTime(time, toTemporalTime(other, undefined));
+    return createTemporalDuration(Duration, balanceTimeDifference("until", difference, options, "hour"));
   }
 
   since(other: unknown, options: unknown = undefined): Duration {
-    const difference = differenceTemporalPlainTime("since", requirePlainTime(this), other, options);
-    return createTemporalDuration(Duration, difference);
+    const time = requirePlainTime(this);
+    const difference = differenceTime(time, toTemporalTime(other, undefined));
+    return createTemporalDuration(Duration, balanceTimeDifference("since", difference, options, "hour"));
   }
 
   round(roundTo: unknown): PlainTime {
     const time = requirePlainTime(this);
     const { smallestUnit, roundingMode, roundingIncrement } = getTimeRoundSettings(roundTo);
-    validateTemporalRoundingIncrement(roundingIncrement, maximumTemporalDurationRoundingIncrement(smallestUnit));
+    validateTemporalRoundingIncrement(roundingIncrement, maximumTemporalDurationRoundingIncrement(smallestUnit), false);
     return createTemporalTime(PlainTime, roundTime(time, roundingIncrement, smallestUnit, roundingMode));
   }
 
@@ -218,9 +203,8 @@ export class PlainTime {
     const resolved = getOptionsObject(options);
     const digits = getTemporalFractionalSecondDigitsOption(resolved);
     const roundingMode = getRoundingModeOption(resolved, "trunc");
-    const smallestUnit = validateTimeUnitValue(getTemporalUnitValuedOption(resolved, "smallestUnit"));
-    if (smallestUnit === "hour") throw new RangeError("smallestUnit must not be hour");
-    const { precision, unit, increment } = toSecondsStringPrecisionRecord(smallestUnit, digits);
+    const smallestOption = getTemporalUnitValuedOption(resolved, "smallestUnit");
+    const { precision, unit, increment } = resolveSecondsStringPrecision(smallestOption, digits);
     return timeRecordToString(roundTime(time, increment, unit, roundingMode), precision);
   }
 

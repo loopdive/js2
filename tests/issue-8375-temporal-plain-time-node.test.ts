@@ -6,17 +6,12 @@ import { existsSync } from "node:fs";
 import { expect, it } from "vitest";
 import { failingTemporalFiles } from "./helpers/temporal-test262.js";
 
-const NO_INSTANT = "Right-hand side of 'instanceof' is not an object";
-
 it.skipIf(!existsSync(new URL("../test262/harness/assert.js", import.meta.url)))(
-  "passes every PlainTime file but those that need a missing type",
+  "passes every PlainTime file but one that needs missing types",
   () => {
     expect(failingTemporalFiles("PlainTime")).toEqual({
       count: 493,
       failures: {
-        // The harness compares with `instanceof Temporal.Instant`.
-        "prototype/round/smallestunit-plurals-accepted.js": NO_INSTANT,
-        "prototype/toString/smallestunit-plurals-accepted.js": NO_INSTANT,
         // It calls `from` of PlainDate, which does not exist, and of four more types without that method.
         "prototype/with/plaintimelike-invalid.js": "Cannot read properties of undefined (reading 'from')",
       },

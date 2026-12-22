@@ -6,7 +6,12 @@ import { floor, modulo } from "./mathematical.js";
 import type { Overflow } from "./options.js";
 import { type RoundingMode, roundNumberToIncrement } from "./rounding.js";
 import { type TimeDuration, createTimeDuration } from "./time-duration.js";
-import { type TimeUnit, maximumTemporalDurationRoundingIncrement, nanosecondsPerUnit } from "./units.js";
+import {
+  SECONDS_PER_DAY,
+  type TimeUnit,
+  maximumTemporalDurationRoundingIncrement,
+  nanosecondsPerUnit,
+} from "./units.js";
 
 /** A Time Record without its [[Days]] field, which PlainTime ignores. */
 export interface TimeRecord {
@@ -18,7 +23,7 @@ export interface TimeRecord {
   readonly nanosecond: number;
 }
 
-const NANOSECONDS_PER_DAY = 8.64e13;
+export const NANOSECONDS_PER_DAY = 8.64e13;
 
 function isBetween(value: number, minimum: number, maximum: number): boolean {
   return value >= minimum && value <= maximum;
@@ -104,7 +109,9 @@ export function differenceTime(one: TimeRecord, two: TimeRecord): TimeDuration {
 
 /** AddTime. */
 export function addTime(time: TimeRecord, duration: TimeDuration): TimeRecord {
-  return balanceTime(nanosecondsSinceMidnight(time) + (duration.seconds % 86400) * 1e9 + duration.nanoseconds);
+  return balanceTime(
+    nanosecondsSinceMidnight(time) + (duration.seconds % SECONDS_PER_DAY) * 1e9 + duration.nanoseconds,
+  );
 }
 
 /**

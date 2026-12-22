@@ -16,17 +16,17 @@ export function valueOr<T>(value: T | undefined, fallback: T): T {
   return value === undefined ? fallback : value;
 }
 
-/** ToPrimitive with the preferred type ~number~. */
-export function toPrimitive(input: unknown): unknown {
+/** ToPrimitive. */
+export function toPrimitive(input: unknown, preferredType: "number" | "string"): unknown {
   if (!isObject(input)) return input;
   const exotic = (input as { [Symbol.toPrimitive]?: unknown })[Symbol.toPrimitive];
   if (exotic !== undefined && exotic !== null) {
     if (typeof exotic !== "function") throw new TypeError("Symbol.toPrimitive is not a function");
-    const result = exotic.call(input, "number");
+    const result = exotic.call(input, preferredType);
     if (!isObject(result)) return result;
     throw new TypeError("Symbol.toPrimitive returned an object");
   }
-  for (const name of ["valueOf", "toString"]) {
+  for (const name of preferredType === "string" ? ["toString", "valueOf"] : ["valueOf", "toString"]) {
     const method = input[name];
     if (typeof method !== "function") continue;
     const result = method.call(input);

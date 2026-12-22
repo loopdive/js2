@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8375 — formatting times as ISO 8601 strings.
+// #8375 — formatting dates and times as ISO 8601 strings.
+import type { ISODate } from "./iso-calendar.js";
+import { abs } from "./mathematical.js";
 import type { TimeRecord } from "./time-record.js";
 import type { TimeUnit } from "./units.js";
 
@@ -39,7 +41,7 @@ export function toSecondsStringPrecisionRecord(
 }
 
 /** ToZeroPaddedDecimalString. */
-function toZeroPaddedDecimalString(value: number, minimumLength: number): string {
+export function toZeroPaddedDecimalString(value: number, minimumLength: number): string {
   let digits = String(value);
   while (digits.length < minimumLength) digits = "0" + digits;
   return digits;
@@ -61,4 +63,17 @@ export function timeRecordToString(time: TimeRecord, precision: SecondsPrecision
   const subSecondNanoseconds = time.millisecond * 1e6 + time.microsecond * 1e3 + time.nanosecond;
   const seconds = toZeroPaddedDecimalString(time.second, 2);
   return minutes + ":" + seconds + formatFractionalSeconds(subSecondNanoseconds, precision);
+}
+
+/** PadISOYear. */
+function padISOYear(year: number): string {
+  if (year >= 0 && year <= 9999) return toZeroPaddedDecimalString(year, 4);
+  return (year < 0 ? "-" : "+") + toZeroPaddedDecimalString(abs(year), 6);
+}
+
+/** ISODateTimeToString without a calendar annotation. */
+export function isoDateTimeToString(date: ISODate, time: TimeRecord, precision: SecondsPrecision): string {
+  const month = toZeroPaddedDecimalString(date.month, 2);
+  const day = toZeroPaddedDecimalString(date.day, 2);
+  return `${padISOYear(date.year)}-${month}-${day}T${timeRecordToString(time, precision)}`;
 }

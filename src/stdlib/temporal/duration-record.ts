@@ -3,7 +3,13 @@
 // #8375 — the ten components of a duration: reading them from a property bag and checking them.
 import { type PropertyBag, readField, toIntegerIfIntegral, valueOr } from "./abstract-ops.js";
 import { abs, truncate } from "./mathematical.js";
-import { type TimeDuration, timeDurationFromComponents } from "./time-duration.js";
+import { getOptionsObject, getTimeDifferenceSettings } from "./options.js";
+import {
+  type TimeDuration,
+  negateTimeDuration,
+  roundTimeDuration,
+  timeDurationFromComponents,
+} from "./time-duration.js";
 import type { TimeUnit } from "./units.js";
 
 export interface DurationRecord {
@@ -87,10 +93,16 @@ function createTimeOnlyDuration(
 }
 
 /**
- * TemporalDurationFromInternal without a date part, up to the creation of the object. The result is exact where every
- * component is a safe integer, as for the difference of two times of day.
+ * `seconds` × `perSecond` + `rest` as the nearest Number. The two summands of the last addition are exact, because
+ * `perSecond` is a power of ten up to 10^9 and has at most 21 significant bits.
  */
-export function balanceTimeDuration(duration: TimeDuration, largestUnit: TimeUnit): DurationRecord {
+function inUnitsOfSecond(seconds: number, perSecond: number, rest: number): number {
+  const low = seconds % 2 ** 21;
+  return (seconds - low) * perSecond + (low * perSecond + rest);
+}
+
+/** TemporalDurationFromInternal without a date part, up to the creation of the object. */
+function balanceTimeDuration(duration: TimeDuration, largestUnit: TimeUnit): DurationRecord {
   const { seconds, nanoseconds: fraction } = duration;
   const milliseconds = truncate(fraction / 1e6);
   const microseconds = truncate(fraction / 1e3);
@@ -109,10 +121,31 @@ export function balanceTimeDuration(duration: TimeDuration, largestUnit: TimeUni
     return createTimeOnlyDuration(0, 0, seconds, milliseconds, microsecond, nanosecond);
   }
   if (largestUnit === "millisecond") {
-    return createTimeOnlyDuration(0, 0, 0, seconds * 1e3 + milliseconds, microsecond, nanosecond);
+    return createTimeOnlyDuration(0, 0, 0, inUnitsOfSecond(seconds, 1e3, milliseconds), microsecond, nanosecond);
   }
   if (largestUnit === "microsecond") {
-    return createTimeOnlyDuration(0, 0, 0, 0, seconds * 1e6 + microseconds, nanosecond);
+    return createTimeOnlyDuration(0, 0, 0, 0, inUnitsOfSecond(seconds, 1e6, microseconds), nanosecond);
   }
-  return createTimeOnlyDuration(0, 0, 0, 0, 0, seconds * 1e9 + fraction);
+  return createTimeOnlyDuration(0, 0, 0, 0, 0, inUnitsOfSecond(seconds, 1e9, fraction));
+}
+
+/**
+ * The steps that DifferenceTemporalPlainTime and DifferenceTemporalInstant share, from the options to the duration, for
+ * the exact `difference` from the receiver to the other operand.
+ */
+export function balanceTimeDifference(
+  operation: "since" | "until",
+  difference: TimeDuration,
+  options: unknown,
+  smallestLargestDefaultUnit: TimeUnit,
+): DurationRecord {
+  const settings = getTimeDifferenceSettings(operation, getOptionsObject(options), smallestLargestDefaultUnit);
+  const { roundingIncrement, smallestUnit, roundingMode } = settings;
+  const rounded = roundTimeDuration(difference, roundingIncrement, smallestUnit, roundingMode);
+  return balanceTimeDuration(operation === "since" ? negateTimeDuration(rounded) : rounded, settings.largestUnit);
+}
+
+/** Whether DefaultTemporalLargestUnit is a date unit. */
+export function hasDatePart(duration: DurationRecord): boolean {
+  return duration.years !== 0 || duration.months !== 0 || duration.weeks !== 0 || duration.days !== 0;
 }

@@ -20,6 +20,11 @@ export function createTimeDuration(seconds: number, nanoseconds: number): TimeDu
   return { seconds: wholeSeconds, nanoseconds: rest };
 }
 
+/** AddTimeDuration, before its range check: a sum beyond 2^53 seconds is inexact and out of range for every caller. */
+export function addTimeDuration(one: TimeDuration, two: TimeDuration): TimeDuration {
+  return createTimeDuration(one.seconds + two.seconds, one.nanoseconds + two.nanoseconds);
+}
+
 /** The time part of CreateNegatedTemporalDuration. */
 export function negateTimeDuration(duration: TimeDuration): TimeDuration {
   return { seconds: -duration.seconds, nanoseconds: -duration.nanoseconds };
