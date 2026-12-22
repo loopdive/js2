@@ -66,6 +66,15 @@ What the read costs:
 | `["Map","Array","Object"].forEach((name) => … globalThis[name] …)` | 62.0 kB, 0.9 s | 292.4 kB, 4.5 s |
 | the primordials' own three name loops, storing each value and reading `original.prototype` | 86.9 kB, 1.6 s | 535.2 kB, 8.7 s |
 
+A program that ran before pays the same, wherever the read stands, dead code included (review run, 2026-12-22, main
+`7220feebbe` against this change, loaded machine):
+
+| Program that runs on both | Main | Head |
+| --- | --- | --- |
+| Script: `var x`, `delete globalThis[k]`, a read | 70.6 kB | 312.5 kB |
+| Script reading an implicit global by name | 56.0 kB | 299.3 kB |
+| a read that never executes, beside a sort | 70.0 kB, 1.7 s | 500.6 kB, 11.6 s |
+
 So the realm must hold every constructor family: a value of the read can be any of them, and the legalization writes
 each operation's arms by the families the program holds. The cost equals that of naming each built-in as a value
 (293.5 kB against 292.4 kB). A program that names most of them anyway, as `primordials.js` does, pays only the rest.
@@ -125,3 +134,16 @@ Such a read aborts, or, beside a computed read of `globalThis`, misses.
   one: the same abort as for `[Map][0]`.
 - A program without module-init code that reads a built-in as a value is refused ("physical setup cannot be
   materialized"), on the base too: only module-init installs the realm's built-in caller.
+- A read that is also a write (`globalThis[k] += 2`) is not detected as a computed read, so it aborts unless the program
+  has another one.
+- Beside a computed read these still abort: `name in globalThis`, `Object.keys` and `Object.getOwnPropertyNames` of the
+  global object, `const {[k]: v} = globalThis`, and a Script's own functions and loop or destructured `var`s by name.
+- A built-in reached this way has the gaps it has through any alias (`const C = Symbol`), on main too: a replaced
+  `Symbol.prototype.toString`, `valueOf` or `description` and a new member of it are not seen by a later member access on
+  a Symbol, and a replaced `Array.prototype[Symbol.iterator]` is not seen by array destructuring. Such a program aborted
+  before and answers wrongly now. Main answers it wrongly when the source reaches the built-in by an alias.
+
+## Review
+
+A fresh-context review (2026-12-22, about 200 programs against main `7220feebbe` and node) found no program that is right
+on main and wrong, refused or aborting here. Its findings are the additions to "Measurements" and "Still open".

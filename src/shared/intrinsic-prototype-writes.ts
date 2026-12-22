@@ -397,7 +397,7 @@ function isOperandUse(user: ts.Node): boolean {
 
 /**
  * (#8551) `node` is the `globalThis` of a read by a key the source does not spell (`globalThis[name]`), which may answer
- * any global: every built-in escapes there without being named.
+ * any global: every built-in escapes there without being named. A compound assignment's target is no such read: it aborts.
  */
 function isComputedGlobalRead(node: ts.Node): node is ts.Identifier {
   if (!ts.isIdentifier(node) || node.text !== "globalThis") return false;
