@@ -87,7 +87,14 @@ const PATCHABLE: ReadonlySet<string> = new Set<PatchableIntrinsic>([
 const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set(["globalThis", "self", "window", "global"]);
 
 /** Names that run source text as code. */
-const DYNAMIC_CODE_NAMES: ReadonlySet<string> = new Set(["eval", "Function"]);
+export const DYNAMIC_CODE_NAMES: ReadonlySet<string> = new Set(["eval", "Function"]);
+
+/** Names whose calls hand out the value of a property that the source need not spell. */
+export const REFLECTIVE_READ_NAMES: ReadonlySet<string> = new Set([
+  "Reflect",
+  "getOwnPropertyDescriptor",
+  "getOwnPropertyDescriptors",
+]);
 
 /**
  * Names that reach a prototype without spelling `X.prototype`:
@@ -510,7 +517,7 @@ function isOwnWriteTarget(target: ts.Expression): boolean {
  * `x.constructor` used only as an identity (`x.constructor !== C`) or for its
  * `name`, as assert.js's `assert.throws` reads it: neither reaches a prototype.
  */
-function isObservedConstructor(name: ts.Node): boolean {
+export function isObservedConstructor(name: ts.Node): boolean {
   const access = name.parent;
   if (!ts.isIdentifier(name) || name.text !== "constructor" || !ts.isPropertyAccessExpression(access)) return false;
   if (access.name !== name) return false;

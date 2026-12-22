@@ -68,10 +68,12 @@ Measured 2026-12-22 on this branch with main e5731fa4c2 merged, against that mai
 - 78 small programs that hold one of the names, each run on main and here and compared with node: every one gives the
   same answer as on main. 34 need no compiler any more: 27 agree with node, 6 stop at a limit main has too, 1 compiles
   on neither side. The 44 others keep their bytes, as do 26 programs without the names.
-- `tests/issue-8496.test.ts`: 60 cases, among them each form that keeps the compiler and one that reads the text of the
+- `tests/issue-8496.test.ts`: 67 cases, among them each form that keeps the compiler and one that reads the text of the
   module: `__realm_regexp_construct` is in it for a string pattern and absent for a literal.
 
-Should another value reach the call all the same, it stops by name; it is never read as a wrong pattern.
+The scan is no proof: `Object.defineProperty(String.prototype, "sea" + "rch", { enumerable: true })` followed by
+`Object.values(String.prototype)` hands out the method unseen. A value that reaches the call that way stops by name; it
+is never read as a wrong pattern.
 
 ### What does not gain
 
@@ -80,5 +82,6 @@ Should another value reach the call all the same, it stops by name; it is never 
 - A program that has one of the names in any other place: a property key such as `{ match }`, a string, a
   name the source does not declare. A variable of that name is no such place.
 - A program that reads by a key whose values the source does not show, such as `o[k]` for a parameter `k`.
-- A program with `with`, `eval`, `Function`, `Reflect` or `getOwnPropertyDescriptor`. The test262 harness holds two of
+- A program with `with`, `eval`, `Function`, `Reflect`, `getOwnPropertyDescriptor`, or `constructor` other than in a
+  comparison or for its `name`, spelled or as a possible computed key. The test262 harness holds two of
   them, so no test262 file takes the small path; the tests of this issue do.

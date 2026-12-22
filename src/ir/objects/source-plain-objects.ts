@@ -59,7 +59,11 @@ import {
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
-import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/intrinsic-prototype-writes.js";
+import {
+  REFLECTIVE_READ_NAMES,
+  isInertIntrinsicUse,
+  sourceLetsIntrinsicEscape,
+} from "../../shared/intrinsic-prototype-writes.js";
 import {
   OBJECT_STATIC_NAMES,
   isNativeNumberDecimalFormatMethod,
@@ -102,7 +106,7 @@ function methodValueSurvey() {
   return {
     note(node: ts.Identifier | ts.StringLiteralLike) {
       const { text, parent } = node;
-      reflective ||= text === "Reflect" || text === DESCRIPTOR_READ || text === "getOwnPropertyDescriptors";
+      reflective ||= REFLECTIVE_READ_NAMES.has(text);
       if (!VALUE_BUILTIN_NAMES.has(text) || isCalledOrDefinedMember(node)) return;
       if ((ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent)) && parent.name === node)
         bindings.add(text);

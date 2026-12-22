@@ -39,6 +39,8 @@ it.each([
   `for (let i = 0; i < 3; i++) [1, 2, 3][i]; "a".match(/a/);`,
   `var o = { a: 1 }; o["a"]; o["a" + "b"]; "a".match(/a/);`,
   `function put(o, k, v) { o[k] = v; } "a".match(/a/);`,
+  `"a".match(/a/); function f(e) { return e.constructor === TypeError || e.constructor.name; }`,
+  `class A { constructor() { this.x = 1; } } "a".match(/a/);`,
 ])("knows every pattern: %s", (source) => {
   expect(onlyRegExps(source)).toBe(true);
 });
@@ -73,6 +75,11 @@ it.each([
   `"a".match(/a/); Reflect.get(String.prototype, "sea" + "rch");`,
   `"a".match(/a/); new Proxy({}, { get: function (t, k) { return "xay"[k]; } });`,
   `"a".match(/a/); eval(code);`,
+  `"a".match(/a/); globalThis["ev" + "al"](code);`,
+  `"a".match(/a/); globalThis["Func" + "tion"]("s", code);`,
+  `"a".match(/a/); (function () {}).constructor("s", code);`,
+  `"a".match(/a/); (function () {})["const" + "ructor"]("s", code);`,
+  `"a".match(/a/); Object["getOwnProperty" + "Descriptors"](String.prototype);`,
   `"a".match(/a/); (0, eval)(code);`,
   `"a".match(/a/); new Function(code);`,
   `"a".match(/a/); Object.getOwnPropertyDescriptors(String.prototype);`,

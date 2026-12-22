@@ -4,6 +4,11 @@
  * .19) are RegExps the source spells. Only a program with another operand needs the run-time pattern compiler there.
  */
 import { isBindingSiteName, isNonReferenceName, stripParens } from "../../shared/binding-writes.js";
+import {
+  DYNAMIC_CODE_NAMES,
+  REFLECTIVE_READ_NAMES,
+  isObservedConstructor,
+} from "../../shared/intrinsic-prototype-writes.js";
 import { ts } from "../../ts-api.js";
 import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
 
@@ -21,14 +26,11 @@ function isRegExpOperand(operand: ts.Expression | undefined, constInitializerOf:
   return literal !== undefined && ts.isRegularExpressionLiteral(stripParens(literal));
 }
 
-/** Names under which a program reaches a method that no text of it spells: code from text, and reads by reflection. */
-const UNSPELLED_READS: ReadonlySet<string> = new Set([
-  "eval",
-  "Function",
-  "Reflect",
-  "getOwnPropertyDescriptor",
-  "getOwnPropertyDescriptors",
-]);
+/**
+ * Names under which a program reaches a method that no text of it spells: code from text, also through a function's
+ * `constructor`, and reads by reflection.
+ */
+const UNSPELLED_READS: ReadonlySet<string> = new Set([...DYNAMIC_CODE_NAMES, ...REFLECTIVE_READ_NAMES, "constructor"]);
 
 /** What the question asks of the program beside its text. */
 export interface ProgramReads {
@@ -56,8 +58,11 @@ const namesVariable = (node: ts.Node): boolean =>
 
 /**
  * Whether every occurrence of {@link REGEXP_STRING_METHODS}' names in the program is the callee of a call `s.match(re)`
- * or `s["match"](re)` whose first argument is a RegExp ({@link isRegExpOperand}), or the name of a variable, and no
- * other way to read a member may reach them. Only then is no other pattern ever handed to them.
+ * or `s["match"](re)` whose first argument is a RegExp ({@link isRegExpOperand}), or the name of a variable, and the
+ * program shows none of the other ways to them: {@link UNSPELLED_READS}, spelled or as a computed key, a computed key
+ * of their own names, or `with`. It is no proof. A way this scan does not see, such as `Object.values` of a
+ * String.prototype whose methods were made enumerable, hands a pattern to a call without the compiler, which stops
+ * there by name (`regexpMatchOrSearch`).
  */
 export function onlyRegExpPatterns(
   sourceFiles: readonly ts.SourceFile[],
@@ -79,10 +84,10 @@ export function onlyRegExpPatterns(
   const admitted = (node: ts.Node): boolean => {
     if (ts.isWithStatement(node)) return false;
     if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
-      if (UNSPELLED_READS.has(node.text)) return false;
+      if (UNSPELLED_READS.has(node.text)) return isObservedConstructor(node);
       if (REGEXP_STRING_METHODS.has(node.text)) return callsWithRegExp(node) || namesVariable(node);
     }
     return !ts.forEachChild(node, (child) => !admitted(child));
   };
-  return ![...REGEXP_STRING_METHODS].some(mayReadComputedKey) && sourceFiles.every(admitted);
+  return ![...REGEXP_STRING_METHODS, ...UNSPELLED_READS].some(mayReadComputedKey) && sourceFiles.every(admitted);
 }
