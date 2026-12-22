@@ -460,10 +460,6 @@ export function programObjects(
   // can also yield Object without an explicit escape of the global identifier.
   if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
     methodValues.add("Object");
-  // (#7709, #7933) A method name of a realm plain object or a keyed collection reads that method only where the
-  // program holds its family (`var log`).
-  for (const [name, families] of gatedMethodValues)
-    if (families.some((family) => realmFamilies.has(family))) methodValues.add(name);
   if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   // Indirect Object(value) takes an arbitrary primitive too.
@@ -486,6 +482,10 @@ export function programObjects(
     wrappers.add("String");
     realmFamilies.add("wrapper");
   }
+  // (#7709, #7933) A method name of a realm plain object or a keyed collection reads that method only where the
+  // program holds its family (`var log`), so this follows every addition of a family that has one.
+  for (const [name, families] of gatedMethodValues)
+    if (families.some((family) => realmFamilies.has(family))) methodValues.add(name);
   // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
   if ([...memberNames].some(isNativeNumberDecimalFormatMethod)) {
     wrappers.add("Number");

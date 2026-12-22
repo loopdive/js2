@@ -84,5 +84,19 @@ it("throws where RegExp.prototype has lost @@matchAll", async () => {
 }, 180000);
 
 it("aborts by name where a RegExp literal needs indices", async () => {
-  await abortsAtRunTime(`"a".matchAll(/a/dg);`, runnerOptions(), "whose RegExp literals may need indices");
+  await abortsAtRunTime(
+    `"a".matchAll(/a/dg);`,
+    runnerOptions(),
+    "String.prototype.matchAll in a program whose RegExp literals may need indices",
+  );
+}, 180000);
+
+it("calls next through Function.prototype.call and rejects what is no RegExp String iterator", async () => {
+  await agrees(`
+    var it = /a/g[Symbol.matchAll]("aa"), next = Object.getPrototypeOf(it).next, out = next.call(it).value[0];
+    var others = [null, true, "", 1, {}];
+    for (var i = 0; i < others.length; i++) {
+      try { next.call(others[i]); out += "no"; } catch (e) { out += e.constructor.name; }
+    }
+  `);
 }, 180000);
