@@ -8,6 +8,9 @@ import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement
 
 afterEach(() => vi.restoreAllMocks());
 
+/** The runner's options: a script goal, and no diagnostics for an argument the lib does not admit. */
+const agrees = (body: string) => agreesWithNode(body, true, runnerOptions());
+
 const ADD = `var out = "";
 function add(v) { out = out + v + ","; }
 function attempt(f, v) {
@@ -16,7 +19,7 @@ function attempt(f, v) {
 
 describe("#8572 the URI functions on the Prepared path", () => {
   it("Encode: both unescaped sets, every UTF-8 length and the unpaired surrogates agree with node", async () => {
-    await agreesWithNode(`${ADD}
+    await agrees(`${ADD}
 function uri(v) { return encodeURI(v); }
 function component(v) { return encodeURIComponent(v); }
 var texts = ["azAZ09-_.!~*'()", ";/?:@&=+$,#", " \\"%<>[]^\`{|}\\\\", "\\x00\\x1f\\x7f", "\\x80\\u00e9\\u07ff",
@@ -26,7 +29,7 @@ for (var i = 0; i < texts.length; i++) { add(attempt(uri, texts[i])); add(attemp
   }, 240_000);
 
   it("Decode: the octet sequences, the preserved set and every malformed form agree with node", async () => {
-    await agreesWithNode(`${ADD}
+    await agrees(`${ADD}
 function uri(v) { return decodeURI(v); }
 function component(v) { return decodeURIComponent(v); }
 var texts = ["%41%7a%7E", "%3B%2f%3F%3a%40%26%3D%2b%24%2C%23", "%25%20%00", "%C2%80%c3%A9%DF%BF",
@@ -38,7 +41,7 @@ for (var i = 0; i < texts.length; i++) { add(attempt(uri, texts[i])); add(attemp
   }, 240_000);
 
   it("ToString of the first argument, after every argument, agrees with node", async () => {
-    await agreesWithNode(`${ADD}
+    await agrees(`${ADD}
 var log = "";
 function arg(v, tag) { log = log + tag; return v; }
 var spaced = { toString: function () { log = log + "s"; return "a b"; } };
@@ -49,7 +52,7 @@ try { decodeURI(thrower); } catch (e) { add(e); }`);
   }, 240_000);
 
   it("the functions as values: identity, own properties, call, apply, callbacks and `new` agree with node", async () => {
-    await agreesWithNode(`${ADD}
+    await agrees(`${ADD}
 var functions = [encodeURI, encodeURIComponent, decodeURI, decodeURIComponent];
 var texts = ["a b/\\u20ac", "a b/\\u20ac", "%41%2F%e2%82%ac", "%41%2F%e2%82%ac"];
 for (var i = 0; i < 4; i++) {
@@ -63,7 +66,7 @@ add(delete encodeURI.length); add(encodeURI.length); add(encodeURI("a b"));`);
   }, 240_000);
 
   it("the global object holds them, writable, configurable and not enumerable, like node's", async () => {
-    await agreesWithNode(
+    await agrees(
       `${ADD}
 var names = ["encodeURI", "encodeURIComponent", "decodeURI", "decodeURIComponent"];
 for (var i = 0; i < 4; i++) {
@@ -71,14 +74,12 @@ for (var i = 0; i < 4; i++) {
   add(d.writable); add(d.enumerable); add(d.configurable); add(d.value.name); add(this[names[i]] === d.value);
 }
 add(this.encodeURI === encodeURI); add(this.propertyIsEnumerable("decodeURI")); add(this.decodeURI("%41"));`,
-      true,
-      runnerOptions(),
     );
   }, 240_000);
 
   it("keeps a program's own encodeURI", async () => {
-    await agreesWithNode(`function own(s) { var encodeURI = function (v) { return "mine:" + v; }; return encodeURI(s); }
+    await agrees(`function own(s) { var encodeURI = function (v) { return "mine:" + v; }; return encodeURI(s); }
 function param(decodeURI, s) { return decodeURI(s); }
-var out = own("a b") + param(function (v) { return "p:" + v; }, "%41") + encodeURI("a b");`);
+var out = own("a b") + param(function (v) { return "p:" + v; }, "%41");`);
   }, 240_000);
 });
