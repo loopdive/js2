@@ -49,9 +49,10 @@ A module `dynamic-array-flat.ts`, of steps that exist:
 
 Measured 2026-12-22 against #8518's head 4f97101982.
 
-- test262, the 47 files: 8 to 26 pass, none lost. Of the 21 others 11 need a species constructor the realm does not run,
-  2 the call of a Proxy, and 8 stop at limits outside these methods (literals with a dynamic value of a narrower type,
-  `with`, `Symbol.unscopables`, `Object.create(null)`, closures in closures).
+- test262, the 47 files: 8 to 26 pass, none lost. Of the 21 others 10 need a species constructor the realm does not
+  run, 2 the call of a Proxy, `methods-called-as-functions.js` traps without a named abort, and 8 stop at limits
+  outside these methods (literals with a dynamic value of a narrower type, `with`, `Symbol.unscopables`,
+  `Object.create(null)`, closures in closures).
 - `tests/issue-8522.test.ts`: 14 programs. 13 agree with node, a foreign species aborts by name.
 - A nesting of 20,000 arrays flattens here; node throws a RangeError for it.
 - Time, 1,000 pairs, ten calls and the filling: `flat()` 6.5 ms, `flatMap` 4.1 ms, `[].concat.apply([], a)` 7.0 ms;
@@ -61,4 +62,5 @@ Measured 2026-12-22 against #8518's head 4f97101982.
 ### Not covered
 
 - A species constructor other than Array aborts by name, as in `slice`, `concat` and `splice`. So does a Proxy.
-- `Array.prototype.flat.call("abc")` aborts unless the program holds the String wrapper, as the other methods do.
+- A non-empty String receiver (`Array.prototype.flat.call("abc")`) aborts by name, as in `slice`, `map` and `filter`:
+  #8610.

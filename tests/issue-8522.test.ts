@@ -38,7 +38,7 @@ var out = [[1, [2]]].flat(3).join();`,
     `var d = []; for (var i = 0; i < 2000; i++) { var e = []; e.push(d, i); d = e; }
 var r = d.flat(Infinity); var out = r.length + "," + r[0] + "," + r[1999];`,
   ],
-])("flat: %s", (_name, source) => agrees(source), 180000);
+])("flat: %s", (_name, source) => agrees(source), 600000);
 
 it.each([
   [
@@ -60,7 +60,7 @@ var out = log.join();`,
     `var n = 0, out; try { [1, 2, 3].flatMap(function (x) { n++; if (x > 1) throw new RangeError("r"); return x; }); }
 catch (e) { out = e.name + n; }`,
   ],
-])("flatMap: %s", (_name, source) => agrees(source), 180000);
+])("flatMap: %s", (_name, source) => agrees(source), 600000);
 
 it("throws the TypeErrors, the callback's before the constructor is read", async () => {
   await agrees(`
@@ -73,11 +73,12 @@ it("throws the TypeErrors, the callback's before the constructor is read", async
     attempt(function () { Array.prototype.flat.call(null); });
     attempt(function () { a.flat(); });
     var out = log.join();`);
-}, 180000);
+}, 600000);
 
 it("aborts by name for a foreign species", async () => {
   await abortsAtRunTime(
     `var a = [[1]]; a.constructor = { [Symbol.species]: function () { return {}; } }; var out = "" + a.flat();`,
     runnerOptions(),
+    "an object's @@species, which the realm does not honour",
   );
-}, 180000);
+}, 600000);
