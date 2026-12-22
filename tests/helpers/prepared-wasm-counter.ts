@@ -5,7 +5,6 @@ import { absoluteFuncIndex } from "../../src/emit/resolve-layout.js";
 import type { Instr, WasmModule } from "../../src/ir/types.js";
 import { CLOSURE_BAG_FIELD_IDX } from "../../src/runtime/wasmgc/values/closure-layouts.js";
 import { PROP_ENTRY_FIELD } from "../../src/runtime/wasmgc/values/object-layouts.js";
-import { ASCII_METHOD_IDENTITY_FIELD } from "../../src/runtime/wasmgc/values/source-function-object-bodies.js";
 import { indexPhysicalTypes } from "../../src/wasm/physical/type-layout.js";
 import { walkInstructionDag } from "../../src/wasm/model/instruction-walk.js";
 
@@ -66,13 +65,24 @@ function methodSubtypeProbe(
     type = child.superType;
     if (canonical[type] !== canonical[cast.typeIdx]) continue;
     const [bagTest, bagCast, source, expected, fallback, negate, failed] = [op.body[9], ...op.body.slice(13)];
+    if (bagTest?.op !== "ref.test") return;
+    const methodBag = entries[bagTest.typeIdx]?.definition;
+    const parentIndex =
+      methodBag?.kind === "sub"
+        ? methodBag.superType
+        : methodBag?.kind === "struct"
+          ? methodBag.superTypeIdx
+          : undefined;
+    if (typeof parentIndex !== "number") return;
+    const base = entries[parentIndex]?.definition;
+    const parent = base?.kind === "sub" ? base.type : base;
     if (
-      bagTest?.op === "ref.test" &&
+      parent?.kind === "struct" &&
       bagCast?.op === "ref.cast" &&
       bagCast.typeIdx === bagTest.typeIdx &&
       source?.op === "struct.get" &&
       source.typeIdx === bagTest.typeIdx &&
-      source.fieldIdx === ASCII_METHOD_IDENTITY_FIELD &&
+      source.fieldIdx === parent.fields.length &&
       expected?.op === "local.get" &&
       sameValue(fallback) &&
       negate?.op === "i32.eqz" &&

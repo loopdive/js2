@@ -33,7 +33,6 @@ import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "./ordinary-object-descriptor-common.js";
 import { EQ_HEAP_TYPE, I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
-import { ASCII_METHOD_IDENTITY_FIELD } from "./source-function-object-bodies.js";
 import {
   NATIVE_STR_FIELD_DATA,
   NATIVE_STR_FIELD_LEN,
@@ -653,7 +652,7 @@ function cursorOperations(d: CursorOperands, mode: CursorMode, frame: ReturnType
     miss(depth),
     get(raw),
     cast(methodBag),
-    field(methodBag, ASCII_METHOD_IDENTITY_FIELD),
+    field(methodBag, k.firstSlot),
     get(source),
     call(k.sameValue),
     { op: "i32.eqz" },

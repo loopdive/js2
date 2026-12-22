@@ -63,6 +63,8 @@ export interface NativeReceiverSlots {
     readonly sliceAdvance?: number;
     readonly wordEntry?: number;
     readonly methodBag?: number;
+    /** (#8480) The field of the method bag that holds the method's identity. */
+    readonly firstSlot: number;
     readonly initAscii?: number;
     readonly initFunction?: number;
     readonly sameValue: number;
