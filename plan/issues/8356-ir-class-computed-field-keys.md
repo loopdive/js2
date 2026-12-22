@@ -1,7 +1,8 @@
 ---
 id: 8356
 title: "Prepared IR path: computed keys of instance fields, evaluated at the class definition"
-status: in-progress
+status: done
+completed: 2026-12-22
 assignee: ttraenkler/claude-es2022-class-elements
 created: 2026-12-21
 updated: 2026-12-22
@@ -47,4 +48,14 @@ Code quality: one way to hold a key for both placements, one module for realm re
 
 ## Result
 
-To be measured.
+Measured 2026-12-22 with `scripts/ir-census/prepared-census.mts --harness real`: 5ea9323809 (this branch on #8336's
+eca860efab, main 23f541439f) against c699738e4d (#8336's branch, main 14342e0bf5).
+
+- Files with public fields only (475): 205 to 334 pass. All 270 that did not pass and every third of the 205 ran.
+- Guard sample, 259 files that passed before (every eighth with `class` in its path, every 20th other): none lost.
+- `scripts/prepared-byte-identity.mts`: 805 rows, identical on eca860efab and 5ea9323809.
+- Not run: the full guard, the rest of the ES2022 cluster, the official runner.
+
+What still blocks the 141 others: 45 a direct `eval` in an initializer, 27 a `const f = function () {}` read from another
+unit or chunk (no class code), 25 a class inside a function or block (#7842), 12 a key that makes a function, 16 a
+logical assignment or `??` in the key, 2 a key whose ToPrimitive answers a Symbol, and single causes.
