@@ -77,10 +77,7 @@ describe("#7690 — a member update or compound assignment as a value", () => {
   // The runner's options: a test262 script writes values its lib types do not admit (`o.n += "z"` on a number).
   it.each(PROGRAMS)("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
-  it.each([
-    ["**=", "var o = { x: 2 }; var y = (o.x **= 2);", "dynamic compound **= of"],
-    ["&&=", "var o = { x: 2 }; var y = (o.x &&= 3);", "binary operator '&&=' is capability-deferred"],
-  ])(
+  it.each([["**=", "var o = { x: 2 }; var y = (o.x **= 2);", "dynamic compound **= of"]])(
     "refuses %s as a value by name",
     async (_label, source, reason) => {
       expect(await refusal(source)).toContain(reason);

@@ -122,16 +122,21 @@ describe("#7354 H2 — a written function declaration", () => {
     SLOW,
   );
   it(
+    "assigns the home by a logical assignment as node does (#8468)",
+    () => agreesWithNode("function f(){ return 1; } f ||= 0; var out = typeof f; f &&= 2; out += f;"),
+    SLOW,
+  );
+  it(
     "ends a compound string assignment of the home at the run-time abort",
     () => abortsAtRunTime("function f(){ return 1; } f += '';"),
     SLOW,
   );
 
   // Write forms the module-binding write path does not lower refuse at the write.
-  it.each([
-    ["logical assignment", "function f(){ return 1; } f ||= 0;", "unsupported body ExpressionStatement shape"],
-    ["destructuring", "function f(){ return 1; } [f] = [3];", "unsupported body ExpressionStatement shape"],
-  ])("refuses a %s of the name at the write", async (_label, source, message) => {
-    expect(await refusal(source)).toContain(message);
-  });
+  it.each([["destructuring", "function f(){ return 1; } [f] = [3];", "unsupported body ExpressionStatement shape"]])(
+    "refuses a %s of the name at the write",
+    async (_label, source, message) => {
+      expect(await refusal(source)).toContain(message);
+    },
+  );
 });

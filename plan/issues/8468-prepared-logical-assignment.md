@@ -1,0 +1,58 @@
+---
+id: 8468
+title: "Logical assignment (`&&=`, `||=`, `??=`) on the Prepared path"
+status: done
+completed: 2026-12-22
+sprint: current
+created: 2026-12-22
+updated: 2026-12-22
+priority: medium
+feasibility: medium
+reasoning_effort: high
+task_type: feature
+area: ir, codegen
+language_feature: logical-assignment-operators
+goal: ir-full-coverage
+es_edition: ES2021
+depends_on: [8384]
+related: [8466, 8521, 7014]
+---
+
+# #8468 — Logical assignment on the Prepared path
+
+## Problem
+
+133 test262 files name `&&=`, `||=` or `??=` in their source or are listed under `logical-assignment-operators`. On main `e5731fa4c2` with
+PR 8478 merged none of them passes: the selector and the builder take no logical assignment ("binary operator '??=' is
+capability-deferred", "unsupported body ExpressionStatement shape").
+
+§13.15.2: evaluate the left side to a reference, "Let lVal be ? GetValue(lRef)", return lVal where it decides; only then the right side
+(NamedEvaluation for an anonymous function where the left side is an identifier) and "Perform ? PutValue(lRef, rVal)".
+
+## Implementation Plan
+
+1. **One operator rule.** The body of #8384's `lowerShortCircuit` moves to `src/ir/control-flow/logical-select.ts` as `selectShortCircuit`: the
+   left value, a right side that is lowered only in its arm, and what it needs of from-ast as `ShortCircuitHost`. `a ?? b` and `a ??= b` differ in
+   the arm alone.
+2. **The write targets of the compound path.** An identifier (`lowerLogicalIdentifierAssignment`): its read, then in the arm the plain assignment
+   `lowerIdentifierAssignment`, so every home of a name is that one's. A member, a script property, a mapped parameter and a name in a `with` record:
+   `lowerCarrierCompound`, whose `CarrierReference` evaluates its object and key once.
+3. **Names.** `functionInstanceName` (`src/shared/named-evaluation.ts`) names the function also for a logical assignment. The refusal of `.name` on
+   such a target (#7014, `logical-assignment-name-targets.ts`) has then no reason and goes.
+4. **Contracts.** A value assigned logically lands in its target's carrier as one assigned by `=` (`storesRightOperand`). The type of a `let a;` without
+   a type is `any`, though not the checker's `any` object: compare the flag.
+
+**Code quality.** No second lowering of the short-circuiting operators and no list of target kinds beside the compound path's;
+`irOperandFamily` moves out of `from-ast.ts`, which shrinks.
+
+## Acceptance criteria
+
+- Parameters, captured variables, script variables, members, computed members, `with` records and `arguments` agree with node: one evaluation of the
+  reference, one conversion of the key, one Get, no Set where the left side decides.
+- An undeclared name is a ReferenceError at the read. A `const` refuses by name (its TypeError on the writing path follows #8466).
+- `super` members, private names, `Map` storage and a `let` whose stores change its type stay refused as they are for `=` and `+=`.
+- No pass lost; the control files keep their bytes.
+
+## Result
+
+@@R@@
