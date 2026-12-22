@@ -60,7 +60,15 @@ the S15 files, `RegExp/Symbol.species`, String `includes`, `startsWith`, `endsWi
 
 - 181 pass before, 192 after. The eleven files that stopped at IsRegExp all pass; none that passed fails.
 - A Proxy argument aborts by name.
-- Size of ordinary programs, twelve small ones compiled before and after: the nine that do not name Symbol, or name it
-  without calling `includes`, `startsWith` or `endsWith`, do not grow (six of them compared byte by byte, identical).
-  The three that name Symbol and call `includes` grow by 685 to 697 bytes, about 1 % (71,056 to 71,753), also where the
-  argument is a string: the method's body is compiled once for any argument.
+- Size of ordinary programs, against #8395 at 9edc3cde1d: six small programs without Symbol, or with Symbol.iterator
+  only, have the same size. `Symbol("a")` with `includes("x")` is 70,992 bytes against 71,058. Only a program that can
+  reach Symbol.match pays for the live read, about 0.7 KB.
+
+### After the review of #8395 (2026-12-22)
+
+IsRegExp asks `mayReplaceSymbolMethod`, as `replace` and `split` do since that review: a program that only calls
+`Symbol("a")` keeps the slot test. The same question replaces "names Symbol" in `String.prototype.match` and `search`,
+which aborted in every such program and now answer; where the program can reach the symbol they still abort.
+
+Also corrected: the expectation of `tests/issue-7354-o2-object-values.test.ts` ("answers no objects, and objects"),
+stale on main.

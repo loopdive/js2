@@ -6,7 +6,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { isRegExp } from "./is-regexp.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, holdsFamily } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, holdsFamily, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, STRING, booleanConst, carried } from "./dynamic-value-types.js";
 
 /** RegExpInitialize's ToString of `value` into the carrier `result`: "" where it is absent or `undefined`. */
@@ -132,7 +132,7 @@ export function dynamicRegExpConstruction(
     ];
   };
   // (#8410) A RegExp whose @@match a program made false is still copied by its slots.
-  const unmatched: Arm = b.program.objects.namesSymbol
+  const unmatched: Arm = mayReplaceSymbolMethod(b.program.objects, "match")
     ? (r) => [b.branch(branded, copy, construct, r, CARRIER)]
     : construct;
   return [
