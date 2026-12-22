@@ -82,6 +82,59 @@ describe("#8378 — a numeric operator's result is stored as what it answers", (
   });
 });
 
+const COMPOUNDS = ["+", "-", "*", "/", "%", "**", "&", "|", "^", "<<", ">>", ">>>"];
+
+/** `s <operator>= e` for a Number `s` in every kind of storage; `e` rotates over what answers the dynamic value. */
+const COMPOUND_STORAGES: Record<string, Storage> = {
+  ...Object.fromEntries(
+    Object.entries({
+      "a local": (e) => `let s = 7; s ${e}; return s;`,
+      "a local, as a value": (e) => `let s = 7; const r = (s ${e}) + 1; return r + s;`,
+      "a captured local": (e) => `let s = 7; const g = () => { s ${e}; }; g(); g(); return s;`,
+      "a property": (e) => `const o = { s: 7 }; o.s ${e}; return o.s;`,
+      "an element": (e) => `const a = [7]; a[0] ${e}; return a[0];`,
+    } satisfies Record<string, (e: string) => string>).map(([name, body]) => [name, inFunction(body)]),
+  ),
+  "a class field": inMethod((e) => `this.s = 7; this.s ${e}; return this.s;`),
+  "a top-level let": (e, i) => `let s${i} = 7; s${i} ${e}; put(s${i});`,
+  "a top-level var": (e, i) => `var s${i} = 7; s${i} ${e}; put(s${i});`,
+};
+
+/** `**=` on a member has no dynamic form yet (#8473). */
+const MEMBERS = ["a property", "an element", "a class field"];
+
+describe("#8378 — a compound assignment to a Number converts a dynamic right side as the plain form does", () => {
+  it.each(Object.keys(COMPOUND_STORAGES))("Numbers beside a BigInt: %s", async (name) => {
+    const right = ["area(p, q) - 15", "p - 6", "-(-q)", "box.w - 1"];
+    const operators = COMPOUNDS.filter((op) => op !== "**" || !MEMBERS.includes(name));
+    const steps = operators.map((op, i) => COMPOUND_STORAGES[name]!(`${op}= ${right[i % right.length]}`, i, number));
+    await agreesWithNode(
+      `${head(number)}let p = id(9), q = id(2), k = 2;\n${steps.join("\n")}`,
+      false,
+      runnerOptions(),
+    );
+  });
+
+  it("reads the slot, then the right side, then converts it; a BigInt is a TypeError and leaves the slot", async () => {
+    const steps = COMPOUNDS.filter((op) => op !== "+").map(
+      (op, i) => `function f${i}(v, w) { let s = 7;
+  try { s ${op}= (out += "r", v) * w; } catch (e) { out += e.name; } return s; }
+put(f${i}(2, 1)); put(f${i}({ valueOf() { out += "v"; return 2; } }, 1)); put(f${i}(BigInt(2), BigInt(1)));`,
+    );
+    await agreesWithNode(head(number) + steps.join("\n"), false, runnerOptions());
+  });
+});
+
+it("#8378 — a member the library declares a number is not trusted where it may answer a BigInt", async () => {
+  await agreesWithNode(
+    `${head(number)}function own(a, b) { const c = a * b; return c.valueOf() - c; } put(own(2n, 3n));
+function negated(a, b) { const c = a * b; return -c.valueOf(); } put(negated(2n, 3n));
+Math.abs = function (x) { return 7n; }; function patched() { return Math.abs(1) * Math.abs(2); } put(patched());`,
+    false,
+    runnerOptions(),
+  );
+});
+
 /** Shapes a review found aborting, as Numbers beside a BigInt; each has names of its own. */
 const REVIEWED = [
   "class C { constructor() { this.n = 0; } take(v) { this.n = this.n - v; return this.n; } }",

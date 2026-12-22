@@ -10507,11 +10507,11 @@ function lowerCarrierCompound(
   return step;
 }
 
-/** (#7375) An admitted compound RHS as the f64 its ToNumber reads. */
-function admittedCompoundRhsToF64(value: IrValueId, rhs: ts.Expression, cx: LowerCtx): IrValueId {
+/** (#7375) An operand admitted for number arithmetic (a compound's RHS, one of `**`) as the f64 its ToNumber reads. */
+function admittedNumericOperandToF64(value: IrValueId, rhs: ts.Expression, cx: LowerCtx): IrValueId {
   const numeric = numericReaderOperandToF64(value, rhs, cx);
   // invariant (producer-promise): `compoundWriteAdmissible` admits only RHS families ToNumber reads — #7144.
-  if (numeric === null) throw new Error(`ir/from-ast: admitted compound RHS has no f64 (${cx.funcName})`);
+  if (numeric === null) throw new Error(`ir/from-ast: admitted numeric operand has no f64 (${cx.funcName})`);
   return numeric;
 }
 
@@ -10540,7 +10540,9 @@ function dynamicCompoundStep(
     demoteToLegacy("compound-assign-unsupported", `ir/from-ast: dynamic compound ${detail}`);
   }
   // (#7375) An admitted boolean or string RHS enters the step as its ToNumber, an f64 the step reads.
-  const operand = compoundRhsReadsToNumber(token, rhsFamily) ? admittedCompoundRhsToF64(rhsValue, rhs, cx) : rhsValue;
+  const operand = compoundRhsReadsToNumber(token, rhsFamily)
+    ? admittedNumericOperandToF64(rhsValue, rhs, cx)
+    : rhsValue;
   const updated = lowerDynamicBinaryValues(compoundStepOperator(token), old, operand, left, rhs, cx);
   // invariant (producer-promise): `compoundWriteAdmissible` admits only operands the producer carries — #7144.
   if (updated === null) throw new Error(`ir/from-ast: admitted dynamic compound has no lowering (${cx.funcName})`);
@@ -13363,8 +13365,10 @@ function lowerCompoundAssignment(
       `ir/from-ast: compound assign RHS has no numeric carrier (got ${describeIrType(rhsType)}) in ${cx.funcName}`,
     );
   }
-  // An f64 slot is f64 already; (#7375) an admitted boolean or string RHS is read with ToNumber.
-  const result = emitNumberBinary(binaryOp, lhs, admittedCompoundRhsToF64(rhsValue, rhs, cx), id, rhs, cx);
+  // An f64 slot is f64 already; (#7375) an admitted boolean, string or dynamic RHS is read with ToNumber, by `**` itself.
+  const operand =
+    binaryOp === ts.SyntaxKind.AsteriskAsteriskToken ? rhsValue : admittedNumericOperandToF64(rhsValue, rhs, cx);
+  const result = emitNumberBinary(binaryOp, lhs, operand, id, rhs, cx);
   write(result);
   return result;
 }
@@ -15525,7 +15529,9 @@ function emitExactNumericExponentiation(
   right: ts.Expression,
   cx: LowerCtx,
 ): IrValueId {
-  // (#7354 D1, #8377) A dynamic `**` computes on the BigInt route only: the selector claims no other dynamic operand.
+  const proven =
+    checkerProvesExactNumericExponentOperand(left, cx) && checkerProvesExactNumericExponentOperand(right, cx);
+  // (#7354 D1, #8377) A dynamic operand computes on the BigInt route, or (#8378) as the Number the checker proves it.
   if (cx.builder.typeOf(lhs).kind === "dynamic" || cx.builder.typeOf(rhs).kind === "dynamic") {
     const carried = lowerBigIntCarryingBinary(
       cx,
@@ -15534,13 +15540,16 @@ function emitExactNumericExponentiation(
       functionObjectLoweringHost(cx),
     );
     if (carried !== null) return carried;
-    refuseUnselected(
-      cx.unselected,
-      "operand-coercion-unsupported",
-      `ir/from-ast: '**' on a dynamic operand in ${cx.funcName}`,
-    );
+    if (!proven)
+      refuseUnselected(
+        cx.unselected,
+        "operand-coercion-unsupported",
+        `ir/from-ast: '**' on a dynamic operand in ${cx.funcName}`,
+      );
+    lhs = admittedNumericOperandToF64(lhs, left, cx);
+    rhs = admittedNumericOperandToF64(rhs, right, cx);
   }
-  if (!checkerProvesExactNumericExponentOperand(left, cx) || !checkerProvesExactNumericExponentOperand(right, cx)) {
+  if (!proven) {
     throw new IrInvariantError(
       "selection-preparation-mismatch",
       "build",

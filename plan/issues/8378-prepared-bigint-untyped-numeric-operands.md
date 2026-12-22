@@ -23,7 +23,7 @@ loc-budget-allow:
   # BigInt lowerings are in src/ir/dynamic/bigint-operators.ts and src/ir/realm/realm-static-call.ts.
   - src/ir/modules/module-bindings.ts
   # 2026-12-22 (#8378): +3 lines, one more case of the condition that gives a binding the dynamic kind; the decision
-  # itself is `numberMayBeBigInt` in src/ir/dynamic/source-dynamic-provenance.ts.
+  # itself is `storesCarry` in src/ir/dynamic/source-dynamic-provenance.ts.
 ---
 
 # #8378 — numeric operators on a BigInt the checker types as `any`
@@ -70,7 +70,7 @@ Target structure: no new module, each change beside the code it extends.
    provenance therefore answers a numeric operator from its operands' own provenance (`mayBeBigInt`), in place of the
    constant "a number": the carrier where both operands may be the dynamic value. Only a member or a call a library
    file declares `number` (`s.length`, `Number(v)`) ends the question, so `Number(p) * TA.BYTES_PER_ELEMENT` stays a
-   Number. A top-level `let`/`const` typed as a number asks the same question for its home (`numberMayBeBigInt`).
+   Number. A top-level `let`/`const` typed as a number asks the same question for its home (`storesCarry`).
    Reuses the contract table `NUMERIC_OPERATORS` and the walk every other rule of that module asks.
 3. **ToNumber of a BigInt is a TypeError** (`src/ir/program/dynamic-value-kinds.ts`, `dynamic-value-chains.ts`): with
    step 1 no operator that should compute reaches ToNumber's BigInt arm, so the arm throws what §7.1.4 asks for
@@ -151,7 +151,7 @@ hints): no program with a wrong answer that this branch introduces. Two wrong an
    ToPrimitive (#7777). The site's answer is known to be a Number or a BigInt, so the next operator needs no ToPrimitive.
 4. **Hint.** The change of bytes for two untyped relational operands without a BigInt is #8349's now; the relational
    operators had the wrong hint on main, the numeric ones since #8349.
-5. `numberMayBeBigInt` asks `storesCarry` with its own question of a value, so an unknown write list counts as a store.
+5. A top-level number's home asks `storesCarry` with its own question of a value, so an unknown write list counts as a store.
 
 ### Measured after the fixes
 
@@ -212,7 +212,29 @@ way round. Two solvers decided the two questions, each reading the other's unfin
 - A BigInt that only arrives at run time (`f(BigInt(3))` into `s ^ v` with a Number `s`) is a TypeError the program can
   catch, for `^ & | << >> >>> - * / %` on either side; #8471 alone ends at the run-time abort. The message is ToNumber's
   ("Cannot convert a BigInt value to a number") where node says "Cannot mix BigInt and other types".
-- `s -= v` (also `*=`, `/=`, `%=`, `**=`) with a Number `s` and an untyped `v` stays the named run-time abort "compound assign
-  RHS has no numeric carrier", at the base too and without a BigInt in the program. `**` of a dynamic operand beside a
-  Number is #8473.
 - `programDynamicContracts` passed its size limit when the two branches met: `propagatedResult` is a function of its own.
+
+## Second re-check of PR 8469 (2026-12-22, at 1c4abe4938): compound assignments
+
+`function f(a, b) { let s = 6; s -= a * b; return s; }` beside a `1n` aborted ("compound assign RHS has no numeric carrier"),
+though `s = s - a * b` worked: `a * b` had become the dynamic value, and only the plain form converted one. The earlier matrix
+used `+=` as its one compound form, which hid it. The limit stated for `s -= v` had the same cause.
+
+### Plan of the fixes
+
+1. **One rule** (`compoundWriteAdmissible`, `src/ir/analysis/operand-admissibility.ts`): a Number slot takes a dynamic
+   right side for every operator but `+=`, whose result may be a string. The lowering's existing ToNumber
+   (`numericReaderOperandToF64`) converts it after both sides are read, for the plain and the compound form.
+2. **`**`** converts its operands itself (`emitExactNumericExponentiation`), so `s ** (a * b)` and `s **= a * b` agree. Where
+   the checker does not prove a number (`s **= v`), the named refusal stays: #8473.
+3. **What a library file declares `number`** ends the question no more for a member of `Number` (`c.valueOf()` of a BigInt is
+   the BigInt), a member of a built-in object the program may have replaced (`Math.abs = …`; `foldsBuiltinMember`), or a
+   global function it may have replaced.
+
+### Results
+
+- Twelve compound operators over eight kinds of storage (local, as a value, captured, property, element, class field, top-level
+  `let` and `var`) answer as node with Numbers beside a BigInt; `**=` on a member has no dynamic form, at the base neither (#8473).
+- `s -= v` with an untyped `v` works, in programs without a BigInt too. A BigInt that arrives there is the catchable
+  TypeError, after the slot and the right side are read; the slot keeps its value.
+- `c.valueOf()` on a Number whose type the checker inferred stops at the run-time abort, at the base too.

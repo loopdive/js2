@@ -708,7 +708,7 @@ export function programDynamicContracts(
   const provenance = sourceDynamicProvenance(
     input,
     startupSources,
-    globals.isPristineGlobal,
+    globals,
     nativeDynamicLane(policy),
     input.inventoryOptions?.resolvedDependencies,
     input.entrySource,

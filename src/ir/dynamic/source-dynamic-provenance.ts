@@ -47,7 +47,7 @@ import {
   type IrModuleBindingResolverOptions,
   type IrScriptVarHome,
 } from "../modules/module-bindings.js";
-import { realmConstantRead } from "../realm/realm-static-call.js";
+import { realmConstantRead, type RealmGlobals } from "../realm/realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
@@ -81,7 +81,7 @@ export interface SourceDynamicProvenance {
 
 /**
  * The provenance of a program, over its `startupSources` (see `irOwnedScriptVarHome`); `pristine` is the program's
- * `pristineBuiltinGlobal`, over every source, and `answersPrimitive` whether a call is lowered to a number, Boolean or
+ * `pristineBuiltinGlobal`, over every source, `foldsBuiltinMember` its member rule, and `answersPrimitive` whether a call is lowered to a number, Boolean or
  * string. Without a `dynamicCarrier` on the lane no `var` gets the dynamic home. `resultIsDynamic` is the
  * unannotated-result contract, which asks `carries` of each returned value; `parameterIsDynamic` the parameter contract.
  * (#8378) `holdsBigInts`: the program holds the realm's BigInt family, so a ToNumeric operator of a dynamic operand may
@@ -90,7 +90,7 @@ export interface SourceDynamicProvenance {
 export function sourceDynamicProvenance(
   { checker, oracle }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle },
   startupSources: readonly ts.SourceFile[],
-  pristine: (identifier: ts.Identifier) => boolean,
+  globals: RealmGlobals,
   dynamicCarrier: boolean,
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
   entrySource: ts.SourceFile | undefined,
@@ -101,6 +101,7 @@ export function sourceDynamicProvenance(
   holdsBigInts: boolean,
 ): SourceDynamicProvenance {
   const any = checker.getAnyType();
+  const pristine = globals.isPristineGlobal;
   const { isBigIntOperand } = bigIntOperandOption(checker);
   // Fail-closed: only a ToNumeric update (`++`, `-=`) is known to store a number; an element, a property or a key
   // read out of a value may be anything, which a store answered in its function does not count. (#8113) An assignment
@@ -216,7 +217,7 @@ export function sourceDynamicProvenance(
   // (#8378) Whether an operand of a numeric operator may be a BigInt: the dynamic value may be one, whatever number the
   // checker infers for it (`a * b` of untyped operands is a number to it), unless a library declares it a number.
   const mayBeBigInt = (operand: ts.Expression): boolean =>
-    holdsBigInts && !libraryNumber(checker, skipOuterExpressions(operand)) && walk(operand, "may-carry");
+    holdsBigInts && !libraryNumber(checker, globals, skipOuterExpressions(operand)) && walk(operand, "may-carry");
   // Whether a numeric operator over these operands may answer a BigInt. Over a BigInt and a Number it throws, which
   // counts where the checker sees the BigInt. from-ast emits the operator by the same answer.
   const mayAnswerBigInt = (left: ts.Expression, right: ts.Expression): boolean =>
@@ -319,16 +320,28 @@ export function sourceFunctionCallee(
     : undefined;
 }
 
-/** (#8378) A member read or a call whose result a library file declares `number` (`s.length`, `Number(v)`). */
-function libraryNumber(checker: ts.TypeChecker, node: ts.Expression): boolean {
+/**
+ * (#8378) A member read or a call whose result a library file declares `number` (`s.length`, `Number(v)`). Not a member
+ * of `Number` itself: the receiver is one to the checker only, and a BigInt's `valueOf` answers the BigInt. Nor a
+ * member of a built-in object that the program may have replaced (`Math.abs = …`).
+ */
+function libraryNumber(checker: ts.TypeChecker, globals: RealmGlobals, node: ts.Expression): boolean {
+  const read = ts.isCallExpression(node) ? skipOuterExpressions(node.expression) : node;
+  const receiver = isMember(read) ? skipOuterExpressions(read.expression) : undefined;
+  const replaced =
+    receiver !== undefined && ts.isIdentifier(receiver) && globals.isPristineGlobal(receiver)
+      ? !globals.foldsBuiltinMember(receiver)
+      : ts.isIdentifier(read) && !globals.isPristineGlobal(read);
   const declaration = ts.isCallExpression(node)
     ? checker.getResolvedSignature(node)?.declaration
     : isMember(node)
       ? checker.getSymbolAtLocation(node)?.valueDeclaration
       : undefined;
   return (
+    !replaced &&
     declaration !== undefined &&
     declaration.getSourceFile().isDeclarationFile &&
+    !(ts.isInterfaceDeclaration(declaration.parent) && declaration.parent.name.text === "Number") &&
     "type" in declaration &&
     (declaration.type as ts.TypeNode | undefined)?.kind === ts.SyntaxKind.NumberKeyword
   );

@@ -659,8 +659,10 @@ export function compoundWriteAdmissible(
       op !== ts.SyntaxKind.AsteriskAsteriskEqualsToken &&
       (value === "dynamic" || value === "number" || value === "undefined" || toNumbered)
     );
-  // ToNumber(undefined) is the NaN sentinel the number arithmetic reads.
-  return slot === "number" && (value === "number" || value === "undefined" || toNumbered);
+  // ToNumber(undefined) is the NaN sentinel the number arithmetic reads. (#8378) A slot stays a Number beside a dynamic
+  // value: every operator but `+=` answers a Number there, or throws.
+  const dynamicNumber = dynamicToNumber && value === "dynamic" && op !== ts.SyntaxKind.PlusEqualsToken;
+  return slot === "number" && (value === "number" || value === "undefined" || toNumbered || dynamicNumber);
 }
 
 /**
