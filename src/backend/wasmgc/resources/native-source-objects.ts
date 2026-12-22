@@ -186,7 +186,7 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./native-realm-collections.js";
 import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
 import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./native-realm-iterators.js";
-import { PROXY_ROWS, type ProxyDependencies } from "./native-realm-proxies.js";
+import { PROXY_ROWS, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
@@ -1535,8 +1535,7 @@ export function fillNativeSourceObjectResources(
       buildToPropertyDescriptorDefinition(
         objectStaticOperands(owner.dependencies, tx),
         owner.dependencies.toBoolean!.handle,
-        // (#8602) The built-in caller asks this contract wherever the realm holds proxies.
-        pack.served.find((row) => row.feature === "js.object.proxy-callable")?.token.handle,
+        realmCallableTest(pack.served, owner.dependencies.kernel),
       ),
     );
   if (owner.casing) fillStringCase(tx, owner.casing, owner.dependencies);

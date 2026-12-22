@@ -483,20 +483,18 @@ export function dynamicPrototypeMethodCall(
   if (name === "call" && args.length > 0 && b.program.sharedBuiltinCaller && b.program.objects.functions) {
     const [thisArg, ...forwarded] = args as [IrValueId, ...IrValueId[]];
     tests.push(() =>
-      functionMethodTest(b, instr, "call", callee, (result) => {
-        return [
-          {
-            ...instr,
-            target: irClosureMethodReference(forwarded.length),
-            args: [thisArg, receiver, ...forwarded],
-            prototypeMethod: guardSourceEntries
-              ? sourceEntryCandidate(definitions.get(uncoerced(receiver, definitions)))
-              : undefined,
-            result,
-            resultType: CARRIER,
-          },
-        ];
-      }),
+      functionMethodTest(b, instr, "call", callee, (result) => [
+        {
+          ...instr,
+          target: irClosureMethodReference(forwarded.length),
+          args: [thisArg, receiver, ...forwarded],
+          prototypeMethod: guardSourceEntries
+            ? sourceEntryCandidate(definitions.get(uncoerced(receiver, definitions)))
+            : undefined,
+          result,
+          resultType: CARRIER,
+        },
+      ]),
     );
   }
   // With no source dispatcher, a held static may still be a callable with an unavailable algorithm.
@@ -509,11 +507,11 @@ export function dynamicPrototypeMethodCall(
     return undefined;
   const otherwise = (r: IrValueId): IrInstr[] => {
     if (b.program.objects.functions) return [{ ...instr, result: r, resultType: CARRIER }];
-    const callable = b.fresh();
+    const callable = b.callable(instr, callee);
     return [
-      ...b.anyKind(instr, ["function"], callee, callable),
+      ...callable.instrs,
       b.branch(
-        callable,
+        callable.cond,
         (s) => b.abort(instr, "call of a different builtin through a method value", s),
         (s) => typeErrorAnswer(b, instr, "Value is not callable", s),
         r,

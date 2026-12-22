@@ -4,12 +4,14 @@ import { WELL_KNOWN_SYMBOL_IDS } from "../../contracts/well-known-symbols.js";
 import { buildAccessorCall, type BuiltinFunctionPropertyOperands } from "./builtin-function-property-bodies.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
 import { kernelGetInto } from "./kernel-get-body.js";
+import { orProxyTest } from "./proxy-realm-bodies.js";
 import type { RealmArrayOperands } from "./realm-array-bodies.js";
 import { localGet as get, localSet as set, i32Const as n } from "./emit-idioms.js";
 
 export interface LengthConversion {
   readonly kernel: BuiltinFunctionPropertyOperands;
   readonly read: FuncHandle;
+  readonly isCallable: FuncHandle;
 }
 type Slots = Record<
   "writable" | "value" | "method" | "answer" | "length" | "newLength" | "lengthEntry" | "obj",
@@ -46,7 +48,7 @@ function convert(d: RealmArrayOperands, l: Slots): Instr[] {
   const attempt = (name: string): Instr[] => [
     ...lookup(k.text(name)),
     get(l.method),
-    call(k.match),
+    call(d.isCallable),
     {
       op: "if",
       blockType: empty,
@@ -59,6 +61,7 @@ function convert(d: RealmArrayOperands, l: Slots): Instr[] {
         get(l.answer),
         call(k.match),
         { op: "i32.or" },
+        ...orProxyTest(l.answer, k.proxyTypeIdx),
         { op: "i32.eqz" },
         { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
       ],
@@ -76,7 +79,7 @@ function convert(d: RealmArrayOperands, l: Slots): Instr[] {
       blockType: empty,
       then: [
         get(l.method),
-        call(k.match),
+        call(d.isCallable),
         { op: "i32.eqz" },
         { op: "if", blockType: empty, then: d.throwTypeError("Cannot convert object to primitive value") },
         ...buildAccessorCall(k, l.method, l.value, { vector: l.answer, values: [k.text("number")] }),

@@ -65,6 +65,30 @@ export function proxyCall(
   return (r) => [...callable.instrs, b.branch(callable.cond, invoke, notCallable, r, CARRIER)];
 }
 
+/** [[Construct]] of the proxy's `target` with the proxy's `newTarget` (§10.5.13 step 7). */
+function forwardedConstruct(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  target: IrValueId,
+  vector: IrValueId,
+  newTarget: IrValueId,
+): Arm {
+  // The existing invocation record can publish only the actual callee.
+  if (b.program.observesNewTarget) return (r) => b.abort(instr, "new.target in a forwarded proxy constructor", r);
+  const f = b.functionOperations;
+  const throughGet =
+    (proxy: IrValueId): Arm =>
+    (r) => {
+      const name = namedKey(b, "prototype");
+      return [...name.instrs, objectOperation(b, "get", [proxy, name.key, proxy], r)];
+    };
+  const readPrototype = byProxy(b, instr, newTarget, throughGet, (fn) => (r) => getPrototype(f, fn, r), CARRIER);
+  const invoke = (fn: IrValueId, object: IrValueId, answer: IrValueId) => callWithList(fn, object)(vector)(answer);
+  return whereSourceClosure(f, target, ordinaryConstruct(f, instr, target, invoke, newTarget, readPrototype), (r) =>
+    b.abort(instr, "a forwarded proxy with a built-in constructor", r),
+  );
+}
+
 /**
  * §10.5.13 [[Construct]] of `proxy` with `newTarget` and the arguments `withList` reads once both are known to be
  * constructors: the `construct` trap's answer, which must be an object; without a trap, [[Construct]] of the target.
@@ -78,26 +102,6 @@ export function proxyConstruct(
 ): Arm {
   const f = b.functionOperations;
   const notConstructor: Arm = (r) => typeErrorAnswer(b, instr, "Value is not a constructor", r);
-  const readPrototype = (r: IrValueId): IrInstr[] =>
-    byProxy(
-      b,
-      instr,
-      newTarget,
-      (p) => (s) => {
-        const name = namedKey(b, "prototype");
-        return [...name.instrs, objectOperation(b, "get", [p, name.key, p], s)];
-      },
-      (fn) => (s) => getPrototype(f, fn, s),
-      CARRIER,
-    )(r);
-  const forward = (target: IrValueId, vector: IrValueId): Arm => {
-    // The existing invocation record can publish only the actual callee.
-    if (b.program.observesNewTarget) return (r) => b.abort(instr, "new.target in a forwarded proxy constructor", r);
-    const invoke = (fn: IrValueId, object: IrValueId, answer: IrValueId) => callWithList(fn, object)(vector)(answer);
-    return whereSourceClosure(f, target, ordinaryConstruct(f, instr, target, invoke, newTarget, readPrototype), (r) =>
-      b.abort(instr, "a forwarded proxy with a built-in constructor", r),
-    );
-  };
   const construct = (vector: IrValueId): Arm => {
     const list = b.fresh();
     return internalMethod(b, instr, proxy, {
@@ -115,7 +119,7 @@ export function proxyConstruct(
           r,
           CARRIER,
         ),
-      forward: (target) => forward(target, vector),
+      forward: (target) => forwardedConstruct(b, instr, target, vector, newTarget),
     });
   };
   /** `then` where the innermost target of `value` is a constructor. */

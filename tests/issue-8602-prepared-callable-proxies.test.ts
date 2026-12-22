@@ -3,7 +3,7 @@
 // (#8602) A proxy of a function is callable wherever a built-in takes or calls a function, on the Prepared path, each
 // against node. `n` counts the runs of the `apply` trap: a built-in that called the target directly would miss one.
 import { afterEach, describe, it } from "vitest";
-import { agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(yieldToRpc);
@@ -86,6 +86,37 @@ note("reviverbad", function () { return JSON.parse("[1]", new Proxy({}, {})); })
 note("typeof", function () { return typeof P(function () {}) + typeof new Proxy({}, {}); });
 note("notget", function () { return Object.defineProperty({}, "a", { get: new Proxy({}, {}) }); });
 `));
+
+  it("converts an array's new length", () =>
+    agrees(`
+function set(how, key) {
+  var a = [1, 2, 3], v = {};
+  v[key] = P(function () { return 1; });
+  how(a, v);
+  return a.length;
+}
+function assign(a, v) { a.length = v; }
+function define(a, v) { Object.defineProperty(a, "length", { value: v }); }
+note("valueOf", function () { return set(assign, "valueOf"); });
+note("toPrimitive", function () { return set(assign, Symbol.toPrimitive); });
+note("define", function () { return set(define, "valueOf"); });
+note("skipped", function () {
+  var a = [1, 2], v = {};
+  v.valueOf = new Proxy({}, {});
+  v.toString = P(function () { return "1"; });
+  a.length = v;
+  return a.length;
+});
+`));
+
+  // Not a TypeError, which a program could catch and take for an answer.
+  it("ends at a named abort where a bound proxy is constructed", () =>
+    abortsAtRunTime(
+      `function C(a) { this.a = a; }
+new (new Proxy(C, {}).bind(null, 1))();`,
+      { ...runnerOptions(), deferTopLevelInit: true },
+      "[[Construct]] of a bound proxy",
+    ));
 
   it("is a promise reaction, a resolving `then` and a finally callback", () =>
     printsAsNode(`${PRELUDE}

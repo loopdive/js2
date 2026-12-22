@@ -173,7 +173,7 @@ export function constructValue(
 export const whereConstructor = (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm => {
   const chain: Arm = (r) => {
     const walk = bindsFunctions(b.program) ? unwrapConstructor(b, instr, value) : undefined;
-    return [...(walk?.instrs ?? []), ...constructorBit(b, walk?.target ?? value, then, otherwise)(r)];
+    return [...(walk?.instrs ?? []), ...constructorBit(b, instr, walk?.target ?? value, then, otherwise)(r)];
   };
   return whereFunction(b, instr, value, chain, otherwise);
 };
@@ -335,7 +335,7 @@ function constructChain(
       };
     });
   }
-  const source = constructorBit(b, callee, construct, nonConstructor);
+  const source = constructorBit(b, instr, callee, construct, nonConstructor);
   return builtinMethodChain(b, methods, b.program.objects.functions ? source : builtin, CARRIER);
 }
 
@@ -343,12 +343,24 @@ function constructChain(
 const boundTests = (b: Builders, value: IrValueId, bound: (record: IrValueId) => Arm): (() => BuiltinMethodTest)[] =>
   bindsFunctions(b.program) ? [() => boundFunctionTest(b, value, bound)] : [];
 
-/** `then` where the function object `value` carries the realm's IsConstructor bit, else `otherwise`. */
+/**
+ * `then` where `value`, a function object or what a bound one ends at, carries the realm's IsConstructor bit, else
+ * `otherwise`. (#8602) A bound function may end at a proxy, whose [[Construct]] is not written through it.
+ */
 const constructorBit =
-  (b: Builders, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
+  (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
   (r) => {
     const test = b.fresh();
-    return [realmCall("js.object.is-constructor", [value], test), b.branch(test, then, otherwise, r, CARRIER)];
+    const bit: Arm = (s) => [
+      realmCall("js.object.is-constructor", [value], test),
+      b.branch(test, then, otherwise, s, CARRIER),
+    ];
+    if (!bindsFunctions(b.program) || !b.admitted.includes("proxy")) return bit(r);
+    const isProxy = b.fresh();
+    return [
+      realmCall("js.object.is-proxy", [value], isProxy),
+      b.branch(isProxy, (s) => b.abort(instr, "[[Construct]] of a bound proxy", s), bit, r, CARRIER),
+    ];
   };
 
 /**
@@ -397,7 +409,7 @@ function constructList(
       nt,
     );
     const invoke = whereSourceClosure(b, fn, construct, (s) => b.abort(instr, reason, s));
-    const valid = nonConstructor ? constructorBit(b, fn, invoke, nonConstructor) : invoke;
+    const valid = nonConstructor ? constructorBit(b, instr, fn, invoke, nonConstructor) : invoke;
     return [...(walk?.instrs ?? []), ...valid(r)];
   };
 }

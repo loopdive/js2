@@ -32,7 +32,7 @@ import {
 } from "../resources/native-realm-collections.js";
 import { reserveNativeRealmGenerators } from "../resources/native-realm-generators.js";
 import { ITERATOR_PROTOTYPE_IDS, reserveNativeRealmIterators } from "../resources/native-realm-iterators.js";
-import { reserveNativeRealmProxies, usesProxies } from "../resources/native-realm-proxies.js";
+import { realmCallableTest, reserveNativeRealmProxies, usesProxies } from "../resources/native-realm-proxies.js";
 import { reserveNativeRealmPromises, usesPromises } from "../resources/native-realm-promises.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
@@ -1030,6 +1030,7 @@ export function fillNativeRealmResources(
     fillNativeBuiltinFunctionResources(tx, k.kernel);
     if (k.arrays)
       fillNativeRealmArrays(tx, k.arrays, {
+        isCallable: realmCallableTest(k.sourceObjects.served, k.kernel),
         kernel: k.kernel,
         values: pack.strings.number!.values,
         defineAccessorBody: nativeObjectDescriptorReservationInventory(tx, k.descriptors, k.descriptorDependencies)

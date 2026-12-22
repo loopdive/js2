@@ -10,6 +10,7 @@ import {
   buildProxySlotDefinition,
   createProxyCarrierType,
 } from "../../../runtime/wasmgc/values/proxy-realm-bodies.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
@@ -67,3 +68,10 @@ export const PROXY_ROWS = {
       ]),
   },
 } as const;
+
+/** IsCallable in the realm: the proxies' contract where the program holds them, else the kernel's function test. */
+export const realmCallableTest = (
+  served: readonly { readonly feature: string; readonly token: FunctionReservation }[],
+  kernel: ProxyDependencies["kernel"],
+): FuncHandle =>
+  (served.find(({ feature }) => feature === "js.object.proxy-callable")?.token ?? kernel.functions.match).handle;

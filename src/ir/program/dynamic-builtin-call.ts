@@ -5,7 +5,8 @@
  * ladder: (#7560) Function.prototype's `call`, `apply` and `bind` and a bound function where the source spells them
  * ({@link functionMethodRungs}), then every built-in a value of the program may be ({@link valueRungs}, the same
  * algorithms a method call writes at its site); any other built-in is the run-time abort, as it was before the caller
- * existed. (#8602) A proxy reaches the caller too, for its [[Call]]. None of them has a [[Construct]] ({@link heldNonConstructors}).
+ * existed. None of them has a [[Construct]] ({@link heldNonConstructors}). (#8602) A proxy reaches the caller too, for
+ * its [[Call]].
  */
 import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";

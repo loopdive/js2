@@ -1,10 +1,11 @@
 ---
 id: 8602
 title: "IR path: a proxy of a function is callable wherever a built-in takes or calls a function"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 feasibility: medium
@@ -62,9 +63,10 @@ One answer for each decision, below the sites.
   method, a trap that is a proxy, the target of a bound function. A program that holds `Proxy` therefore has the built-in
   caller (`callsBuiltinsThroughValues`).
 - **Is callable.** `callable(instr, value)` beside `holds` in `dynamic-value-chains.ts`: the function test, and where the
-  value may be a proxy the new realm contract `js.object.proxy-callable`, which walks to the innermost target. All 17
-  sites ask it.
-- **Accessor halves** are tested and called in the realm, not in the IR: ToPropertyDescriptor asks the same contract,
+  value may be a proxy the new realm contract `js.object.proxy-callable`, which walks to the innermost target. Every
+  site that decided for functions alone asks it.
+- **Accessor halves** and the conversion of an array's new `length` are tested and called in the realm, not in the IR:
+  ToPropertyDescriptor and ArraySetLength ask the same contract (`realmCallableTest`),
   and the two tests that let a function through (the definition, the accessor's call) let a proxy through
   (`orProxyTest`).
 - **What goes away.** The call half of `expandInvocation`, the proxy split in `Function.prototype.call`'s rung and in
@@ -74,7 +76,7 @@ One answer for each decision, below the sites.
   `closure-method-body.ts` (dispatcher arm), `descriptor-record-bodies.ts`, `ordinary-object-descriptor-definitions.ts`
   and `builtin-function-property-bodies.ts` (accessor halves).
 
-**Left out:** `instanceof` a proxy (its `prototype` read and `@@hasInstance`, issue 8589), a proxy as the
+**Left out:** [[Construct]] of a bound proxy (`new (new Proxy(C, {}).bind(null, 1))()`, a named abort as before), `instanceof` a proxy (its `prototype` read and `@@hasInstance`, issue 8589), a proxy as the
 constructor of a species, `JSON.stringify` with a replacer (missing for every function).
 
 ### Acceptance criteria
@@ -86,3 +88,22 @@ constructor of a species, `JSON.stringify` with a replacer (missing for every fu
   the IR, so the realm body no longer does; `bind` and `apply` ask one test instead of an arm per kind).
 - No file that creates a Proxy loses a pass.
 - Quality: no site tests for a proxy to decide whether to call it.
+
+## Result (2026-12-22, base c4a9f293, standalone, `TEST262_COMPILER_PATH=ir`)
+
+Every row of the table agrees with node, and so do a setter, `Function.prototype.call`, `apply` and `Reflect.apply`,
+`then`, `catch`, `finally` and a thenable's `then`, a trap that is itself a proxy, and the conversion of an array's
+`length` (`tests/issue-8602-prepared-callable-proxies.test.ts`; the count of `apply` traps is compared too).
+
+| Check | Before | After |
+| --- | --- | --- |
+| 831 test262 files: all 494 that create a Proxy, 337 of the built-ins touched | 506 pass | RESULT |
+| Bytes of 34 programs without Proxy and `JSON.parse` | | 32 the same; `bind` 104 bytes smaller; one that uses the object `JSON` as a value 21 larger |
+
+test262 passes no callable proxy as a callback in a file that nothing else blocks, so the gain is in programs, not in the
+count.
+
+**Review.** A reviewer without the author's conclusion found: `new` of a bound proxy had become a TypeError a program can
+catch (now the named abort again); the `length` conversion still decided for functions alone (fixed); a second callable test
+in `dynamic-prototype-methods.ts` (now `callable`); `proxyConstruct` too long (split). Kept: `typeof` walks to the
+innermost target itself, because it needs that target's kind and not only whether it is callable.
