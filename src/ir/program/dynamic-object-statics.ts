@@ -33,7 +33,13 @@ import {
 } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
-import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
+import {
+  ownKeyList,
+  ownPropertyOfKind,
+  unlessStringObject,
+  unlessUnheldOwnKey,
+  type OwnPropertyKey,
+} from "./own-property-guards.js";
 import {
   computedMemberAccess,
   constantArgumentOf,
@@ -399,18 +405,16 @@ const orThrow =
 /**
  * (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`), or for a
  * String object's virtual index (`unlessStringObject`): a define reads stored entries alone.
- * `known` names the property key `key`, where it is a constant.
  */
 function unlessUnheldKey(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   object: IrValueId,
-  known: string | undefined,
+  property: OwnPropertyKey | undefined,
   then: Arm,
-  key?: IrValueId,
 ): Arm {
-  const supported = unlessStringObject(b, instr, b.program, object, known, then, key);
-  return unlessUnheldOwnKey(b, instr, b.program, object, known, supported, key);
+  const supported = unlessStringObject(b, instr, b.program, object, property, then);
+  return unlessUnheldOwnKey(b, instr, b.program, object, property, supported);
 }
 
 /**
@@ -440,7 +444,7 @@ export const definePropertyOrThrow = (
         CARRIER,
       )
     : define;
-  return unlessUnheldKey(b, instr, object, constantArgumentOf(b.definitions, operand), described, key);
+  return unlessUnheldKey(b, instr, object, { key, known: constantArgumentOf(b.definitions, operand) }, described);
 };
 
 /**
@@ -487,7 +491,8 @@ export const ordinaryDefine = (
       ),
     ];
   };
-  return unlessUnheldOwnKey(b, instr, b.program, object, constantArgumentOf(b.definitions, operand), define, key);
+  const known = constantArgumentOf(b.definitions, operand);
+  return unlessUnheldOwnKey(b, instr, b.program, object, { key, known }, define);
 };
 
 /** ToPropertyDescriptor's TypeError message for a value that is no object. */
@@ -573,7 +578,7 @@ function ordinaryObjectStatic(
     const unchanged: Arm = (s) => [carried(object, s)];
     const indexed: Arm = (s) => typeErrorAnswer(b, instr, TO_PROPERTY_DESCRIPTOR, s);
     const define: Arm = (s) => [realmCall("js.object.descriptors-define", [object, properties]), ...unchanged(s)];
-    const described = unlessStringObject(b, instr, b.program, properties, undefined, define, undefined, indexed);
+    const described = unlessStringObject(b, instr, b.program, properties, undefined, define, indexed);
     return byKind(
       properties,
       unlessUnheldOwnKey(b, instr, b.program, properties, undefined, described),
@@ -613,9 +618,8 @@ function ordinaryObjectStatic(
               instr,
               b.program,
               object,
-              constantArgumentOf(b.definitions, second),
+              { key, known: constantArgumentOf(b.definitions, second) },
               (s) => [realmCall("js.object.own-descriptor", [object, key], s)],
-              key,
             )(r),
           ),
         (kind, r) =>

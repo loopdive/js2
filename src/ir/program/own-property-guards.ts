@@ -28,14 +28,18 @@ const ROOT_OWN = "an own-property operation on Object.prototype with a key the r
 const FUNCTION_PROTOTYPE_OWN = "an own-property operation on Function.prototype with a key the realm's may lack";
 const STRING_OBJECT_OWN = "an own-property operation on a String object with a key that may be an index";
 
-/**
- * An own-property query: HasOwnProperty of `object`'s ToObject with the key carrier `key` (`known`: its constant, if
- * any), requiring the enumerable attribute too where `enumerable`.
- */
-export interface OwnPropertyQuery {
-  readonly object: IrValueId;
+/** The one property key of an own-property operation: its carrier `key`, and `known`, its constant, if any. */
+export interface OwnPropertyKey {
   readonly key: IrValueId;
   readonly known: string | undefined;
+}
+
+/**
+ * An own-property query: HasOwnProperty of `object`'s ToObject with its key, requiring the enumerable attribute too
+ * where `enumerable`.
+ */
+export interface OwnPropertyQuery extends OwnPropertyKey {
+  readonly object: IrValueId;
   readonly enumerable: boolean;
 }
 
@@ -48,13 +52,13 @@ export interface OwnPropertyQuery {
 export const ownPropertyOfKind =
   (b: ChainBuilders, instr: IrInstr, program: LegalizationProgram, query: OwnPropertyQuery) =>
   (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    const { object, key, known, enumerable } = query;
+    const { object, key, enumerable } = query;
     switch (MEMBER_ACCESS_ARM[kind]) {
       case "object":
       case "function": {
         const own: Arm = (s) =>
           boxedBoolean(b, instr, (t) => b.selectorCall("js.object.has-own", [object, key], Number(enumerable), t), s);
-        return unlessUnheldOwnKey(b, instr, program, object, known, own, key)(r);
+        return unlessUnheldOwnKey(b, instr, program, object, query, own)(r);
       }
       default:
         return kind !== "string"
@@ -79,36 +83,39 @@ const PARTIAL_PROTOTYPES = [
 ] as const;
 
 /**
- * An own-property query of `object` that the realm could answer "absent" for a property it lacks is the run-time
- * abort; `then` otherwise: where `object` is one of {@link PARTIAL_PROTOTYPES} and lacks the property key `keyValue`
- * (`js.object.unheld`, the realm's own answer), or where the query lists every key. `key` is the key's constant, if
- * any: one the realm holds needs no test.
+ * An own-property operation on `object` that the realm could answer "absent" for a property it lacks is the run-time
+ * abort; `then` otherwise: where `object` is one of {@link PARTIAL_PROTOTYPES} and lacks the property `property`
+ * (`js.object.unheld`, the realm's own answer), or where the operation lists every key (no `property`). A constant key
+ * the realm holds needs no test.
  */
 export function unlessUnheldOwnKey(
   b: ChainBuilders,
   instr: IrInstr,
   program: LegalizationProgram,
   object: IrValueId,
-  key: string | undefined,
+  property: OwnPropertyKey | undefined,
   then: Arm,
-  keyValue?: IrValueId,
 ): Arm {
+  const known = property?.known;
   const partial = PARTIAL_PROTOTYPES.filter(
     ({ families, unheld }) =>
-      families.some((family) => holdsFamily(program, family)) && (key === undefined || unheld.has(key)),
+      families.some((family) => holdsFamily(program, family)) && (known === undefined || unheld.has(known)),
   ).map(({ id, reason }) => () => {
     const owner = identityTest(b, instr, id, object, (r) => b.abort(instr, reason, r));
-    return keyValue === undefined ? owner : whereUnheld(b, owner, object, keyValue);
+    return property === undefined ? owner : whereUnheld(b, owner, object, property.key);
   });
   const symbols =
-    key === undefined && keyValue !== undefined ? unheldSymbolKeyTests(b, instr, program, object, keyValue) : [];
+    property !== undefined && known === undefined ? unheldSymbolKeyTests(b, instr, program, object, property.key) : [];
   return builtinMethodChain(b, [...partial, ...symbols], then, CARRIER);
 }
 
-/** `owner`'s test of `object`, where the realm left out its property `key` too (asked only there). */
+/**
+ * `owner`'s test of the prototype `object`, where the realm left out its property `key` too (asked only there). No
+ * prototype owns one of V8's error keys.
+ */
 function whereUnheld(b: ChainBuilders, owner: BuiltinMethodTest, object: IrValueId, key: IrValueId): BuiltinMethodTest {
   const cond = b.fresh();
-  const unheld: Arm = (r) => b.selectorCall("js.object.unheld", [object, key], UNHELD_ACCESS.delete, r);
+  const unheld: Arm = (r) => b.selectorCall("js.object.unheld", [object, key], UNHELD_ACCESS.own, r);
   const asked = b.branch(owner.cond, unheld, (r) => [booleanConst(false, r)], cond, BOOLEAN);
   return { ...owner, instrs: [...owner.instrs, asked], cond };
 }
@@ -148,29 +155,29 @@ function unheldSymbolKeyTests(
 
 /**
  * (#7561) The run-time abort of an operation that reads stored own properties alone (a define, (#7560) a
- * read of its elements as an array-like) where `object` is a String object that owns the virtual index `keyValue`, or
- * any where the operation has no one key; `then` otherwise, and wherever no String object can exist. `key` is the
- * key's constant, if any: one that is no index needs no test. (#8399) `indexed`: the answer in the abort's place, where
- * an index property settles it (a properties map's). An own-key list is no such operation.
+ * read of its elements as an array-like) where `object` is a String object that owns the virtual index `property`, or
+ * any where the operation has no one key; `then` otherwise, and wherever no String object can exist. A constant key that
+ * is no index needs no test. (#8399) `indexed`: the answer in the abort's place, where an index property settles it (a
+ * properties map's). An own-key list is no such operation.
  */
 export function unlessStringObject(
   b: ChainBuilders,
   instr: IrInstr,
   program: LegalizationProgram,
   object: IrValueId,
-  key: string | undefined,
+  property: OwnPropertyKey | undefined,
   then: Arm,
-  keyValue?: IrValueId,
   indexed: Arm = (r) => b.abort(instr, STRING_OBJECT_OWN, r),
 ): Arm {
-  if (!program.objects.mayHoldStringObjects || (key !== undefined && !isArrayIndexKey(key))) return then;
+  const known = property?.known;
+  if (!program.objects.mayHoldStringObjects || (known !== undefined && !isArrayIndexKey(known))) return then;
   // Only a non-empty string has index properties (String.prototype's is "").
   return (r) => {
     const owns = b.fresh();
     return [
-      ...(keyValue === undefined
+      ...(property === undefined
         ? stringObjectHasIndices(b, instr, object, owns)
-        : stringObjectOwnsIndex(b, instr, object, keyValue, owns)),
+        : stringObjectOwnsIndex(b, instr, object, property.key, owns)),
       b.branch(owns, indexed, then, r, CARRIER),
     ];
   };
