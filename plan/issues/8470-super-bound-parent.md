@@ -67,11 +67,11 @@ part.
 
 ## Result
 
-Measured 2026-12-22, standalone, `TEST262_COMPILER_PATH=ir`, base 283b04e81b (#8441 at 12d272963c with main
-f1df84e337), head this change on #8441 at bea870be55: the 263 test262 files under `class/subclass`, `class/subclass-builtins`,
-`class/definition`, `expressions/super` and `Reflect/construct` that hold a derived class or `super(…)` keep their
-answers (151 pass, 104 compile errors, 8 fail on both). No test262 file waits for the two fixes; the four programs of
-the new test do.
+Measured 2026-12-22, standalone, `TEST262_COMPILER_PATH=ir`: the 263 test262 files under `class/subclass`,
+`class/subclass-builtins`, `class/definition`, `expressions/super` and `Reflect/construct` that hold a derived class or
+`super(…)` keep their answers, file by file (151 pass, 104 compile errors, 8 fail). Head: this change with main
+073e74bdea, which holds #8441. Base: 283b04e81b, #8441 at 12d272963c with main f1df84e337. No test262 file waits for the
+fixes; the four programs of the new test do.
 
 The change does not slow the test "Map and Set read the adder a subclass defines" of #8441, which had passed its limit
 of 240 s; those runs were long because of the machine's load. Measured 2026-12-22 back to back in one slot, #8441 at
