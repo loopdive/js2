@@ -5,6 +5,9 @@ import type { Loss } from "../ir-census/pool.mts";
 export const STATUSES = ["pass", "fail", "compile-refusal", "timeout", "out-of-scope"] as const;
 export type Status = (typeof STATUSES)[number];
 
+/** What a measurement is doing, once it has read the program. */
+export type Phase = "compile" | "run";
+
 export interface Observation {
   /** Modules js2 does not provide that every load of the program needs, in evaluation order. */
   readonly missingModules: readonly string[];
@@ -35,9 +38,23 @@ export function verdictOf(observation: Observation): Verdict {
   return { status: "pass" };
 }
 
-/** A file whose child process gave no answer: a dead one is a compiler that ran out of memory or crashed. */
-export function lostVerdict(loss: Loss): Verdict {
-  return loss === "timeout"
-    ? { status: "timeout", reason: "per-file time limit" }
-    : { status: "compile-refusal", reason: "child process died (memory limit or crash)" };
+/** Signals sent from outside: a user, or a system short of memory. A crash or V8's own memory limit ends in another. */
+const OUTSIDE_SIGNALS = new Set(["SIGKILL", "SIGTERM", "SIGINT", "SIGHUP"]);
+
+/** The status of a file the runner itself failed on. It is no verdict: the file counts as unmeasured, and a resumed run retries it. */
+type Unmeasured = { readonly status: "unmeasured"; readonly reason: string };
+
+/** A file whose child process gave no answer, by the phase it was lost in. */
+export function lostVerdict({ kind, phase, signal }: Loss): Verdict | Unmeasured {
+  if (phase === undefined) return { status: "unmeasured", reason: `the runner was lost before the compile (${kind})` };
+  if (kind === "timeout") return { status: "timeout", reason: `per-file time limit, during the ${phase}` };
+  if (signal && OUTSIDE_SIGNALS.has(signal)) return { status: "unmeasured", reason: `the process was sent ${signal}` };
+  return {
+    status: phase === "compile" ? "compile-refusal" : "fail",
+    reason: `the process died during the ${phase} (${signal ?? "exit"}): memory limit or crash`,
+  };
 }
+
+/** Whether `row` has one of the verdicts. */
+export const isMeasured = (row: { readonly status: string }): boolean =>
+  (STATUSES as readonly string[]).includes(row.status);

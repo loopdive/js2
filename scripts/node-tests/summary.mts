@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The figures of a run, from its rows. Pure. */
-import { type Status, STATUSES, type Verdict } from "./verdict.mts";
+import { isMeasured, type Status, STATUSES, type Verdict } from "./verdict.mts";
 
 export interface Row extends Verdict {
   readonly file: string;
@@ -37,8 +37,8 @@ const rate = (part: number, whole: number): string =>
 
 /** The figures over `files`; rows of other files are ignored. */
 export function summarize(files: readonly string[], allRows: readonly Row[]): Summary {
-  const listed = new Set(files);
-  const rows = allRows.filter((row) => listed.has(row.file) && STATUSES.includes(row.status));
+  const rowOf = new Map(allRows.filter(isMeasured).map((row) => [row.file, row]));
+  const rows = files.flatMap((file) => rowOf.get(file) ?? []);
   const counts = Object.fromEntries(
     STATUSES.map((status) => [status, rows.filter((row) => row.status === status).length]),
   ) as Record<Status, number>;

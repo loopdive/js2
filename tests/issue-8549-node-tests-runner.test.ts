@@ -1,19 +1,23 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8549 — the runner of Node's own tests: which modules a program needs, what a clean finish cannot show, the
-// verdicts, the reviewed out-of-scope list, the seeded sample, the figures and the pinned checkout. Small fixtures,
-// no network and no compile.
+// verdicts, the reviewed out-of-scope list, the seeded sample, the figures, the pinned checkout and the resumed run.
+// Small fixtures and no network; "against Node" compiles them and compares with the installed Node's exit code.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { doneFiles, runPool } from "../scripts/ir-census/pool.mts";
-import { OUT_OF_SCOPE, outOfScopeReason, sampleFiles, testFiles } from "../scripts/node-tests/corpus.mts";
-import { checkoutProblem, git } from "../scripts/node-tests/fetch.mjs";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { readRows, retainRows, runPool } from "../scripts/ir-census/pool.mts";
+import { loadToolchain, type Toolchain } from "../scripts/ir-census/prepared-toolchain.mts";
+import { listedFiles, OUT_OF_SCOPE, outOfScopeReason, sampleFiles, testFiles } from "../scripts/node-tests/corpus.mts";
+import { checkoutProblem, fetchPinned, git } from "../scripts/node-tests/fetch.mjs";
 import { loadTestGraph } from "../scripts/node-tests/graph.mts";
+import { claimOutput, treeIdentity } from "../scripts/node-tests/identity.mts";
+import { measureFile } from "../scripts/node-tests/measure.mts";
 import { renderSummary, type Row, summarize } from "../scripts/node-tests/summary.mts";
-import { lostVerdict, verdictOf } from "../scripts/node-tests/verdict.mts";
+import { isMeasured, lostVerdict, verdictOf } from "../scripts/node-tests/verdict.mts";
 import { REPO_ROOT } from "./helpers/repo-paths.js";
 
 const roots: string[] = [];
@@ -30,6 +34,14 @@ function checkout(files: Record<string, string>): string {
     writeFileSync(join(root, name), text);
   }
   return root;
+}
+
+/** Commits everything in `root`, a repository from then on, and returns the commit. */
+function commitAll(root: string): string {
+  git(root, "init", "-q");
+  git(root, "add", ".");
+  git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "t");
+  return git(root, "rev-parse", "HEAD");
 }
 
 /** What the runner knows of `main.js` before compiling it. */
@@ -75,6 +87,11 @@ describe("#8549 modules a test needs", () => {
     expect(conditionalModules).toEqual([]);
   });
 
+  it("takes a file only where Node's require finds it", () => {
+    const { missingModules } = graphOf({ "main.js": "require('./a.ts');\nrequire('./b');", "a.js": "", "b.js": "" });
+    expect(missingModules).toEqual(["./a.ts"]);
+  });
+
   it("names a missing file, and takes no npm package from outside the checkout", () => {
     const { missingModules } = graphOf({ "main.js": "import './gone.js';\nimport 'typescript';\nimport 'assert';" });
     expect(missingModules).toEqual(["./gone.js", "typescript", "assert"]);
@@ -92,6 +109,20 @@ describe("#8549 what a clean finish cannot show", () => {
     ["f().then(g);", "rejection"],
     ["import('./main.js');", "rejection"],
     ["setTimeout(() => { throw 1; }, 0);", "event loop"],
+    ["for await (const x of [{ then() { throw 1; } }]) {}", "rejection"],
+    ["{ await using x = f(); }", "rejection"],
+    ["Array.fromAsync(x);", "rejection"],
+    ["(0, eval)('Promise.reject(1)');", "from a string"],
+    ["new Function('Promise.reject(1)')();", "from a string"],
+    ["(() => 1).constructor('Promise.reject(1)')();", "from a string"],
+    ["globalThis['eval']('Promise.reject(1)');", "from a string"],
+    ["import './main.js';", "links of ES modules"],
+    ["export { x } from './main.js';", "links of ES modules"],
+    ["if (typeof process !== 'undefined') process['exitCode'] = 1;", "names that Node defines"],
+    ["if (typeof globalThis.fetch === 'function') throw 1;", "names that Node defines"],
+    ["if (typeof require === 'function') throw 1;", "names that Node defines"],
+    ["if (this === module.exports) throw 1;", "names that Node defines"],
+    ["export {};\nmodule.exports = 1;", "names that Node defines"],
   ])("%s", (source, reason) => {
     const { unverified } = graphOf({ "main.js": source });
     expect(unverified.join()).toContain(reason);
@@ -110,8 +141,71 @@ describe("#8549 what a clean finish cannot show", () => {
   });
 
   it("leaves a synchronous program without these alone", () => {
-    const { unverified } = graphOf({ "main.js": "process.on('warning', f);\nif (1 + 1 !== 2) throw new Error('x');" });
+    const { unverified } = graphOf({
+      "main.js": [
+        "module.exports = { fetch: 1 };",
+        "exports.a = function () { return this.process; };",
+        "if (1 + 1 !== 2) throw new Error('x');",
+      ].join("\n"),
+    });
     expect(unverified).toEqual([]);
+  });
+});
+
+describe("#8549 against Node", () => {
+  let tools: Toolchain;
+  beforeAll(async () => {
+    tools = await loadToolchain(REPO_ROOT);
+  }, 300_000);
+
+  /** The row of `files["test/<name>"]`, and the exit code Node gives it. */
+  async function compare(name: string, files: Record<string, string>) {
+    const root = checkout(files);
+    const phases: string[] = [];
+    const row = (await measureFile(tools, root, name, (phase) => phases.push(phase))) as Row;
+    return { row, phases, exitCode: spawnSync(process.execPath, [join(root, "test", name)]).status };
+  }
+
+  it.each([
+    ["a thenable that throws", "m.mjs", "for await (const x of [{ get then() { throw 1; } }]) {}"],
+    ["eval", "e.js", "(0, eval)('Promise.reject(new Error(1))');"],
+    ["Function", "f.js", "new Function('Promise.reject(new Error(1))')();"],
+    ["a name the module does not export", "l.mjs", "import { nope } from './common/a.mjs';"],
+    ["a directory", "d.mjs", "import './common';"],
+    ["JSON without attributes", "j.mjs", "import j from './common/d.json';"],
+    ["an early error", "s.js", "function f() { let a; var a; }"],
+    ["a script in a module", "w.mjs", "with ({}) {}"],
+    ["a guard on a name js2 lacks", "g.js", "if (typeof module === 'object') throw 1;"],
+    ["module.exports in a package of ES modules", "p.js", "require('./common/esm/x.js');"],
+  ])("does not pass what Node fails: %s", { timeout: 120_000 }, async (_what, name, source) => {
+    const { row, exitCode } = await compare(name, {
+      [`test/${name}`]: source,
+      "test/common/index.js": "",
+      "test/common/a.mjs": "export const a = 1;",
+      "test/common/d.json": "{}",
+      "test/common/esm/package.json": '{ "type": "module" }',
+      "test/common/esm/x.js": "module.exports = 1;",
+    });
+    expect(exitCode).toBe(1);
+    expect(row.status).not.toBe("pass");
+  });
+
+  it("passes what Node passes, and names the phases", { timeout: 120_000 }, async () => {
+    const { row, phases, exitCode } = await compare("ok.js", {
+      "test/ok.js": "const dep = require('./dep');\nif (dep.a !== 1) throw new Error('x');",
+      "test/dep.js": "exports.a = 1;",
+    });
+    expect(exitCode).toBe(0);
+    expect(row.status).toBe("pass");
+    expect(phases).toEqual(["compile", "run"]);
+  });
+
+  it("says so where it cannot read what was thrown", { timeout: 120_000 }, async () => {
+    const { row } = await compare("t.js", { "test/t.js": "throw new Error('named');" });
+    expect(row).toMatchObject({
+      status: "fail",
+      reason: "unknown thrown value: the module exports no exception tag",
+    });
   });
 });
 
@@ -130,14 +224,20 @@ describe("#8549 verdicts", () => {
     });
   });
 
-  it("names the refusal, the error and the lost child", () => {
+  it("names the refusal and the error", () => {
     expect(verdictOf({ ...observed, refusal: "no plan" })).toEqual({ status: "compile-refusal", reason: "no plan" });
-    expect(verdictOf({ ...observed, thrown: "Error: x", unverified: ["y"] })).toEqual({
+    expect(verdictOf({ ...observed, thrown: "a trap", unverified: ["y"] })).toEqual({
       status: "fail",
-      reason: "Error: x",
+      reason: "a trap",
     });
-    expect(lostVerdict("timeout").status).toBe("timeout");
-    expect(lostVerdict("exited").status).toBe("compile-refusal");
+  });
+
+  it("judges a lost child by its phase, and not at all where the runner or an outside signal ended it", () => {
+    expect(lostVerdict({ kind: "timeout", phase: "run" }).status).toBe("timeout");
+    expect(lostVerdict({ kind: "exited", phase: "compile", signal: "SIGABRT" }).status).toBe("compile-refusal");
+    expect(lostVerdict({ kind: "exited", phase: "run" }).status).toBe("fail");
+    expect(lostVerdict({ kind: "exited", phase: "compile", signal: "SIGKILL" }).status).toBe("unmeasured");
+    expect(lostVerdict({ kind: "exited" }).status).toBe("unmeasured");
   });
 });
 
@@ -150,7 +250,14 @@ describe("#8549 corpus", () => {
       "test/es-module/test-c.cjs": "",
       "test/es-module/helper.js": "",
     });
-    expect(testFiles(root)).toEqual(["parallel/test-a.mjs", "parallel/test-b.js", "es-module/test-c.cjs"]);
+    const commit = commitAll(root);
+    rmSync(join(root, "test/parallel/test-b.js"));
+    expect(testFiles(root, commit)).toEqual(["parallel/test-a.mjs", "parallel/test-b.js", "es-module/test-c.cjs"]);
+  });
+
+  it("takes a listed file once, and refuses one Node does not have", () => {
+    expect(listedFiles("b\na\r\nb\n\n", ["a", "b", "c"])).toEqual(["b", "a"]);
+    expect(() => listedFiles("a\nz\n", ["a"])).toThrow("not a Node test: z");
   });
 
   it("samples by seed, and a larger sample keeps the smaller one", () => {
@@ -181,6 +288,7 @@ describe("#8549 figures", () => {
       { file: "d", status: "out-of-scope", reason: "cluster" },
       { file: "e", status: "threw" },
       { file: "elsewhere", status: "pass" },
+      { file: "a", status: "pass" },
     ] as unknown as Row[];
     const summary = summarize(["a", "b", "c", "d", "e", "f"], rows);
     expect(summary).toMatchObject({
@@ -203,32 +311,116 @@ describe("#8549 pinned checkout", () => {
   it("accepts only the pinned commit, unmodified", () => {
     const root = checkout({ "test.js": "1;" });
     expect(checkoutProblem(root, "x")).toContain("no checkout");
-    git(root, "init", "-q");
-    git(root, "add", ".");
-    git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "t");
-    const commit = git(root, "rev-parse", "HEAD");
+    const commit = commitAll(root);
     expect(checkoutProblem(root, commit)).toBeUndefined();
     expect(checkoutProblem(root, "0".repeat(40))).toContain("not 0000");
     writeFileSync(join(root, "test.js"), "2;");
     expect(checkoutProblem(root, commit)).toContain("modified");
   });
+
+  /** A repository with what a run reads of Node's, as a pin, and a directory to fetch it to. */
+  function pinned() {
+    const repo = checkout({
+      "lib/a.js": "",
+      "test/common/index.js": "",
+      "test/parallel/test-a.js": "",
+      "test/parallel/test-b.js": "",
+      "test/es-module/test-c.mjs": "",
+      "test/fixtures/x.js": "",
+      "test/fixtures/wpt/y.js": "",
+    });
+    return { pin: { repo, commit: commitAll(repo) }, dir: join(checkout({}), "node") };
+  }
+
+  it("refuses a checkout that lacks a needed file, and completes it", () => {
+    const { pin, dir } = pinned();
+    fetchPinned(dir, pin);
+    expect(checkoutProblem(dir, pin.commit)).toBeUndefined();
+    git(dir, "sparse-checkout", "set", "--no-cone", "/test/common/", "/test/parallel/test-a.js");
+    expect(checkoutProblem(dir, pin.commit)).toContain("lacks, or does not track changes of, 3 files");
+    fetchPinned(dir, pin);
+    expect(checkoutProblem(dir, pin.commit)).toBeUndefined();
+  });
+
+  it("sees a change git was told to ignore", () => {
+    const { pin, dir } = pinned();
+    fetchPinned(dir, pin);
+    git(dir, "update-index", "--assume-unchanged", "test/common/index.js");
+    writeFileSync(join(dir, "test/common/index.js"), "2;");
+    expect(checkoutProblem(dir, pin.commit)).toContain("test/common/index.js");
+  });
+
+  it.each(["empty", "initialized"])("recovers from an interrupted fetch (%s .git)", (state) => {
+    const { pin, dir } = pinned();
+    mkdirSync(join(dir, ".git"), { recursive: true });
+    if (state === "initialized") git(dir, "init", "-q");
+    expect(checkoutProblem(dir, pin.commit)).toContain("has no commit");
+    fetchPinned(dir, pin);
+    expect(checkoutProblem(dir, pin.commit)).toBeUndefined();
+  });
+});
+
+describe("#8549 resumed run", () => {
+  it("tells apart trees that differ in measuring code, and only there", () => {
+    const root = checkout({ "src/a.ts": "1;", "scripts/b.mts": "1;", "plan/c.md": "1" });
+    commitAll(root);
+    const seen = [treeIdentity(root)];
+    expect(seen[0]!.compilerChanges).toBe("none");
+    writeFileSync(join(root, "plan/c.md"), "2");
+    expect(treeIdentity(root)).toEqual(seen[0]);
+    for (const [name, text] of [
+      ["src/a.ts", "2;"],
+      ["src/a.ts", "3;"],
+      ["scripts/b.mts", "2;"],
+      ["src/new.ts", "1;"],
+      ["src/new.ts", "2;"],
+    ] as const) {
+      writeFileSync(join(root, name), text);
+      seen.push(treeIdentity(root));
+    }
+    expect(new Set(seen.map((identity) => JSON.stringify(identity))).size).toBe(6);
+  });
+
+  it("refuses rows of another run and rows without an identity", () => {
+    const out = join(checkout({}), "deep/out.jsonl");
+    claimOutput(out, { compiler: "a", timeoutS: 1 });
+    // Without a row nothing is lost by another identity.
+    claimOutput(out, { compiler: "a", timeoutS: 2 });
+    writeFileSync(out, `${JSON.stringify({ file: "x" })}\n`);
+    claimOutput(out, { compiler: "a", timeoutS: 2 });
+    expect(() => claimOutput(out, { compiler: "a", timeoutS: 1 })).toThrow("rows of another run");
+    rmSync(`${out}.run.json`);
+    expect(() => claimOutput(out, { compiler: "a", timeoutS: 2 })).toThrow("nothing says");
+  });
+
+  it("measures a cut-off row and a file without a verdict again", () => {
+    const row = (file: string, status: string) => `${JSON.stringify({ file, status })}\n`;
+    const out = join(checkout({ "out.jsonl": `${row("a", "pass")}${row("b", "threw")}{"file":"c","sta` }), "out.jsonl");
+    expect([...retainRows<Row>(out, isMeasured)]).toEqual(["a"]);
+    appendFileSync(out, row("c", "fail"));
+    expect(readRows(out).map(({ file }) => file)).toEqual(["a", "c"]);
+  });
+
+  it.each([
+    ["--jobs", "x"],
+    ["--sample", "x"],
+    ["--sample", "0"],
+    ["--timeout-s", "1.5"],
+  ])("rejects %s %s", { timeout: 60_000 }, (flag, value) => {
+    const run = join(REPO_ROOT, "scripts/node-tests/run.mts");
+    const { status, stderr } = spawnSync(process.execPath, ["--import", "tsx", run, "--out", "x", flag, value], {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+    });
+    expect(status).toBe(1);
+    expect(stderr).toContain(`${flag} must be a whole number above zero, got "${value}"`);
+  });
 });
 
 describe("#8549 pool", () => {
-  it("replaces the child after each file, records a lost one with the caller's row, and resumes", async () => {
-    const root = checkout({
-      "files.txt": "ok1\ndies\nhangs\nok2\n",
-      "child.mjs": [
-        "import { writeSync } from 'node:fs';",
-        "import { createInterface } from 'node:readline';",
-        "for await (const file of createInterface({ input: process.stdin })) {",
-        "  if (file === 'dies') process.exit(1);",
-        "  if (file !== 'hangs') writeSync(3, JSON.stringify({ file, pid: process.pid }) + '\\n');",
-        "}",
-      ].join("\n"),
-    });
-    const out = join(root, "out.jsonl");
-    writeFileSync(out, `${JSON.stringify({ file: "ok2" })}\n`);
+  /** Runs `files` through children that run `child`, and returns the rows. */
+  async function pool(files: string, child: string[], out: string) {
+    const root = checkout({ "files.txt": files, "child.mjs": child.join("\n") });
     await runPool({
       files: join(root, "files.txt"),
       out,
@@ -239,14 +431,38 @@ describe("#8549 pool", () => {
       recycleAfter: 1,
       lostRow: (file, loss) => ({ file, loss }),
     });
-    expect([...doneFiles(out)].sort()).toEqual(["dies", "hangs", "ok1", "ok2"]);
-    const rows = readFileSync(out, "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
+    return readRows<{ file: string; loss?: object }>(out);
+  }
+
+  it("replaces the child after each file, records a lost one with its phase, and resumes", async () => {
+    const out = join(checkout({ "out.jsonl": `${JSON.stringify({ file: "ok2" })}\n{"fi` }), "out.jsonl");
+    const rows = await pool(
+      "ok1\ndies\nkilled\nhangs\nok2\n",
+      [
+        "import { writeSync } from 'node:fs';",
+        "import { createInterface } from 'node:readline';",
+        "const say = (answer) => writeSync(3, JSON.stringify(answer) + '\\n');",
+        "say({ ready: true });",
+        "for await (const file of createInterface({ input: process.stdin })) {",
+        "  if (file === 'dies') process.exit(1);",
+        "  say({ phase: 'compile' });",
+        "  if (file === 'killed') process.kill(process.pid, 'SIGABRT');",
+        "  else if (file !== 'hangs') say({ file, phase: 'a field of a row', pid: process.pid });",
+        "}",
+      ],
+      out,
+    );
+    expect(rows.map(({ file }) => file).sort()).toEqual(["dies", "hangs", "killed", "ok1", "ok2"]);
     expect(rows.filter((row) => row.loss)).toEqual([
-      { file: "dies", loss: "exited" },
-      { file: "hangs", loss: "timeout" },
+      { file: "dies", loss: { kind: "exited" } },
+      { file: "killed", loss: { kind: "exited", phase: "compile", signal: "SIGABRT" } },
+      { file: "hangs", loss: { kind: "timeout", phase: "compile" } },
     ]);
+  });
+
+  it("ends the run where a child does not start", async () => {
+    const out = join(checkout({}), "out.jsonl");
+    await expect(pool("a\nb\n", ["import './gone.mjs';"], out)).rejects.toThrow("did not start");
+    expect(readRows(out)).toEqual([]);
   });
 });

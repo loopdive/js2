@@ -4,22 +4,12 @@
  * not provide, and what a clean finish of the program would leave unproven.
  */
 import { readFileSync, realpathSync } from "node:fs";
-import { builtinModules } from "node:module";
+import { builtinModules, createRequire } from "node:module";
 import { sep } from "node:path";
 
 import { type KeyedProjectGraph, keyedProjectGraph, ModuleResolver, resolveAllImports } from "../../src/resolve.ts";
 import { ts } from "../../src/ts-api.ts";
-
-const EXIT_LISTENER = "process exit listeners do not run (common.mustCall and the leaked-globals check use one)";
-const EXIT_STATUS = "the exit status the program sets is not observable";
-const REJECTION = "an unhandled promise rejection is not reported";
-const SCHEDULED = "no event loop runs scheduled callbacks";
-
-const LISTENER_METHODS = new Set(["on", "once", "addListener", "prependListener", "prependOnceListener"]);
-const EXIT_EVENTS = new Set(["exit", "beforeExit"]);
-const EXIT_MEMBERS = new Set(["exit", "exitCode", "reallyExit", "abort"]);
-const PROMISE_METHODS = new Set(["then", "catch", "finally"]);
-const SCHEDULERS = new Set(["setTimeout", "setInterval", "setImmediate", "queueMicrotask", "nextTick"]);
+import { isEsModule, unverifiedBy } from "./unverified.mts";
 
 /** Stands for the unknown module of `require(name)`, which counts as not provided. */
 const COMPUTED_SPECIFIER = "(computed specifier)";
@@ -28,6 +18,8 @@ interface ModuleReference {
   readonly specifier: string;
   /** Inside a function, a branch or a `try`: the program may load without it. */
   readonly conditional: boolean;
+  /** Named by a `require` call, not by the ES module loader. */
+  readonly required: boolean;
 }
 
 export interface SourceFacts {
@@ -42,17 +34,14 @@ const SHORT_CIRCUITS = new Set([
   ts.SyntaxKind.QuestionQuestionToken,
 ]);
 
-const isProcess = (node: ts.Expression): boolean =>
-  (ts.isIdentifier(node) && node.text === "process") ||
-  (ts.isPropertyAccessExpression(node) && node.name.text === "process");
+const isRequire = (node: ts.Node): boolean =>
+  ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require";
 
 function specifierOf(node: ts.Node): string | undefined {
   if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier)
     return ts.isStringLiteral(node.moduleSpecifier) ? node.moduleSpecifier.text : undefined;
   if (!ts.isCallExpression(node)) return undefined;
-  const loads =
-    node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-    (ts.isIdentifier(node.expression) && node.expression.text === "require");
+  const loads = node.expression.kind === ts.SyntaxKind.ImportKeyword || isRequire(node);
   const [argument] = node.arguments;
   if (!loads || !argument) return undefined;
   return ts.isStringLiteralLike(argument) ? argument.text : COMPUTED_SPECIFIER;
@@ -67,37 +56,19 @@ const runsConditionally = (node: ts.Node): boolean =>
   ts.isSwitchStatement(node) ||
   ts.isIterationStatement(node, false);
 
-/** What `node` makes a program do that the runner cannot see the end of, or undefined. */
-function unverifiedBy(node: ts.Node): string | undefined {
-  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-    const { expression: receiver, name } = node.expression;
-    const [event] = node.arguments;
-    if (LISTENER_METHODS.has(name.text) && isProcess(receiver)) {
-      const other = event && ts.isStringLiteralLike(event) && !EXIT_EVENTS.has(event.text);
-      return other ? undefined : EXIT_LISTENER;
-    }
-    if (PROMISE_METHODS.has(name.text)) return REJECTION;
-  }
-  if (ts.isPropertyAccessExpression(node) && isProcess(node.expression) && EXIT_MEMBERS.has(node.name.text))
-    return EXIT_STATUS;
-  if (ts.isAwaitExpression(node) || node.kind === ts.SyntaxKind.AsyncKeyword) return REJECTION;
-  if (node.kind === ts.SyntaxKind.ImportKeyword && ts.isCallExpression(node.parent)) return REJECTION;
-  if (!ts.isIdentifier(node)) return undefined;
-  if (node.text === "Promise") return REJECTION;
-  return SCHEDULERS.has(node.text) ? SCHEDULED : undefined;
-}
-
 export function sourceFacts(fileName: string, text: string): SourceFacts {
+  const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
+  const inModule = isEsModule(source);
   const references: ModuleReference[] = [];
   const unverified = new Set<string>();
   const visit = (node: ts.Node, conditional: boolean): void => {
     const specifier = specifierOf(node);
-    if (specifier !== undefined) references.push({ specifier, conditional });
-    const reason = unverifiedBy(node);
+    if (specifier !== undefined) references.push({ specifier, conditional, required: isRequire(node) });
+    const reason = unverifiedBy(node, inModule);
     if (reason) unverified.add(reason);
     ts.forEachChild(node, (child) => visit(child, conditional || runsConditionally(node)));
   };
-  visit(ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true), false);
+  visit(source, false);
   return { references, unverified };
 }
 
@@ -109,6 +80,17 @@ export interface TestGraph {
   /** Modules without a source, needed only by code that may never run. */
   readonly conditionalModules: readonly string[];
   readonly unverified: readonly string[];
+  /** The JavaScript files of the graph. */
+  readonly sources: readonly string[];
+}
+
+/** Whether Node's `require(specifier)` in `file` loads `target`: the compiler's resolver tries more extensions. */
+function nodeRequires(specifier: string, file: string, target: string): boolean {
+  try {
+    return realpathSync(createRequire(file).resolve(specifier)) === target;
+  } catch {
+    return false;
+  }
 }
 
 /** A Node module's name without its scheme; a missing file keeps its specifier. */
@@ -125,10 +107,10 @@ export function loadTestGraph(entry: string, checkout: string): TestGraph {
   const unverified = new Set<string>();
   const visited = new Set<string>();
   /** Conditional references, followed only once everything the program always loads is known. */
-  const deferred: { readonly specifier: string; readonly file: string }[] = [];
-  const follow = (specifier: string, file: string, absent: Set<string>): void => {
+  const deferred: { readonly reference: ModuleReference; readonly file: string }[] = [];
+  const follow = ({ specifier, required }: ModuleReference, file: string, absent: Set<string>): void => {
     const target = specifier === COMPUTED_SPECIFIER ? null : resolver.resolve(specifier, file);
-    if (target?.startsWith(root + sep)) visit(target, absent);
+    if (target?.startsWith(root + sep) && (!required || nodeRequires(specifier, file, target))) visit(target, absent);
     else absent.add(moduleName(specifier));
   };
   const visit = (file: string, absent: Set<string>): void => {
@@ -136,14 +118,14 @@ export function loadTestGraph(entry: string, checkout: string): TestGraph {
     visited.add(file);
     const facts = sourceFacts(file, readFileSync(file, "utf8"));
     for (const reason of facts.unverified) unverified.add(reason);
-    for (const { specifier, conditional: mayNotRun } of facts.references) {
-      if (mayNotRun) deferred.push({ specifier, file });
-      else follow(specifier, file, absent);
+    for (const reference of facts.references) {
+      if (reference.conditional) deferred.push({ reference, file });
+      else follow(reference, file, absent);
     }
   };
   const start = realpathSync(entry);
   visit(start, missing);
-  for (const { specifier, file } of deferred) follow(specifier, file, conditional);
+  for (const { reference, file } of deferred) follow(reference, file, conditional);
   const graph = keyedProjectGraph(resolveAllImports(start, resolver), root, resolver);
   return {
     graph,
@@ -151,5 +133,6 @@ export function loadTestGraph(entry: string, checkout: string): TestGraph {
     missingModules: [...missing],
     conditionalModules: [...conditional].filter((name) => !missing.has(name)),
     unverified: [...unverified],
+    sources: [...visited],
   };
 }
