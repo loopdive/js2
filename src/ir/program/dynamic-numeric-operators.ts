@@ -218,7 +218,7 @@ export function numericOperatorBuilders(builders: ChainBuilders, conversions: Re
    * is complete before the right one's ToPrimitive runs (§13.15.3 steps 3 and 4), so a left Symbol throws first.
    */
   const binary = (instr: IrInstr, operator: NumericOperator, operands: Pair, result: IrValueId): IrInstr[] => {
-    const [left, right] = operands.map((operand) => primitivesOf(instr, [operand]));
+    const [left, right] = operands.map((operand) => primitivesOf(instr, [operand], "number"));
     const primitives = pair([left!.values[0]!, right!.values[0]!]);
     const numbers: Arm = (r) => {
       const [l, n] = [fresh(), fresh()];
@@ -251,7 +251,7 @@ export function numericOperatorBuilders(builders: ChainBuilders, conversions: Re
     value: IrValueId,
     result: IrValueId,
   ): IrInstr[] => {
-    const { instrs, values } = primitivesOf(instr, [value]);
+    const { instrs, values } = primitivesOf(instr, [value], "number");
     const primitive = values[0]!;
     const big = builders.holds(instr, primitive, BIGINT);
     if (big.known !== undefined) kinds.learn(result, [big.known ? "bigint" : "number"]);
