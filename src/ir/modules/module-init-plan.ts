@@ -90,8 +90,8 @@ export interface BuildIrModuleInitPlanInput {
   readonly createdProperties?: readonly string[];
   /** (#8045) The global object's properties the Script's declarations create, in creation order. */
   readonly declaredProperties?: readonly string[];
-  /** (#8143) Code may read a key of the global object neither property list names (`IrModuleInitPlan`). */
-  readonly readsUndeclaredKeys?: boolean;
+  /** (#8143) Code may read a key of the global object that its storage lacks (`IrModuleInitPlan`). */
+  readonly readsUnstoredKeys?: boolean;
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
 }
@@ -550,7 +550,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     gaps: Object.freeze(gaps),
     ...(input.createdProperties?.length ? { createdProperties: Object.freeze([...input.createdProperties]) } : {}),
     ...(input.declaredProperties?.length ? { declaredProperties: Object.freeze([...input.declaredProperties]) } : {}),
-    ...(input.readsUndeclaredKeys && input.declaredProperties?.length ? { readsUndeclaredKeys: true as const } : {}),
+    ...(input.readsUnstoredKeys && input.declaredProperties?.length ? { readsUnstoredKeys: true as const } : {}),
   });
   verifyIrModuleInitPlan(plan, sourceFile, (input.blockFunctions?.length ?? 0) > 0);
   return plan;
