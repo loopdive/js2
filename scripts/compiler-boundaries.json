@@ -2331,6 +2331,14 @@
       "nextBoundary": "Frontend emit helper for the iteration a dynamic for-of and array pattern run (GetIterator, steps, IteratorClose in a try); separate the realm contract binding from the pure IR calls when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/ir/async/async-iteration.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8401",
+      "nextBoundary": "Frontend emit helper for the async iteration a coroutine's frame runs (`for await`, `yield*`); moves with dynamic-iteration.ts, whose iteration steps it answers."
+    },
+    {
       "path": "src/ir/bindings/destructuring-pattern-shape.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -3101,6 +3109,11 @@
     },
     {
       "path": "src/shared/contracts/dynamic-for-of-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/dynamic-async-iteration-helper.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -20011,6 +20024,11 @@
     },
     {
       "path": "src/ir/program/dynamic-async-generators.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-async-iterator-record.ts",
       "state": "clean",
       "layer": "ir-program"
     },

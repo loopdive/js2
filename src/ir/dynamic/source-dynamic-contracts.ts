@@ -1073,7 +1073,9 @@ function destructuredValue(value: ts.Expression): boolean {
   while (
     ts.isPropertyAssignment(node.parent) ||
     ts.isObjectLiteralExpression(node.parent) ||
-    ts.isArrayLiteralExpression(node.parent)
+    ts.isArrayLiteralExpression(node.parent) ||
+    // (#8401) The operand of an `await` takes the pattern's type through it.
+    ts.isAwaitExpression(node.parent)
   )
     node = node.parent;
   const { parent } = node;
