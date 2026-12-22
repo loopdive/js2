@@ -9,7 +9,8 @@ import {
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { SMALL_INTEGER, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { ValType } from "../src/wasm/model/instructions.js";
-import { observe } from "./helpers/backend-parity.js";
+import type { CompileOptions } from "../src/index.js";
+import { laneOptions, observe, observeProgram } from "./helpers/backend-parity.js";
 import {
   BACKENDS,
   type Backend,
@@ -17,10 +18,11 @@ import {
   I32,
   INPUT,
   constant,
+  nullable,
   outcome,
   run,
 } from "./helpers/neutral-programs.js";
-import { provingOutcome, provingPrograms } from "./helpers/prepared-proving-programs.js";
+import { provingPrograms } from "./helpers/prepared-proving-programs.js";
 
 const F64: ValType = { kind: "f64" };
 const DYNAMIC: ValType = { kind: "anyref" };
@@ -160,6 +162,46 @@ describe("#8427 values without an object", () => {
       expect(HIGH.filter((high) => f!(high) !== 1)).toEqual([]);
     }
   });
+
+  // The payload of an f32 NaN lands three bits higher in the high word of the f64.
+  const NARROW = [0x7fc00000, 0x7f800000, 0xffc00000, 0xff800000].flatMap((nan) =>
+    Array.from({ length: 24 }, (_, payload) => nan + payload * 8 + 1),
+  );
+  it.each(BACKENDS)("stay numbers for every NaN widened from 32 bits: %s", (backend) => {
+    const { f } = runValues(backend, (type) => ({
+      f: kinds(type, [
+        INPUT,
+        { op: "f32.reinterpret_i32" },
+        { op: "f64.promote_f32" },
+        { op: "record.new", type: type.number },
+      ]),
+    }));
+    expect(NARROW.filter((bits) => f!(bits) !== 1)).toEqual([]);
+  });
+});
+
+describe("#8427 a reference declared without null", () => {
+  const INNER = { kind: "struct", name: "Inner", fields: [{ name: "x", type: I32, mutable: false }] } as const;
+  it("takes no value that may be null", () => {
+    const program = () =>
+      run("linear", (tx) => {
+        const inner = tx.reserveType("inner", INNER).typeIndex;
+        const held = { name: "inner", type: { kind: "ref", typeIdx: inner }, mutable: false } as const;
+        const outer = tx.reserveType("outer", { kind: "struct", name: "Outer", fields: [held] }).typeIndex;
+        const f = tx.reserveFunction("f", "f", { params: [], results: [I32] });
+        tx.freezeReservations();
+        tx.fillFunction(f, {
+          locals: [{ name: "unset", type: nullable(inner) }],
+          body: [
+            { op: "local.get", index: 0 },
+            { op: "record.new", type: outer },
+            { op: "record.get", type: outer, field: 0 },
+            { op: "record.get", type: inner, field: 0 },
+          ],
+        });
+      });
+    expect(program).toThrow("may be null");
+  });
 });
 
 /** The forms of the types a module declares, up to the first that is no function type. */
@@ -187,9 +229,9 @@ function typeForms(binary: Uint8Array): string[] {
 
 describe("#8427 source programs on both backends", () => {
   const strict = { wholeProgram: { kind: "prepared-program-required", version: 1 } as const };
-  const build = async (source: string, backend: Backend): Promise<Uint8Array> => {
-    const target = backend === "linear" ? "linear" : "standalone";
-    const result = await compile(source, { backend, target, optimize: false, ...strict }, undefined, "refuse");
+  const build = async (source: string, backend: Backend, options: CompileOptions = {}): Promise<Uint8Array> => {
+    const lane = { ...options, ...laneOptions(backend), optimize: false, ...strict };
+    const result = await compile(source, lane, undefined, "refuse");
     expect(result.errors, `${backend}: ${source}`).toEqual([]);
     return result.binary;
   };
@@ -209,6 +251,33 @@ describe("#8427 source programs on both backends", () => {
     expect(observed[0]).toContain(expected);
   });
 
+  it("keeps a NaN of the host a number", async () => {
+    const source =
+      "export function f(n: number): number { const o: any = { a: n }; return typeof o.a === 'number' ? 1 : 0; }";
+    const observed = await Promise.all(BACKENDS.map(async (backend) => observe(await build(source, backend))));
+    expect(observed[1]).toEqual(observed[0]);
+    expect(observed[0]).toContain("f(NaN): 1");
+  });
+
+  // What the front door does to a JavaScript Script does not depend on the backend.
+  const SCRIPT: CompileOptions = {
+    allowJs: true,
+    fileName: "input.js",
+    scriptGoal: true,
+    inferModuleStrictArguments: false,
+  };
+  it.each([
+    ["a direct eval of fixed text", 'var r = eval("1+1"); if (r !== 2) throw 1;'],
+    ["an eval that declares", 'eval("var q = 5;"); if (q !== 5) throw 1;'],
+    ["an indirect eval", 'var r = (0, eval)("2*3"); if (r !== 6) throw 1;'],
+    ["an HTML-like comment", "var a = 1; <!-- comment\nif (a !== 1) throw 1;"],
+    ["a dead binding it could not compile", 'var dead = function () { return new.target ? import("x") : 0; };'],
+    ["a dead async binding", "var dead = async function () { for await (var x of y) {} };"],
+  ])("runs a Script with %s", async (_name, source) => {
+    const options = { ...SCRIPT, skipSemanticDiagnostics: true };
+    for (const backend of BACKENDS) expect(observe(await build(source, backend, options))[0]).toBe("start: nothing");
+  });
+
   it("holds no GC type in the linear module", async () => {
     const binary = await build("export function f(n: number): number { return { a: n }.a; }", "linear");
     expect(new Set(typeForms(binary))).toEqual(new Set(["func"]));
@@ -219,15 +288,7 @@ describe("#8427 source programs on both backends", () => {
   it.each(sample.map((program) => [program.files[program.entryFile]!.slice(0, 60), program] as const))(
     "behaves the same: %s",
     async (_name, program) => {
-      const lane = async (backend: Backend) => {
-        const target = backend === "linear" ? "linear" : "standalone";
-        const { outcome, binary } = await provingOutcome({
-          ...program,
-          options: { ...program.options, backend, target },
-        });
-        return binary ? observe(binary) : [outcome];
-      };
-      expect(await lane("linear")).toEqual(await lane("wasmgc"));
+      expect(await observeProgram(program, "linear")).toEqual(await observeProgram(program, "wasmgc"));
     },
   );
 });

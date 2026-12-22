@@ -17,7 +17,7 @@ import {
   type StoredObjectOperation,
 } from "./object-lowering.js";
 import { OperandStack } from "./operand-stack.js";
-import { canonicalNan } from "./value-code.js";
+import { canonicalNan, hostNumber } from "./value-code.js";
 
 export interface LoweredGlobal {
   readonly type: ValType;
@@ -39,6 +39,8 @@ export interface NeutralBody {
   readonly signature: FuncTypeDef;
   readonly locals: readonly LocalDef[];
   readonly body: readonly NeutralInstr[];
+  /** A host can call it. */
+  readonly exported: boolean;
 }
 
 /** The declared types a branch to a label carries. */
@@ -81,16 +83,19 @@ class FunctionLowering implements ScratchLocals {
 
   lower(): { locals: ValType[]; body: Instr[] } {
     const { types } = this.#module;
-    const { signature, locals } = this.#fn;
+    const { signature, locals, exported } = this.#fn;
     const parameters = signature.params.length;
     const body = this.#sequence(this.#fn.body, signature.results);
     // A nullable reference starts as null, and the null `JSValue` is not zero.
     const nulls = locals.flatMap(({ type }, index) =>
       types.isValue(type) && type.kind !== "ref" ? [i64(JS_NULL), set(parameters + index)] : [],
     );
+    const numbers = signature.params.flatMap(({ kind }, index) =>
+      exported && kind === "f64" ? hostNumber(index) : [],
+    );
     return {
       locals: this.#locals.slice(parameters).map((type) => types.carrier(type)),
-      body: [...nulls, ...body],
+      body: [...numbers, ...nulls, ...body],
     };
   }
 

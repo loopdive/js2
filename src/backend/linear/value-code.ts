@@ -3,13 +3,13 @@
 // (#8381) Encoding and decoding of `JSValue`s, as `JS_MKPTR`, `JS_NewFloat64` and their readers do it.
 //
 // (#8427) A double is boxed without looking at it. That is sound because no NaN of a lowered program reads as a tagged
-// value: arithmetic yields the canonical NaN or passes an operand's payload on, and the instructions that make a NaN from
-// foreign bits go through `canonicalNan`.
+// value: arithmetic yields the canonical NaN or passes an operand's payload on, the instructions that make a NaN from foreign bits
+// go through `canonicalNan`, and what a host passes to an exported function goes through `hostNumber`.
 
 import type { Instr } from "../../wasm/model/instructions.js";
 import { JS_FLOAT64_ADDEND, JS_FLOAT64_TEST, JS_NULL, JS_TAG, jsValue } from "../../shared/contracts/quickjs-layout.js";
 import type { Primitive } from "./declared-types.js";
-import { get, I64, i32, i64, op, tee, when } from "./emit.js";
+import { get, I64, i32, i64, op, set, tee, when } from "./emit.js";
 
 /** `[address] -> [jsvalue]`; a nullable address goes through an i32 scratch local. */
 export function boxAddress(tag: number, nullable?: { readonly scratch: number }): Instr[] {
@@ -58,6 +58,14 @@ export const PRIMITIVES: Readonly<Record<Primitive, { box(): Instr[]; unbox(): I
     test: () => hasTag(JS_TAG.BOOL),
   },
 };
+
+/** Makes a NaN the host passed for the parameter `index` the canonical one. */
+export const hostNumber = (index: number): Instr[] => [
+  get(index),
+  get(index),
+  op("f64.ne"),
+  when([{ op: "f64.const", value: NaN }, set(index)]),
+];
 
 /**
  * `[bits of a double] -> [bits]`: a NaN whose payload would read as a tagged value becomes the canonical one. Arithmetic

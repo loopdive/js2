@@ -35,6 +35,7 @@ export interface ScratchLocals {
 const JS_VALUE: ValType = { kind: "externref" };
 const ANY_OBJECT: ValType = { kind: "anyref" };
 const reference = (typeIdx: number): ValType => ({ kind: "ref", typeIdx });
+const isReference = (type: ValType): boolean => !/^[if]\d/.test(type.kind);
 const isNullable = (type: ValType): boolean => type.kind !== "ref" && type.kind !== "ref_extern";
 const nonNull = (type: ValType): ValType => (type.kind === "ref_null" ? { ...type, kind: "ref" } : type);
 
@@ -53,9 +54,14 @@ export class ObjectLowering {
     return this.#types.carrier(type).kind as CoreKind;
   }
 
-  /** Give the operand the carrier `type` has, directly behind its producer. */
+  /**
+   * Give the operand the carrier `type` has, directly behind its producer. A type that has no null is a promise the
+   * later reads rely on, so an operand that may be null does not pass for one.
+   */
   convert(operand: Operand, type: ValType): void {
     const from = operand.type;
+    if (isReference(from) && isNullable(from) && !isNullable(type))
+      throw new Error(`linear backend: a value that may be null is used as ${JSON.stringify(type)}`);
     if (this.#types.isValue(type) && !this.#types.isValue(from) && (from.kind === "ref" || from.kind === "ref_null")) {
       const nullable = from.kind === "ref_null" ? { scratch: this.#locals.scratch("i32") } : undefined;
       operand.behind.push(...boxAddress(this.#types.tag(from.typeIdx), nullable));

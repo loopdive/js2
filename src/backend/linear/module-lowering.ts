@@ -72,9 +72,19 @@ class ModuleLowering implements FunctionModule, ModuleSink {
   }
 
   lower(): Partial<PhysicalModuleStorage> {
-    const lowered = this.#program.functions.map((fn) => {
+    const exported = new Set(
+      this.#program.exports.flatMap(({ desc }) =>
+        desc.kind === "func" ? [physicalFunctionIndex(this.#program, desc.index)] : [],
+      ),
+    );
+    const lowered = this.#program.functions.map((fn, index) => {
       const signature = this.types.signature(fn.typeIdx);
-      const { locals, body } = lowerFunction(this, { signature, locals: fn.locals, body: neutralBody(fn.body) });
+      const { locals, body } = lowerFunction(this, {
+        signature,
+        locals: fn.locals,
+        body: neutralBody(fn.body),
+        exported: exported.has(index),
+      });
       return { ...this.#function(fn.name, signature, locals, body), exported: fn.exported };
     });
     const pages = Math.ceil(this.#image.end / PAGE_SIZE);

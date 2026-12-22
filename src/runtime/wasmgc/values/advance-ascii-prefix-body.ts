@@ -285,7 +285,7 @@ function cursorLocals(mode: CursorMode, strings: NativeStringLayout, obj: number
     { name: "descriptor", type: ref(entry) },
     { name: "positionDescriptor", type: ref(entry) },
     { name: "flatString", type: ref(nativeStrTypeIdx) },
-    { name: "codeUnits", type: ref(nativeStrDataTypeIdx) },
+    { name: "codeUnits", type: { kind: "ref", typeIdx: nativeStrDataTypeIdx } },
     ...["start", "cursor", "length", "offset", "character", "consumed"].map((name) => ({ name, type: i32 })),
     { name: "inputString", type: ref(anyStrTypeIdx) },
     ...(mode.kind === "trivia"

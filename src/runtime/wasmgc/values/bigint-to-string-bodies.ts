@@ -33,7 +33,7 @@ function wideSlots(layout: NativeStringLayout, carriers: BigIntCarrierTypes) {
     WIDE: { name: "wide", type: { kind: "ref_null", typeIdx: carriers.wide } },
     WORK: { name: "work", type: { kind: "ref_null", typeIdx: carriers.limbs } },
     N: { name: "n", type: I32 },
-    BUF: { name: "buf", type: { kind: "ref_null", typeIdx: layout.nativeStrDataTypeIdx } },
+    BUF: { name: "buf", type: { kind: "ref", typeIdx: layout.nativeStrDataTypeIdx } },
     CURSOR: { name: "cursor", type: I32 },
     I: { name: "i", type: I32 },
     REM: { name: "rem", type: I64 },
