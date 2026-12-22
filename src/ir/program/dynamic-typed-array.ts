@@ -81,17 +81,18 @@ function fromObject(
   kind: CarrierKind,
 ): IrInstr[] {
   const source = args[0]!;
-  const copy =
-    (from: IrValueId): Arm =>
-    (r) =>
-      fromArrayLike(b, instr, element, from, r);
   const listed =
     (values: ValueLoop): Arm =>
-    (r) => {
-      const list = b.fresh();
-      return [...listOf(b, values, list), ...copy(list)(r)];
-    };
-  const iterate = iteratorMethodOf(b, instr, source, kind, "a TypedArray", listed, copy(source));
+    (r) =>
+      listOf(b, values, r);
+  const itself: Arm = (r) => [carried(source, r)];
+  const iterate: Arm = (r) => {
+    const items = b.fresh();
+    return [
+      ...iteratorMethodOf(b, instr, source, kind, "a TypedArray", listed, itself)(items),
+      ...fromArrayLike(b, instr, element, items, r),
+    ];
+  };
   if (kind === "function") return iterate(result);
   // InitializeTypedArrayFromTypedArray uses internal slots even when the
   // source shadows length or @@iterator. Equal element types copy raw bytes.

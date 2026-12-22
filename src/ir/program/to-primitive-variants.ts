@@ -61,6 +61,10 @@ export const ARRAY_TO_LOCALE_STRING_HELPER = "__ir_array_to_locale_string";
  */
 export const JSON_SERIALIZE_HELPER = "__ir_json_serialize";
 
+/** (#8575) `Array.from` and `%TypedArray%.from` of a constructor, the source, the mapper and its `this`. */
+export const ARRAY_FROM_HELPER = "__ir_array_from";
+export const TYPED_ARRAY_FROM_HELPER = "__ir_typed_array_from";
+
 const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(variant), variant]));
 
 /** The variant a helper symbol converts by, if it is one. */
@@ -68,11 +72,14 @@ export const toPrimitiveVariantOfHelper = (symbol: string): ToPrimitiveVariant |
   VARIANT_OF_HELPER.get(symbol);
 
 const VALUE: readonly string[] = ["value"];
+const FROM: readonly string[] = ["constructor", "items", "mapfn", "thisArg"];
 const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   [NUMBER_FALLBACK_HELPER, { name: "__to_number_slow", parameters: VALUE, result: F64 }],
   [ARRAY_TO_LOCALE_STRING_HELPER, { name: "__array_to_locale_string", parameters: VALUE }],
   [ARRAY_TO_STRING_HELPER, { name: "__array_to_string", parameters: VALUE }],
   [JSON_SERIALIZE_HELPER, { name: "__json_serialize", parameters: ["value", "key", "stack"] }],
+  [ARRAY_FROM_HELPER, { name: "__array_from", parameters: FROM }],
+  [TYPED_ARRAY_FROM_HELPER, { name: "__typed_array_from", parameters: FROM }],
   ...VARIANTS.map((variant): [string, SharedFunction] => [
     toPrimitiveHelper(variant),
     { name: toPrimitiveName(variant), parameters: VALUE },
