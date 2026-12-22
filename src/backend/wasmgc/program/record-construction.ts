@@ -370,6 +370,7 @@ export function specializeConstructors(
         tag?.op !== "i32.const" ||
         tag.value !== entry ||
         self?.op !== "object.as" ||
+        self.nullable ||
         block.body.at(-1)?.op !== "return" ||
         !sites.eligible.get(entry)
       )

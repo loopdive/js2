@@ -55,7 +55,7 @@ function bind(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlo
   if (mod.imports.length || initAscii === undefined || initFunction === undefined || methodBag === undefined) return;
   const init = mod.functions[initAscii]!.body;
   const root = init[1];
-  if (!local(init[0], 0) || root?.op !== "object.as") return;
+  if (!local(init[0], 0) || root?.op !== "object.as" || root.nullable) return;
   const types = indexPhysicalTypes(mod.types).entries;
   const ids = canonicalTypes(mod.types, new Map(), { id: 0 });
   const resolves = (f: number) => physicalFunctionIndex(mod, f);
@@ -219,6 +219,7 @@ export function cursorMethodTags(mod: PhysicalModuleStorage<NeutralInstr>, slots
       !reject(exit) ||
       !local(read, save.index) ||
       rootCast?.op !== "object.as" ||
+      rootCast.nullable ||
       rootCast.type !== root ||
       bag?.op !== "record.get" ||
       bag.type !== root ||
@@ -231,6 +232,7 @@ export function cursorMethodTags(mod: PhysicalModuleStorage<NeutralInstr>, slots
       !reject(decline) ||
       !local(reload, save.index) ||
       bagCast?.op !== "object.as" ||
+      bagCast.nullable ||
       bagCast.type !== cursor.methodBag ||
       source?.op !== "record.get" ||
       source.type !== cursor.methodBag ||

@@ -55,6 +55,7 @@ function receiverView(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, d: Recei
     branch.then.length !== 3 ||
     !local(a, owner.index) ||
     c?.op !== "object.as" ||
+    c.nullable ||
     c.type !== d.receiverType ||
     f?.op !== "record.get" ||
     f.type !== d.receiverType ||
@@ -92,6 +93,7 @@ export function guardedBridge(block: Block, types: ReturnType<typeof indexPhysic
     miss.depth !== 0 ||
     !local(again, 1) ||
     cast?.op !== "object.as" ||
+    cast.nullable ||
     cast.type !== test.type ||
     read?.op !== "record.get" ||
     read.type !== test.type ||
@@ -407,7 +409,8 @@ function inlinePredicate(
   const n = callee.params.length + 1,
     m = caller.params.length + 1;
   const args = block.body.slice(12, -2);
-  if (!local(block.body[10], 1) || block.body[11]?.op !== "object.as" || args.length !== n - 1) return;
+  const cast = block.body[11];
+  if (!local(block.body[10], 1) || cast?.op !== "object.as" || cast.nullable || args.length !== n - 1) return;
   const map = [-1];
   for (const arg of args) {
     if (arg.op !== "local.get" || arg.index >= m) return;

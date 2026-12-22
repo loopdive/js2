@@ -67,6 +67,7 @@ function candidate(
           if (
             next?.op !== "local.get" ||
             next.index !== op.index ||
+            next.sourcePos !== undefined ||
             uses.get(op.index) !== 2 ||
             type(op.index)?.kind !== "anyref"
           )

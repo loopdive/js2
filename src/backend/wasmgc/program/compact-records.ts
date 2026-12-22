@@ -94,6 +94,7 @@ function allocation(
     base?.op !== "local.get" ||
     base.index !== 0 ||
     cast?.op !== "object.as" ||
+    cast.nullable ||
     cast.type !== d.object ||
     create?.op !== "call" ||
     physicalFunctionIndex(mod, create.funcIdx) !== d.createWithPrototype
