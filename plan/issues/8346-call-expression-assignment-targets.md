@@ -185,3 +185,10 @@ findings, each fixed or rebutted on the branch:
   426-file test262 sample base 306 / head 314 pass, no pass→not-pass,
   ordinary-pipeline byte identity on 279 samples) are recorded in the PR
   body.
+
+### Merge of main b8631823f1 (2026-12-22)
+
+#8325 (Annex B for-in initializers) changed `forInHead` too. The `kind`
+union now is main's `ForInHead<Target>` in `src/ir/bindings/for-in-lexical.ts`
+(no second type in `src/ir/from-ast.ts`), and the hoisted `var` head runs
+main's initializer before it answers its `kind: "name"` head.
