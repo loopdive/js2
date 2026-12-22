@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8417 — the runtime is written in neutral object operations; WasmGC gets the same module as before.
+// #8417, #8446 — the runtime and the program passes are written in neutral object operations; WasmGC gets the same
+// module as before.
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
@@ -17,16 +18,21 @@ describe("#8417 neutral runtime", () => {
       return files.filter((file) => pattern.test(readFileSync(new URL(file, root), "utf8")));
     });
   const RUNTIME = ["runtime/wasmgc"];
-  const LAYERS = [...RUNTIME, ...["resources", "lowering", "async"].map((folder) => `backend/wasmgc/${folder}`)];
+  const PASSES = "backend/wasmgc/program";
+  const LAYERS = [
+    ...RUNTIME,
+    PASSES,
+    ...["resources", "lowering", "async"].map((folder) => `backend/wasmgc/${folder}`),
+  ];
 
-  it("names no GC instruction in a runtime body", () => {
-    const gc = /"(?:struct|array|ref|i31|any|extern)\.[a-z_0-9.]+"|"(?:return_)?call_ref"/;
+  it("names no GC instruction in a runtime body or a program pass", () => {
+    const gc = /"(?:struct|array|ref|i31|any)\.[a-z_0-9.]+"|"extern\.convert_any"|"(?:return_)?call_ref"/;
     // The inventory looks for promises in the finished GC module.
     expect(naming(gc, LAYERS)).toEqual(["native-promise-inventory.ts"]);
   });
 
-  it("converts no body and takes no GC instruction in the runtime", () => {
-    expect(naming(/\b(?:neutralToGc|gcFragment)\b|import type \{[^}]*\bInstr\b/, RUNTIME)).toEqual([]);
+  it("converts no body and takes no GC instruction in the runtime or a program pass", () => {
+    expect(naming(/\b(?:neutralToGc|gcFragment)\b|import type \{[^}]*\bInstr\b/, [...RUNTIME, PASSES])).toEqual([]);
   });
 
   // The direct compiler takes the runtime's bodies in GC form. The parser's are the ones it copies first.

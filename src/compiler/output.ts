@@ -298,11 +298,11 @@ export interface ObjectCompileResult {
  *    the Wasm validator rejects the type mismatch. Consistently using `ref_null`
  *    in function types, locals, and globals avoids this.
  *
- * (#8381) A program its backend lowers itself keeps the types as declared: they say where null cannot occur, and the
- * backend refuses a value that may be null where they do.
+ * (#8381) A program with `strictNull` keeps the types as declared: they say where null cannot occur, and its backend
+ * refuses a value that may be null where they do.
  */
 function widenNonDefaultableTypes(mod: WasmModule): void {
-  if (mod.neutral) return;
+  if (mod.strictNull) return;
   function widenValType(t: ValType): ValType {
     return t.kind === "ref" ? { kind: "ref_null", typeIdx: t.typeIdx } : t;
   }
