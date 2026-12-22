@@ -246,8 +246,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8166) FromPropertyDescriptor(ToPropertyDescriptor(attributes)) onto an object: only the fields it has.
   "js.object.descriptor-fields": declaration("js.object.descriptor-fields", [EXTERNAL, EXTERNAL], []),
   "js.object.own-descriptor": declaration("js.object.own-descriptor", [EXTERNAL, EXTERNAL], [EXTERNAL]),
-  // (#7574, #7710) A fresh realm array of an object's own string keys: every one, or the enumerable ones; (#8005) or
-  // of every own key, Symbols included.
+  // (#7574, #7710) A fresh realm array of an object's own keys, of the kind `OWN_KEY_LISTS` names.
   "js.object.own-names": declaration("js.object.own-names", [EXTERNAL], [EXTERNAL]),
   "js.object.own-enumerable-names": declaration("js.object.own-enumerable-names", [EXTERNAL], [EXTERNAL]),
   "js.object.own-symbols": declaration("js.object.own-symbols", [EXTERNAL], [EXTERNAL]),

@@ -28,6 +28,8 @@ const PROGRAMS: Readonly<Record<string, string>> = {
     class C { static [s]() {} [t]() {} }
     var c = new C(), u = Symbol(); c[u] = f;
     add(symbols(C)[0] === s); add(symbols(C.prototype)[0] === t); add(symbols(c)[0] === u);`,
+  "a built-in the realm holds whole": `
+    add(Object.getOwnPropertySymbols(Object).length); add(symbols(Object).length);`,
   "arrays, typed arrays and wrappers": `
     var bytes = new Uint8Array(2); add(symbols(bytes).length); bytes[s] = 1; add(symbols(bytes)[0] === s);
     [[1, 2], new String("abc"), new Map(), /x/, new Date(0), new Error("e")]

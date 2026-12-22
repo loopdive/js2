@@ -612,8 +612,8 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
  * (#7574, #7710, #8005) The realm's own-key lists, each a fresh realm array of an object's own keys, by the contract
- * that makes it: the built-in that calls it and the keys it lists, every string key (GetOwnPropertyKeys), the
- * enumerable ones (EnumerableOwnProperties, key), (#8644) every Symbol key or every key, Symbols included ([[OwnPropertyKeys]]).
+ * that makes it: the built-in that calls it and the keys it lists: every string key or (#8644) every Symbol key
+ * (GetOwnPropertyKeys), the enumerable string keys (EnumerableOwnProperties, key), or every key ([[OwnPropertyKeys]]).
  */
 export const OWN_KEY_LISTS = Object.freeze({
   "js.object.own-names": { owner: "Object", method: "getOwnPropertyNames", keys: "strings" },
@@ -630,6 +630,10 @@ export const OWN_KEY_LISTS = Object.freeze({
 >);
 export type OwnKeyListContract = keyof typeof OWN_KEY_LISTS;
 export const OWN_KEY_LIST_CONTRACTS = Object.keys(OWN_KEY_LISTS) as readonly OwnKeyListContract[];
+/** (#8644) The lists a built-in's non-enumerable keys belong to: the realm must hold every key of the object they read. */
+export const WHOLE_KEY_LIST_CONTRACTS: readonly string[] = OWN_KEY_LIST_CONTRACTS.filter(
+  (contract) => OWN_KEY_LISTS[contract].keys !== "enumerable-strings",
+);
 /** The own-key list `owner.method` answers, if it answers one. */
 export const ownKeyListOf = (owner: "Object" | "Reflect", method: string | undefined): OwnKeyListContract | undefined =>
   OWN_KEY_LIST_CONTRACTS.find(

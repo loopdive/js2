@@ -1,7 +1,8 @@
 ---
 id: 8644
 title: "Prepared IR path: Object.getOwnPropertySymbols (ES2015 §19.1.2.8)"
-status: in-progress
+status: done
+completed: 2026-12-22
 assignee: ttraenkler/session-g
 created: 2026-12-22
 updated: 2026-12-22
@@ -31,7 +32,8 @@ and `Reflect.ownKeys` answer.
 
 ## Measured
 
-31 test262 files outside Temporal name the function. On 2026-12-22 (main `6c3dbb61` with #8360): 4 pass.
+31 test262 files outside Temporal, `intl402` and `staging` name the function. On 2026-12-22 (main `6c3dbb61` with
+#8360): 4 pass.
 
 ## Implementation Plan
 
@@ -39,7 +41,8 @@ GetOwnPropertyKeys(O, symbol) is the own-key list the realm already makes, with 
 and no new algorithm:
 
 - `OWN_KEY_LISTS` (`src/ir/runtime/contracts/manifest.ts`): the row `js.object.own-symbols`, keys `"symbols"`. The
-  realm families, the requirements and the array prototype follow from the table.
+  realm families and the array prototype follow from the table. The two lists of the queries that need every key of a
+  built-in were written by hand; they now follow from it too (`WHOLE_KEY_LIST_CONTRACTS`).
 - `buildOwnKeyListDefinition` (`realm-array-bodies.ts`): for `"symbols"` the string test it has is negated.
 - `lowerObjectStatic` (`dynamic-object-statics.ts`): one more `case` on the arm of `getOwnPropertyNames` and `keys`
   (ToObject's TypeError, an empty list for a primitive).
@@ -54,12 +57,13 @@ array's elements are no Symbol keys.
 
 - The 31 files: more pass, none lost.
 - Correctness: programs agree with node for ordinary objects, functions, classes, arrays, primitives, arguments
-  objects, typed arrays and wrappers, called directly and through a value.
+  objects, typed arrays and wrappers, called directly and (except for a string, below) through a value.
 - Code quality: rows and cases beside their siblings; no new function.
 
 ## Result
 
-31 files, 2026-12-22, main `f9da0b74` with this change: 17 pass, none lost. The 13 more: 3 under `JSON/parse`, 5 under
+31 files, 2026-12-22, main `f9da0b74` with this change: 17 pass, none lost (the two
+trees differ: the count before has #8360, this one has not). The 13 more: 3 under `JSON/parse`, 5 under
 `Object/getOwnPropertySymbols`, `Object/create/properties-arg-to-object.js` and 4 under `computed-property-names`.
 
 Open:
@@ -69,4 +73,15 @@ Open:
 - A string whose kind only the run knows, in a program that makes no String object: the named abort "needs an unheld
   String object", as `Object.getOwnPropertyNames` has it.
 - `JSON/rawJSON/returns-expected-object.js` waits for #8360.
-- Built-ins the realm holds in part (`Array.prototype`, `Math`, `Symbol.prototype`) stop with the named abort.
+- Built-ins the realm holds in part (`Array.prototype`, `Math`) stop with the named abort. The test counts missing
+  string keys too, so it also stops for some without a Symbol key, such as `Number` and `Date`, where node answers an
+  empty list.
+- `Reflect.ownKeys(new Uint8Array(0))` answered rightly and now stops, as the two string lists do for a typed array of
+  any length.
+
+## Review
+
+A review with fresh context (227 programs) found no silent wrong answer of this function and one gap: two hand-written
+lists lacked the new row, so `Object.getOwnPropertySymbols(Object)` stopped. Both now follow from the table. It also
+found a wrong answer that main has without this change: `symbol.description` is `undefined` in a program that reads a
+computed member and calls an `Object` static. That is an issue of its own.

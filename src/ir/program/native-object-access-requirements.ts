@@ -10,7 +10,7 @@ import {
 } from "../../shared/contracts/ordinary-record-layout.js";
 import { freshOrdinaryRecordSlots } from "./fresh-ordinary-record-plan.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
-import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
+import { WHOLE_KEY_LIST_CONTRACTS, type OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { nativeAsyncCallableValueTypes, nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import {
   collectNativeStringValueDemands,
@@ -377,8 +377,7 @@ function calculate(demands: NativeStringValueDemands) {
     const selector = selectorOf(call, definitions);
     const receiver = creation?.instruction;
     const receiverIntrinsicSelector =
-      (feature === "js.object.own-names" ||
-        feature === "js.object.own-keys" ||
+      (WHOLE_KEY_LIST_CONTRACTS.includes(feature) ||
         (constantKey === "prototype" && (feature === "js.object.set" || feature === "js.object.delete")) ||
         ((constantKey === "prototype" || constantKey === undefined) &&
           (feature === "js.object.get" || feature === "js.object.own-descriptor"))) &&
