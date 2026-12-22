@@ -34,6 +34,7 @@ describe("#7562 — arguments.length", () => {
       "function p(a) { if (a) { let arguments = 'abcde'; var q = function (b) { return arguments.length; };" +
         " return '' + q(1); } return ''; } var g = p; var out = g(1, 2);",
     ],
+    ["a getter's arguments (#8464)", "var o = { get x() { return arguments.length; } }; var out = String(o.x);"],
     [
       "a `var arguments` without initializer",
       "function f(a) { var arguments; return arguments.length; } var g = f; var out = String(g(1, 2));",
@@ -181,7 +182,7 @@ describe("#7562 — arguments.length", () => {
     ],
   ])("%s ends at the run-time abort", (_label, source) => abortsAtRunTime(source, runnerOptions()), SLOW);
 
-  it.each([["a getter's arguments", "var o = { get x() { return arguments.length; } }; o.x;"]])(
+  it.each([["an arrow's arguments in a getter", "var o = { get x() { return (() => arguments.length)(); } }; o.x;"]])(
     "%s refuses",
     async (_label, source) => {
       expect(await refusal(source, runnerOptions())).not.toBe("");
