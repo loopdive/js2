@@ -103,6 +103,8 @@ describe("#8134 — a rejected literal eval text throws a SyntaxError at its sit
     ["an emoji", "eval('x = \\u{1F600};');", true],
     ["an unassigned character", "eval('\\u0378 = 1;');", false],
     ["a zero-width joiner in an identifier", "eval('a\\u200Db = 1;');", false],
+    ["`async` compared, not a generic arrow function", "eval('(async<a,b>(/ /))/2');", false],
+    ["the same with a character no token holds in the pattern", "eval('(async/**/<a,b>(/\\u20ac/))/2');", false],
     ["a stray `#`", "eval('a # b');", false],
     ["an escaped `let`", "eval('l\\\\u0065t\\na');", false],
     ["a Script's `await` identifier", "eval('async function await() {}\\nawait instanceof Function;');", false],
