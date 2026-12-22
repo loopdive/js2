@@ -186,11 +186,15 @@ export function sourceDynamicProvenance(
   };
   // (#8049) What the dispatcher answers, as far as a function shows: a member of a receiver that may be the dynamic
   // value, and the result of any method call but a typed receiver's, which a built-in method answers through the
-  // dispatcher whatever the checker types it (`s.substring(…)` on an inferred string).
+  // dispatcher whatever the checker types it (`s.substring(…)` on an inferred string). (#8532) Any call with a spread
+  // argument is the dispatcher's.
   const dispatcherResult = (node: ts.Expression): boolean => {
     if (ts.isCallExpression(node)) {
       const callee = skipOuterExpressions(node.expression);
-      return isMember(callee) && !typedReceiver(skipOuterExpressions(callee.expression));
+      return (
+        node.arguments.some(ts.isSpreadElement) ||
+        (isMember(callee) && !typedReceiver(skipOuterExpressions(callee.expression)))
+      );
     }
     return isMember(node) && (isAmbientThis(node.expression) || walk(node.expression, "in-function"));
   };
@@ -269,7 +273,7 @@ export function sourceDynamicProvenance(
 /**
  * The source function declaration with a body that `call` calls directly, if any. (#7354 H2) A call of a rewritten
  * declaration reads its binding, which may hold any value; (L0c) so does a call of a declaration inside a function,
- * whose binding is the carrier's cell.
+ * whose binding is the carrier's cell; (#8532) and so does a call with a spread argument, which goes through the value.
  */
 export function sourceFunctionCallee(
   checker: ts.TypeChecker,
@@ -280,6 +284,7 @@ export function sourceFunctionCallee(
     ts.isFunctionDeclaration(callee) &&
     ts.isSourceFile(callee.parent) &&
     callee.body !== undefined &&
+    !call.arguments.some(ts.isSpreadElement) &&
     !preparedBindingRewritten(checker, callee.name!)
     ? callee
     : undefined;

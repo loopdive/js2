@@ -9033,11 +9033,11 @@ function staticPredicateHost(cx: LowerCtx): IrStaticPredicateHost {
 
 /**
  * (#7883) `Math.<m>(…)` or `Math["<m>"](…)` off the ambient `Math`: its intrinsic, or the realm's on the Prepared lane.
- * `undefined` for another callee, or for a `pow` the realm declines (the exponentiation arm takes it).
+ * `undefined` for another callee, a spread argument (#8532: a call through the value), or a `pow` the realm declines.
  */
 function lowerAmbientMathCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId | undefined {
   const callee = mathCallee(expr.expression);
-  if (callee === undefined) return undefined;
+  if (callee === undefined || expr.arguments.some(ts.isSpreadElement)) return undefined;
   if (!isAmbientReceiver(callee.receiver, cx.resolver?.isDirectModuleBinding?.(callee.receiver) === true, cx))
     return undefined;
   const unlisted = `ir/from-ast: Math.${callee.method} not in IR whitelist (${cx.funcName})`;

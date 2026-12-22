@@ -1037,7 +1037,7 @@ function carrierArgument(value: ts.Expression, checker: ts.TypeChecker, carries:
   const call = argument.parent;
   if (!(ts.isCallExpression(call) || ts.isNewExpression(call)) || !call.arguments?.includes(argument)) return false;
   // A destructured parameter is one argument. Its defaults do not constrain the fields of the supplied literal.
-  if (argument !== value && ts.isCallExpression(call) && !call.arguments.some(ts.isSpreadElement)) {
+  if (argument !== value && ts.isCallExpression(call)) {
     const fn = sourceFunctionCallee(checker, call);
     const parameter = fn?.parameters[call.arguments.indexOf(argument)];
     if (

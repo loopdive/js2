@@ -85,7 +85,7 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
   if (!ts.isPropertyAccessExpression(access) || access.name !== node) return false;
   const site = access.parent;
   return (
-    (ts.isCallExpression(site) && site.expression === access) ||
+    (ts.isCallExpression(site) && site.expression === access && !site.arguments.some(ts.isSpreadElement)) ||
     (ts.isBinaryExpression(site) && site.left === access && site.operatorToken.kind === ts.SyntaxKind.EqualsToken)
   );
 };
