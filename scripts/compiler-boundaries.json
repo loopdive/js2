@@ -20045,6 +20045,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-collection-entries.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-set-algebra.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-collection-iterators.ts",
       "state": "clean",
       "layer": "ir-program"

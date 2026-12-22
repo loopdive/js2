@@ -2,8 +2,7 @@
 /**
  * (#7933) The keyed collections (§24.1-24.4: Map, Set, WeakMap, WeakSet) of the dynamic-value legalization. A
  * collection is a realm object branded with its kind, whose entries the realm stores in insertion order
- * (`js.object.collection-*`, `realm-collection-bodies.ts`): the storage finds an entry by SameValue, so every key
- * passes {@link canonicalKey} first, which makes that SameValueZero. A weak collection holds its keys strongly: no
+ * (`dynamic-collection-entries.ts`). A weak collection holds its keys strongly: no
  * program can observe the difference without a host's collector.
  *
  * {@link collectionMethod} is one prototype method behind RequireInternalSlot; {@link dynamicCollectionConstruction}
@@ -15,6 +14,7 @@ import {
   KEYED_COLLECTIONS,
   type CollectionMethod,
   type KeyedCollection,
+  type SetAlgebraMethod,
 } from "../../shared/contracts/keyed-collections.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
@@ -25,9 +25,9 @@ import {
 } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
+import { entryOf, forEachEntry } from "./dynamic-collection-entries.js";
 import { forEachIterated } from "./dynamic-for-of.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
-import { slotLoop, successor } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   callbackCall,
@@ -38,9 +38,9 @@ import {
   typeErrorAnswer,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
+import { setAlgebraMethod } from "./dynamic-set-algebra.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
-import type { CarrierKind } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { CARRIER, carried, statementIf } from "./dynamic-value-types.js";
 
 /** A method's operands once its receiver is known to be the collection: `args` may be shorter than its parameters. */
 interface Operands {
@@ -55,39 +55,11 @@ type Algorithm = (
   result: IrValueId,
 ) => IrInstr[];
 
-/** `key` with -0 as +0 into `result` (§24.1.3.9 step 5): the one difference between SameValue and SameValueZero. */
-function canonicalKey(b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId, result: IrValueId): IrInstr[] {
-  const kinds = b.kinds.kindsOf(key);
-  if (!kinds.includes("number")) return [carried(key, result)];
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (kind !== "number") return [carried(key, r)];
-    const [number, zero, sum] = [b.fresh(), b.fresh(), b.fresh()];
-    return [
-      ...b.toNumber(instr, key, number),
-      numberConst(0, zero),
-      { kind: "binary", op: "f64.add", lhs: number, rhs: zero, result: sum, resultType: F64 },
-      b.intrinsic(instr, "js.number.box", [sum], r),
-    ];
-  };
-  return b.kindChain(instr, key, result, arm, ["number", ...kinds.filter((kind) => kind !== "number")], CARRIER);
-}
-
-/** The entry of the first operand: its canonical `key`, its `index` (-1 for none) and whether it is `present`. */
+/** The entry of the first operand ({@link entryOf}). */
 function lookup(b: ObjectStaticBuilders, { instr, receiver, args }: Operands) {
-  const [key, index, zero, present] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   const raw = operand(b, instr, args[0]);
-  return {
-    key,
-    index,
-    present,
-    instrs: [
-      ...raw.instrs,
-      ...canonicalKey(b, instr, raw.value, key),
-      realmCall("js.object.collection-find", [receiver, key], index),
-      numberConst(0, zero),
-      { kind: "binary", op: "f64.ge", lhs: index, rhs: zero, result: present, resultType: BOOLEAN } as IrInstr,
-    ],
-  };
+  const entry = entryOf(b, instr, receiver, raw.value);
+  return { ...entry, instrs: [...raw.instrs, ...entry.instrs] };
 }
 
 const has: Algorithm = (b, _collection, operands, result) => {
@@ -144,48 +116,23 @@ const clear: Algorithm = (b, _collection, { instr, receiver }, result) => [
   b.intrinsic(instr, "js.value.undefined", [], result),
 ];
 
-/**
- * §24.1.3.5 / §24.2.3.6: the callback sees each live entry once, in insertion order, with the entries it adds while it
- * runs. The storage answers the next live index at or after one (-1 at the end), so a deleted entry is passed over.
- */
+/** §24.1.3.5 / §24.2.3.6: the callback sees each live entry ({@link forEachEntry}). */
 const forEach: Algorithm = (b, collection, { instr, receiver, args }, result) => {
   const callback = operand(b, instr, args[0]);
   const thisArg = operand(b, instr, args[1]);
   const callable = b.holds(instr, callback.value, ["function"]);
-  const nextFrom = (from: IrValueId, r: IrValueId) => realmCall("js.object.collection-next", [receiver, from], r);
-  const visit: Arm = (r) => {
-    const [zero, first] = [b.fresh(), b.fresh()];
-    return [
-      ...thisArg.instrs,
-      numberConst(0, zero),
-      nextFrom(zero, first),
-      ...slotLoop(
-        b,
-        b.slot(`${collection.name} forEach index`, { kind: "f64" }),
-        first,
-        (index, live) => [{ kind: "binary", op: "f64.ge", lhs: index, rhs: zero, result: live, resultType: BOOLEAN }],
-        (index, next) => {
-          const [key, value, after] = [b.fresh(), b.fresh(), b.fresh()];
-          return [
-            ...b.selectorCall("js.object.collection-entry", [receiver, index], COLLECTION_ENTRY.key, key),
-            ...b.selectorCall("js.object.collection-entry", [receiver, index], COLLECTION_ENTRY.value, value),
-            ...callbackCall(
-              b,
-              instr,
-              collection.name,
-              callback.value,
-              thisArg.value,
-              [value, key, receiver],
-              b.fresh(),
-            ),
-            ...successor(b, index, after),
-            nextFrom(after, next),
-          ];
-        },
-      ),
-      b.intrinsic(instr, "js.value.undefined", [], r),
-    ];
-  };
+  const visit: Arm = (r) => [
+    ...thisArg.instrs,
+    ...forEachEntry(b, `${collection.name} forEach`, receiver, (index) => {
+      const [key, value] = [b.fresh(), b.fresh()];
+      return [
+        ...b.selectorCall("js.object.collection-entry", [receiver, index], COLLECTION_ENTRY.key, key),
+        ...b.selectorCall("js.object.collection-entry", [receiver, index], COLLECTION_ENTRY.value, value),
+        ...callbackCall(b, instr, collection.name, callback.value, thisArg.value, [value, key, receiver], b.fresh()),
+      ];
+    }),
+    b.intrinsic(instr, "js.value.undefined", [], r),
+  ];
   const invalid: Arm = (r) => typeErrorAnswer(b, instr, "The collection's callback is not a function", r);
   return [...callback.instrs, ...callable.instrs, b.branch(callable.cond, visit, invalid, result, CARRIER)];
 };
@@ -199,6 +146,12 @@ const iterate =
   (b, collection, { receiver }, result) =>
     createIteratorObject(b, collectionIteratorKind(collection.name), receiver, kind, result);
 
+/** (#8407) A Set method that takes another set. */
+const algebra =
+  (name: SetAlgebraMethod): Algorithm =>
+  (b, _collection, operands, result) =>
+    setAlgebraMethod(b, name, operands, result);
+
 const ALGORITHMS: Readonly<Record<CollectionMethod, Algorithm>> = {
   add: put,
   clear,
@@ -210,6 +163,13 @@ const ALGORITHMS: Readonly<Record<CollectionMethod, Algorithm>> = {
   keys: iterate("keys"),
   set: put,
   values: iterate("values"),
+  difference: algebra("difference"),
+  intersection: algebra("intersection"),
+  isDisjointFrom: algebra("isDisjointFrom"),
+  isSubsetOf: algebra("isSubsetOf"),
+  isSupersetOf: algebra("isSupersetOf"),
+  symmetricDifference: algebra("symmetricDifference"),
+  union: algebra("union"),
 };
 
 /** The name of the collection's adder, which its constructor reads (`set` of a keyed one, else `add`). */
