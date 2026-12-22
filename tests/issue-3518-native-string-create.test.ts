@@ -214,7 +214,8 @@ describe("authenticated StringCreate reservation and completion", () => {
     );
     const c = completeStringCreateFixture();
     c.create.create.object.body.push({ op: "nop" });
-    expect(() => requireCompletedNativeStringCreate(c.tx, c.create, c.createDependencies)).toThrow("altered completed");
+    // A completed body is audited once, when the module is sealed.
+    expect(() => c.tx.seal()).toThrow(`altered completed function ${c.create.create.key}`);
   });
   it("refuses accessor dependencies without invoking them", () => {
     const f = stringCreateFixture(),
