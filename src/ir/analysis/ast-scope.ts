@@ -625,6 +625,8 @@ interface ArgumentsUsePlan {
   extras: ReadonlySet<number>;
   /** (#7717) Some read's key is evaluated at run time. */
   computedReads: boolean;
+  /** (#8269) A `var` declarator or a plain `=` names the binding itself (`argumentsBindingWrite`). */
+  rebinds: boolean;
 }
 const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePlan>();
 const argumentObjectShapes = new WeakMap<ts.FunctionExpression | ts.FunctionDeclaration, false | ReadonlySet<string>>();
@@ -690,12 +692,7 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
         namesBinding(node) &&
         argumentsObjectOwner(node) === fn
       ) {
-        if (
-          occurrenceIsWriteTarget(node) ||
-          (ts.isVariableDeclaration(node.parent) && node.parent.name === node) ||
-          ts.isBindingElement(node.parent)
-        )
-          return true;
+        if (argumentsBindingWrite(node) === "other") return true;
         for (let ancestor = node.parent; ancestor !== fn; ancestor = ancestor.parent)
           if (ts.isArrowFunction(ancestor)) return true;
       }
@@ -708,6 +705,11 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   const names = visit(fn.body, false) ? false : observed;
   argumentObjectShapes.set(fn, names);
   return names;
+}
+
+/** (#8269) The entry builds `fn`'s arguments object as the binding its body's `var arguments` or `=` rebinds. */
+export function rebindsStableArguments(fn: ts.Node): boolean {
+  return materializesStableArguments(fn, true) && argumentsUsePlan(fn).rebinds;
 }
 
 /** The entry can build this simple-parameter function's own arguments object. */
@@ -739,14 +741,17 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   let use: ArgumentsObjectUse = "none";
   let initializesArguments = false;
   let computedReads = false;
+  let rebinds = false;
   const writes = new Set<number>();
   const deletes = new Set<number>();
   const extras = new Set<number>();
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && node.text === "arguments") {
       if (!namesBinding(node) || argumentsObjectOwner(node) !== fn) return;
+      const rebinding = argumentsBindingWrite(node) === "rebind";
+      rebinds ||= rebinding;
       const decl = node.parent;
-      if (ts.isVariableDeclaration(decl) && decl.name === node && ts.isVariableStatement(decl.parent.parent)) {
+      if (rebinding && ts.isVariableDeclaration(decl)) {
         // A plain var redeclaration keeps the entry value. An initializer replaces it without reading it.
         initializesArguments ||= decl.initializer !== undefined;
       } else if (use !== "other") {
@@ -786,9 +791,27 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   if ((computedReads && (mutates || isNestedDeclaration(fn))) || (ts.isFunctionExpression(fn) && mutates))
     use = "other";
   if (initializesArguments && use !== "none") use = "other";
-  const plan = { use, writes, deletes, extras, computedReads };
+  const plan = { use, writes, deletes, extras, computedReads, rebinds };
   argumentsObjectUses.set(fn, plan);
   return plan;
+}
+
+/**
+ * (#8269) How an occurrence of a function's own `arguments` writes the binding rather than the object: `"rebind"` for a
+ * `var` statement's declarator (the binding the entry made, §10.2.11 step 27; only an initializer writes it) or an
+ * unparenthesized `=` target, the two forms the lowering stores; `"other"` for any other write: a compound or update
+ * target, a parenthesized target, a pattern, a loop head. `undefined` when the binding keeps its value: a use of the
+ * object, or the operand of `delete`, which DeleteBinding of a declarative binding answers `false` for (strict code
+ * rejects the form early).
+ */
+function argumentsBindingWrite(node: ts.Identifier): "rebind" | "other" | undefined {
+  const { parent } = node;
+  if (ts.isVariableDeclaration(parent) && parent.name === node)
+    return ts.isVariableStatement(parent.parent.parent) ? "rebind" : "other";
+  if (ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+    return "rebind";
+  if (ts.isDeleteExpression(outermostParenthesized(node).parent)) return undefined;
+  return occurrenceIsWriteTarget(node) ? "other" : undefined;
 }
 
 /**
