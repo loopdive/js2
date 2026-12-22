@@ -72,6 +72,16 @@ export function dateUTC(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVa
   return [...dateCalendarTime(b, call, time), b.intrinsic(call.instr, "js.number.box", [time], result)];
 }
 
+/** (#8441) A new Date of the calendar parts in the arguments of `call`, at least two, into `result`. */
+export function dateOfArguments(
+  b: ObjectStaticBuilders,
+  call: Parameters<typeof dateCalendarTime>[1],
+  result: IrValueId,
+): IrInstr[] {
+  const time = b.fresh();
+  return [...dateCalendarTime(b, call, time), realmCall("js.object.create-date", [time], result)];
+}
+
 /**
  * Construct a Date from evaluated arguments; (§21.4.2.1 step 3) `Date()` called as a function answers the current
  * time's ToDateString and ignores its arguments.
@@ -88,7 +98,7 @@ export function dynamicDateConstruction(
     return [numberConst(FROZEN_CLOCK_TIME, time), realmCall("js.object.date-to-string", [time], result)];
   const create = realmCall("js.object.create-date", [time], result);
   if (input === undefined) return [numberConst(FROZEN_CLOCK_TIME, time), create];
-  if (args.length > 1) return [...dateCalendarTime(b, { instr, args }, time), create];
+  if (args.length > 1) return dateOfArguments(b, { instr, args }, result);
   return [...valueTime(b, instr, input, time), create];
 }
 
