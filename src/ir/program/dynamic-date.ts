@@ -13,15 +13,9 @@ import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { receiverKinds } from "./dynamic-builtin-methods.js";
+import { receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import {
-  argumentCount,
-  closureCall,
-  realmCall,
-  typeErrorAnswer,
-  type RealmConstruction,
-} from "./dynamic-realm-calls.js";
+import { argumentCount, closureCall, realmCall, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, numberConst } from "./dynamic-value-types.js";
 
@@ -131,21 +125,15 @@ function thisTimeValue(
   access: (result: IrValueId) => IrInstr[],
   result: IrValueId,
 ): IrInstr[] {
-  const wrongReceiver = (r: IrValueId) => typeErrorAnswer(b, instr, "this is not a Date object", r);
-  return b.kindChain(
+  return requireBrand(
+    b,
     instr,
     receiver,
-    result,
-    (kind, r) => {
-      if (!isOrdinaryObject(kind)) return wrongReceiver(r);
-      const date = b.fresh();
-      return [
-        ...b.selectorCall("js.object.has-brand", [receiver], REALM_BRAND.date, date),
-        b.branch(date, access, wrongReceiver, r, CARRIER),
-      ];
-    },
     receiverKinds(b, receiver, detached),
-    CARRIER,
+    REALM_BRAND.date,
+    "this is not a Date object",
+    access,
+    result,
   );
 }
 
