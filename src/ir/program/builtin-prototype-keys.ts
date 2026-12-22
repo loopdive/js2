@@ -43,6 +43,8 @@ import {
   TYPED_ARRAY_STATICS,
   TYPED_ARRAY_PROTOTYPE_ID,
   UNHELD_TYPED_ARRAY_CONSTRUCTORS,
+  UINT8_ARRAY_METHODS,
+  UINT8_ARRAY_STATICS,
   DATA_VIEW_METHODS,
   SYMBOL_PROTOTYPE_ID,
   SYMBOL_PROTOTYPE_METHODS,
@@ -358,6 +360,7 @@ export const WRAPPER_CONVERSIONS = {
  * global names are the realm's constructors (`realmConstructorOf` derives the IR value's answer from it).
  */
 export const realmConstructorId = (name: string): RealmConstructor | undefined => REALM_CONSTRUCTORS.get(name);
+export const REGEXP_ID = realmConstructorId("RegExp")!.id;
 
 const REALM_CONSTRUCTORS_BY_ID: ReadonlyMap<string, RealmConstructor> = new Map(
   [...REALM_CONSTRUCTORS.values()].map((ctor) => [ctor.id, ctor]),
@@ -639,6 +642,8 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   errorIsError: ERROR_IS_ERROR,
   typedArray: TYPED_ARRAY_METHODS,
   typedArrayStatics: TYPED_ARRAY_STATICS,
+  uint8Array: UINT8_ARRAY_METHODS,
+  uint8ArrayStatics: UINT8_ARRAY_STATICS,
   bigint: "BigInt",
   symbol: "Symbol",
   dateNow: DATE_NOW_METHOD,

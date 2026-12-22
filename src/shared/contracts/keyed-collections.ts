@@ -7,7 +7,17 @@ type Member = readonly [name: string, length: number];
  * The prototype methods that have an algorithm on the Prepared path (`dynamic-collections.ts` holds one for each;
  * (#8126) the iteration kinds create an iterator object, `dynamic-collection-iterators.ts`).
  */
-export type CollectionMethod = "add" | "clear" | "delete" | "forEach" | "get" | "has" | "set" | CollectionIterationKind;
+export type CollectionMethod =
+  | "add"
+  | "clear"
+  | "delete"
+  | "forEach"
+  | "get"
+  | "getOrInsert"
+  | "getOrInsertComputed"
+  | "has"
+  | "set"
+  | CollectionIterationKind;
 /** (#8126) The methods that create an iterator object, each named by its kind (`ITERATION_KINDS`). */
 export type CollectionIterationKind = "entries" | "keys" | "values";
 
@@ -64,7 +74,19 @@ export const KEYED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze([
     keyed: true,
     weak: false,
     members: [...LOOKUPS, ...ITERATION, ...KEYED, ["keys", 0]],
-    native: ["clear", "delete", "entries", "forEach", "get", "has", "keys", "set", "values"],
+    native: [
+      "clear",
+      "delete",
+      "entries",
+      "forEach",
+      "get",
+      "getOrInsert",
+      "getOrInsertComputed",
+      "has",
+      "keys",
+      "set",
+      "values",
+    ],
   },
   {
     name: "Set",
@@ -79,7 +101,7 @@ export const KEYED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze([
     keyed: true,
     weak: true,
     members: [...LOOKUPS, ...KEYED],
-    native: ["delete", "get", "has", "set"],
+    native: ["delete", "get", "getOrInsert", "getOrInsertComputed", "has", "set"],
   },
   { name: "WeakSet", keyed: false, weak: true, members: [...LOOKUPS, ["add", 1]], native: ["add", "delete", "has"] },
 ]);
