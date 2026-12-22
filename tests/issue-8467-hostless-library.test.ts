@@ -24,3 +24,23 @@ describe("a name the DOM library declares is the program's own", () => {
     ],
   ])("%s", async (_shape, program) => agreesWithNode(program, true, runnerOptions()), 120_000);
 });
+
+// The runner skips TypeScript's semantic diagnostics; the default reports an undeclared name as one of several codes.
+describe("an undeclared DOM name under the default diagnostics", () => {
+  it.each([
+    [
+      "in dead code it keeps no binding",
+      "var a = function () { class A extends HTMLElement {} return A; }; var b = () => ({ opener, d: document }); var out = 'ok';",
+    ],
+    // §13.5.3 The typeof operator, step 2.a: an unresolvable reference answers "undefined"; GetValue throws for it.
+    [
+      "typeof answers and a read throws",
+      `var out = [typeof window, typeof self, typeof document, typeof event].join();
+       try { window; } catch (e) { out += e.name; } try { document.title; } catch (e) { out += e.name; }`,
+    ],
+  ])(
+    "%s",
+    async (_shape, program) => agreesWithNode(program, true, { ...runnerOptions(), skipSemanticDiagnostics: false }),
+    120_000,
+  );
+});

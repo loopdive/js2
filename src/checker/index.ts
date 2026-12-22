@@ -9,6 +9,7 @@ import {
   type ProjectModuleResolutions,
 } from "./multi-file-paths.js";
 import { getDefaultEnvironment } from "../env.js";
+import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
 import { DTS_ENTRY_DECLS_NAME } from "./dts-entrypoint-seeds.js";
 import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } from "./js-collection-inference.js";
 import { buildModuleDecls } from "./node-capability-map.js";
@@ -275,7 +276,7 @@ const ES_BASE_LIB_NAMES = [
 
 /** The `console` of a standalone realm (`native-realm-catalog.ts`). */
 const REALM_CONSOLE_DTS = `interface Console {
-${["log", "warn", "error", "info", "debug"].map((method) => `  ${method}(...data: any[]): void;`).join("\n")}
+${CONSOLE_METHODS.map((method) => `  ${method}(...data: any[]): void;`).join("\n")}
 }
 declare var console: Console;`;
 
@@ -492,7 +493,7 @@ function resolveEmulateNode(analyzeOptions?: AnalyzeOptions): boolean {
  * host → the historical DOM composite (byte-neutral). `--target node`/`deno`
  * drops the DOM ambient surface; `--target web` keeps it explicitly.
  */
-function defaultLibNameForPlatform(analyzeOptions?: AnalyzeOptions): string {
+export function defaultLibNameForPlatform(analyzeOptions?: AnalyzeOptions): string {
   if (analyzeOptions?.platform === "none") return HOSTLESS_LIB_NAME;
   return analyzeOptions?.platform === "node" || analyzeOptions?.platform === "deno" ? DOM_FREE_LIB_NAME : DOM_LIB_NAME;
 }

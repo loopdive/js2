@@ -31,11 +31,16 @@ and takes its type. No rule of the program asks for this; it is the historical d
    realm. `AnalyzeOptions.platform: "none"` selects it, in the function that chooses the library.
 2. The Prepared entry (`src/test262/test262-prepared-entry.ts`, `analyze`) passes it for the target standalone, unless the caller names a
    platform.
-3. The ordinary pipeline keeps the DOM library: its standalone lane compiles DOM programs against a host's capabilities (#8169).
+3. An unresolved name is no early error: a dead binding that holds one is dropped all the same (`src/test262/prepared-dead-bindings.ts`),
+   and TypeScript's code for `document`, 2584, is a warning like those for every other unresolved name (`UNRESOLVED_NAME_DIAG_CODES`).
+4. `window`, `self`, `global`, `print`, `$262` and `Temporal` are names a standalone realm does not hold
+   (`STANDALONE_ABSENT_GLOBAL_NAMES`), so an undeclared read of one is unresolvable too (`isUnheldGlobalName`).
+5. The ordinary pipeline keeps the DOM library: its standalone lane compiles DOM programs against a host's capabilities (#8169).
 
+Prepared programs for the targets `wasi` and `linear` keep the DOM library. `import.meta.url` loses its type, which is a warning only.
 The timers get no declaration: a realm without a host has none (`HOST_ONLY_GLOBAL_NAMES`).
 
-**Code quality.** One choice of library in the function that owns it; no list of DOM names anywhere.
+**Code quality.** One choice of library in the function that owns it, asked by the incremental language services too; no list of DOM names anywhere.
 
 ## Acceptance criteria
 
