@@ -1408,14 +1408,14 @@ on([ts.SyntaxKind.ObjectLiteralExpression], (ctx, node) => {
   }
 });
 
-// ── Getter with parameters ─────────────────────────────────────
-// ES spec: A getter must have exactly zero parameters.
 // (#8364) No MethodDefinition is an async accessor (§15.4): TypeScript parses `async get x() {}` as a getter with the
 // modifier. `async get() {}` is the async method `get`.
 on([ts.SyntaxKind.GetAccessor, ts.SyntaxKind.SetAccessor], (ctx, node) => {
   if (ts.isAccessor(node) && hasAsyncModifier(node)) ctx.addError(node, "An accessor may not be async");
 });
 
+// ── Getter with parameters ─────────────────────────────────────
+// ES spec: A getter must have exactly zero parameters.
 on([ts.SyntaxKind.GetAccessor], (ctx, node) => {
   if (ts.isGetAccessorDeclaration(node) && node.parameters.length > 0) {
     ctx.addError(node, "Getter must not have any formal parameters");
