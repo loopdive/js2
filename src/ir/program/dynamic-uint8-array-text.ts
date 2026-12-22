@@ -11,14 +11,13 @@
  * no code of the program runs. The two forms differ only in their options ({@link TextForm}), so each built-in is
  * written once for both.
  */
+import type { Uint8ArrayMethod, Uint8ArrayStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   BASE64_ALPHABETS,
   LAST_CHUNK_HANDLINGS,
   UINT8_ARRAY_TEXT_ALPHABETS,
-  type Uint8ArrayMethod,
   type Uint8ArrayTextAlphabet,
-  type Uint8ArrayStatic,
-} from "../../runtime/contracts/native-realm-catalog.js";
+} from "../../shared/contracts/uint8-array-text.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { NATIVE_STRING_MAX_LENGTH } from "../core/string-runtime.js";
 import type { IrType } from "../core/types.js";
