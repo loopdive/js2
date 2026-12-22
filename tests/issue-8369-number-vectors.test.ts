@@ -188,6 +188,10 @@ const REALM_ARRAYS: Record<string, string> = {
   "a value a pattern assigns": `const a = []; let x = 0, y = 1; for (let i = 0; i < 10; i++) { a.push(x); [x, y] = [y, x + y]; } let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s;`,
   "a string key that names the length": `const a = []; a.push(1); let s = 0; for (let i = 0; i < a["length"]; i++) s += a[i]; return s;`,
   "a string key that names an element": `const a = []; a.push(4); return a["0"] + 0;`,
+  "a name a for-of head declares again": `const a = []; a.push(1); { const x = a; x.length; } const v = a[0]; for (const x of [[7]]) x[0] = 2; return v;`,
+  "a name declared again without a value": `const a = []; a.push(1); { const x = a; x.length; } const v = a[0]; { let x; x = [3]; x[0] = 2; } return v;`,
+  "a name a catch declares again": `const a = []; a.push(1); { const x = a; x.length; } const v = a[0]; try { a.push(4); } catch (x) { x[0] = 2; } return v;`,
+  "names that are initialized by each other": `const c = []; c.push(1); const v = c[0]; const q = c; { var p = r; var r = p; r = q; r[0] = 4; } return v + c[0];`,
   "a store that leaves a gap of millions": `const a = []; a.push(1); a[16000000] = 1; return a.length;`,
   "a missing element, where another array of the name has one": `const b = []; const c = []; b.push(5); { const x = b; x.length; } { const x = c; x.push(1); x.push(2); } return b[1] === undefined ? 1 : 2;`,
 };
