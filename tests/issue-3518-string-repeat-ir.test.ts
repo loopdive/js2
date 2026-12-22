@@ -20,7 +20,7 @@ import {
 } from "../src/codegen-linear/string-repeat.js";
 import { AllocSiteRegistry } from "../src/ir/alloc-registry.js";
 import { LinearEmitter } from "../src/ir/backend/linear-emitter.js";
-import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
 import { asAsyncStateId, canonicalPromiseAbi, type IrAsyncPlan } from "../src/ir/async-plan.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
@@ -399,7 +399,7 @@ describe("#3518 Transaction B — typed string.repeat foundation", () => {
     const lowered = lowerIrFunctionBody(
       prepared,
       gcResolver,
-      new WasmGcEmitter(gcResolver),
+      new NeutralEmitter(gcResolver),
       wasmValueTypeConverter("wasmgc", gcResolver, prepared.name),
     ).body;
     const beforeIndex = lowered.findIndex((instruction) => instruction.op === "i32.const" && instruction.value === 101);
@@ -492,7 +492,7 @@ describe("#3518 Transaction B — typed string.repeat foundation", () => {
     const gc = lowerIrFunctionBody(
       fn,
       gcResolver,
-      new WasmGcEmitter(gcResolver),
+      new NeutralEmitter(gcResolver),
       wasmValueTypeConverter("wasmgc", gcResolver, fn.name),
     ).body;
     const linear = lowerIrFunctionBody(

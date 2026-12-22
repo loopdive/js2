@@ -10,7 +10,7 @@ import {
   validateLinearBackendResourceDemand,
 } from "../src/legacy/ir-bridge/linear-integration.js";
 import { LinearEmitter } from "../src/ir/backend/linear-emitter.js";
-import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import { irImportGlobalRef } from "../src/ir/abi-bindings.js";
 import { AllocSiteRegistry } from "../src/ir/alloc-registry.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
@@ -460,7 +460,7 @@ describe("#3528 L0-P1 frozen executable body handoff", () => {
       });
       gcPlans.set(fn.unitId, {
         resolver,
-        emitter: new WasmGcEmitter(),
+        emitter: new NeutralEmitter(),
         typeConverter: gcTypeConverter,
         signature: physicalSignature(fn, gcTypeConverter),
       });
@@ -826,7 +826,7 @@ describe("#3528 L0-P1 frozen executable body handoff", () => {
         fn.unitId,
         {
           resolver: gcResolver,
-          emitter: new WasmGcEmitter(),
+          emitter: new NeutralEmitter(),
           typeConverter: wasmValueTypeConverter("wasmgc", gcResolver, fn.name),
           signature: physicalSignature(fn, wasmValueTypeConverter("wasmgc", gcResolver, fn.name)),
         },
@@ -1098,7 +1098,7 @@ describe("#3528 L0-P1 frozen executable body handoff", () => {
       });
       gcPlans.set(fn.unitId, {
         resolver: gcResolver,
-        emitter: new WasmGcEmitter(),
+        emitter: new NeutralEmitter(),
         typeConverter: gcTypeConverter,
         signature: physicalSignature(fn, gcTypeConverter),
       });

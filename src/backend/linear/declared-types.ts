@@ -5,11 +5,12 @@
 //
 // A reference that can hold any JavaScript value or object is a NaN-boxed QuickJS `JSValue` in an i64. So is a
 // reference to a string of unknown form, because only the tag tells a rope from a flat string. A reference to a record
-// or sequence of one other type is its address in an i32.
+// or sequence of one other type is its address in an i32, and a function is its slot in the function table.
 
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { ArrayTypeDef, FuncTypeDef, StructTypeDef, TypeDef } from "../../wasm/model/module-records.js";
 import type { RecordRole, RecordRoles } from "../../wasm/model/record-roles.js";
+import { canonicalTypes } from "../../wasm/physical/canonical-types.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
 import { JS_TAG } from "../../shared/contracts/quickjs-layout.js";
 import { I32, I64 } from "./emit.js";
@@ -19,8 +20,14 @@ type Definition = FuncTypeDef | StructTypeDef | ArrayTypeDef;
 export class DeclaredTypes {
   readonly #definitions: readonly Definition[];
   readonly #parents: readonly (number | undefined)[];
-  readonly #roles: RecordRoles;
-  /** Preorder numbers over the subtype forest, from 1: a type and its subtypes are the interval `[first, last]`. */
+  /** Two declarations of one structure are one type and share a canonical number. */
+  readonly #canonical: readonly number[];
+  /** By canonical number. */
+  readonly #roles: ReadonlyMap<number, RecordRole>;
+  /**
+   * By canonical number: preorder numbers over the subtype forest, from 1. A type and its subtypes are the interval
+   * `[first, last]`.
+   */
   readonly #ranges: { first: number; last: number }[] = [];
 
   constructor(types: readonly TypeDef[], roles: RecordRoles) {
@@ -30,19 +37,24 @@ export class DeclaredTypes {
       const parent = d.kind === "sub" ? d.superType : d.kind === "struct" ? d.superTypeIdx : undefined;
       return parent === null || parent === -1 ? undefined : parent;
     });
-    this.#roles = roles;
+    this.#canonical = canonicalTypes(types, new Map(), { id: 0 });
+    this.#roles = new Map([...roles].map(([type, role]) => [this.#canonical[type]!, role]));
     this.#number();
   }
 
   #number(): void {
-    const children: number[][] = this.#parents.map(() => []);
-    const roots: number[] = [];
-    this.#parents.forEach((parent, type) => (parent === undefined ? roots : children[parent]!).push(type));
+    const children = new Map<number, Set<number>>();
+    const roots = new Set<number>();
+    this.#canonical.forEach((id, type) => {
+      const parent = this.#parents[type];
+      children.set(id, children.get(id) ?? new Set());
+      (parent === undefined ? roots : children.get(this.#canonical[parent]!)!).add(id);
+    });
     let next = 1;
-    const visit = (type: number): void => {
+    const visit = (id: number): void => {
       const first = next++;
-      children[type]!.forEach(visit);
-      this.#ranges[type] = { first, last: next - 1 };
+      children.get(id)!.forEach(visit);
+      this.#ranges[id] = { first, last: next - 1 };
     };
     roots.forEach(visit);
   }
@@ -70,12 +82,12 @@ export class DeclaredTypes {
     return this.#parents[type];
   }
   role(type: number): RecordRole | undefined {
-    return this.#roles.get(type);
+    return this.#roles.get(this.#canonical[type]!);
   }
 
   /** The numbers of `type` and its subtypes; `type` itself has the first. */
   range(type: number): { readonly first: number; readonly last: number } {
-    return this.#ranges[type]!;
+    return this.#ranges[this.#canonical[type]!]!;
   }
   isSubtype(type: number, of: number): boolean {
     const { first } = this.range(type);
@@ -103,7 +115,7 @@ export class DeclaredTypes {
         return true;
       case "ref":
       case "ref_null":
-        return this.role(type.typeIdx) === "string";
+        return type.typeIdx < 0 || this.role(type.typeIdx) === "string";
       default:
         return false;
     }
@@ -119,7 +131,6 @@ export class DeclaredTypes {
       case "i8":
       case "i16":
       case "v128":
-      case "funcref":
         return fail(`a value of type ${type.kind} is not supported`);
       default:
         return this.isValue(type) ? I64 : I32;

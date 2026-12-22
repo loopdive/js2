@@ -29,7 +29,7 @@
 //     NOT return `Instr[]` to be spliced.
 //
 // Phase 1 (#1713) began with the pass-through and vec groups;
-// `WasmGcEmitter` produces a byte-identical `Instr` stream. Later slices route
+// `NeutralEmitter` produces a byte-identical `Instr` stream. Later slices route
 // aggregate, union, closure, ref-coercion, and Promise operations as their
 // representation contracts become explicit. Strings remain behind the
 // existing `emit*` resolver methods.
@@ -41,7 +41,8 @@
 
 import type { IrBackendKind } from "./legality.js";
 import type { IrBinop, IrInstr, IrType, IrUnop } from "../nodes.js";
-import type { BlockType, Instr, ValType } from "../types.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
+import type { BlockType, ValType } from "../types.js";
 import type {
   IrClassLowering,
   IrClosureLowering,
@@ -75,8 +76,8 @@ export type BackendNumericConversionOp =
 export type BackendI32BitwiseOp = "i32.and" | "i32.or" | "i32.xor" | "i32.shl" | "i32.shr_s" | "i32.shr_u";
 
 /**
- * #1584: the trait is generic over its SINK type `S`. `WasmGcEmitter` /
- * `LinearEmitter` use `S = Instr[]` (the default — every pre-#1584 caller is
+ * #1584: the trait is generic over its SINK type `S`. `NeutralEmitter` /
+ * `LinearEmitter` use `S = LoweredInstr[]` (the default — every pre-#1584 caller is
  * unchanged). `BytecodeEmitter` uses `S = BytecodeSink` (a flat opcode stream).
  * The sink abstraction is the ONE representation-specific seam the #1715 finding
  * identified; this generic parameter realizes it.
@@ -92,14 +93,14 @@ export type BackendI32BitwiseOp = "i32.and" | "i32.or" | "i32.xor" | "i32.shl" |
  *    not-yet-migrated boundary, surfaced loudly). As each family migrates
  *    (§2a), its sites move from `pushRaw` to a typed primitive.
  */
-export interface BackendEmitter<S = Instr[]> extends StringBackendEmitter<S> {
+export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter<S> {
   /** Backend identity used by the IR legality verifier at the emit boundary. */
   readonly backend: IrBackendKind;
 
   /** Create a fresh empty sink (for `if`-arm buffers built by lower.ts). */
   newSink(): S;
   /** Raw-`Instr` escape hatch for op families not yet routed through the trait. */
-  pushRaw(out: S, instr: Instr): void;
+  pushRaw(out: S, instr: LoweredInstr): void;
 
   // ---- vec (array) -- the Phase-1 stage-2 primitives ------------------
   /**

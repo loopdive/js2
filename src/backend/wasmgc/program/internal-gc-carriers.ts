@@ -3,7 +3,7 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
-import { canonicalTypes } from "./canonical-gc-types.js";
+import { canonicalTypes } from "../../../wasm/physical/canonical-types.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { liftInvocationContext } from "./invocation-context.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";

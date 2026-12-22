@@ -100,6 +100,7 @@ import { parseIrDateSnapshotGetter } from "./date-runtime.js";
 import { placeNestedValues, stackifyMovableNestedValues } from "./nested-stackification.js";
 import { createIrDynamicScratchLocals } from "./lowering-dynamic-scratch.js";
 import { IR_STRING_ITERATOR_CHAR_AT_FN } from "./string-runtime.js";
+import type { LoweredInstr } from "../wasm/model/neutral-instructions.js";
 import type { BlockType, Instr, LocalDef, ValType } from "./types.js";
 
 /**
@@ -297,7 +298,7 @@ export function lowerIrFunctionBody<S, Slot>(
   // loudly). Inside such an arm, `const wasmOut = requireInstrSink(out)` asserts
   // `S = Instr[]` and all the arm's nested-buffer work + terminal embed use
   // `wasmOut`. See plan/issues/1584 §2a.
-  const requireInstrSink = (out: S): Instr[] => {
+  const requireInstrSink = (out: S): LoweredInstr[] => {
     if (!Array.isArray(out)) {
       throw new Error(
         `ir/lower: '${func.name}' uses an op family (loop/try/await) not yet migrated behind the trait — out of the bytecode subset. See plan/issues/1584 §2a.`,
@@ -1109,7 +1110,7 @@ export function lowerIrFunctionBody<S, Slot>(
 
   const emitValue = (v: IrValueId, out: S): void => {
     // #1584 (a0-tail): local.get/tee ARE trait primitives (Phase-1, realized by
-    // both WasmGcEmitter — byte-identical {op:"local.*"} — and BytecodeEmitter —
+    // both NeutralEmitter — byte-identical {op:"local.*"} — and BytecodeEmitter —
     // OP.LOAD/TEE). Route them through the typed methods, NOT pushRaw, so the
     // bytecode arm works and the WasmGC arm stays byte-identical.
     const pi = paramIdx.get(v);
@@ -1121,7 +1122,7 @@ export function lowerIrFunctionBody<S, Slot>(
       }
       if (physical?.refineNonNull) {
         // pushraw-ok(#3521): exact prepared nullable native-string parameter refinement
-        emitter.pushRaw(out, { op: "ref.as_non_null" });
+        emitter.pushRaw(out, { op: "object.non_null" });
       }
       return;
     }
@@ -1161,7 +1162,7 @@ export function lowerIrFunctionBody<S, Slot>(
     out: S,
   ): void => {
     if (value?.kind === "class") {
-      if (direction === "read") emitter.pushRaw(out, { op: "ref.as_non_null" }); // pushraw-ok(#7252): `(ref null $C)` slot, as legacy reads it
+      if (direction === "read") emitter.pushRaw(out, { op: "object.non_null" }); // pushraw-ok(#7252): `(ref null $C)` slot, as legacy reads it
       return;
     }
     if (value?.kind !== "dynamic" || resolver.resolveDynamic?.()?.kind !== "externref") return;
@@ -1238,20 +1239,14 @@ export function lowerIrFunctionBody<S, Slot>(
             `ir/lower: fnctor.get backend ${emitter.backend} has no representation contract (${func.name})`,
           );
         }
-        // struct.get follows the validated nominal layout/field handle and
-        // WasmGC backend checks above.
         // pushraw-ok(#3521): validated fnctor struct field read
         const field = lowering.field(instr.fieldName);
-        emitter.pushRaw(out, {
-          op: "struct.get",
-          typeIdx: lowering.structTypeIdx,
-          fieldIdx: field.fieldIdx,
-        });
+        emitter.pushRaw(out, { op: "record.get", type: lowering.structTypeIdx, field: field.fieldIdx });
         if (field.refinement === "nullable-native-string") {
           if (field.logicalType.kind !== "string" || field.physicalType.kind !== "ref_null") {
             throw new Error(`ir/lower: fnctor.get ${instr.fieldName} has an invalid field refinement (${func.name})`);
           }
-          emitter.pushRaw(out, { op: "ref.as_non_null" }); // pushraw-ok(#3521): exact nullable native-string field refinement
+          emitter.pushRaw(out, { op: "object.non_null" }); // pushraw-ok(#3521): exact nullable native-string field refinement
         }
         return;
       }
@@ -1346,21 +1341,21 @@ export function lowerIrFunctionBody<S, Slot>(
             }
             switch (operation) {
               case "math.clz32":
-                emitWasmMathClz32(compositeOut as Instr[], ensureJsBitwiseI64Scratch());
+                emitWasmMathClz32(compositeOut as LoweredInstr[], ensureJsBitwiseI64Scratch());
                 return;
               case "math.imul":
-                emitWasmMathImul(compositeOut as Instr[], ensureJsBitwiseI64Scratch(), ensureJsBitwiseRhsI32());
+                emitWasmMathImul(compositeOut as LoweredInstr[], ensureJsBitwiseI64Scratch(), ensureJsBitwiseRhsI32());
                 return;
               case "math.max":
               case "math.min":
                 emitWasmMathMinMax(
-                  compositeOut as Instr[],
+                  compositeOut as LoweredInstr[],
                   ensureMathMinMaxScratch(),
                   operation === "math.max" ? "f64.max" : "f64.min",
                 );
                 return;
               case "to-uint32":
-                emitWasmInt32Coercion(compositeOut as Instr[], ensureJsBitwiseI64Scratch());
+                emitWasmInt32Coercion(compositeOut as LoweredInstr[], ensureJsBitwiseI64Scratch());
                 return;
             }
             const exhaustive: never = operation;
@@ -2350,11 +2345,7 @@ export function lowerIrFunctionBody<S, Slot>(
           throw new Error(`ir/lower: resolver cannot lower class ${recvT.shape.className} (${func.name})`);
         }
         emitValue(instr.value, out);
-        emitter.pushRaw(out, {
-          op: "struct.get",
-          typeIdx: cl.structTypeIdx,
-          fieldIdx: cl.fieldIdx(instr.fieldName),
-        });
+        emitter.emitFieldGet(cl, instr.fieldName, out);
         return;
       }
       case "class.set": {
@@ -2368,11 +2359,7 @@ export function lowerIrFunctionBody<S, Slot>(
         }
         emitValue(instr.value, out);
         emitValue(instr.newValue, out);
-        emitter.pushRaw(out, {
-          op: "struct.set",
-          typeIdx: cl.structTypeIdx,
-          fieldIdx: cl.fieldIdx(instr.fieldName),
-        });
+        emitter.emitFieldSet(cl, instr.fieldName, out);
         return;
       }
       case "class.call": {
@@ -2455,11 +2442,7 @@ export function lowerIrFunctionBody<S, Slot>(
           emitter.pushRaw(out, { op: "i32.const", value: 0 });
           return;
         }
-        emitter.pushRaw(out, {
-          op: "struct.get",
-          typeIdx: recvCl.structTypeIdx,
-          fieldIdx: recvCl.fieldIdx("__tag"),
-        });
+        emitter.emitFieldGet(recvCl, "__tag", out);
         if (tags.length === 1) {
           emitter.pushRaw(out, { op: "i32.const", value: tags[0]! });
           emitter.pushRaw(out, { op: "i32.eq" });
@@ -2750,7 +2733,7 @@ export function lowerIrFunctionBody<S, Slot>(
         ctrlStack.push({ kind: "plain" });
 
         // Build loop body Wasm ops by recursively emitting body instrs.
-        const loopBody: Instr[] = [];
+        const loopBody: LoweredInstr[] = [];
         // if (counter >= length) br 1 (exit)
         loopBody.push({
           op: "local.get",
@@ -2780,7 +2763,7 @@ export function lowerIrFunctionBody<S, Slot>(
 
         // Body instrs (continue block falls through to the counter advance).
         if (needsContinueBlock) {
-          const bodyOps: Instr[] = [];
+          const bodyOps: LoweredInstr[] = [];
           ctrlStack.push({ kind: "continue", label: label! });
           emitBufferAsStatements(instr.body, bodyOps as unknown as S);
           ctrlStack.pop();
@@ -2807,7 +2790,7 @@ export function lowerIrFunctionBody<S, Slot>(
         ctrlStack.pop(); // break frame
 
         // Wrap in block { loop { ... } } via the trait (#1584 a3).
-        const loopWrap: Instr[] = [];
+        const loopWrap: LoweredInstr[] = [];
         emitter.emitLoop({ kind: "empty" }, loopBody as unknown as S, loopWrap as unknown as S);
         emitter.emitBlock({ kind: "empty" }, loopWrap as unknown as S, wasmOut as unknown as S);
         return;
@@ -2906,7 +2889,7 @@ export function lowerIrFunctionBody<S, Slot>(
         ctrlStack.push(label !== undefined ? { kind: "continue", label } : { kind: "plain" });
 
         // Build loop body Wasm ops.
-        const loopBody: Instr[] = [];
+        const loopBody: LoweredInstr[] = [];
         // __iterator_next(iter) → (i32 done, externref value) [multi-value]
         // (#1620 v2). Results push left-to-right ⇒ value (externref) is on top,
         // done (i32) below. Pop value into the element slot first, then done is
@@ -2930,7 +2913,7 @@ export function lowerIrFunctionBody<S, Slot>(
         ctrlStack.pop(); // break frame
 
         // block { loop { ... } } via the trait (#1584 a3).
-        const loopWrap: Instr[] = [];
+        const loopWrap: LoweredInstr[] = [];
         emitter.emitLoop({ kind: "empty" }, loopBody as unknown as S, loopWrap as unknown as S);
         emitter.emitBlock({ kind: "empty" }, loopWrap as unknown as S, wasmOut as unknown as S);
 
@@ -3015,7 +2998,7 @@ export function lowerIrFunctionBody<S, Slot>(
         // start of bodies[k]; br n exits the switch entirely.
         const noMatchDepth = defaultIdx >= 0 ? defaultIdx : n;
 
-        const dispatch: Instr[] = [];
+        const dispatch: LoweredInstr[] = [];
         // br_table fast path: i32 disc, every test an int32, dense span.
         const range = discK === "i32" ? denseI32SwitchRange(instr.tests) : null;
         if (range) {
@@ -3057,9 +3040,9 @@ export function lowerIrFunctionBody<S, Slot>(
         // step so depths derived by resolveBrLabel stay exact.
         ctrlStack.push({ kind: "break", label: instr.breakLabel });
         for (let i = 0; i < n - 1; i++) ctrlStack.push({ kind: "plain" });
-        let cur: Instr[] = dispatch;
+        let cur: LoweredInstr[] = dispatch;
         for (let k = 0; k < n; k++) {
-          const wrapped: Instr[] = [];
+          const wrapped: LoweredInstr[] = [];
           emitter.emitBlock({ kind: "empty" }, cur as unknown as S, wrapped as unknown as S);
           emitBufferAsStatements(instr.bodies[k]!, wrapped as unknown as S);
           if (k < n - 1) ctrlStack.pop(); // close b(k+1)'s plain frame
@@ -3132,7 +3115,7 @@ export function lowerIrFunctionBody<S, Slot>(
 
         // length = str.len  (struct field 0)
         wasmOut.push({ op: "local.get", index: slotWasmIdx(instr.strSlot) });
-        wasmOut.push({ op: "struct.get", typeIdx: anyStrTypeIdx, fieldIdx: 0 });
+        wasmOut.push({ op: "record.get", type: anyStrTypeIdx, field: 0 });
         wasmOut.push({ op: "local.set", index: slotWasmIdx(instr.lengthSlot) });
 
         // counter = 0
@@ -3143,7 +3126,7 @@ export function lowerIrFunctionBody<S, Slot>(
         });
 
         // Build loop body Wasm ops.
-        const loopBody: Instr[] = [];
+        const loopBody: LoweredInstr[] = [];
         // if (counter >= length) br 1 (exit)
         loopBody.push({
           op: "local.get",
@@ -3172,7 +3155,7 @@ export function lowerIrFunctionBody<S, Slot>(
         // Body instrs (same materialisation pattern as forof.vec/forof.iter;
         // continue block falls through to the cursor advance below).
         if (needsContinueBlock) {
-          const bodyOps: Instr[] = [];
+          const bodyOps: LoweredInstr[] = [];
           ctrlStack.push({ kind: "continue", label: label! });
           emitBufferAsStatements(instr.body, bodyOps as unknown as S);
           ctrlStack.pop();
@@ -3192,7 +3175,7 @@ export function lowerIrFunctionBody<S, Slot>(
           op: "local.get",
           index: slotWasmIdx(instr.elementSlot),
         });
-        loopBody.push({ op: "struct.get", typeIdx: anyStrTypeIdx, fieldIdx: 0 });
+        loopBody.push({ op: "record.get", type: anyStrTypeIdx, field: 0 });
         loopBody.push({ op: "i32.add" });
         loopBody.push({
           op: "local.set",
@@ -3205,7 +3188,7 @@ export function lowerIrFunctionBody<S, Slot>(
         ctrlStack.pop(); // break frame
 
         // block { loop { ... } } via the trait (#1584 a3).
-        const loopWrap: Instr[] = [];
+        const loopWrap: LoweredInstr[] = [];
         emitter.emitLoop({ kind: "empty" }, loopBody as unknown as S, loopWrap as unknown as S);
         emitter.emitBlock({ kind: "empty" }, loopWrap as unknown as S, wasmOut as unknown as S);
         return;
@@ -4272,7 +4255,7 @@ function emitJsToInt32<S>(
   allocI64Scratch: () => WasmInt32CoercionScratch,
 ): void {
   if (Array.isArray(out)) {
-    const wasmOut = out as Instr[];
+    const wasmOut = out as LoweredInstr[];
     emitWasmInt32Coercion(wasmOut, allocI64Scratch());
     return;
   }

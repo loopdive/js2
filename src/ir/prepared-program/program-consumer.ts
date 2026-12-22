@@ -133,7 +133,7 @@ import {
 import { irGlobalBindingKey, irTypeBindingKey } from "../abi-bindings.js";
 import { verifyIrBackendLegality } from "../backend/legality.js";
 import { LinearEmitter } from "../backend/linear-emitter.js";
-import { WasmGcEmitter } from "../backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../backend/neutral-emitter.js";
 import { irCallableBindingKey } from "../callable-bindings.js";
 import type { IrBindingId, IrUnitId } from "../identity.js";
 import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } from "../lower.js";
@@ -158,6 +158,7 @@ import {
   type PreparedIrProgramRuntimeProjection,
 } from "./program.js";
 import { createEmptyModule, type Instr, type ValType, type WasmFunction } from "../types.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 
 // ---------------------------------------------------------------------------
 // Module-private authority
@@ -866,10 +867,10 @@ function fillFormatterSupport(
       return neutralToGc(buildInlineNativeStringLiteral(pack.strings.layout, value));
     },
   };
-  const lowered = lowerIrFunctionBody<Instr[], ValType>(
+  const lowered = lowerIrFunctionBody<LoweredInstr[], ValType>(
     body,
     supportResolver,
-    new WasmGcEmitter(supportResolver),
+    new NeutralEmitter(supportResolver),
     wasmValueTypeConverter("wasmgc", supportResolver, body.name),
   );
   const reserved = pack.functions["radix-body"];

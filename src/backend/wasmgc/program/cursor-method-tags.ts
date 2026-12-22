@@ -11,7 +11,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { privateMethodTag } from "./guarded-prototype-methods.js";
-import { canonicalTypes } from "./canonical-gc-types.js";
+import { canonicalTypes } from "../../../wasm/physical/canonical-types.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 

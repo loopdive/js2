@@ -1,14 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { ValType } from "../../../wasm/model/instructions.js";
-import type { TypeDef } from "../../../wasm/model/module-records.js";
-import { indexPhysicalTypes, planPhysicalTypeSection } from "../../../wasm/physical/type-layout.js";
+import type { ValType } from "../model/instructions.js";
+import type { TypeDef } from "../model/module-records.js";
+import { indexPhysicalTypes, planPhysicalTypeSection } from "./type-layout.js";
 
 /**
  * Intern physical rec groups structurally. A reference within the group is relative to its start;
  * a reference to an earlier group uses that member's canonical identity. Field names, scalar brands
  * and other producer metadata have no bearing on the Wasm type. Use the same interner for both models.
  */
-export function canonicalTypes(types: TypeDef[], groups: Map<string, number[]>, next: { id: number }): number[] {
+export function canonicalTypes(
+  types: readonly TypeDef[],
+  groups: Map<string, number[]>,
+  next: { id: number },
+): number[] {
   const table = indexPhysicalTypes(types);
   const ids: number[] = [];
   for (const { start, end } of planPhysicalTypeSection(table).groups) {
