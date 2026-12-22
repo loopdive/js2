@@ -8,6 +8,7 @@
 // name, an auto-accessor, a `super` or direct `eval` in an initializer and a static block stay refused at select. Each
 // compile takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
+import { compile } from "../src/index.js";
 import { ts } from "../src/ts-api.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
@@ -158,6 +159,25 @@ if (out !== "5,x,own,false,false,0,w,z,q,v,0") throw new Error(out);`;
   SLOW,
 );
 
+it(
+  "runs no initializer of an erased field: instance, static, in a derived class, in a class nothing reads",
+  async () => {
+    const source = `var n = 0;
+function f() { n += 1; return 1; }
+class C { declare readonly x = 1; declare y = f(); }
+class S { static declare readonly y = "s"; }
+class M { static declare readonly y = f(); static z = 1; declare readonly x = 1; w = 2; constructor() {} }
+class B { x = 5; }
+class D extends B { declare readonly x = 1; }
+class U { declare readonly x = 1; static declare readonly y = f(); }
+var E = class { static declare readonly y = "s"; a = 1; };
+var out = [Object.keys(new C()).length, "y" in S, Object.keys(M), Object.keys(new M()), new D().x, "y" in E, n].join();
+if (out !== "0,false,z,w,5,false,0") throw new Error(out);`;
+    expect(await runPrepared(source, { ...runnerOptions(), fileName: "test.ts" })).toBe("returned");
+  },
+  SLOW,
+);
+
 it.each([
   ["an instance field's computed key", "var k = 'x';\nclass C { [k] = 1; }\nnew C();", "evaluates a computed key"],
   ["a private field", "class C { #x = 1; }\nnew C();", "has a private name"],
@@ -215,4 +235,15 @@ it("gives a class's field initializers units of their own, which a source map pr
     })),
   });
   expect(projector.project((node.members[0] as ts.PropertyDeclaration).initializer!).kind).toBe("source");
+});
+
+it("gives an erased field's initializer a unit in the ordinary pipeline only, which compiles it", async () => {
+  const text = 'class C { static declare readonly y = "s"; }\nexport const has = () => ("y" in C ? 1 : 0);';
+  const { sourceFiles, entrySource, checker } = sourceInput({ "./entry.ts": text });
+  const kinds = (classInitializerUnits: boolean) =>
+    buildIrUnitInventory(sourceFiles, { entrySource, checker, classInitializerUnits }).allUnits.map(({ kind }) => kind);
+  expect(kinds(true)).not.toContain("class-static-field-initializer");
+  expect(kinds(false)).toContain("class-static-field-initializer");
+  const result = await compile(text, { fileName: "entry.ts", target: "standalone" });
+  expect(result.errors.filter(({ severity }) => severity === "error")).toEqual([]);
 });

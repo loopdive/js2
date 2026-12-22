@@ -26,7 +26,7 @@ export type {
 
 import { ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
-import { classFields, isStaticElement, type ClassPlacement } from "../shared/class-syntax.js";
+import { classFields, isErasedField, isStaticElement, type ClassPlacement } from "../shared/class-syntax.js";
 import {
   createDerivedIrUnitId,
   createIrBindingId,
@@ -168,7 +168,8 @@ export interface BuildIrUnitInventoryOptions {
   readonly nestedClassMemberUnits?: boolean;
   /**
    * (#8336) A class's fields are code of its own: a `class-instance-initializer` and a `class-static-initializer`
-   * terminal unit for a class with such elements, which own its field initializers (`class-initializers.ts`).
+   * terminal unit for a class with such elements, which own its field initializers (`class-initializers.ts`). The
+   * initializer of an erased field (`isErasedField`) runs nowhere and has no unit.
    */
   readonly classInitializerUnits?: boolean;
   /** Pre-transform ordinal anchors for same-span retained source units. */
@@ -1133,6 +1134,8 @@ class SourceInventoryBuilder {
         continue;
       }
       if (ts.isPropertyDeclaration(member) && member.initializer) {
+        // The ordinary pipeline still compiles an erased field's initializer, so it still has a unit there.
+        if (this.options.classInitializerUnits && isErasedField(member)) continue;
         if (isStatic) {
           firstStaticInitialization ??= member;
           const scan = (terminalOwnerId: IrUnitId | null): void => {

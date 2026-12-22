@@ -34,7 +34,7 @@ import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
 import { emitComputedElementKey, emitPropertyKey } from "../objects/element-key.js";
 import { classHeritage, derivedConstructorContract, isDerivedConstructor } from "./derived-constructors.js";
-import { isErasedField, isStaticElement } from "../../shared/class-syntax.js";
+import { evaluatedKey, isErasedField, isStaticElement } from "../../shared/class-syntax.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 const EXTERNAL = irVal({ kind: "externref" });
@@ -152,18 +152,6 @@ export function emitClassValue(
 }
 
 type ClassElementDeclaration = Exclude<ClassMemberDeclaration, ts.ConstructorDeclaration>;
-
-/**
- * The expression a computed key evaluates; none for a key that evaluates nothing: a name, or a computed string or
- * numeric literal. Syntactic on purpose: `[('x')]` and `[-1]` are evaluated as any other expression.
- */
-export function evaluatedKey(name: ts.PropertyName): ts.Expression | undefined {
-  if (!ts.isComputedPropertyName(name)) return undefined;
-  const { expression } = name;
-  const literal =
-    ts.isStringLiteral(expression) || ts.isNumericLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression);
-  return literal ? undefined : expression;
-}
 
 /**
  * An element's property key, as the realm's define takes it, and (#8159) for a computed key the key's part of the name

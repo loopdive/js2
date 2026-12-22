@@ -6,8 +6,7 @@
  *
  * An initializer is a method of its own: its scope is the class's, with a `this` and nothing of the constructor's, and
  * it is strict as all class code. So a unit is lowered from a synthetic function without a statement (`makeUnitSynthetic`)
- * and takes the object it defines the fields of as `this`, then the property key of each field whose key the class
- * definition evaluated.
+ * and takes what `class-initializer-units.ts` says.
  *
  * - The static unit runs at the end of the class's definition (§15.7.14 step 31, `class-values.ts`).
  * - The instance unit is InitializeInstanceElements (§7.3.34). A base class's [[Construct]] runs it before the
@@ -19,56 +18,15 @@
  * (CreateDataPropertyOrThrow): no setter of the prototype chain runs.
  */
 import { ts } from "../../ts-api.js";
-import { classFields, classInitializerPlacement, type ClassPlacement } from "../../shared/class-syntax.js";
-import type { IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
+import { classFields, evaluatedKey } from "../../shared/class-syntax.js";
 import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js";
-import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import { irDynamic, type IrValueId } from "../nodes.js";
+import type { IrValueId } from "../nodes.js";
 import { elementKeyFunctionName } from "../objects/element-key.js";
-import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import { defineElement, evaluatedKey, literalNameKey } from "./class-values.js";
+import { keyName, type ClassInitializer } from "./class-initializer-units.js";
+import { defineElement, literalNameKey } from "./class-values.js";
 import { classHeritage, type FrameScope } from "./derived-constructors.js";
-
-/** Which initializer unit a body is lowered for. */
-export interface ClassInitializer {
-  readonly node: ts.ClassLikeDeclaration;
-  readonly placement: ClassPlacement;
-}
-
-/** The initializer unit `unit` is; none for a unit of any other kind. */
-export function classInitializerOf(
-  { declarationByUnitId }: Pick<IrPlanningIdentityContext, "declarationByUnitId">,
-  { id, kind }: Pick<IrUnitRecord, "id" | "kind">,
-): ClassInitializer | undefined {
-  const placement = classInitializerPlacement(kind);
-  return placement && { node: declarationByUnitId.get(id) as ts.ClassLikeDeclaration, placement };
-}
-
-const evaluatedFields = ({ node, placement }: ClassInitializer) =>
-  classFields(node, placement).filter((field) => evaluatedKey(field.name));
-
-/** An initializer unit's contract: the receiver and each evaluated key, and no result. */
-export function classInitializerContract(initializer: ClassInitializer): IrDirectCallSignature {
-  return { params: [irDynamic(), ...evaluatedFields(initializer).map(() => irDynamic())], returnType: null };
-}
-
-/** The source code an initializer unit runs. */
-export const classInitializerCode = ({ node, placement }: ClassInitializer): readonly ts.Expression[] =>
-  classFields(node, placement).flatMap(({ initializer }) => initializer ?? []);
-
-/** The scope name of an evaluated key's parameter: no identifier, so no source name reads it. */
-const keyName = (index: number) => `key.${index}`;
-
-/** The scope entries of an initializer unit's parameters ({@link classInitializerContract}), which its scope starts with. */
-export function classInitializerParameters(initializer: ClassInitializer, builder: IrFunctionBuilder) {
-  const names = ["this", ...evaluatedFields(initializer).map((_, index) => keyName(index))];
-  return names.map((name) => {
-    const value = builder.addParam(name, irDynamic());
-    return [name, { kind: "local" as const, value, type: irDynamic() }] as const;
-  });
-}
 
 /** An initializer unit's body: DefineField of each of its fields on the receiver, in order. */
 export function emitClassInitializer(

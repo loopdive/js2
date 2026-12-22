@@ -1,0 +1,60 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8336) The calling convention of a class's initializer units (`class-initializers.ts` lowers their bodies): which
+ * unit is one, the code it runs, and its parameters. They are the object the unit defines the fields of, as `this`, then
+ * the property key of each field whose key the class definition evaluated.
+ *
+ * Its contract, the entry of its lowering (`this-binding.ts`) and its body ask here, so this module imports none of
+ * the class value modules, which are built on that entry.
+ */
+import type { ts } from "../../ts-api.js";
+import {
+  classFields,
+  classInitializerPlacement,
+  evaluatedKey,
+  type ClassPlacement,
+} from "../../shared/class-syntax.js";
+import type { IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
+import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
+import type { IrFunctionBuilder } from "../builder.js";
+import { irDynamic } from "../nodes.js";
+import type { IrPlanningIdentityContext } from "../planning-identity.js";
+
+/** Which initializer unit a body is lowered for. */
+export interface ClassInitializer {
+  readonly node: ts.ClassLikeDeclaration;
+  readonly placement: ClassPlacement;
+}
+
+/** The initializer unit `unit` is; none for a unit of any other kind. */
+export function classInitializerOf(
+  { declarationByUnitId }: Pick<IrPlanningIdentityContext, "declarationByUnitId">,
+  { id, kind }: Pick<IrUnitRecord, "id" | "kind">,
+): ClassInitializer | undefined {
+  const placement = classInitializerPlacement(kind);
+  return placement && { node: declarationByUnitId.get(id) as ts.ClassLikeDeclaration, placement };
+}
+
+const evaluatedFields = ({ node, placement }: ClassInitializer) =>
+  classFields(node, placement).filter((field) => evaluatedKey(field.name));
+
+/** An initializer unit's contract: the receiver and each evaluated key, and no result. */
+export function classInitializerContract(initializer: ClassInitializer): IrDirectCallSignature {
+  return { params: [irDynamic(), ...evaluatedFields(initializer).map(() => irDynamic())], returnType: null };
+}
+
+/** The source code an initializer unit runs. */
+export const classInitializerCode = ({ node, placement }: ClassInitializer): readonly ts.Expression[] =>
+  classFields(node, placement).flatMap(({ initializer }) => initializer ?? []);
+
+/** The scope name of an evaluated key's parameter: no identifier, so no source name reads it. */
+export const keyName = (index: number) => `key.${index}`;
+
+/** The scope entries of an initializer unit's parameters ({@link classInitializerContract}), which its scope starts with. */
+export function classInitializerParameters(initializer: ClassInitializer, builder: IrFunctionBuilder) {
+  const names = ["this", ...evaluatedFields(initializer).map((_, index) => keyName(index))];
+  return names.map((name) => {
+    const value = builder.addParam(name, irDynamic());
+    return [name, { kind: "local" as const, value, type: irDynamic() }] as const;
+  });
+}

@@ -24,8 +24,14 @@ import { isMetaPropertyName, isNewTargetMeta } from "../../shared/new-target-rea
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
-import { evaluatedKey, isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
-import { classFields, isClassDefinition, isErasedField, isStaticElement } from "../../shared/class-syntax.js";
+import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
+import {
+  classFields,
+  evaluatedKey,
+  isClassDefinition,
+  isErasedField,
+  isStaticElement,
+} from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";

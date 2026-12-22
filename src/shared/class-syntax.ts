@@ -43,6 +43,18 @@ export function classFields(node: ts.ClassLikeDeclaration, placement?: ClassPlac
   );
 }
 
+/**
+ * The expression a computed key evaluates; none for a key that evaluates nothing: a name, or a computed string or
+ * numeric literal. Syntactic on purpose: `[('x')]` and `[-1]` are evaluated as any other expression.
+ */
+export function evaluatedKey(name: ts.PropertyName): ts.Expression | undefined {
+  if (!ts.isComputedPropertyName(name)) return undefined;
+  const { expression } = name;
+  const literal =
+    ts.isStringLiteral(expression) || ts.isNumericLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression);
+  return literal ? undefined : expression;
+}
+
 /** (#8336) The placement of a class's initializer unit; none for a unit of any other kind. */
 export function classInitializerPlacement(kind: IrUnitKind): ClassPlacement | undefined {
   if (kind === "class-instance-initializer") return "instance";

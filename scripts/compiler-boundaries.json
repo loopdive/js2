@@ -2395,6 +2395,14 @@
       "nextBoundary": "Frontend class values (#7840): ClassDefinitionEvaluation over the class's member units and their function objects; moves with function-declaration-values.ts."
     },
     {
+      "path": "src/ir/classes/class-initializer-units.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend calling convention of class initializer units (#8336): which unit is one, its contract and its entry parameters, with no import of the class value modules; moves with class-initializers.ts."
+    },
+    {
       "path": "src/ir/classes/class-initializers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

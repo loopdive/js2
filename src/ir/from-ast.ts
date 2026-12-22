@@ -581,7 +581,8 @@ import { derivedSuperCall, takesDerivedFrame } from "./classes/derived-construct
 import type { TopLevelThisPlan } from "./functions/this-binding.js";
 import { ordinaryElementKey } from "./objects/element-key.js";
 import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./classes/class-values.js";
-import { emitClassInitializer, type ClassInitializer } from "./classes/class-initializers.js";
+import type { ClassInitializer } from "./classes/class-initializer-units.js";
+import { emitClassInitializer } from "./classes/class-initializers.js";
 import {
   generatorHome,
   isSyncGeneratorFunction,

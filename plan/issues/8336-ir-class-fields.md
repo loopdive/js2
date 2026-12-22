@@ -98,6 +98,12 @@ by the whole `Object.defineProperty`, since the base constructor may return any 
 is the one step from a unit to its initializer, `leadingEnvironment` binds the unit's parameters with the other leading
 ones, and `makeUnitSynthetic` makes both synthetic functions.
 
+Re-check, 2026-12-22: the initializer of an erased field has no unit on this path; the inventory (`identity.ts`)
+decides that, and the module-init plan and the source-map capture ask it. The ordinary pipeline still compiles such an
+initializer, so its inventory keeps the unit. The calling convention of the initializer units is a module of its own
+(`classes/class-initializer-units.ts`) that imports none of the class value modules: with it in `class-initializers.ts`,
+the entry of every unit (`this-binding.ts`) imported the class values, which import it.
+
 Known gaps, each refused by name or with its own issue: a member's read of a shadowed `NaN` (#8453); a block's, loop's or
 `catch`'s lexical binding read from an initializer of a class expression at the top level (a member's read of one is
 refused on main too; the closure form of #8421 is the remedy for both).

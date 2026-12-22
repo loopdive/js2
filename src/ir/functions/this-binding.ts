@@ -30,7 +30,7 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
 import { irDynamic, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { demoteToLegacy, IrInvariantError } from "../outcomes.js";
-import { classInitializerParameters, type ClassInitializer } from "../classes/class-initializers.js";
+import { classInitializerParameters, type ClassInitializer } from "../classes/class-initializer-units.js";
 import { derivedFrameParameters, derivedThisRecord, derivedThisRead } from "../classes/derived-constructors.js";
 
 interface LocalThis {
