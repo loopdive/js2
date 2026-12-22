@@ -2397,11 +2397,10 @@ function checkRoadmapCarrierRule(instr: RoadmapCarrierInstr, blockId: number, ct
     case "coerce.from_externref": {
       // (#8348) The externref view a native frame holds, back to the reference: nothing else has this view.
       const from = valKindOf(typeOf, instr.value);
-      const to = instr.resultType;
       if (from !== null && from !== "externref")
         roadmapError(ctx, blockId, `coerce.from_externref operand must be externref, got ${from}`);
-      if (to && !isFrameViewed(to))
-        roadmapError(ctx, blockId, `coerce.from_externref resultType must have a frame view, got ${to.kind}`);
+      if (instr.resultType && !isFrameViewed(instr.resultType))
+        roadmapError(ctx, blockId, `coerce.from_externref to ${instr.resultType.kind}, which has no frame view`);
       return;
     }
     default: {

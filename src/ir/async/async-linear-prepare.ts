@@ -82,10 +82,11 @@ export interface SuspensionProfile<K extends IrAsyncPlan["kind"] = IrAsyncPlan["
    * scalars only (`isNativeFrameValue`), a string constant is no plan value but is rematerialized in each helper that
    * reads it ({@link inlinedPrefix}), and a value of another type whose one reader can run it moves into that reader's
    * helper ({@link fuseInstructions}); any other one crosses in its {@link fieldType}. (#8128) Every other constant is
-   * rematerialized too and also stays a plan value for the plan's own reads: a helper that reads a constant holds its definition (a RegExp literal's selector must,
-   * `regexp-literal-support.ts`). The body may be a graph of blocks, and the control instructions the frame cannot take
-   * whole are taken apart into states ({@link buildStateGraph}). An async function's plan takes none: the host lane
-   * prepares its plans, whose output this producer must not change.
+   * rematerialized too and also stays a plan value for the plan's own reads: a helper that reads a constant holds its
+   * definition (a RegExp literal's selector must, `regexp-literal-support.ts`). The body may be a graph of
+   * blocks, and the control instructions the frame cannot take whole are taken apart into states
+   * ({@link buildStateGraph}). An async function's plan takes none: the host lane prepares its plans, whose output
+   * this producer must not change.
    */
   readonly nativeFrameShapes: boolean;
   /** (#8595) The type of the frame's field for a value of `type`: `type` itself where the frame holds none such. */
