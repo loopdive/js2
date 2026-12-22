@@ -31,7 +31,7 @@ import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { evaluatesFieldKeys } from "../../shared/class-syntax.js";
 import { emitRecord, recordSlot, setRecordSlot } from "../objects/realm-record.js";
-import { runInitializer } from "./class-initializers.js";
+import { runInitializer } from "./class-initializer-units.js";
 import type { ClassValueResolver } from "./class-values.js";
 import { DERIVED_RESULT_HELPER, SUPER_CONSTRUCT_HELPER } from "../program/dynamic-realm-calls.js";
 

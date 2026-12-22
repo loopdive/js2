@@ -13,7 +13,7 @@ import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.j
 import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
 import { unwrapPromiseTypeNode } from "../async/async-static.js";
 import { classMemberContract, isClassMemberDeclaration, type ClassMemberDeclaration } from "../classes/class-values.js";
-import { classInitializerContract, classInitializerOf } from "../classes/class-initializers.js";
+import { classInitializerContract, classInitializerOf } from "../classes/class-initializer-units.js";
 import type { IrType } from "../core/types.js";
 import { typeNodeToIr } from "../from-ast.js";
 import { IrUnsupportedError } from "../outcomes.js";

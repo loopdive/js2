@@ -33,7 +33,7 @@ import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
 import { emitComputedElementKey, emitPropertyKey } from "../objects/element-key.js";
 import { emitRecord, setRecordSlot } from "../objects/realm-record.js";
-import { runInitializer } from "./class-initializers.js";
+import { runInitializer } from "./class-initializer-units.js";
 import { classHeritage, derivedConstructorContract, isDerivedConstructor } from "./derived-constructors.js";
 import { evaluatedFieldKey, evaluatedKey, evaluatesFieldKeys, isStaticElement } from "../../shared/class-syntax.js";
 
@@ -131,9 +131,8 @@ export function emitClassValue(
   if (derived)
     b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!, homes.constructor!], DYNAMIC);
   for (const member of node.members) {
-    const fieldKey = evaluatedFieldKey(member);
-    if (fieldKey && record !== undefined)
-      setRecordSlot(b, record, fieldKeySlot(node, member), emitPropertyKey(cx, fieldKey));
+    const fieldKey = record !== undefined && evaluatedFieldKey(member);
+    if (fieldKey) setRecordSlot(b, record, fieldKeySlot(node, member), emitPropertyKey(cx, fieldKey));
     if (!isClassElement(member)) continue;
     const home = homes[isStaticElement(member) ? "constructor" : "prototype"]!;
     const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";

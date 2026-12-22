@@ -322,7 +322,7 @@ function sourceMapStartupOccurrences(
         const nodes = statement.members.flatMap((member) => {
           if (ts.isClassStaticBlockDeclaration(member))
             return [{ node: member as ts.Node, kind: "class-static-block" }];
-          return ts.isPropertyDeclaration(member) && isStaticElement(member) && member.initializer
+          return ts.isPropertyDeclaration(member) && isStaticElement(member) && identity.unitIdByDeclaration.has(member)
             ? [{ node: member.initializer as ts.Node, kind: "class-static-field" }]
             : [];
         });

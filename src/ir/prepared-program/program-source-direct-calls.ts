@@ -16,7 +16,7 @@ import { irDynamic, type IrType } from "../core/types.js";
 import type { IrDirectCallSignature, IrDirectCallLoweringPlan } from "../ast-lowering-plans.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
-import { classInitializerCode, classInitializerOf } from "../classes/class-initializers.js";
+import { classInitializerCode, classInitializerOf } from "../classes/class-initializer-units.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import {
   makeIrIdentityImportedFunctionResolver,

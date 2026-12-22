@@ -49,7 +49,7 @@ import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import { sourceCallableUnit, type FunctionValueGlobal } from "../functions/function-declaration-values.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
-import { classInitializerCode, classInitializerOf } from "../classes/class-initializers.js";
+import { classInitializerCode, classInitializerOf } from "../classes/class-initializer-units.js";
 import {
   isLiteralFunctionSite,
   literalFunctionDeclaration,
