@@ -21,6 +21,11 @@ export function isoDaysInMonth(year: number, month: number): number {
   return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
 }
 
+/** ISODaysInYear. */
+export function isoDaysInYear(year: number): number {
+  return isLeapYear(year) ? 366 : 365;
+}
+
 /** IsValidISODate. */
 export function isValidISODate(date: ISODate): boolean {
   const { year, month, day } = date;

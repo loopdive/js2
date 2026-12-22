@@ -20,10 +20,10 @@ export function truncate(x: number): number {
   return x - (x % 1);
 }
 
-/** x modulo y, for a positive y: the result has the sign of y. */
+/** x modulo y, for a positive y: the result has the sign of y and is never -0. */
 export function modulo(x: number, y: number): number {
   const remainder = x % y;
-  return remainder < 0 ? remainder + y : remainder;
+  return remainder < 0 ? remainder + y : remainder + 0;
 }
 
 /** floor, for a finite number. */

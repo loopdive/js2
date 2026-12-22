@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest";
 import { roundISODateTime } from "../src/stdlib/temporal/iso-date-time.js";
 import { isoDateTimeToString, AUTO_PRECISION } from "../src/stdlib/temporal/iso-format.js";
 import type { RoundingMode } from "../src/stdlib/temporal/rounding.js";
-import { MIDNIGHT } from "../src/stdlib/temporal/time-record.js";
-import type { TimeUnit } from "../src/stdlib/temporal/units.js";
+import { MIDNIGHT, balanceTime } from "../src/stdlib/temporal/time-record.js";
+import { NANOSECONDS_PER_DAY, type TimeUnit } from "../src/stdlib/temporal/units.js";
 import { ZonedDateTime } from "../src/stdlib/temporal/zoned-date-time.js";
 
 describe("a rounded date and time", () => {
@@ -43,5 +43,11 @@ describe("ZonedDateTime.prototype.round at the limits", () => {
     const zoned = new ZonedDateTime(first, "-01:00");
     expect(zoned.round("nanosecond").epochNanoseconds).toBe(first);
     expect(() => zoned.round("microsecond")).toThrow(RangeError);
+  });
+});
+
+describe("a balanced time", () => {
+  it("has no negative zero at the end of a day before 1970", () => {
+    expect(balanceTime(-NANOSECONDS_PER_DAY)).toEqual(MIDNIGHT);
   });
 });

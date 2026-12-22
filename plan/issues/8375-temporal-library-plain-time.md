@@ -154,6 +154,9 @@ when the BigInt pull requests land. PR 8488 was not tried.
   - a Symbol: `BigInt(Symbol())` traps where it must throw a TypeError.
   - a function: `o[k]` with `k = "valueOf"` traps for a function. The specification throws a SyntaxError.
 - `Object.prototype.toString.call(value)` traps on an object with `Symbol.toStringTag` (#8376).
+- Until #8527, `balanceTime` gives a time record with -0 nanoseconds for a whole number of days before 0. A program does not
+  see it here: `Temporal.PlainTime` turns -0 into 0 when it creates the object. The getters of `Temporal.ZonedDateTime` read
+  the record itself, so #8527 has the fix.
 
 ## What the mechanism of #8373 has to provide
 

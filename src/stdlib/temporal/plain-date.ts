@@ -36,6 +36,7 @@ import {
   isoDayOfWeek,
   isoDayOfYear,
   isoDaysInMonth,
+  isoDaysInYear,
   isoWeekOfYear,
   requireISODateWithinLimits,
 } from "./iso-calendar.js";
@@ -217,7 +218,7 @@ export class PlainDate {
   }
 
   get daysInYear(): number {
-    return isLeapYear(requireISOPlainDate(this).year) ? 366 : 365;
+    return isoDaysInYear(requireISOPlainDate(this).year);
   }
 
   get monthsInYear(): number {

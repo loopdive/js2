@@ -7,20 +7,21 @@ import {
   toIntegerWithTruncation,
   toPositiveIntegerWithTruncation,
   toPrimitive,
+  valueOr,
 } from "./abstract-ops.js";
 import { requireISOCalendar } from "./calendar-id.js";
 import { type ISODate, regulateISODate, requireISODateWithinLimits } from "./iso-calendar.js";
+import type { ISODateTime } from "./iso-date-time.js";
 import { parseDateTimeUTCOffset } from "./iso-time-parse.js";
 import type { Overflow } from "./options.js";
 import { isDigitCode } from "./text-cursor.js";
+import { type TimeRecord, regulateTime } from "./time-record.js";
 import { toTemporalTimeZoneIdentifier } from "./time-zone.js";
 
-/** A Calendar Fields Record. An absent field is undefined. */
-export interface CalendarFields {
-  readonly day?: number;
-  readonly month?: number;
+/** A Calendar Fields Record. An absent field is undefined, and the offset is in nanoseconds. */
+export interface CalendarFields extends Partial<ISODate>, Partial<TimeRecord> {
   readonly monthCode?: string;
-  readonly year?: number;
+  readonly offset?: number;
   readonly timeZone?: string;
 }
 
@@ -115,4 +116,22 @@ export function calendarDateFromFields(calendar: string, fields: CalendarFields,
   if (year === undefined) throw new TypeError("year is required");
   if (day === undefined) throw new TypeError("day is required");
   return requireISODateWithinLimits(regulateISODate({ year, month: resolveMonth(fields), day }, overflow));
+}
+
+/** InterpretTemporalDateTimeFields. An absent part of the time is 0. */
+export function interpretTemporalDateTimeFields(
+  calendar: string,
+  fields: CalendarFields,
+  overflow: Overflow,
+): ISODateTime {
+  const isoDate = calendarDateFromFields(calendar, fields, overflow);
+  const time = {
+    hour: valueOr(fields.hour, 0),
+    minute: valueOr(fields.minute, 0),
+    second: valueOr(fields.second, 0),
+    millisecond: valueOr(fields.millisecond, 0),
+    microsecond: valueOr(fields.microsecond, 0),
+    nanosecond: valueOr(fields.nanosecond, 0),
+  };
+  return { isoDate, time: regulateTime(time, overflow) };
 }
