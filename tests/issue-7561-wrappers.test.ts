@@ -223,12 +223,9 @@ describe("#7561 — what the slice leaves out refuses by name or aborts", () => 
     expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);
   });
 
-  // Descriptor writes and descriptor maps still need their exotic operations.
+  // A descriptor write still needs its exotic operation.
   const CHECK = `function check(f) { try { f(); } catch (e) { return "caught"; } return "none"; }\n`;
-  it.each([
-    ["an index definition", 'Object.defineProperty(new String("ab"), "0", {value: "x"});'],
-    ["a String wrapper as a properties map", 'Object.defineProperties({}, new String("ab"));'],
-  ])(
+  it.each([["an index definition", 'Object.defineProperty(new String("ab"), "0", {value: "x"});']])(
     "aborts %s",
     (_label, statement) =>
       abortsAtRunTime(`${CHECK}var out = check(function () { ${statement} });${CALLS}`, runnerOptions()),

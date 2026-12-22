@@ -112,6 +112,31 @@ export function ifEmpty(then: Instr[], otherwise: Instr[] = []): Instr {
   return { op: "if", blockType: { kind: "empty" }, then, else: otherwise };
 }
 
+/** (#8332) `if (cond) { then } else { otherwise }` over the i32 on the stack, each arm leaving an i32. */
+export function i32If(then: Instr[], otherwise: Instr[]): Instr {
+  return { op: "if", blockType: { kind: "val", type: { kind: "i32" } }, then, else: otherwise };
+}
+
+/** (#8332) An i32 local's definition. */
+export const i32Local = (name: string): LocalDef => ({ name, type: { kind: "i32" } });
+/** `local += by`. */
+export const increment = (local: number, by = 1): Instr[] => [
+  localGet(local),
+  i32Const(by),
+  { op: "i32.add" },
+  localSet(local),
+];
+/** `local === value`, an i32 truth value. */
+export const equals = (local: number, value: number): Instr[] => [localGet(local), i32Const(value), { op: "i32.eq" }];
+/** The bits of the i32 local from `shift` up that `mask` keeps. */
+export const shifted = (local: number, shift: number, mask: number): Instr[] => [
+  localGet(local),
+  i32Const(shift),
+  { op: "i32.shr_u" },
+  i32Const(mask),
+  { op: "i32.and" },
+];
+
 /**
  * The canonical `block { loop { body } }`: in `body`, `br 1` leaves the loop and `br 0` repeats it. One copy for the
  * native runtime bodies and (#3269) the codegen loop drivers (`codegen/statements/shared.ts` re-exports it).
