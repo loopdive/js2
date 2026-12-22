@@ -3566,7 +3566,10 @@
     {
       "path": "src/checker/program-type-checker.ts",
       "state": "unmigrated",
-      "layer": "frontend-ts"
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8526",
+      "nextBoundary": "Import the static TypeScript namespace of src/frontend/typescript.ts with the other checker modules; importing it alone makes a new two-way directory pair of value imports."
     },
     {
       "path": "src/checker/ts5-trace.ts",
