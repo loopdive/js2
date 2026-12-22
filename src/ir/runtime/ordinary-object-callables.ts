@@ -199,6 +199,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.proxy-create": declaration("js.object.proxy-create", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.proxy-target": declaration("js.object.proxy-target", [EXTERNAL], [EXTERNAL]),
   "js.object.proxy-handler": declaration("js.object.proxy-handler", [EXTERNAL], [EXTERNAL]),
+  "js.object.create-linked": declaration("js.object.create-linked", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.proxy-link": declaration("js.object.proxy-link", [EXTERNAL], [EXTERNAL]),
   // (#8071) A promise (§27.2.6): a new pending one, its state (-1 for any other value), its result, its settlement
   // (answering the reactions it held), a reaction's append and an [[AlreadyResolved]] record's claim, (#8091) a record's
   // element write; and the realm's job queue: a job's append and the queued jobs taken whole (null for none).

@@ -5,6 +5,7 @@
  */
 import {
   buildIsProxyDefinition,
+  buildCreateLinkedDefinition,
   buildProxyCreateDefinition,
   buildProxySlotDefinition,
   createProxyCarrierType,
@@ -32,7 +33,7 @@ function carrier({ proxies }: ProxyDependencies, tx: PhysicalModuleReservations)
   return tx.physicalIndex(proxies);
 }
 
-/** The rows of `js.object.is-proxy` and `js.object.proxy-*`. */
+/** The rows of `js.object.is-proxy`, `js.object.proxy-*` and `js.object.create-linked`. */
 export const PROXY_ROWS = {
   "js.object.is-proxy": {
     signature: { params: [EXT], results: [I32] },
@@ -49,5 +50,13 @@ export const PROXY_ROWS = {
   "js.object.proxy-handler": {
     signature: { params: [EXT], results: [EXT] },
     body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxySlotDefinition(carrier(d, tx), "handler"),
+  },
+  "js.object.create-linked": {
+    signature: { params: [EXT, EXT, EXT], results: [EXT] },
+    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildCreateLinkedDefinition(carrier(d, tx)),
+  },
+  "js.object.proxy-link": {
+    signature: { params: [EXT], results: [EXT] },
+    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxySlotDefinition(carrier(d, tx), "link"),
   },
 } as const;

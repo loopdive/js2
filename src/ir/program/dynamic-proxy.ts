@@ -26,7 +26,7 @@ import {
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
 import { descriptorFlag, ownDescriptor, unlessDescriptorFlag, whereSetFalse } from "./dynamic-descriptor-objects.js";
-import { ordinarySet } from "./dynamic-ordinary-set.js";
+import { ordinarySet, setOnOther } from "./dynamic-ordinary-set.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import {
   computedMemberAccess,
@@ -143,7 +143,39 @@ interface InternalMethod {
   readonly before?: readonly IrInstr[];
   /** The internal method of the target (no proxy). */
   readonly forward: (target: IrValueId) => Arm;
+  /**
+   * (#8596) Where the method looks at the prototype: its steps on an object whose prototype is a proxy
+   * (`proxy-realm-bodies.ts`), by the object that holds its own properties and its prototype.
+   */
+  readonly linked?: (own: IrValueId, prototype: IrValueId) => Arm;
 }
+
+/** `linked` of the prototype of `proxy` where it is an object with a proxy as its prototype, else `unlinked`. */
+function byLink(
+  b: ObjectStaticBuilders,
+  proxy: IrValueId,
+  linked: (prototype: IrValueId) => Arm,
+  unlinked: Arm,
+  resultType: IrType,
+): Arm {
+  return (r) => {
+    const [link, none] = [b.fresh(), b.fresh()];
+    b.kinds.learn(link, ["proxy"]);
+    return [
+      realmCall("js.object.proxy-link", [proxy], link),
+      { kind: "unary", op: "ref.is_null", rand: link, result: none, resultType: BOOLEAN },
+      b.branch(none, unlinked, linked(link), r, resultType),
+    ];
+  };
+}
+
+/** `held` where `own` (an object without a prototype) holds `key`, else `inherited`. */
+const ownOr =
+  (b: ObjectStaticBuilders, own: IrValueId, key: IrValueId, held: Arm, inherited: Arm, resultType: IrType): Arm =>
+  (r) => {
+    const has = b.fresh();
+    return [realmCall("js.object.has", [own, key], has), b.branch(has, held, inherited, r, resultType)];
+  };
 
 /** A {@link forwardingWalk}: its instructions, the object it reached and the slot of the trap it found. */
 interface ForwardingWalk {
@@ -168,13 +200,13 @@ function slotValue(b: ObjectStaticBuilders, slot: number, kinds: readonly Carrie
 /**
  * §10.5.1-10.5.10 steps 1-7 over a chain of proxies: from `proxy`, a proxy whose handler's trap `name`
  * (GetMethod(handler, trap)) is `undefined` or `null` forwards to its target (steps 6-7: the target's own internal
- * method, which may be a proxy's). The walk ends at a proxy whose trap is defined, kept in the slot `found`, or at a
- * target that is no proxy: `reached`.
+ * method, which may be a proxy's). The walk ends at a proxy whose trap is defined, kept in the slot `found`, at a
+ * target that is no proxy, or (`linked`) at an object whose prototype is a proxy: `reached`.
  */
 function forwardingWalk(
   b: ObjectStaticBuilders,
   instr: IrInstr,
-  name: InternalMethod["trap"],
+  { trap: name, linked }: InternalMethod,
   proxy: IrValueId,
 ): ForwardingWalk {
   const objects = objectKinds(b.admitted);
@@ -208,7 +240,15 @@ function forwardingWalk(
       ...b.kindTest(instr, "proxy", visited.value, is, BOOLEAN),
       b.branch(
         is,
-        (s) => forwards(visited.value, s),
+        linked === undefined
+          ? (s) => forwards(visited.value, s)
+          : byLink(
+              b,
+              visited.value,
+              () => (s) => [booleanConst(false, s)],
+              (s) => forwards(visited.value, s),
+              BOOLEAN,
+            ),
         (s) => [booleanConst(false, s)],
         proceed,
         BOOLEAN,
@@ -230,7 +270,7 @@ function forwardingWalk(
 export function internalMethod(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, method: InternalMethod): Arm {
   const { trap: name, resultType } = method;
   const objects = objectKinds(b.admitted);
-  const chain = forwardingWalk(b, instr, name, proxy);
+  const chain = forwardingWalk(b, instr, method, proxy);
   const trapped =
     (reached: IrValueId): Arm =>
     (r) => {
@@ -275,10 +315,22 @@ export function internalMethod(b: ObjectStaticBuilders, instr: IrInstr, proxy: I
         ...b.kindChain(instr, trap.value, r, call, b.kinds.kindsOf(trap.value), resultType),
       ];
     };
+  const { linked } = method;
+  const atProxy = (reached: IrValueId): Arm => {
+    if (linked === undefined) return trapped(reached);
+    const onLinked =
+      (prototype: IrValueId): Arm =>
+      (r) => {
+        const own = b.fresh();
+        b.kinds.learn(own, ["object"]);
+        return [realmCall("js.object.proxy-target", [reached], own), ...linked(own, prototype)(r)];
+      };
+    return byLink(b, reached, onLinked, trapped(reached), resultType);
+  };
   return (r) => [
     ...(method.before ?? []),
     ...chain.instrs,
-    ...byProxy(b, instr, chain.reached, trapped, method.forward, resultType)(r),
+    ...byProxy(b, instr, chain.reached, atProxy, method.forward, resultType)(r),
   ];
 }
 
@@ -455,6 +507,15 @@ const proxyHas = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, key
         r,
       ),
     forward: (target) => (r) => hasProperty(b, instr, target, key, r),
+    linked: (own, prototype) =>
+      ownOr(
+        b,
+        own,
+        key,
+        (r) => [booleanConst(true, r)],
+        (r) => [objectOperation(b, "has", [prototype, key], r)],
+        BOOLEAN,
+      ),
   });
 
 /** `answer`, then `ok` where it is true, else the TypeError a strict write or delete throws for `trap`'s `false`. */
@@ -499,6 +560,15 @@ const proxyGet = (
     ],
     forward: (target) => (r) =>
       computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "read", receiver } }, r),
+    linked: (own, prototype) =>
+      ownOr(
+        b,
+        own,
+        key,
+        (r) => [realmCall("js.object.get", [own, key, receiver], r)],
+        (r) => [objectOperation(b, "get", [prototype, key, receiver], r)],
+        CARRIER,
+      ),
   });
 
 /** §10.5.9 [[Set]](key, value, receiver) of `proxy`, a Boolean. */
@@ -532,6 +602,7 @@ const proxySet = (
         { instr, recv: target, key, mode: { kind: "write", value, failure: "answer", receiver } },
         r,
       ),
+    linked: (own, prototype) => setOnOther(b, instr, [own, key, value, receiver], (r) => [carried(prototype, r)]),
   });
 
 /** §10.5.10 [[Delete]](key) of `proxy`, a Boolean. */
@@ -681,6 +752,7 @@ const getPrototypeOf: ObjectTrapMethods["getPrototypeOf"] = (b, instr) => ({
       CARRIER,
     ),
   forward: (target) => (r) => [realmCall("js.object.get-prototype-of", [target], r)],
+  linked: (_own, prototype) => (r) => [carried(prototype, r)],
 });
 
 /** §10.5.3 [[IsExtensible]]: ToBoolean of the trap's answer, which must be the target's own. */
