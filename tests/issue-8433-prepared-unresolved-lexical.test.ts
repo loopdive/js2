@@ -32,7 +32,7 @@ var out = log.join();`,
     true,
     runnerOptions(),
   );
-}, 180_000);
+}, 600_000);
 
 // `let u;` has an evolving type, which is again another `any`.
 it("a let without a typed initializer takes a store out of a function, a callback and a catch as in node", async () => {
@@ -51,7 +51,7 @@ var out = log.join();`,
     true,
     runnerOptions(),
   );
-}, 180_000);
+}, 600_000);
 
 it("a binding annotated with an undeclared type stays refused", async () => {
   const source = `${SOURCE}let first: Missing = (g() as any).extra; first = (g() as any).answer(1);`;

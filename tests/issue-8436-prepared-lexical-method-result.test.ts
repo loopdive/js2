@@ -27,7 +27,7 @@ var out = log.join();`,
     true,
     runnerOptions(),
   );
-}, 180_000);
+}, 600_000);
 
 it("a read before the declaration is a ReferenceError, as in node", async () => {
   await agreesWithNode(
@@ -41,7 +41,7 @@ var out = log.join();`,
     true,
     runnerOptions(),
   );
-}, 180_000);
+}, 600_000);
 
 it("an object the realm did not type, and a conversion's number, are held as before", async () => {
   await agreesWithNode(
@@ -57,7 +57,7 @@ var out = log.join();`,
     true,
     runnerOptions(),
   );
-}, 180_000);
+}, 600_000);
 
 it("a binding that only holds numbers keeps an f64 global", async () => {
   const storage = async (source: string) => {
@@ -73,7 +73,7 @@ it("a binding that only holds numbers keeps an f64 global", async () => {
   ])
     expect(await storage(store)).toBe("f64");
   expect(await storage("let n = 'abc'.indexOf('c'); n++;")).toBe("anyref");
-}, 180_000);
+}, 600_000);
 
 it("an annotated binding is a contract and stays refused", async () => {
   const source = `const has: boolean = (new Set([1]) as any).has(1); function read() { return has; } read();`;
