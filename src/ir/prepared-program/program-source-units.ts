@@ -299,7 +299,7 @@ function lowerUnitOnce(
     preparedAsyncAwaitSite: (awaitExpression) => {
       const resultType = checkerScalar(input.checker, awaitExpression);
       const operand = awaitExpression.expression;
-      const operandType = ts.isOptionalChain(operand)
+      const operandType = dynamicContracts.lowersDynamic(operand)
         ? irDynamic()
         : (checkerScalar(input.checker, operand) ?? irVal({ kind: "externref" }));
       return resultType ? { resultType, operandType } : null;

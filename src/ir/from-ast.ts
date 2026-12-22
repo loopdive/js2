@@ -7523,6 +7523,9 @@ function lowerPreparedObjectCreateNull(expr: ts.CallExpression, cx: LowerCtx): I
 function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = false): IrValueId | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerCall(expr, cx, statementPosition));
+  // (#8587) A discarded call enters here directly. It may continue a chain without a `?.` of its own (`o?.f()();`).
+  const chain = lowerPreparedOptionalChain(expr, cx);
+  if (chain !== undefined) return chain;
   const ownPropertyMethod = admittedOwnPropertyCallMethod(expr);
   if (ownPropertyMethod !== undefined) return lowerOwnPropertyMethodCall(expr, ownPropertyMethod, cx);
   if (cx.resolver?.preparedObjectCreateCall?.(expr) === "null") return lowerPreparedObjectCreateNull(expr, cx);
@@ -7530,15 +7533,9 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
     makePromiseDelayLoweringHost(cx),
   );
   if (promiseDelay !== undefined) return promiseDelay;
-  // (#8587) A discarded `fn?.()` enters here directly. The ordinary pipeline leaves optional calls to legacy.
+  // The ordinary pipeline leaves optional calls to legacy.
   if (expr.questionDotToken)
-    return (
-      lowerPreparedOptionalChain(expr, cx) ??
-      demoteToLegacy(
-        "call-resolution-unsupported",
-        `ir/from-ast: optional call (?.()) not in slice 11 (${cx.funcName})`,
-      )
-    );
+    demoteToLegacy("call-resolution-unsupported", `ir/from-ast: optional call (?.()) not in slice 11 (${cx.funcName})`);
   const globalEval = exactGlobalEvalStatement(expr);
   if (globalEval && cx.resolver?.globalEvalTarget) {
     const target = cx.resolver.globalEvalTarget(expr);
@@ -15333,10 +15330,8 @@ function lowerNullish(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): Ir
   const cond = cx.builder.emitRefIsNull(lhs);
 
   // then-arm (lhs IS null/undefined) → evaluate and yield rhs.
-  const skippedScope = new Map(cx.scope);
-  const rhsCx: LowerCtx = { ...cx, scope: new Map(skippedScope) };
   let thenValue!: IrValueId;
-  const thenBody = cx.builder.collectBodyInstrs(() => {
+  const thenBody = lowerSkippableBody(cx, (rhsCx) => {
     thenValue = lowerExpr(expr.right, rhsCx, resultType);
   });
   const rhsType = cx.builder.typeOf(thenValue);
@@ -15346,7 +15341,6 @@ function lowerNullish(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): Ir
       `ir/from-ast: '??' arm type mismatch (lhs ${describeIrType(resultType)} vs rhs ${describeIrType(rhsType)}) is not supported in IR (${cx.funcName})`,
     );
   }
-  joinScopeStringEncodingFacts(cx.scope, [rhsCx.scope, skippedScope]);
 
   // else-arm (lhs is non-null) → yield `lhs` directly. The lowerer records
   // `elseValue` as a cross-block use (lower.ts:479 `recordUse(elseValue, -1)`)

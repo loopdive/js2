@@ -72,12 +72,54 @@ var out = [log, rest(undefined), fails(rest, {}), fails(broken, undefined), assi
 );
 
 it(
+  "a discarded chain is skipped as a whole when it ends in a link without a `?.` of its own",
+  async () =>
+    agrees(`
+var log = "", none = null;
+var o = { f: function () { log += "f"; return function () { log += "i"; }; }, n: function () { log += "N"; },
+  a: { n: function () { log += this === o.a ? "n" : "?"; }, list: [function () { log += "l"; }] } };
+function calls(o) { o?.f()(); o?.["n"](); o?.a["n"](); o?.a.list[0](); o?.f()(log += "x"); return "end"; }
+function called(f) { f?.()(); return "end"; }
+function nested(o) { for (var i = 0; i < 2; i++, o?.f()()) { if (i) o?.f()(); else o?.a["n"](); } (() => { o?.f()(); })(); }
+function parenthesized(o) { try { (o?.f())(); return "no error"; } catch (e) { return e instanceof TypeError ? "TypeError" : "other"; } }
+none?.f()(); none?.a["n"]();
+var skipped = [calls(null), calls(undefined), called(null), nested(null), log].join();
+calls(o); called(o.f); nested(o); o?.f()(); o?.["n"]();
+var out = [skipped, log, parenthesized(null)].join("|");`),
+  SLOW,
+);
+
+it(
   "an optional call of a parenthesized chain and `delete` of a chain are refused by name",
   async () => {
     expect(await refusal(`function f(o) { return (o?.g)?.(2); } f(null);`)).toContain(
       "optional call of a parenthesized optional chain",
     );
-    expect(await refusal(`function f(o) { return delete o?.a; } f(null);`)).toContain("delete");
+    for (const chain of ["o?.a", "o?.a.b", "o?.[0][0]", "(o?.a.b)", "o?.a[o = 1]"])
+      expect(await refusal(`function f(o) { return delete ${chain}; } f(null);`), chain).toContain("delete");
+  },
+  SLOW,
+);
+
+it(
+  "`delete` of a member of a parenthesized chain is a plain delete",
+  async () =>
+    agrees(`
+function f(o) { try { return String(delete (o?.a).b); } catch (e) { return e instanceof TypeError ? "TypeError" : "other"; } }
+var out = [f(null), f({ a: { b: 1 } })].join("|");`),
+  SLOW,
+);
+
+it(
+  "an awaited operand that holds a chain is refused by name, not by an invariant",
+  async () => {
+    for (const operand of ["p?.x", "(p?.x)", "s?.length + 1", "(s ? p?.x : 1)", "local"])
+      expect(
+        await refusal(
+          `var r = 0; async function f() { const p = { x: 3 }, s = "abc", local = p?.x; r = await ${operand}; } f();`,
+        ),
+        operand,
+      ).not.toContain("contradicts its semantic type");
   },
   SLOW,
 );

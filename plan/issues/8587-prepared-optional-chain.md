@@ -47,10 +47,11 @@ So a chain is lowered as one expression: its links in evaluation order, and ever
 | ------------------------------------------------- | ------------------------------------------------------------------------------- |
 | `src/ir/control-flow/optional-chain.ts` (new)     | the links of a chain and their lowering, next to `logical-select.ts`            |
 | `src/ir/functions/function-object-lowering.ts`    | the dynamic member read becomes `dynamicMemberRead`, shared with the chain      |
-| `src/ir/from-ast.ts`                              | asks the module; `lowerSkippableBody` is taken out of `lowerShortCircuit`       |
+| `src/ir/from-ast.ts`                              | asks the module; `lowerSkippableBody` is taken out of the two `??` lowerings    |
 | `src/ir/functions/function-declaration-values.ts` | the `f` of `f?.()` is a read of the function's value                            |
 | `src/ir/dynamic/source-dynamic-provenance.ts`     | a chain is a dynamic value                                                      |
-| `src/ir/prepared-program/program-source-units.ts` | an awaited chain is a dynamic operand                                           |
+| `src/ir/prepared-program/program-source-units.ts` | an awaited operand that holds a chain is dynamic (`lowersDynamic`)              |
+| `src/ir/objects/delete-lowering.ts`               | refuses every link of a chain, not only the one after `?.`                      |
 
 ### Acceptance
 
@@ -74,7 +75,7 @@ Tests: `tests/issue-8587-prepared-optional-chain.test.ts`.
 ## Not covered
 
 - `(o?.g)()` and `(o?.g)?.()`: the call takes its `this` from inside the parenthesized chain. Refused.
-- `delete o?.a`, `super.g?.()`, `eval?.()`: refused, as without the chain or by their own rules.
+- `delete` of any link of a chain (`delete o?.a`, `delete o?.a.b`), `super.g?.()`, `eval?.()`: refused, as without the chain or by their own rules.
 - `o?.#p`: refused by the chain. Today the class is refused first; the check matters once private names compile.
 - `a?.g()` in a class defined after the function that names it (#7842), and `(0)?.constructor` (reads of
   `Number.prototype`): the refusals of those reads without a chain.
@@ -82,4 +83,22 @@ Tests: `tests/issue-8587-prepared-optional-chain.test.ts`.
 - `await Promise.resolve(1)` in an async function ends the compile with "prepared await operand contradicts its semantic
   type". It does so on the base without a chain. `optional-chain-async-square-brackets.js` and
   `optional-chain-async-optional-chain-square-brackets.js` now get that far.
-- The ordinary pipeline is unchanged.
+- The ordinary pipeline lowers no chain here; it leaves `delete o?.a.b` to legacy.
+- Size: a chain on a typed string is lowered over dynamic values. Two programs that compiled on the base with a typed
+  read grew: `n = n + s?.length` in a function from 214 B to 43,380 B, the same read as a loop bound from 239 B to
+  25,729 B (review probes, 2026-12-22). Keeping them typed needs one rule for "never nullish" that the lowering (the
+  value's IR type) and the provenance (the checker's type, which JavaScript does not hold to) both follow.
+
+## Review
+
+An adversarial review of 2026-12-22 found these. Findings 1 and 2 have one cause: code asked for `questionDotToken`,
+which only the link after `?.` has, where it meant `ts.isOptionalChain`.
+
+1. A discarded chain that ends in a plain call was not skipped (`o?.f()();` with `o` null threw), and `o?.["n"]();`
+   aborted. Fixed: `lowerCall` asks for a chain before anything else.
+2. `delete o?.y.z` with `o` null threw, and `delete o?.y[k]` evaluated the key. Fixed: refused, as `delete o?.y` is.
+3. `await (p?.x)` and `await (s?.length + 1)` ended in the compiler error above. Fixed: the awaited operand's type comes
+   from the provenance; both are refused by name again.
+4. `lowerNullish` kept its own copy of `lowerSkippableBody`. Folded.
+5. The tests had no discarded chain with a plain last call and no `delete` below the first link. Added.
+6. The comment in `lowerCall` named only `fn?.()`. Corrected.
