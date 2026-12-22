@@ -150,7 +150,14 @@ function emitPreparedIntrinsic<S>(
     emitComposite(instr.provider.operation, out);
     return;
   }
-  emitter.emitCall(resolver.resolveFunc(instr.provider.target), out);
+  const handle = resolver.resolveFunc(instr.provider.target);
+  if (instr.id === "js.value.to_boolean" && resolver.truthProfileUnit !== undefined && Array.isArray(out))
+    (out as LoweredInstr[]).push({
+      op: "call",
+      funcIdx: handle,
+      truthProfile: { unitId: resolver.truthProfileUnit, value: instr.args[0]! },
+    });
+  else emitter.emitCall(handle, out);
 }
 
 /**
@@ -221,31 +228,8 @@ export function projectIrFunctionSignatureWithConverter<S, Slot>(
   };
 }
 
-/**
- * (#3526 F1-S4) The one authority for a `gen.*` instruction's callable.
- *
- * `attachIrGeneratorSupport` attaches `provider` UNCONDITIONALLY for all four
- * `gen.*` kinds on every generator function, before Phase 3, on the single
- * production lowering path — so a missing attachment is a preparation defect,
- * not a lowering case. The retired `?? irRuntimeFuncRef(<spelling>)` fallbacks
- * re-decided the symbol locally, which is the second authority this family of
- * slices exists to remove (F1-S3 made exactly this argument for `boxProvider`
- * and its totality proof covers all four `provider` fields). Failing closed
- * demotes one owner; the fallback silently produced a body instead.
- */
-function requirePreparedGeneratorProvider(provider: IrFuncRef | undefined, kind: string, funcName: string): IrFuncRef {
-  if (!provider) {
-    throw new Error(`ir/lower: ${kind} has no prepared runtime provider (${funcName})`);
-  }
-  return provider;
-}
-
-/**
- * (#3526 F2-S1) The string family's twin of the guard above — same argument,
- * same failure mode. `forof.string` was the LAST string-op `??` lane fallback
- * in this file; the `extern.*` quartet below belongs to family 6.
- */
-function requirePreparedStringProvider(provider: IrFuncRef | undefined, kind: string, funcName: string): IrFuncRef {
+// Generator and string providers are frozen during preparation. Missing bindings must fail closed.
+function requirePreparedProvider(provider: IrFuncRef | undefined, kind: string, funcName: string): IrFuncRef {
   if (!provider) {
     throw new Error(`ir/lower: ${kind} has no prepared runtime provider (${funcName})`);
   }
@@ -2580,7 +2564,7 @@ export function lowerIrFunctionBody<S, Slot>(
         void typeOf(instr.value);
         // #2951 — prefer the sealed provider so lowering consumes exactly the
         // callable prepared-component dependency discovery proved.
-        const fnIdx = resolver.resolveFunc(requirePreparedGeneratorProvider(instr.provider, "gen.push", func.name));
+        const fnIdx = resolver.resolveFunc(requirePreparedProvider(instr.provider, "gen.push", func.name));
         // Stack: buffer, value → (void); call __gen_push_*.
         emitter.pushRaw(out, {
           op: "local.get",
@@ -2598,7 +2582,7 @@ export function lowerIrFunctionBody<S, Slot>(
         if (func.generatorBufferSlot === undefined) {
           throw new Error(`ir/lower: gen.epilogue requires func.generatorBufferSlot (${func.name})`);
         }
-        const fnIdx = resolver.resolveFunc(requirePreparedGeneratorProvider(instr.provider, "gen.epilogue", func.name));
+        const fnIdx = resolver.resolveFunc(requirePreparedProvider(instr.provider, "gen.epilogue", func.name));
         emitter.pushRaw(out, {
           op: "local.get",
           index: slotWasmIdx(func.generatorBufferSlot),
@@ -2618,9 +2602,7 @@ export function lowerIrFunctionBody<S, Slot>(
         if (func.generatorBufferSlot === undefined) {
           throw new Error(`ir/lower: gen.yieldStar requires func.generatorBufferSlot (${func.name})`);
         }
-        const fnIdx = resolver.resolveFunc(
-          requirePreparedGeneratorProvider(instr.provider, "gen.yieldStar", func.name),
-        );
+        const fnIdx = resolver.resolveFunc(requirePreparedProvider(instr.provider, "gen.yieldStar", func.name));
         emitter.pushRaw(out, {
           op: "local.get",
           index: slotWasmIdx(func.generatorBufferSlot),
@@ -2647,9 +2629,7 @@ export function lowerIrFunctionBody<S, Slot>(
         if (func.generatorBufferSlot === undefined) {
           throw new Error(`ir/lower: gen.setReturn requires func.generatorBufferSlot (${func.name})`);
         }
-        const setReturnIdx = resolver.resolveFunc(
-          requirePreparedGeneratorProvider(instr.provider, "gen.setReturn", func.name),
-        );
+        const setReturnIdx = resolver.resolveFunc(requirePreparedProvider(instr.provider, "gen.setReturn", func.name));
         const valueT = asVal(typeOf(instr.value));
         // (#3526 F1-S3) The boxing callable has ONE authority — the frozen
         // runtime manifest, attached by `attachIrGeneratorSupport`. There is no
@@ -3078,9 +3058,7 @@ export function lowerIrFunctionBody<S, Slot>(
         // (`backend/legality.ts`), so it demotes at the lowering boundary. The
         // retired `?? irIntrinsicFuncRef(...)` fallback was therefore dead, and
         // a missing attachment must demote ONE owner, not silently mint a body.
-        const charAtIdx = resolver.resolveFunc(
-          requirePreparedStringProvider(instr.provider, "forof.string", func.name),
-        );
+        const charAtIdx = resolver.resolveFunc(requirePreparedProvider(instr.provider, "forof.string", func.name));
         // The AnyString struct's `len` field is at index 0 (matches
         // `nativeStringType` in src/codegen/native-strings.ts).
         // We recover the typeIdx from the SSA value's IrType — must be

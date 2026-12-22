@@ -3,6 +3,7 @@
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
+import { testEachKey } from "./builtin-function-property-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { buildExactObjectKeyMatch, buildObjectHintedIndex } from "./object-key-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
@@ -50,6 +51,66 @@ const ownFlags = (d: BuiltinFunctionPrototypeOperands, entry: number, writable: 
   { op: "i32.ne" },
   { op: "br_if", depth },
 ];
+
+/** Resolve only existing data. The ordinary access owns every miss,
+ * including realm-wide excluded names and a data payload of JS null. */
+export function buildOrdinaryOwnDataRead(
+  d: BuiltinFunctionPrototypeOperands,
+  string: number,
+  excluded: ReadonlyMap<number, readonly (readonly NeutralInstr[])[]>,
+): { locals: LocalDef[]; body: NeutralInstr[] } {
+  const [owner, scratch, entry, length] = [2, 3, 4, 5];
+  return {
+    locals: [
+      { name: "owner", type: nullable(d.objectTypeIdx) },
+      { name: "scratch", type: { kind: "anyref" } },
+      { name: "entry", type: nullable(d.entryTypeIdx) },
+      ...(excluded.size ? [{ name: "length", type: { kind: "i32" } as const }] : []),
+    ],
+    body: [
+      {
+        op: "block",
+        blockType: empty,
+        body: [
+          ...admitOrdinaryReceiver(d, owner, scratch),
+          get(1),
+          { op: "value.to_object" },
+          tee(scratch),
+          { op: "object.is", type: string },
+          { op: "i32.eqz" },
+          miss,
+          ...(excluded.size
+            ? ([
+                get(scratch),
+                { op: "object.as", type: string },
+                { op: "record.get", type: string, field: 0 },
+                set(length),
+                ...[...excluded].flatMap(([width, keys]): NeutralInstr[] => [
+                  get(length),
+                  i32(width),
+                  { op: "i32.eq" },
+                  { op: "if", blockType: empty, then: testEachKey(d.sameValue, 1, keys, [{ op: "br_if", depth: 1 }]) },
+                ]),
+              ] satisfies NeutralInstr[])
+            : []),
+          get(owner),
+          { op: "object.non_null" },
+          get(1),
+          { op: "call", funcIdx: d.findOrdinary },
+          tee(entry),
+          { op: "object.is_null" },
+          miss,
+          ...ownFlags(d, entry, false),
+          get(entry),
+          { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.value },
+          { op: "value.from_object" },
+          { op: "return" },
+        ],
+      },
+      { op: "value.null" },
+    ],
+  };
+}
 
 function admitOrdinaryTable(
   d: BuiltinFunctionPrototypeOperands,

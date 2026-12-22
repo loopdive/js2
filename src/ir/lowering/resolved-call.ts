@@ -2,6 +2,8 @@
 import type { BackendEmitter } from "../backend/emitter.js";
 import type { IrLowerResolver } from "../backend/lower-contracts.js";
 import type { IrInstrCall, IrValueId } from "../core/nodes.js";
+import { closureMethodArity } from "../core/closure-invocation-callables.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 
 /** Emit the selected native realm arm or an ordinary call with its declared result adapter. */
 export function emitResolvedCall<S>(
@@ -19,7 +21,21 @@ export function emitResolvedCall<S>(
     return;
   }
   for (const a of instr.args) emitValue(a, out);
-  emitter.emitCall(resolver.resolveFunc(instr.target), out, instr.prototypeMethod);
+  const target = resolver.resolveFunc(instr.target);
+  if (
+    resolver.callTargetProfileUnit !== undefined &&
+    instr.target.binding.kind === "intrinsic" &&
+    (closureMethodArity(instr.target.binding.symbol) === 1 ||
+      (instr.prototypeMethod !== undefined && closureMethodArity(instr.target.binding.symbol) !== undefined)) &&
+    Array.isArray(out)
+  )
+    (out as LoweredInstr[]).push({
+      op: "call",
+      funcIdx: target,
+      ...(instr.prototypeMethod && { prototypeMethod: instr.prototypeMethod }),
+      callTargetProfile: { unitId: resolver.callTargetProfileUnit, value: instr.args[1]! },
+    });
+  else emitter.emitCall(target, out, instr.prototypeMethod);
   if (resolver.callResultAdapter?.(instr.target) === "native-string-from-externref") {
     const stringCarrier = resolver.resolveString?.();
     if (!stringCarrier || (stringCarrier.kind !== "ref" && stringCarrier.kind !== "ref_null")) {

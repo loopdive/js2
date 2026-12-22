@@ -197,7 +197,11 @@ export class ObjectLowering {
         this.#compare(stack);
         break;
       case "object.is":
-        this.#test(instr.type, stack);
+        // Every object there is can be compared.
+        if (instr.nullable) {
+          stack.pop();
+          this.#answer(1, stack);
+        } else this.#test(instr.type, stack);
         break;
       case "object.as":
         this.#cast(instr.type, instr.nullable ?? false, stack);
@@ -293,10 +297,14 @@ export class ObjectLowering {
     this.#produce(stack, [op(asValues ? "i64.eq" : "i32.eq")], I32);
   }
 
+  /** What a test of the operand taken last yields, known before it runs. */
+  #answer(value: number, stack: OperandStack): void {
+    this.#produce(stack, [op("drop"), i32(value)], I32);
+  }
   #testNull(stack: OperandStack): void {
     const operand = stack.pop();
     if (this.known(operand).nonNull) {
-      this.#produce(stack, [op("drop"), i32(0)], I32);
+      this.#answer(0, stack);
       return;
     }
     const whenFalse = this.#facts(operand, { nonNull: true });
@@ -316,7 +324,7 @@ export class ObjectLowering {
     const { nonNull } = this.known(operand);
     const proven = this.#isProven(operand, type);
     if (proven && nonNull) {
-      this.#produce(stack, [op("drop"), i32(1)], I32);
+      this.#answer(1, stack);
       return;
     }
     this.#convertTested(operand, type);

@@ -18,6 +18,7 @@ import {
   markObjectFlag,
 } from "./ordinary-object-descriptor-common.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
+import { freshOrdinaryDataEntry, publishFreshTableCount } from "./fresh-ordinary-record-body.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
 import {
   abortAtPartialReceivers,
@@ -108,22 +109,43 @@ function requireArrayLength(d: RealmArrayOperands, local: number): NeutralInstr[
  * length throwing the RangeError (`new Array(-1)`, `new Array(1.5)`). Its own `length` {writable, !enumerable,
  * !configurable} is created before the brand, so no hook runs.
  */
-export function buildArrayCreateDefinition(d: RealmArrayOperands): Definition {
+export function buildArrayCreateDefinition(
+  d: RealmArrayOperands,
+  freshLength?: { readonly global: number; readonly slot: number },
+): Definition {
   const array = 1;
+  const object = 2;
+  const length: NeutralInstr[] = [get(0), call(d.boxNumber)];
+  const initialize: NeutralInstr[] = freshLength
+    ? [
+        get(array),
+        ...asOrdinaryObject(d.objectTypeIdx),
+        tee(object),
+        { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.props },
+        i32(freshLength.slot),
+        ...freshOrdinaryDataEntry(
+          d.entryTypeIdx,
+          [{ op: "global.get", index: freshLength.global }],
+          [...length, { op: "value.to_object" }],
+          flags.writable,
+          0,
+        ),
+        { op: "sequence.set", type: d.mapTypeIdx },
+        ...publishFreshTableCount(d.objectTypeIdx, object, 1),
+      ]
+    : [get(array), ...d.lengthKey, ...length, f64(flags.writable | WHOLE), call(d.defineDataBody), { op: "drop" }];
   return {
-    locals: [{ name: "array", type: { kind: "externref" } }],
+    locals: [
+      { name: "array", type: { kind: "externref" } },
+      ...(freshLength ? [{ name: "object", type: { kind: "ref_null" as const, typeIdx: d.objectTypeIdx } }] : []),
+    ],
     body: [
       ...requireArrayLength(d, 0),
       ...d.readPrototype,
       ...asOrdinaryObject(d.objectTypeIdx),
       call(d.createWithPrototype),
-      tee(array),
-      ...d.lengthKey,
-      get(0),
-      call(d.boxNumber),
-      f64(flags.writable | WHOLE),
-      call(d.defineDataBody),
-      { op: "drop" },
+      set(array),
+      ...initialize,
       ...markObjectFlag(d.objectTypeIdx, [get(array)], flags.arrayExotic),
       get(array),
     ],

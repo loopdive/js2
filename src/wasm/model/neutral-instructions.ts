@@ -98,7 +98,9 @@ export type ObjectOperation =
   /** Whether both operands are the same object. */
   | { op: "object.same" }
   /** Whether the operand is of the type or a subtype; false for null. */
-  | { op: "object.is"; type: TypeHandle }
+  | { op: "object.is"; type: TypeHandle; nullable?: undefined }
+  /** Whether the operand is null or an object `object.same` compares. */
+  | { op: "object.is"; type: typeof COMPARABLE_OBJECT; nullable: true }
   /** The operand as an object of the type; traps when it is not one. Only a `nullable` cast lets null through. */
   | { op: "object.as"; type: TypeHandle; nullable?: true }
   /** The null reference among JavaScript values. */
@@ -114,7 +116,8 @@ export type ObjectOperation =
   | { op: "function.value"; function: FuncHandle }
   | { op: "function.call"; type: TypeHandle };
 
-export type NeutralInstr = PlainInstr | NestedInstr | ObjectOperation;
+/** Only a plain instruction carries a source position. */
+export type NeutralInstr = PlainInstr | ((NestedInstr | ObjectOperation) & { sourcePos?: undefined });
 /** What the IR lowering writes: neutral operations, and backend instructions where no neutral operation exists yet. */
 export type LoweredInstr =
   | Instr

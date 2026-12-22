@@ -8,6 +8,7 @@ import type { FuncTypeDef, InvocationContextSlots, TypeDef, WasmFunction } from 
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { guardSourceEntries } from "./guarded-prototype-methods.js";
 import { planInvocationContext } from "./invocation-context-plan.js";
+import type { CallTargetPlan } from "./call-target-profile.js";
 
 const fields = [0, 1, 2] as const;
 const selected = (mask: number) => fields.filter((f) => (mask & (1 << f)) !== 0);
@@ -15,10 +16,10 @@ const selected = (mask: number) => fields.filter((f) => (mask & (1 << f)) !== 0)
 /** Apply only to the closed scalar-ABI projection produced by internalGcCarriers. */
 export function liftInvocationContext<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
->(mod: M): M {
+>(mod: M, profile?: CallTargetPlan): M {
   const slots = mod.invocationContext;
   if (!slots) return mod;
-  const plan = planInvocationContext(mod, slots);
+  const plan = planInvocationContext(mod, slots, profile);
   if (!plan || !plan.functionMasks.some(Boolean)) return mod;
   const { entries, privateMask, local, functionMasks, typeMasks } = plan;
   const fieldType = (f: number) => mod.globals[slots.globals[f]!]!.type;

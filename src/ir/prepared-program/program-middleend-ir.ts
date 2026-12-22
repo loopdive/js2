@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { AllocSiteRegistry } from "../alloc-registry.js";
+import { preparedCallPlan, type PreparedCallHeat } from "../analysis/prepared-call-plan.js";
 import { analyzeOwnership } from "../analysis/ownership.js";
 import { analyzeEscape } from "../analysis/escape.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
@@ -8,6 +9,7 @@ import type { IrFunction, IrModule } from "../nodes.js";
 import { constantFold } from "../passes/constant-fold.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { projectTruth } from "../passes/project-truth.js";
+import { specializePreparedKindTests } from "../program/dynamic-value-chains.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
 import { deadCode } from "../passes/dead-code.js";
 import { simplifyCFG } from "../passes/simplify-cfg.js";
@@ -59,6 +61,7 @@ export function optimizePreparedIrProgramIr(
   controls: IrPreparationControls,
   counters: GvnCounters,
   runtimePolicies: readonly PreparedIrProgramProducerInput["policy"][] = [input.policy],
+  inlineHeat?: PreparedCallHeat,
 ): IrProgramOptimizationResult {
   assertPreparedIrProgramPopulation(input);
   const validate = (fn: IrFunction): IrFunction => {
@@ -76,14 +79,24 @@ export function optimizePreparedIrProgramIr(
   // All projections share one optimized IR. Typed options require a unique backend/target pair per policy.
   const standalone = runtimePolicies.length === 1 && target === "standalone";
   const nativeNumbers = standalone && numberBoundary?.box === "native" && numberBoundary.unbox === "native";
+  // js.value.to_boolean is native on standalone and does not require js.boolean.unbox.
+  const nativeBoolean = input.policy.booleanBoundary?.box === "native";
   const hygienic = input.ir.functions.map((fn) => {
     const forwarded = nativeNumbers ? forwardBoxedNumbers(fn) : fn;
-    const clean = hygiene(standalone ? projectTruth(forwarded) : forwarded);
+    const clean = hygiene(standalone ? projectTruth(forwarded, nativeBoolean) : forwarded);
     const narrowed = narrowCounters(clean);
     return validate(narrowed === clean ? clean : hygiene(narrowed));
   });
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
-  const inlined = { ...input.ir, ...inlineSmall({ ...input.ir, functions: hygienic }, allocations) };
+  const hotCalls = standalone && inlineHeat ? preparedCallPlan(hygienic, inlineHeat) : undefined;
+  const inlined = {
+    ...input.ir,
+    ...inlineSmall({ ...input.ir, functions: hygienic }, allocations, {
+      cfg: true,
+      hotCalls,
+      integerPredicates: standalone,
+    }),
+  };
   assertPreparedIrProgramPopulation({ ...input, ir: inlined });
   const mono = monomorphize(
     {
@@ -114,10 +127,13 @@ export function optimizePreparedIrProgramIr(
       tagged.errors.map((error) => `${error.unitId}: ${error.message}`).join("; "),
     );
   const batch = input.policy.stringConcatMany?.batch ?? "off";
+  const planned = standalone
+    ? specializePreparedKindTests(tagged.module.functions, input.policy.booleanBoundary?.unbox === "native")
+    : tagged.module.functions;
   const ir = {
     ...inlined,
     ...tagged.module,
-    functions: tagged.module.functions.map((fn) => {
+    functions: planned.map((fn) => {
       const optimized = hygiene(nativeNumbers ? narrowBitwiseResults(fn) : fn);
       return validate(
         batch === "off"

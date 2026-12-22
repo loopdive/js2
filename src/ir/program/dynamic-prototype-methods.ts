@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
@@ -67,7 +68,7 @@ import {
   type BuiltinCall,
   type Call,
 } from "./builtin-method-algorithms.js";
-import { stringMethod } from "./string-method-algorithms.js";
+import { fromCharCode, holdsFromCharCode, stringMethod } from "./string-method-algorithms.js";
 import {
   builtinMethodChain,
   conversionMethods,
@@ -462,6 +463,13 @@ export function dynamicPrototypeMethodCall(
   const tests = heldBuiltinRungs(b.program)
     .filter(atSite)
     .map((rung) => () => rung.test(b, call));
+  // The realm caller's fromCharCode arm only reads the argument vector. Keep small fixed lists as SSA operands.
+  // The callee and arguments have already been evaluated; a different callee goes through the original dispatcher.
+  if (name === STRING_FROM_CHAR_CODE && args.length <= 2 && holdsFromCharCode(b.program)) {
+    tests.unshift(() =>
+      identityTest(b, instr, STRING_FROM_CHAR_CODE_ID, callee, (result) => fromCharCode(b, call, result)),
+    );
+  }
   // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
   // The lookup and argument effects have already run; a replacement method uses the original call.
   if (

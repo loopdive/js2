@@ -2,7 +2,7 @@
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { HelperLookup, helperLayout } from "./receiver-helper-lookup.js";
 import {
   localGet as get,
@@ -16,8 +16,8 @@ import {
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { inspectReceiverSites, savedReceiver } from "./receiver-helper-sites.js";
-import { literalPropertyKey } from "./literal-property-key.js";
+import { inspectReceiverSites, receiverPrologue } from "./receiver-helper-sites.js";
+import { descriptorValueStore, literalPropertyKey } from "./literal-property-key.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
@@ -74,12 +74,15 @@ export function planGroups(
   slots: NativeReceiverSlots,
   tail: ReturnType<typeof helperLayout>,
   indices: ReadonlyMap<number, number>,
+  replacements: Map<number, readonly number[]>,
+  copies: Map<number, readonly number[]>,
 ) {
   if (!slots.records) return;
+  const prologue = receiverPrologue(mod, slots);
   const plans = new Map<number, number>(),
     cells = new Map<number, number>();
   for (const [index, fn] of mod.functions.entries()) {
-    const receiver = savedReceiver(mod, slots, fn);
+    const receiver = prologue?.(fn)?.index;
     if (receiver === undefined) continue;
     inspectReceiverSites(fn, (ops, i, op) => {
       const site = match(mod, slots, receiver, ops, i, op);
@@ -94,7 +97,8 @@ export function planGroups(
     const functions = [...complete.functions],
       types = [...complete.types];
     let next = indexPhysicalTypes(types).entries.length;
-    const { propMap, propEntry, object } = slots;
+    const { propEntry, object } = slots;
+    const propMap = receiverViewType(slots);
     const helper = new Map<string, number>();
     function add({ keys, pair, target }: NonNullable<ReturnType<typeof match>>): number {
       const id = String([pair, ...keys]);
@@ -117,10 +121,10 @@ export function planGroups(
         { op: "i32.ne" },
         miss,
       ];
-      const store = (cell: number, param: number): NeutralInstr[] => [
+      const store = (cell: number, param: number, key: number): NeutralInstr[] => [
         get(cell),
         get(param),
-        { op: "record.set", type: propEntry, field: PROP_ENTRY_FIELD.value },
+        descriptorValueStore(complete, slots, lookup.ownSlot(key) === cells.get(key) ? key : undefined),
       ];
       const params: ValType[] = Array(p).fill(any);
       const warm = keys.flatMap((key): NeutralInstr[] => [
@@ -161,8 +165,8 @@ export function planGroups(
                 tee(prev),
                 { op: "object.is_null" },
                 miss,
-                ...(pair ? store(a, 1) : []),
-                ...store(b, pair ? 2 : prev),
+                ...(pair ? store(a, 1, keys[0]!) : []),
+                ...store(b, pair ? 2 : prev, keys[1]!),
                 get(prev),
                 { op: "return" },
               ],
@@ -188,6 +192,7 @@ export function planGroups(
           })),
         }) - 1;
       helper.set(id, index);
+      (pair ? replacements : copies).set(index, keys);
       return index;
     }
     for (const [index, receiver] of plans) {

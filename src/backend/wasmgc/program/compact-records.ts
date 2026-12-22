@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { i32Const as n, ifEmpty, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { i32Const as n, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
   DISTINCT_RECORD_INITIALIZER,
@@ -11,12 +11,29 @@ import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import {
+  indexRead,
+  stackGet,
+  stackDefine,
+  stackPop,
+  planPacked,
+  packedType,
+  packedAllocation,
+  packedPush,
+  expandPacked,
+} from "./packed-arrays.js";
+import { registerRecordFactory } from "./realm-state.js";
 import { specializeConstructors } from "./record-construction.js";
 import { specializeRecordAllocations } from "./compact-record-sites.js";
-import { groupRecordReads } from "./compact-record-reads.js";
+import { compactReadPositions, groupRecordReads, specializeSingleRecordReads } from "./compact-record-reads.js";
+import { specializeSingleRecordWrites } from "./compact-record-writes.js";
+import { replaceCompactRecordPairs } from "./compact-record-pair-writes.js";
+import { specializeCompactRecordAppends } from "./compact-record-appends.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { installRecordShapes } from "./compact-record-shapes.js";
 import { absentOnParents, recordAccess } from "./compact-record-access.js";
+import { inlineCompactRecordSites } from "./compact-record-inline.js";
+import { installParentAbsence } from "./compact-record-parents.js";
 import {
   allocateRecord,
   field,
@@ -82,11 +99,7 @@ function exposeMap(
 
 // The source operation receives the evaluated constructor prototype. Only specialize
 // this exact ordinary allocation. Default, null, exotic and internal factories are separate.
-function allocation(
-  fn: WasmFunction<NeutralInstr>,
-  mod: PhysicalModuleStorage<NeutralInstr>,
-  d: RecordLayout,
-): WasmFunction<NeutralInstr> | undefined {
+function allocation(fn: WasmFunction<NeutralInstr>, mod: PhysicalModuleStorage<NeutralInstr>, d: RecordLayout) {
   const [base, cast, create] = fn.body;
   if (
     fn.body.length !== 3 ||
@@ -99,18 +112,24 @@ function allocation(
     physicalFunctionIndex(mod, create.funcIdx) !== d.createWithPrototype
   )
     return;
-  return {
-    ...fn,
-    body: [
-      base,
+  const at = (prototype: number): NeutralInstr[] => {
+    const row = allocateRecord(d, prototype);
+    registerRecordFactory(row.at(-1)!, d);
+    return [
+      get(prototype),
       cast,
       field(d.object, O.count),
       n(MIN_PROTOTYPE_SIZE),
       { op: "i32.lt_u" },
-      ifEmpty(allocateRecord(d)),
-      ...fn.body,
-    ],
+      {
+        op: "if",
+        blockType: { kind: "val", type: { kind: "anyref" } },
+        then: row,
+        else: [get(prototype), cast, create],
+      },
+    ];
   };
+  return { creator: { ...fn, body: at(0) }, at };
 }
 
 // The training probe copies a pure prefix of the original getter. Skip only a missing
@@ -139,7 +158,16 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   fused: number,
   fast: Block,
   children: RewriteChildren,
-): { module: M; fast: Block } {
+  retireParents?: number,
+  boxNumber?: number,
+): {
+  module: M;
+  fast: Block;
+  compactFields?: { layout: RecordLayout; absent: number };
+  specializeWrites?: (complete: M) => M;
+  specializeReads?: (complete: M, publish?: (target: number) => void) => M;
+  inlineSites?: (complete: M) => M;
+} {
   const old = { module: mod, fast };
   const source = slots.records;
   if (!source || mod.imports.length) return old;
@@ -161,25 +189,24 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   const tail = table.length,
     shape = tail + 1,
     record = shape + 1;
+  const packed = planPacked(slots, record + 3, mod.functions.length + 2);
   const d = {
+    packed,
     ...slots,
     tail,
     shape,
     record,
     offset: parent.fields.length,
     emptyShape: mod.globals.length,
-    transition: mod.functions.length + 2,
+    transition: mod.functions.length + (packed ? 3 : 2),
+    ...(retireParents === undefined ? {} : { appendWitness: true as const }),
   };
-  const creator = allocation(mod.functions[source.create]!, mod, d);
-  if (!creator) return old;
+  const alloc = allocation(mod.functions[source.create]!, mod, d);
+  if (!alloc) return old;
   const readers = mapReaders(mod, d);
   if (!readers?.has(slots.findOwn) || !readers.has(getter) || !readers.has(fused) || !readers.has(source.fresh))
     return old;
   const types = [...mod.types, tailType(), shapeType(d), recordType(parent, d)];
-  const ids = canonicalTypes(types, new Map(), { id: 0 });
-  for (const i of [shape, record, d.object, d.propMap, d.propEntry, d.hashedString]) {
-    if (ids.indexOf(ids[i]!) !== ids.lastIndexOf(ids[i]!)) return old;
-  }
   const functions = [...mod.functions];
   const expand = functions.length,
     absent = expand + 1;
@@ -191,15 +218,71 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
       results: [{ kind: "i32" }],
     },
   );
+  if (packed) {
+    const inline = packedType(parent, slots);
+    types.push(
+      inline,
+      {
+        kind: "func",
+        params: [nullable(packed.type)],
+        results: [nullable(d.propMap)],
+      },
+      { kind: "array", name: "$ArrayElements", element: { kind: "anyref" }, mutable: true },
+      {
+        kind: "struct",
+        name: "$DenseArray",
+        final: true,
+        superTypeIdx: packed.type,
+        fields: [...inline.fields, { name: "elements", type: nullable(packed.vector), mutable: true }],
+      },
+    );
+  }
+  const ids = canonicalTypes(types, new Map(), { id: 0 });
+  for (const i of [
+    shape,
+    record,
+    d.object,
+    d.propMap,
+    d.propEntry,
+    d.hashedString,
+    ...(packed ? [packed.type, packed.dense] : []),
+  ]) {
+    if (ids.indexOf(ids[i]!) !== ids.lastIndexOf(ids[i]!)) return old;
+  }
   for (const i of readers) {
     const fn = functions[i]!,
       sig = table[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") return old;
     functions[i] = exposeMap(fn, sig.params.length, d, expand, children);
   }
-  functions.push(materializer(d, record + 1), absentOnParents(d, record + 2));
+  functions.push(materializer(d, record + 1), absentOnParents(d, record + 2, undefined));
+  if (packed) {
+    const alloc = packedAllocation(mod, functions[packed.create]!, slots, packed);
+    if (!alloc) return old;
+    functions[packed.create] = alloc;
+    const push = packed.push.function;
+    functions[push] = packedPush(functions[push]!, slots, packed);
+    functions.push(expandPacked(slots, packed));
+    functions[getter] = stackGet(functions[getter]!, slots, packed);
+    const read = slots.cursor?.indexRead;
+    if (read !== undefined) functions[read] = indexRead(functions[read]!, slots, packed);
+    if (slots.arrayDefine !== undefined)
+      functions[slots.arrayDefine] = stackDefine(functions[slots.arrayDefine]!, slots, packed);
+    const pop = slots.descriptorWriters?.pop;
+    if (pop !== undefined) functions[pop] = stackPop(functions[pop]!, slots, packed);
+  }
   const globals = [...mod.globals];
-  const initialShape = installRecordShapes(d, { types, globals, functions }, record + 3, string.fields.length);
+  const initialShape = installRecordShapes(
+    d,
+    { types, globals, functions },
+    record + (packed ? 7 : 3),
+    string.fields.length,
+  );
+  const cache =
+    retireParents === undefined
+      ? undefined
+      : installParentAbsence(d, { types, globals, functions }, retireParents, children);
+  if (cache) functions[absent] = absentOnParents(d, record + 2, cache);
   for (const [i, kind] of [
     [getter, "get"],
     [fused, "get"],
@@ -213,15 +296,64 @@ export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
     const fn = functions[i]!,
       sig = table[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") return old;
-    functions[i] = recordAccess(fn, sig.params.length, d, absent, source.undefinedGlobal, kind, initialShape);
+    functions[i] = recordAccess(fn, sig.params.length, d, absent, source.undefinedGlobal, kind, initialShape, cache);
   }
-  const sites = specializeRecordAllocations(mod, slots, source, getter, fused, functions, creator, children);
+  const sites = specializeRecordAllocations(mod, slots, source, getter, fused, functions, alloc.creator, children);
   if (!sites) return old;
-  specializeConstructors(mod, slots, getter, functions, sites);
+  specializeConstructors(mod, d, getter, types, functions, sites, cache, boxNumber);
   for (const i of sites.readers) {
     const fn = functions[i]!;
     const sig = table[fn.typeIdx]?.definition;
-    if (sig?.kind === "func") functions[i] = groupRecordReads(fn, sig.params.length, d, fused, sites.layouts, children);
+    if (sig?.kind === "func")
+      functions[i] = groupRecordReads(fn, sig.params.length, mod, d, fused, sites.layouts, children);
   }
-  return { module: { ...mod, types, functions, globals }, fast: guarded };
+  const prediction = compactReadPositions(mod, d, sites.layouts);
+  const module = { ...mod, types, functions, globals };
+  const replace = source.replace;
+  const slotReaders = new Map<number, number>();
+  return {
+    module,
+    fast: guarded,
+    compactFields: { layout: d, absent },
+    // Existing receiver groups get first claim on their pair calls. Only
+    // consider original callers, leaving the new helpers' fallback intact.
+    specializeWrites(complete) {
+      if (replace !== undefined && sites.replacements.size) {
+        const remaining = [...complete.functions];
+        for (const i of sites.replacements) {
+          const fn = remaining[i]!;
+          const sig = table[fn.typeIdx]?.definition;
+          if (sig?.kind === "func") {
+            remaining[i] = replaceCompactRecordPairs(
+              fn,
+              sig.params.length,
+              complete,
+              d,
+              replace,
+              sites.layouts,
+              children,
+            );
+          }
+        }
+        complete = { ...complete, functions: remaining };
+      }
+      const appended = specializeCompactRecordAppends(
+        complete,
+        d,
+        source.set,
+        absent,
+        sites.constructorLayouts,
+        cache,
+        prediction.observeAppend,
+      );
+      return specializeSingleRecordWrites(appended, d, source.set, prediction.initialPosition, children);
+    },
+    specializeReads: (complete, publish) =>
+      specializeSingleRecordReads(complete, d, fused, prediction, children, (target, position) => {
+        slotReaders.set(target, position);
+        publish?.(target);
+      }),
+    inlineSites: (complete) =>
+      inlineCompactRecordSites(complete, d, fused, slotReaders, sites.factory, alloc.at, children),
+  };
 }

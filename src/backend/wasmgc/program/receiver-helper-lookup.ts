@@ -15,7 +15,7 @@ import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
+import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
 const miss: NeutralInstr = { op: "br_if", depth: 0 };
@@ -33,7 +33,8 @@ function lookup(
   parent: boolean,
   proven = false,
 ): WasmFunction<NeutralInstr> {
-  const { object, propEntry, propMap, hashedString } = slots;
+  const { object, propEntry, hashedString } = slots;
+  const propMap = receiverViewType(slots);
   // (searched object, actual key, expected literal, private slot [, layout owner]).
   const owner = parent ? 4 : 0;
   const { locals, at } = localSlotTable(parent ? 5 : proven ? 3 : 4, {
@@ -98,6 +99,7 @@ function lookup(
           get(at.layout),
           get(proven ? 2 : 3),
           get(at.cell),
+          ...(parent ? ([{ op: "object.non_null" }] satisfies NeutralInstr[]) : []),
           { op: "sequence.set", type: propMap },
           get(at.cell),
           ret,
@@ -119,6 +121,7 @@ export function helperLayout(start: number) {
     if (!slots.has(key)) slots.set(key, size++);
     return slots.get(key)!;
   }
+  const ownSlot = (key: number) => own.get(key);
   function emit(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlots, receiver: number, field: number) {
     const object = nullable(slots.object);
     const literal = nullable(slots.hashedString);
@@ -149,9 +152,9 @@ export function helperLayout(start: number) {
             ...(owner === undefined ? [] : [get(owner)]),
             { op: "call", funcIdx: owner === undefined ? direct : inherited },
           ];
-    return { resolve, direct, slotOf, receiver, resolved: field };
+    return { resolve, direct, known, slotOf, ownSlot, receiver, resolved: field };
   }
-  return { reserve, emit, size: () => size };
+  return { reserve, ownSlot, emit, size: () => size };
 }
 
 export type HelperLookup = ReturnType<ReturnType<typeof helperLayout>["emit"]>;

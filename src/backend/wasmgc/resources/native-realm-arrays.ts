@@ -1,4 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { buildArrayTail } from "../../../runtime/wasmgc/values/array-tail-read-body.js";
+import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
+import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
+import type { NativeSourceObjectRow as Row } from "./native-source-objects.js";
+import type { SourceObjectDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 /**
  * (#7354 A1) The arrays of a realm that holds the Array family: ArrayCreate (`js.object.create-array`) and the one
  * ArrayDefineOwnProperty every realm define of an array goes through (`realm-array-bodies.ts`). Both are reserved
@@ -13,6 +18,7 @@ import type {
 } from "../../../wasm/physical/module-reservations.js";
 import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { neutralBody } from "../../../wasm/physical/neutral-program.js";
 import { NATIVE_ERROR_CONSTRUCTORS, OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { OWN_KEY_LISTS, type OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
@@ -29,8 +35,18 @@ import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-funct
 import {
   buildStringIndexKeyDefinition,
   SMALL_INDEX_KEY_COUNT,
+  CACHED_INDEX_KEY_LIMIT,
 } from "../../../runtime/wasmgc/values/string-index-key-body.js";
-import { buildNativeWtf16LiteralInitializer } from "../../../runtime/wasmgc/values/string-literal-bodies.js";
+import {
+  buildNativeWtf16LiteralInitializer,
+  selectNativeStringLiteral,
+} from "../../../runtime/wasmgc/values/string-literal-bodies.js";
+import { nativeStringLiteralReservationInventory, requireNativeStringLiteral } from "./native-string-literals.js";
+
+import {
+  NATIVE_OBJECT_INITIAL_CAPACITY,
+  nativeStringLiteralHash,
+} from "../../../shared/contracts/ordinary-record-layout.js";
 
 /**
  * The canonical index-key formatter and its cache of small keys, which array own-key lists and (#7350 B3c) a String
@@ -39,6 +55,7 @@ import { buildNativeWtf16LiteralInitializer } from "../../../runtime/wasmgc/valu
 export interface NativeIndexKeys {
   readonly indexKey: FunctionReservation;
   readonly indexCache: { readonly type: TypeReservation; readonly global: GlobalReservation };
+  readonly lazyIndexCache: { readonly type: TypeReservation; readonly global: GlobalReservation };
 }
 
 export interface NativeRealmArrays {
@@ -89,13 +106,29 @@ export function reserveNativeIndexKeys(
     { kind: "ref", typeIdx: type.typeIndex },
     false,
   );
-  return Object.freeze({ indexKey, indexCache: Object.freeze({ type, global }) });
+  const lazyType = tx.reserveType(key + ":arrays:lazy-index-cache-type", {
+    kind: "array",
+    name: "LazyArrayIndexKeys",
+    element: { kind: "ref_null", typeIdx: stringType },
+    mutable: true,
+  });
+  const lazyGlobal = tx.reserveGlobal(
+    key + ":arrays:lazy-index-cache",
+    "__lazy_array_index_keys",
+    { kind: "ref", typeIdx: lazyType.typeIndex },
+    false,
+  );
+  return Object.freeze({
+    indexKey,
+    indexCache: Object.freeze({ type, global }),
+    lazyIndexCache: Object.freeze({ type: lazyType, global: lazyGlobal }),
+  });
 }
 
 export const nativeIndexKeyInventory = (keys: NativeIndexKeys) => ({
   functions: [keys.indexKey],
-  types: [keys.indexCache.type],
-  globals: [keys.indexCache.global],
+  types: [keys.indexCache.type, keys.lazyIndexCache.type],
+  globals: [keys.indexCache.global, keys.lazyIndexCache.global],
 });
 
 export const nativeRealmArrayInventory = (arrays: NativeRealmArrays): readonly FunctionReservation[] => [
@@ -166,29 +199,70 @@ export function fillNativeRealmArrays(
     throwTypeError: (message) => builtinTypeError(d, d.text(message)),
     throwRangeError: realmRangeError(d, kernel),
   };
-  tx.fillFunction(arrays.create, buildArrayCreateDefinition(operands));
+  // The canonical ordinary factory returns a private, empty initial table.
+  // Only install the entry directly when the same literal is a typed hashed key.
+  const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
+  const length = requireNativeStringLiteral(tx, strings, "length");
+  const typeIdx = length.kind === "global" && length.global.object.type;
+  const make = length.kind === "global" && neutralBody(length.global.object.init).at(-1);
+  const freshLength =
+    length.kind === "global" &&
+    !length.global.object.mutable &&
+    typeIdx &&
+    typeIdx.kind === "ref" &&
+    make &&
+    make.op === "record.new" &&
+    make.type === strings.layout.hashedStrTypeIdx
+      ? {
+          global: tx.physicalIndex(length.global),
+          slot: nativeStringLiteralHash(length.text) & (NATIVE_OBJECT_INITIAL_CAPACITY - 1),
+        }
+      : undefined;
+  tx.fillFunction(arrays.create, buildArrayCreateDefinition(operands, freshLength));
   tx.fillFunction(arrays.define, buildArrayDefineDefinition(operands));
 }
 
 export function fillNativeIndexKeys(
   tx: PhysicalModuleReservations,
-  { indexKey, indexCache }: NativeIndexKeys,
+  { indexKey, indexCache, lazyIndexCache }: NativeIndexKeys,
   kernel: NativeBuiltinFunctionReservations,
 ): void {
-  const { layout } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
-  const keys = Array.from({ length: SMALL_INDEX_KEY_COUNT }, (_, index) =>
-    buildNativeWtf16LiteralInitializer(layout, String(index)),
-  );
+  const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
+  const { layout } = strings;
+  const { globals } = nativeStringLiteralReservationInventory(tx, strings);
+  // Only private leaf literals of this owner can have the identical WTF-16
+  // initializer. Their shared slot hint is rechecked against each live table.
+  const literals = new Map(globals.map(({ cacheKey, global }) => [cacheKey, global]));
+  const cacheIndex = tx.physicalIndex(indexCache.global);
+  const keys = Array.from({ length: SMALL_INDEX_KEY_COUNT }, (_, index): NeutralInstr[] => {
+    const text = String(index);
+    const literal = literals.get(selectNativeStringLiteral(false, false, text).key);
+    if (!literal || literal.object.mutable) return buildNativeWtf16LiteralInitializer(layout, text);
+    const global = tx.physicalIndex(literal);
+    return global < cacheIndex
+      ? [{ op: "global.get", index: global }]
+      : buildNativeWtf16LiteralInitializer(layout, text);
+  });
   const arrayType = indexCache.type.typeIndex;
   tx.fillGlobal(indexCache.global, [
     ...keys.flat(),
     { op: "sequence.new_fixed", type: arrayType, length: keys.length },
   ]);
+  const lazyType = lazyIndexCache.type.typeIndex;
+  tx.fillGlobal(lazyIndexCache.global, [
+    { op: "i32.const", value: CACHED_INDEX_KEY_LIMIT },
+    { op: "sequence.new_default", type: lazyType },
+  ]);
   tx.fillFunction(
     indexKey,
     buildStringIndexKeyDefinition(layout.nativeStrTypeIdx, layout.nativeStrDataTypeIdx, {
       arrayType,
-      global: tx.physicalIndex(indexCache.global),
+      global: cacheIndex,
+      lazy: {
+        arrayType: lazyType,
+        global: tx.physicalIndex(lazyIndexCache.global),
+        hashedType: layout.hashedStrTypeIdx,
+      },
     }),
   );
 }
@@ -254,3 +328,146 @@ export function nativeRealmOwnKeyListDefinition(
     anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
   });
 }
+
+const I32 = { kind: "i32" } as const;
+const F64 = { kind: "f64" } as const;
+type Body = Extract<Row, { body: unknown }>["body"];
+function arrayOperation(kind: "read" | "pop" | "push" | "index" | "field"): Row {
+  const params = kind === "pop" ? [EXTERNREF] : [EXTERNREF, kind === "index" ? F64 : EXTERNREF];
+  const body: Body = ({ kernel, arrays, storage }, tx) => {
+    if (!arrays) return MISSED_ARRAY_READ;
+    const operands = nativeBuiltinFunctionOperands(tx, kernel);
+    if (kind !== "push") return buildArrayTail(operands, arrays.indexKey.handle, { kind });
+    return buildArrayTail(operands, arrays.indexKey.handle, {
+      kind,
+      arrayPrototype: nativeArrayPrototypeGlobal(operands.objects),
+      objectPrototype: operands.objectPrototype,
+      objGrowIdx: storage.grow.handle,
+      objInsertIdx: storage.insert.handle,
+    });
+  };
+  return { signature: { params, results: [EXTERNREF] }, body };
+}
+
+const MISSED_ARRAY_READ: SourceObjectDefinition = { locals: [], body: [{ op: "value.null" }] };
+
+const backwardArrayScanRow: Row = {
+  signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32, EXTERNREF], results: [EXTERNREF] },
+  own: [
+    {
+      name: "backward-scan-index",
+      signature: { params: [EXTERNREF, F64], results: [EXTERNREF] },
+      servedAs: "js.object.try-array-index-read",
+      body: () => MISSED_ARRAY_READ,
+    },
+    {
+      name: "backward-scan-field",
+      signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+      servedAs: "js.object.try-element-field-read",
+      body: () => MISSED_ARRAY_READ,
+    },
+  ],
+  body: ({ kernel, arrays }, tx, _records, [indexRead, fieldRead]) => {
+    if (!arrays || indexRead === undefined || fieldRead === undefined) return MISSED_ARRAY_READ;
+    return buildArrayTail(nativeBuiltinFunctionOperands(tx, kernel), arrays.indexKey.handle, {
+      kind: "scan",
+      indexRead,
+      fieldRead,
+    });
+  },
+};
+
+/** (#7574, #7710) The row of an own-key list `contract`, a fresh realm array of the object's keys. */
+const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  body: ({ kernel, arrays }, tx) => nativeRealmOwnKeyListDefinition(tx, kernel, arrays, contract),
+});
+
+export const ARRAY_ACCESS_ROWS: Record<
+  | "js.object.try-array-push-one"
+  | "js.object.try-array-pop"
+  | "js.object.try-array-tail-read"
+  | "js.object.try-array-backward-mask-scan"
+  | "js.object.try-scope-scan-guard"
+  | "js.object.try-array-index-read"
+  | "js.object.try-element-field-read",
+  Row
+> = {
+  "js.object.try-array-push-one": arrayOperation("push"),
+  "js.object.try-array-pop": arrayOperation("pop"),
+  "js.object.try-array-tail-read": arrayOperation("read"),
+  "js.object.try-array-backward-mask-scan": backwardArrayScanRow,
+  "js.object.try-scope-scan-guard": {
+    signature: {
+      params: [
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        I32,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        I32,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+      ],
+      results: [I32],
+    },
+    body: () => ({ locals: [], body: [{ op: "i32.const", value: 0 }] }),
+  },
+  "js.object.try-array-index-read": arrayOperation("index"),
+  "js.object.try-element-field-read": arrayOperation("field"),
+};
+
+export const KEY_LIST_ROWS: Record<
+  | "js.object.own-names"
+  | "js.object.own-enumerable-names"
+  | "js.object.own-keys"
+  | "js.object.for-in-keys"
+  | "js.object.key-list-length"
+  | "js.object.key-list-get",
+  Row
+> = {
+  "js.object.own-names": ownKeyListRow("js.object.own-names"),
+  "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
+  "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
+  "js.object.for-in-keys": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel }, tx) =>
+      buildForInKeysDefinition({
+        ...nativeBuiltinFunctionOperands(tx, kernel),
+        ownKeys: kernel.functions.ownKeys.handle,
+        ownDescriptor: kernel.functions.ownDescriptor.handle,
+        anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+        ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
+      }),
+  },
+  "js.object.key-list-length": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => ({
+      locals: [],
+      body: argumentVectorLength(nativeBuiltinFunctionOperands(tx, kernel), [{ op: "local.get", index: 0 }]),
+    }),
+  },
+  "js.object.key-list-get": {
+    signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
+    body: ({ kernel }, tx) => ({
+      locals: [],
+      body: argumentVectorElement(
+        nativeBuiltinFunctionOperands(tx, kernel),
+        [{ op: "local.get", index: 0 }],
+        [{ op: "local.get", index: 1 }],
+      ),
+    }),
+  },
+};

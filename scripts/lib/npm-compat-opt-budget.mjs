@@ -30,7 +30,7 @@
 
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 
-import { O4_TRY_TABLE_FLATTEN_OMISSION } from "./npm-compat-perf.mjs";
+import { O4_BR_ON_FLATTEN_OMISSION, O4_TRY_TABLE_FLATTEN_OMISSION } from "./npm-compat-perf.mjs";
 
 /**
  * Highest level planned for a raw module of at most `maxRawBytes` bytes.
@@ -121,7 +121,8 @@ export async function optimizeStandaloneLaneBinary(raw, options) {
     const attemptStarted = now();
     const result = await optimize(raw, { level, preserveNames, timeoutMs });
     const durationMs = Math.round(now() - attemptStarted);
-    const flattenOmitted = level === 4 && result.warning === O4_TRY_TABLE_FLATTEN_OMISSION;
+    const flattenOmitted =
+      level === 4 && (result.warning === O4_TRY_TABLE_FLATTEN_OMISSION || result.warning === O4_BR_ON_FLATTEN_OMISSION);
     if (result.optimized && (!result.warning || flattenOmitted)) {
       attempts.push({ level, outcome: "optimized", durationMs });
       return {

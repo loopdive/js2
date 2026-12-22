@@ -130,9 +130,8 @@ export interface NativeRealmIntrinsic {
    */
   readonly fixed?: readonly string[];
   /**
-   * (#7826, #8150) The own properties the RegExp VM answers for from a RegExp's matcher (flags, `exec`, `constructor`).
-   * Unlike `fixed`, a write takes effect: it clears the object's guard mark (`BUILTIN_GUARDED_FLAG`), after which the
-   * VM's gate (`js.object.regexp-global`) answers `shadowed`.
+   * (#8150) Own properties that a native operation can use while the seeded descriptors are live.
+   * Unlike `fixed`, a write takes effect and clears the object's guard mark (`BUILTIN_GUARDED_FLAG`).
    */
   readonly guarded?: readonly string[];
   /** (#7350 B3b-0) A wrapper prototype's [[StringData]], [[NumberData]] or [[BooleanData]] (§22.1.3, §21.1.3, §20.3.3). */
@@ -1211,6 +1210,7 @@ function familyPrototype(
     normativeOptional: false,
     legacy: false,
     ...exotic,
+    ...(name === "String" ? { guarded: ["charCodeAt", "slice", "indexOf"] } : {}),
     properties,
   };
 }
@@ -1517,7 +1517,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
       // (`hasOwnProperty`) follows the real [[Prototype]] link to %Object.prototype%.
       initialStringKeys: [...keys, "compile"],
       // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
-      guarded: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
+      guarded: ["constructor", REGEXP_TEST_METHOD, REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
     ...members("RegExp.prototype", regexpMethods),
     ...REGEXP_ACCESSORS.map((name) =>

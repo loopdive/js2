@@ -509,6 +509,29 @@ export interface DynamicSourceInput {
   };
 }
 
+export function conversionOwners(
+  entry: ts.SourceFile,
+  startupSources: readonly ts.SourceFile[],
+  identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile" | "sourceIdBySourceFile">,
+  terminals: readonly { readonly id: IrUnitId; readonly sourceId: IrSourceId }[],
+  entryOwner?: IrUnitId,
+) {
+  // A re-export-only entry can have no initializer. A selected startup module
+  // can own the shared helpers without changing when any source code runs.
+  const initializers = identity.moduleInitUnitIdBySourceFile;
+  const helperSource = initializers.has(entry) ? entry : startupSources.find((source) => initializers.has(source));
+  // A functions-only graph can still need recursive conversion helpers.
+  // Use a real terminal as provenance without creating a startup call.
+  const initializer = helperSource && initializers.get(helperSource);
+  const recursiveOwner =
+    initializer ??
+    entryOwner ??
+    terminals.find((unit) =>
+      startupSources.some((source) => identity.sourceIdBySourceFile.get(source) === unit.sourceId),
+    )?.id;
+  return { toPrimitiveOwner: initializer, recursiveOwner };
+}
+
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
  * the producer's: its checker, policy and the compiler's answer to the strictness of a piece of code. (#7363 A3)
@@ -519,8 +542,8 @@ export interface DynamicSourceInput {
  * dynamic-code sites. A `Function` site makes a value of its source's declaration as a declaration read as a value
  * does; no site runs code the program does not hold, so none hides a global binding's write.
  * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
- * (#7777) `conversionFallback` owns recursive conversion helpers when the entry lacks an initializer.
- * (#8093) `moduleExports`: the program's export resolution, which
+ * (#7777) `toPrimitiveOwner`: the startup initializer that owns the program's shared OrdinaryToPrimitive. A program
+ * with no startup initializer converts in place unless recursive conversion requires a helper. (#8093) `moduleExports`: the program's export resolution, which
  * names the binding a namespace import's member reads.
  */
 export function programDynamicContracts(
@@ -531,14 +554,16 @@ export function programDynamicContracts(
   {
     literalCode = NO_LITERAL_DYNAMIC_CODE,
     numberFormatOwner,
-    conversionFallback,
+    toPrimitiveOwner: initializer,
+    recursiveOwner,
     identity,
     propertyReadBase,
     moduleExports,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly numberFormatOwner: IrSourceId;
-    readonly conversionFallback?: IrUnitId;
+    readonly toPrimitiveOwner?: IrUnitId;
+    readonly recursiveOwner?: IrUnitId;
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
     readonly propertyReadBase?: IrFunctionIdentity;
     readonly moduleExports: ModuleExports;
@@ -683,12 +708,10 @@ export function programDynamicContracts(
         ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
         : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
   );
-  // Array.toString can call join, whose length and elements may themselves
-  // require ToPrimitive. Break that cycle with a lifted call even for a
-  // declaration-only entry. Other initializer-free programs still inline.
-  const toPrimitiveOwner =
-    (input.entrySource && identity.moduleInitUnitIdBySourceFile.get(input.entrySource)) ??
-    (objects.realmFamilies.has("array") ? conversionFallback : undefined);
+  // OrdinaryToPrimitive may select Array#toString, whose join reads a
+  // dynamic length. ToNumber(length) can itself need OrdinaryToPrimitive.
+  // Break this expansion cycle at a shared call even without an initializer.
+  const toPrimitiveOwner = initializer ?? (objects.realmFamilies.has("array") ? recursiveOwner : undefined);
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {

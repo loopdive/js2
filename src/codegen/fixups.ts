@@ -465,6 +465,7 @@ export function instrStackDelta(instr: Instr, mod: WasmModule): number {
     case "local.set":
     case "global.set":
     case "br_if":
+    case "br_on_non_null":
       return -1;
 
     // Push 1, consume 2 (net -1)

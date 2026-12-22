@@ -16,7 +16,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
-import { descriptorReaders } from "./native-descriptor-readers.js";
+import { descriptorReaders, guardedDataRows } from "./native-descriptor-readers.js";
 import {
   bindArgumentDefinition,
   argumentCellAccessDefinition,
@@ -25,6 +25,7 @@ import {
   ASCII_TOKEN_REGION_BITMAP,
   ASCII_TOKEN_REGION_PARAMETERS,
 } from "../../../shared/contracts/ascii-token-region.js";
+import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../../../shared/contracts/ascii-word-entry.js";
 import { GENERATOR_PROTOTYPE_ID, GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import {
@@ -36,6 +37,7 @@ import {
 import { buildFreshOrdinaryRecordDefinition } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import type {
   FunctionReservation,
+  GlobalReservation,
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
@@ -72,7 +74,7 @@ import {
 import { buildStringBuffer, buildStringBufferPut } from "../../../runtime/wasmgc/values/string-char-code-bodies.js";
 import type { FuncHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { OrdinaryObjectRuntimeFeature, OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
+import type { OrdinaryObjectRuntimeFeature } from "../../../ir/runtime/contracts/manifest.js";
 import {
   buildSourceObjectCreateDefinition,
   buildSourceObjectCreateWithPrototypeDefinition,
@@ -94,14 +96,7 @@ import {
   buildSourceFunctionInitDefinition,
   buildSourceFunctionIsConstructorDefinition,
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
-import {
-  buildOrdinaryDataGroup,
-  buildOrdinaryFourCopies,
-} from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
-import { buildArrayTail } from "../../../runtime/wasmgc/values/array-tail-read-body.js";
-import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
-import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import {
   buildToPropertyDescriptorDefinition,
   DESCRIPTOR_RECORD_LITERALS,
@@ -112,9 +107,13 @@ import {
   buildTestIntegrityDefinition,
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
-import { buildAdvanceAsciiPrefixDefinition } from "../../../runtime/wasmgc/values/advance-ascii-prefix-body.js";
+import {
+  buildAdvanceAsciiPrefixDefinition,
+  buildScannerLookaheadDefinition,
+} from "../../../runtime/wasmgc/values/advance-ascii-prefix-body.js";
 import { buildStringCharCodeAtDefinition } from "../../../runtime/wasmgc/values/string-char-code-at-body.js";
 import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm-string-split.js";
+import { buildRegExpLiteralReplaceProbe } from "../../../runtime/wasmgc/values/regexp-literal-replace-probe.js";
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
 import { buildStringPrimitiveIndexDefinition } from "../../../runtime/wasmgc/values/string-exotic-bodies.js";
 import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values/string-last-index-of-body.js";
@@ -167,9 +166,9 @@ import {
   buildHasBrandDefinition,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import {
-  nativeArrayPrototypeGlobal,
+  ARRAY_ACCESS_ROWS,
+  KEY_LIST_ROWS,
   nativePartialOwnKeyReceivers,
-  nativeRealmOwnKeyListDefinition,
   type NativeRealmArrays,
 } from "./native-realm-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
@@ -199,6 +198,7 @@ import {
 import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
 import { withTypedArrayAccessOf, type NativeRealmBuffers } from "./native-realm-buffers.js";
 import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/regexp-line-terminator-range.js";
+import { buildRegExpTestProbe } from "../../../runtime/wasmgc/values/regexp-test-probe.js";
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-line-terminator.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
@@ -240,6 +240,8 @@ export interface NativeSourceObjectDependencies
   readonly regexpMatch?: ReturnType<typeof reserveNativeRealmRegExpMatch>;
   /** The dynamic value owner supplies ToBoolean to descriptor conversion. */
   readonly toBoolean?: FunctionReservation;
+  readonly falseBoolean?: GlobalReservation;
+  readonly boxBoolean?: FunctionReservation;
 }
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -402,24 +404,21 @@ function sourceFunctionInit(
 const RECORD_SIGNATURES = {
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
 } as const;
-function arrayOperation(kind: "read" | "pop" | "push" | "index" | "field"): Row {
-  const params = kind === "pop" ? [EXTERNREF] : [EXTERNREF, kind === "index" ? F64 : EXTERNREF];
-  const body: Body = ({ kernel, arrays }, tx) => {
-    const miss: SourceObjectDefinition = { locals: [], body: [{ op: "value.null" }] };
-    if (!arrays) return miss;
-    const operands = nativeBuiltinFunctionOperands(tx, kernel);
-    if (kind !== "push") return buildArrayTail(operands, arrays.indexKey.handle, { kind });
-    return buildArrayTail(operands, arrays.indexKey.handle, {
-      kind,
-      arrayPrototype: nativeArrayPrototypeGlobal(operands.objects),
-      objectPrototype: operands.objectPrototype,
-      defineData: operands.defineDataBody,
-    });
-  };
-  return { signature: { params, results: [EXTERNREF] }, body };
+/** Scanner contracts take their reference operands first, then the integer controls. */
+function asciiRow(
+  kind: Parameters<typeof asciiCursorBody>[0],
+  references: number,
+  arity: number,
+  result: ValType,
+  literals: readonly string[],
+): Row {
+  const params = Array.from({ length: arity }, (_, i) => (i < references ? EXTERNREF : I32));
+  return { signature: { params, results: [result] }, literals, body: asciiCursorBody(kind) };
 }
 
-function asciiCursorBody(kind: "methods" | "switch" | "word" | "dispatch" | "terminator" | "trivia"): Body {
+function asciiCursorBody(
+  kind: "methods" | "switch" | "word" | "word-entry" | "dispatch" | "terminator" | "trivia" | "lookahead" | "radix",
+): Body {
   return (dependencies, tx) => {
     const { kernel, flatten, asciiMethodBag, toBoolean } = dependencies;
     const source = nativeBuiltinFunctionOperands(tx, kernel);
@@ -427,15 +426,42 @@ function asciiCursorBody(kind: "methods" | "switch" | "word" | "dispatch" | "ter
     const id = realmMethodId("String.prototype", "charCodeAt");
     const methodBag = asciiMethodBag && tx.physicalIndex(asciiMethodBag);
     const mode = (() => {
-      if (kind === "switch" || kind === "terminator") return { kind } as const;
+      if (kind === "switch") return { kind: "switch" } as const;
+      if (kind === "terminator") return { kind: "terminator" } as const;
+      if (kind === "lookahead") return { kind: "lookahead" } as const;
+      if (kind === "radix")
+        return { kind: "radix", undefinedGlobal: tx.physicalIndex(dependencies.values.globals.undefined) } as const;
       if (methodBag === undefined) return;
       if (kind === "methods") return { kind, methodBag } as const;
-      if (kind === "dispatch") return toBoolean && ({ kind, methodBag, toBoolean: toBoolean.handle } as const);
-      const name = kind === "word" ? "slice" : "indexOf";
+      if (kind === "dispatch")
+        return (
+          toBoolean && {
+            kind: "dispatch" as const,
+            methodBag,
+            toBoolean: toBoolean.handle,
+            boxedBoolean: dependencies.values.types.boxedBoolean.typeIndex,
+            falseGlobal: dependencies.falseBoolean && tx.physicalIndex(dependencies.falseBoolean),
+            undefinedGlobal: tx.physicalIndex(dependencies.values.globals.undefined),
+          }
+        );
+      const word = kind === "word" || kind === "word-entry";
+      const name = word ? "slice" : "indexOf";
       const method = realmMethodId("String.prototype", name);
       if (!kernel.entries.some((entry) => entry.id === method)) return;
       const getter = nativeBuiltinFunctionSingletonBinding(tx, kernel, method).getter.handle;
       const key = literalKey(tx, dependencies)(name);
+      if (kind === "word-entry") {
+        const { falseBoolean, boxBoolean } = dependencies;
+        const falseValue: NeutralInstr[] | undefined = falseBoolean
+          ? [{ op: "global.get", index: tx.physicalIndex(falseBoolean) }]
+          : boxBoolean && [
+              { op: "i32.const", value: 0 },
+              { op: "call", funcIdx: boxBoolean.handle },
+              { op: "value.to_object" },
+            ];
+        if (falseValue) return { kind, methodBag, slice: getter, sliceKey: key, falseValue } as const;
+        return;
+      }
       return kind === "word"
         ? { kind, methodBag, slice: getter, sliceKey: key }
         : {
@@ -449,19 +475,40 @@ function asciiCursorBody(kind: "methods" | "switch" | "word" | "dispatch" | "ter
     if (!mode || !stringPrototype || !kernel.entries.some((entry) => entry.id === id))
       return {
         locals: [],
-        body: [kind === "word" ? { op: "value.null" } : { op: "i32.const", value: kind === "dispatch" ? -1 : 0 }],
+        body: [
+          kind === "word" || kind === "word-entry"
+            ? { op: "value.null" }
+            : kind === "radix"
+              ? { op: "f64.const", value: -1 }
+              : { op: "i32.const", value: kind === "dispatch" || kind === "lookahead" ? -1 : 0 },
+        ],
       };
-    return buildAdvanceAsciiPrefixDefinition(
-      {
-        kernel: source,
-        strings: flatten.stringPack.layout,
-        stringPrototype: stringPrototype.global,
-        charCodeAt: nativeBuiltinFunctionSingletonBindings(tx, kernel)(id).getter.handle,
-        charCodeAtKey: literalKey(tx, dependencies)("charCodeAt"),
-        flatten: flatten.flatten.handle,
-      },
-      mode,
-    );
+    const requiredMethods =
+      mode.kind === "word" || mode.kind === "word-entry"
+        ? ["charCodeAt", "slice"]
+        : mode.kind === "trivia"
+          ? ["charCodeAt", "indexOf"]
+          : ["charCodeAt"];
+    const guardedStringMethods =
+      stringPrototype.guarded === true &&
+      requiredMethods.every((name) =>
+        stringPrototype.properties.some(
+          ({ key, value }) =>
+            key === name && value.kind === "intrinsic" && value.id === realmMethodId("String.prototype", name),
+        ),
+      );
+    const operands = {
+      kernel: source,
+      guardedStringMethods,
+      strings: flatten.stringPack.layout,
+      stringPrototype: stringPrototype.global,
+      charCodeAt: nativeBuiltinFunctionSingletonBindings(tx, kernel)(id).getter.handle,
+      charCodeAtKey: literalKey(tx, dependencies)("charCodeAt"),
+      flatten: flatten.flatten.handle,
+    };
+    return mode.kind === "lookahead"
+      ? buildScannerLookaheadDefinition(operands)
+      : buildAdvanceAsciiPrefixDefinition(operands, mode);
   };
 }
 
@@ -492,11 +539,6 @@ const REGEXP_MATCH_LITERALS = [
   "RegExp exceeded the native step budget",
   "RangeError",
 ];
-/** (#7574, #7710) The row of an own-key list `contract`, a fresh realm array of the object's keys. */
-const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
-  signature: { params: [EXTERNREF], results: [EXTERNREF] },
-  body: ({ kernel, arrays }, tx) => nativeRealmOwnKeyListDefinition(tx, kernel, arrays, contract),
-});
 /** (#8056) startsWith's and endsWith's comparison at a clamped position, one body per anchor. */
 const stringAffixRow = (affix: StringAffix): Row => ({
   signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
@@ -572,6 +614,61 @@ const ROWS = {
   "js.object.construct-regexp": {
     binds: ({ regexp }) => regexp?.construct ?? fail("missing RegExp construction"),
     literals: ["lastIndex", "SyntaxError", "Invalid regular expression"],
+  },
+  "js.object.can-skip-literal-regexp-replace": {
+    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
+    own: [{ name: "literal-replace-index-of", ...STRING_INDEX_OF, servedAs: "js.object.string-index-of" }],
+    body: ({ kernel, flatten }, tx, _records, [indexOf]) => {
+      const operands = nativeBuiltinFunctionOperands(tx, kernel);
+      const replace = realmMethodId("String.prototype", "replace");
+      const prototype = operands.objects.find(({ id, guarded }) => id === REGEXP_PROTOTYPE_ID && guarded);
+      const exec = prototype?.properties.some(
+        (property) =>
+          property.key === "exec" && property.value.kind === "intrinsic" && property.value.id === REGEXP_EXEC_ID,
+      );
+      if (!prototype || !exec || !kernel.entries.some(({ id }) => id === replace) || indexOf === undefined)
+        return { locals: [], body: [{ op: "i32.const", value: 0 }] };
+      return buildRegExpLiteralReplaceProbe(
+        operands,
+        flatten.stringPack.layout.anyStrTypeIdx,
+        prototype.global,
+        tx.physicalIndex(nativeBuiltinFunctionSingletonBinding(tx, kernel, replace).singleton),
+        indexOf,
+      );
+    },
+  },
+  "js.object.try-regexp-test": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    literals: REGEXP_MATCH_LITERALS,
+    body: (deps, tx) => {
+      const { kernel, regexp, regexpMatch, flatten } = deps;
+      const operands = nativeBuiltinFunctionOperands(tx, kernel);
+      const prototype = operands.objects.find(({ id, guarded }) => id === REGEXP_PROTOTYPE_ID && guarded);
+      const holds = (key: string, id: string) =>
+        prototype?.properties.some(
+          (property) => property.key === key && property.value.kind === "intrinsic" && property.value.id === id,
+        );
+      if (
+        !regexp ||
+        !regexpMatch?.match ||
+        !prototype ||
+        !holds("test", REGEXP_TEST_ID) ||
+        !holds("exec", REGEXP_EXEC_ID)
+      )
+        return { locals: [], body: [{ op: "i32.const", value: -1 }] };
+      return buildRegExpTestProbe({
+        state: operands.state,
+        objectTypeIdx: operands.objectTypeIdx,
+        entryTypeIdx: operands.entryTypeIdx,
+        regexpType: regexp.carrier.typeIndex,
+        stringType: flatten.stringPack.layout.anyStrTypeIdx,
+        regexpPrototype: prototype.global,
+        findOrdinary: operands.findOrdinary,
+        match: regexpMatch.match.handle,
+        indexed: regexpMatch.indexed,
+        lastIndex: literalKey(tx, deps)("lastIndex"),
+      });
+    },
   },
   "js.object.try-regexp-line-terminator-range": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
@@ -726,107 +823,27 @@ const ROWS = {
   ...ITERATOR_STORAGE_ROWS,
   ...PROXY_ROWS,
   ...PROMISE_ROWS,
-  "js.object.try-ascii-token-region": {
-    signature: {
-      params: [
-        ...Array.from({ length: ASCII_TOKEN_REGION_BITMAP }, () => EXTERNREF),
-        ...Array.from({ length: ASCII_TOKEN_REGION_PARAMETERS - ASCII_TOKEN_REGION_BITMAP }, () => I32),
-      ],
-      results: [I32],
-    },
-    literals: ["charCodeAt"],
-    body: asciiCursorBody("dispatch"),
-  },
-  "js.object.scan-ascii-terminator": {
-    signature: {
-      params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, I32, I32, I32, I32],
-      results: [I32],
-    },
-    literals: ["charCodeAt"],
-    body: asciiCursorBody("terminator"),
-  },
-  "js.object.advance-ascii-prefix": {
-    signature: {
-      params: [
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-      ],
-      results: [I32],
-    },
-    literals: ["charCodeAt"],
-    body: asciiCursorBody("methods"),
-  },
-  "js.object.ascii-switch-exit": {
-    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32, I32, I32, I32, I32, I32, I32, I32], results: [I32] },
-    literals: ["charCodeAt"],
-    body: asciiCursorBody("switch"),
-  },
-  "js.object.scan-proven-trivia": {
-    signature: {
-      params: [
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-      ],
-      results: [I32],
-    },
-    literals: ["charCodeAt", "indexOf"],
-    body: asciiCursorBody("trivia"),
-  },
-  "js.object.scan-ascii-word": {
-    signature: {
-      params: [
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        EXTERNREF,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-        I32,
-      ],
-      results: [EXTERNREF],
-    },
-    literals: ["charCodeAt", "slice"],
-    body: asciiCursorBody("word"),
-  },
+  "js.object.try-ascii-token-region": asciiRow(
+    "dispatch",
+    ASCII_TOKEN_REGION_BITMAP,
+    ASCII_TOKEN_REGION_PARAMETERS,
+    I32,
+    ["charCodeAt"],
+  ),
+  "js.object.scan-ascii-terminator": asciiRow("terminator", 4, 8, I32, ["charCodeAt"]),
+  "js.object.advance-ascii-prefix": asciiRow("methods", 7, 15, I32, ["charCodeAt"]),
+  "js.object.ascii-switch-exit": asciiRow("switch", 3, 11, I32, ["charCodeAt"]),
+  "js.object.scan-proven-trivia": asciiRow("trivia", 10, 18, I32, ["charCodeAt", "indexOf"]),
+  "js.object.scan-ascii-word": asciiRow("word", 9, 17, EXTERNREF, ["charCodeAt", "slice"]),
+  "js.object.try-ascii-radix-reduction": asciiRow("radix", 5, 6, F64, ["charCodeAt"]),
+  "js.object.try-scanner-lookahead": asciiRow("lookahead", 3, 5, I32, ["charCodeAt"]),
+  "js.object.try-ascii-word-entry": asciiRow(
+    "word-entry",
+    ASCII_WORD_ENTRY_BITMAP,
+    ASCII_WORD_ENTRY_PARAMETERS,
+    EXTERNREF,
+    ["charCodeAt", "slice"],
+  ),
   "js.object.string-char-code-at": {
     signature: { params: [EXTERNREF, I32], results: [F64] },
     body: ({ kernel, flatten }, tx) =>
@@ -1131,26 +1148,8 @@ const ROWS = {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) => buildSourceObjectGetPrototypeOfDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
-  "js.object.try-array-push-one": arrayOperation("push"),
-  "js.object.try-array-pop": arrayOperation("pop"),
-  "js.object.try-array-tail-read": arrayOperation("read"),
-  "js.object.try-array-index-read": arrayOperation("index"),
-  "js.object.try-element-field-read": arrayOperation("field"),
-  "js.object.try-copy-own-data": {
-    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => buildOrdinaryDataGroup(nativeBuiltinFunctionOperands(tx, kernel), "copy"),
-  },
-  "js.object.try-copy-four-own-data": {
-    signature: {
-      params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF],
-      results: [I32],
-    },
-    body: ({ kernel }, tx) => buildOrdinaryFourCopies(nativeBuiltinFunctionOperands(tx, kernel)),
-  },
-  "js.object.try-replace-data-pair": {
-    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => buildOrdinaryDataGroup(nativeBuiltinFunctionOperands(tx, kernel), "replace"),
-  },
+  ...ARRAY_ACCESS_ROWS,
+  ...guardedDataRows(literalKey),
   "js.object.key-path-unresolved": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32], results: [I32] },
     body: ({ kernel }, tx) => buildSourceKeyPathUnresolved(nativeBuiltinFunctionOperands(tx, kernel)),
@@ -1312,38 +1311,7 @@ const ROWS = {
     body: ({ kernel }, tx) =>
       buildStringBufferPut(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
   },
-  "js.object.own-names": ownKeyListRow("js.object.own-names"),
-  "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
-  "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
-  "js.object.for-in-keys": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel }, tx) =>
-      buildForInKeysDefinition({
-        ...nativeBuiltinFunctionOperands(tx, kernel),
-        ownKeys: kernel.functions.ownKeys.handle,
-        ownDescriptor: kernel.functions.ownDescriptor.handle,
-        anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
-        ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
-      }),
-  },
-  "js.object.key-list-length": {
-    signature: { params: [EXTERNREF], results: [I32] },
-    body: ({ kernel }, tx) => ({
-      locals: [],
-      body: argumentVectorLength(nativeBuiltinFunctionOperands(tx, kernel), [{ op: "local.get", index: 0 }]),
-    }),
-  },
-  "js.object.key-list-get": {
-    signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => ({
-      locals: [],
-      body: argumentVectorElement(
-        nativeBuiltinFunctionOperands(tx, kernel),
-        [{ op: "local.get", index: 0 }],
-        [{ op: "local.get", index: 1 }],
-      ),
-    }),
-  },
+  ...KEY_LIST_ROWS,
 } as const satisfies Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, Row>>>;
 /** A contract the realm serves. */
 export type NativeSourceObjectFeature = keyof typeof ROWS;
@@ -1431,7 +1399,18 @@ export function reserveNativeSourceObjectResources(
   features: readonly OrdinaryObjectRuntimeFeature[],
   dependencies: NativeSourceObjectDependencies,
 ): NativeSourceObjectReservations {
-  const served = [...new Set(features)]
+  const planned = new Set(features);
+  if (planned.has("js.object.try-array-backward-mask-scan")) {
+    // Use the canonical probe rows so the compact-record lowering can also
+    // specialize the scanner's element field reads.
+    planned.add("js.object.try-array-index-read");
+    planned.add("js.object.try-element-field-read");
+  }
+  if (planned.has("js.object.try-cursor-slice-advance")) {
+    planned.add("js.object.try-read-string-prototype-data");
+    planned.add("js.object.string-substring");
+  }
+  const served = [...planned]
     .filter(isServed)
     .sort()
     .map((feature) => {

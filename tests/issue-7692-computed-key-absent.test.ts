@@ -154,6 +154,14 @@ put(Object.prototype, "map"); var out = typeof read([], "map");`,
       `function get(r, k) { return r[k]; } var e = new Error("m"); var out = typeof get(e, "stack");`,
     ],
     [
+      "an Error-family reserved name even when an ordinary object owns the data",
+      `function get(r, k) { return r[k]; }
+var e = new Error("m"), own = {};
+${runTimeKey("k", "stack")}
+Object.defineProperty(own, k, { value: 31 });
+var out = e.message + ":" + String(get(own, k));`,
+    ],
+    [
       "the Error constructor's V8 statics",
       `function get(r, k) { return r[k]; }
 var out = typeof get(Error, "captureStackTrace") + typeof get(Error, "stackTraceLimit");`,

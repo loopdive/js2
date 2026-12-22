@@ -50,7 +50,10 @@ function smallConstructor(
   if (target(mod, fn.body[1]) !== slots.receiver) {
     const call = fn.body.findIndex((op) => op.op === "call");
     if (call < 1 || !fn.body.slice(0, call).every((op) => op.op === "local.get")) return;
-    fn = mod.functions[target(mod, fn.body[call])!]!;
+    const forwarded = target(mod, fn.body[call]);
+    if (forwarded === undefined || !mod.functions[forwarded]) return;
+    index = forwarded;
+    fn = mod.functions[index]!;
   }
   const [arg, receiver, save] = fn.body;
   if (arg?.op !== "local.get" || target(mod, receiver) !== slots.receiver || save?.op !== "local.set") return;
@@ -74,7 +77,7 @@ function smallConstructor(
     if (!literalPropertyKey(mod.globals[key.index], slots.hashedString)) return;
     distinct.add(key.index);
   }
-  if (distinct.size >= 3 && distinct.size <= RECORD_WIDTH) return [...distinct];
+  if (distinct.size >= 3 && distinct.size <= RECORD_WIDTH) return { body: index, keys: [...distinct] };
 }
 
 // Collect the source closure registrations and allocations together. A closure
@@ -90,6 +93,7 @@ export function specializeRecordAllocations(
   children: Children,
 ) {
   const readers = new Set<number>();
+  const replacements = new Set<number>();
   const constructors = new Map<number, number | null>();
   const candidates = new Map<number, Array<{ site: Site; binding: number }>>();
   for (const [index, fn] of mod.functions.entries()) {
@@ -97,7 +101,9 @@ export function specializeRecordAllocations(
       allocations: Site[] = [];
     const definition = inspect(fn.body, (op, ops, i) => {
       if (op.op === "global.set") writes.push([ops, i]);
-      if (target(mod, op) === source.create) allocations.push([ops, i]);
+      const callee = target(mod, op);
+      if (callee === source.create) allocations.push([ops, i]);
+      if (source.replace !== undefined && callee === source.replace) replacements.add(index);
       if (op.op === "call" && op.funcIdx === fused) {
         const previous = ops[i - 5];
         if (previous?.op === "call" && previous.funcIdx === fused) readers.add(index);
@@ -147,6 +153,7 @@ export function specializeRecordAllocations(
   }
   const factory = functions.length;
   const eligible = new Map<number, number[] | undefined>();
+  const constructorLayouts = new Map<number, readonly number[]>();
   const callers = new Set<number>();
   for (const [index, sites] of candidates) {
     const selected = new WeakMap<NeutralInstr[], Set<number>>();
@@ -157,7 +164,11 @@ export function specializeRecordAllocations(
     } of sites) {
       const entry = constructors.get(binding);
       if (entry == null) continue;
-      if (!eligible.has(entry)) eligible.set(entry, smallConstructor(mod, slots, source, entry));
+      if (!eligible.has(entry)) {
+        const layout = smallConstructor(mod, slots, source, entry);
+        eligible.set(entry, layout?.keys);
+        if (layout) constructorLayouts.set(layout.body, layout.keys);
+      }
       if (!eligible.get(entry)) continue;
       const offsets = selected.get(ops) ?? new Set<number>();
       selected.set(ops, offsets.add(i));
@@ -181,5 +192,13 @@ export function specializeRecordAllocations(
   }
   if (!callers.size) return;
   functions.push({ ...creator, name: "__create_compact_record", exported: false });
-  return { readers, callers, eligible, factory, layouts: [...eligible.values()].filter((keys) => keys !== undefined) };
+  return {
+    readers,
+    replacements,
+    callers,
+    eligible,
+    constructorLayouts,
+    factory,
+    layouts: [...eligible.values()].filter((keys) => keys !== undefined),
+  };
 }

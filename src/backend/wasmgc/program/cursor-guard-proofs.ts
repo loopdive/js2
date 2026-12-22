@@ -109,12 +109,18 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage<NeutralIn
   slots: NativeReceiverSlots | undefined,
   children: (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr,
 ): M {
-  const cursor = slots?.cursor;
-  if (!slots || !cursor) return mod;
+  if (!slots || (!slots.cursor && !slots.hintedLookups)) return mod;
+  const { cursor, hintedLookups } = slots;
+  const cursors = new Set(cursor?.functions);
+  const lookups = new Set([...cursors, ...(hintedLookups?.functions ?? [])]);
+  const pushLength = hintedLookups?.arrayPushLength;
+  const indices = new Set(lookups);
+  if (pushLength) indices.add(pushLength.function);
   const types = indexPhysicalTypes(mod.types).entries;
   const functions = [...mod.functions];
-  const methods = cursorMethodTags(mod, slots);
-  for (const index of cursor.functions) {
+  const methods = cursor && cursorMethodTags(mod, slots);
+  for (const index of indices) {
+    const isCursor = cursors.has(index);
     const fn = functions[index]!;
     const signature = types[fn.typeIdx]?.definition;
     if (signature?.kind !== "func") continue;
@@ -129,7 +135,7 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage<NeutralIn
       memo.set(ops, out);
       for (let i = 0; i < ops.length; i++) {
         const op = ops[i]!;
-        if (op.op === "local.tee" && methods) {
+        if (op.op === "local.tee" && isCursor && methods) {
           const proof = methods(index, ops, i);
           if (proof) {
             out.push(...proof.body);
@@ -139,14 +145,18 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage<NeutralIn
         }
         if (op.op === "call") {
           const target = physicalFunctionIndex(mod, op.funcIdx);
-          if (target === slots.findOwn) {
+          const key = ops[i - 1];
+          // Push's dynamic-key probes establish inherited absence. Keep those
+          // lookups intact and hint only the realm's literal length key.
+          const hintLength = pushLength?.function === index && key?.op === "global.get" && key.index === pushLength.key;
+          if (target === slots.findOwn && (lookups.has(index) || hintLength)) {
             probe ??= {
               owner: local("cursorOwner", nullable(slots.object)),
               key: local("cursorKey", anyref),
               map: local("cursorMap", nullable(slots.propMap)),
               cell: local("cursorCell", nullable(slots.propEntry)),
             };
-            const use = descriptorUse(ops, i + 1, slots.propEntry);
+            const use = isCursor && descriptorUse(ops, i + 1, slots.propEntry);
             if (use) {
               out.push(set(probe.key), set(probe.owner), {
                 op: "block",
@@ -169,6 +179,8 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage<NeutralIn
                       get(probe.cell),
                       ...use.check,
                       miss,
+                      // The slow lookup assigns its own result. Publish only a checked
+                      // cell here so the key and descriptor guards stay adjacent.
                       get(probe.cell),
                       use.save,
                       { op: "br", depth: 1 },
@@ -189,7 +201,8 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage<NeutralIn
           }
           const source = ops[i - 2];
           if (
-            target === cursor.sameValue &&
+            isCursor &&
+            target === cursor?.sameValue &&
             source?.op === "record.get" &&
             source.type === cursor.methodBag &&
             source.field === ASCII_METHOD_IDENTITY_FIELD &&
@@ -206,7 +219,7 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage<NeutralIn
       return out;
     };
     const body = rewrite(fn.body);
-    if (methods || locals.length > fn.locals.length) functions[index] = { ...fn, locals, body };
+    if ((isCursor && methods) || locals.length > fn.locals.length) functions[index] = { ...fn, locals, body };
   }
   return { ...mod, functions };
 }

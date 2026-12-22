@@ -17,6 +17,7 @@ import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-
 import { FRESH_RECORD_VALUES, type FreshRecordInitializer } from "../../../shared/contracts/ordinary-record-layout.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
+import type { ParentAbsence } from "./compact-record-parents.js";
 import { LOOKUP_ONLY_ORDINAL } from "./compact-record-shapes.js";
 import {
   field,
@@ -28,6 +29,7 @@ import {
   type RecordLayout,
   store,
   loadValue,
+  lastInline,
   storeValue,
 } from "./compact-record-storage.js";
 
@@ -86,18 +88,25 @@ function parentGuard(
 
 /** Recheck the live chain before each append or negative read. The grouped initializer
  * shares the same walk and checks all its keys before the first store. */
-export function absentOnParents(d: RecordLayout, typeIdx: number): WasmFunction<NeutralInstr> {
+export function absentOnParents(
+  d: RecordLayout,
+  typeIdx: number,
+  cache: ParentAbsence | undefined,
+): WasmFunction<NeutralInstr> {
   const { at, locals } = parentLocals(d, 3);
+  const body = parentGuard(d, [{ key: 1, keyHash: 2 }], 0, at);
+  const knownPair = locals.length + 3;
+  if (cache) locals.push({ name: "cachedParents", type: { kind: "i32" } });
   return {
     name: "__record_absent_on_parents",
     typeIdx,
     exported: false,
     locals,
-    body: [...parentGuard(d, [{ key: 1, keyHash: 2 }], 0, at), n(1)],
+    body: [...(cache ? cache.single(0, 1, 2, knownPair, body) : body), n(1)],
   };
 }
 
-function publish(d: RecordLayout, owner: number, length: number): NeutralInstr[] {
+export function publishRecordLength(d: RecordLayout, owner: number, length: number): NeutralInstr[] {
   return [
     get(owner),
     n(length),
@@ -133,11 +142,17 @@ function advance(
   ];
 }
 
-function install(d: RecordLayout, owner: number, pending: number): NeutralInstr[] {
+export function installRecordShape(d: RecordLayout, owner: number, pending: number): NeutralInstr[] {
   return [get(owner), get(pending), { op: "object.non_null" }, store(d.record, d.offset)];
 }
 
-function initialRow(d: RecordLayout, keys: readonly RecordKey[], pending: number, last: number): NeutralInstr {
+function initialRow(
+  d: RecordLayout,
+  keys: readonly RecordKey[],
+  pending: number,
+  last: number,
+  missDepth: number,
+): NeutralInstr {
   // The initializer fixes the width. A cached row covers the entire group only
   // if all keys match in order. Parent descriptors are checked on either path.
   return {
@@ -162,7 +177,7 @@ function initialRow(d: RecordLayout, keys: readonly RecordKey[], pending: number
           key,
           n(i),
           pending,
-          1,
+          missDepth,
         ),
       ),
       get(pending),
@@ -181,10 +196,13 @@ function fresh(
   parents: ReturnType<typeof parentLocals>["at"],
   last: number,
   local: (type: ValType) => number,
+  cache: ParentAbsence | undefined,
 ): NeutralInstr[] {
   const pending = local(nullable(d.shape));
   const values = FRESH_RECORD_VALUES[initializer];
   const keys = values.map((_, i) => ({ key: i + 1, keyHash: local({ kind: "i32" }) }));
+  const guard = parentGuard(d, keys, owner, parents);
+  const row = initialRow(d, keys, pending, last, cache ? 2 : 1);
   return [
     get(owner),
     field(d.object, O.count),
@@ -201,11 +219,10 @@ function fresh(
       eqz,
       miss,
     ]),
-    ...parentGuard(d, keys, owner, parents),
-    initialRow(d, keys, pending, last),
-    ...install(d, owner, pending),
+    ...(cache ? cache.group(initializer, owner, keys, parents, pending, guard, row) : [...guard, row]),
+    ...installRecordShape(d, owner, pending),
     ...values.flatMap((value, i) => storeValue(d, owner, i, value, "append")),
-    ...publish(d, owner, values.length),
+    ...publishRecordLength(d, owner, values.length),
   ];
 }
 
@@ -217,6 +234,68 @@ interface RecordAccess extends RecordKey {
   readonly undefinedGlobal: number;
 }
 
+/** Match only exact live own keys. Callers establish a live compact record
+ * and a non-null key before checking its immutable shape. */
+export function scanOwnRecordKeys(
+  d: RecordLayout,
+  owner: number,
+  key: number,
+  hit: (position: number) => NeutralInstr[],
+): NeutralInstr[] {
+  return slots.flatMap((position): NeutralInstr[] => [
+    get(key),
+    get(owner),
+    ...readKey(d, position),
+    { op: "object.same" },
+    ifEmpty(hit(position)),
+  ]);
+}
+
+/** A matching live key hash may still denote an equal key at a different
+ * identity. Leave those lookups to the general continuation. */
+function guardNoRecordHashMatch(
+  d: RecordLayout,
+  owner: number,
+  length: number,
+  keyHash: number,
+  depth: number,
+): NeutralInstr[] {
+  return slots.flatMap((position): NeutralInstr[] => [
+    get(length),
+    n(position),
+    { op: "i32.gt_u" },
+    ifEmpty([get(owner), ...readKey(d, position), hash(d), get(keyHash), { op: "i32.eq" }, brIf(depth + 1)]),
+  ]);
+}
+
+export function guardCompactFieldAbsence(
+  d: RecordLayout,
+  owner: number,
+  key: number,
+  length: number,
+  keyHash: number,
+  absent: number,
+  depth: number,
+): NeutralInstr[] {
+  return [
+    get(owner),
+    field(d.object, O.count),
+    set(length),
+    get(key),
+    hash(d),
+    tee(keyHash),
+    eqz,
+    brIf(depth),
+    ...guardNoRecordHashMatch(d, owner, length, keyHash, depth),
+    get(owner),
+    get(key),
+    get(keyHash),
+    { op: "call", funcIdx: absent },
+    eqz,
+    brIf(depth),
+  ];
+}
+
 function readOrSet(d: RecordLayout, a: RecordAccess): NeutralInstr[] {
   const { owner, key, keyHash, length, pending, absent, undefinedGlobal } = a;
   const write = pending !== undefined;
@@ -225,23 +304,14 @@ function readOrSet(d: RecordLayout, a: RecordAccess): NeutralInstr[] {
   // ref.eq is sufficient for a hit. Equal strings may have different identities. On a
   // miss require a distinct computed hash for every occupied slot or use full lookup.
   const scan: NeutralInstr[] = [
-    ...slots.flatMap((i): NeutralInstr[] => [
-      get(key),
-      get(owner),
-      ...readKey(d, i),
-      { op: "object.same" },
-      ifEmpty(write ? [...storeValue(d, owner, i, 2, "replace"), n(1), ret] : [...loadValue(d, owner, i), ret]),
-    ]),
+    ...scanOwnRecordKeys(d, owner, key, (position) =>
+      write ? [...storeValue(d, owner, position, 2, "replace"), n(1), ret] : [...loadValue(d, owner, position), ret],
+    ),
     ...(write ? [get(length), n(RECORD_WIDTH), { op: "i32.ge_u" } as const, brIf(scanDepth)] : count),
     ...(write ? [get(keyHash)] : [get(key), hash(d), tee(keyHash)]),
     eqz,
     brIf(scanDepth),
-    ...slots.flatMap((i): NeutralInstr[] => [
-      get(length),
-      n(i),
-      { op: "i32.gt_u" },
-      ifEmpty([get(owner), ...readKey(d, i), hash(d), get(keyHash), { op: "i32.eq" }, brIf(scanDepth + 1)]),
-    ]),
+    ...guardNoRecordHashMatch(d, owner, length, keyHash, scanDepth),
   ];
   return [
     ...(write
@@ -293,12 +363,12 @@ function readOrSet(d: RecordLayout, a: RecordAccess): NeutralInstr[] {
           get(pending),
           { op: "object.is_null" } as const,
           ifEmpty(advance(d, [get(owner), field(d.record, d.offset)], a, get(length), pending, 1)),
-          ...install(d, owner, pending),
+          ...installRecordShape(d, owner, pending),
           ...slots.flatMap((i): NeutralInstr[] => [
             get(length),
             n(i),
             { op: "i32.eq" },
-            ifEmpty([...storeValue(d, owner, i, 2, "append"), ...publish(d, owner, i + 1)]),
+            ifEmpty([...storeValue(d, owner, i, 2, "append"), ...publishRecordLength(d, owner, i + 1)]),
           ]),
         ]
       : [{ op: "global.get", index: undefinedGlobal } as const, ret]),
@@ -351,8 +421,13 @@ function replacePair(d: RecordLayout, owner: number, position: number, previous:
   ];
 }
 
+interface ExistingKey {
+  readonly position: number;
+  readonly key: NeutralInstr;
+}
+
 /** A miss exits the innermost block before publishing a value or invoking user code. */
-export function guardLiveRecord(d: RecordLayout, receiver: number, owner: number): NeutralInstr[] {
+function guardRecord(d: RecordLayout, receiver: number, owner: number, checkMap: boolean): NeutralInstr[] {
   return [
     get(receiver),
     test(d.record),
@@ -360,18 +435,44 @@ export function guardLiveRecord(d: RecordLayout, receiver: number, owner: number
     miss,
     get(receiver),
     cast(d.record),
-    tee(owner),
-    field(d.object, O.props),
-    { op: "object.is_null" },
-    eqz,
-    miss,
-    get(owner),
+    ...(checkMap
+      ? [tee(owner), field(d.object, O.props), { op: "object.is_null" } as const, eqz, miss, get(owner)]
+      : [tee(owner)]),
     field(d.object, O.flags),
     miss,
     { op: "global.get", index: d.state },
     n(BUILTIN_REALM_INITIALIZED),
     { op: "i32.ne" },
     miss,
+  ];
+}
+
+export function guardLiveRecord(d: RecordLayout, receiver: number, owner: number): NeutralInstr[] {
+  return guardRecord(d, receiver, owner, true);
+}
+
+/** Require exact, non-null hashed keys before reading or overwriting existing
+ * slots. The empty shape has a null in every position and the materializer
+ * resets to it before publishing O.props. A successful inline key comparison
+ * therefore proves live compact storage. Tail access keeps the map check. */
+export function guardExistingRecord(
+  d: RecordLayout,
+  receiver: number,
+  owner: number,
+  keys: readonly ExistingKey[],
+): NeutralInstr[] {
+  const checkMap = !keys.length || keys.some(({ position }) => position >= lastInline);
+  return [
+    ...guardRecord(d, receiver, owner, checkMap),
+    ...keys.flatMap(({ position, key }) => [
+      get(owner),
+      ...readKey(d, position),
+      key,
+      cast(d.hashedString),
+      { op: "object.same" } as const,
+      eqz,
+      miss,
+    ]),
   ];
 }
 
@@ -383,6 +484,7 @@ export function recordAccess(
   undefinedGlobal: number,
   kind: "get" | "set" | "replace" | FreshRecordInitializer,
   initialShape: () => number,
+  cache?: ParentAbsence,
 ): WasmFunction<NeutralInstr> {
   const locals = [...fn.locals];
   const local = (type: ValType) => arity + locals.push({ type, name: "rc" + locals.length }) - 1;
@@ -393,7 +495,7 @@ export function recordAccess(
   const body: NeutralInstr[] = [
     ...guardLiveRecord(d, 0, owner),
     ...(initializer
-      ? fresh(d, owner, kind, parents.at, initialShape(), local)
+      ? fresh(d, owner, kind, parents.at, initialShape(), local, cache)
       : kind === "replace"
         ? replacePair(d, owner, local({ kind: "i32" }), local({ kind: "anyref" }))
         : readOrSet(d, {

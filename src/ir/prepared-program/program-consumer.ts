@@ -211,16 +211,17 @@ function selectProjection(
 
 /** Exact option data: optional physical policies are retained only when supplied. */
 function canonicalOptions(options: PreparedIrBackendOptions): PreparedIrBackendOptions {
+  const standalone = options.target === "standalone";
   const base = {
     backend: options.backend,
     target: options.target,
     sharedExceptionTag: options.sharedExceptionTag,
     utf8Storage: options.utf8Storage,
-    ...(options.target === "standalone"
-      ? { stringConcatEmptyIdentity: options.stringConcatEmptyIdentity ?? true }
-      : {}),
+    ...(standalone ? { stringConcatEmptyIdentity: options.stringConcatEmptyIdentity ?? true } : {}),
     sourceMap: options.sourceMap,
     moduleName: options.moduleName,
+    ...(standalone && options.mapTruthinessSites ? { mapTruthinessSites: true as const } : {}),
+    ...(standalone && options.mapCallTargetSites ? { mapCallTargetSites: true as const } : {}),
     ...(options.numberFormat === undefined
       ? {}
       : {
@@ -913,7 +914,12 @@ function fillPrimaryBody(
       ? { ...resolver, resolveDynamic: () => declared.dynamicCarrier! }
       : resolver;
     const ownerResolver: IrLowerResolver = nativePack
-      ? { ...scopedResolver, ...preparedNativeStringResolver(reservations, nativePack, fn.unitId) }
+      ? {
+          ...scopedResolver,
+          ...preparedNativeStringResolver(reservations, nativePack, fn.unitId),
+          ...(accepted.options.mapTruthinessSites ? { truthProfileUnit: fn.unitId } : {}),
+          ...(accepted.options.mapCallTargetSites ? { callTargetProfileUnit: fn.unitId } : {}),
+        }
       : scopedResolver;
     fillPreparedPrimaryUnit(reservations, fn, reserved, physicalSignature(declared), ownerResolver, sourceClosures);
   } catch (error) {
@@ -1364,7 +1370,7 @@ function materializePhysicalProgram(
     abi.sealPlan();
   }
   bindPhysicalAbi(abi, plan, { ...reconciliation, slots, vectorHelper });
-  if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory);
+  if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory, module, accepted.options);
   else if (strings) fillNativeStringLiteralResources(reservations, strings);
   const realmValues = realm && fillNativeRealmResources(reservations, realm);
   if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack, realmInventory?.arrayIndexKey);

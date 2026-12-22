@@ -156,7 +156,8 @@ describe("#5125 exact ambient Math.clz32 IR ownership", () => {
     expect(wat).toContain("i64.reinterpret_f64");
     expect(wat).toContain("i32.clz");
     expect(wat).toContain("f64.convert_i32_s");
-    expect(wat).not.toContain("i64.trunc_sat_f64_s");
+    expect(wat).toContain("i64.trunc_sat_f64_s");
+    expect(wat).toContain("f64.abs");
     expect(wat).not.toContain("$Math_clz32");
     const bodyStart = wat.indexOf("  (func $clz32");
     const bodyEnd = wat.indexOf("\n  (func $", bodyStart + 1);

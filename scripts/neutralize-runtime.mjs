@@ -42,6 +42,7 @@ const OPERATIONS = {
   "ref.as_non_null": ["object.non_null", {}],
   "ref.eq": ["object.same", {}],
   "ref.test": ["object.is", TYPE],
+  "ref.test_null.eq": ["object.is", {}, "type: COMPARABLE_OBJECT, nullable: true"],
   "ref.cast": ["object.as", TYPE],
   "ref.cast_null": ["object.as", TYPE, "nullable: true"],
   "ref.null.extern": ["value.null", {}],
@@ -60,6 +61,7 @@ const AMBIGUOUS = {
   "ref.null": "type",
   "ref.cast": "nullable",
   "ref.cast_null": "nullable",
+  "ref.test_null.eq": "nullable",
 };
 /** What a module imported for its GC instructions, and what it needs instead. */
 const MOVED = {

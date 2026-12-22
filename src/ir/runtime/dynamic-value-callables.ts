@@ -27,6 +27,7 @@ const SYMBOLS: Readonly<Record<DynamicValueRuntimeFeature, string>> = Object.fre
   "js.value.strict_eq": "__js_strict_eq",
   "js.value.string_compare": "__js_string_compare",
   "js.value.to_boolean": "__is_truthy",
+  "js.value.try_i31_difference": "__js_try_i31_difference",
   "js.value.undefined": "__js_undefined",
   "js.value.unsupported": "__js_value_unsupported",
   "js.value.unsupported_at": "__js_value_unsupported_at",

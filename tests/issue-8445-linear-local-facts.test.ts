@@ -542,7 +542,14 @@ describe("#8445 null does not get where the declared type has none", () => {
   }
   type Place = (types: Types) => { global?: [ValType, NeutralInstr[]]; local?: ValType; body?: NeutralInstr[] };
   it.each<[string, Place, string]>([
-    ["in a variable", ({ held }) => ({ local: held }), "a variable starts as null"],
+    [
+      "in a variable nothing has written",
+      ({ held, sequence: { typeIdx } }) => ({
+        local: held,
+        body: [INPUT, { op: "sequence.new_fixed", type: typeIdx, length: 1 }, { op: "drop" }],
+      }),
+      "may be null is used as",
+    ],
     [
       "in a new sequence",
       ({ sequence: { typeIdx } }) => ({
