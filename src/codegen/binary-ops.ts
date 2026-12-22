@@ -27,6 +27,7 @@ import {
 } from "../checker/type-mapper.js";
 import type { Instr, ValType } from "../ir/types.js";
 import { isBitwiseOperator } from "../ir/analysis/operand-admissibility.js";
+import { exactArithmeticMagnitude, INT32_MAGNITUDE, UINT32_MAGNITUDE } from "../ir/numeric/i32-pure-bitwise.js";
 import { emitWasmInt32Coercion } from "../ir/backend/wasm-int32-coercion.js";
 import { ensureAnyFromExternHelper, ensureExternStrictEqHelper, isAnyValue } from "./any-helpers.js";
 import { reportError } from "./context/errors.js";
@@ -2136,40 +2137,17 @@ export function compileBinaryExpression(
     }
     return inner;
   };
-  // #1179-followup: a "small" integer literal — magnitude strictly below 2^21.
-  // Used to guard the i32 multiplication fast path (see `isI32MulSafe`).
-  // The exact bound is `1 << 21` = 2097152; we accept |n| ≤ 2097151. Two
-  // i32 values where one's magnitude is ≤ 2^21 produce a true product
-  // bounded by 2^21 × 2^31 = 2^52 < 2^53, which is exactly representable
-  // in f64. f64.mul of these inputs equals the true integer product, and
-  // ToInt32 of the f64 result equals i32.mul of the inputs — so the i32
-  // fast path matches the JS spec value bit-for-bit.
-  const isSmallIntLit = (e: ts.Expression): boolean => {
-    const inner = peel(e);
-    if (!ts.isNumericLiteral(inner)) return false;
-    const n = Number(inner.text.replace(/_/g, ""));
-    return Number.isInteger(n) && Math.abs(n) < 1 << 21;
-  };
-  // #1179-followup: spec-faithful i32 multiplication is safe iff at least
-  // one operand is provably small (|n| < 2^21). Without this guard the
-  // i32.mul fast path can deviate from JS spec when the true integer
-  // product exceeds 2^53 — f64 (53-bit mantissa) loses precision, so
-  // f64.mul + ToInt32 disagrees with i32.mul on the low bits.
-  // Example divergence: `(0x7FFFFFFF * 0x7FFFFFFF) | 0` is `0` per spec,
-  // `1` via i32.mul. Guarding `*` with this check preserves the array-sum
-  // win (`i * 17` etc. — the small-literal multiplier is the common case)
-  // while restoring spec conformance for unbounded inputs.
-  const isI32MulSafe = (l: ts.Expression, r: ts.Expression): boolean => {
-    return isSmallIntLit(l) || isSmallIntLit(r);
-  };
   // #1179: predicate for "this expression compiles to i32 cheaply with
   // an i32 hint" — leaves are i32 locals or i32-range integer literals,
   // and internal nodes are bitwise / `| 0` (always i32) or arithmetic
   // (i32 IF the result is ToInt32-wrapped, which our caller guarantees
   // by only invoking this from a bitwise / `| 0` context).
   //
-  // #1179-followup: the multiplication arm is guarded by `isI32MulSafe`
-  // — see comment on that helper for the rationale.
+  // #8485: every intermediate `+`/`-`/`*` result needs a proven magnitude of
+  // at most 2^53 (`exactArithmeticMagnitude`): past it f64 rounds, and ToInt32
+  // of the rounded value differs from the i32 arithmetic in the low bits.
+  // Examples: `(0x7FFFFFFF * 0x7FFFFFFF) | 0` is `0` per spec, `1` via i32.mul;
+  // `(x ^ y) * 65599 * 65599` rounds although each factor is a small literal.
   //
   // (#1930 Slice 3 — three-question doctrine.) This is THE **Q-WRAP**
   // matcher: "may this expression be EVALUATED in i32 such that the result
@@ -2177,18 +2155,20 @@ export function compileBinaryExpression(
   // enclosing ToInt32 (bitwise / `| 0`) context?" It legitimately accepts
   // forms the Q-CANON matchers (`isI32SafeExprForArray`,
   // array-element-typing.ts; `isI32SafeExpr`, function-body.ts) must reject:
-  // `+`/`-` (exact in f64 ≤ 2^32; wrap ≡ ToInt32 — verdict V2), gated `*`
-  // (2^53 proof via `isI32MulSafe`), and `>>>` (uint32 VALUE diverges above
+  // `+`/`-` (wrap ≡ ToInt32 — verdict V2) and `*`, both only while exact in
+  // f64 (2^53 proof), and `>>>` (uint32 VALUE diverges above
   // 2^31 but the i32 BITS are ToInt32-identical — verdict V3). Do NOT copy
   // arms between the questions; see issue #1930's divergence-verdict table.
   const isBitwiseOperand = (e: ts.Expression): boolean => isI32PureExpr(e) || ctx.oracle.staticJsTypeOf(e) === "number";
   const isInt32Value = (e: ts.Expression): boolean => isI32PureExpr(e) && !mayLeaveInt32(peel(e));
-  const isI32PureExpr = (e: ts.Expression): boolean => {
+  const isI32PureExpr = (e: ts.Expression): boolean => i32PureMagnitude(e) < Infinity;
+  /** Bound on |value| of an i32-pure expression, Infinity for any other one. */
+  const i32PureMagnitude = (e: ts.Expression): number => {
     const inner = peel(e);
-    if (ts.isIdentifier(inner)) return isI32LocalRef(inner);
+    if (ts.isIdentifier(inner)) return isI32LocalRef(inner) ? INT32_MAGNITUDE : Infinity;
     if (ts.isNumericLiteral(inner)) {
       const n = Number(inner.text.replace(/_/g, ""));
-      return Number.isInteger(n) && n >= -2147483648 && n <= 2147483647;
+      return Number.isInteger(n) && n >= -2147483648 && n <= 2147483647 ? Math.abs(n) : Infinity;
     }
     // #1105: `String.prototype.charCodeAt` is not an i32-pure leaf.
     // ECMA-262 §22.1.3.3 returns NaN when the position is out of range, and
@@ -2200,32 +2180,17 @@ export function compileBinaryExpression(
     // is PROVEN in-bounds (`0 <= i < len`) so it can never return NaN — it is a
     // genuine i32 leaf (an unsigned 16-bit code unit). `matchHoistedCharRead`
     // gates this to exactly that proven receiver+index; every other charCodeAt
-    // stays excluded (falls through to `return false`), preserving #1105.
-    if (ts.isCallExpression(inner) && matchHoistedCharRead(fctx, inner)) {
-      return true;
+    // stays excluded, preserving #1105.
+    if (ts.isCallExpression(inner)) return matchHoistedCharRead(fctx, inner) ? 0xffff : Infinity;
+    if (!ts.isBinaryExpression(inner)) return Infinity;
+    const k = inner.operatorToken.kind;
+    // Bitwise ops always produce i32: their own ToInt32 covers any number.
+    if (isBitwiseOperator(k)) {
+      if (!isBitwiseOperand(inner.left) || !isBitwiseOperand(inner.right)) return Infinity;
+      return k === ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken ? UINT32_MAGNITUDE : INT32_MAGNITUDE;
     }
-    if (ts.isBinaryExpression(inner)) {
-      const k = inner.operatorToken.kind;
-      // Bitwise ops always produce i32: their own ToInt32 covers any number.
-      if (isBitwiseOperator(k)) {
-        return isBitwiseOperand(inner.left) && isBitwiseOperand(inner.right);
-      }
-      // Arith add/sub: i32 wrap is correct under the parent's ToInt32
-      // guarantee — f64 add/sub of two i32 values is exact (|a±b| ≤ 2^32
-      // < 2^53), so ToInt32 of the f64 result equals i32.add/sub mod 2^32.
-      if (k === ts.SyntaxKind.PlusToken || k === ts.SyntaxKind.MinusToken) {
-        return isI32PureExpr(inner.left) && isI32PureExpr(inner.right);
-      }
-      // Arith mul: i32 wrap is only spec-faithful when the true product
-      // stays within 2^53. Without range tracking, the cheap proof is
-      // "at least one operand is a small integer literal" — see
-      // `isI32MulSafe`. Without this guard, large-input multiplications
-      // would observably deviate from JS spec.
-      if (k === ts.SyntaxKind.AsteriskToken) {
-        return isI32PureExpr(inner.left) && isI32PureExpr(inner.right) && isI32MulSafe(inner.left, inner.right);
-      }
-    }
-    return false;
+    const left = i32PureMagnitude(inner.left);
+    return left === Infinity ? Infinity : exactArithmeticMagnitude(k, left, i32PureMagnitude(inner.right));
   };
   // #2055: a relational op only takes the i32 fast path when BOTH operands are
   // provably int32 values (the for-header fast path `i < N` with integer literal N,
@@ -2257,8 +2222,8 @@ export function compileBinaryExpression(
   const emitI32PureExpr = (e: ts.Expression): void => {
     const inner = peel(e);
     if (ts.isIdentifier(inner)) {
-      const idx = fctx.localMap.get(inner.text)!;
-      fctx.body.push({ op: "local.get", index: idx });
+      // The ordinary read: a `let` may still be in its temporal dead zone.
+      compileExpression(ctx, fctx, inner, { kind: "i32" });
       return;
     }
     if (ts.isNumericLiteral(inner)) {
@@ -2294,11 +2259,7 @@ export function compileBinaryExpression(
   };
   // Arith op with ToInt32-wrapping parent: fire if both operands are i32-pure.
   // Subsumes the original i32-locals-only check; literals and nested chains now apply too.
-  // #1179-followup: when the OUTER op is `*`, additionally require the
-  // small-literal guard — same rationale as the recursive case above.
-  const outerMulI32Safe = op !== ts.SyntaxKind.AsteriskToken || isI32MulSafe(expr.left, expr.right);
-  const arithI32WithToInt32Wrap =
-    wrappedInToInt32 && isI32PureExpr(expr.left) && isI32PureExpr(expr.right) && outerMulI32Safe;
+  const arithI32WithToInt32Wrap = wrappedInToInt32 && isI32PureExpr(expr);
   // Bitwise op with i32-pure operands: emit native i32 op directly,
   // skipping the f64-ToInt32 round-trip in compileBitwiseBinaryOp.
   //

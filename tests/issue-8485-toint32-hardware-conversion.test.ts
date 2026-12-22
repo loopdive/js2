@@ -27,9 +27,28 @@ const BODIES = [
   "const a = n | 0, b = m | 0; return a - b >= b ? 1 : 0;",
   "const a = n | 0, b = m | 0; return a * 3 > b ? 1 : 0;",
   "const a = n | 0; return a <= (m & 7) ? 1 : 0;",
+  // f64 rounds past 2^53, and it does so after every step: one small literal per product proves nothing.
+  "return (((n ^ m) * 65599 + (m | 0)) * 65599) >>> 0;",
+  "return ((n | 0) * 2097151 * 2097151) | 0;",
+  "return ((n >>> 0) * 2097151 - (0 - (m >>> 0) * 2097151) + (n ^ 0)) >>> 0;",
+  "const a = n | 0, b = m | 0; return (a * 2097151 * 4 + b) ^ (b * 1000003 * a);",
+  "let h = n | 0; for (let i = 0; i < 9; i++) h = ((h ^ (m + i)) * 31 + (i | 0)) * 1000003 | 0; return h;",
 ];
 
-const functions = BODIES.map((body, index) => `export function run${index}(n: number, m: number): number { ${body} }`);
+/** Reads of an int32 `let` inside its temporal dead zone, each beside a Number and beside an int32. */
+const DEAD_ZONES = [
+  "let r = 0; try { r = ((a ^ m) + 1) | 0; } catch (e) { r = -7; } let a = n | 0; return r + a;",
+  "let r = 0; try { r = (a + (n ^ m)) | 0; } catch (e) { r = -7; } const a = n | 0; return r + a;",
+  "let r = 0; try { r = ((a ^ 3) + 1) | 0; } catch (e) { r = -7; } let a = n | 0; return r + a;",
+  "let r = 0; for (let i = 0; i < 2; i++) { try { r += (a * 3 + (m | 0)) | 0; } catch (e) { r -= 7; } let a = n | 0; r += a; } return r;",
+];
+
+// The second copy writes a typed array, which the IR refuses: the ordinary path then lowers it as legacy does.
+const functions = (bodies: string[]) =>
+  bodies.flatMap((body, index) => [
+    `export function run${index}(n: number, m: number): number { ${body} }`,
+    `export function typed${index}(n: number, m: number): number { const u = new Uint8Array(4); u[0] = n; ${body} }`,
+  ]);
 
 async function instantiate(source: string, options: { experimentalIR?: false }) {
   const result = await compile(source, { fileName: "t.ts", target: "standalone", ...options });
@@ -43,12 +62,23 @@ describe.each([
   ["legacy lowering", { experimentalIR: false } as const],
 ])("#8485 ToInt32 on the %s", (_, options) => {
   it("computes what JS computes", async () => {
-    const { exports } = await instantiate(functions.join("\n"), options);
+    const { exports } = await instantiate(functions(BODIES).join("\n"), options);
     BODIES.forEach((body, index) => {
       const inJs = new Function("n", "m", body) as (n: number, m: number) => number;
-      for (const n of VALUES)
-        for (const m of VALUES)
-          expect(exports[`run${index}`]!(n, m), `${body} with n = ${n}, m = ${m}`).toBe(inJs(n, m));
+      for (const name of [`run${index}`, `typed${index}`])
+        for (const n of VALUES)
+          for (const m of VALUES) {
+            const [inWasm, expected] = [exports[name]!(n, m), inJs(n, m)];
+            if (!Object.is(inWasm, expected)) expect(inWasm, `${name}: ${body} with n = ${n}, m = ${m}`).toBe(expected);
+          }
+    });
+  });
+
+  it("throws for an int32 local that is not initialized yet", async () => {
+    const { exports } = await instantiate(functions(DEAD_ZONES).join("\n"), options);
+    DEAD_ZONES.forEach((body, index) => {
+      const expected = (new Function("n", "m", body) as (n: number, m: number) => number)(5, 9);
+      expect([exports[`run${index}`]!(5, 9), exports[`typed${index}`]!(5, 9)], body).toEqual([expected, expected]);
     });
   });
 

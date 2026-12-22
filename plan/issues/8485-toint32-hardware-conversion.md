@@ -45,6 +45,12 @@ Two more things cost where the operands are Numbers:
    converted, and the arithmetic around the operator stays in i32.
 4. The fast int32 comparison asked the same predicate and accepted `a + b` and `a >>> 0`, which are no int32 values:
    `a < (b >>> 0)` answered `false` for `a = 2147483647, b = -1` on the legacy path. It now has a predicate of its own.
+5. i32 arithmetic is exact mod 2^32, f64 arithmetic rounds past 2^53. The old rule asked for one small literal per product and
+   nothing for sums, so `(x | 0) * 2097151 * 2097151 | 0` was wrong, in the IR too, and point 3 would have opened that to
+   every Number. Now each intermediate result carries a bound on its magnitude (`exactArithmeticMagnitude`,
+   `src/ir/numeric/i32-pure-bitwise.ts`, used by the IR and by legacy) and has to stay within 2^53.
+6. The i32 arithmetic of legacy read a local with a bare `local.get`, past the check for the temporal dead zone. It takes the
+   ordinary read now.
 
 ## Acceptance criteria
 
@@ -66,4 +72,5 @@ Standalone, best of 25 interleaved runs in ms, 4 million operations each, on a l
 
 - ToInt32: 1.4 million values, each exponent with its edge values and random doubles, none differs from the JS engine.
 - 8704 comparisons of sums and `>>>` with an int32: none is wrong, 13 are on `main`.
+- 1600 random functions of sums and products over bitwise operations: none is wrong.
 - 268 random programs of bitwise expressions on the ordinary, legacy and Prepared path: none is wrong.
