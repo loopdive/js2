@@ -523,9 +523,9 @@ export function regexpMatchOrSearch(
     ];
   };
   if (pattern === undefined) return [...argumentString(b, instr, receiver, subject), ...fresh(reg), ...match(result)];
-  // (#8496) A program can still replace the prototype of a RegExp.
+  // (#8496) The source shows every pattern to be a RegExp; one with another prototype still comes here.
   const other = b.program.objects.onlyRegExpPatterns
-    ? unsupported("with a RegExp that does not inherit RegExp.prototype")
+    ? unsupported("with a pattern that is no RegExp the source shows, or one that does not inherit RegExp.prototype")
     : fresh;
   const defaultMatch = b.fresh();
   return [

@@ -71,11 +71,7 @@ import { isFunctionLocalDeclaration } from "../functions/function-declaration-va
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
 import { classHeritage } from "../classes/derived-constructors.js";
-import {
-  onlyRegExpPatterns,
-  REGEXP_STRING_METHODS,
-  type ConstInitializerOf,
-} from "../regexp/regexp-pattern-operands.js";
+import { onlyRegExpPatterns, REGEXP_STRING_METHODS, type ProgramReads } from "../regexp/regexp-pattern-operands.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 
 /** The realm's exec result still lacks the match indices requested by a literal's d flag. */
@@ -200,7 +196,7 @@ interface ProgramLane {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
-  readonly constInitializerOf?: ConstInitializerOf;
+  readonly programReads?: ProgramReads;
 }
 
 /** (#8139) A `yield*` of a sync generator. */
@@ -237,7 +233,7 @@ function readsDescriptor(
  * object (the native lane's frames), so a sync generator holds its own family and the parent of its constructor,
  * %Function%. `lane.stringTyped`: (#8129) whether
  * the checker types a value as a string (a String object too), which a String iterator iterates.
- * `lane.constInitializerOf`: (#8496) the initializer of the `const` an identifier names.
+ * `lane.programReads`: (#8496) what `onlyRegExpPatterns` asks beside the source text.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
@@ -246,12 +242,7 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  {
-    codeStrictness,
-    generatorObjects = false,
-    stringTyped = () => false,
-    constInitializerOf = () => undefined,
-  }: ProgramLane = {},
+  { codeStrictness, generatorObjects = false, stringTyped = () => false, programReads }: ProgramLane = {},
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -525,7 +516,7 @@ export function programObjects(
     deletes,
     createsFromPrototype,
     regexpUnbuiltMatchParts,
-    ...(namesRegExpStringMethod && onlyRegExpPatterns(sourceFiles, constInitializerOf)
+    ...(namesRegExpStringMethod && programReads && onlyRegExpPatterns(sourceFiles, programReads)
       ? { onlyRegExpPatterns: true as const }
       : {}),
   };

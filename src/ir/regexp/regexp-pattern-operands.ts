@@ -3,8 +3,9 @@
  * (#8496) Which operands of the String methods that construct a RegExp from an argument that is none (§22.1.3.13,
  * .19) are RegExps the source spells. Only a program with another operand needs the run-time pattern compiler there.
  */
-import { stripParens } from "../../shared/binding-writes.js";
+import { isBindingSiteName, isNonReferenceName, stripParens } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import { resolvesToSourceBinding } from "../analysis/ast-scope.js";
 
 /** The String methods that construct a RegExp from an argument that is none. */
 export const REGEXP_STRING_METHODS: ReadonlySet<string> = new Set(["match", "search"]);
@@ -20,34 +21,68 @@ function isRegExpOperand(operand: ts.Expression | undefined, constInitializerOf:
   return literal !== undefined && ts.isRegularExpressionLiteral(stripParens(literal));
 }
 
-/** Whether `node` names a member: the `m` of `x.m`, of a binding pattern, or a string that may be a computed key. */
-const namesMember = (node: ts.Node): boolean =>
-  ts.isStringLiteralLike(node) ||
-  (ts.isIdentifier(node) &&
-    (ts.isBindingElement(node.parent) || (ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)));
+/** Names under which a program reaches a method that no text of it spells: code from text, and reads by reflection. */
+const UNSPELLED_READS: ReadonlySet<string> = new Set([
+  "eval",
+  "Function",
+  "Reflect",
+  "getOwnPropertyDescriptor",
+  "getOwnPropertyDescriptors",
+]);
+
+/** What the question asks of the program beside its text. */
+export interface ProgramReads {
+  readonly constInitializerOf: ConstInitializerOf;
+  /** Whether a read by a key that is no literal may evaluate it to `name`. */
+  readonly mayReadComputedKey: (name: string) => boolean;
+}
+
+/** Whether `id` is the key a pattern or an object literal reads or writes in the form `{ x }`, or `x` in `{ x: y }`. */
+function isPropertyKey(id: ts.Identifier): boolean {
+  const parent = id.parent;
+  if (ts.isShorthandPropertyAssignment(parent)) return parent.name === id;
+  if (!ts.isBindingElement(parent)) return false;
+  return (
+    parent.propertyName === id ||
+    (!parent.propertyName && ts.isObjectBindingPattern(parent.parent) && parent.name === id)
+  );
+}
+
+/** Whether `node` names a variable the source declares, at its declaration or where it is read, and no member. */
+const namesVariable = (node: ts.Node): boolean =>
+  ts.isIdentifier(node) &&
+  !isPropertyKey(node) &&
+  (isBindingSiteName(node) || (!isNonReferenceName(node) && resolvesToSourceBinding(node)));
 
 /**
- * Whether the program reaches {@link REGEXP_STRING_METHODS} only as calls `s.match(re)` whose first argument is a
- * RegExp ({@link isRegExpOperand}). Any other use of their names may hand them another pattern.
+ * Whether every occurrence of {@link REGEXP_STRING_METHODS}' names in the program is the callee of a call `s.match(re)`
+ * or `s["match"](re)` whose first argument is a RegExp ({@link isRegExpOperand}), or the name of a variable, and no
+ * other way to read a member may reach them. Only then is no other pattern ever handed to them.
  */
 export function onlyRegExpPatterns(
   sourceFiles: readonly ts.SourceFile[],
-  constInitializerOf: ConstInitializerOf,
+  { constInitializerOf, mayReadComputedKey }: ProgramReads,
 ): boolean {
-  const givesRegExp = (name: ts.Node): boolean => {
-    const site = name.parent.parent;
+  const callsWithRegExp = (name: ts.Node): boolean => {
+    const access = name.parent;
+    const callee =
+      (ts.isPropertyAccessExpression(access) && access.name === name) ||
+      (ts.isElementAccessExpression(access) && access.argumentExpression === name);
+    const call = access.parent;
     return (
-      ts.isCallExpression(site) &&
-      site.expression === name.parent &&
-      isRegExpOperand(site.arguments[0], constInitializerOf)
+      callee &&
+      ts.isCallExpression(call) &&
+      call.expression === access &&
+      isRegExpOperand(call.arguments[0], constInitializerOf)
     );
   };
-  const admitted = (node: ts.Node): boolean =>
-    !(
-      (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
-      REGEXP_STRING_METHODS.has(node.text) &&
-      namesMember(node) &&
-      !givesRegExp(node)
-    ) && !ts.forEachChild(node, (child) => !admitted(child));
-  return sourceFiles.every(admitted);
+  const admitted = (node: ts.Node): boolean => {
+    if (ts.isWithStatement(node)) return false;
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
+      if (UNSPELLED_READS.has(node.text)) return false;
+      if (REGEXP_STRING_METHODS.has(node.text)) return callsWithRegExp(node) || namesVariable(node);
+    }
+    return !ts.forEachChild(node, (child) => !admitted(child));
+  };
+  return ![...REGEXP_STRING_METHODS].some(mayReadComputedKey) && sourceFiles.every(admitted);
 }

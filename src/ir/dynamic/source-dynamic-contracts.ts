@@ -49,6 +49,7 @@ import {
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { programObjects } from "../objects/source-plain-objects.js";
+import type { ProgramReads } from "../regexp/regexp-pattern-operands.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
 import { realmObjectOf } from "../program/builtin-prototype-keys.js";
@@ -59,6 +60,7 @@ import {
   type UnboundGlobalName,
   foldsBuiltinMember,
   GLOBAL_ALIASES,
+  mayReadComputedKey,
   pristineBuiltinGlobal,
   mayWriteGlobalKey,
   scriptVarOfRealmGlobal,
@@ -188,6 +190,16 @@ export const stringTypedOf =
   (checker: ts.TypeChecker) =>
   (node: ts.Expression): boolean =>
     mayBeString(checker.getTypeAtLocation(node));
+
+/** (#8496) What `programObjects`' `programReads` answers. */
+const programReadsOf = (
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  oracle: TypeOracle | undefined,
+): ProgramReads => ({
+  constInitializerOf: (id) => (oracle ?? checkerOracleOf(checker)).constInitializerOf(id),
+  mayReadComputedKey: mayReadComputedKey(checker, sourceFiles),
+});
 
 /**
  * Whether `declaration`'s contracts are on the native lane, which is for synchronous functions no host calls: an
@@ -634,7 +646,7 @@ export function programDynamicContracts(
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
-      constInitializerOf: (id) => (input.oracle ?? checkerOracleOf(checker)).constInitializerOf(id),
+      programReads: programReadsOf(checker, sourceFiles, input.oracle),
     },
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.

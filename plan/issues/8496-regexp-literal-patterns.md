@@ -32,10 +32,14 @@ On main b8631823f1 (unoptimised standalone modules):
 
 ## Implementation Plan
 
-- One question in one new module, `src/ir/regexp/regexp-pattern-operands.ts`: does the program reach the two methods
-  only as calls whose first argument is a RegExp the source spells, a literal or a `const` that holds one? A read of
-  the `const` before its literal throws, so no other value reaches the call. The question is asked of the source and of
-  the whole program, because one other pattern anywhere brings the compiler back.
+- One question in one new module, `src/ir/regexp/regexp-pattern-operands.ts`, asked of the whole program as a positive
+  list: every occurrence of the two names (an identifier, a string, a template) is the name of a variable the source
+  declares or the callee of `s.match(re)` or
+  `s["match"](re)`, and `re` is a RegExp literal or a `const` that holds one. A read of the `const` before its literal
+  throws, so no other value reaches the call. Any other occurrence brings the compiler back.
+- The methods can also be reached without their names. A `with` statement, `eval`, `Function`, `Reflect` and the
+  readers of descriptors therefore bring the compiler back, and so does a read by a key that may be one of the names.
+  The key values come from the evaluator that `realm-member-writes.ts` has for its own rule; there is no second one.
 - `programObjects` stores the answer as `ProgramObjects.onlyRegExpPatterns`. The names of the two methods move from
   the scan into the new module, which replaces the comparison the scan had.
 - `regexpMatchOrSearch` then puts an abort with a name in place of the arm that makes a RegExp. The run-time test for
@@ -49,26 +53,32 @@ On main b8631823f1 (unoptimised standalone modules):
 
 ## Result
 
-Measured 2026-12-22 against main b8631823f1.
+Measured 2026-12-22 on this branch with main e5731fa4c2 merged, against that main.
 
 | Program | main | now |
 | --- | ---: | ---: |
-| `"xay".search(/a/)` | 124,290 | 84,950 |
-| `"aa".match(/a/g)` | 126,612 | 87,218 |
-| `const re = /a/; "xay".search(re)` | 124,319 | 84,979 |
-| `const re = /a/; function f(s) { return s.search(re); }` | not measured | 89,746 |
+| `"xay".search(/a/)` | 123,771 | 84,430 |
+| `"aa".match(/a/g)` | 125,549 | 86,149 |
+| `const re = /a/; "xay".search(re)` | 123,800 | 84,459 |
+| `const re = /a/; function f(s) { return s.search(re); }` | 129,284 | 89,223 |
+| `const match = "aa".match(/a/)` | 130,071 | 90,401 |
 
-- 126 test262 files whose source calls `.match(` or `.search(`, real harness: 85 pass, 24 fail, 17 compile errors on
-  both sides, no file changes.
-- 25 other small programs keep their bytes (compared by hash); of the compared ones only those that call the two
-  methods with a literal change.
-- `tests/issue-8496.test.ts`: 20 cases pass.
+- No test262 figure speaks for the small path: the harness holds `eval` and `Function`, so every file of test262 keeps
+  the compiler.
+- 78 small programs that hold one of the names, each run on main and here and compared with node: every one gives the
+  same answer as on main. 34 need no compiler any more: 27 agree with node, 6 stop at a limit main has too, 1 compiles
+  on neither side. The 44 others keep their bytes, as do 26 programs without the names.
+- `tests/issue-8496.test.ts`: 60 cases, among them each form that keeps the compiler and one that reads the text of the
+  module: `__realm_regexp_construct` is in it for a string pattern and absent for a literal.
 
-A RegExp whose prototype the program replaces stops by name. No program reaches that today: the realm runs neither
-`Object.setPrototypeOf` nor `Reflect.setPrototypeOf` on it, on main as here.
+Should another value reach the call all the same, it stops by name; it is never read as a wrong pattern.
 
 ### What does not gain
 
 - `new RegExp("a")` as the operand: the constructor call itself needs the compiler.
 - A parameter, a `let` or a `var`: its value may be another one at the call.
-- A program that also reads one of the names as a value, or spells it as a string: the call cannot be seen.
+- A program that has one of the names in any other place: a property key such as `{ match }`, a string, a
+  name the source does not declare. A variable of that name is no such place.
+- A program that reads by a key whose values the source does not show, such as `o[k]` for a parameter `k`.
+- A program with `with`, `eval`, `Function`, `Reflect` or `getOwnPropertyDescriptor`. The test262 harness holds two of
+  them, so no test262 file takes the small path; the tests of this issue do.
