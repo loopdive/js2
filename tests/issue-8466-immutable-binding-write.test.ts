@@ -184,5 +184,5 @@ it.each([
   ["a function's own name", "(function g() { g += 1; });", 'on the function "g" reads its source text'],
   ["a const that holds a function", "const h = () => 1; function f() { h += 1; }", 'on the function "h" reads'],
 ])("`+=` on %s is refused by name", async (_binding, source, detail) => {
-  expect((await abortBodies(source)).join()).toContain(detail);
+  expect((await abortBodies(source, runnerOptions())).join()).toContain(detail);
 });
