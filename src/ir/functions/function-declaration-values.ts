@@ -37,7 +37,7 @@ import { liftFunction, type LiftedFunctionHost } from "./lifted-helper-function.
 import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { emitFunctionObjectInit, type FunctionObjectName } from "./function-object-lowering.js";
-import { isSuspendingDeclaration } from "../async/generator-selection.js";
+import { isSyncGeneratorDeclaration } from "../async/generator-selection.js";
 import { materializesStableArguments } from "../analysis/ast-scope.js";
 import type { IrModuleInitBindingIntent, IrModuleInitPlan } from "../program/startup.js";
 import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "../planning-identity.js";
@@ -208,7 +208,7 @@ export function declarationsReadAsValues(
           (!multiple || supportsModuleHome(statement)) &&
           ((statement.name !== undefined &&
             (read.has(statement) ||
-              isSuspendingDeclaration(statement) ||
+              isSyncGeneratorDeclaration(statement) ||
               buildsArgumentsWithHome(statement) ||
               (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)) ||
               annexBWritesScriptBinding(source, statement.name.text))) ||

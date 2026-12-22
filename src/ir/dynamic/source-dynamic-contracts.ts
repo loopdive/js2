@@ -40,6 +40,7 @@ import { buildSharedPropertyReadBase } from "../objects/property-read-base-helpe
 import { IrUnsupportedError } from "../outcomes.js";
 import { ownRefusal } from "../control-flow/abort-bodies.js";
 import { unframedGeneratorBody } from "../async/async-linear-prepare.js";
+import { isAsyncFunction, isAsyncGeneratorFunction } from "../async/generator-selection.js";
 import type { IrUnitId } from "../identity.js";
 import {
   DynamicValueGap,
@@ -189,15 +190,14 @@ export const stringTypedOf =
     mayBeString(checker.getTypeAtLocation(node));
 
 /**
- * Whether `declaration`'s contracts are on the native lane, which is for functions no host calls ((#8330) an async
- * one too: its call answers its promise object): an
- * `export` modifier (also `export default`) leaves it here, unless (#7833) the export is the declaration's function
- * value or (#8050) the export does not leave the program. A function exported by name (`export { f }`) keeps the
- * native contract, and the presentation's export join refuses it unless its export is its value, since its slots are
- * not the host's.
+ * Whether `declaration`'s contracts are on the native lane, which is for functions no host calls: (#8330) an async
+ * one too, whose call answers its promise object, but no async generator. An `export` modifier (also `export default`)
+ * leaves the lane, unless (#7833) the export is the declaration's function value or (#8050) the export does not leave
+ * the program. A function exported by name (`export { f }`) keeps the native contract, and the presentation's export
+ * join refuses it unless its export is its value, since its slots are not the host's.
  */
 function nativeContractLane(policy: LanePolicy, declaration: ts.FunctionDeclaration | undefined): boolean {
-  if (policy.backend !== "wasmgc") return false;
+  if (policy.backend !== "wasmgc" || (declaration && isAsyncGeneratorFunction(declaration))) return false;
   const hostCalled = declaration !== undefined && policy.hostCalled(declaration);
   return policy.target === "standalone" && !hostCalled;
 }
@@ -235,7 +235,7 @@ function sourceDynamicResult(
 ): IrType | undefined {
   if (!nativeContractLane(policy, declaration)) return undefined;
   // (#8330) An async declaration's call answers its promise object, whatever its body returns.
-  if (hasModifier(declaration, ts.SyntaxKind.AsyncKeyword)) return { kind: "dynamic" };
+  if (isAsyncFunction(declaration)) return { kind: "dynamic" };
   const signature = checker.getSignatureFromDeclaration(declaration);
   if (!signature) return undefined;
   const resultIsAny = checker.getReturnTypeOfSignature(signature) === checker.getAnyType();
@@ -279,7 +279,7 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
     !(objectClosure && !nativeContractLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration))) &&
     expression.type === undefined &&
     (expression.asteriskToken === undefined || ts.isFunctionExpression(expression) || objectMember) &&
-    !(expression.asteriskToken !== undefined && hasModifier(expression, ts.SyntaxKind.AsyncKeyword)) &&
+    !isAsyncGeneratorFunction(expression) &&
     expression.parameters.every(
       (parameter) =>
         parameter.type === undefined && parameter.dotDotDotToken === undefined && parameter.questionToken === undefined,

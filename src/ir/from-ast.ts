@@ -2286,13 +2286,17 @@ export function lowerFunctionAstToIr(
   lowerEntryParameterBindings(pendingBindings, cx, sourceScope, ({ parameter, ...bound }) => {
     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
   });
-  // (#8124) A class method receives its function object; a declaration reads its module home.
+  // (#8124) A class method receives its function object; a declaration reads its module home. (#8330) An async one needs
+  // no home: its coroutine starts from no function object, and its body reads its own name as any other binding.
   if (isCoroutine) generatorClosures.refuseThrowingAsyncEntry(fn.parameters, name);
   if (suspends)
     lowerGeneratorClosureStart(
       (body) => lowerStatementList(stmts, body),
       undefined,
-      functionObject ?? lowerResolvedModuleBindingRead(name, generatorHome(options.ownFunctionObject, name), cx),
+      functionObject ??
+        (isCoroutine
+          ? builder.emitDynUndefined(JS_TAG_IDS.Undefined)
+          : lowerResolvedModuleBindingRead(name, generatorHome(options.ownFunctionObject, name), cx)),
       cx,
       isCoroutine,
     );

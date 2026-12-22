@@ -10,6 +10,8 @@ import {
   isClassValueDeclaration,
   valueBindingName,
 } from "../ir/functions/function-declaration-values.js";
+import { isAsyncFunction } from "../ir/async/generator-selection.js";
+import { hasAsyncModifier } from "../ir/async/promise-delay.js";
 import { isClassMemberDeclaration } from "../ir/classes/class-values.js";
 import { newTargetParameter } from "../ir/functions/this-binding.js";
 import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
@@ -407,9 +409,7 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         const presented = signature?.result === "promise" && !hostExport ? undefined : signature;
         // (#8038) A sync generator is a function value too: its call answers a generator object; (#8330) so is an
         // async function where the lane makes function objects.
-        const value =
-          createsFunctionObjects(input.policy) ||
-          !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword);
+        const value = !hasAsyncModifier(node) || (createsFunctionObjects(input.policy) && isAsyncFunction(node));
         if (!presented && (hostExport ? exportsAsValue(input.checker, node, input) : value))
           declarations.push(Object.freeze({ ...loc, slots: "none" }));
         else if (!presented)

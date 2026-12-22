@@ -5,7 +5,7 @@
 // node runs the same source, and the lines (so the order of the jobs) must agree. A sync declaration whose inferred
 // result is a Promise is a function value too: only a host export presents a Promise slot.
 import { afterEach, expect, it, vi } from "vitest";
-import { abortBodies, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortBodies, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -68,6 +68,32 @@ it(
     expect(await abortBodies(`async function f(a = 2) { return a; }\nvar out = typeof f;`, runnerOptions())).toEqual([
       "f: ir/from-ast: an async function whose parameter binding can throw must reject its promise (f)",
     ]);
+  },
+  SLOW,
+);
+
+it(
+  "an async declaration whose binding is written runs through the value it had, on whichever function it names",
+  async () =>
+    printsAsNode(`async function f(n) { return n < 2 ? "f" + n : await f(n - 2); }
+function other(n) { return "other " + n; }
+var g = f;
+f = other;
+g(1).then(function (v) { print(v); });
+g(4).then(function (v) { print(v); });
+print(f(3));`),
+  SLOW,
+);
+
+it.each([
+  "async function* g() {} print(typeof g.prototype);",
+  "function* sg() {} async function* g() { yield 1; } g.prototype = sg.prototype; print(g().next().value);",
+])(
+  "an async generator declaration is refused, not run as a sync generator: %s",
+  async (source) => {
+    expect(await refusal(source, runnerOptions())).toContain(
+      "complete synchronous numeric or Boolean function declarations are required",
+    );
   },
   SLOW,
 );

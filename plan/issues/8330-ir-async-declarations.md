@@ -84,8 +84,8 @@ depends on an unmerged PR). Nothing here changes `dynamic-async-functions.ts`, `
 | `src/ir/functions/function-declaration-values.ts` (`declarationsReadAsValues`) | An async declaration always has its module home: its coroutine starts with its function object, as a generator's. One predicate for both (`isSuspendingDeclaration` beside `isSyncGeneratorDeclaration` in `generator-selection.ts`), not a second arm. | `isSyncGeneratorDeclaration`'s row |
 | `src/ir/from-ast.ts` (`lowerFunctionAstToIr`, the entry near the generator arm) | On the native dynamic lane an async declaration takes the generator declaration's route with `coroutine = true`: the entry binds, the body is the coroutine's unit. The typed async route (`funcKind: "async"`, the Promise-unwrapped result) stays for a host-called declaration. | `lowerGeneratorClosureStart` (#8333's signature), `generatorHome` |
 
-Removed duplicate: the declaration-home predicate has one name for both suspending kinds
-(`isSuspendingDeclaration` replaces `isSyncGeneratorDeclaration`).
+The third row was dropped after review (below): a coroutine starts from no function object, so an async declaration
+needs no home.
 
 ### Stages
 
@@ -121,8 +121,7 @@ bit), `functions/function-object-lowering.ts` (`constructorKindOf`), `runtime/co
   `new.target` of an async arrow are #8333's closures; they are asserted here once that head runs them (an arrow
   reading its function's `arguments` aborts on main today, also without `async`).
 - No pass of the 302 files or of an ES5 sample becomes a not-pass, against a base run on the merged #8333 head.
-- Code quality: no second entry walk and no second suspension lowering; one predicate for the two suspending
-  declaration kinds; the catalog rows of the two function kinds from one builder; a host-called async declaration
+- Code quality: no second entry walk and no second suspension lowering; the catalog rows of the two function kinds from one builder; a host-called async declaration
   compiles byte-identically.
 
 ## Result
@@ -174,3 +173,17 @@ a throwing parameter binding. `tests/issue-8333.test.ts` passes on the merged he
 - **No constructor, no `prototype`:** not asserted here; they follow the function-kind brand of finding 2.
 - A string computed in an async body before its first `await` is held by the frame and stops at #8123's limit
   ("its frame cannot hold value … of type string"), as in a generator.
+
+### Review (2026-12-22, builtins-2)
+
+Request changes for one hole, fixed:
+
+- **An async generator declaration ran as a sync generator.** Three places tested only the `async` modifier.
+  `isAsyncFunction` and `isAsyncGeneratorFunction` now decide, and the program is refused at compile time as before.
+  Test rows: `typeof g.prototype` and a borrowed generator prototype.
+- **A reassigned async declaration** (`var g = f; f = other; g()`) stopped for want of a function object its coroutine
+  never reads. It now runs, and the module-home row above is gone: `function-declaration-values.ts` is as on the base.
+- Left over and refused as on the base: a typed TypeScript declaration (`async function f(): Promise<number>`, a typed
+  parameter).
+- `Object.prototype.toString.call(f)` and `Object.getPrototypeOf(f)` of an async declaration answer as for an ordinary
+  function, where the declaration was refused before: #8368 (finding 2).
