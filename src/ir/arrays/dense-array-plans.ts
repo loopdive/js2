@@ -1,12 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The dense-array shapes from-ast lowers without a growing array: an empty literal filled by the counted loop after it
- * (`denseFillPlanForLiteral`), and such a fill consumed once by an i32 sum reduction (`denseArrayReductionPlan`).
- * Pure AST questions; the lowering stays in from-ast.
+ * (`allocatedFill`), and such a fill consumed once by an i32 sum reduction (`denseArrayReductionPlan`). The lowering
+ * stays in from-ast.
  */
+import type { TypeOracle } from "../../checker/oracle.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { i32LiteralValue, peelExpr } from "../analysis/i32-slots.js";
 import { isBitwiseOperator } from "../analysis/operand-admissibility.js";
+import { staticIntegerRange, staticRangeContextOf } from "../analysis/static-numeric-range.js";
+import { type LaneResolver, onPreparedDynamicLane } from "../functions/function-object-lowering.js";
 
 function isPureDenseFillRhs(expr: ts.Expression, arrayName: string): boolean {
   if (ts.isParenthesizedExpression(expr)) return isPureDenseFillRhs(expr.expression, arrayName);
@@ -43,7 +46,7 @@ export interface DenseFillPlan {
   readonly loop: ts.ForStatement;
 }
 
-export function denseFillPlanForLiteral(expr: ts.ArrayLiteralExpression): DenseFillPlan | null {
+function denseFillPlanForLiteral(expr: ts.ArrayLiteralExpression): DenseFillPlan | null {
   // The direct-store optimization relies on the empty-literal allocation arm
   // reserving the loop bound as backing capacity and publishing that bound as
   // the final length. A non-empty literal keeps its fixed initial capacity and
@@ -56,6 +59,8 @@ export function denseFillPlanForLiteral(expr: ts.ArrayLiteralExpression): DenseF
   const block = declarationStatement.parent;
   if (
     !ts.isVariableDeclarationList(declarationList) ||
+    // (#8369) A later declarator may read the array, which is not filled yet, or be the bound.
+    declarationList.declarations.at(-1) !== declaration ||
     !ts.isVariableStatement(declarationStatement) ||
     (!ts.isBlock(block) && !ts.isSourceFile(block))
   ) {
@@ -118,7 +123,31 @@ export function denseFillPlanForLiteral(expr: ts.ArrayLiteralExpression): DenseF
   return { arrayName, indexName, bound: condition.right, loop };
 }
 
-export function denseFillPlanForLoop(loop: ts.ForStatement): DenseFillPlan | null {
+interface AllocatedFill extends DenseFillPlan {
+  /** The length the program states. */
+  readonly length?: number;
+}
+
+interface FillLane {
+  readonly resolver?: LaneResolver;
+  readonly oracle?: TypeOracle;
+  readonly checker?: ts.TypeChecker;
+}
+
+/**
+ * The fill of `literal`, if `lane` allocates the literal in its final length. (#8369) The ordinary pipeline has a helper
+ * for a length known at run time. The Prepared lane has none, and allocates only a `length` the program states: any
+ * other such array grows.
+ */
+export function allocatedFill(literal: ts.ArrayLiteralExpression, lane: FillLane): AllocatedFill | null {
+  const plan = denseFillPlanForLiteral(literal);
+  if (plan === null || !onPreparedDynamicLane(lane.resolver)) return plan;
+  const bound = staticIntegerRange(staticRangeContextOf(lane), plan.bound);
+  return bound && bound.min === bound.max ? { ...plan, length: Math.max(bound.max, 0) } : null;
+}
+
+/** The fill `loop` does, if `lane` allocated its literal in the final length. */
+export function allocatedFillOfLoop(loop: ts.ForStatement, lane: FillLane): AllocatedFill | null {
   const parent = loop.parent;
   if (!ts.isBlock(parent) && !ts.isSourceFile(parent)) return null;
   const loopIndex = parent.statements.indexOf(loop);
@@ -132,7 +161,7 @@ export function denseFillPlanForLoop(loop: ts.ForStatement): DenseFillPlan | nul
     return null;
   }
   const initializer = previous.declarationList.declarations[0].initializer;
-  return initializer && ts.isArrayLiteralExpression(initializer) ? denseFillPlanForLiteral(initializer) : null;
+  return initializer && ts.isArrayLiteralExpression(initializer) ? allocatedFill(initializer, lane) : null;
 }
 
 /**

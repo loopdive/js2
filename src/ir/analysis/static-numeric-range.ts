@@ -58,6 +58,33 @@ const WRAPPING_ARITHMETIC: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.AsteriskToken,
 ]);
 
+/** What the declarations of a program have been found to hold. Nothing about them depends on who asks. */
+interface KnownRanges {
+  readonly constants: Map<ts.VariableDeclaration, StaticIntegerRange | undefined>;
+  readonly loops: Map<ts.VariableDeclaration, CountedLoop | undefined>;
+}
+
+const knownRanges = new WeakMap<StaticIntegerRangeContext["oracle"], KnownRanges>();
+
+function knownRangesOf({ oracle }: StaticIntegerRangeContext): KnownRanges {
+  let known = knownRanges.get(oracle);
+  if (!known) knownRanges.set(oracle, (known = { constants: new Map(), loops: new Map() }));
+  return known;
+}
+
+/**
+ * The answer for `declaration`, computed once. One found while its own computation is open further out stands too: a
+ * declaration whose range needs itself has none, wherever the question starts.
+ */
+function once<Answer>(
+  answers: Map<ts.VariableDeclaration, Answer>,
+  declaration: ts.VariableDeclaration,
+  compute: () => Answer,
+): Answer {
+  if (!answers.has(declaration)) answers.set(declaration, compute());
+  return answers.get(declaration)!;
+}
+
 function staticIntegerRangeInner(
   ctx: StaticIntegerRangeContext,
   expression: ts.Expression,
@@ -143,7 +170,8 @@ function constIdentifierRange(
   if (identifier.getSourceFile() !== declaration.getSourceFile() || identifier.getStart() <= declaration.getEnd()) {
     return undefined;
   }
-  return staticIntegerRangeInner(ctx, declaration.initializer, visiting);
+  const { initializer } = declaration;
+  return once(knownRangesOf(ctx).constants, declaration, () => staticIntegerRangeInner(ctx, initializer, visiting));
 }
 
 /** `for (counter = start; counter < bound; counter += step)`, into whose counter nothing else stores while it runs. */
@@ -154,6 +182,15 @@ interface CountedLoop {
 }
 
 function countedLoopOf(
+  ctx: StaticIntegerRangeContext,
+  counter: ts.VariableDeclaration,
+  loop: ts.ForStatement,
+  visiting: Set<ts.VariableDeclaration>,
+): CountedLoop | undefined {
+  return once(knownRangesOf(ctx).loops, counter, () => readCountedLoop(ctx, counter, loop, visiting));
+}
+
+function readCountedLoop(
   ctx: StaticIntegerRangeContext,
   counter: ts.VariableDeclaration,
   loop: ts.ForStatement,

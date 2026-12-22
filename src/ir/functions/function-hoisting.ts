@@ -5,6 +5,7 @@
  * the dynamic value at entry, and the provenance counts every `var` of such a name as the dynamic value, so both ask
  * here.
  */
+import { irDynamic, irVal } from "../nodes.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import { updatedIdentifier, identifierValueSymbol, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isSimpleParameterList, isStrictContext } from "../../shared/is-strict-function.js";
@@ -488,4 +489,26 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
   };
   visit(body);
   return writes;
+}
+
+/** (#8282) The simple catch binding hides the body var for ordinary reads and writes.
+ * Preserve the original target through nested catches for Annex B copies only. */
+export function catchParameterSlot(
+  hidden: ScopeBinding | undefined,
+  payloadSlot: number,
+  carrier: boolean,
+): ScopeBinding {
+  const catchBodyVar =
+    hidden?.kind === "slot" && hidden.catchBodyVar
+      ? hidden.catchBodyVar
+      : (hidden?.kind === "slot" || hidden?.kind === "local") && hidden.bodyVar
+        ? hidden
+        : undefined;
+  return {
+    ...(catchBodyVar ? { catchBodyVar } : {}),
+    kind: "slot",
+    slotIndex: payloadSlot,
+    type: irVal({ kind: "externref" }),
+    ...(carrier ? { asType: irDynamic() } : {}),
+  };
 }

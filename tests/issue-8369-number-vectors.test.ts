@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
+import { compile } from "../src/index.js";
 import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
 
 async function build(source: string) {
@@ -56,6 +57,76 @@ const VECTORS: Record<string, string> = {
   "an empty array the next loop fills": `const N = 9; const a = []; for (let i = 0; i < N; i++) a[i] = i * 2; a.push(5); return a[8] * 100 + a.length;`,
   "a filled array that grows past its fill": `var a = []; for (var i = 0; i < 9; i++) a[i] = i * 2; a.push(5); a[12] = 3; return a[8] + a.length + a[9];`,
   "fills of a length each iteration decides": `let r = 0; for (let k = 0; k < 5; k++) { const n = k - 2; const a = []; for (let i = 0; i < n; i++) a[i] = 7; a.push(1); r = r * 10 + a.length; } return r;`,
+  "a fill whose length a later loop reads": `let r = 0; for (let k = 0; k < 6; k++) { if (k > 4) break; const n = k * k; const a = []; for (let i = 0; i < n; i++) a[i] = i; r = r * 100 % 9973 + a.length; } return r;`,
+  "a name declared after a filled array reads it empty": `const a = [], m = a.length; for (let i = 0; i < 5; i++) a[i] = i; return m * 100 + a.length;`,
+  "a push between the literal and its fill": `const a = [], p = a.push(9); for (let i = 0; i < 2; i++) a[i] = i; return p * 10 + a.length;`,
+  "a filled array declared before its bound": `const a = [], n = 5; for (let i = 0; i < n; i++) a[i] = i; return a.length;`,
+  "a filled array declared after its bound": `const n = 5, a = []; for (let i = 0; i < n; i++) a[i] = i; return a.length;`,
+  "a length whose local later takes a for-of value": `const a = []; a.push(1); let n = a.length; for (const v of [7, 8]) if (v > n) n = v; return n;`,
+  "a length a for-of value is added to": `const a = []; a.push(1); let n = a.length; for (const v of [7, 8]) n += v; return n;`,
+  "a length a for-of value is subtracted from": `const a = []; a.push(1); let n = a.length; for (const v of [7, 8]) n -= v; return n;`,
+  "a length whose local later takes itself or a string": `const a = []; a.push(1); let n = a.length; n = n || "none"; return n;`,
+  "a length whose local later takes itself or null": `const a = []; a.push(1); let n = a.length; n = n < 1 ? null : n; return n;`,
+  "a length whose local later takes a property": `const a = []; a.push(1); const s = new Set([1, 2]); const o = { k: 3 }; let n = a.length; let m = a.length; n = s.size; m = o["k"]; return n * 10 + m;`,
+  "a length null is added to": `const a = []; a.push(1); let n = a.length; n += null; return n;`,
+  "a sum of a length whose local later takes another value": `const a = []; a.push(1); const n = a.length; let m = n + 1; for (const v of [7, 8]) m = v; return m;`,
+  "a length stored second into a local that takes other values": `const a = []; a.push(1); let n = 0; n = a.length; for (const v of [7, 8]) n = v; return n;`,
+  "elements that locals pass around": `const a = []; a.push(3); let x = a[0]; let y = 1; for (let i = 0; i < 5; i++) { const t = x + y; x = y; y = t; } return x * 100 + y;`,
+  "a push's result in a local that takes other values": `const a = []; let n = a.push(5); for (const v of [7, 8]) n = v; return n;`,
+  "a push's result behind a comma": `const a = []; let n = (a.push(1), a.push(5)); for (const v of [7, 8]) n = v; return n;`,
+  "a length an object passes on": `const a = []; a.push(5); const o = { k: a.length }; let n = o.k; n = n || "none"; return n;`,
+  "a length destructured out of an array": `const a = []; a.push(5); let [n] = [a.length]; for (const v of [7, 8]) n = v; return n;`,
+  "a length or an object by a condition": `const a = []; a.push(5); const p = [1][0]; const x = p ? { q: 3 } : a.length; return x.q;`,
+  "a length behind a constant condition": `const a = []; a.push(5); const n = true || a.length; const m = false || a.length; return n === true ? m : 2;`,
+  "a property of a length": `const a = []; a.push(5); const n = a.length; return n.length === undefined ? 1 : 2;`,
+  "a length thrown and caught": `const a = []; a.push(5); try { throw a.length; } catch (e) { return e; }`,
+  "arguments of Math functions": `const a = []; a.push(5); a.push(2); const x = a[0], y = a[1]; return Math.max(x, y) * 10 + Math.sqrt(x - 1);`,
+  "two arrays of one name in sibling blocks": `const b = []; const c = []; b.push(5); { const x = b; x.length; } { const x = c; x.push(1); x.push(2); } return b[1] * 1 === 1 ? 1 : b.length * 10 + c.length;`,
+  "a counter that steps by a fraction": `const a = []; for (let i = 1; i < 5; i++) a.push(i); let s = 0; for (let i = 0; i < 4; i += 0.5) { const y = a[i] * 2; if (y !== y) s++; } return s;`,
+};
+
+/** Programs whose functions return a number of a vector, and elsewhere another value; then what `run` does with it. */
+const RESULTS: Record<string, readonly [functions: string, body: string]> = {
+  "a length or a string": [
+    `function f(p) { const a = []; a.push(5); if (p) return a.length; else return "z"; }`,
+    `return String(f(0)) + f(1) === "z1" ? 1 : 2;`,
+  ],
+  "a length or nothing": [
+    `function f(p) { const a = []; a.push(5); if (p) return; return a.length; }`,
+    `return f(1) === undefined ? f(0) : 2;`,
+  ],
+  "a length or false": [
+    `function f(p) { const a = []; a.push(5); if (p) return false; return a.length; }`,
+    `return f(1) === false ? f(0) : 2;`,
+  ],
+  "a comparison and a length": [
+    `function f() { const a = []; a.push(5); return a.length > 9 && a.length; }`,
+    `return f() === false ? 1 : 2;`,
+  ],
+  "a local that holds a length or a string": [
+    `function f() { const a = []; a.push(5); const x = a.length || "none"; return x; }`,
+    `return f();`,
+  ],
+  "the result of another such function or a string": [
+    `function f() { const a = []; a.push(5); return a.length; } function g(p) { if (p) return f(); return "q"; }`,
+    `return g(1) + (g(0) === "q" ? 10 : 0);`,
+  ],
+  "a length, for a local that takes other values": [
+    `function f() { const a = []; a.push(5); return a.length; }`,
+    `let n = f(); for (const v of [7, 8]) n = v; return n;`,
+  ],
+  "a length or an object": [
+    `function f(p) { const a = []; a.push(5); return p ? a.length : { q: 3 }; }`,
+    `return f(1) + f(0).q;`,
+  ],
+  "a length, for a typed global": [
+    `function f() { const a = []; a.push(5); return a.length; } const N = f();`,
+    `return N * 3;`,
+  ],
+  "an element and a length in an object": [
+    `function f() { const a = []; a.push(5); a.push(6); const low = a[0]; return { low, count: a.length }; }`,
+    `const { low, count } = f(); return low * 10 + count;`,
+  ],
 };
 
 const REALM_ARRAYS: Record<string, string> = {
@@ -111,6 +182,7 @@ const REALM_ARRAYS: Record<string, string> = {
   "a string key that names the length": `const a = []; a.push(1); let s = 0; for (let i = 0; i < a["length"]; i++) s += a[i]; return s;`,
   "a string key that names an element": `const a = []; a.push(4); return a["0"] + 0;`,
   "a store that leaves a gap of millions": `const a = []; a.push(1); a[16000000] = 1; return a.length;`,
+  "a missing element, where another array of the name has one": `const b = []; const c = []; b.push(5); { const x = b; x.length; } { const x = c; x.push(1); x.push(2); } return b[1] === undefined ? 1 : 2;`,
 };
 
 const program = (body: string) => `export function run() { ${body} }\n`;
@@ -127,9 +199,24 @@ describe("#8369 number vectors", () => {
     expect((await build(program(body))).value).toBe(await expected(program(body)));
   });
 
+  it("reads an array empty before the loop that fills it, on the ordinary pipeline", async () => {
+    const body = `const a: number[] = [], m = a.length; for (let i = 0; i < 5; i++) a[i] = i; return m * 100 + a.length;`;
+    const result = await compile(`export function run(): number { ${body} }`, { target: "standalone" });
+    expect(result.success).toBe(true);
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource), {});
+    expect((exports.run as () => number)()).toBe(5);
+  });
+
   it.each(Object.entries(VECTORS))("lays out %s as a vector", async (_, body) => {
     const { value, vector } = await build(program(body));
     expect(value).toBe(await expected(program(body)));
+    expect(vector).toBe(true);
+  });
+
+  it.each(Object.entries(RESULTS))("returns %s", async (_, [functions, body]) => {
+    const source = `${functions}\n${program(body)}`;
+    const { value, vector } = await build(source);
+    expect(value).toBe(await expected(source));
     expect(vector).toBe(true);
   });
 

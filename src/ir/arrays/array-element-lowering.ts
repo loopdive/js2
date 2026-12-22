@@ -9,7 +9,6 @@ import { HOLE_F64_BITS, UNDEF_F64_BITS } from "../../shared/contracts/f64-value-
 import { MAX_ARRAY_INDEX_EXCLUSIVE } from "../../shared/array-index-key.js";
 
 import { isCanonI32Lowerable, makePlannedI32Probe, planI32Slots, type IsPromotedI32 } from "../analysis/i32-slots.js";
-import type { StaticIntegerRange } from "../analysis/static-numeric-range.js";
 import {
   EmptyArrayElementInference,
   inferEmptyArrayElementTypes,
@@ -530,23 +529,15 @@ export function tryLowerVecPush(
   return host.builder.emitBinary("f64.add", lenF64, one, IR_F64);
 }
 
-/**
- * (#8369) The vec whose every element a loop stores (`denseFillPlanForLiteral`), when the range of the loop's `bound`
- * is known: room for the most elements it may count to, and the length it does count to.
- */
-export function emitDenseFillVec(
+/** (#8369) A vec of `length` default elements, which the loop of a dense fill (`allocatedFill`) then stores. */
+export function emitVecToFill(
   builder: IrFunctionBuilder,
-  { elementType, vecType }: { readonly elementType: IrType; readonly vecType: IrType },
-  bound: IrValueId,
-  range: StaticIntegerRange,
+  elementType: IrType,
+  vecType: IrType,
+  length: number,
 ): IrValueId {
-  const vec = builder.emitVecNewFixed([], elementType, vecType, Math.max(range.max, 0));
-  let length = builder.emitUnary("i32.trunc_sat_f64_s", bound, IR_I32);
-  if (range.min < 0) {
-    const zero = builder.emitConst({ kind: "i32", value: 0 }, IR_I32);
-    length = builder.emitSelect(builder.emitBinary("i32.gt_s", length, zero, IR_I32), length, zero, IR_I32);
-  }
-  builder.emitVecSetLength(vec, length);
+  const vec = builder.emitVecNewFixed([], elementType, vecType, length);
+  builder.emitVecSetLength(vec, builder.emitConst({ kind: "i32", value: length }, IR_I32));
   return vec;
 }
 

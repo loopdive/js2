@@ -437,7 +437,10 @@ function inlinedPrefix(instrs: readonly IrInstr[], inlined: ReadonlyMap<IrValueI
  * in the helper's own body (`native-object-access-requirements.ts`), as a RegExp literal requires its selector.
  */
 const rematerializes = (instr: IrInstr, inlined: ReadonlyMap<IrValueId, IrInstr>): boolean =>
-  instr.kind === "coerce.to_externref" && inlined.has(instr.value);
+  // A fused producer can call user code such as a property key's toString.
+  // Only conversions rooted in a constant can safely run again in another helper.
+  instr.kind === "coerce.to_externref" &&
+  (inlined.get(instr.value)?.kind === "string.const" || inlined.get(instr.value)?.kind === "const");
 
 function makeHelper(
   owner: IrFunction,
@@ -560,9 +563,15 @@ function closureRegions(fn: IrFunction) {
   function find(ops: readonly IrInstr[], fused: ReadonlySet<IrInstr>) {
     for (let i = 0; i < ops.length; i++) {
       const start = ops[i]!;
-      if (start.kind !== "closure.new" || start.result === null || fused.has(start)) continue;
+      // Computed method names are strings used only by the following closure's
+      // initialization. Keep the producer in the same helper, in source order.
+      const named = (start.kind === "call" || start.kind === "intrinsic") && start.resultType?.kind === "string";
+      const closure = named ? ops[i + 1] : start;
+      if (closure?.kind !== "closure.new" || closure.result === null || fused.has(closure) || fused.has(start))
+        continue;
       uses ??= countUses();
-      if ((uses.get(start.result) ?? 0) < 2) continue;
+      if ((uses.get(closure.result) ?? 0) < 2) continue;
+      if (named && (start.result === null || uses.get(start.result) !== 1)) continue;
       const pending = new Map<IrValueId, number>();
       for (let j = i; j < ops.length; j++) {
         const op = ops[j]!;
@@ -571,6 +580,8 @@ function closureRegions(fn: IrFunction) {
           op.kind !== "call" &&
           op.kind !== "const" &&
           op.kind !== "string.const" &&
+          op !== closure &&
+          !(named && op.kind === "string.concat") &&
           j !== i
         )
           break;

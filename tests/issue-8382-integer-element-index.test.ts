@@ -37,6 +37,11 @@ const PROVEN: Record<string, string> = {
   "steps that wrap and come back": `${FILL} let s = 0; for (let i = 0; i < 16; i++) s = s * 3 % 1009 + a[i * 65536 * 65536 * 0 + i]; return s;`,
   "stores and compound stores": `${FILL} for (let i = 0; i < 16; i++) a[i] = a[15 - i] + i; for (let i = 0; i < 16; i++) a[i] += i; for (let i = 1; i < 16; i++) a[i]++; let s = 0; for (let i = 0; i < 16; i++) s = s * 3 % 1009 + a[i]; return s;`,
   "a stored value that changes another name": `${FILL} let n = 0; for (let i = 0; i < 16; i++) a[i] = (n = n + 1); return a[15] * 100 + n;`,
+  "a var counter in index arithmetic, read after its loop": `${FILL} for (var v = 0; v < 4; v++) a[v * 2] = 100; let s = 0; for (var w = 0; w < 4; w++) s = s * 3 + a[w * 4 + 1]; return s * 100 + v * 10 + w;`,
+  "an index with a type assertion": `${FILL} let s = 0; for (let i = 0; i < 4; i++) s = s * 3 + a[(i as number) * 4 + (1 satisfies number)]; return s;`,
+  "a remainder whose left side leaves int32": `${FILL} let s = 0; for (let i = 0; i < 9; i++) s = s * 3 % 1009 + a[i * 65536 * 65537 % 16]; return s;`,
+  "a chain of constants": `${FILL} const c0 = 1; ${Array.from({ length: 40 }, (_, k) => `const c${k + 1} = c${k} + c${k} - c${k};`).join(" ")} return a[c40] * 1;`,
+  "a comparison with a length": `const a = []; let n = 0; while (a.length < 20) { a.push(1); n++; } while (a.length < 20.5) a.push(2); return n * 100 + (a.length < 3000000000 ? a.length : 0);`,
   "a counter read after its loop": `${FILL} let s = 0; for (var k = 0; k < 16; k++) s += a[k]; return s * 100 + k;`,
 };
 
@@ -45,13 +50,16 @@ const UNPROVEN: Record<string, string> = {
   "past the end": `${FILL} let n = 0; for (let i = 0; i < 20; i++) { const y = a[i] * 2; if (y !== y) n++; } return n;`,
   "past the int32 range": `${FILL} let n = 0; for (let i = 0; i < 3; i++) { const y = a[i * 65536 * 65536] * 2; if (y !== y) n++; } return n;`,
   "past the safe integers": `${FILL} let n = 0; for (let i = 0; i < 3; i++) { const y = a[i * 94906267 * 94906267 + 1] * 2; if (y !== y) n++; } return n;`,
+  "another array of the name in a sibling block": `const b = []; const c = []; { const x = b; x.length; } { const x = c; x.push(1); x.push(2); } b[1] = 7; return b.length * 10 + c.length;`,
   "a fraction": `${FILL} let n = 0; for (let i = 0; i < 6; i++) { const y = a[i / 2] * 2; if (y !== y) n++; } return n;`,
   "an element that is not there yet": `const a = []; let n = 0; for (let i = 0; i < 4; i++) { const y = a[i] * 2; if (y !== y) n++; a.push(i); } return n * 10 + a[3] * 1;`,
 };
 
 describe("#8382 integer element index", () => {
   it.each(Object.entries({ ...PROVEN, ...UNPROVEN }))("computes what JS computes for %s", async (_, body) => {
-    expect((await build(body)).value).toBe(new Function(body)());
+    // One program asserts a type, which the JS engine does not read.
+    const js = ts.transpile(`function run() { ${body} }`, { target: ts.ScriptTarget.ESNext });
+    expect((await build(body)).value).toBe(new Function(`${js} return run();`)());
   });
 
   it.each([
