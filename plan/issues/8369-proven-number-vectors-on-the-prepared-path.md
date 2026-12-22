@@ -1,10 +1,11 @@
 ---
 id: 8369
 title: "Prepared path: lay a local array that provably only holds numbers out as a vector of unboxed numbers"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-21
 updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 horizon: m
 feasibility: hard
@@ -13,6 +14,7 @@ task_type: performance
 area: ir
 goal: performance
 parent: 8366
+depends_on: [8416]
 related: [7992, 7668, 3734, 7122]
 assignee: "ttraenkler/claude-ir-dependence"
 ---
@@ -61,18 +63,24 @@ A program may lay an empty array literal out as a vector when nothing in it coul
 Any other array keeps the realm's layout. The decision is made once, before a body is lowered; a claimed literal is never
 withdrawn.
 
-### What a vector's number does to the places it goes to
+### Where a vector's number is typed
 
-With a realm array, a local or a function result that takes one of its numbers is the dynamic value and may hold anything
-later. Out of a vector the number is typed, which would give the place a slot for numbers only and refuse
-`let n = a.length; n = n || "none"` or `if (p) return a.length; return "z"`. So a place a vector feeds is typed when every
-value that goes there is a proven number, and stays on the dynamic carrier otherwise (`vector-fed-places.ts`). The vector
-itself stays one either way. A local a later store gives another JavaScript type (`let s = 1 + 1; s = "x"`) takes the
-carrier too, which was refused before.
+A number out of a realm array is the dynamic value, and so is every place it goes to. A typed one gives those places a
+slot for numbers only, which would refuse `let n = a.length; n = n || "none"` or `if (p) return a.length; return "z"`.
+
+So a number out of a vector (an element, `length`, the result of `push`) is typed only for a user known to take a number:
+
+- an operator that applies ToNumber, a comparison, a condition;
+- another vector, as its index or as the value stored;
+- a local, a typed global or a function result that holds nothing but proven numbers;
+- a parameter that is not dynamic, or an argument of the realm's own `Math`.
+
+For every other user it is boxed where the expression is lowered, and the program lowers as it does with a realm array.
+The list may miss a user: that costs a box, not a program (`vector-number-uses.ts`).
 
 ### A literal the next loop fills
 
-`const a = []; for (let i = 0; i < n; i++) a[i] = …` (`denseFillPlanForLiteral`) is allocated in its final length when the
+`const a = []; for (let i = 0; i < n; i++) a[i] = …` (`allocatedFill`) is allocated in its final length when the
 program states that length; the ordinary pipeline does so for any `n`, through a helper the Prepared lane does not have.
 Any other such vector grows. The literal must be the last declarator of its statement: a later one could read the array
 before the loop fills it, or be the bound itself.
@@ -84,12 +92,14 @@ before the loop fills it, or be the bound itself.
 | `src/ir/dynamic/source-number-vectors.ts` (new) | the proof above: one question per use of a vector |
 | `src/ir/dynamic/number-vector-elements.ts` (new) | which indexes name an element, and which surely find one |
 | `src/ir/dynamic/proven-numbers.ts` (new) | which values, and which locals, are numbers and nothing else |
-| `src/ir/dynamic/vector-fed-places.ts` (new) | the locals and results a vector feeds together with other values |
+| `src/ir/dynamic/vector-number-uses.ts` (new) | which users of a vector's number take a number; the others get the dynamic value |
 | `src/ir/arrays/array-length-proof.ts` (new) | the least length of a local array before a node |
 | `src/ir/realm/pristine-prototypes.ts` (new) | the program-wide fact of point 5 |
 | `src/ir/analysis/static-numeric-range.ts` | one reading of a counted `for` header, for the counter's range and the least iterations |
 | `src/ir/dynamic/source-dynamic-provenance.ts` | asks the proof: an element of a vector is not the dynamic value |
-| `src/ir/dynamic/source-dynamic-locals.ts`, `source-dynamic-contracts.ts` | a local a store retypes, and a mixed place, take the carrier |
+| `src/ir/dynamic/source-dynamic-locals.ts` | locals a vector's proof asks about while others are being solved are solved on their own |
+| `src/ir/dynamic/source-dynamic-contracts.ts` | hands from-ast the question of `vector-number-uses.ts` |
+| `src/ir/analysis/carrier-expression.ts` | one list of the operators that yield an operand or a sum |
 | `src/ir/prepared-program/program-source-units.ts`, `prepare-ordinary-object-access.ts` | hand from-ast the vector type of a proven literal, and leave its reads to the vector lowering |
 | `src/ir/arrays/dense-array-plans.ts`, `array-element-lowering.ts` | `allocatedFill` and `emitVecToFill`, the allocation of a literal the next loop fills |
 | `src/ir/runtime/vector-callables.ts`, `native-vector-resources.ts`, `native-vectors.ts` | the element store becomes a family (`externref`, `f64`), one parameterised declaration instead of a second copy |
@@ -108,9 +118,10 @@ They are fixed here because this proof depends on them; the ordinary pipeline us
   (`for (let i = 0, j = (i = -1); …)`).
 - `forInitsIndexNonNegative` accepted a start of `0.5` as an in-bounds proof.
 - `loopBodyMutatesIndexOrArray` missed a store through a pattern (`[i] = [7]`).
-- `denseFillPlanForLiteral` gave the literal its final length although a later declarator reads it
+- `allocatedFill` (then `denseFillPlanForLiteral`) gave the literal its final length although a later declarator reads it
   (`const a = [], m = a.length; for (…) a[i] = i`).
 - `n -= v` with a dynamic `v` was refused where `n = n - v` was not.
+- An int32 proof was asked by name, not by variable (`computeI32PureNames`): #8416.
 
 ### Acceptance criteria
 

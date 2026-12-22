@@ -604,16 +604,17 @@ export function laneReadsToNumber(
   return supports?.("native-dynamic-to-number") === true;
 }
 
+/** The compound applies ToNumber to any right-hand side. Not `+=` (a string concatenates) or `**=` (exact operands). */
+function compoundConvertsRhs(op: ts.SyntaxKind): boolean {
+  return op !== ts.SyntaxKind.PlusEqualsToken && op !== ts.SyntaxKind.AsteriskAsteriskEqualsToken;
+}
+
 /**
  * (#7375) A numeric compound reads a boolean or string right-hand side with ToNumber, as the binary form reads it
- * (`numericReaderOperandToF64`). Not `+=` (a string concatenates) or `**=` (exact-exponentiation operands).
+ * (`numericReaderOperandToF64`).
  */
 export function compoundRhsReadsToNumber(op: ts.SyntaxKind, value: OperandFamily): boolean {
-  return (
-    op !== ts.SyntaxKind.PlusEqualsToken &&
-    op !== ts.SyntaxKind.AsteriskAsteriskEqualsToken &&
-    (value === "boolean" || value === "string")
-  );
+  return compoundConvertsRhs(op) && (value === "boolean" || value === "string");
 }
 
 /**
@@ -646,12 +647,7 @@ export function compoundWriteAdmissible(
       (value === "dynamic" || value === "number" || value === "undefined" || toNumbered)
     );
   // ToNumber(undefined) is the NaN sentinel the number arithmetic reads.
-  const reads =
-    toNumbered ||
-    (dynamicToNumber &&
-      value === "dynamic" &&
-      op !== ts.SyntaxKind.PlusEqualsToken &&
-      op !== ts.SyntaxKind.AsteriskAsteriskEqualsToken);
+  const reads = toNumbered || (dynamicToNumber && value === "dynamic" && compoundConvertsRhs(op));
   return slot === "number" && (value === "number" || value === "undefined" || reads);
 }
 

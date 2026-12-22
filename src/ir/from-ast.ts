@@ -247,10 +247,9 @@ import {
   checkedParameterValue,
 } from "./functions/parameter-entry-bindings.js";
 import {
-  denseArrayReductionPlan,
   allocatedFill,
-  denseFillPlanForLiteral,
-  denseFillPlanForLoop,
+  allocatedFillOfLoop,
+  denseArrayReductionPlan,
   isNestedBitwiseResult,
 } from "./arrays/dense-array-plans.js";
 import type { IrSiteId } from "./core/nodes.js";
@@ -5482,7 +5481,7 @@ function lowerArrayLiteral(expr: ts.ArrayLiteralExpression, cx: LowerCtx, hint: 
     if (countedPush) {
       return cx.builder.emitVecNewFixed([], hintElemIr, vecResultType, countedPush.capacity);
     }
-    const denseFill = allocatedFill(denseFillPlanForLiteral(expr), cx);
+    const denseFill = allocatedFill(expr, cx);
     if (denseFill && vecValueType.kind !== "i32") {
       if (denseFill.length !== undefined) return emitVecToFill(cx.builder, hintElemIr, vecResultType, denseFill.length);
       const bound = lowerExpr(denseFill.bound, cx, irVal({ kind: "f64" }));
@@ -11826,7 +11825,7 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   // cx (immutable copy → no leak to siblings; nested loops accumulate outward).
   const provenPair = detectCountedLoopSafeIndex(stmt);
   const fixedLiteralPairs = detectFixedLiteralLoopSafeIndexes(stmt, loopCx.checker);
-  const denseFill = allocatedFill(denseFillPlanForLoop(stmt), cx);
+  const denseFill = allocatedFillOfLoop(stmt, cx);
   const denseFillPair = denseFill ? `${denseFill.arrayName}:${denseFill.indexName}` : null;
   // #2952 slice 2 — the loop's label; the body cx carries it as the
   // innermost break/continue target (a continue jumps to the update).

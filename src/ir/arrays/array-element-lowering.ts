@@ -529,7 +529,7 @@ export function tryLowerVecPush(
   return host.builder.emitBinary("f64.add", lenF64, one, IR_F64);
 }
 
-/** (#8369) A vec of `length` default elements, which the loop of a dense fill (`denseFillPlanForLiteral`) then stores. */
+/** (#8369) A vec of `length` default elements, which the loop of a dense fill (`allocatedFill`) then stores. */
 export function emitVecToFill(
   builder: IrFunctionBuilder,
   elementType: IrType,

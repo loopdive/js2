@@ -21,7 +21,7 @@ import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape
 import type { IrFunctionBuilder } from "../builder.js";
 import { enclosingFunction } from "../functions/function-declaration-values.js";
 import { everyReturn, someReturnedValue } from "../functions/function-returns.js";
-import { irDynamic, type IrValueId } from "../nodes.js";
+import { asVal, irDynamic, type IrValueId } from "../nodes.js";
 import type { SourceNumberVectors } from "./source-number-vectors.js";
 
 /** The resolver question about such a number. */
@@ -30,14 +30,17 @@ export interface VectorNumberResolver {
   vectorNumberStaysDynamic?(expression: ts.Expression): boolean;
 }
 
-/** `value` of `expression` as its user takes it: a vector's number is boxed for a user that may take any value. */
+/**
+ * `value` of `expression` as its user takes it: a vector's number is boxed for a user that may take any value. The
+ * value of `true || a.length` is no number, and its user reads it as before.
+ */
 export function vectorNumberForUser(
   value: IrValueId,
   expression: ts.Expression,
   { builder, resolver }: { readonly builder: IrFunctionBuilder; readonly resolver?: VectorNumberResolver },
 ): IrValueId {
-  const typed = builder.typeOf(value).kind === "val";
-  return typed && resolver?.vectorNumberStaysDynamic?.(expression) ? builder.emitBox(value, irDynamic()) : value;
+  const isNumber = asVal(builder.typeOf(value))?.kind === "f64";
+  return isNumber && resolver?.vectorNumberStaysDynamic?.(expression) ? builder.emitBox(value, irDynamic()) : value;
 }
 
 export interface VectorNumberProgram {
