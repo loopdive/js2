@@ -30,6 +30,7 @@ import { addStringConstantGlobal, ensureExnTag } from "./registry/imports.js";
 import { emitWasiErrorConstructor } from "./registry/error-types.js";
 import { addFuncType } from "./registry/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3b) stable-regime minting
+import { hexDigitCodeUnit } from "../runtime/wasmgc/values/string-number-grammar.js";
 
 /** Helper-name -> mask routed at the call site (calls.ts). */
 export const URI_ENCODE_MASK: Record<string, number> = {
@@ -109,32 +110,11 @@ export function emitNativeUriEncode(ctx: CodegenContext): void {
     set(L_N),
   ];
 
-  // hexDigit(nibble 0..15) -> ASCII uppercase hex code unit, computed purely on
-  // the stack (no scratch local, so it never clobbers L_B): the nibble value `v`
-  // is mapped via `v + (v<10 ? '0' : 'A'-10)` using `select`. Both branch
-  // operands are constants, so no value-stack juggling is needed.
-  //   stack: [v] -> [hexCodeUnit]
-  const hexDigit = (vInstrs: Instr[]): Instr[] => {
-    // result = v + select('0', 'A'-10, v<10).
-    // select pops (cond, val2, val1) and pushes val1 when cond!=0 else val2, so
-    // the stack must be [val1='0', val2='A'-10, cond] at the select.
-    return [
-      ...vInstrs, // [v]              (addend lhs for the final i32.add)
-      c(48 /* '0' */), // [v, 48]
-      c(55 /* 'A'-10 */), // [v, 48, 55]
-      ...vInstrs, // [v, 48, 55, v]
-      c(10),
-      { op: "i32.lt_u" }, // [v, 48, 55, (v<10)]
-      { op: "select" }, // [v, base]
-      { op: "i32.add" }, // [v + base]
-    ];
-  };
-
   // Emit one byte (in L_B) as %XX (uppercase). Consumes nothing; reads L_B.
   const emitPercentByte: Instr[] = [
     ...pushCh([c(37 /* '%' */)]),
-    ...pushCh(hexDigit([get(L_B), c(4), { op: "i32.shr_u" }, c(0xf), { op: "i32.and" }])),
-    ...pushCh(hexDigit([get(L_B), c(0xf), { op: "i32.and" }])),
+    ...pushCh(hexDigitCodeUnit([get(L_B), c(4), { op: "i32.shr_u" }, c(0xf), { op: "i32.and" }])),
+    ...pushCh(hexDigitCodeUnit([get(L_B), c(0xf), { op: "i32.and" }])),
   ];
 
   // isPreserved(c, mask): leaves i32 bool. Reads L_C and P_MASK.

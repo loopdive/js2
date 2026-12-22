@@ -35,6 +35,7 @@ export const C_UC_Z = 90;
 export const C_LC_A = 97;
 export const C_LC_B = 98;
 export const C_LC_E = 101;
+export const C_LC_F = 102;
 export const C_LC_O = 111;
 export const C_LC_X = 120;
 export const C_LC_Z = 122;
@@ -532,5 +533,23 @@ export function emitDigitValue(L_C: number, L_DIG: number): Instr[] {
         },
       ],
     },
+  ];
+}
+
+/**
+ * (#8400) The uppercase hex digit of the nibble (0–15) that `nibble` leaves, as a code unit: `v + (v < 10 ? '0' :
+ * 'A' - 10)`, on the stack alone (`nibble` is emitted twice, so it must be a pure read). One emitter for every
+ * percent-encoding body: `escape-bodies.ts`, legacy `uri-encoding-native.ts`.
+ */
+export function hexDigitCodeUnit(nibble: readonly Instr[]): Instr[] {
+  return [
+    ...nibble,
+    { op: "i32.const", value: C_ZERO },
+    { op: "i32.const", value: C_UC_A - 10 },
+    ...nibble,
+    { op: "i32.const", value: 10 },
+    { op: "i32.lt_u" },
+    { op: "select" },
+    { op: "i32.add" },
   ];
 }
