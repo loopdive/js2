@@ -192,8 +192,8 @@ functions, 114 shared operations, 50 s CPU to build, starts alone in 23 ms.
 | Gap | Shortest program that traps without library and image (main 999d893268) | Covered by |
 |---|---|---|
 | `Number` of a BigInt | `Number(BigInt(5))` | PR 8469 (`tests/issue-8378.test.ts` has the case; not run here) |
-| A bound function as `new.target` | `class A { constructor() {} } Reflect.construct(A, [], function () {}.bind())` | no open PR found |
-| A Proxy as key of a WeakMap | `new WeakMap().get(new Proxy({}, {}))` | no open PR found |
+| A bound function as `new.target` | `class A { constructor() {} } Reflect.construct(A, [], function () {}.bind())` | Session F, an issue of its own |
+| A Proxy as key of a WeakMap | `new WeakMap().get(new Proxy({}, {}))` | Session F, an issue of its own |
 
 The second stops `get-prototype-from-constructor-throws.js`, the third every Temporal call that gets a Proxy.
 
@@ -281,6 +281,8 @@ A type adds 39 to 87 kB and 4 to 9 s. Eight types come to about a minute of comp
 Second version, 2026-12-22, after a review by a fresh agent (verdict on the first: not ready; its findings are answered at
 the end). Conditions: #8455 and #8509 before step 5, #8373 (`Temporal` as a provided global) before step 7, #8375 (the
 library).
+
+Conditions for the acceptance of step 7, both with Session F: a Proxy as key of a WeakMap, and a bound function as `new.target`.
 
 Two deliveries:
 
