@@ -232,6 +232,10 @@ export function sourceDynamicProvenance(
     // is never checker `any`.
     if (yieldsRight(node)) return walk(node.right, question);
     if (numberVectors.isVector(node) || numberVectors.readsNumber(node)) return false;
+    // Object literals and yield both reach the may-carry default. Asking TypeScript
+    // for a computed generator method's contextual type can recurse through
+    // the yield in its key back into the same object literal.
+    if (question === "may-carry" && (ts.isObjectLiteralExpression(node) || ts.isYieldExpression(node))) return true;
     if (!isFunctionOrClassExpression(node) && checker.getTypeAtLocation(node) === any) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
