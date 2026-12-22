@@ -133,7 +133,7 @@ fix" names a pull request that was not merged on that day. "Refused" means a com
 | a hoisted function that reads a class of the script | refused (#7842) | the class is a parameter, as `newTarget` in the specification | none |
 | a `const` function called from another function | throws a ReferenceError at run time | hoisted functions only | PR 8427 |
 | object spread in a function | refused | the fields are written out | none |
-| `Object.create(null)` that is then written to or returned | refused | `Object.create(null, descriptors)` | PR 8488 |
+| `Object.create(null)` that is then written to | refused | reads only | PR 8488 |
 | a function that returns a string literal or a number literal, `"auto" \| 1` | refused | numeric constants for `auto` and `minute` | none |
 
 The repros in a throwaway tree with PRs 8478, 8378, 8408, 8454 and 8427 show that the first three and the `const`
@@ -146,6 +146,10 @@ when the BigInt pull requests land. PR 8488 was not tried.
   express that order.
 - The library calls built-ins that a program can replace. After `WeakMap.prototype.get = () => …` a getter of `PlainTime`
   answers what that function returns; `Array.prototype.includes` and `some` are used the same way. See below.
+- `toPrimitive` traps for a `Date`: the Prepared path has no answer for `date[Symbol.toPrimitive]`. So
+  `new Temporal.ZonedDateTime(new Date(0), "UTC")` traps where the specification throws a TypeError. Repro:
+  `function tp(x) { return x[Symbol.toPrimitive]; } tp(new Date(0));`. A plain object, an array, a function and the
+  wrappers of numbers and strings work. Measured on 2026-12-22 on 474d83a909.
 - `Object.prototype.toString.call(value)` traps on an object with `Symbol.toStringTag` (#8376).
 
 ## What the mechanism of #8373 has to provide

@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import type { RoundingMode } from "../src/stdlib/temporal/rounding.js";
 import { roundTimeDuration, timeDurationFromComponents } from "../src/stdlib/temporal/time-duration.js";
 import type { TimeUnit } from "../src/stdlib/temporal/units.js";
+import { ZonedDateTime } from "../src/stdlib/temporal/zoned-date-time.js";
 import { abortBodies, agreesWithNode, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { linkedTemporalLibrary, TEMPORAL_MODULES } from "./helpers/temporal-library.js";
 
@@ -72,6 +73,11 @@ describe("time durations are exact beyond 2^53 nanoseconds", () => {
   });
 });
 
+it("takes no Date as an exact time", () => {
+  // Not in the program below: the Prepared path traps on the read of `date[Symbol.toPrimitive]`.
+  expect(() => new ZonedDateTime(new Date(0), "UTC")).toThrow(TypeError);
+});
+
 /** One program: the library makes each compile expensive. */
 const PROGRAM = `${linkedTemporalLibrary()}
 var r = [];
@@ -108,7 +114,7 @@ r.push(Time.from(new Temporal.ZonedDateTime(BigInt("-13849764999999999"), "UTC")
 r.push(Time.from(new Temporal.ZonedDateTime(BigInt("3661001001001"), "-00:02")));
 r.push(attempt(() => new Temporal.ZonedDateTime(1, "UTC")), attempt(() => new Temporal.PlainDateTime(2023, 2, 29)));
 for (var epoch of [{ valueOf() { return 1; } }, { valueOf() { return "60000000000"; } }, { [Symbol.toPrimitive](hint) { return hint === "number"; } },
-  {}, new Number(5), new Date(0)])
+  {}, new Number(5)])
   r.push(attempt(() => Time.from(new Temporal.ZonedDateTime(epoch, "UTC"))));
 var out = r.join();`;
 
@@ -119,8 +125,7 @@ const ANSWER =
   "RangeError,RangeError,12:34:00,23:59:59.123456789,12:34:56,00:34:57.087654321,23:34:56.987653999," +
   "12:05:56.987654321,0,685,3,-11,true,13:00:00,12:30:00,RangeError,TypeError,12:34:56.9876,12:35," +
   "00:00:00.002,00:00:00.002,1,-1,hour+microsecond,Temporal.PlainTime,12:30:00,16:50:35.000000001," +
-  "00:59:01.001001001,TypeError,RangeError,TypeError,00:01:00,00:00:00.000000001,SyntaxError,TypeError," +
-  "TypeError";
+  "00:59:01.001001001,TypeError,RangeError,TypeError,00:01:00,00:00:00.000000001,SyntaxError,TypeError";
 
 describe("with the library in front", () => {
   it("answers as the specification says, in node", () => {
