@@ -73,21 +73,20 @@ export function taIntElemConversionInstrs(
 
 /**
  * The exact ToInt32 bit pattern of the f64 on the stack, for a helper body built
- * without a `FunctionContext`: four i64 scratch locals starting at `base`
+ * without a `FunctionContext`: three i64 scratch locals starting at `base`
  * (declare them with {@link WRAP_F64_TO_INT32_LOCALS}).
  */
 export function wrapF64ToInt32Instrs(base: number): Instr[] {
   const out: Instr[] = [];
-  emitWasmInt32Coercion(out, { bits: base, exponent: base + 1, significand: base + 2, magnitude: base + 3 });
+  emitWasmInt32Coercion(out, { bits: base, exponent: base + 1, sign: base + 2 });
   return out;
 }
 
-/** The four i64 scratch locals {@link wrapF64ToInt32Instrs} expects, in order. */
+/** The three i64 scratch locals {@link wrapF64ToInt32Instrs} expects, in order. */
 export const WRAP_F64_TO_INT32_LOCALS: readonly { name: string; type: ValType }[] = [
   { name: "wbits", type: { kind: "i64" } },
   { name: "wexp", type: { kind: "i64" } },
-  { name: "wsig", type: { kind: "i64" } },
-  { name: "wmag", type: { kind: "i64" } },
+  { name: "wsign", type: { kind: "i64" } },
 ];
 
 /** True for a `{ length, data }` vec struct type index. */

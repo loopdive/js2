@@ -14563,7 +14563,7 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   // provably computable via genuine native i32 arithmetic (no ToInt32
   // dance anywhere in either subtree — `isI32PureExprIR`, reusing legacy's
   // own #1120/#1236 proofs) skips the expensive per-operand ToInt32
-  // emulation (`js.bit*`'s IEEE-754 bit-decomposition, #3739) entirely.
+  // emulation (`js.bit*`'s ToInt32, #3739) entirely.
   // See `ir/numeric/i32-pure-bitwise.ts` for the full soundness argument — this
   // NEVER uses `i32.trunc_sat_f64_s` as a substitute for arithmetic
   // (that was the exact bug that made a prior version of this fast path
