@@ -5,13 +5,7 @@
 // eight element types read and written in either byte order, each conversion in the specification's order. Each
 // compile takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -76,7 +70,7 @@ it(
       runnerOptions(),
       "ArrayBuffer options (a resizable buffer)",
     );
-    await abortsAtRunTime(`var s = new ArrayBuffer(8).slice(2);`, runnerOptions());
+    await abortsAtRunTime(`var s = new ArrayBuffer(8).maxByteLength;`, runnerOptions());
   },
   SLOW,
 );
