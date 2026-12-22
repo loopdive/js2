@@ -25,6 +25,7 @@ import {
   DATE_PROTOTYPE_ID,
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
+  REGEXP_SPLIT_ID,
   REGEXP_GETTER_IDS,
   REGEXP_LEGACY_STATIC_IDS,
   SYMBOL_DESCRIPTION_GETTER_ID,
@@ -446,6 +447,8 @@ const FUNCTION_FAMILY: HeldFamily = {
   members: ["%Function%", FUNCTION_PROTOTYPE_ID],
   contracts: new Set(),
   base: ["%Function%"],
+  // %GeneratorFunction% needs its parent even when reached only through a prototype.
+  implied: ownsGenerator,
 };
 const HELD_FAMILIES: readonly HeldFamily[] = [
   // The Error family: the realm's own errors (`Error`, `TypeError`) and `Error.prototype.toString` come with any use,
@@ -534,6 +537,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set(BUFFER_CONTRACTS),
     base: BUFFER_BASE,
     pinned: pinnedMembers([
+      { name: "ArrayBuffer", creates: (use) => use.feature === "js.object.create-array-buffer", always: [] },
       { name: "DataView", creates: (use) => use.feature === "js.object.create-data-view", always: [] },
     ]),
     throws: ["%RangeError%"],
@@ -614,13 +618,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [ITERATOR_PROTOTYPE_ID, ...ITERATOR_PROTOTYPE_ACCESSOR_IDS, ...iteratorObjectIds(kind)],
     pinned: iteratorHelpers,
   })),
-  // (#8119) %IteratorPrototype%[@@iterator] and (#8129) String.prototype[@@iterator], each where the IR reads it
-  // (`iteratorMethodOf`'s test), as well as where the program reads @@iterator (`heldSymbolKeyedValues`).
-  ...[ITERATOR_PROTOTYPE_ITERATOR_ID, STRING_ITERATOR_ID].map((id) => ({
-    members: [id],
+  // The iterator and native getter identity tests read these functions directly, even when the
+  // corresponding owner is absent. A symbol property on a held owner also retains its value below.
+  {
+    members: [ITERATOR_PROTOTYPE_ITERATOR_ID, STRING_ITERATOR_ID, ...SPECIES_CONSTRUCTORS.map(speciesGetterId)],
     contracts: new Set<string>(),
-    base: [id],
-  })),
+    base: [],
+  },
   // (#8039) Proxy: the constructor and `revocable`, with the carrier its proxies are and the TypeErrors of its traps.
   {
     members: familyIntrinsics(["Proxy"]),
@@ -701,6 +705,7 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
  * `get [Symbol.species]`, (#8119) each default iterator (`DEFAULT_ITERATORS`).
  */
 const SYMBOL_KEYED_VALUES: readonly (readonly [symbol: number, owner: string, value: string])[] = [
+  [WELL_KNOWN_SYMBOL_IDS.split, REGEXP_PROTOTYPE_ID, REGEXP_SPLIT_ID],
   ...SPECIES_CONSTRUCTORS.map((name) => [WELL_KNOWN_SYMBOL_IDS.species, `%${name}%`, speciesGetterId(name)] as const),
   ...[...DEFAULT_ITERATORS].map(([owner, value]) => [WELL_KNOWN_SYMBOL_IDS.iterator, owner, value] as const),
 ];
