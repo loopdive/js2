@@ -63,6 +63,6 @@ this 62, 0 lost. The one file is `AsyncFunctionPrototype-is-not-callable.js`; th
 were silently wrong. The guard of 330 related passing files keeps 330. Of 14 fixed programs only the two with an async
 function change bytes.
 
-**What still stops.** 8 of the 18 files in `built-ins/AsyncFunction` read `.constructor` straight off a function literal, which
+**What still stops.** 9 of the 18 files in `built-ins/AsyncFunction` read `.constructor` straight off a function literal, which
 the Prepared path refuses for every kind of function. In a program that names `Symbol`, `Object.prototype.toString.call(f)`
 is a run-time abort, as for generator functions, until #8350 reads the live tag.
