@@ -1049,7 +1049,7 @@ export function fillNativeRealmResources(
       ...(k.proxies ? { proxies: k.proxies } : {}),
     });
     k.collections?.fill(nativeBuiltinFunctionOperands(tx, k.kernel));
-    k.generators?.fill(k.kernel, k.layouts, k.proxies);
+    k.generators?.fill(k.kernel, k.layouts, k);
     k.promises?.fill();
     k.realmSymbols.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
       anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,

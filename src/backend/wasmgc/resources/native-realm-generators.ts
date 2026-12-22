@@ -17,7 +17,7 @@ import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
-import { proxyOperand } from "./native-realm-proxies.js";
+import { proxyOperand, type ProxyDependencies } from "./native-realm-proxies.js";
 
 const EXT = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -55,7 +55,7 @@ export function reserveNativeRealmGenerators(tx: PhysicalModuleReservations, key
     fill(
       kernel: NativeBuiltinFunctionReservations,
       layouts: NativeObjectLayoutReservations,
-      proxies: TypeReservation | undefined,
+      dependencies: ProxyDependencies,
     ): void {
       const { objects, initializer, match, text } = nativeBuiltinFunctionOperands(tx, kernel);
       const prototype = objects.find(({ id }) => id === GENERATOR_PROTOTYPE_ID);
@@ -66,7 +66,7 @@ export function reserveNativeRealmGenerators(tx: PhysicalModuleReservations, key
           ...operandsOf(tx, carrier, stepTypeIdx),
           objectTypeIdx: layouts.object.typeIndex,
           mapTypeIdx: layouts.propMap.typeIndex,
-          ...proxyOperand(tx, proxies),
+          ...proxyOperand(tx, dependencies),
           initializer,
           prototype: prototype.global,
           brand: REALM_BRAND.generator,

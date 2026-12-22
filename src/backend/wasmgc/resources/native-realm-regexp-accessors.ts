@@ -23,7 +23,7 @@ import {
 import type { NativeStringLayout } from "../../../runtime/wasmgc/values/string-layouts.js";
 import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
-import { proxyOperand } from "./native-realm-proxies.js";
+import { proxyOperand, type ProxyDependencies } from "./native-realm-proxies.js";
 import { REALM_REGEXP_MATCHER_FIELD, type reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
 
 const EXT = { kind: "externref" } as const;
@@ -48,7 +48,7 @@ export function reserveNativeRealmRegExpAccessors(
 
   function fill(
     kernel: BuiltinFunctionPropertyOperands,
-    d: {
+    d: ProxyDependencies & {
       /** The kernel's [[Get]]. */
       readonly get: FuncHandle;
       /** The dynamic value owner's ToBoolean, planned where the realm holds `flags` (`nativeRealmNeedsToBoolean`). */
@@ -57,8 +57,6 @@ export function reserveNativeRealmRegExpAccessors(
       readonly layout: NativeStringLayout;
       /** Where the realm creates RegExp objects: their resources. */
       readonly regexp?: Pick<ReturnType<typeof reserveNativeRealmRegExpResources>, "carrier" | "matcher">;
-      /** Where the realm holds proxies: their carrier. */
-      readonly proxies?: TypeReservation;
     },
   ): void {
     const { regexp } = d;
@@ -98,7 +96,7 @@ export function reserveNativeRealmRegExpAccessors(
       if (name === "flags")
         return buildRegExpFlagsBody({
           objectTypeIdx: kernel.objectTypeIdx,
-          ...proxyOperand(tx, d.proxies),
+          ...proxyOperand(tx, d),
           match: kernel.match,
           get: d.get,
           toBoolean: d.toBoolean ?? missingToBoolean(),

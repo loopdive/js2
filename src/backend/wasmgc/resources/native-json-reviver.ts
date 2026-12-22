@@ -50,7 +50,7 @@ export function fillJsonReviver(
   const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
   const b: ReviverBodies = {
     k,
-    ...proxyOperand(tx, deps.proxies),
+    ...proxyOperand(tx, deps),
     record: r,
     create,
     read: kernel.functions.get.handle,

@@ -26,25 +26,30 @@ const proxy = (proxyTypeIdx: number): Instr[] => [
   { op: "any.convert_extern" },
   { op: "ref.cast", typeIdx: proxyTypeIdx },
 ];
+const isProxy = (proxyTypeIdx: number, value: number): Instr[] => [
+  { op: "local.get", index: value },
+  { op: "any.convert_extern" },
+  { op: "ref.test", typeIdx: proxyTypeIdx },
+];
+
+/** The operand {@link abortOnProxy} takes: the proxy carrier, where the realm holds proxies. */
+export interface ProxyOperand {
+  readonly proxyTypeIdx?: number;
+}
 
 /**
- * (#8064) The run-time abort where `value` is a proxy, before a test that knows an ordinary object and a closure alone
+ * (#8064) The run-time abort where the local `value` is a proxy, before a test that knows an ordinary object and a closure alone
  * and would take it for no object. Nothing in a realm that holds no proxies.
  */
-export const abortOnProxy = (proxyTypeIdx: number | undefined, value: readonly Instr[]): Instr[] =>
+export const abortOnProxy = ({ proxyTypeIdx }: ProxyOperand, value: number): Instr[] =>
   proxyTypeIdx === undefined
     ? []
-    : [
-        ...value,
-        { op: "any.convert_extern" },
-        { op: "ref.test", typeIdx: proxyTypeIdx },
-        { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
-      ];
+    : [...isProxy(proxyTypeIdx, value), { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] }];
 
 /** `(externref) -> i32`: whether param 0 is a proxy. */
 export const buildIsProxyDefinition = (proxyTypeIdx: number): Definition => ({
   locals: [],
-  body: [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "ref.test", typeIdx: proxyTypeIdx }],
+  body: isProxy(proxyTypeIdx, 0),
 });
 
 /** `(externref, externref) -> externref`: §10.5.14 ProxyCreate's new proxy of target param 0 and handler param 1. */
