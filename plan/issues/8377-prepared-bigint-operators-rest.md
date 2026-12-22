@@ -114,7 +114,7 @@ as they did at the base. They hold no operator of this issue.
    the names. `tryLowerFusedI32Binary` asks the same question once at its entry, since none of its arms computes a
    BigInt. The five `from-ast.ts` users of the analysis go through one wrapper, `isI32Pure`. A lane without the
    predicate, and a program without a BigInt-typed expression, take the same decisions as before: of 99 passing files without a BigInt, 99 compile to identical bytes (harness included); the 60 with one grow by 48 to 142 bytes, which is item 2's shared helpers.
-   Tests: 11 programs in `tests/issue-8377.test.ts` (every case of the review, bitwise operators nested on both
+   Tests: 10 programs in `tests/issue-8377.test.ts` (every case of the review, bitwise operators nested on both
    sides, names, loops, the six Number mixes, a BigInt-typed binding that holds a Number).
 2. **MEDIUM: duplication in the runtime bodies.** `storeAndCarry` is exported with a target array and a borrow form,
    and is the only "store the low limb, keep the carry" step: sum, difference, product, the division's shift-in and
