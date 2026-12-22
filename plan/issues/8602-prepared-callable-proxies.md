@@ -97,7 +97,7 @@ Every row of the table agrees with node, and so do a setter, `Function.prototype
 
 | Check | Before | After |
 | --- | --- | --- |
-| 831 test262 files: all 494 that create a Proxy, 337 of the built-ins touched | 506 pass | RESULT |
+| 831 test262 files: all 494 that create a Proxy, 337 of the built-ins touched | 506 pass | 506 pass, none lost |
 | Bytes of 34 programs without Proxy and `JSON.parse` | | 32 the same; `bind` 104 bytes smaller; one that uses the object `JSON` as a value 21 larger |
 
 test262 passes no callable proxy as a callback in a file that nothing else blocks, so the gain is in programs, not in the
