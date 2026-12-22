@@ -18,6 +18,7 @@ import {
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
 import { ts } from "../../ts-api.js";
 import { isSyncGeneratorFunction } from "../async/generator-selection.js";
+import { emitNullishTest } from "../control-flow/logical-select.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ast-lowering-plans.js";
 import type { IrFunctionMemberClosures } from "./function-member-closure-plan.js";
@@ -269,7 +270,15 @@ export function createsFunctionObjects(resolver: LaneResolver): boolean {
   return resolver?.createsFunctionObjects?.() === true;
 }
 
-/** The resolver (or host) answer both predicates read. */
+/**
+ * (#8344) A closure value where closures are function objects: a member read or write on it, and a throw of it, box
+ * it as its function value (`functionObjectDynamicValue`).
+ */
+export function isFunctionObjectValue(type: IrType, resolver: LaneResolver): boolean {
+  return type.kind === "closure" && createsFunctionObjects(resolver);
+}
+
+/** The resolver (or host) answer the lane predicates read. */
 export type LaneResolver = { createsFunctionObjects?(): boolean } | undefined;
 
 /**
@@ -448,6 +457,23 @@ export function carrierOperand(
 ): IrValueId | null {
   const carried = storedCarrierValue(value, source, cx);
   return cx.builder.typeOf(carried).kind === "dynamic" ? carried : null;
+}
+
+/** An `&&` / `||` / `??` operand on the carrier ({@link storedCarrierValue}). A value with no carrier refuses by name. */
+export function logicalOperandCarrier(
+  value: IrValueId,
+  operand: ts.Expression,
+  side: "left" | "right",
+  opName: string,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  return (
+    carrierOperand(value, operand, cx) ??
+    demoteToLegacy(
+      "logical-value-unsupported",
+      `ir/from-ast: operator '${opName}' ${side} operand of ${describeIrType(cx.builder.typeOf(value))} has no dynamic carrier in ${cx.funcName}`,
+    )
+  );
 }
 
 /**
@@ -796,14 +822,8 @@ function applyDynamicCallee(
     notCallableMessages.nullish === notCallableMessages.other
       ? throwNotCallable(notCallableMessages.other)
       : cx.builder.collectBodyInstrs(() => {
-          const nullish = cx.builder.emitBinary(
-            "i32.or",
-            cx.builder.emitTagTest(callee, JS_TAG_IDS.Undefined),
-            cx.builder.emitTagTest(callee, JS_TAG_IDS.Null),
-            irVal({ kind: "i32" }),
-          );
           cx.builder.emitIfStmt({
-            cond: nullish,
+            cond: emitNullishTest(cx.builder, callee),
             then: throwNotCallable(notCallableMessages.nullish),
             else: throwNotCallable(notCallableMessages.other),
           });
