@@ -92,7 +92,10 @@ export function dynamicElementReceiver(type: IrType, key: ts.Expression, cx: Mem
 /** What the carrier-route predicates read: the lane, the string representation and the static types. */
 type CarrierRouteContext = {
   readonly checker?: ts.TypeChecker;
-  readonly resolver?: Pick<IrFromAstResolver, "createsFunctionObjects" | "stringIsExternref">;
+  readonly resolver?: Pick<
+    IrFromAstResolver,
+    "createsFunctionObjects" | "stringIsExternref" | "preparedAsyncNumberToStringTarget"
+  >;
 };
 
 /**
@@ -112,13 +115,16 @@ function boxesReceiverOntoCarrier(receiverType: IrType, cx: CarrierRouteContext,
 /**
  * The dynamic call protocol evaluates the receiver, reads its current property, then evaluates the arguments. On this
  * lane a dynamic or carrier-boxed ({@link boxesReceiverOntoCarrier}) receiver's method call takes it. The
- * planners know only the primitive arm (`primitiveRealmMethodCall`), the one a source type decides.
+ * planners know only the primitive arm (`primitiveRealmMethodCall`), the one a source type decides. A `toString` the
+ * native async family certified keeps that family's own number format.
  */
 export function usesCarrierMethodCall(
   access: ts.PropertyAccessExpression,
   cx: CarrierRouteContext,
   receiverType: IrType,
 ): boolean {
+  const { parent } = access;
+  if (ts.isCallExpression(parent) && cx.resolver?.preparedAsyncNumberToStringTarget?.(parent)) return false;
   return (
     createsFunctionObjects(cx.resolver) &&
     (receiverType.kind === "dynamic" ||

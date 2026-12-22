@@ -142,6 +142,13 @@ after is the same base with this change.
 - With PR 8420 (main b8631823f1): no conflict. `check:import-cycles` counted `function-object-lowering.ts` as an eighth
   ir file with a value import of `checker/oracle.ts`. It now takes `checkerOracleOf` from `modules/module-bindings.ts`, whose
   re-export (#7439) is there for ir modules that hold only a checker. Behaviour is unchanged.
+- With #8344 and #8383 (main e5731fa4c2): `usesCarrierMemberRead` also takes main's function objects. It, `usesCarrierMethodCall`
+  and `boxesReceiverOntoCarrier` moved to `src/ir/dynamic/dynamic-member-keys.ts`: main's new import of
+  `function-object-lowering.ts` there would otherwise close a module cycle.
+- Regression of this change, found on the merged tree and fixed: `seq.toString()` in the certified native async family
+  (`website/playground/examples/js/async.ts`) took the carrier route, so 7 of 22 tests of
+  `tests/issue-3518-native-number-format-resources.test.ts` failed with "prepared concat operand is not a string"; main passes
+  all 22. `usesCarrierMethodCall` now leaves a certified `toString` to that family.
 
 ### Follow-ups (not filed: the id allocator's open-PR scan was unavailable on 2026-12-21)
 
