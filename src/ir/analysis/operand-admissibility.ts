@@ -586,6 +586,11 @@ export function nullishLeftAdmissible(left: OperandFamily): boolean {
   return isNullCarrier(left);
 }
 
+/** (#8384) A left side of `??` that is its value whatever the right side: a number or a Boolean is never nullish. */
+export function nullishLeftDecides(left: OperandFamily): boolean {
+  return left === "number" || left === "boolean" || left === "int32";
+}
+
 /**
  * A bare `null` value lowers only into a consumer whose type is a null carrier
  * (`lowerExpr`'s `null` arm): IR Phase 1 has no nullable union, so `null` in
