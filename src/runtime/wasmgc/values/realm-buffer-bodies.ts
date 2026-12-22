@@ -48,6 +48,7 @@ export const REALM_BUFFER_LITERALS = Object.freeze({
   viewLength: "Invalid DataView length",
   access: "Offset is outside the bounds of the DataView",
   receiver: "Receiver is not a buffer of the getter's kind",
+  slice: "Invalid ArrayBuffer species result",
   detached: DETACHED_BUFFER_MESSAGE,
 } as const);
 
@@ -594,6 +595,49 @@ export function buildBufferGetterDefinition(d: RealmBufferOperands, brand: numbe
       ...(slot === "buffer"
         ? []
         : ([{ op: "f64.convert_i32_s" }, { op: "call", funcIdx: d.boxNumber }] as NeutralInstr[])),
+    ],
+  };
+}
+
+// The caller has checked the ArrayBuffer brand. Read the internal length before either bound is coerced.
+export function buildBufferSliceLength(d: RealmBufferOperands): Definition {
+  return {
+    locals: [],
+    body: [
+      ...detachedTypeErrorWhere(d, detached(d, carrierOf(d, 0))),
+      ...carrierOf(d, 0),
+      field(d, BUFFER_FIELD.byteLength),
+      { op: "f64.convert_i32_u" },
+    ],
+  };
+}
+
+/** Copy only after species construction, including its possible detachment of the source. */
+export function buildBufferSliceCopy(d: RealmBufferOperands): Definition {
+  const bytes = (local: number): NeutralInstr[] => [...carrierOf(d, local), field(d, BUFFER_FIELD.data)];
+  return {
+    locals: [],
+    body: [
+      ...detachedTypeErrorWhere(d, detached(d, carrierOf(d, 1))),
+      ...carrierOf(d, 0),
+      ...carrierOf(d, 1),
+      { op: "object.same" },
+      ...carrierOf(d, 1),
+      field(d, BUFFER_FIELD.byteLength),
+      get(3),
+      { op: "i32.trunc_sat_f64_u" },
+      { op: "i32.lt_u" },
+      { op: "i32.or" },
+      { op: "if", blockType: empty, then: d.throwTypeError(REALM_BUFFER_LITERALS.slice) },
+      ...detachedTypeErrorWhere(d, detached(d, carrierOf(d, 0))),
+      ...bytes(1),
+      i32(0),
+      ...bytes(0),
+      get(2),
+      { op: "i32.trunc_sat_f64_u" },
+      get(3),
+      { op: "i32.trunc_sat_f64_u" },
+      { op: "sequence.copy", to: d.bytesTypeIdx, from: d.bytesTypeIdx },
     ],
   };
 }

@@ -35,7 +35,7 @@ export interface ClosureInvocationState extends ClosureArgumentState {
   /** Native strict boundaries retain undefined and null as distinct receivers. */
   readonly receiverPolicy?: "exact" | "legacy-undefined-sentinel";
   /** (#7844) `__construct_callee`, where the program records [[Construct]]'s callee for new.target. */
-  readonly constructCallee?: number;
+  readonly construct?: { readonly callee: number; readonly target: number };
 }
 export interface ClosureInvocationFailure {
   readonly message:
@@ -132,11 +132,13 @@ export function buildClosureInvocationBoundary(
  * new.target. Only the catch path clears it; a normal return has already been taken.
  */
 function forgetConstruct(state: ClosureInvocationState): NeutralInstr[] {
-  return state.constructCallee === undefined
+  return state.construct === undefined
     ? []
     : [
         { op: "object.null", type: COMPARABLE_OBJECT },
-        { op: "global.set", index: state.constructCallee },
+        { op: "global.set", index: state.construct.target },
+        { op: "object.null", type: COMPARABLE_OBJECT },
+        { op: "global.set", index: state.construct.callee },
       ];
 }
 
