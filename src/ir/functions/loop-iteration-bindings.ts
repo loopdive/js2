@@ -32,7 +32,7 @@ function iterationStorage(loop: ts.ForStatement, checker: ts.TypeChecker): Reado
       if (nested) (inBody ? shared : inHead).add(name);
       if (inBody && isLexicalBindingWrite(node as ts.Identifier)) written.add(name);
     }
-    ts.forEachChild(node, (child) => visit(child, inBody || node === loop.statement, nested || runsLater(node)));
+    ts.forEachChild(node, (part) => visit(part, inBody || node === loop.statement, nested || runsLater(part, node)));
   };
   if (symbols.size > 0) ts.forEachChild(loop, (part) => visit(part, part === loop.statement, false));
   const mayWriteAny = hasDynamicScope(loop);

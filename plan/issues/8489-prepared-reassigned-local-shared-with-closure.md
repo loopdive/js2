@@ -49,7 +49,9 @@ pattern's names, a `for-of` head and a caught error never asked; a `for-in` head
    holds is refused by name.
 5. An accessor in an object literal no longer has its own rule on this path (`isCapturedByOrdinaryDescriptor`): it shares a
    local as any closure does.
-6. `collectOuterWrites` compares bindings and not names on this path, so a write of another `k` makes no mutable capture.
+6. The parameters of an arrow function with an expression body get their cells at its entry, as a block body's do, and a
+   computed key counts as code of the function around the method.
+7. `collectOuterWrites` compares bindings and not names on this path, so a write of another `k` makes no mutable capture.
 
 Quality criterion: the choice between slot, copy and cell is made in one function, and no caller has a rule of its own.
 
@@ -57,10 +59,16 @@ Quality criterion: the choice between slot, copy and cell is made in one functio
 
 - The head of a `for (let i …)` that is written, which `i++` always does: `sharedStorage` answers `undefined`, and a
   closure that captures it is refused as before. #8490.
+- A closure in a parameter list over a parameter that somebody writes (`(a, b = () => a) => (a = 5, b())`): the cell is
+  made at the body's entry, after the list. Refused as before, by the capture check, which stays for this reason.
+- A write to a parameter inside the list itself (`(a, b = (a = 7)) => …`) ends the compile with "assignment to non-slot
+  binding", on main too: the search for written names reads the body only.
 - A closure made before the declaration it reads, and a hoisted function declaration that reads a `let` of its function:
   both need a cell with an uninitialized state made at the block's entry (#8477).
 - A number that becomes a string (`let k = 1; k = "a"`): refused with and without a closure.
 - A generator's or an async function's frame does not hold a cell on main; that stays a named refusal.
+- Refused with and without this change, so nothing here shows that they would be right: `??=`, `||=` and `&&=`,
+  BigInt values, classes declared in functions.
 - An Annex B function in a block of a `catch` whose parameter has its name and is shared: refused by name.
 
 ## Result
@@ -77,7 +85,8 @@ Measured on main b8631823f1 against this change, 2026-12-22.
   a built-in as a value.
 - Bytes: all 805 rows of `scripts/prepared-byte-identity.mts` are unchanged. Only row 266 of them holds a written `let`
   that a closure shares, and it had its cell before.
-- Bytes of the 143 files: 49 compile on both sides and 26 of these change; 13 more compile only now. The comparison of
-  500 random files with a closure and without such a binding is in the pull request.
+- Bytes of the 143 files: 49 compile on both sides and 26 of these change; 13 more compile only now.
+- 389 small programs about closures, loops, parameters and keys: 63 → 120 print as node does. None that did stops doing
+  so, none that was refused by name throws out of the compile now, and none prints a new wrong answer.
 - 20 million calls of a closure that adds one to the counter: a `let` takes 25 ms, a parameter in the same place 130 ms
   (27 and 133 ms before).

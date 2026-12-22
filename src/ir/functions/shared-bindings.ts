@@ -54,8 +54,7 @@ function sharedSymbols(owner: ts.Node, checker: ts.TypeChecker): SharedSymbols {
       if (inside) shared.add(symbol);
       if (isLexicalBindingWrite(node as ts.Identifier)) written.add(symbol);
     }
-    const nested = inside || (node !== owner && runsLater(node));
-    ts.forEachChild(node, (child) => visit(child, nested));
+    ts.forEachChild(node, (part) => visit(part, inside || (node !== owner && runsLater(part, node))));
   };
   visit(owner, false);
   const symbols = { shared, written };
@@ -63,9 +62,13 @@ function sharedSymbols(owner: ts.Node, checker: ts.TypeChecker): SharedSymbols {
   return symbols;
 }
 
-/** A function, or the parts of a class body that run as one (§15.7.10 ClassFieldDefinitionEvaluation, a static block). */
-export const runsLater = (node: ts.Node): boolean =>
-  ts.isFunctionLike(node) || ts.isPropertyDeclaration(node) || ts.isClassStaticBlockDeclaration(node);
+/**
+ * Whether `part` runs as a function of its own: a child of a function, a class field (§15.7.10) or a static block, but
+ * not a computed key, which the code around the definition evaluates.
+ */
+export const runsLater = (part: ts.Node, node: ts.Node): boolean =>
+  !ts.isComputedPropertyName(part) &&
+  (ts.isFunctionLike(node) || ts.isPropertyDeclaration(node) || ts.isClassStaticBlockDeclaration(node));
 
 /** Whether the arguments object of `fn` may write its parameters: any use of it but its length. */
 function writesThroughArguments(fn: ts.SignatureDeclaration): boolean {

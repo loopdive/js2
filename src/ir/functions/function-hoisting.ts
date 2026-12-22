@@ -444,12 +444,10 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
   const visit = (node: ts.Node): void => {
     // Skip nested function bodies — their writes belong to their own
     // scope. The outer `mutatedLets` only governs outer-scope `let`s.
-    if (
-      ts.isFunctionDeclaration(node) ||
-      ts.isFunctionExpression(node) ||
-      ts.isArrowFunction(node) ||
-      ts.isMethodDeclaration(node)
-    ) {
+    if (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node)) return;
+    if (ts.isMethodDeclaration(node)) {
+      // (#8489) A computed key runs in this scope.
+      if (prepared && ts.isComputedPropertyName(node.name)) visit(node.name);
       return;
     }
     if (prepared && ts.isForInStatement(node)) {
