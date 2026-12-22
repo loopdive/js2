@@ -12,6 +12,7 @@
  *   unit they spell; otherwise the `%` is copied. Hex digits match in either case.
  */
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import {
   counterLoopInstrs,
   i32Const,
@@ -21,7 +22,7 @@ import {
   localSet,
   localSlotTable,
 } from "./emit-idioms.js";
-import { NATIVE_STR_FIELD_LEN, nativeStrField, nativeStringBoundsInstrs } from "./string-layouts.js";
+import { NATIVE_STR_FIELD_LEN, flatStringField, nativeStringBoundsInstrs } from "./string-layouts.js";
 import {
   C_LC_A,
   C_LC_Z,
@@ -108,7 +109,7 @@ function stringScan<E extends string>(
       ...flatString(),
       localSet(at.flat),
       ...nativeStringBoundsInstrs(nativeStrTypeIdx, at.flat, at.data, at.i, at.end),
-      ...nativeStrField(at.flat, nativeStrTypeIdx, NATIVE_STR_FIELD_LEN),
+      ...neutralToGc(flatStringField(at.flat, nativeStrTypeIdx, NATIVE_STR_FIELD_LEN)),
       ...capacity,
       { op: "array.new_default", typeIdx: nativeStrDataTypeIdx },
       localSet(at.out),
