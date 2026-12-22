@@ -46,7 +46,7 @@ out += n + s + typeof o + steps;`,
 );
 
 it(
-  "a write to a const of a function, a loop head and a closure throws, and so does module code's own",
+  "a write to a const of a function, a loop head and a closure throws, and so does a top-level one",
   async () =>
     agreesWithNode(
       `${CHECK}
@@ -121,7 +121,68 @@ out += (new A() instanceof A) + "" + new C().m();`,
   SLOW,
 );
 
-it("a nested closure that writes and reads a function expression's name stays the capture's named abort", async () => {
-  const [abort] = await abortBodies("var out = '';\n(function nm() { (() => { nm = 1; return nm; })(); });");
-  expect(abort).toContain('closure mutable capture "nm" has no cell in scope');
+it(
+  "a const that holds a function keeps it, and a function declaration reads and writes it",
+  async () =>
+    agreesWithNode(
+      `${CHECK}
+check(function () { k(); });
+const h = (a) => a + 1;
+function k() { h = null; }
+function read() { return h(1); }
+check(k);
+check(read);
+check(function () { h++; });
+check(function () { h -= 1; });
+check(function () { [h] = [1]; });
+check(read);`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+// §B.3.2.1, step 1.a.ii.2: for a sloppy block function F, "If initializedBindings does not contain F and F is not
+// "arguments", then Perform ! varEnv.CreateMutableBinding(F, false)".
+it(
+  "a sloppy block function's var hides the const and the function's own name; strict code makes none",
+  async () =>
+    agreesWithNode(
+      `${CHECK}
+const c = 1;
+check(function () { { function c() {} } c = 4; return c; });
+check(function () { if (1) { function c() {} } c = 4; return c; });
+check(function () { switch (1) { case 1: function c() {} } c = 4; return c; });
+check(() => { { function c() {} } c = 4; return c; });
+check(function g() { { function g() {} } g = 4; return g; });
+check(function () { "use strict"; { function c() {} } c = 4; });
+out += c;`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it(
+  "a closure shares the binding a write leaves unchanged",
+  async () =>
+    agreesWithNode(
+      `${CHECK}
+check(function () { const c = 1; const r = () => c; try { c = 2; } catch (e) { return e.name + r(); } });
+check(function () { const c = 1; const r = () => c, w = () => { c = 3; }; try { w(); } catch (e) { return e.name + r(); } });
+check(function nm() { return (() => { nm = 1; return nm; })() === nm; });
+check(function nm() { return (() => nm++)(); });
+check(function nm() { return nm -= 1; });
+check(function nm() { "use strict"; nm++; });`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it.each([
+  ["a function's own name", "(function g() { g += 1; });", 'on the function "g" reads its source text'],
+  ["a const that holds a function", "const h = () => 1; function f() { h += 1; }", 'on the function "h" reads'],
+])("`+=` on %s is refused by name", async (_binding, source, detail) => {
+  expect((await abortBodies(source)).join()).toContain(detail);
 });

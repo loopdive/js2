@@ -2,14 +2,9 @@
 
 import { isBindingObjectName, pastBinding, type ObjectEnvironment } from "../lowering/object-environment.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import {
-  identifierValueSymbol,
-  isLexicalBindingWrite,
-  isNonReferenceName,
-  varDeclaratorWrittenNames,
-} from "../../shared/binding-writes.js";
+import { identifierValueSymbol, isNonReferenceName, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
 import { collectPatternBindingNames } from "../analysis/ast-scope.js";
-import { immutableBindingOf } from "../bindings/const-binding-writes.js";
+import { storesBinding } from "../bindings/const-binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
@@ -136,7 +131,7 @@ function collectOuterWrites(fn: CapturingFunction): Set<string> {
   }
   const visit = (node: ts.Node): void => {
     if (node === fn) return;
-    if (ts.isIdentifier(node) && isLexicalBindingWrite(node)) writes.add(node.text);
+    if (ts.isIdentifier(node) && storesBinding(node)) writes.add(node.text);
     for (const id of varDeclaratorWrittenNames(node)) if (declared.has(id.text)) writes.add(id.text);
     if (ts.isVariableDeclaration(node)) for (const n of collectPatternBindingNames(node.name)) declared.add(n);
     forEachChild(node, visit);
@@ -200,12 +195,8 @@ export function collectFreeBindings(
       // name can still refer to a dynamically scoped outer binding.
       if (nested && (!symbol?.declarations?.length || !(symbol.flags & lexical))) return;
       if (symbol?.declarations?.some((declaration) => declaredInside(declaration, fn))) return;
-      // (#8466) A write to an immutable binding stores nothing. A `const` needs no shared cell, only the check that it is
-      // initialized; a function expression's own name always is, so a write alone needs no capture.
-      const write = isLexicalBindingWrite(node);
-      const immutable = write ? immutableBindingOf(node) : undefined;
-      if (immutable !== "function name") referenced.add(node.text);
-      if (write && immutable !== "const") written.add(node.text);
+      referenced.add(node.text);
+      if (storesBinding(node)) written.add(node.text);
     }
     const descendant =
       nested || ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node);

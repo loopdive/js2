@@ -14010,6 +14010,14 @@
       "nextBoundary": "Only the ordinary pipeline's closed-object slice is left here; the Prepared lane's records are lowering/object-environment.ts."
     },
     {
+      "path": "src/ir/lowering/immutable-binding.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8466",
+      "nextBoundary": "The reference uses an injected builder and read; it asks the checker's oracle for a function's value only until a closure carries its source text."
+    },
+    {
       "path": "src/ir/lowering/object-environment.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

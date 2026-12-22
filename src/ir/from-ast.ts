@@ -83,7 +83,7 @@ import {
   skipOuterExpressions,
   stripParens as peelParensExpr,
 } from "../shared/binding-writes.js";
-import { immutableReference } from "./bindings/const-binding-writes.js";
+import { immutableReference, refuseFunctionTextAddition } from "./lowering/immutable-binding.js";
 import {
   lowerLiteralDynamicCodeSite,
   readEvalGlobalVar,
@@ -13210,7 +13210,10 @@ function lowerCompoundAssignment(
     return withMutationSourceSite(cx, id, () => lowerCompoundAssignment(id, compoundOp, rhs, cx));
   }
   const immutable = immutableWriteReference(id, cx);
-  if (immutable) return lowerCarrierCompound(id, compoundOp, rhs, immutable, cx).updated;
+  if (immutable) {
+    refuseFunctionTextAddition(id, compoundOp, cx);
+    return lowerCarrierCompound(id, compoundOp, rhs, immutable, cx).updated;
+  }
   if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id)) {
     if (compoundOp === ts.SyntaxKind.AsteriskAsteriskEqualsToken)
       demoteToLegacy("compound-assign-unsupported", "exponentiation assignment to a dynamic Script property");

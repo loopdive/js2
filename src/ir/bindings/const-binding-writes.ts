@@ -7,16 +7,12 @@
  * a subject that holds one (`firstConstBindingWrite`), and (#7106) a
  * destructuring declaration whose leaf is written at all
  * (`declarationBindingWritten`). (#8466) The Prepared path has no selector:
- * from-ast lowers the write through `immutableReference`.
+ * from-ast lowers the write through `immutableReference`
+ * (`lowering/immutable-binding.ts`).
  */
 import { ts, forEachChild } from "../../ts-api.js";
 import { isLexicalBindingWrite, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
-import { collectPatternBindingNames, isFunctionScopeBoundary } from "../analysis/ast-scope.js";
-import { getFunctionOwnLocals } from "../analysis/binding-info.js";
-import type { IrFunctionBuilder } from "../builder.js";
-import type { CarrierReference } from "../lowering/object-environment.js";
-import type { IrValueId } from "../nodes.js";
-import { emitThrowTypeErrorAlways, type TypeErrorMaker } from "../realm/throw-type-error.js";
+import { collectPatternBindingNames, functionVarEnvironment, isFunctionScopeBoundary } from "../analysis/ast-scope.js";
 
 /**
  * The first identifier in `root` that writes a `const` binding: any assignment,
@@ -34,31 +30,9 @@ export function firstConstBindingWrite(root: ts.Node): ts.Identifier | undefined
   return write;
 }
 
-/** What an immutable binding's reference lowers through; `read` is the ordinary read, as a dynamic value. */
-interface ImmutableReferenceHost {
-  readonly builder: IrFunctionBuilder;
-  readonly functionCodeStrict?: boolean;
-  readonly typeError: TypeErrorMaker;
-  read(id: ts.Identifier): IrValueId;
-}
-
-/**
- * (#8466) The reference of a write target whose binding is immutable, or `undefined` for a mutable one. Its write is
- * SetMutableBinding (§9.1.1.1.5): a ReferenceError before the initialization, by the binding's read, then a TypeError.
- * A function expression's own name is always initialized, and a sloppy write to it does nothing.
- */
-export function immutableReference(id: ts.Identifier, host: ImmutableReferenceHost): CarrierReference | undefined {
-  const binding = immutableBindingOf(id);
-  if (binding === undefined) return undefined;
-  const ownName = binding === "function name";
-  return {
-    read: () => host.read(id),
-    write: () => {
-      if (!ownName) host.read(id);
-      if (!ownName || host.functionCodeStrict !== false)
-        emitThrowTypeErrorAlways(host.builder, "Assignment to constant variable.", host.typeError);
-    },
-  };
+/** (#8466) Whether `id` is a write that stores: one to an immutable binding throws, or does nothing. */
+export function storesBinding(id: ts.Identifier): boolean {
+  return isLexicalBindingWrite(id) && immutableBindingOf(id) === undefined;
 }
 
 /**
@@ -67,7 +41,7 @@ export function immutableReference(id: ts.Identifier, host: ImmutableReferenceHo
  * the nearest enclosing declaration of the name wins — a block's (a whole
  * `switch` body's) `let`/`const`/`var` (pattern leaves included), function or
  * class; a loop head; a catch parameter; a function's own locals (parameters,
- * hoisted `var`s). A class's name inside its body is a strict immutable binding
+ * hoisted `var`s, a sloppy block function's `var` of B.3.2.1). A class's name inside its body is a strict immutable binding
  * (§15.7.14 step 3.a), as a `const` is; a function expression's own name is not
  * strict (§15.2.5), so only strict code's write to it throws.
  */
@@ -86,7 +60,8 @@ export function immutableBindingOf(id: ts.Identifier): "const" | "function name"
       }
     }
     if (ts.isCatchClause(n) && n.variableDeclaration && binds(n.variableDeclaration.name)) return undefined;
-    if (isFunctionScopeBoundary(n) && getFunctionOwnLocals(n).has(id.text)) return undefined;
+    if (isFunctionScopeBoundary(n) && functionVarEnvironment(n as ts.FunctionLikeDeclaration).has(id.text))
+      return undefined;
     if (ts.isFunctionExpression(n) && n.name?.text === id.text) return "function name";
     if (ts.isClassLike(n) && n.name?.text === id.text) return "const";
   }

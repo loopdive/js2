@@ -322,7 +322,8 @@ function opensVarScope(node: ts.Node): boolean {
   return isFunctionScopeBoundary(node) || ts.isClassStaticBlockDeclaration(node);
 }
 
-function functionVarEnvironment(fn: ts.FunctionLikeDeclaration): ReadonlySet<string> {
+/** The names a function's variable environment binds, its `writesVar` Annex B block functions included. */
+export function functionVarEnvironment(fn: ts.FunctionLikeDeclaration): ReadonlySet<string> {
   let names = functionVarEnvironments.get(fn);
   if (!names) {
     const own = new Set<string>();
