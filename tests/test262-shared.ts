@@ -372,6 +372,8 @@ type RecordMetadata = {
   // assembly for this row. Per-row, never per-run: a lane that silently
   // degraded on some rows would report an unearned parity number.
   linkedFallback?: boolean;
+  // (#8657) A sampled file only: whether the Prepared self-checks ran on it.
+  preparedSelfChecks?: boolean;
   // (#6486) Why this row fell back, carried into the JSONL so the non-authoritative
   // parity report can histogram the misses. Linked lane only; absent everywhere else.
   linkedFallbackReason?: string;
@@ -508,6 +510,8 @@ function recordResult(
     ir_dual_units: metadata?.irDualUnits,
     ir_fallback_codes: metadata?.irFallbackCodes,
     reached_test: metadata?.reachedTest ?? false,
+    // (#8657) A sampled file only: whether the Prepared self-checks ran on it.
+    prepared_self_checks: metadata?.preparedSelfChecks,
     // (#7354 U) The functions whose body is the run-time abort, with their refusal (Prepared lane only).
     abort_bodies: metadata?.abortBodies?.map((row) => `${row.name} (L${row.line}): ${row.detail}`),
     // (#2939/#2940) vacuity correction marker (only on `fail` rows it applies to).
@@ -811,17 +815,21 @@ export function runTest262Chunk(chunkIndex: number, totalChunks: number) {
             const source = readFileSync(filePath, "utf-8");
             const meta = parseMeta(source);
             let compilerAttempts = 0;
+            // Of a sampled file only: false once one of its compiles was too slow for the checks.
+            let preparedSelfChecks: boolean | undefined;
             const runWorkerTest = async (
               jobSource: string,
               opts: Parameters<CompilerPool["runTest"]>[1],
               timeoutMs: number,
             ): Promise<TestResult> => {
-              const run = (preparedSelfChecks: boolean, limitMs: number) =>
-                pool!.runTest(jobSource, { ...opts, preparedSelfChecks }, limitMs);
+              const run = (selfChecks: boolean, limitMs: number) =>
+                pool!.runTest(jobSource, { ...opts, preparedSelfChecks: selfChecks }, limitMs);
               const result = REQUIRED_PREPARED
                 ? await runWithPreparedSelfCheckSample(relPath, timeoutMs, run)
                 : await run(false, timeoutMs);
               compilerAttempts += Number(test262CompilerResultMetadata(result).compilerAttempts ?? 0);
+              if (result.preparedSelfChecks !== undefined)
+                preparedSelfChecks = result.preparedSelfChecks && preparedSelfChecks !== false;
               return result;
             };
             // Retain the primary variant through strict poison/timeout retries.
@@ -832,6 +840,7 @@ export function runTest262Chunk(chunkIndex: number, totalChunks: number) {
               return {
                 ...current,
                 compilerAttempts,
+                preparedSelfChecks,
                 ...(primaryVariantIdentity
                   ? {
                       compilerPathVerified:

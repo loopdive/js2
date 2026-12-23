@@ -17,16 +17,27 @@ export function runsPreparedSelfChecks(relPath) {
 
 /**
  * Run one worker job for `relPath`. `run(selfChecks, timeoutMs)` starts it. The checks cost time, not verdicts: a
- * sampled file too slow for them gets its verdict from a compile without them, and the log names it.
+ * sampled file too slow for them gets its verdict from a compile without them, and the log names it. A sampled
+ * file's result says in `preparedSelfChecks` whether they ran. It is changed in place: the pool keeps the
+ * compiler-path evidence by the identity of this object.
  */
 export async function runWithPreparedSelfCheckSample(relPath, timeoutMs, run) {
   if (!runsPreparedSelfChecks(relPath)) return run(false, timeoutMs);
   const checked = await run(true, Math.max(timeoutMs, PREPARED_SELF_CHECK_TIMEOUT_MS));
   if (checked.status === "compile_timeout") {
     console.warn(`[test262] ${relPath}: too slow with the Prepared self-checks on, repeated without them (#8657)`);
-    return run(false, timeoutMs);
+    return Object.assign(await run(false, timeoutMs), { preparedSelfChecks: false });
   }
-  // In place: the pool keeps the compiler-path evidence by the identity of this object.
   if (checked.error) checked.error += " [the Prepared self-checks were on for this file, #8657]";
-  return checked;
+  return Object.assign(checked, { preparedSelfChecks: true });
+}
+
+/** The line of a run's summary that keeps the sample from running empty unnoticed. */
+export function preparedSelfCheckSummary(rows) {
+  const sampled = rows.filter((row) => row.status !== "skip" && runsPreparedSelfChecks(row.file));
+  const count = (ran) => sampled.filter((row) => row.prepared_self_checks === ran).length;
+  return (
+    `Prepared self-checks (#8657): ${count(true)} of ${sampled.length} sampled file(s) ran with them on; ` +
+    `${count(false)} got the verdict without them, too slow.`
+  );
 }

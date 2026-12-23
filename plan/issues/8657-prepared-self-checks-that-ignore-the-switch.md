@@ -121,8 +121,29 @@ and no required guard had every check on for a real Test262 file.
 
 The sample is chosen by a hash of the path (`scripts/test262-prepared-self-checks.mjs`). A failure text names the
 checks. A sampled file that reaches 60 s with the checks on gets its verdict from a compile without them, and the log
-names it: the checks may not fail a file for their own slowness. When the slow check is cured, the sample grows to 1 in
+names it: the checks may not fail a file for their own slowness. The summary of an IR run counts both kinds, so that the
+sample cannot run empty unnoticed. When the slow check is cured, the sample grows to 1 in
 50.
+
+## Result
+
+2026-12-23, base b4648f29 against 551c46bd, Node 25.9, switch off, median of 8 to 16 rounds with rotating order, on a
+partly busy machine. The binaries are identical.
+
+| Test262 file                                        | today, ms | wall    | CPU     |
+| --------------------------------------------------- | --------- | ------- | ------- |
+| `built-ins/TypedArray/prototype/reverse/name.js`    | 28,738    | -12.1 % | -11.8 % |
+| `language/expressions/addition/S11.6.1_A1.js`       | 2,599     | -10.9 % | -7.7 %  |
+| `built-ins/Math/abs/name.js`                        | 8,170     | -8.5 %  | -7.8 %  |
+| `built-ins/RegExp/prototype/exec/S15.10.6.2_A1_T1.js` | 3,293   | -7.8 %  | -5.9 %  |
+| `built-ins/Date/prototype/setHours/arg-hour-to-number.js` | 3,529 | -6.6 % | -6.2 % |
+| `built-ins/Array/prototype/map/15.4.4.19-8-b-1.js`  | 2,274     | -5.4 %  | -5.5 %  |
+| `language/statements/class/definition/methods.js`   | 3,811     | -4.2 %  | -5.2 %  |
+
+This is less than the 19 to 31 % of the experiment above. That one included C, which stays on (it would add up to 9
+points), and it skipped the signature comparison of D completely. Changes on main may play a part too.
+
+All 805 proving programs give the same outcome before and after, with the switch off.
 
 ## Acceptance criteria
 

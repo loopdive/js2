@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   PREPARED_SELF_CHECK_ONE_IN,
   PREPARED_SELF_CHECK_TIMEOUT_MS,
+  preparedSelfCheckSummary,
   runsPreparedSelfChecks,
   runWithPreparedSelfCheckSample,
 } from "../scripts/test262-prepared-self-checks.mjs";
@@ -35,17 +36,35 @@ describe("#8657 — the Test262 sample with the Prepared self-checks on", () => 
     const run = vi.fn(async () => result);
     expect(await runWithPreparedSelfCheckSample(sampled, 30_000, run)).toBe(result);
     expect(run.mock.calls).toEqual([[true, PREPARED_SELF_CHECK_TIMEOUT_MS]]);
+    expect(result).toHaveProperty("preparedSelfChecks", true);
     expect(result.error).toMatch(/^stale encoding .*self-checks were on for this file/);
   });
 
   it("judges a sampled file that is too slow with the checks by a compile without them, and says so", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const run = vi.fn(async (checks: boolean) => ({ status: checks ? "compile_timeout" : "pass" }));
-    expect(await runWithPreparedSelfCheckSample(sampled, 30_000, run)).toEqual({ status: "pass" });
+    expect(await runWithPreparedSelfCheckSample(sampled, 30_000, run)).toEqual({
+      status: "pass",
+      preparedSelfChecks: false,
+    });
     expect(run.mock.calls).toEqual([
       [true, PREPARED_SELF_CHECK_TIMEOUT_MS],
       [false, 30_000],
     ]);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(sampled));
+  });
+
+  it("counts in the summary which sampled files ran with the checks, and which did not", () => {
+    const [first, second, third, skipped] = paths.filter(runsPreparedSelfChecks);
+    const rows = [
+      { file: first, status: "pass", prepared_self_checks: true },
+      { file: second, status: "pass", prepared_self_checks: false },
+      { file: third, status: "compile_error" },
+      { file: skipped, status: "skip" },
+      { file: other, status: "pass" },
+    ];
+    expect(preparedSelfCheckSummary(rows)).toContain(
+      "1 of 3 sampled file(s) ran with them on; 1 got the verdict without them",
+    );
   });
 });

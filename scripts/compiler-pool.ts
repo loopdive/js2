@@ -79,6 +79,8 @@ export interface TestResult {
    * measurement.
    */
   linkedFallback?: boolean;
+  /** (#8657) A sampled file only: whether the Prepared self-checks ran on it. */
+  preparedSelfChecks?: boolean;
 }
 
 interface PendingJob {
