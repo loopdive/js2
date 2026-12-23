@@ -1,7 +1,7 @@
 ---
 id: 8759
 title: "test262 runner: a worker compiles Temporal files on top of the precompiled library"
-status: ready
+status: in-progress
 created: 2026-12-23
 updated: 2026-12-23
 priority: high
@@ -59,7 +59,7 @@ file name) is not in the key and must not change a body of the library. If it do
 - The first call reads the file, checks key and content digest, decodes it and freezes the result. A failure is kept too.
 - The heap stays at the 1,024 MB of CI. The prototype of #8374 ran within 768 MB. Local runs have 512 MB by default, so the script
   that starts them has to raise it.
-- **Not known yet:** how long the decoding takes and how much memory it holds. Measure first. More than 2 s: change the format.
+- Decoding costs about 30 ms and 4 MB per worker (section 8). The limit was 2 s, so the format can stay simple.
 
 ### 3. Refused forms
 
@@ -105,11 +105,9 @@ For the second pull request of #8635:
 5. The proof that the whole program came through the Prepared path (`compilerPathVerified`) accepts functions the library
    holds. Without it no linked file counts as a pass.
 
-**Speed of linked code.** The linked form skips the compiler's last step (`finalizeInternalGcProgram`): fast property reads, number
-regions, the internal form of values. Since PR 8319 a file compiled from source with the runner's options skips it as well, by
-accident; that is being repaired. Afterwards the same file runs slower on the library than from source. In a small loop of
-property reads the step is worth 247 to 93 ms (2026-12-23, one round). To be measured on a Temporal file that computes a lot,
-in both forms. If the library's own code is much slower, the step has to run when the library is built.
+**Speed of linked code.** The compiler's last steps (`finalizeInternalGcProgram`) have to run on the library before it is stored
+(section 9). Since PR 8319 a file compiled from source with the runner's options skips them by accident; that is being
+repaired. To be measured when the image exists: a Temporal file that computes a lot, in both forms.
 
 ### 6. Modules
 
@@ -130,7 +128,64 @@ harness provider). The third would be a copy. The common part becomes one helper
 1. PRs 8570, 8643, 8644, then 8664, then #8718. At the same time the mechanism of #8373 on main.
 2. The second pull request of #8635, with point 5.
 3. The Temporal library on main (#8647 and the ones below it).
-4. This issue: first measure decoding time and memory with one worker, then the script and the worker, then CI.
+4. This issue: the script first, with the library's text as content until the image exists. Then the worker, then CI.
+
+### 8. Measured: decoding
+
+2026-12-23, 07:37 to 07:38Z, two rounds, load 13 to 15 (not a quiet machine), heap limit 1,024 MB, Node 22.23.5. Compiler: PR 8664 at
+2d520a55bf. Library: the joined text of #8647, 158 KB, 47 modules. The time is reading, SHA-256, decoding and freezing, in ms.
+
+| Format | one process alone | one with the compiler loaded | four at once, compiler loaded | memory held per worker |
+|---|---|---|---|---|
+| `v8.serialize` | 34 / 34 | 28 / 29 | 40 to 73 / 26 to 90 | heap +4 MB, resident +3 to 4 MB |
+| JSON | 30 / 18 | 23 / 37 | 30 to 60 / 17 to 59 | heap +3 MB, resident +0 to 1 MB |
+
+- Stored: 1,386 types, 6,163 resources (names, signatures, numbers): 1.7 MB as `v8.serialize`, 1.8 MB as JSON. Plus the function bodies as 1.1 MB of
+  Wasm. The bodies as instruction trees are 9.8 MB and were not timed.
+- JSON is enough. `bigint` needs a form of its own there, and `undefined` is dropped.
+- Building the library: 22 s of CPU, peak 787 MB.
+- Not measured: linking one file against the decoded library.
+
+### 9. Measured: the steps after the library is stored
+
+PR 8664 stores the library as it is emitted. A compile goes on from there, and some steps change bodies and types. Each step ran
+on the library alone and on the library with a program on top. Then all 2,942 functions and 1,386 types of the library were
+compared. Four programs: two lines, a binary tree, a loop of property reads, `assert.js` and `sta.js` with a small test. 2026-12-23, 07:49Z, without
+`exceptionKindExport`.
+
+| Step, in order | Changes in the library | Looks at the whole module | On the library alone |
+|---|---|---|---|
+| `stampAllocationOwners` | bodies and types | yes | only with its option: refuse it on a library |
+| `widenNonDefaultableTypes`: non-null references become nullable | 188 functions, 646 types | no, each type by itself | same result. **Has to run before the bodies become bytes**, else Node rejects `__realm_regexp_construct` |
+| `internalGcCarriers`: `externref` becomes `anyref` | 2,015 functions, 1,288 types | only for yes or no: imports, tables, exports with references, types that become equal | same result if the answer is yes |
+| `liftInvocationContext`: call context as parameters | none | yes, the call graph | gives up on `__call_fn_method_0`, which also clears two globals for `new.target` (#8782) |
+| `fusePropertyReads` to `specializeCursorGuards`, `passReceiverArguments` (8 steps) | none, or 11 functions | partly: most frequent keys, object layout | gives up on `js.object.get`, which begins with a TypedArray check (#8782) |
+| `outlineFailureArms` | none | yes, equal arms of all functions | same result |
+| `specializeNumberRegions` | 203 functions, one helper added | no | same result |
+| `shareLocals` (#8757) | not measured here | no, its test pins that | before storing, as the last step |
+| `emitBinary` | writes numbers for functions, types and globals | only those numbers | 2,813 of 2,942 bodies are the same bytes. The other 129 call the added helper, whose number follows the program's functions |
+| wasm-opt, only with `-O` | bodies and types | yes | not for a library |
+
+**So a finished library can be stored.** What has to hold:
+
+1. The steps run on the library, in this order, before its bodies become bytes. The helper of `specializeNumberRegions` is then a
+   function of the library, and all 2,942 bodies can be copied.
+2. The types are stored **as emitted**, because a program compares its own with them. The linker runs the two type changes over the
+   whole list. Each type is changed by itself.
+3. The answer to `internalGcCarriers` is fixed when the library is built. A program that would answer no is refused with a name. The
+   comparison of types needs the signatures of all functions whose reference is taken, so the library states its own.
+4. The library decides the property steps, not the program. The 11 functions come from a program (two lines) that has no property read
+   with a base check: there a shorter variant of the step ran.
+5. The program's own functions go through the per-function steps as today.
+
+**What is lost** are the steps that give up. In the loop (2 million rounds, round 2, load 5) the median is 209 ms on the library and
+191 ms from source: 9 % slower. Both reasons are in the recognition of two runtime functions, not in the linking: ordinary
+programs with a TypedArray or `new.target` lose the same steps (#8782). A start on the
+library takes about 2 ms more.
+
+**A gap for the runner:** with `exceptionKindExport` a program on the library is refused: `image lacks inspection:flat`. A library is
+built without the exception reader, whatever its options say, and the program may not add the reader's types. The runner sets
+this option for every file, so nothing can be linked there until the library holds them or the program may.
 
 ### Acceptance
 
