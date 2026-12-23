@@ -12,7 +12,6 @@ const STRING_RESULTS: Record<string, [declaration: string, read: string]> = {
   "function expression": [`var f = function () { ${RETYPED} };`, "f()"],
   "inline call": ["", `(function () { ${RETYPED} })()`],
   "object method": [`var o = { m() { ${RETYPED} } };`, "o.m()"],
-  "object function property": [`var o = { m: function () { ${RETYPED} } };`, "o.m()"],
   "object getter": [`var o = { get m() { ${RETYPED} } };`, "o.m"],
   "class method": [`class A { m() { ${RETYPED} } }`, "new A().m()"],
   "static method": [`class A { static m() { ${RETYPED} } }`, "A.m()"],
@@ -32,6 +31,35 @@ const OTHER_TYPEOFS: [program: string, expected: string][] = [
   [
     `${STRING_RESULTS["function declaration"]![0]} switch (typeof f()) { case "string": console.log("s"); break; default: console.log("other"); }`,
     "s",
+  ],
+];
+
+/** A function that may return another type but does not: right with the slot of the inferred type, which callers expect. */
+const MAYBE = `let y = x * 2; if (x > 99) y = "big"; return y;`;
+
+const UNCHANGED: [program: string, expected: string][] = [
+  [`console.log([1, 2, 3].map((x) => { ${MAYBE} }).join());`, "2,4,6"],
+  [
+    `console.log(["b", "a"].map((s) => { let y = s.trim(); if (s === "z") y = null; return y; }).sort().join("|"));`,
+    "a|b",
+  ],
+  [`function g() { function h(x) { ${MAYBE} } return [1, 2].map(h).join(); } console.log(g());`, "2,4"],
+  [`let f = () => 1; f = () => { let x = 1; ${MAYBE} }; console.log(f());`, "2"],
+  [
+    `function mk(k) { if (k) return (x) => { ${MAYBE} }; return (x) => 0; } console.log(mk(1)(1) + 1, mk(0)(1) + 1);`,
+    "3 1",
+  ],
+  [`const h = [(x) => 2, (x) => { ${MAYBE} }]; for (let i = 0; i < 2; i++) console.log(h[i](2) + 1);`, "3\n5"],
+  [`function g() { return h; function h(x) { ${MAYBE} } } console.log(g()(2) + 1);`, "5"],
+  [
+    `function g() { function h(x) { ${MAYBE} } const o = { h, k: h }; return o.h(2) + o.k(3); } console.log(g());`,
+    "10",
+  ],
+  [`const f = function g(x) { const h = g; if (x === 1) return h(2); ${MAYBE} }; console.log(f(1) + 1);`, "5"],
+  [
+    `class A { get v() { let y = 4; if (this === 3) y = "big"; return y; } set v(x) { this.q = x; } }
+     const a = new A(); a.v += 2; console.log(a.q); a.v *= 3; console.log(a.q);`,
+    "6\n12",
   ],
 ];
 
@@ -77,8 +105,12 @@ describe("#8524 a result slot holds the retyped value the function returns", () 
     expect(await run(program, "standalone")).toBe(expected);
   });
 
-  it("returns the value of a function called through an array element", async () => {
-    expect(await run(`const f = [() => { ${RETYPED} }]; console.log(f[0]());`, "standalone")).toBe("one");
+  it.each(UNCHANGED)("keeps the slot that other callers expect: %s", async (program, expected) => {
+    expect(await run(program, "standalone")).toBe(expected);
+  });
+
+  it("keeps the slot on WASI, whose printer does not know a dynamic value", async () => {
+    expect(await run(`const f = (x) => { ${MAYBE} }; console.log(f(2));`, "wasi")).toBe("4");
   });
 
   it("keeps the slot of an object that only grows properties", async () => {

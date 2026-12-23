@@ -27,6 +27,8 @@ loc-budget-allow:
   - src/codegen/index.ts
   - src/codegen/expressions/calls-closures.ts
   - src/codegen/expressions/calls.ts
+  # 2026-12-23: converts the dynamic value of a getter, where the getter is called.
+  - src/codegen/expressions/operator-assignment.ts
 func-budget-allow:
   # 2026-12-22: the same calls, inside the function that decides the slot.
   - src/codegen/typeof-delete.ts::compileTypeofExpression
@@ -74,6 +76,16 @@ One verdict stays in `src/codegen/strict-eq-stale-type.ts`; every site asks it.
   call site expects the slot the closure has.
 - `mixed-assignment-carrier.ts`: a union store proves a crossing when a known
   part of the union is of another domain (`jsTagsOfFact`).
+- A result is widened only if every call goes through the function's own name
+  (`isOnlyCalledByName`), a method or a getter. A closure that is a value (a
+  callback, an element, a property, a variable assigned twice) keeps the inferred
+  slot: whoever calls it, or takes the array that `map` makes of its results, goes
+  by the checker's signature. `bindingEscapesAsValue` moved out of
+  `declarations.ts` for that question.
+- `a.v += 2` converts the dynamic value of a getter to a number, as `a.v` without
+  the widening is one.
+- On WASI no result is widened: its printer writes `[object]` for a dynamic value,
+  also where the narrow slot was right.
 - `typeof` folds only when the operand's static type is not stale.
 - IR overlay: class descriptors describe a widened result as `dynamic`; the
   selector leaves the member's body to the ordinary path, because it has no
@@ -83,18 +95,21 @@ One verdict stays in `src/codegen/strict-eq-stale-type.ts`; every site asks it.
 
 ### Acceptance criteria
 
-- The shapes above return the value and its `typeof` on standalone and WASI.
-- Programs without a retyped returned binding compile to identical bytes.
+- The shapes above return the value and its `typeof` on standalone.
+- A program that is right on main stays right.
+- Programs without a retyped returned binding compile to identical bytes, except
+  for the type of a runtime `typeof` on WASI.
 - No second copy of the verdict and no per-shape special case.
 
 ## Result
 
 - `tests/issue-8524-widened-result-slots.test.ts`.
-- 32 `typeof` expressions agree with Node on standalone (`.js` and `.ts`) and WASI.
 - 1,006 programs (playground, benchmark suites, examples, equivalence tests)
-  are byte-identical to main bb1f46a320.
+  are byte-identical to main 4eaa544bc4.
 
-Not covered, unchanged from main: a retyped object field, array element or
+Not covered, unchanged from main: a function that is a value (in a property, an
+element, a callback, a variable assigned twice); every widened result on WASI; a
+retyped object field, array element or
 default parameter; an async function's retyped result; an object local later
 assigned a primitive, returned from an arrow; `typeof a[0]()`, whose callee no
 declaration names; `console.log(f() === null)`, which

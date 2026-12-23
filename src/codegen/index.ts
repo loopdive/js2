@@ -217,6 +217,7 @@ import {
   expressionHasWidenedStaticType,
   functionReturnsWidenedValue,
   primitiveResultIsRetyped,
+  resultIsWidened,
   markIndexedPropertyStale,
 } from "./strict-eq-stale-type.js";
 import { bindingHoldsStandaloneClassProto } from "./class-proto-object.js"; // (#7053)
@@ -3295,8 +3296,7 @@ function planIrOverlay(
       implicitParamUsesNumericVecAbi,
       dynamicCarrierDivergesFromLegacy: makeIrDynamicCarrierDivergenceProbe(ctx),
       ...legacyExternrefSlotProbes(ctx),
-      resultWidensToDynamic: (fn) =>
-        ts.isFunctionDeclaration(fn) ? functionReturnsWidenedValue(ctx, fn) : primitiveResultIsRetyped(ctx, fn),
+      resultWidensToDynamic: (fn) => resultIsWidened(ctx, fn),
       resolveFnctorAdmission,
       ...(fnctorArgumentProjections.length > 0
         ? {

@@ -7,7 +7,8 @@
 import { ts } from "../ts-api.js";
 import { moduleGlobalIsDynamicButStaticallyPrimitive } from "./declarations/heterogeneous-scalar-var-widening.js";
 import { bindingHasCrossDomainAssignment } from "./analysis/mixed-assignment-carrier.js";
-import { stripParens } from "../shared/binding-writes.js";
+import { bindingEscapesAsValue } from "./analysis/binding-value-escape.js";
+import { outermostParenthesized, stripParens } from "../shared/binding-writes.js";
 import { paramReadTypeIsGuess } from "./js-default-param-type-guess.js";
 import { jsTagOfFact } from "../checker/oracle.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
@@ -48,7 +49,7 @@ export function expressionHasWidenedStaticType(ctx: CodegenContext, expr: ts.Exp
     }
   }
   const returning = resultOwner(ctx, expr);
-  if (returning !== undefined && functionReturnsWidenedValue(ctx, returning, seen)) return true;
+  if (returning !== undefined && resultIsWidened(ctx, returning, seen)) return true;
   if (!indexedStaleProperties.get(ctx)?.size) return false;
 
   let key: string | undefined;
@@ -108,13 +109,43 @@ function resultOwner(ctx: CodegenContext, expr: ts.Expression): ts.FunctionLikeD
 }
 
 /**
- * (#8524) Whether the checker infers a primitive result for `fn` that the function may contradict.
- * An object result keeps its slot: the verdict also covers an object that only grows properties.
+ * (#8524) Whether every call of `fn` is made through its own name, so that it expects the slot `fn` has. A closure that
+ * is a value (`a.map(f)`, `f = c ? g : h`) is called with the slot of the checker's signature.
  */
-export function primitiveResultIsRetyped(ctx: CodegenContext, fn: ts.FunctionLikeDeclaration): boolean {
+function isOnlyCalledByName(ctx: CodegenContext, fn: ts.FunctionLikeDeclaration): boolean {
+  if (ts.isMethodDeclaration(fn) || ts.isGetAccessorDeclaration(fn)) return true;
+  if (ts.isFunctionDeclaration(fn)) return !bindingEscapesAsValue(ctx, fn);
+  if (ts.isFunctionExpression(fn) && fn.name && bindingEscapesAsValue(ctx, fn)) return false;
+  if (!ts.isFunctionExpression(fn) && !ts.isArrowFunction(fn)) return false;
+  const value = outermostParenthesized(fn);
+  const { parent } = value;
+  if (ts.isCallExpression(parent)) return parent.expression === value;
+  if (!ts.isVariableDeclaration(parent)) return false;
+  const isExported = (ts.getCombinedModifierFlags(parent) & ts.ModifierFlags.Export) !== 0;
+  return !isExported && !bindingEscapesAsValue(ctx, parent);
+}
+
+/**
+ * (#8524) Whether `fn` has a dynamic result slot, because it may return another type than the primitive that the
+ * checker infers. An object result keeps its slot: the verdict also covers an object that only grows properties. So
+ * does every result on WASI, whose printer writes `[object]` for a dynamic value.
+ */
+export function primitiveResultIsRetyped(
+  ctx: CodegenContext,
+  fn: ts.FunctionLikeDeclaration,
+  seen?: Set<ts.Node>,
+): boolean {
+  if (ctx.wasi || !functionReturnsWidenedValue(ctx, fn, seen) || !isOnlyCalledByName(ctx, fn)) return false;
   const returns = ts.isGetAccessorDeclaration(fn) ? ctx.oracle.typeFactOf(fn) : ctx.oracle.signatureOf(fn)?.returns;
   const tag = returns && jsTagOfFact(returns);
-  return tag !== undefined && tag !== "object" && tag !== "function" && functionReturnsWidenedValue(ctx, fn);
+  return tag !== undefined && tag !== "object" && tag !== "function";
+}
+
+/** (#8524) Whether a call of `fn` may answer another type than the checker's. A top-level declaration always says so. */
+export function resultIsWidened(ctx: CodegenContext, fn: ts.FunctionLikeDeclaration, seen?: Set<ts.Node>): boolean {
+  return ts.isFunctionDeclaration(fn)
+    ? functionReturnsWidenedValue(ctx, fn, seen)
+    : primitiveResultIsRetyped(ctx, fn, seen);
 }
 
 /** (#8524) The result slot of `fn`: `inferred`, unless the function returns a value that slot cannot hold. */
