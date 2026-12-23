@@ -157,12 +157,14 @@ describe("#3451 P3 — linked-harness shadow lane is opt-in", () => {
 // protection the gating expressions above have.
 describe("#3451 slice 6 — the linked oracle in the remaining shard matrices", () => {
   const workflow = read(".github/workflows/test262-sharded.yml");
+  const legacyShards = read(".github/workflows/test262-legacy-shards.yml");
 
   it("the shard matrix and the standalone linked shadow set TEST262_ORACLE_MODE=linked", () => {
-    // `test262-shard` plus (#6723 P2) the dispatch-only standalone linked
+    // The legacy shard matrix plus (#6723 P2) the dispatch-only standalone linked
     // SHADOW job. The JS-host `test262-shard-mg` matrix and honest audit lane
     // are deleted (#8057).
-    expect(workflow.match(/^ {6}TEST262_ORACLE_MODE: linked$/gm)).toHaveLength(2);
+    expect(legacyShards.match(/^ {6}TEST262_ORACLE_MODE: linked$/gm)).toHaveLength(1);
+    expect(workflow.match(/^ {6}TEST262_ORACLE_MODE: linked$/gm)).toHaveLength(1);
     const shadow = workflow.slice(
       workflow.indexOf("  test262-standalone-linked:"),
       workflow.indexOf("  merge-standalone-linked-report:"),
@@ -170,7 +172,7 @@ describe("#3451 slice 6 — the linked oracle in the remaining shard matrices", 
     expect(shadow).toContain("TEST262_ORACLE_MODE: linked");
     expect(shadow).toContain('TEST262_STANDALONE_LINKED: "1"');
     expect(shadow).toContain("TEST262_RESULT_PREFIX: test262-standalone-linked");
-    expect(workflow).toContain("TEST262_RESULT_PREFIX: ${{ matrix.target.result_prefix }}");
+    expect(legacyShards).toContain("TEST262_RESULT_PREFIX: ${{ matrix.target.result_prefix }}");
   });
 
   it("the retired honest host audit job is deleted (#8057)", () => {

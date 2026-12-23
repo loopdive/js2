@@ -116,3 +116,12 @@ has %Function.prototype%, as before. In a program with `Proxy` or a derived clas
 either it is the same. A proxy as the newTarget of an ordinary constructor (`Reflect.construct` in a `construct` trap) is
 a TypeError on the base too: issue 8645. The 116 test262 files of the function, proxy, Reflect and class directories that use `bind` have the same
 verdicts before and after (64 pass).
+
+**On the queue train (2026-12-23, base eb2e2fe0).** The 831 files again: 578 pass before and after, every verdict the same.
+Session O found one more wrong answer: `instanceof` with a proxy on the right said `false`, because OrdinaryHasInstance
+still asked for a function value. It now asks `callable` and reads `prototype` through the proxy. A proxy on the left stays
+a named abort. `Array.of` and `Array.from` with a proxy of a constructor as `this` make a plain array, on the base too:
+issue 8645.
+
+**With #8360 (2026-12-23, main 63868a62).** `js.object.json-parse` takes `null` for "no reviver" since this change;
+`JSON.rawJSON`, which landed meanwhile, passed `undefined` and threw. It passes `null` now.

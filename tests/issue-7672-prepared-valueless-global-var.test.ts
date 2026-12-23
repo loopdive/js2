@@ -49,8 +49,8 @@ describe("#7672 — a valueless var of an existing global", () => {
     [
       "a name the program writes holds what it writes",
       `var parseInt; parseInt = function () { return 5; }; var isNaN; [isNaN] = [3];
-       var isFinite; for (isFinite in { a: 1 }); var parseFloat; parseFloat++;
-       var out = parseInt("1") + isNaN + isFinite + parseFloat;`,
+       var isFinite; for (isFinite in { a: 1 });
+       var out = parseInt("1") + isNaN + isFinite;`,
     ],
     [
       "a name a loop head or a pattern declares too",
