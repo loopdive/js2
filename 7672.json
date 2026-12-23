@@ -1,11 +1,10 @@
 {
   "id": "7672",
-  "assignee": "",
-  "requested_by": "ttraenkler/opus-lead",
-  "status": "reserved",
-  "branch": "",
-  "reserved_at": "2026-11-29T05:27:52Z",
-  "updated_at": "2026-11-29T05:27:52Z",
-  "write_id": "6488-0tq8554x",
-  "pr_scan": "off"
+  "assignee": "ttraenkler/ir-uri-functions",
+  "requested_by": "ttraenkler/ir-uri-functions",
+  "status": "in-progress",
+  "branch": "claude/ir-7672-valueless-global-var",
+  "claimed_at": "2026-12-23T04:34:17Z",
+  "updated_at": "2026-12-23T04:34:17Z",
+  "write_id": "42679-2jrd416q"
 }
