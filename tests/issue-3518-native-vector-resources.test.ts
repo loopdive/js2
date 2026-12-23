@@ -176,7 +176,6 @@ describe("native vector physical resource planning from the complete source fami
       const { program, plan } = prepared();
       const manifest = program.runtime[0]!.prepared.manifest;
       const input: NativeVectorResourceInput = {
-        anchor: plan.anchor,
         functions: program.ir.functions,
         abiEntries: program.abi.entries,
         policy: manifest.policy,
@@ -219,7 +218,7 @@ describe("native vector physical resource planning from the complete source fami
         expect(refusal.kind).toBe("unsupported");
         if (refusal.kind === "planned") throw new Error("whole-family physical execution unexpectedly admitted");
         // 999a6a4235 replaced the "scheduler/promise runtime materialization" refusal with the located gap
-        // report of the source-free physical setup; the family's own gap is its async frames.
+        // report of the source-free physical setup; the family's async frames are among the gaps.
         expect(refusal.detail).toMatch(
           /^wasmgc:standalone physical setup cannot be materialized \(\d+ gaps\): (.*; )?async frames do not support wasmgc:standalone;/,
         );

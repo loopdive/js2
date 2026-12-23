@@ -424,9 +424,7 @@ export function planNativeStringValuePhysical(
     uses.push({ demandIndex: index, cacheKey: selection.key });
   }
   if (!numeric && !realmLiterals && !uses.length && !outputRequirements.binaryConcat) return { kind: "none" };
-  const entry = demands.program.inventory.sources.find((row) => row.kind === "entry");
-  if (!entry) fail("missing canonical entry source");
-  const key = "native-string-values:v1:" + JSON.stringify(entry.id);
+  const key = "native-string-values:v1";
   const output = outputRequirements.binaryConcat
     ? planNativeStringOutputResources(outputRequirements, {
         key: key + ":output",
@@ -445,7 +443,7 @@ export function planNativeStringValuePhysical(
     if (program.originalSource !== undefined) literals.push({ value: program.originalSource });
   }
   const literalRequirements = { key, utf8Storage: options.utf8Storage, literals };
-  const values = numeric || realmLiterals ? declareNativeValueResources(entry.id) : undefined;
+  const values = numeric || realmLiterals ? declareNativeValueResources() : undefined;
   const booleanType = values?.declarations.find((row) => row.role[0] === "values" && row.role[1] === "boolean");
   // Acceptance describes the same recipes the producers later execute. No
   // physical indices, scratch ledger, or post-reservation ABI additions.
@@ -467,19 +465,14 @@ export function planNativeStringValuePhysical(
             ],
             reservationSteps: [{ phase: "resources" as const, kind: "reserve" as const, resourceKey: regexpWordsKey }],
           },
-          declareNativeRegExpLiteralResources(
-            regexpKey,
-            regexpWordsKey,
-            nativeStringTypeKeys(key).any,
-            regexpPrograms.length,
-          ),
+          declareNativeRegExpLiteralResources(regexpKey, regexpWordsKey, nativeStringTypeKeys(key).any, regexpPrograms),
         ]
       : []),
     ...(values || output || equality
       ? [declareNativeStringFlattenResources(key + ":flatten", key, options.utf8Storage)]
       : []),
     ...(equality ? [declareNativeStringEqualityResources(key + ":equality", key)] : []),
-    ...(values ? [declareNativeStringNumberResources(entry.id), values] : []),
+    ...(values ? [declareNativeStringNumberResources(), values] : []),
     ...(boolean.selection && booleanType
       ? [declareNativeBooleanResources(key + ":booleans", booleanType.key, boolean.selection)]
       : []),
