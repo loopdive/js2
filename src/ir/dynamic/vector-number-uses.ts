@@ -22,6 +22,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { enclosingFunction } from "../functions/function-declaration-values.js";
 import { everyReturn } from "../functions/function-returns.js";
 import { asVal, irDynamic, type IrValueId } from "../nodes.js";
+import { isNumberFact } from "./proven-numbers.js";
 import type { SourceNumberVectors } from "./source-number-vectors.js";
 import { answeringFunction } from "./vector-method-calls.js";
 
@@ -133,7 +134,7 @@ function numberUsers({
   /** The variable has a slot for numbers. A typed global gets its slot by its declared type. */
   const holdsNumbers = (variable: ts.VariableDeclaration): boolean =>
     vectors.onlyHoldsNumbers(variable) ||
-    (ts.isIdentifier(variable.name) && oracle.typeFactOf(variable.name).kind === "number" && isTypedGlobal(variable));
+    (ts.isIdentifier(variable.name) && isNumberFact(oracle.typeFactOf(variable.name)) && isTypedGlobal(variable));
   const storesNumber = (target: ts.Expression): boolean => {
     const node = skipOuterExpressions(target);
     if (ts.isElementAccessExpression(node)) return vectors.isVector(node.expression);

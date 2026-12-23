@@ -27,6 +27,8 @@ const VECTORS: Record<string, string> = {
   "an argument that changes the array": `${filled(2)} return a.indexOf(5, a.push(5) - 1);`,
   "a loop that counts by an assignment": `const a = []; for (let i = 0; i < 9; i = i + 1) a.push(i); a.push(9); const b = []; for (let i = 0; i < 9; i = i + 2) b.push(i); return a.length * 100 + a[9] * 10 + b.length;`,
   "methods of an empty array": `const a = []; a.push(1); a.pop(); return a.indexOf(1) + a.slice().length + a.reverse().length + a.fill(2).length + (a.includes(1) ? 1 : 0);`,
+  "arguments that change the length": `${filled(4)} const b = a.slice(-2, a.push(9)); a.fill(7, -1, a.push(8)); return b.length * 1000 + b[0] * 100 + a[4] * 10 + a[5];`,
+  "one of two numbers": `const a = []; for (let i = 0; i < 6; i++) { const k = i % 2 ? 1 : 0; a.push(k); a.push(i > 2 ? 7 : 5); } a[0] = a[1] === 5 ? 2 : 3; let s = 0; for (let i = 0; i < a.length; i++) s = s * 3 + a[i]; return s;`,
 };
 
 const REALM_ARRAYS: Record<string, string> = {
@@ -42,6 +44,8 @@ const REALM_ARRAYS: Record<string, string> = {
   "a method the table does not name": `${filled(3)} const b = a.concat(a); return b.length;`,
   "a method called with an argument it does not take": `${filled(3)} const x = a.pop(1); return x;`,
   "a prototype whose method the program replaces": `Array.prototype.reverse = function () { return 7; }; ${filled(3)} return a.reverse();`,
+  "searches for nothing and a push of nothing": `${filled(3)} return a.indexOf() * 1000 + a.lastIndexOf() * 100 + (a.includes() ? 10 : 20) + a.push();`,
+  "a number or something else": `const a = [], b = [], c = []; for (let i = 0; i < 4; i++) { a.push(i % 2 ? 1 : undefined); b.push(i % 2 ? 1 : "x"); c.push(i % 2 ? 1 : false); } return (a[0] === undefined ? 1 : 2) * 100 + (b[0] === "x" ? 1 : 2) * 10 + (c[0] === false ? 1 : 2);`,
 };
 
 describeVectorPrograms("#8537 number vector methods", VECTORS, REALM_ARRAYS);

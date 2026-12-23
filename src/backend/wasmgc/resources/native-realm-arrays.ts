@@ -27,6 +27,7 @@ import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations }
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeValueReservations } from "./native-values.js";
 import {
+  denseArrayOperations,
   fillNativeDenseArrays,
   type NativeDenseArrays,
   nativeDenseArrayFunctions,
@@ -279,8 +280,7 @@ export function nativeRealmOwnKeyListDefinition(
     ownDescriptor: kernel.functions.ownDescriptor.handle,
     keys: OWN_KEY_LISTS[contract].keys,
     createArray: arrays.create.handle,
-    defineArray: arrays.define.handle,
-    indexKey: arrays.indexKey.handle,
+    arrays: denseArrayOperations(arrays.dense),
     anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
   });
 }

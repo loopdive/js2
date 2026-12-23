@@ -2525,6 +2525,11 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/runtime/wasmgc/values/one-step-access-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-create-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -12891,11 +12896,6 @@
       "destination": "ir-core",
       "owner": "7354-prepared-path",
       "nextBoundary": "Keep source shape analysis outside the symbolic read and the native array representation."
-    },
-    {
-      "path": "src/runtime/wasmgc/values/array-tail-read-body.ts",
-      "state": "clean",
-      "layer": "native-runtime"
     },
     {
       "path": "src/runtime/wasmgc/values/dense-array-bodies.ts",

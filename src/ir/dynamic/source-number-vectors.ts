@@ -39,7 +39,13 @@ import { enclosingFunction, enclosingFunctionBody } from "../functions/function-
 import { inPlaceCall } from "../functions/in-place-callback.js";
 import { arrayPrototypesArePristine } from "../realm/pristine-prototypes.js";
 import { type VectorGroup, vectorElements } from "./number-vector-elements.js";
-import { type InitializedLocal, isMemberRead, type NumberSources, provenNumbers } from "./proven-numbers.js";
+import {
+  type InitializedLocal,
+  isMemberRead,
+  isNumberFact,
+  type NumberSources,
+  provenNumbers,
+} from "./proven-numbers.js";
 import { parameterOwner, vectorMethodCalls } from "./vector-method-calls.js";
 
 export interface SourceNumberVectors {
@@ -214,8 +220,6 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   /** What `use`, a name of the vector or what allocates it, does with it. */
   const isProvenUse = (use: ts.Expression): boolean => {
     if (ts.isArrayLiteralExpression(use)) return use.elements.length === 0 && initializesName(use);
-    // A parameter that only shares the text of the name holds another value.
-    if (ts.isIdentifier(use) && oracle.variableDeclarationOf(use) === undefined) return false;
     const made = vectorMethodCall(use);
     if (made && !holdsNumbers(made.receiver)) return false;
     const member = use.parent;
@@ -258,7 +262,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     let value: ts.Expression = element;
     while (ts.isParenthesizedExpression(value.parent)) value = value.parent;
     const user = value.parent;
-    if (ts.isElementAccessExpression(element) && oracle.typeFactOf(element).kind !== "number") return false;
+    if (ts.isElementAccessExpression(element) && !isNumberFact(oracle.typeFactOf(element))) return false;
     if (ts.isPrefixUnaryExpression(user)) return !isUpdate(user);
     const answered = answeredTo(value);
     if (answered !== undefined) return answered !== "number";

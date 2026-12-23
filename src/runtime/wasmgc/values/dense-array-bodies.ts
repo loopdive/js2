@@ -199,13 +199,15 @@ export function buildDenseArrayExpose(
 
 /** `(array: ref, value) -> ()`: the element behind the last one, which no property of the array may hold yet. */
 export function buildDenseArrayAppend(d: DenseArrayTypes): Definition {
-  const [size, elements, larger] = [2, 3, 4];
+  const [size, elements, larger, room, length] = [2, 3, 4, 5, 6];
   const next: NeutralInstr[] = [get(size), i32Const(1), { op: "i32.add" }];
   return {
     locals: [
       { name: "size", type: I32 },
       { name: "elements", type: nullable(d.elementsTypeIdx) },
       { name: "larger", type: nullable(d.elementsTypeIdx) },
+      { name: "room", type: I32 },
+      { name: "length", type: I32 },
     ],
     body: [
       get(0),
@@ -218,11 +220,30 @@ export function buildDenseArrayAppend(d: DenseArrayTypes): Definition {
       get(size),
       { op: "i32.eq" },
       ifEmpty<NeutralInstr>([
+        // An array longer than its elements is being filled: eight times the room, but not more than its length.
+        get(size),
+        i32Const(3),
+        { op: "i32.shl" },
+        tee(room),
+        get(0),
+        ...denseLength(d),
+        tee(length),
+        get(room),
+        get(length),
+        { op: "i32.lt_u" },
+        { op: "select" },
+        set(room),
         get(size),
         i32Const(1),
         { op: "i32.shl" },
         i32Const(4),
         { op: "i32.add" },
+        tee(length),
+        get(room),
+        get(length),
+        get(room),
+        { op: "i32.gt_u" },
+        { op: "select" },
         { op: "sequence.new_default", type: d.elementsTypeIdx },
         tee(larger),
         i32Const(0),
@@ -250,6 +271,25 @@ export function buildDenseArrayAppend(d: DenseArrayTypes): Definition {
     ],
   };
 }
+
+/** What {@link appendToFreshArray} takes from the {@link DenseArrayOperations}. */
+export type FreshArrayAppend = Pick<DenseArrayOperations, "arrayTypeIdx" | "append">;
+
+/**
+ * Appends `value` to the array that `array` pushes as an externref. The caller has just made it, so no code but the
+ * caller's has seen it: it is dense and nothing can hold a property behind its last element.
+ */
+export const appendToFreshArray = (
+  d: FreshArrayAppend,
+  array: readonly NeutralInstr[],
+  value: readonly NeutralInstr[],
+): NeutralInstr[] => [
+  ...array,
+  { op: "value.to_object" },
+  { op: "object.as", type: d.arrayTypeIdx },
+  ...value,
+  call(d.append),
+];
 
 /** The element at the index in the local `index`, the last one, goes. The length stays, so its place becomes a hole. */
 export const dropLastElement = (
@@ -393,8 +433,8 @@ export function buildIndexFreeChain(d: {
   };
 }
 
-/** A new sequence holds at most this many elements before they exist, so `new Array(1e9)` costs no memory. */
-const LARGEST_FIRST_SEQUENCE = 1 << 16;
+/** A new sequence has room for at most this many elements: many a `new Array(1000)` never holds that many. */
+const LARGEST_FIRST_SEQUENCE = 16;
 /** The table of a new array holds `length` alone and one free place. */
 const FIRST_TABLE = 2;
 

@@ -351,23 +351,3 @@ export const byIndexedFamily = (
   holdsFamily(b.program, "typedArray")
     ? branded(b, object, REALM_BRAND.typedArray, arm("typedArray"), arm("array"), type)
     : arm("array");
-
-/**
- * {@link getIndex} into `value`: the value a default iterator yields at the Number `index`. (#8126) A realm array's own
- * data element is read without making its key (`js.object.try-array-index-read`, which answers `null` for any other).
- */
-export function elementAt(b: ObjectStaticBuilders, object: IrValueId, index: IrValueId, value: IrValueId): IrInstr[] {
-  if (!holdsFamily(b.program, "array")) return [getIndex(object, index, value)];
-  const [element, missed] = [b.fresh(), b.fresh()];
-  return [
-    realmCall("js.object.try-array-index-read", [object, index], element),
-    { kind: "unary", op: "ref.is_null", rand: element, result: missed, resultType: BOOLEAN },
-    b.branch(
-      missed,
-      (r) => [getIndex(object, index, r)],
-      (r) => [carried(element, r)],
-      value,
-      CARRIER,
-    ),
-  ];
-}

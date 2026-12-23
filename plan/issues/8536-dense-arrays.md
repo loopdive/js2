@@ -4,8 +4,8 @@ title: "Dense arrays: elements in a sequence, reached by their integer index"
 status: done
 sprint: current
 created: 2026-12-22
-updated: 2026-12-22
-completed: 2026-12-22
+updated: 2026-12-23
+completed: 2026-12-23
 priority: high
 horizon: m
 complexity: L
@@ -42,6 +42,9 @@ An array is a subtype of the object (`$RealmArray`) with three more fields:
 - `size`: how many elements there are.
 - `lengthEntry`: the entry of `length` in the table, so that nothing has to search it.
 
+The sequence of a new array has room for its elements, but for 16 at most: many a `new Array(1000)` never holds that many. A
+full sequence doubles; in an array that is longer than its elements, and so is being filled, it grows eightfold up to the length.
+
 While `elements` is there, the array is **dense**: its own index properties are exactly 0 to `size - 1`, each an ordinary data
 property (writable, enumerable, configurable) that lies in the sequence and not in the table. The array is extensible, and its
 `length` is writable, a small integer and at least `size`. So `new Array(8)` is dense with no element, and a push after it
@@ -51,8 +54,14 @@ is not. `length` stays an entry of the table and is written with every change, a
 called by
 
 - the search for an own entry (`findOwn`), when it found nothing, the object is an array and the key is the index of an
-  element. So code that knows only the table never misses an element. A hit and every other object pay nothing;
+  element. So code that knows only the table never misses an element. A hit pays nothing, a miss one type test;
 - whatever changes more than a value: defining with other attributes, `preventExtensions`, `seal`, `freeze`, a hole.
+
+"For good" has a price: one read by text, such as `a.hasOwnProperty(0)`, `for (k in a) a[k]` or
+`Object.getOwnPropertyDescriptor(a, 0)`, makes every later read as slow as it was before. 200,000 reads of 2,000 elements take
+13.8 ms instead of 1.4 ms on WasmGC and 13.3 ms instead of 1.2 ms on linear memory (2026-12-23, machine under load). No
+array benchmark does that. A search that reads an element without moving any is
+possible, but every caller of the search expects an entry of the table.
 
 ### Operations
 
@@ -76,7 +85,8 @@ kept as long as neither `Array.prototype` nor `Object.prototype` got a new key.
 | `runtime/wasmgc/values/dense-array-bodies.ts` (new) | the invariant, `expose`, append and the search, in neutral operations: one runtime for both backends |
 | `backend/wasmgc/resources/native-dense-arrays.ts` (new) | the type and the functions as resources of the realm |
 | `index-operation-bodies.ts` | the table above |
-| `array-tail-read-body.ts` | `push`, `pop` and the reads at the end use the sequence; their own search for the last entry goes |
+| `one-step-access-bodies.ts` (was `array-tail-read-body.ts`) | `push`, `pop` and the reads at the end use the sequence; their own search for the last entry goes, and so does the older `try-array-index-read`: `get-index` reads every element |
+| `realm-string-split.ts`, `realm-regexp-result.ts`, the key lists, `JSON.parse` | they append to the array they make |
 | `realm-array-bodies.ts` | ArrayCreate makes the subtype, ArrayDefineOwnProperty stores a full data property |
 | `object-key-bodies.ts`, `builtin-function-property-bodies.ts` | the search asks an array on a miss, own keys list the indices of a dense array |
 
@@ -146,20 +156,39 @@ Acorn parses itself, two series of 40 rounds: WasmGC 46.6 to 41.7 ms and 45.2 to
 
 **Correct**
 
-- `tests/issue-8536-dense-arrays.test.ts` compares both backends with JavaScript, 356 of 356. `ARRAY_SEED=<n>` makes other
-  random programs: the seeds 1, 7 and 4711 agree. Seed 4711 found a program that aborted, `delete a[4294967295]` on an array
+- `tests/issue-8536-dense-arrays.test.ts` compares both backends with JavaScript, 358 of 358. `ARRAY_SEED=<n>` makes other
+  random programs: the seeds 1, 7, 4711 and 1591719 agree. Seed 4711 found a program that aborted, `delete a[4294967295]` on an array
   without elements. It is fixed and has a test of its own.
 - 20 mistakes were put into the dense runtime, one at a time. The tests notice 16. The other four:
   - The [[Prototype]] of Object.prototype was tested. It is null for good, so that test is gone.
   - No program can give an array another [[Prototype]] yet (`Object.setPrototypeOf`, `Reflect.setPrototypeOf` and
     `Reflect.construct` of an array are refused or a run-time abort). The test stays: without it the first of them to arrive
     would skip a setter.
-  - The define of an element with other attributes, and the remembered read of a key that names an element: every caller today
-    looks the property up by its key first, which moves the elements into the table. Both functions take any descriptor and any
-    key, so both tests stay.
+  - The define of an element that is there: its callers look the property up by its key first, which moves the elements into
+    the table. That branch is gone; the define then goes the ordinary way.
+  - The remembered read of a key that names an element (`hinted-data-get.ts`). Its callers ask `js.object.has` first, which
+    moves the elements too. The test stays, with that reason: #8624 wants to do without the question, and without the test
+    the read would then answer a prototype's property.
 - Acorn 23/23 files and 2/2 API cases on both backends.
 - 805 programs of the backend comparison (`scripts/prepared-backend-parity.mts`): 764 the same on both backends, 41 refused by
   both, none different.
+
+**After the review (2026-12-23).** `new Array(n)` had room for up to 65,536 elements at once, and 10,000 times
+`new Array(100000)` with one element each ran linear memory out of space. ms per run (median of 7, wall clock, machine under
+load), before (#8552) and now:
+
+| Program | WasmGC before | now | Linear before | now |
+|---|---|---|---|---|
+| 10,000 × `new Array(100000)`, one element | 0.6 | 2.8 | 5.0 | 5.3 |
+| 200,000 × `new Array(600)`, one element | 71.0 | 27.8 | 147 | 118 |
+| 20,000 × `new Array(4096)`, two elements | 2.1 | 3.2 | 3.7 | 4.9 |
+| 200 × `new Array(4096)`, filled | 731 | 7.8 | 828 | 46 |
+
+The last program needs 7.5 ms of thread CPU time on WasmGC and 8.5 ms on linear memory.
+
+The arrays the runtime makes itself (`split`, key lists, RegExp results, `JSON.parse`) are appended to directly: `string/split`
+takes 0.68 of the time on WasmGC and 0.76 on linear memory, `mixed/csv-parse` 0.77 and 0.80. The other array and
+mixed benchmarks lie between 0.96 and 1.04 of the state before the review.
 
 **Not reached yet:** at most five times as long as V8. `matrix-multiply`, `sieve`, `push-pop`, `map-filter` and `sort-i32` are there
 or close; `find`, `indexOf`, `forEach`, `reduce`, `reverse` and `slice` take 5 to 32 times as long, because each element is

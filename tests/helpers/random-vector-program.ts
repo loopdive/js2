@@ -34,7 +34,14 @@ function callback(parameters: string, answers: readonly string[], pick: Pick): s
   const simple = `(${parameters}) => ${answer}`;
   const variables = pick(["", "let k; if (k === undefined) n++; k = x;", "var k = x + 1; if (k > 5) h += 1;"]);
   const body = `${variables} ${pick(STATEMENTS)} if (${pick(TRUTHS)}) return ${pick(answers)}; ${pick(["", ...STATEMENTS])} return ${answer};`;
-  return pick([simple, `(${parameters}) => { ${body} }`, `function (${parameters}) { ${body} }`]);
+  // The returns also leave a `try` with its `finally`, and a `for-of` loop.
+  const block = pick([
+    body,
+    body,
+    `try { ${body} } finally { n += 2; }`,
+    `for (const z of "xy") { if (i > 2 || z === "y") { ${body} } n += 1; } return ${answer};`,
+  ]);
+  return pick([simple, `(${parameters}) => { ${block} }`, `function (${parameters}) { ${block} }`]);
 }
 
 /** Statements that call a method of `v`; an array it answers replaces `v`. */
