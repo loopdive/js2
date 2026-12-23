@@ -8,12 +8,12 @@
  * it is written), a local stored into again whose first value has no typed slot on the lane, a local created with a
  * value of one type and later stored one that is known to be, or on some path is, of another (`var n = 0; n = "s"`,
  * `n = c ? "s" : 1`), and a local a later store of which from-ast lowers as the dynamic value (provenance's
- * `in-function` question). (#8049) That covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+`
- * concatenates, so the local must hold the value itself, never its ToNumber), and (#8817) of what only the program shows: a
- * script `var` in its dynamic home, a function's dynamic result, a built-in's (`log += Math.log(x)` where `Math` may be
- * written). A ToNumeric compound (`-=`, `++`) stores a number and never widens a number. Still refused by name, by
- * from-ast: a method's result on a receiver with a syntactic annotation (`n = s.charCodeAt(0)`, `s: string`), which some
- * lowerings answer typed.
+ * `lowers-dynamic` question). (#8049) That covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+`
+ * concatenates, so the local must hold the value itself, never its ToNumber), and (#8817) of what only the program shows:
+ * a script `var` in its dynamic home, a function's dynamic result, a member of an instance, and a built-in's result, also
+ * through a variable that holds the built-in. A ToNumeric compound (`-=`, `++`) stores a number and never widens a number.
+ * Still refused by name, by from-ast: a method's result on a receiver with a syntactic annotation (`n = s.charCodeAt(0)`,
+ * `s: string`), which some lowerings answer typed, and a read of a global function as a value (`var p = parseInt`).
  *
  * The locals whose stores pass values among themselves are answered together (`solved`): a typed copy cycle
  * (`t = a + b; a = b; b = t`) stays typed, and one dynamic value anywhere in it widens all of it.

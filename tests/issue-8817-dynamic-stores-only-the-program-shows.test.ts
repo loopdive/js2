@@ -31,6 +31,9 @@ function member() { var t = 1; t += table.a; return t; }
 function rewritten(a) { return a; }
 rewritten = function (a) { return a + "!"; };
 function callsRewritten() { var t = 1; t = rewritten(2); return t; }
+function numberOnly() { return 1; }
+numberOnly = function () { return "written"; };
+function callsNumberOnly() { var t = 1; t = numberOnly(); return t; }
 function shadowed(Math, v) { var t = 0; t = Math.min(v); return t; }
 function closures(v) {
   function nested(a) { var sum = 0; sum += a; return sum; }
@@ -39,7 +42,7 @@ function closures(v) {
   return s;
 }
 out += show(early) + show(readsLate()) + show(readsWritten()) + show(throughLocal()) + show(member());
-out += show(callsRewritten()) + show(closures(2)) + show(closures("a"));
+out += show(callsRewritten()) + show(callsNumberOnly()) + show(closures(2)) + show(closures("a"));
 out += show(shadowed({ min: function (v) { return v + "s"; } }, 1));`;
 
 // `Math` loses its folds where the program may write any of its members, so each call is the dispatcher's.
@@ -54,6 +57,32 @@ function others(o) {
 }
 out += show(logs([1, 1])) + show(written(2));
 out += show(others({ a: 1, b: 2 }));`;
+
+const HELD_BUILT_INS = `${SHOW}
+var globalFloor = Math.floor, globalMath = Math;
+function local() { var floor = Math.floor, t = 0; t = floor(2.5); return t; }
+function chosen(up) { var round = up ? Math.ceil : Math.floor, t = 0; t = round(2.5); return t; }
+function restored() { var round = Math.floor, t = 0; round = Math.ceil; t = round(2.5); return t; }
+function global() { var t = 0; t = globalFloor(2.5); t += globalMath.max(1, 2); return t; }
+function converts() { var number = Number, math = Math, t = 0; t = number("7"); t += math.PI; return t; }
+out += show(local()) + show(chosen(true)) + show(chosen(false)) + show(restored()) + show(global()) + show(converts());`;
+
+const INSTANCES = `${SHOW}
+function Point(x) { this.x = x; }
+function member(v) { var p = new Point(v), t = 0; t = p.x; return t; }
+function added(v) { var p = new Point(v), t = 1; t += p.x; return t; }
+function direct(v) { var t = 0; t = new Point(v).x; return t; }
+function ofClass(v) {
+  class Pair { constructor(a) { this.a = a; } get twice() { return this.a + this.a; } }
+  var p = new Pair(v), t = 0; t = p.a; t += p.twice; return t;
+}
+function ofRealm() {
+  var list = new Array(4, 5), bytes = new Uint8Array(3), text = new String("abc"), map = new Map(), re = /b/g, t = 0;
+  t = list[1]; t += list.length; t += bytes.length; t += text.length; t += map.size; re.test("abc"); t += re.lastIndex;
+  return t;
+}
+out += show(member(3)) + show(member("s")) + show(added(3)) + show(added("s")) + show(direct(3)) + show(direct("s"));
+out += show(ofClass(3)) + show(ofClass("s")) + show(ofRealm());`;
 
 const NARROWED = `${SHOW}
 function string(c) { let u = c ? "a" : 1; let n = 2; if (typeof u === "number") n = u; return n; }
@@ -75,6 +104,8 @@ describe("#8817 a local stored a value the program shows to be dynamic lives on 
   it.each([
     ["a script var's, a function's and a closure's value", GLOBALS_AND_CALLS],
     ["the result of a built-in the program may have replaced", BUILT_INS],
+    ["the result of a built-in held by a variable", HELD_BUILT_INS],
+    ["a member of an instance", INSTANCES],
     ["a local of several types the checker narrows", NARROWED],
   ])(
     "%s: no abort, agrees with node",
@@ -100,10 +131,11 @@ describe("#8817 a local stored a value the program shows to be dynamic lives on 
         var compound = 1; compound *= text; compound -= v;
         var converted = 0; converted = +text; converted = parseInt(v); converted = v | 0;
         var constant = 0; constant = Number.MAX_VALUE; constant = v ? 1 : 2;
-        return fromHome + fromMath + compound + converted + constant;
+        var fromCall = 0; fromCall = Number(v); fromCall = NaN; fromCall = Infinity;
+        return fromHome + fromMath + compound + converted + constant + fromCall;
       }
       var r = f(1);`;
-    const locals = ["f.fromHome", "f.fromMath", "f.compound", "f.converted", "f.constant"];
+    const locals = ["f.fromHome", "f.fromMath", "f.compound", "f.converted", "f.constant", "f.fromCall"];
     expect(await slotTypes(source, locals, script())).toEqual(locals.map((local) => `${local}:f64`));
   }, 120_000);
 });

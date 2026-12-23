@@ -19811,6 +19811,14 @@
       "nextBoundary": "Source-and-checker facts about the whole program that a precompiled library and its consumer share (#8606); moves with source-dynamic-contracts.ts under frontend/ts."
     },
     {
+      "path": "src/ir/dynamic/source-dynamic-answers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8817",
+      "nextBoundary": "What a call, a member read, a construction or a literal answers on the Prepared native lane (#8817): whether it may be the dynamic value and whether from-ast lowers it as one; moves with source-dynamic-provenance.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/dynamic/source-dynamic-contracts.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -19857,6 +19865,14 @@
       "destination": "frontend-ts",
       "owner": "7687",
       "nextBoundary": "Checker-and-source answer for a function-level local on the Prepared native lane (#7687): whether it holds the dynamic value and whether from-ast widens it to the carrier, the least fixpoint over the locals answered together; moves with source-dynamic-provenance.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/dynamic/source-number-answers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8817",
+      "nextBoundary": "Which expressions from-ast lowers to a number whatever they read (#8668), split out of source-dynamic-provenance.ts (#8817); moves with it under frontend/ts."
     },
     {
       "path": "src/ir/dynamic/source-number-vectors.ts",

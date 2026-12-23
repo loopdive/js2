@@ -68,9 +68,10 @@ import { someReturnedValue } from "../functions/function-returns.js";
 import { boundCodeStrictness, programAbsences, programFacts } from "./source-program-facts.js";
 import {
   sourceDynamicProvenance,
-  sourceFunctionCallee,
+  type DynamicContracts,
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
+import { sourceFunctionCallee } from "./source-dynamic-answers.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { unsupportedLiteralSuper } from "../objects/literal-super.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
@@ -287,6 +288,30 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
         !hasModifier(expression, ts.SyntaxKind.AsyncKeyword))) &&
     expression.parameters.every((parameter) => parameter.type === undefined && parameter.questionToken === undefined)
   );
+}
+
+/**
+ * The contracts provenance asks. A top-level declaration has one for its result and one for each parameter. Every other
+ * function has one for all of its values: (#8369) a class member's are dynamic whatever its defaults or annotations say
+ * (`classMemberContract`), (#8049) a closure's under its all-dynamic signature.
+ */
+function dynamicContracts(checker: ts.TypeChecker, policy: LanePolicy): DynamicContracts {
+  const contractIsDynamic = (
+    declaration: ts.SignatureDeclaration,
+    ownContract: (declaration: ts.FunctionDeclaration) => IrType | undefined,
+  ): boolean => {
+    if (ts.isFunctionDeclaration(declaration) && !isFunctionLocalDeclaration(declaration))
+      return ownContract(declaration)?.kind === "dynamic";
+    return isClassMemberDeclaration(declaration)
+      ? nativeDynamicLane(policy)
+      : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration);
+  };
+  return {
+    resultIsDynamic: (declaration, carries) =>
+      contractIsDynamic(declaration, (own) => sourceDynamicResult(checker, policy, own, carries)),
+    parameterIsDynamic: (declaration, parameter) =>
+      contractIsDynamic(declaration, (own) => sourceDynamicParameter(checker, policy, own, parameter)),
+  };
 }
 
 /**
@@ -675,18 +700,7 @@ export function programDynamicContracts(
     moduleExports,
     input.entrySource,
     (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
-    (declaration, carries) =>
-      ts.isFunctionDeclaration(declaration) && !isFunctionLocalDeclaration(declaration)
-        ? sourceDynamicResult(checker, policy, declaration, carries) !== undefined
-        : allDynamicClosure(policy, declaration),
-    // (#8049) A closure's parameter holds the dynamic value under its all-dynamic signature, and (#8369) so does a class
-    // member's, whatever its default or annotation says (`classMemberContract`).
-    (declaration, parameter) =>
-      ts.isFunctionDeclaration(declaration)
-        ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
-        : isClassMemberDeclaration(declaration)
-          ? nativeDynamicLane(policy)
-          : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
+    dynamicContracts(checker, policy),
   );
   // An entry without an initializer: Array.toString can call join, whose length and elements may themselves
   // require ToPrimitive, and (#8363) JSON.stringify's serializer re-enters itself for a nested container, cycles only
