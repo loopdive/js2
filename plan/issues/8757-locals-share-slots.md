@@ -1,0 +1,75 @@
+---
+id: 8757
+title: "Prepared path: one Wasm local per IR value, V8 refuses a function above 50,000"
+status: in-progress
+sprint: current
+created: 2026-12-23
+updated: 2026-12-23
+priority: high
+horizon: m
+feasibility: medium
+reasoning_effort: high
+task_type: bugfix
+area: backend
+goal: ci-hardening
+related: [466, 8748]
+---
+
+# #8757: Prepared path: one Wasm local per IR value, V8 refuses a function above 50,000
+
+`test/built-ins/Temporal/Duration/infinity-throws-rangeerror.js` compiles and V8 refuses the module: `Compiling function
+"__module_init_chunk_12" failed: local count too large`. The file holds one statement, `const tests = [ … ]`, with about
+100 calls in nested arrays. Module init is split only between statements, and the IR lowering gives every value that
+needs a local its own one (`allocLocalForInstr` in `src/ir/lower-generic.ts`). Nothing gives a local free again; #466 did
+that for the old path only. By text search 12 Temporal files have this form.
+
+## Implementation Plan
+
+### Where
+
+One pure pass, `src/backend/wasmgc/program/shared-locals.ts`, over the finished function bodies: the last step of
+`finalizeInternalGcProgram`, next to the other backend passes and after them, because five of them add locals of their
+own. The allocation in `lower-generic.ts` is the wrong place: it runs before the emission order of the values is known,
+and it would miss those later locals.
+
+### Rule
+
+A local can share its slot when its **first access is a write** and **every other access follows that write in the same
+instruction list or in a list nested below it**. All other locals keep their own slot. This one rule covers:
+
+- the default value: such a local never shows it;
+- non-nullable references: the write stands in the same or an enclosing block, which is what Wasm validation asks for;
+- loops around the write: the write runs again before every read, so nothing passes from one round to the next.
+
+The lifetime runs from the write to the last access. A loop **below** the write that uses the local extends it to the
+end of that loop. Lifetimes in the order of the text are then enough: every other jump goes forward. Locals of the same
+type (kind and type index) whose lifetimes do not overlap get one slot, in one linear pass.
+
+An instruction list with several parents has one text for all of them, so its locals keep their slots.
+
+### Reuse
+
+`isLocalAccess`, `walkChildren`, `rewriteChildren` and `walkInstructionDag` from `src/wasm/model/instruction-walk.ts`. No
+change to the lowering and no special case for array literals.
+
+### Acceptance criteria
+
+- The Temporal file above compiles and V8 accepts it.
+- `tests/issue-8757-*.test.ts` reproduces the refusal without Temporal and fails without the pass.
+- Unit tests per rule: default value, loop below the write, loop around it, branch arms, shared list, non-nullable
+  reference.
+- Running, not bytes: the related test files and the current edition (ES5) have the same verdicts as main.
+- Numbers before and after: locals per function, module bytes, time of the pass, V8's own compile time.
+- Quality: one module, one rule, no option to turn it off.
+
+## Results
+
+Prototype of 2026-12-23 on main 83115f31 with PR 8681 and #8748, before the final measurement:
+
+| Program                                          | Locals, whole module | Largest function | Module bytes       |
+| ------------------------------------------------ | -------------------- | ---------------- | ------------------ |
+| Array literal, 10 rows of 10 calls               | 823 → 389            | 323 → 29         | 70,740 → 69,906    |
+| The same, 120 rows                               | 2,260 → 513          | 1,561 → 130      | 133,337 → 128,703  |
+| `language/expressions/addition/S11.6.1_A1.js`    | 1,997 → 624          | 255 → 23         | 111,720 → 110,580  |
+
+The pass takes 6 to 20 ms on these.
