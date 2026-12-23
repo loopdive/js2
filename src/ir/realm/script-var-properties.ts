@@ -10,7 +10,7 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../../shared/always-undefined-binding.js";
-import { isModuleInitVarList } from "../../shared/var-declaration-lists.js";
+import { isModuleInitVarList, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { ts } from "../../ts-api.js";
 import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-binding.js";
@@ -34,6 +34,7 @@ export function scriptVarProperties(
   scriptReceiverWrites: boolean,
   scriptGoal: boolean,
   evalGlobalNames: ReadonlySet<string>,
+  repeatedGlobals: RepeatedGlobals,
 ) {
   const declarations = new Set<ts.VariableDeclaration>();
   const names = new Set<string>();
@@ -304,13 +305,23 @@ export function scriptVarProperties(
     },
     /**
      * (#8045) The keys GlobalDeclarationInstantiation creates on the global object, in creation order; (#8143) whether
-     * code may read a key of the global object that neither they nor the created keys name.
+     * code may read a key of the global object that neither they nor the created keys name; (#7672) the `var`s that bind
+     * nothing.
      */
     declaredIn: (file: ts.SourceFile) =>
       file === script && scriptGoal
-        ? { declaredProperties: scriptGlobalDeclarationKeys(script), readsUnstoredKeys }
+        ? { declaredProperties: createdDeclarationKeys(script, repeatedGlobals), readsUnstoredKeys, repeatedGlobals }
         : undefined,
   };
+}
+
+/** (#7672) {@link scriptGlobalDeclarationKeys} without the names whose `var`s only repeat a property the realm holds. */
+function createdDeclarationKeys(
+  script: ts.SourceFile,
+  repeatedGlobals: RepeatedGlobals,
+): readonly string[] | undefined {
+  const repeated = new Set(repeatedGlobals.values());
+  return scriptGlobalDeclarationKeys(script)?.filter((name) => !repeated.has(name));
 }
 
 export function excludedGlobalKey(name: string): boolean {
