@@ -216,13 +216,15 @@ function isSyncDelegation(node: ts.Node): boolean {
   return fn !== undefined && isSyncGeneratorFunction(fn);
 }
 
-/** (#8157) The reads whose descriptor can hold an accessor's getter, on `Object` and (the first) on `Reflect`. */
-const isDescriptorRead = (name: string | undefined): boolean =>
-  name === "getOwnPropertyDescriptor" || name === "getOwnPropertyDescriptors";
+/** (#8157) The read, on `Object` and `Reflect`, whose descriptor can hold an accessor's getter. */
+const DESCRIPTOR_READ = "getOwnPropertyDescriptor";
+/** (#8651) That read for every own key, on `Object` alone. */
+const DESCRIPTORS_READ = "getOwnPropertyDescriptors";
+const isDescriptorRead = (name: string | undefined): boolean => name === DESCRIPTOR_READ || name === DESCRIPTORS_READ;
 
 /** Whether `Object.<name>` makes a realm array of own keys: as its answer, or (#8651) to walk them. */
 const listsOwnProperties = (name: string | undefined): boolean =>
-  ownKeyListOf("Object", name) !== undefined || name === "getOwnPropertyDescriptors";
+  ownKeyListOf("Object", name) !== undefined || name === DESCRIPTORS_READ;
 
 /**
  * (#8157) Whether a node reads a property descriptor: a folded `Object.getOwnPropertyDescriptor(s)` call, or Reflect's
@@ -234,7 +236,7 @@ function readsDescriptor(
 ): boolean {
   return (
     isDescriptorRead(objectStatic) ||
-    (read?.object?.family === "reflect" && (read.member === undefined || isDescriptorRead(read.member)))
+    (read?.object?.family === "reflect" && (read.member === undefined || read.member === DESCRIPTOR_READ))
   );
 }
 

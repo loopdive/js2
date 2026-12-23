@@ -1,31 +1,30 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8651) The loop over an object's own keys, and `Object.getOwnPropertyDescriptors`, which is that loop with one
- * descriptor per key.
+ * (#8651) The loop over a list of property keys, and `Object.getOwnPropertyDescriptors`, which is that loop with one
+ * descriptor per own key.
  */
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import { elementAt, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { ownKeyList } from "./own-property-guards.js";
 
-/** `visit` for each key of the own-key list `contract` of `object`, listed once, in order; `name` is the loop's slot. */
-export function forEachOwnKey(
+/** `visit` for each key of the realm array that `list` answers, made once, in order; `name` is the loop's slot. */
+export function forEachKey(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   name: string,
-  object: IrValueId,
-  contract: OwnKeyListContract,
+  list: Arm,
   visit: (key: IrValueId) => IrInstr[],
 ): IrInstr[] {
   const [keys, length, zero] = [b.fresh(), b.fresh(), b.fresh()];
   b.kinds.learn(keys, ["object"]);
   return [
-    ...ownKeyList(b, instr, b.program, object, contract)(keys),
+    ...list(keys),
     ...lengthOfArrayLike(b, instr, keys, length).instrs,
     numberConst(0, zero),
     ...indexLoop(b, name, zero, length, (index) => {
@@ -50,7 +49,7 @@ export function ownPropertyDescriptors(
   return [
     realmCall("js.object.create-default", [], result),
     numberConst(FULL_DATA_DESCRIPTOR, word),
-    ...forEachOwnKey(b, instr, "described key", object, "js.object.own-keys", (key) => {
+    ...forEachKey(b, instr, "described key", ownKeyList(b, instr, b.program, object, "js.object.own-keys"), (key) => {
       const descriptor = b.fresh();
       return [
         realmCall("js.object.own-descriptor", [object, key], descriptor),
