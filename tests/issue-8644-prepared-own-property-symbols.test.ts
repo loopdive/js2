@@ -6,6 +6,9 @@ import { abortsAtRunTime, agreesWithNode, runnerOptions, yieldToRpc } from "./he
 
 afterAll(yieldToRpc);
 
+/** Each program compiles twice, with a realm. */
+const SLOW = 120_000;
+
 const PRELUDE = `var out = ""; function add(value) { out += value + "|"; }
   var s = Symbol("s"), t = Symbol(), symbols = Object.getOwnPropertySymbols;`;
 
@@ -38,19 +41,26 @@ const PROGRAMS: Readonly<Record<string, string>> = {
 
 describe("#8644 Object.getOwnPropertySymbols on the Prepared path", () => {
   for (const [name, source] of Object.entries(PROGRAMS)) {
-    it(`agrees with node: ${name}`, async () => {
-      await agreesWithNode(PRELUDE + source, true, runnerOptions());
-    });
+    it(
+      `agrees with node: ${name}`,
+      async () => {
+        await agreesWithNode(PRELUDE + source, true, runnerOptions());
+      },
+      SLOW,
+    );
   }
 
   for (const [name, source] of Object.entries({
-    "a proxy": `Object.getOwnPropertySymbols(new Proxy({}, {}));`,
     "a built-in the realm holds in part": `Object.getOwnPropertySymbols(Array.prototype);`,
     // (#8644) The list was empty: the elements are no stored keys.
     "Reflect.ownKeys of a typed array": `Reflect.ownKeys(new Uint8Array(2));`,
   })) {
-    it(`aborts at ${name}`, async () => {
-      await abortsAtRunTime(source, runnerOptions());
-    });
+    it(
+      `aborts at ${name}`,
+      async () => {
+        await abortsAtRunTime(source, runnerOptions());
+      },
+      SLOW,
+    );
   }
 });

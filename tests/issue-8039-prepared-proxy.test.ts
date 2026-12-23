@@ -93,7 +93,7 @@ var out = parts.join("|");`,
 it(
   "refuses unsupported object operations but forwards calls to callable targets",
   async () => {
-    await abortsAtRunTime(`var k = Object.keys(new Proxy({}, {}));`, runnerOptions(), "call of a Proxy");
+    await abortsAtRunTime(`var k = Object.freeze(new Proxy({}, {}));`, runnerOptions(), "call of a Proxy");
     await abortsAtRunTime(
       `var p = new Proxy({}, {}); p.a = 1;`,
       runnerOptions(),
