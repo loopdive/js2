@@ -2,12 +2,16 @@
 
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { Instr } from "../../wasm/model/instructions.js";
+import type { PhysicalModulePrefix } from "../../wasm/physical/module-prefix.js";
 import type { FunctionReservation, PhysicalModuleReservations } from "../../wasm/physical/module-reservations.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { PhysicalSetupPlan } from "./program-physical-plan.js";
 
 /** (#8710) Whether the module is a library, or is on top of one. */
 export type LibraryRole = "library" | "on-library" | undefined;
+
+/** (#8710) What an emission is for: a library, or a program on top of the one given. */
+export type LibraryLink = "library" | PhysicalModulePrefix;
 
 /** The one function that runs the startup units, and the library's, which runs before them. */
 export interface StartupAdapter {

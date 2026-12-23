@@ -11,6 +11,8 @@ import {
 } from "../ir/prepared-program/program-preparation.js";
 import { freezePreparedIrValue, type PreparedIrBackendOptions } from "../ir/prepared-program/program.js";
 import { validatePreparedStage } from "../ir/program/prepared-validator.js";
+import { PreparedIrProgramInvariantError } from "../ir/program/errors.js";
+import type { LibraryLink } from "../ir/prepared-program/program-startup-adapter.js";
 import type { PhysicalModulePrefix } from "../wasm/physical/module-prefix.js";
 import { assertPhysicalModule } from "../wasm/physical/validate-module.js";
 import {
@@ -23,14 +25,17 @@ import {
  * Internal synchronous transaction over an already analyzed complete graph.
  * Public cutover awaits the metadata/coverage contracts in the lane A handoff.
  * No finalizer may infer public metadata from an empty physical-module field.
- * (#8710) `library`: the compiled library the program is on top of. The module then lacks the bodies of its functions.
+ * (#8710) `library`: the compiled library the program is on top of. Every runtime resource has to be the library's, and
+ * a function of the library that the program does not fill has no body: the module cannot run before it is linked.
  */
 export function runIrProgramDriver(
   input: IrWholeProgramPreparationInput,
   options: PreparedIrBackendOptions,
   library?: PhysicalModulePrefix,
 ): IrProgramDriverResult {
-  return transact(library ? { ...input, wholeRuntime: true } : input, options, library);
+  if (library && input.deferTopLevelInit)
+    throw new PreparedIrProgramInvariantError("invalid-prepared-data", "a program on a library cannot defer its start");
+  return transact(input, options, library);
 }
 
 /** (#8710) Compile the sources as a library: with the whole runtime, and without a start of its own. */
@@ -39,7 +44,7 @@ export function compileIrLibrary(
   options: PreparedIrBackendOptions,
 ): IrLibraryDriverResult {
   const inventoryOptions = { ...input.inventoryOptions, sourceKeyRoot: "@image" };
-  const result = transact({ ...input, inventoryOptions, wholeRuntime: true }, options);
+  const result = transact({ ...input, inventoryOptions }, options, "library");
   return result.kind === "emitted"
     ? Object.freeze({ kind: "library", prefix: emittedModulePrefix(result.emission) })
     : result;
@@ -48,7 +53,7 @@ export function compileIrLibrary(
 function transact(
   input: IrWholeProgramPreparationInput,
   options: PreparedIrBackendOptions,
-  library?: PhysicalModulePrefix,
+  link?: LibraryLink,
 ): IrProgramDriverResult {
   // Snapshot data-only target/output options before preparation can notify observers.
   const backendOptions = freezePreparedIrValue(options) as PreparedIrBackendOptions;
@@ -56,7 +61,12 @@ function transact(
   const runtimePolicies =
     input.runtimePolicies &&
     (freezePreparedIrValue(input.runtimePolicies) as IrWholeProgramPreparationInput["runtimePolicies"]);
-  const prepared = prepareWholeIrProgram({ ...input, policy, runtimePolicies });
+  const prepared = prepareWholeIrProgram({
+    ...input,
+    policy,
+    runtimePolicies,
+    ...(link && { wholeRuntime: true }),
+  });
   if (prepared.kind === "invariant") throw new IrProgramDriverInvariantError(prepared);
   if (prepared.kind === "unsupported") {
     return Object.freeze({ kind: "unsupported", phase: "preparation", failure: prepared });
@@ -67,7 +77,7 @@ function transact(
     return Object.freeze({ kind: "unsupported", phase: "acceptance", failure: accepted });
   }
   // C authenticates and consumes this exact token once. Exceptions stay fatal.
-  const emission = emitAcceptedIrProgram(accepted, library);
+  const emission = emitAcceptedIrProgram(accepted, link);
   validatePreparedStage("physical module", () => {
     assertPhysicalModule(emission.module);
     verifyEmittedLayout(emission);

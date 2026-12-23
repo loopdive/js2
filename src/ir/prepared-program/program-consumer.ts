@@ -137,7 +137,12 @@ import {
   type PhysicalSetupPlan,
   type PhysicalSignatureType,
 } from "./program-physical-plan.js";
-import { fillStartupAdapter, reserveStartupAdapter } from "./program-startup-adapter.js";
+import {
+  fillStartupAdapter,
+  reserveStartupAdapter,
+  type LibraryLink,
+  type LibraryRole,
+} from "./program-startup-adapter.js";
 import {
   locatedFailure,
   PreparedIrProgramInvariantError,
@@ -486,7 +491,7 @@ function defaultInit(type: ValType): Instr[] {
  */
 export function emitAcceptedIrProgram(
   accepted: AcceptedPreparedIrProgram,
-  library?: PhysicalModulePrefix,
+  link?: LibraryLink,
 ): EmittedPreparedIrProgram {
   const plan = acceptedPhysicalSetupPlan(accepted);
   if (emissions.has(accepted)) programInvariant("invalid-transaction-capability", "acceptance was already emitted");
@@ -496,7 +501,7 @@ export function emitAcceptedIrProgram(
   observePreparedIrProgram({ phase: "emission-started", program, backend, target: options.target });
   let result: EmittedPreparedIrProgram;
   try {
-    result = materializePhysicalProgram(accepted, plan, library);
+    result = materializePhysicalProgram(accepted, plan, link);
   } catch (error) {
     if (error instanceof PreparedIrProgramInvariantError) throw error;
     return emissionFailed(
@@ -1108,12 +1113,14 @@ function reconcileNativeCallBindings(
 function materializePhysicalProgram(
   accepted: AcceptedPreparedIrProgram,
   plan: PhysicalSetupPlan,
-  library: PhysicalModulePrefix | undefined,
+  link: LibraryLink | undefined,
 ): EmittedPreparedIrProgram {
   const { program, runtime } = accepted;
   const { record, native, abi: plannedAbi } = prepareNativeEmission(accepted, plan);
-  if (library && !program.wholeRuntime) emissionFailed("a program on a library does not hold the whole runtime");
-  const role = library ? "on-library" : program.wholeRuntime && "library";
+  if ((link !== undefined) !== (program.wholeRuntime === true))
+    emissionFailed("only a library and a program on one hold the whole runtime");
+  const library = link === "library" ? undefined : link;
+  const role: LibraryRole = library ? "on-library" : link && "library";
   let abi = plannedAbi;
 
   // 1. Reserve every physical resource before any body is lowered.

@@ -71,6 +71,25 @@ describe("a module on top of a library", () => {
     expect(census.functions).toBe(3);
   });
 
+  it("leaves the library as it is for the next program", () => {
+    const prefix = library();
+    const before = structuredClone(prefix);
+    const [first, second] = [program(prefix), program(prefix)];
+    for (const [{ tx }, names] of [
+      [first, "1"],
+      [second, "2"],
+    ] as const) {
+      const shared = reserveShared(tx, names);
+      tx.freezeReservations();
+      fillShared(tx, shared);
+      tx.seal();
+    }
+    first.tx.verifyLayout();
+    expect(first.module.types).toContainEqual(pair("pair1"));
+    expect(second.module.types).toContainEqual(pair("pair2"));
+    expect(prefix).toEqual(before);
+  });
+
   it("needs nothing of what the library holds", () => {
     const { tx } = program();
     tx.freezeReservations();
@@ -105,6 +124,10 @@ describe("what a library lacks or holds differently", () => {
     expect(() => program().tx.reserveGlobal("two", "two", F64, true)).toThrow("image lacks two");
     expect(() => program().tx.reserveFunctionImport("two", "env", "two", toNumber)).toThrow("image lacks two");
     expect(() => program().tx.reserveMemory("two", { min: 1 })).toThrow("image lacks two");
+    expect(() => program().tx.reserveString("two", "text")).toThrow("image lacks two");
+    expect(() =>
+      program().tx.reserveTag("two", { params: [], results: [] }, { kind: "import", module: "env", name: "two" }),
+    ).toThrow("image lacks two");
   });
 
   it("refuses another descriptor under the same key", () => {
@@ -144,6 +167,17 @@ describe("what a library lacks or holds differently", () => {
     expect(tx.state).toBe("failed");
   });
 
+  it("refuses a held body that refers to the program", () => {
+    const { tx } = program();
+    const shared = reserveShared(tx, "");
+    const own = tx.reserveFunction("program:unit", "main", toNumber, "program");
+    tx.freezeReservations();
+    const body: Instr[] = [{ op: "call", funcIdx: own.handle }];
+    expect(() => tx.fillFunction(shared.one, { locals: [{ name: "a", type: F64 }], body })).toThrow(
+      "image holds another body of one",
+    );
+  });
+
   it("reserves and fills each held resource once", () => {
     const twice = program().tx;
     reserveShared(twice, "");
@@ -153,6 +187,12 @@ describe("what a library lacks or holds differently", () => {
     tx.freezeReservations();
     fillShared(tx, shared);
     expect(() => tx.fillGlobal(shared.count, constant(0))).toThrow("duplicate global fill count");
+    const again = program().tx;
+    const { one } = reserveShared(again, "");
+    again.freezeReservations();
+    const fill = () => again.fillFunction(one, { locals: [{ name: "a", type: F64 }], body: constant(1) });
+    fill();
+    expect(fill).toThrow("duplicate function fill one");
   });
 
   it("still misses a body of the program", () => {
@@ -190,5 +230,12 @@ describe("what a library cannot be", () => {
 
   it("is taken from a finished module only", () => {
     expect(() => new PhysicalModuleReservations(createEmptyModule()).prefix()).toThrow("prefix requested in reserving");
+  });
+
+  it("is not on top of another library", () => {
+    const { tx } = program();
+    tx.freezeReservations();
+    tx.seal();
+    expect(() => tx.prefix()).toThrow("a library cannot be on top of a library");
   });
 });

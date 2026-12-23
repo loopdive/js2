@@ -44,7 +44,7 @@ format, no encoder and no linker. Those are the second pull request.
 | `src/ir/prepared-program/program-startup-adapter.ts` (new) | The start function, moved out of the consumer: the library's is called first |
 | `src/compiler/ir-program-driver.ts` | `compileIrLibrary` gives the prefix; `runIrProgramDriver` takes one |
 | `PreparedIrProgram.wholeRuntime` and the plans that read it | The program holds all of the runtime, from closed lists, not what its sources need |
-| Producers | `program` for what belongs to one text: string constants, RegExp literals, closures, cells, generator frames, units |
+| Producers | `program` for what belongs to one text: string constants, RegExp literals, closures, cells, generator frames, units; also for leaves only a text calls: the Math functions and the vector store helper |
 
 **Rules of a ledger on a prefix**
 
@@ -63,7 +63,8 @@ format, no encoder and no linker. Those are the second pull request.
 compiled with `wholeRuntime`: dispatchers for 0 to 15 parameters, all dynamic signatures, all kernel parts. A function with
 more parameters that is called through a value changes the dispatcher and is refused by name.
 
-**A library has no start and no exports.** Its startup units are in `__library_init`, under a fixed key.
+**A library has no start and no exports.** Its startup units are in `__library_init`, under a fixed key. A program on it always starts
+itself; asking for a deferred start is refused. Only the driver says which of the two an emission is.
 
 **Not in this pull request.** The names a script puts on the global object are inside kernel bodies (`builtins:findOwn` and others).
 A program on a library that needs them there is refused by name. Issue 8718 makes them data.
@@ -81,7 +82,7 @@ Quality
 
 - No list of keys or names in the ledger. No global switch.
 - No size grant for a new module.
-- Each export has a user in `src`.
+- Each export has a user in `src`. One exception until the second pull request: `compileIrLibrary`, which the generator will call.
 - A fresh review agent before `hold` is released.
 
 ## Result
@@ -102,3 +103,11 @@ Measured on 2026-12-23, on this branch at 7559a0b534 with the owner statements o
   lacks a runtime key. The other 66 are refused earlier, as they are without a library.
 - Of the five files with a helper two were with `temporalHelpers.js`. Both are refused before emission (a class inside a function, PR
   8421). The two files from Session H's list are still to be added.
+- Programs without a library: 306 test262 files (every 12th of nine directories, without async, module and negative tests)
+  against the base 85c6dbe536. 235 compile and start on both, no module and no outcome differs. Compile time 607 s before,
+  603 s after.
+- **Review** (fresh context): no changed ordinary program and no wrong module on the driver's path. Fixed: programs wrote their names
+  into the library's records; the vector helper had a key of its source; a deferred start was ignored without startup units; the
+  codec dropped `wholeRuntime`; the field alone made a program a library; a library on a library had wrong digests; tests that
+  accepted too much. Not done here: a prefix is not checked for alterations while it stays in memory; the stored format of the second
+  pull request does that.

@@ -306,7 +306,8 @@ export class PhysicalModuleReservations {
 
   /** The library's records become the first entries of every population, so its positions, handles and indices stay. */
   #adopt(prefix: PhysicalModulePrefix): HeldResources {
-    for (const definition of prefix.types) this.#appendType(definition);
+    // A claim writes the program's names into the records, and another program starts from the same prefix.
+    for (const definition of prefix.types) this.#appendType(structuredClone(definition));
     for (const index of prefix.internedSignatures) {
       const { params, results } = this.#check(() => physicalFunctionType(this.#module, index));
       this.#cache.set(funcTypeKey(params, results), index);
@@ -945,6 +946,7 @@ export class PhysicalModuleReservations {
   /** The finished module as the beginning of others. */
   prefix(): PhysicalModulePrefix {
     if (this.#state !== "sealed") this.#fail(`prefix requested in ${this.#state}`);
+    if (this.#held) this.#fail("a library cannot be on top of a library");
     return this.#check(() => prefixOf(this.#module, this.#tokens, this.#cache.values()));
   }
 

@@ -15,7 +15,10 @@ import type {
   PhysicalResourceKey,
 } from "./module-reservations.js";
 
-/** Whether every program shares a resource, so a library must hold it, or it belongs to the text that names it. */
+/**
+ * `runtime`: a library holds it, or a program on top cannot have it. `program`: it belongs to the text that names it, or
+ * is a leaf only such a text calls (a Math function). The library's is used if it has one, else the program adds its own.
+ */
 export type ResourceOwner = "runtime" | "program";
 
 /** One resource of a library. `digest` is of its body or initializer, whose indices are those of the module. */

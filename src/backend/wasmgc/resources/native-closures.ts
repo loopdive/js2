@@ -587,7 +587,7 @@ function* reserveClosureEngine(
   let root: TypeReservation | undefined;
   let counter = requirements.startingClosureCounter;
   // The first wrapper's index establishes the append frontier. Each
-  // subsequent ledger operation either appends here or interns an older type.
+  // subsequent ledger operation either appends here or answers an older type.
   // No external allocator/callback runs inside this synchronous reservation.
   let nextTypeIndex = -1;
   let pack: { -readonly [K in keyof NativeClosureReservations]: NativeClosureReservations[K] } | undefined;

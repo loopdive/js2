@@ -1,12 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8710) A library is compiled once, and programs start from its resources. Nothing here runs: the bodies of the
-// library's functions are in the library's module, and joining both is the linker's part (#8635).
+// (#8710) A library is compiled once, and programs start from its resources. Nothing here runs: that needs the linker,
+// which joins both modules (#8635).
 
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import * as driver from "../src/compiler/ir-program-driver.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { compile, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
 import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
+import { STABLE_FUNC_BASE } from "../src/wasm/physical/function-handles.js";
 import type { PhysicalModulePrefix } from "../src/wasm/physical/module-prefix.js";
 
 type DriverInput = Parameters<typeof driver.runIrProgramDriver>;
@@ -49,6 +52,8 @@ afterEach(async () => {
   await new Promise((resolve) => setImmediate(resolve));
 });
 
+const withoutNames = (value: unknown) => JSON.stringify(value, (key, field) => (key === "name" ? undefined : field));
+
 describe("a program on a compiled library", () => {
   let library: PhysicalModulePrefix;
   beforeAll(async () => {
@@ -82,14 +87,15 @@ describe("a program on a compiled library", () => {
     async (_, source) => {
       const module = await on(source);
       const held = library.resources.filter(({ kind }) => kind === "function").length;
-      expect(module.types.slice(0, library.types.length).map(({ kind }) => kind)).toEqual(
-        library.types.map(({ kind }) => kind),
-      );
+      expect(withoutNames(module.types.slice(0, library.types.length))).toBe(withoutNames(library.types));
       expect(module.functions.length).toBeGreaterThan(held);
       // Its own start calls the library's initialization first.
       const start = module.functions.at(-1)!;
       expect(start.name).toBe("__module_init");
-      expect(start.body[0]).toMatchObject({ op: "call" });
+      const { op, funcIdx } = start.body[0] as { op: string; funcIdx: number };
+      expect(op).toBe("call");
+      const position = module.funcOrdinalToPosition[funcIdx - STABLE_FUNC_BASE]!;
+      expect(module.functions[position]!.name).toBe("__library_init");
     },
     120_000,
   );
@@ -107,13 +113,36 @@ describe("a program on a compiled library", () => {
   }, 120_000);
 
   it("refuses a script whose global names the library's kernel would have to know", async () => {
-    await expect(on("var x = 1; for (var k in this) k;")).rejects.toThrow(/image .* native-realm:builtins/);
+    await expect(on("var x = 1; for (var k in this) k;")).rejects.toThrow(
+      /image holds another body of native-realm:builtins/,
+    );
   }, 120_000);
+
+  it("refuses to defer the start", async () => {
+    const [input, options] = await driverInput("var x;");
+    expect(() => driver.runIrProgramDriver({ ...input, deferTopLevelInit: true }, options, library)).toThrow(
+      "cannot defer its start",
+    );
+  });
+
+  it("refuses the whole runtime for a program that is no library", async () => {
+    const [input, options] = await driverInput("1;");
+    expect(() => driver.runIrProgramDriver({ ...input, wholeRuntime: true }, options)).toThrow(
+      "only a library and a program on one hold the whole runtime",
+    );
+  });
+
+  it("keeps the whole runtime when the program is stored", async () => {
+    const [input] = await driverInput("1;");
+    const prepared = prepareWholeIrProgram({ ...input, wholeRuntime: true });
+    if (prepared.kind !== "prepared") throw new Error(prepared.detail);
+    expect(decodePreparedIrProgram(encodePreparedIrProgram(prepared.program)).wholeRuntime).toBe(true);
+  });
 
   it("refuses a prefix that was not compiled as a library", async () => {
     const [input, options] = await driverInput("1;");
     const { resources, ...rest } = library;
     const without = { ...rest, resources: resources.filter(({ key }) => key !== "physical:library-startup") };
-    expect(() => driver.runIrProgramDriver(input, options, without)).toThrow();
+    expect(() => driver.runIrProgramDriver(input, options, without)).toThrow("image lacks physical:library-startup");
   }, 120_000);
 });
