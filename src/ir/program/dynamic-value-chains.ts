@@ -13,9 +13,9 @@ import type { IrType } from "../core/types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { gap } from "./dynamic-value-gap.js";
 import { ordinaryToPrimitive } from "./ordinary-to-primitive.js";
-import { sharedFunctionCall } from "./shared-function.js";
 import {
   NUMBER_FALLBACK_HELPER,
+  sharedConversionCall,
   toPrimitiveHelper,
   toPrimitiveVariant,
   toPrimitiveVariantOfHelper,
@@ -421,7 +421,7 @@ const ROOTLESS_CHAIN =
  * hold, `TO_STRING_ARM`), ToNumber (`TO_NUMBER_ARM`) and `+`'s ToPrimitive (`primitiveOf`). The arm of an object and
  * of a function value is its OrdinaryToPrimitive (`ordinary-to-primitive.ts`), whose primitive each conversion
  * finishes in its own way. (#7777) A site calls the variant's helper symbol where the program shares the algorithm
- * (`LegalizationProgram.sharesFunctions`), whose function's body is `toPrimitiveBody`; else it writes that in place.
+ * (`LegalizationProgram.sharedToPrimitive`), whose function's body is `toPrimitiveBody`; else it writes that in place.
  */
 export function conversionBuilders(
   builders: ChainBuilders,
@@ -521,8 +521,8 @@ export function conversionBuilders(
    */
   const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     if (namesUnheldSymbol(program.objects)) gap("ToPrimitive of an object in a program that names 'Symbol'");
-    if (!program.sharesFunctions) return toPrimitiveBody(instr, value, variant, result);
-    return [sharedFunctionCall(instr, toPrimitiveHelper(variant), [value], result, CARRIER)];
+    if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
+    return [sharedConversionCall(instr, toPrimitiveHelper(variant), [value], result, CARRIER)];
   };
   const toStringArm = (
     instr: IrInstr,
@@ -603,7 +603,7 @@ export function conversionBuilders(
   // Leave Symbol protocol checks and shadowed-Symbol refusals in the converting function.
   const slowNumberKinds = admitted.filter((kind) => TO_NUMBER_ARM[kind] !== "unbox");
   const shareNumber =
-    program.sharesFunctions &&
+    program.sharedToPrimitive &&
     !program.objects.namesSymbol &&
     !admitted.includes("symbol") &&
     slowNumberKinds.includes("function") &&
@@ -647,7 +647,7 @@ export function conversionBuilders(
           return convert(r);
         // Keep the program-wide abort id and diagnostic owner at the first conversion site.
         if (converted.includes("bigint")) builders.abortSite(BIGINT_ABORT.toNumber, true);
-        return [sharedFunctionCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)];
+        return [sharedConversionCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)];
       };
       return [...anyKind(instr, primitives, value, cond), branch(cond, (r) => unbox(value, r), fallback, result, F64)];
     }

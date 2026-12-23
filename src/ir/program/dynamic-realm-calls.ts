@@ -16,7 +16,7 @@ import {
   realmIntrinsicSelector,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
-import type { SharedFunction } from "./shared-function.js";
+import type { SharedFunction } from "./to-primitive-variants.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,

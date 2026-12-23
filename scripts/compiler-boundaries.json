@@ -19842,11 +19842,6 @@
       "layer": "ir-program"
     },
     {
-      "path": "src/ir/program/shared-function.ts",
-      "state": "clean",
-      "layer": "ir-program"
-    },
-    {
       "path": "src/ir/program/number-to-string-radix.ts",
       "state": "clean",
       "layer": "ir-program"

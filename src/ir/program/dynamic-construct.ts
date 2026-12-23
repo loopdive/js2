@@ -18,7 +18,7 @@ import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue } from "./dynamic-typed-array.js";
 import { CARRIER, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, IS_OBJECT, namesUnheldSymbol } from "./dynamic-value-kinds.js";
-import { sharedFunctionCall, type SharedFunction } from "./shared-function.js";
+import { sharedConversionCall, type SharedFunction } from "./to-primitive-variants.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
@@ -26,6 +26,10 @@ type Call = Extract<IrInstr, { kind: "call" }>;
 const CONSTRUCT_HELPER = "__ir_construct:";
 export const isConstructHelper = (symbol: string): boolean => taggedArity(symbol, CONSTRUCT_HELPER) !== undefined;
 
+/**
+ * The shared function a construct helper symbol names, if it is one: a third family beside the conversions and the
+ * built-ins (`objects/shared-functions.ts`), under the same program flag, `sharedToPrimitive`.
+ */
 export const sharedConstruct = (symbol: string): SharedFunction | undefined => {
   const arity = taggedArity(symbol, CONSTRUCT_HELPER);
   if (arity === undefined) return undefined;
@@ -47,7 +51,7 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   if (!callsShared(b, args, onlyTypedArray) || (candidate !== undefined && !beyondSource))
     return generalConstruct(b, instr, ofSource);
   const symbol = CONSTRUCT_HELPER + args.length;
-  const shared: Arm = (r) => [sharedFunctionCall(instr, symbol, [callee, ...args], r, CARRIER)];
+  const shared: Arm = (r) => [sharedConversionCall(instr, symbol, [callee, ...args], r, CARRIER)];
   if (candidate === undefined) return shared(result);
   // The layout test takes any value, and spares the named function the tests of the realm's constructors.
   return whereSourceClosure(b.functionOperations, callee, ofSource, shared)(result);
@@ -71,7 +75,7 @@ const mayBeProxy = (b: ObjectStaticBuilders, callee: IrValueId): boolean => b.ki
  * proxy's trap) refuses (`toPrimitive`), which has to stay the refusal of the function that constructs.
  */
 const callsShared = (b: ObjectStaticBuilders, args: readonly IrValueId[], onlyTypedArray: boolean): boolean =>
-  b.program.sharesFunctions === true &&
+  b.program.sharedToPrimitive === true &&
   !namesUnheldSymbol(b.program.objects) &&
   (!onlyTypedArray || (args.length > 0 && b.kinds.kindsOf(args[0]!).some((kind) => IS_OBJECT[kind])));
 
