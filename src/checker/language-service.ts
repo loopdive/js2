@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../ts-api.js";
 import type { AnalyzeOptions, MultiTypedAST, TypedAST } from "./index.js";
+import { programTypeChecker } from "./program-type-checker.js";
 import {
   defaultLibNameForPlatform,
   filterRecognizedDenoStdioDiagnostics,
@@ -225,7 +226,7 @@ export class IncrementalLanguageService {
       program.getSourceFiles().find((candidate) => this.isCurrentFile(candidate.fileName));
     if (!sourceFile) throw new Error(`Incremental TypeScript Program is missing source file '${this.fileName}'`);
 
-    const checker = program.getTypeChecker();
+    const checker = programTypeChecker(program);
     const syntacticDiagnostics = this.service.getSyntacticDiagnostics(sourceFile.fileName);
     const semanticDiagnostics = analyzeOptions?.skipSemanticDiagnostics
       ? ([] as ts.Diagnostic[])
@@ -446,7 +447,7 @@ export class IncrementalProjectLanguageService {
     return {
       sourceFiles: this.orderSourceFiles(program, entrySourceFile),
       entryFile: entrySourceFile,
-      checker: program.getTypeChecker(),
+      checker: programTypeChecker(program),
       program,
       diagnostics,
       syntacticDiagnostics,
