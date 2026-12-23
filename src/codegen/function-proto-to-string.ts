@@ -48,7 +48,7 @@
  */
 import type { ValType } from "../ir/types.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
-import { NATIVE_FUNCTION_SOURCE } from "./callable-to-string.js";
+import { NATIVE_FUNCTION_SOURCE } from "../shared/contracts/native-function-source.js";
 import { buildThrowJsErrorInstrs } from "./js-errors.js";
 import { addStringConstantGlobal } from "./registry/imports.js";
 import { stringConstantExternrefInstrs } from "./native-strings.js";
