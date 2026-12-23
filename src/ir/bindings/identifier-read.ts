@@ -151,6 +151,14 @@ export function realmIntrinsicRead(
     : undefined;
 }
 
+/** The build-time `typeof` answer for an absent global, from the same classification the read uses. */
+export function absentGlobalTypeof<Binding>(
+  expr: ts.Identifier,
+  cx: IdentifierReadContext<Binding>,
+): "undefined" | undefined {
+  return classifyIdentifierRead(expr, cx).kind === "absent-global" ? "undefined" : undefined;
+}
+
 export function isTypeofOperand(expr: ts.Identifier): boolean {
   let node: ts.Expression = expr;
   while (ts.isExpression(node.parent) && skipOuterExpressions(node.parent) === expr) node = node.parent;

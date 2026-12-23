@@ -8,7 +8,7 @@ import ts from "typescript";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { realmIntrinsicTypeof } from "../functions/function-object-lowering.js";
 import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "../realm/ambient-typeof.js";
-import { classifyIdentifierRead, type IdentifierReadContext } from "./identifier-read.js";
+import { absentGlobalTypeof, classifyIdentifierRead, type IdentifierReadContext } from "./identifier-read.js";
 
 /** The constant `typeof` of a built-in global: a bare name (#7106 S1b), or (#8754) `globalThis.Map`. */
 export function globalTypeofTag<Binding>(
@@ -43,7 +43,7 @@ function identifierTypeofTag<Binding>(
 
 /**
  * (#7106 S1b) The live arm of a `?:` testing `typeof <global>` against a literal: the selector admitted only that
- * one. A global no code can create is "undefined".
+ * one.
  */
 export function foldedTypeofConditionArm<Binding>(
   expr: ts.ConditionalExpression,
@@ -51,9 +51,7 @@ export function foldedTypeofConditionArm<Binding>(
 ): ts.Expression | undefined {
   const folded = foldAmbientTypeofComparison(
     expr.condition,
-    (id) =>
-      identifierTypeofTag(id, cx) ??
-      (classifyIdentifierRead(id, cx).kind === "absent-global" ? "undefined" : undefined),
+    (id) => identifierTypeofTag(id, cx) ?? absentGlobalTypeof(id, cx),
     (operand) => memberTypeofTag(operand, cx),
   );
   return folded === undefined ? undefined : folded ? expr.whenTrue : expr.whenFalse;
