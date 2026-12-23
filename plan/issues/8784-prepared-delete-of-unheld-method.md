@@ -27,9 +27,10 @@ Number({}); // TypeError: Cannot convert object to primitive value
 
 On the Prepared path (main 60e79b10b5, 2026-12-23) this is NaN, and `"" + {}` is "[object Object]": a wrong answer.
 
-Measured by single programs: `Reflect.deleteProperty(root, "toString")` and a delete with a computed key were right
-already. Only the delete that spells the key was wrong, by member or by literal, also after the program had replaced the
-method.
+Measured by single programs on bef321fdec, 2026-12-23. Right already: `Reflect.deleteProperty(root, "toString")`, a delete
+with a key held by a variable, and a replacement by assignment, `Reflect.set`, `Object.defineProperty` or a pattern.
+Wrong: a delete that spells the key, by member or by literal, also after the program had replaced the method. A
+concatenated key (`"to" + "String"`) aborted.
 
 **Cause.** `programObjects` (`src/ir/objects/source-plain-objects.ts`) decides from the source whether the realm holds
 the Object family, and with it the conversion methods of `Object.prototype`. A spelled delete of one did not count.
@@ -39,16 +40,19 @@ the delete finds nothing, and the conversions answer "[object Object]" for the m
 ## Implementation Plan
 
 - `source-plain-objects.ts`: a spelled delete of a conversion method of the root (`objectPrototypeConversion`) adds the
-  Object family, like the presence test `"valueOf" in o` beside it. The key is read by `memberWrites`, which already
-  knows every spelling of a delete's target.
+  Object family, like the presence test `"valueOf" in o` beside it. The key is what `exactKey(keyValues(…))` answers.
+- `builtin-function-bodies.ts`: with the family the realm holds `%Object.prototype.valueOf%`, whose own body only
+  trapped. The realm's own ToPrimitive of an array's length calls it, so `list.length = { toString: … }` aborted in
+  such a program (found in review). It now answers an ordinary object with itself.
 - The first proposal of this issue was an abort in the realm's [[Delete]]. It is not needed: with the family held, the
   delete and the conversions after it are right.
-- Code quality: no new key reader, no change to the realm.
+- Code quality: no new key reader, no second place that decides what the realm holds.
 
 ## Acceptance criteria
 
 - `Number({})` and `"" + {}` after each spelling of the delete agree with node.
-- A program without such a delete keeps its bytes; no test262 file with one loses its pass.
+- The proving programs keep their bytes; no test262 file with such a delete loses its pass.
+- `list.length = { toString: … }` answers as before in a program with such a delete.
 
 ## Not here
 

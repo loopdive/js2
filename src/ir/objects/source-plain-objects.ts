@@ -27,7 +27,7 @@ import {
 } from "../../shared/binding-writes.js";
 import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
-import { computedReadKey, memberWrites } from "../realm/realm-member-writes.js";
+import { computedReadKey } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import {
   holdsRegExpExec,
@@ -81,6 +81,7 @@ import { isFunctionLocalDeclaration } from "../functions/function-declaration-va
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
 import { classHeritage } from "../classes/derived-constructors.js";
+import { exactKey, keyValues } from "./key-values.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 
 /** The realm's exec result still lacks the match indices requested by a literal's d flag. */
@@ -298,11 +299,13 @@ function valueOfPresenceTest(node: ts.Node): readonly ts.Node[] | undefined {
  */
 function deletesRootConversion(node: ts.Node): boolean {
   if (!ts.isDeleteExpression(node)) return false;
-  let conversion = false;
-  memberWrites(skipOuterExpressions(node.expression), (write) => {
-    conversion ||= "key" in write && write.key !== undefined && objectPrototypeConversion(write.key) !== undefined;
-  });
-  return conversion;
+  const target = skipOuterExpressions(node.expression);
+  const key = ts.isPropertyAccessExpression(target)
+    ? target.name.text
+    : ts.isElementAccessExpression(target)
+      ? exactKey(keyValues(target.argumentExpression))
+      : undefined;
+  return key !== undefined && objectPrototypeConversion(key) !== undefined;
 }
 
 /**

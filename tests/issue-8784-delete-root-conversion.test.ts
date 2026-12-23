@@ -1,8 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, it } from "vitest";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { ts } from "../src/ts-api.js";
+import { agreesWithNode, freshRealmOut, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
+/** Node's answer to a TypeScript program: it runs the source without its types. */
+const typedOut: typeof freshRealmOut = (source) =>
+  freshRealmOut(ts.transpile(source, { target: ts.ScriptTarget.ESNext }));
 /** Appends to `out` what a conversion answers, or the name of its error. */
 const TRY = `
   var out = "", root = Object.getPrototypeOf({});
@@ -32,5 +36,41 @@ describe("#8784 a deleted conversion method of a root the program never names", 
       "on another object, which leaves the root's",
       "var o = { toString: 1 }; delete o.toString; run(function () { return '' + o; });",
     ],
+    ["by a concatenated key", 'delete root["to" + "String"]; conversions();'],
+    ["replaced by assignment", 'root.toString = function () { return "7"; }; conversions();'],
+    [
+      "replaced by a definition",
+      'Object.defineProperty(root, "toString", { value: function () { return "7"; } }); conversions();',
+    ],
+    ["deleted by Reflect", 'Reflect.deleteProperty(root, "toString"); conversions();'],
+    ["deleted by a key known at run time", '(function (key) { delete root[key]; })("toString"); conversions();'],
   ])("%s", (_name, body) => agreesWithNode(TRY + body, true, runnerOptions(), freshRealmOut), SLOW);
+
+  it.each([
+    ["a type assertion", "delete (root.toString as any);"],
+    ["a non-null assertion", "delete root.toString!;"],
+  ])(
+    "through %s",
+    (_name, body) =>
+      agreesWithNode(`${TRY} ${body} conversions();`, true, { ...preparedOptions(), fileName: "test.ts" }, typedOut),
+    SLOW,
+  );
+
+  // Such a delete makes the realm hold the root's valueOf, which the length's own conversion then calls first.
+  it.each([
+    ["its own toString", "{ toString: function () { return '2'; } }"],
+    ["a toString that is no function", "{ toString: 1 }"],
+    ["a toString that answers an object", "{ toString: function () { return {}; } }"],
+  ])(
+    "an array length from an object with %s",
+    (_name, value) =>
+      agreesWithNode(
+        `${TRY} var o = { toString: 1 }; delete o.toString;
+       var list = [1, 2, 3]; run(function () { list.length = ${value}; return "set"; }); out += list.length;`,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
 });
