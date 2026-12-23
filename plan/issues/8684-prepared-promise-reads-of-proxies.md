@@ -1,7 +1,8 @@
 ---
 id: 8684
 title: "IR path: the Promise built-ins read a proxy by its get trap"
-status: in-progress
+status: done
+completed: 2026-12-23
 sprint: current
 created: 2026-12-23
 updated: 2026-12-23
@@ -68,3 +69,16 @@ SpeciesConstructor also serves RegExp's `@@split`, which constructs no species; 
 - A program that holds no proxy compiles to the same bytes.
 - No test262 file of `built-ins/Promise` is lost.
 - Quality: no proxy test in the Promise modules, no read by name that bypasses `getNamedOf`.
+
+## Result (2026-12-23)
+
+Gained: `Promise/prototype/finally/this-value-proxy.js`.
+
+
+Measured with issues 8684, 8687 and 8690 together against a5d2dd89b0 (PR 8584), standalone, Prepared path:
+
+- The 805 proving programs give the same bytes.
+- 1,505 test262 files (`Promise`, `Proxy`, `Array/{from,of}`, `TypedArrayConstructors/{from,of}`, `ArrayBuffer/slice`,
+  `RegExp/Symbol.split`, `Map`, `Set`, `for-of` without its folders), one run per side: 1,039 → 1,046 pass. Four files are
+  gained by these issues, none is lost. The other differences are files at the time limit, 60 before and 54 after; the
+  three that passed only before pass on both sides when run alone.
