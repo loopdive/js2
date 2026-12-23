@@ -10,7 +10,8 @@
  * (#7580) The fold reads no member, and stays right where `Object` is a value because the kernel aborts every write
  * that would change a static the realm holds (`NativeRealmIntrinsic.fixed`), whatever route obtained the object.
  * (#7350 B3a) Beside it, a constant a realm constructor holds (`Number.MAX_VALUE`) and the conversion calls of the
- * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`), (#7697) and those of `parseInt` / `parseFloat`.
+ * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`), (#7697, #8400) and those of `parseInt` /
+ * `parseFloat` / `escape` / `unescape`.
  */
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
@@ -33,10 +34,13 @@ import {
 } from "./math-method-table.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
+import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
+import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { STRING_FROM_CHAR_CODE, SYMBOL_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { foldMathExtrema, mathExtremaPlan } from "../../shared/contracts/math-extrema.js";
+import type { RealmStringFunctionName } from "../../shared/contracts/realm-string-functions.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { objectStaticHelper } from "../program/dynamic-object-statics.js";
 import {
@@ -173,18 +177,28 @@ export function lowerRealmConversionCall(
   return not(not(b.emitDynTruthy(carried)));
 }
 
-export type RealmParseName = "parseInt" | "parseFloat";
+/**
+ * (#7697, #8400) The contract each of the realm's global functions of a string (`shared/contracts/realm-string-
+ * functions.ts`) calls: `parseInt` / `parseFloat` (§19.2.5, §19.2.4) answer a number, Annex B's `escape` / `unescape`
+ * (§B.2.1) a string.
+ */
+const REALM_STRING_FUNCTIONS = {
+  parseInt: "js.object.parse-int",
+  parseFloat: "js.object.parse-float",
+  escape: "js.object.escape",
+  unescape: "js.object.unescape",
+} as const satisfies Record<RealmStringFunctionName, OrdinaryObjectRuntimeFeature>;
 
 /**
- * (#7697) A source-bound `parseInt(s, r)` / `parseFloat(s)` (`prepare-number-conversion.ts`): every argument evaluated
- * in source order, then ToString of the first (absent, "undefined"), then for `parseInt` ToInt32 of the radix (absent,
- * 0: no radix), then the realm's parse (`js.object.parse-int` / `parse-float`). `toStringOf` is `String(v)`'s conversion
- * of an evaluated operand (from-ast's).
+ * (#7697, #8400) A source-bound call of one of {@link REALM_STRING_FUNCTIONS} (`prepare-number-conversion.ts`): every
+ * argument evaluated in source order, then ToString of the first (absent, "undefined"), then for `parseInt` ToInt32 of
+ * the radix (absent, 0: no radix), then the contract. `toStringOf` is `String(v)`'s conversion of an evaluated operand
+ * (from-ast's).
  */
-export function lowerRealmParseCall(
+export function lowerRealmStringFunctionCall(
   call: ts.CallExpression,
   host: FunctionObjectLoweringHost,
-  name: RealmParseName,
+  name: RealmStringFunctionName,
   toStringOf: (value: IrValueId, operand: ts.Expression) => IrValueId,
 ): IrValueId {
   const b = host.builder;
@@ -198,8 +212,11 @@ export function lowerRealmParseCall(
     const int32 = coerceIrNumeric(b, realmToNumber(values[1]!, radix, host), irVal({ kind: "i32", int32: true }), true);
     args.push(b.emitUnary("f64.convert_i32_s", int32!, f64));
   }
-  const contract = name === "parseInt" ? "js.object.parse-int" : "js.object.parse-float";
-  return b.emitCall(irIntrinsicFuncRef(contract), args, f64)!;
+  const contract = irIntrinsicFuncRef(REALM_STRING_FUNCTIONS[name]);
+  const answer = irOrdinaryObjectCallableDeclaration(contract)!.results[0]!;
+  const result = b.emitCall(contract, args, answer)!;
+  // A string answer is a carrier the realm made (`carrierKindOf`): the dynamic value itself.
+  return asVal(answer)?.kind === "externref" ? b.emitBox(result, irDynamic()) : result;
 }
 
 /**

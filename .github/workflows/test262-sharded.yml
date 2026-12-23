@@ -114,7 +114,7 @@ on:
         type: boolean
         default: false
       measurement_max_parallel:
-        description: "(#8155) Shard concurrency of a full-corpus IR measurement; empty keeps 40. The per-merge site refresh (test262-ir-site-refresh.yml) passes 20 so it leaves runners to the merge queue."
+        description: "(#8155) Shard concurrency of a full-corpus IR measurement; empty keeps 40. The six-hourly site refresh (test262-ir-site-refresh.yml) passes 20 so it leaves runners to the merge queue."
         type: string
         default: ""
       compiler_path:
@@ -1383,7 +1383,7 @@ jobs:
           const matrix = JSON.stringify(Array.from({ length: chunks }, (_, i) => i + 1));
           // The daily full run shares ~120 runners with the legacy matrix (also 40) and the queue;
           // the per-merge edition run is small and on the critical path, so it is never throttled.
-          // A dispatch may lower the full run's concurrency (#8155: the per-merge site refresh).
+          // A dispatch may lower the full run's concurrency (#8155: the site refresh).
           const requested = manual && /^[1-9][0-9]*$/.test(process.env.MAX_PARALLEL ?? '') ? Number(process.env.MAX_PARALLEL) : 40;
           const maxParallel = scope === 'full' ? Math.min(requested, 40) : chunks;
           const { appendFileSync } = await import('node:fs');
