@@ -1,9 +1,10 @@
 ---
 id: 8710
 title: "A program is planned on top of a compiled library: the ledger starts from the library's records"
-status: in-progress
+status: done
 created: 2026-12-23
 updated: 2026-12-23
+completed: 2026-12-23
 priority: high
 horizon: m
 feasibility: hard
@@ -87,27 +88,35 @@ Quality
 
 ## Result
 
-Measured on 2026-12-23, on this branch at 7559a0b534 with the owner statements of the next commit.
+All numbers are from 2026-12-23.
 
-| | CPU |
-|---|---|
-| Temporal library, once | 26 to 27 s, 6,068 resources |
-| Test262 file on it, median of the sample | 8.5 s |
-| Slowest, with `propertyHelper.js` | 12.1 s |
-| For comparison: from source without helper (Session H) | 41 to 66 s, mean 50 s |
+**With the Temporal library** (Session H's compiled library, 32 files, strict checks, on the merge with main a8997cdcec):
 
-"Not validated": the modules are compiled up to the seal, they do not run, and `Temporal` is not connected to them. The rule for stopping
-(median over half of the time from source) does not apply.
+| | Files | CPU per file |
+|---|---|---|
+| Library, once | | 27.4 s, 6,069 resources |
+| Plain test files that reach the seal | 19 of 22 | 7.2 to 8.7 s |
+| Plain files refused: the script's global names are in `findOwn` (issue 8718) | 3 of 22 | |
+| With `propertyHelper.js`, refused for the same reason | 5 of 5 | |
+| With `temporalHelpers.js`, refused before emission: `super(...args)`, PR 8484 | 5 of 5 | |
+| From source without a helper, for comparison (Session H) | | 41 to 66 s, mean 50 s |
 
-- 176 test262 files on a small library: 110 reach the seal. In 94 of them every held body is equal, in 16 bodies differ. No file
-  lacks a runtime key. The other 66 are refused earlier, as they are without a library.
-- Of the five files with a helper two were with `temporalHelpers.js`. Both are refused before emission (a class inside a function, PR
-  8421). The two files from Session H's list are still to be added.
-- Programs without a library: 306 test262 files (every 12th of nine directories, without async, module and negative tests)
-  against the base 85c6dbe536. 235 compile and start on both, no module and no outcome differs. Compile time 607 s before,
-  603 s after.
-- **Review** (fresh context): no changed ordinary program and no wrong module on the driver's path. Fixed: programs wrote their names
-  into the library's records; the vector helper had a key of its source; a deferred start was ignored without startup units; the
-  codec dropped `wholeRuntime`; the field alone made a program a library; a library on a library had wrong digests; tests that
-  accepted too much. Not done here: a prefix is not checked for alterations while it stays in memory; the stored format of the second
-  pull request does that.
+"Not validated": the modules are compiled up to the seal, they do not run, and `Temporal` is not connected to them. Before the ledger
+refused by name, the `propertyHelper.js` files were measured to the seal at 7559a0b534: 10.8 to 12.1 s; the median of that sample was
+8.5 s. The rule for stopping (median over half of the time from source) does not apply.
+
+**On a small library**, 176 test262 files: 110 reach the seal. In 94 of them every held body is equal, in 16 bodies differ (issue 8718). No
+file lacks a runtime key. The other 66 do not compile without a library either, with the same first message.
+
+**Programs without a library** have the same bytes. 306 test262 files (every 12th of nine directories, without async, module and
+negative tests) against the base 85c6dbe536: 235 compile and start on both, no module and no outcome differs, compile time 607 s
+before and 603 s after. After the review's fixes and the merge with main, 119 files again: 91 on both, no difference.
+
+**Tests.** 155 related test files on the head before the merge: 104 of 8,101 tests fail, 98 of them on the base too. Five read the old key of
+a leaf function and are changed with it; one passes when it runs alone.
+
+**Review** (fresh context): no changed ordinary program and no wrong module on the driver's path. Fixed: programs wrote their names into the
+library's records; the vector helper had a key of its source; a deferred start was ignored without startup units; the codec
+dropped `wholeRuntime`; the field alone made a program a library; a library on a library had wrong digests; tests that accepted
+too much. Not done here: a prefix is not checked for alterations while it stays in memory. The stored format of the second pull
+request does that.
