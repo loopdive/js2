@@ -63,5 +63,10 @@ every object text without a `toString` of its own stopped. The object's links no
 decide at run time (`rootTagBuilder`): a chain that ends at Object.prototype has the
 root's text, any other still stops by name. `objectRoot` reads the root as a new
 object's link, because naming the intrinsic gives the realm methods the program has
-no answers for. The tag of a TypedArray and of an heir of `JSON`, `Reflect` or
-`Math` follows the changed chain too; both were wrong before.
+no answers for.
+
+A fresh-context review of that step (about 220 programs against Node) found tags
+that ignored the changed chain where a tagged prototype sits behind another, or
+behind a primitive's. The change of such a built-in object's own link stops by name
+now (`unlessTagSource`), except where the program can name `Symbol` and reads each
+tag through the links. Heirs of `JSON` have its tag, which was wrong on main too.

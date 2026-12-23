@@ -17,7 +17,7 @@ import {
   realmIntrinsicSelector,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
-import type { SharedFunction } from "./to-primitive-variants.js";
+import type { SharedFunction, ToPrimitiveHint } from "./to-primitive-variants.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
@@ -70,6 +70,25 @@ export function objectRoot(b: Pick<RealmErrorBuilders, "fresh">, result: IrValue
   const plain = b.fresh();
   return [realmCall("js.object.create-default", [], plain), realmCall("js.object.get-prototype-of", [plain], result)];
 }
+
+/** `heir` where `value`, an object, inherits the object `prototype` puts into a result, else `other`. */
+export const whereInherits =
+  (
+    b: Pick<ChainBuilders, "fresh" | "branch">,
+    value: IrValueId,
+    prototype: Arm,
+    heir: Arm,
+    other: Arm,
+    resultType?: IrType,
+  ): Arm =>
+  (r) => {
+    const [object, inherits] = [b.fresh(), b.fresh()];
+    return [
+      ...prototype(object),
+      realmCall("js.object.inherits", [value, object], inherits),
+      b.branch(inherits, heir, other, r, resultType),
+    ];
+  };
 
 /** The caller-route callable `symbol` on `args`, into `result` (none for a callable without a result). */
 export const closureCall = (
@@ -393,6 +412,12 @@ export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct
 /** What a realm constructor's call or construct is written with: the chain builders and the program's ToString. */
 export type RealmConstructionBuilders = ChainBuilders & {
   readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId, held?: readonly CarrierKind[]) => IrInstr[];
+  /** ToPrimitive of each once-evaluated value in turn (`conversionBuilders`). */
+  readonly primitivesOf: (
+    instr: IrInstr,
+    values: readonly IrValueId[],
+    hint?: ToPrimitiveHint,
+  ) => { readonly instrs: IrInstr[]; readonly values: readonly IrValueId[] };
 };
 
 /**
@@ -692,3 +717,6 @@ export function stringObjectHasIndices(
     { kind: "binary", op: "i32.and", lhs: string, rhs: characters, result: indexed, resultType: BOOLEAN },
   ];
 }
+
+export const ARRAY_APPEND_HELPER = "__ir_array_append";
+export const ARRAY_SPREAD_HELPER = "__ir_array_spread";

@@ -5,10 +5,10 @@
  * here, whose signature is the contract's and whose algorithm is the realm's own. A row either
  *   - adapts the realm (`create-default`, `get`, (#7354 O3) `set`, (#7354 O2b) `has`, (#7354 F1b) `init-function`,
  *     (#7354 C2) `create-with-prototype`, `inherits`, (#7377) `for-in-keys` and its list's `key-list-length`,
- *     `key-list-get`, (#7697) `parse-int`, `parse-float`, (#8400) `escape`, `unescape`):
+ *     `key-list-get`, (#7697) `parse-int`, `parse-float`, (#8400) `escape`, `unescape`, (#8572) `encode-uri`, …):
  *     a function this module reserves, with the contract's signature and a body (`source-object-bodies.ts`,
  *     `source-function-object-bodies.ts`, `own-key-walk-bodies.ts`, `argument-vector-bodies.ts`,
- *     `parse-number-bodies.ts`, `escape-bodies.ts`) over the realm's storage, kernel, descriptor and string-number
+ *     `parse-number-bodies.ts`, `escape-bodies.ts`, `uri-bodies.ts`) over the realm's storage, kernel, descriptor and string-number
  *     packs; or
  *   - binds a realm function as it is (`define-data`, (#7354 O2) `define-accessor`: the descriptor pack's public
  *     defines; (#7354 O4)
@@ -60,7 +60,7 @@ import {
   buildBigIntToStringDefinition,
 } from "../../../runtime/wasmgc/values/bigint-realm-bodies.js";
 import type { NativeBigIntReservations } from "./native-bigint.js";
-import type { BigIntCarrierTypes } from "../../../runtime/wasmgc/values/bigint-carrier-body.js";
+import { BIGINT_OPERATOR_ROWS, bigIntCarriers } from "./native-bigint-operator-rows.js";
 import {
   buildDateCivilFromDays,
   buildDateDaysFromCivil,
@@ -140,6 +140,11 @@ import {
 } from "../../../runtime/wasmgc/values/parse-number-bodies.js";
 import { buildEscapeDefinition, buildUnescapeDefinition } from "../../../runtime/wasmgc/values/escape-bodies.js";
 import {
+  buildUriDecodeDefinition,
+  buildUriEncodeDefinition,
+  URI_MALFORMED,
+} from "../../../runtime/wasmgc/values/uri-bodies.js";
+import {
   builtinTypeError,
   hasSourceClosureLayout,
   readBuiltinRealmGlobal,
@@ -183,6 +188,7 @@ import {
   nativeRealmOwnKeyListDefinition,
   type NativeRealmArrays,
 } from "./native-realm-arrays.js";
+import { realmErrorThrow } from "./native-realm-error-throw.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import { buildNumberExactDecimalBody } from "../../../runtime/wasmgc/values/number-exact-decimal-body.js";
@@ -257,12 +263,6 @@ const I32 = { kind: "i32" } as const;
 const F64 = { kind: "f64" } as const;
 const I64 = { kind: "i64" } as const;
 const ANYREF = { kind: "anyref" } as const;
-/** (#7732) The realm's BigInt carrier types. */
-const bigIntCarriers = ({ type, wide, limbs }: NativeBigIntReservations): BigIntCarrierTypes => ({
-  narrow: type.typeIndex,
-  wide: wide.typeIndex,
-  limbs: limbs.typeIndex,
-});
 function createOperands({ layouts, storage, kernel }: NativeSourceObjectDependencies): SourceObjectCreateOperands {
   return {
     objectTypeIdx: layouts.object.typeIndex,
@@ -538,6 +538,21 @@ const stringTrimRow = (narrow: typeof trimStringBounds): Row => ({
       narrow,
     ),
 });
+/** (#8572) A URI function's row: Encode or Decode (`build`) of param 0, `component` or not. */
+const uriRow = (build: typeof buildUriEncodeDefinition, component: boolean): Row => ({
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  literals: [URI_MALFORMED],
+  body: (dependencies, tx) => {
+    const { kernel } = dependencies;
+    const malformed = realmErrorThrow("URIError")(nativeBuiltinFunctionOperands(tx, kernel), kernel);
+    return build({
+      ...flatStringBindings(dependencies, tx),
+      params: 1,
+      keepsReserved: () => [{ op: "i32.const", value: component ? 0 : 1 }],
+      malformed: () => malformed(URI_MALFORMED),
+    });
+  },
+});
 /** String.prototype.indexOf's adapter, which String split calls too. */
 const STRING_INDEX_OF = {
   signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
@@ -744,6 +759,7 @@ const ROWS = {
   ...GENERATOR_STORAGE_ROWS,
   ...ITERATOR_STORAGE_ROWS,
   ...PROXY_ROWS,
+  ...BIGINT_OPERATOR_ROWS,
   ...PROMISE_ROWS,
   "js.object.try-ascii-token-region": {
     signature: {
@@ -982,6 +998,10 @@ const ROWS = {
       body: [{ op: "call", funcIdx: next! }],
     }),
   },
+  "js.object.encode-uri": uriRow(buildUriEncodeDefinition, false),
+  "js.object.encode-uri-component": uriRow(buildUriEncodeDefinition, true),
+  "js.object.decode-uri": uriRow(buildUriDecodeDefinition, false),
+  "js.object.decode-uri-component": uriRow(buildUriDecodeDefinition, true),
   "js.object.bind-argument": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, layouts }, tx) =>

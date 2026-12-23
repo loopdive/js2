@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -151,6 +152,9 @@ Object.setPrototypeOf(heir, Map.prototype);
 out += heir;
 Object.setPrototypeOf(json, JSON);
 out += json;
+function Heir() {}
+Heir.prototype = JSON;
+out += new Heir();
 `,
       true,
       runnerOptions(),
@@ -176,6 +180,7 @@ out += typeof O;
   180000,
 );
 
+const TAG_SOURCE = "a prototype change of a built-in object whose @@toStringTag is taken to be its own";
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create or setPrototypeOf may leave a chain without the root";
 
@@ -202,6 +207,18 @@ var out = "abc".split(re).length;`,
     "String.prototype.split on a RegExp whose prototype is not RegExp.prototype",
   ],
   [
+    "a tagged prototype behind another",
+    `Object.setPrototypeOf(Set.prototype, Map.prototype);
+var out = "" + new Set();`,
+    TAG_SOURCE,
+  ],
+  [
+    "the changed prototype of a primitive, whose tag it answers",
+    `Object.setPrototypeOf(Number.prototype, Map.prototype);
+var out = Object.prototype.toString.call(1);`,
+    TAG_SOURCE,
+  ],
+  [
     "the text of an object without a prototype",
     `var n = { a: 1 }; Object.setPrototypeOf(n, null);
 try { n + ""; } catch (e) {}`,
@@ -216,7 +233,7 @@ try { n + ""; } catch (e) {}`,
 ])(
   "stops by name at %s",
   async (_label, source, reason) => {
-    await abortsAtRunTime(source, runnerOptions(), reason);
+    await abortsAtRunTime(source, runnerOptions(), reason, (script) => runInNewContext(script));
   },
   180000,
 );

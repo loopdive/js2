@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { identityTest } from "./dynamic-builtin-methods.js";
 import { orThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { tagSourceIds } from "./dynamic-object-tag.js";
 import { objectRoot, realmCall, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
@@ -20,6 +22,19 @@ export function withPrototype(b: ObjectStaticBuilders, instr: IrInstr, proto: Ir
       r,
       CARRIER,
     );
+}
+
+/**
+ * `change` of the link of `target`, but the abort for a realm object a tag is read off by identity (`tagSourceIds`).
+ * A program that can name `Symbol` reads each tag through the links.
+ */
+function unlessTagSource(b: ObjectStaticBuilders, instr: IrInstr, target: IrValueId, change: Arm): Arm {
+  const ids = b.admitted.includes("symbol") ? [] : tagSourceIds(b.program);
+  if (ids.length === 0) return change;
+  const source = identityTest(b, instr, ids, target, (r) =>
+    b.abortAs(instr, "a prototype change of a built-in object whose @@toStringTag is taken to be its own", r, BOOLEAN),
+  );
+  return (r) => [...source.instrs, b.branch(source.cond, source.answer, change, r, BOOLEAN)];
 }
 
 /** §10.1.2.1. Only a proven ordinary link or null may reach the realm link writer.
@@ -81,7 +96,7 @@ export function ordinarySetPrototype(
         "js.object.same-value",
         [target, root],
         denied,
-        guard("js.object.is-extensible", [target], link, denied),
+        guard("js.object.is-extensible", [target], unlessTagSource(b, instr, target, link), denied),
       )(r),
     ];
   };

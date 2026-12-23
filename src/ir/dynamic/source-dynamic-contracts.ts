@@ -47,7 +47,7 @@ import {
 } from "../program/dynamic-value-legalization.js";
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
-import { realmObjectOf } from "../program/builtin-prototype-keys.js";
+import { heldGlobalFunction, realmObjectOf } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
 import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
 import {
@@ -427,6 +427,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
      */
     readonly isolatedSymbolBinding?: (identifier: ts.Identifier) => boolean;
     readonly heldRealmObject?: (name: string) => string | undefined;
+    readonly holdsBigInts?: () => boolean;
     /** (#7350) `foldsBuiltinMember`: the member rule, a fold of `X.k` (the identifier is `X`) reads the built-in. */
     readonly foldsBuiltinMember?: (identifier: ts.Identifier) => boolean;
     /**
@@ -679,11 +680,11 @@ export function programDynamicContracts(
   );
   // An entry without an initializer: Array.toString can call join, whose length and elements may themselves
   // require ToPrimitive, and (#8363) JSON.stringify's serializer re-enters itself for a nested container, cycles only
-  // a lifted call breaks; and the built-in caller, made by every module's initializer, calls shared functions alone.
-  // Other such programs still convert in place.
+  // a lifted call breaks; (#8541) an object operation on a proxy has no in-place form; and the built-in caller, made by
+  // every module's initializer, calls shared functions alone. Other such programs still convert in place.
   const sharedFunctionOwner =
     (input.entrySource && identity.moduleInitUnitIdBySourceFile.get(input.entrySource)) ??
-    (builtinCaller || objects.realmFamilies.has("array") || objects.realmFamilies.has("json")
+    (builtinCaller || (["array", "proxy", "json"] as const).some((family) => objects.realmFamilies.has(family))
       ? sharedFunctionFallback
       : undefined);
   let program: LegalizationProgram | undefined;
@@ -751,8 +752,10 @@ export function programDynamicContracts(
           isolatedSymbolBinding,
           heldRealmObject: (name) => {
             const object = realmObjectOf(name);
-            return object && objects.realmFamilies.has(object.family) ? object.id : undefined;
+            if (object) return objects.realmFamilies.has(object.family) ? object.id : undefined;
+            return objects.realmFamilies.has("globalFunction") ? heldGlobalFunction(name) : undefined;
           },
+          holdsBigInts: () => objects.realmFamilies.has("bigint"),
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
           realmBuiltinCaller: () => builtinCaller,
