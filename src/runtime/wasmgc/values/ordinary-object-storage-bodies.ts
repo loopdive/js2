@@ -33,18 +33,18 @@ export { NATIVE_OBJECT_INITIAL_CAPACITY };
 /** (#7700) The field of an ordinary object that counts its inserted own properties ({@link ordinaryObjectStorageFields}). */
 export const ORDINARY_OBJECT_COUNT_FIELD = 2;
 
-/** Initialize the storage fields shared by ordinary objects and their native subtypes. */
+/** Initialize the storage fields shared by ordinary objects and their native subtypes; `flags` is the word or pushes it. */
 export function ordinaryObjectStorageFields(
   propMapTypeIdx: TypeHandle,
   initialCapacity: number,
-  flags = 0,
+  flags: number | readonly NeutralInstr[] = 0,
 ): NeutralInstr[] {
   return [
     { op: "i32.const", value: initialCapacity },
     { op: "sequence.new_default", type: propMapTypeIdx },
     { op: "i32.const", value: 0 }, // count
     { op: "i32.const", value: 0 }, // tombstones
-    { op: "i32.const", value: flags }, // flags
+    ...(typeof flags === "number" ? [{ op: "i32.const", value: flags } as const] : flags),
     { op: "i32.const", value: 0 }, // nextSeq
   ];
 }
