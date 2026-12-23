@@ -54,7 +54,7 @@ async function emitted(source: string) {
   };
 }
 
-describe("#8474 — the dynamic `+`", () => {
+describe("#8474 — the dynamic `+`", { timeout: 180_000 }, () => {
   it("answers as node for every pair of kinds, converting left before right", async () => {
     await agreesWithNode(
       `var trace = "", out = "", VALUES = [${VALUES.join(", ")}];\n${ADD}` +

@@ -183,13 +183,6 @@ describe("#7354 M1 — refusals that stay", () => {
       "function f(v){ return v.m(); } f({});",
       gapText("js.closure.call:0 in a program that creates no function value"),
     ],
-    // (#7354 O1) Object.defineProperty and its three siblings run (tests/issue-7354-o1-*); a static the catalog does
-    // not mark native stays refused: (#7574) `Object` is a value, whose identity row lacks the static.
-    [
-      "G45: an Object static that is not native",
-      "var o = {}; Object.assign(o, {});",
-      gapText("Object.assign is not reachable on this path yet (#7350 B3bc)"),
-    ],
   ])("refuses %s", async (_label, source, reason) => {
     expect(await refusal(source)).toContain(reason);
   });
@@ -198,6 +191,12 @@ describe("#7354 M1 — refusals that stay", () => {
 it(
   "answers G45: in through ordinary property lookup",
   () => agreesWithNode("function f(v){ return 'a' in v; } var out = String(f({a:1})) + String(f({}));"),
+  180_000,
+);
+
+it(
+  "answers G45: Object.assign",
+  () => agreesWithNode("var o = {}; Object.assign(o, {a: 1}); var out = String(o.a);"),
   180_000,
 );
 
