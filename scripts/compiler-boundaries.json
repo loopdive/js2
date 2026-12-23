@@ -19508,6 +19508,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-legacy-accessors.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-reverse.ts",
       "state": "clean",
       "layer": "ir-program"
