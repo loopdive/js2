@@ -27,8 +27,10 @@ import { classDefinitionExpressions, type ClassDefinitionExpression } from "./cl
 import { evaluatedKey, isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
+import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
+import { selfContainedClass } from "./class-accessor-safety.js";
 import { classHeritage, isDerivedConstructor } from "./derived-constructors.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
@@ -192,42 +194,23 @@ function bindingReads(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): C
 const membersOnly = (node: ts.ClassLikeDeclaration): ClassBindingReads | undefined =>
   node.members.some(isClassMemberDeclaration) || classHeritage(node) ? { reads: [], written: false } : undefined;
 
-/** Each evaluation already creates fresh constructor and method objects. Their
- * trampolines carry no surrounding activation, so only allow methods whose
- * value references are confined to their own simple parameters and receiver. */
-function selfContainedClass(node: ts.ClassExpression, identity: IrPlanningIdentityContext): boolean {
-  if (node.heritageClauses) return false;
-  return node.members.every((member) => {
-    if (!ts.isMethodDeclaration(member) || !member.body || ts.isComputedPropertyName(member.name)) return false;
-    // sourceCallableUnit builds a trampoline only for a terminal member. A
-    // closure-owned member has no independent signature in this inventory.
-    const unit = identity.unitIdByDeclaration.get(member);
-    if (!unit || !identity.terminalByUnitId.has(unit)) return false;
-    const parameters = new Set<string>();
-    for (const param of member.parameters) {
-      if (!ts.isIdentifier(param.name) || param.initializer || param.dotDotDotToken) return false;
-      parameters.add(param.name.text);
-    }
-    const needsEnvironment = (child: ts.Node): boolean =>
-      ts.isFunctionLike(child) ||
-      ts.isClassLike(child) ||
-      ts.isPrivateIdentifier(child) ||
-      child.kind === ts.SyntaxKind.SuperKeyword ||
-      (ts.isIdentifier(child) && !isNonReferenceName(child) && !parameters.has(child.text)) ||
-      (ts.forEachChild(child, needsEnvironment) ?? false);
-    return !needsEnvironment(member.body);
-  });
-}
-
 function misplaced(node: ts.ClassLikeDeclaration, identity: IrPlanningIdentityContext): string | undefined {
   if (ts.isClassDeclaration(node))
     return ts.isSourceFile(node.parent) ? undefined : "declared inside a block or function";
   const owner = ts.findAncestor(node.parent, (ancestor) => ts.isFunctionLike(ancestor) || ts.isClassLike(ancestor));
   if (!owner) return;
-  const unit = identity.unitIdByDeclaration.get(owner);
-  return unit && identity.terminalByUnitId.has(unit) && selfContainedClass(node, identity)
-    ? undefined
-    : "defined inside a function or class";
+  // The enclosing function can itself be a closure. Only the methods need
+  // independent signatures. Verify the inventory before asking for a trampoline.
+  if (
+    ts.isFunctionLike(owner) &&
+    selfContainedClass(node) &&
+    node.members.every((member) => {
+      const unit = identity.unitIdByDeclaration.get(member);
+      return unit !== undefined && identity.terminalByUnitId.has(unit);
+    })
+  )
+    return;
+  return "defined inside a function or class";
 }
 
 /** A member the value path does not define yet; a TypeScript signature or index signature defines nothing. */
@@ -344,12 +327,9 @@ function derivedConstructorRefusal(member: ClassMemberDeclaration): string | und
   return undefined;
 }
 
-/** The realm's `Object`: the one built-in heritage whose [[Construct]] for a derived new.target is the new object. */
-const OBJECT_HERITAGE = "Object";
-
 /**
  * (#8167) A heritage the class value does not take: one that makes a function (the inventory owns it by the class),
- * a realm built-in other than `Object` (its instances are no ordinary objects), and a program that reads `new.target`,
+ * (#8441) a realm global whose object `super(…)` does not make, and a program that reads `new.target`,
  * which a parent's [[Construct]] would answer as itself (the construct record names the callee alone). `undefined`
  * and any other non-constructor is ClassDefinitionEvaluation's TypeError at run time.
  */
@@ -363,7 +343,8 @@ function heritageRefusal(
   if (anyNode(heritage, (child) => ts.isFunctionLike(child) || ts.isClassLike(child)))
     return "has a heritage that makes a function, which no unit lifts (#8167)";
   if (heritage.kind === ts.SyntaxKind.NullKeyword) return undefined;
-  if (ts.isIdentifier(heritage) && heritage.text !== OBJECT_HERITAGE) {
+  const ctor = ts.isIdentifier(heritage) ? realmConstructorId(heritage.text) : undefined;
+  if (ts.isIdentifier(heritage) && !(ctor && isHeritageConstructor(ctor))) {
     const declarations = checker.getSymbolAtLocation(heritage)?.declarations ?? [];
     if (declarations.length > 0 && declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile))
       return `extends the realm global \`${heritage.text}\`, whose instances the Prepared path does not make (#8167)`;

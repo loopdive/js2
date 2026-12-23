@@ -14,17 +14,20 @@
  * When Object escapes and every static call reads the current method, the realm can allow ordinary writes.
  * Calls through a saved function value still dispatch by its intrinsic identity.
  */
-import { materializesStableArguments } from "../analysis/ast-scope.js";
+import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
 import { isSyncGeneratorFunction } from "../async/generator-selection.js";
 import {
   isNonReferenceName,
+  isPlainAssignmentTarget,
   occurrenceIsWriteTarget,
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
+import { computedReadKey } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import {
   holdsRegExpExec,
@@ -50,10 +53,12 @@ import {
   NATIVE_STRING_METHOD_NAMES,
   WRAPPER_OF_PRIMITIVE,
   isFamilyPrimitive,
+  isHeritageConstructor,
   realmConstructorId,
   realmObjectOf,
   familiesOfMethodValue,
   type FamilyPrimitive,
+  type HeritageConstructor,
   type RealmFamily,
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
@@ -62,10 +67,12 @@ import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/int
 import {
   OBJECT_STATIC_NAMES,
   isNativeNumberDecimalFormatMethod,
+  isStringHtmlMethod,
   REGEXP_EXEC_METHOD,
   STRING_MATCH_METHOD,
   STRING_FROM_CHAR_CODE,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { copiesDataProperties } from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
@@ -77,10 +84,7 @@ import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
   parseRegExpLiteralText(text).flags.includes("d") ? ["indices"] : [];
 
-/**
- * `node` spells a member the source calls or defines at that site, so reads no value there: the `m` of `x.m(…)`, of
- * `{ m: v }` or of `x.m = v`.
- */
+/** A direct member call or definition does not take the method as a value. */
 const isCalledOrDefinedMember = (node: ts.Node): boolean => {
   const access = node.parent;
   if (ts.isPropertyAssignment(access) || ts.isMethodDeclaration(access)) return access.name === node;
@@ -93,11 +97,39 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
 };
 
 /**
+ * A function name takes no method value. Keep the existing spelling-based
+ * reservation when a computed or reflective read can recover the same method.
+ * Defer the decision until all files and their realm families are known.
+ */
+function methodValueSurvey() {
+  const reads = new Set<string>();
+  const bindings = new Set<string>();
+  let reflective = false;
+  return {
+    note(node: ts.Identifier | ts.StringLiteralLike) {
+      const { text, parent } = node;
+      reflective ||= text === "Reflect" || text === DESCRIPTOR_READ || text === "getOwnPropertyDescriptors";
+      if (!VALUE_BUILTIN_NAMES.has(text) || isCalledOrDefinedMember(node)) return;
+      if ((ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent)) && parent.name === node)
+        bindings.add(text);
+      else reads.add(text);
+    },
+    reserve(values: Set<string>, families: ReadonlySet<RealmFamily>, indirect: boolean) {
+      if (indirect || reflective) for (const name of bindings) reads.add(name);
+      for (const name of reads) {
+        const owners = familiesOfMethodValue(name);
+        if (owners.length === 0 || owners.some((family) => families.has(family))) values.add(name);
+      }
+    },
+  };
+}
+
+/**
  * How a read of a wrapper constructor obtains a wrapper of it: (#7561) `new X(…)` and `X.prototype` do; (#8142) so
  * does `X` read as a value (`[].map(String)`), which is also called or constructed through that value.
  */
 function wrapperUse(node: ts.Identifier, member: string | undefined): "value" | "wrapper" | undefined {
-  if (!isInertIntrinsicUse(node)) return "value";
+  if (!isInertIntrinsicUse(node) || BUILTIN_RUNG_NAMES.call.some((name) => name === member)) return "value";
   const access = node.parent;
   return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "wrapper" : undefined;
 }
@@ -106,14 +138,21 @@ function wrapperUse(node: ts.Identifier, member: string | undefined): "value" | 
 const constructorFamily = (callee: ts.Expression): RealmFamily | undefined =>
   ts.isIdentifier(callee) ? realmConstructorId(callee.text)?.family : undefined;
 
+/** The constructor whose object `node` may make from an argument: a `new`'s, (#8441) or a class heritage's by `super`. */
+function argumentConstructor(node: ts.Node): ts.Expression | undefined {
+  if (ts.isNewExpression(node)) return node.arguments?.length ? node.expression : undefined;
+  return ts.isClassLike(node) ? classHeritage(node) : undefined;
+}
+
 /**
  * (#8126) `node` may run GetIterator on a value it does not spell: a for-of, a spread, an array pattern, a `yield*`, or
  * a collection or TypedArray constructed from an argument.
  */
 const iteratesValue = (node: ts.Node): boolean => {
-  if (ts.isNewExpression(node)) {
-    const family = constructorFamily(node.expression);
-    return (family === "collection" || family === "typedArray") && (node.arguments?.length ?? 0) > 0;
+  const ctor = argumentConstructor(node);
+  if (ctor !== undefined) {
+    const family = constructorFamily(ctor);
+    return family === "collection" || family === "typedArray";
   }
   return (
     ts.isForOfStatement(node) ||
@@ -165,11 +204,37 @@ function iteratesStringAt(node: ts.Node, stringTyped: (node: ts.Expression) => b
   return operand !== undefined && stringTyped(operand);
 }
 
+/**
+ * (#8588) An Annex B HTML method name or `toExponential` is common as a plain key: the member `name` names, written
+ * plainly or resolved by the checker to the program's own property (`declaresMember`), is no String or Number method.
+ */
+function namesOwnKey(
+  name: ts.MemberName | ts.StringLiteralLike,
+  declaresMember: ProgramLane["declaresMember"],
+): boolean {
+  const access = name.parent;
+  return (
+    (isStringHtmlMethod(name.text) || name.text === "toExponential") &&
+    ((ts.isPropertyAccessExpression(access) && access.name === name) ||
+      (ts.isElementAccessExpression(access) && access.argumentExpression === name)) &&
+    (isPlainAssignmentTarget(access) || declaresMember?.(name) === true)
+  );
+}
+
+/** The key `access` names: its property name, or its string literal element key. */
+function memberKeyOf(
+  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+): ts.MemberName | ts.StringLiteralLike | undefined {
+  if (ts.isPropertyAccessExpression(access)) return access.name;
+  return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression : undefined;
+}
+
 /** What `programObjects` reads of the program's lane, each documented there. */
 interface ProgramLane {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
+  readonly declaresMember?: (name: ts.Node) => boolean;
 }
 
 /** (#8139) A `yield*` of a sync generator. */
@@ -196,6 +261,21 @@ function readsDescriptor(
   );
 }
 
+/** Whether `read` names a member of Reflect that `reaches` holds for, or reads Reflect as a value, which may reach any. */
+const mayReadReflect = (
+  read: { readonly object?: RealmObject; readonly member?: string } | undefined,
+  reaches: (member: string) => boolean,
+): boolean => read?.object?.family === "reflect" && (read.member === undefined || reaches(read.member));
+
+/**
+ * (#7579) An array literal makes an array, as `Array(…)` does, and (#8383) a rest parameter; (#8334) an object spread or
+ * an object rest element lists its source's own keys in one.
+ */
+const makesArray = (node: ts.Node): boolean =>
+  ts.isArrayLiteralExpression(node) ||
+  (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
+  copiesDataProperties(node);
+
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
@@ -203,8 +283,10 @@ function readsDescriptor(
  * object the source spells nowhere, so either one admits the object kind too. `readsScriptProperty`: (#7372 slice 3)
  * a bare name is a property of the global object (`script-var-properties.ts`), so the program reaches that object.
  * `lane.codeStrictness`: the program's code strictness. `lane.generatorObjects`: (#8038) a generator object is a realm
- * object (the native lane's frames), so a sync generator holds the generator family. `lane.stringTyped`: (#8129) whether
- * the checker types a value as a string (a String object too), which a String iterator iterates.
+ * object (the native lane's frames), so a sync generator holds its own family and the parent of its constructor,
+ * %Function%. `lane.stringTyped`: (#8129) whether
+ * the checker types a value as a string (a String object too), which a String iterator iterates. `lane.declaresMember`:
+ * (#8588) whether the checker resolves a member name to a property only the program declares.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
@@ -213,7 +295,7 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  { codeStrictness, generatorObjects = false, stringTyped = () => false }: ProgramLane = {},
+  { codeStrictness, generatorObjects = false, stringTyped = () => false, declaresMember }: ProgramLane = {},
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -221,9 +303,11 @@ export function programObjects(
   let iteratorKey = false;
   let delegatesYield = false;
   let derivedClasses = false;
+  const builtinHeritages = new Set<HeritageConstructor>();
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
-  const gatedMethodValues = new Map<string, readonly RealmFamily[]>();
+  const methods = methodValueSurvey();
+  let computedRead = false;
   let globalObject = false;
   let argumentsObjects = false;
   const familyPrototypes = new Set<FamilyPrimitive>();
@@ -235,10 +319,12 @@ export function programObjects(
   const realmObjects = new Set<RealmObject>();
   let parsesJson = false;
   let reflectLists = false;
+  let listsOwnKeys = false;
   let readsDescriptors = false;
   let mathOwnProperties = false;
   let foldsObjectStatic = false;
   let readsObjectValue = false;
+  let withEnvironment = false;
   const memberNames = new Set<string>();
   let namesArrayIterationKind = false;
   let namesIterableCollection = false;
@@ -248,6 +334,7 @@ export function programObjects(
   let namesFromCharCode = false;
   let valueOfPresenceKeys: Set<ts.Node> | undefined;
   let callsStringMethods = false;
+  let readsNumberFormat = false;
   const realmFamilies = new Set<RealmFamily>();
   const wrappers = new Set<NativeWrapperConstructor>();
   // (#7354 G1) The realm constructor or (#7709) plain object `node` reads as the unchanged global (`identifier-read.ts`
@@ -268,18 +355,6 @@ export function programObjects(
   // `receiver` is the unchanged global `Object`: a member read off it is a static of the constructor.
   const isObjectConstructor = (receiver: ts.Expression): boolean =>
     ts.isIdentifier(receiver) && receiver.text === "Object" && globals.isPristineGlobal(receiver);
-  // (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
-  const objectWraps = (node: ts.Identifier): readonly NativeWrapperConstructor[] => {
-    const site = node.parent;
-    if (!(ts.isCallExpression(site) || ts.isNewExpression(site)) || site.expression !== node) return [];
-    const [argument] = site.arguments ?? [];
-    if (argument === undefined) return [];
-    if (ts.isStringLiteralLike(argument)) return [WRAPPER_OF_PRIMITIVE.string];
-    if (ts.isNumericLiteral(argument)) return [WRAPPER_OF_PRIMITIVE.number];
-    if (argument.kind === ts.SyntaxKind.TrueKeyword || argument.kind === ts.SyntaxKind.FalseKeyword)
-      return [WRAPPER_OF_PRIMITIVE.boolean];
-    return Object.values(WRAPPER_OF_PRIMITIVE);
-  };
   // (#7557) The `toString` and the `call` of the object tag the front end folds (`objectTagCallReceiver`) name no
   // member the program reads: the fold answers the tag.
   const isFoldedTagName = (node: ts.Node): boolean => {
@@ -293,15 +368,20 @@ export function programObjects(
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
   const staticValues = new Set<string>();
   const visit = (node: ts.Node): void => {
+    computedRead ||= computedReadKey(node) !== undefined;
     argumentsObjects ||= materializesStableArguments(
       node,
-      (ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && codeStrictness?.(node) !== undefined,
+      hasArgumentsFrame(node) && codeStrictness?.(node) !== undefined,
     );
-    callsStringMethods ||= ts.isPropertyAccessExpression(node) && NATIVE_STRING_METHOD_NAMES.has(node.name.text);
+    callsStringMethods ||=
+      ts.isPropertyAccessExpression(node) &&
+      NATIVE_STRING_METHOD_NAMES.has(node.name.text) &&
+      !namesOwnKey(node.name, declaresMember);
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
     namesIterableCollection ||= COLLECTION_ITERATOR_KINDS.some((name) => name === ctor?.name);
+    withEnvironment ||= ts.isWithStatement(node);
     iterates ||= iteratesValue(node);
     iteratesString ||= iteratesStringAt(node, stringTyped);
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword) {
@@ -323,14 +403,16 @@ export function programObjects(
       read?.object?.family === "json" &&
       (read.member === undefined || read.member === "parse") &&
       !ts.isTypeOfExpression(outermostParenthesized(node).parent);
+    // (#8316) Spread uses the iterator protocol and the caller's list reader on a private array.
+    const spreadCall = ts.isCallExpression(node) && node.arguments.some(ts.isSpreadElement);
+    if (spreadCall) realmFamilies.add("array");
+    iteratorKey ||= spreadCall;
+    reflectLists ||= spreadCall;
     // (#7979) Reflect.apply and Reflect.construct read their argument list through the built-in caller; a Reflect read
     // as a value may reach either.
-    reflectLists ||=
-      read?.object?.family === "reflect" &&
-      (read.member === undefined || read.member === "apply" || read.member === "construct");
-    // (#8005) Reflect.ownKeys answers a realm array.
-    if (read?.object?.family === "reflect" && (read.member === undefined || ownKeyListOf("Reflect", read.member)))
-      realmFamilies.add("array");
+    reflectLists ||= mayReadReflect(read, (member) => member === "apply" || member === "construct");
+    // (#8005) Reflect.ownKeys answers a realm array, (#8547) which holds a built-in's well-known symbols as values.
+    listsOwnKeys ||= mayReadReflect(read, (member) => ownKeyListOf("Reflect", member) !== undefined);
     if (read?.object !== undefined) {
       realmObjects.add(read.object);
       // A reference to the pristine singleton needs its ordinary shape when it escapes, a different
@@ -338,12 +420,13 @@ export function programObjects(
       if (read.object.family === "math")
         mathOwnProperties ||= read.member !== "pow" || occurrenceIsWriteTarget(node.parent);
     }
-    // (#7579) An array literal makes an array, as `Array(…)` does.
-    if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
-    if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator");
+    if (makesArray(node)) realmFamilies.add("array");
+    if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
-    derivedClasses ||=
-      ts.isClassLike(node) && ![undefined, ts.SyntaxKind.NullKeyword].includes(classHeritage(node)?.kind);
+    const heritage = ts.isClassLike(node) ? classHeritage(node) : undefined;
+    derivedClasses ||= heritage !== undefined && heritage.kind !== ts.SyntaxKind.NullKeyword;
+    const builtinHeritage = heritage && ts.isIdentifier(heritage) ? realmRead(heritage)?.ctor : undefined;
+    if (builtinHeritage && isHeritageConstructor(builtinHeritage)) builtinHeritages.add(builtinHeritage);
     if (ts.isRegularExpressionLiteral(node)) {
       realmFamilies.add("regexp");
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
@@ -369,7 +452,7 @@ export function programObjects(
       objectStatic !== undefined;
     if (ownKeyListOf("Object", objectStatic) !== undefined) realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
-    createsFromPrototype ||= objectStatic === "create";
+    createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     functions ||=
       ts.isFunctionExpression(node) ||
@@ -393,41 +476,35 @@ export function programObjects(
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
       (ts.isIdentifier(node) && readsScriptProperty(node));
     const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
-    const member =
-      memberRead === undefined
-        ? undefined
-        : ts.isPropertyAccessExpression(memberRead)
-          ? memberRead.name.text
-          : ts.isStringLiteralLike(memberRead.argumentExpression)
-            ? memberRead.argumentExpression.text
-            : undefined;
-    if (memberRead !== undefined && member !== undefined) {
+    const memberKey = memberRead && memberKeyOf(memberRead);
+    if (memberRead !== undefined && memberKey !== undefined) {
+      const member = memberKey.text;
       memberNames.add(member);
+      readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, declaresMember);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||=
         ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(memberRead.expression);
     }
-    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
+    if (
+      (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
+      !isFoldedTagName(node) &&
+      !namesOwnKey(node, declaresMember)
+    ) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
+      if (node.text === "split") realmFamilies.add("array"); // (#8500) its answer
       namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
-      if (VALUE_BUILTIN_NAMES.has(node.text) && !valueOfPresenceKeys?.has(node) && !isCalledOrDefinedMember(node)) {
-        const families = familiesOfMethodValue(node.text);
-        if (families.length === 0) methodValues.add(node.text);
-        else gatedMethodValues.set(node.text, families);
-      }
+      if (!valueOfPresenceKeys?.has(node)) methods.note(node);
     }
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  // A program that names `Symbol` without holding the realm's refuses ToPrimitive of an object, which a detached
-  // concat's body needs. A read of the property alone still returns the builtin.
-  if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
+  if (listsOwnKeys) realmFamilies.add("array").add("symbol");
   if (mathOwnProperties) realmFamilies.add("math");
-  // TypedArrays hold their buffer (#7978) and share Array.prototype.toString (#8187).
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
+  if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists
   // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its
   // @@iterator, which is their `values` read as a value.
   if ((namesArrayIterationKind || iteratorKey) && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {
@@ -452,13 +529,18 @@ export function programObjects(
     functions = true;
     present = true;
   }
-  // (#7709, #7933) A method name of a realm plain object or a keyed collection reads that method only where the
-  // program holds its family (`var log`).
-  for (const [name, families] of gatedMethodValues)
-    if (families.some((family) => realmFamilies.has(family))) methodValues.add(name);
+  // (#8249) A with call resolves the callee as a value. Object.prototype.constructor
+  // can also yield Object without an explicit escape of the global identifier.
+  if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
+    methodValues.add("Object");
+  methods.reserve(methodValues, realmFamilies, computedRead || withEnvironment);
+  // A program that names `Symbol` without holding the realm's refuses ToPrimitive of an object, which a detached
+  // concat's body needs. A read of the property alone still returns the builtin.
+  if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
   if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
-  if (methodValues.has("valueOf") && realmFamilies.has("object"))
+  // Indirect Object(value) takes an arbitrary primitive too.
+  if ((methodValues.has("valueOf") || methodValues.has("Object")) && realmFamilies.has("object"))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
@@ -477,17 +559,19 @@ export function programObjects(
     realmFamilies.add("wrapper");
   }
   // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
-  if ([...memberNames].some(isNativeNumberDecimalFormatMethod)) {
+  if (readsNumberFormat) {
     wrappers.add("Number");
     realmFamilies.add("wrapper");
   }
   return {
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(reflectLists ? { reflectLists: true as const } : {}),
+    ...(listsOwnKeys ? { listsOwnKeys: true as const } : {}),
     ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) ? { readsDescriptors: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
+    ...(builtinHeritages.size > 0 ? { builtinHeritages } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,
@@ -520,6 +604,11 @@ function reserveArrayWrappers(
     realmFamilies.add("wrapper");
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   }
+  // (#8590) %TypedArray%.prototype.toLocaleString performs GetV on each Number element.
+  if (realmFamilies.has("typedArray") && memberNames.has(BUILTIN_RUNG_NAMES.localeString)) {
+    realmFamilies.add("wrapper");
+    wrappers.add(WRAPPER_OF_PRIMITIVE.number);
+  }
   // A borrowed array method boxes Boolean and Number receivers, which can escape through an inherited length accessor.
   // (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value, though no
   // call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan lacks. The
@@ -530,4 +619,17 @@ function reserveArrayWrappers(
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
     if (methodValues.has("concat")) wrappers.add(WRAPPER_OF_PRIMITIVE.string);
   }
+}
+
+// (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
+function objectWraps(node: ts.Identifier): readonly NativeWrapperConstructor[] {
+  const site = node.parent;
+  if (!(ts.isCallExpression(site) || ts.isNewExpression(site)) || site.expression !== node) return [];
+  const [argument] = site.arguments ?? [];
+  if (argument === undefined) return [];
+  if (ts.isStringLiteralLike(argument)) return [WRAPPER_OF_PRIMITIVE.string];
+  if (ts.isNumericLiteral(argument)) return [WRAPPER_OF_PRIMITIVE.number];
+  if (argument.kind === ts.SyntaxKind.TrueKeyword || argument.kind === ts.SyntaxKind.FalseKeyword)
+    return [WRAPPER_OF_PRIMITIVE.boolean];
+  return Object.values(WRAPPER_OF_PRIMITIVE);
 }

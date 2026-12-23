@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "./ts-api.js";
 import { bundleArtifactHash } from "./bundle-manifest.js";
+import { lowerToLinearMemory } from "./backend/linear/module-lowering.js";
 import { finalizeInternalGcProgram } from "./backend/wasmgc/program/internal-gc-carriers.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
@@ -1414,6 +1415,8 @@ function finalizePipelineModule(
         mod,
         request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(baseline)) },
       );
+    } else if (input.preparedStartup && targetProfile.backend === "linear") {
+      encodingModule = lowerToLinearMemory(mod);
     }
     if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));

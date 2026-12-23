@@ -26,13 +26,11 @@ import {
   iteratorPrototypeId,
   type RealmFamily,
   REALM_OBJECT_ROWS,
-  WRAPPER_DATA,
-  WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
 import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import { INTL_SERVICES, intlServicePath } from "../../shared/contracts/intl-services.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { realmCall, wrapperKindChain } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import {
   OBJECT_TAG,
@@ -42,8 +40,8 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { CARRIER, STRING } from "./dynamic-value-types.js";
-import { unlessSymbolProtocol } from "./dynamic-symbol.js";
+import { STRING } from "./dynamic-value-types.js";
+import { readSymbolProperty, unlessSymbolProtocol, wellKnownSymbol } from "./dynamic-symbol.js";
 
 /**
  * The builtinTag of each realm brand that has one (§20.1.3.6 steps 5-13); (#7932) a buffer's tag is its prototype's
@@ -87,8 +85,8 @@ export function objectTagOf(
       if (kind === "object" && namesUnheldSymbol(program.objects))
         gap("Object.prototype.toString of an object in a program that names 'Symbol'");
       if (kind === "object") return objectTag(b, program, instr, value, r);
-      return kind === "function" && holdsFamily(program, "generator")
-        ? functionTag(b, instr, value, r)
+      return kind === "function"
+        ? functionTag(b, program, instr, value, r)
         : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)];
     },
     kinds,
@@ -96,20 +94,46 @@ export function objectTagOf(
 }
 
 /**
- * (#8038) A function's tag where the program holds generator functions: (#8130) a generator function's is its
- * [[Prototype]]'s, %GeneratorFunction.prototype%'s @@toStringTag, unless (#7934) the program can redefine that (the
- * run-time abort); every other function has none.
+ * Steps 15-17 where the program can name the key: Get(`value`, @@toStringTag), read once with `value` as the receiver,
+ * is the tag where it is a String; else the `builtin` one is.
  */
-function functionTag(b: ChainBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
+const liveTag =
+  (b: ChainBuilders, instr: IrInstr, value: IrValueId, builtin: Arm): Arm =>
+  (r) => {
+    const [key, tag, string, text] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+    return [
+      ...wellKnownSymbol(b, "toStringTag", key),
+      ...readSymbolProperty(b, instr, value, key, ["string"], tag, string),
+      b.branch(
+        string,
+        (t) => [b.intrinsic(instr, "js.value.as_string", [tag], text), ...b.framed("[object ", text, "]", t)],
+        builtin,
+        r,
+        STRING,
+      ),
+    ];
+  };
+
+/**
+ * A function's tag: (#8350) its live @@toStringTag where the program can name the key; else (#8038, #8130) a generator
+ * function's is its [[Prototype]]'s, %GeneratorFunction.prototype%'s, and every other function has none.
+ */
+function functionTag(
+  b: ChainBuilders,
+  program: LegalizationProgram,
+  instr: IrInstr,
+  value: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const plain: Arm = (r) => [b.text(`[object ${OBJECT_TAG.function}]`, r)];
+  if (b.admitted.includes("symbol")) return liveTag(b, instr, value, plain)(result);
+  if (!holdsFamily(program, "generator")) return plain(result);
   const [prototype, generatorFunctionPrototype, generator] = [b.fresh(), b.fresh(), b.fresh()];
-  const generatorTag: Arm = b.admitted.includes("symbol")
-    ? (r) => b.abortText(instr, "Object.prototype.toString of a generator function in a program that names 'Symbol'", r)
-    : (r) => [b.text("[object GeneratorFunction]", r)];
   return [
     realmCall("js.object.get-prototype-of", [value], prototype),
     ...b.realmIntrinsic(GENERATOR_FUNCTION_PROTOTYPE_ID, generatorFunctionPrototype),
     b.intrinsic(instr, "js.value.strict_eq", [prototype, generatorFunctionPrototype], generator),
-    b.branch(generator, generatorTag, (r) => [b.text(`[object ${OBJECT_TAG.function}]`, r)], result),
+    b.branch(generator, (r) => [b.text("[object GeneratorFunction]", r)], plain, result),
   ];
 }
 
@@ -147,9 +171,10 @@ function objectTag(
       });
   // (#7933) §24.1.3.13 and its siblings, (#7932) §25.1.6.7 and §25.3.4.25, (#8040) §27.2.5.5, (#8136) ECMA-402
   // §10.3.2 and its siblings: a collection, buffer, Promise or Intl service prototype's own @@toStringTag.
+  const symbols = b.admitted.includes("symbol");
   const prototypeTagged = [
-    ...(holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
-    ...(holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
+    ...(!symbols && holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
+    ...(!symbols && holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
     ...(holdsFamily(program, "promise") ? ["Promise"] : []),
     ...(holdsFamily(program, "intl") ? INTL_SERVICES.map(({ name }) => intlServicePath(name)) : []),
   ];
@@ -176,6 +201,7 @@ function objectTag(
     b.admitted.includes("symbol")
       ? (r) => unlessSymbolProtocol(b, instr, value, "toStringTag", answer, r, STRING, (s) => [b.text("", s)])
       : answer;
+  const ordinary = unlessTagged((r) => ownTag(b, program, instr, value, r));
   return tagged.reduceRight(
     (otherwise, { id, inherited, answer }) =>
       (r) => {
@@ -195,7 +221,11 @@ function objectTag(
           b.branch(same, answer, heir, r),
         ];
       },
-    unlessTagged((r) => ownTag(b, program, instr, value, r)),
+    // A collection, buffer or TypedArray tag is a configurable property, not a brand: read it on the receiver.
+    symbols &&
+      (holdsFamily(program, "buffer") || holdsFamily(program, "collection") || holdsFamily(program, "typedArray"))
+      ? liveTag(b, instr, value, (r) => ownTag(b, program, instr, value, r))
+      : ordinary,
   )(result);
 }
 
@@ -219,7 +249,7 @@ function ownTag(
     (s) => [b.text(`[object ${BRAND_TAG[brand]}]`, s)],
   ]);
   // (#7978) §23.2.3.38: %TypedArray.prototype%'s @@toStringTag getter answers a TypedArray's [[TypedArrayName]].
-  if (holdsFamily(program, "typedArray"))
+  if (!b.admitted.includes("symbol") && holdsFamily(program, "typedArray"))
     tagged.push([
       REALM_BRAND.typedArray,
       (s) => {
@@ -242,17 +272,11 @@ function ownTag(
     (r: IrValueId): IrInstr[] => [b.text(`[object ${OBJECT_TAG.object}]`, r)],
   );
   if (program.objects.wrappers.size === 0) return plain(result);
-  const [absent, data] = [b.fresh(), b.fresh()];
-  const slots = b.admitted.filter((kind) => kind === "undefined" || kind in WRAPPER_OF_PRIMITIVE);
-  return [
-    { kind: "const", value: { kind: "null", ty: CARRIER }, result: absent, resultType: CARRIER },
-    ...b.selectorCall("js.object.wrapper-data", [value, absent], WRAPPER_DATA.slot, data),
-    ...b.kindChain(
-      instr,
-      data,
-      result,
-      (kind, r) => (kind === "undefined" ? plain(r) : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)]),
-      slots,
-    ),
-  ];
+  return wrapperKindChain(
+    b,
+    instr,
+    value,
+    (kind, _data, r) => (kind === "undefined" ? plain(r) : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)]),
+    result,
+  );
 }

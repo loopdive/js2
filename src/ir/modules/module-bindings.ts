@@ -4,7 +4,7 @@
 // selector and AST→IR builder. This module is deliberately leaf-shaped so the
 // fallback gate can import it without pulling in codegen/index.ts.
 
-import { isJsPropertyDeclarationTarget, stripParens } from "../../shared/binding-writes.js";
+import { updatedIdentifier, isJsPropertyDeclarationTarget, stripParens } from "../../shared/binding-writes.js";
 import { isExternalDeclaredClass, typeHasBigIntMember } from "../../checker/type-mapper.js";
 import { checkerOracleOf, type TypeOracle, type UndefinedRead } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
@@ -1520,11 +1520,8 @@ function sameFileExternFactoryCallIsProven(
         }
       }
       if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
-        if (
-          (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&
-          ts.isIdentifier(node.operand) &&
-          isReturnedBinding(node.operand)
-        ) {
+        const target = updatedIdentifier(node);
+        if (target && isReturnedBinding(target)) {
           bindingMayChange = true;
           return;
         }
@@ -2418,7 +2415,9 @@ export function makeIrLegacyModuleBindingResolver(
     // (#7132) A script var whose actual sole legacy home is dynamic already
     // shares the IR dynamic carrier. Keep the general heterogeneous refusal
     // for every other home; do not infer storage from the checker type alone.
+    // (#8466) A write to a `const` stores nothing, but widens the slot the ordinary pipeline shares with legacy.
     if (
+      (mutable || !options.lexicalHome) &&
       scriptVarHomeOf(declaration, options) !== "dynamic" &&
       heterogeneousAssignmentRetypesModuleBinding(options.oracle ?? checker, declaration)
     ) {
@@ -2443,6 +2442,8 @@ export function makeIrLegacyModuleBindingResolver(
       (home === "dynamic" || (options.numberStorage === "f64" && updateRetypesModuleBinding(checker, declaration))
         ? ({ kind: "dynamic" } as const)
         : (scalarKind(declaredType, options) ?? scriptVarReferenceKind(home, declaration, declaredType, checker)));
+    // A Prepared lexical home can override a scalar inferred from the library signature.
+    if (valueKind && lexical && ownsDynamicHome(lexical, options)) valueKind = { kind: "dynamic" };
     if (!valueKind && lexical && options.allowHostExterns === true) {
       const className = externClassNameForType(declaredType, checker, options);
       if (className) {

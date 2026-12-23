@@ -1141,7 +1141,7 @@ function lowerParamType(
     const needsDynamicObjectCarrier = implicitAnyParamNeedsDynamicObjectCarrier(param, stmt);
     // (#3471) Call-site inference first; body-usage fallback ONLY for a
     // genuinely-uncalled function (see inferImplicitAnyParamType).
-    const inferred = inferImplicitAnyParamType(ctx, funcName, index, sourceFile, stmt);
+    const inferred = inferImplicitAnyParamType(ctx, funcName, param, sourceFile, stmt);
     if (inferred) {
       const inferredTypeIdx = inferred.kind === "ref" || inferred.kind === "ref_null" ? inferred.typeIdx : undefined;
       const inferredStructName =

@@ -35,6 +35,8 @@ import {
 export { createDerivedIrUnitId, createIrBindingId } from "./identity-values.js";
 import type { CompilerSourceOrigin } from "../position-map.js";
 import {
+  promoteClassMember,
+  liftClassMethods,
   boundedPreparedNestedOrdinaryClassBindingName,
   isBoundedPreparedNestedFieldCallInitializer,
   isBoundedPreparedNestedOrdinaryClass,
@@ -1054,6 +1056,13 @@ class SourceInventoryBuilder {
     const directNestedClass =
       !topLevelDeclaration && inheritedTerminalOwnerId !== null && lexicalOwnerId === inheritedTerminalOwnerId;
     const fieldCallInventoryCandidate = directNestedClass && isNestedOrdinaryClassFieldCallInventoryCandidate(node);
+    const liftMethods = liftClassMethods(
+      node,
+      directNestedClass,
+      inheritedTerminalOwnerId !== null,
+      this.options.nestedClassMemberUnits,
+      fieldCallInventoryCandidate,
+    );
     const fieldCallTerminalMembers: IrNestedClassFieldCallTerminalCandidate[] = [];
     const deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[] = [];
     const definitionExpressions = classDefinitionExpressions(node).map((entry) => entry.expression);
@@ -1140,16 +1149,7 @@ class SourceInventoryBuilder {
       // ("no consistent exact class-implicit-constructor inventory owner").
       const staticCtorMethod = isStatic && ts.isConstructorDeclaration(functionalMember);
       if (ts.isConstructorDeclaration(functionalMember) && !staticCtorMethod) hasExecutableConstructor = true;
-      const promoteNestedAccessor =
-        directNestedClass &&
-        (ts.isGetAccessorDeclaration(functionalMember) || ts.isSetAccessorDeclaration(functionalMember));
-      const promoteNestedOrdinary =
-        directNestedClass &&
-        (this.options.nestedClassMemberUnits ||
-          isBoundedPreparedNestedOrdinaryClass(node) ||
-          fieldCallInventoryCandidate) &&
-        (ts.isConstructorDeclaration(functionalMember) || ts.isMethodDeclaration(functionalMember));
-      const promoteNestedMember = promoteNestedAccessor || promoteNestedOrdinary;
+      const promoteNestedMember = promoteClassMember(functionalMember, directNestedClass, liftMethods);
 
       const unit =
         topLevelDeclaration || promoteNestedMember

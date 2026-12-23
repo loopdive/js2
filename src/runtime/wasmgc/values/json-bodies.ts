@@ -19,10 +19,12 @@
  *   of a valid high+low pair through verbatim
  * - copy all other code units verbatim
  */
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { counterLoopInstrs } from "./emit-idioms.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
+import { C_LC_A, hexDigitCodeUnit } from "./string-number-grammar.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
-import { nativeStringBoundsInstrs } from "./string-layouts.js";
+import { nativeStringBoundsInstrs, type NativeStringLayout } from "./string-layouts.js";
 
 /** Module resources the body reads. */
 export interface JsonBodyBindings {
@@ -55,8 +57,6 @@ const C_LC_N = 110; // 'n'
 const C_LC_F = 102; // 'f'
 const C_LC_R = 114; // 'r'
 const C_LC_U = 117; // 'u'
-const C_ZERO = 48; // '0'
-const C_LC_A_MINUS_10 = 87; // 'a' - 10  (for hex digit a-f)
 // UTF-16 surrogate ranges (well-formed JSON.stringify, ES2019 §25.5.4.3):
 // a lone surrogate code unit must be escaped as \uXXXX; a valid high+low pair
 // is copied through verbatim (the astral code point).
@@ -75,13 +75,12 @@ const L_END = 3;
 const L_I = 4;
 const L_C = 5;
 // shared by the sizing and fill passes:
-//  6 outLen  7 out  8 w  9 off  10 nib  11 nb
+//  6 outLen  7 out  8 w  9 off  10 nb
 const L_OUTLEN = 6;
 const L_OUT = 7;
 const L_W = 8;
 const L_OFF = 9;
-const L_NIB = 10;
-const L_NB = 11;
+const L_NB = 10;
 
 // c = data[i]
 function readCodeUnit(d: number): Instr[] {
@@ -105,7 +104,7 @@ function cEq(code: number): Instr[] {
 function flatStringPreamble(b: JsonBodyBindings): Instr[] {
   const strTypeIdx = b.nativeStrTypeIdx;
   return [
-    ...flattenStringParam(b.anyStrTypeIdx, b.flattenHandle),
+    ...neutralToGc(flattenStringParam(b.anyStrTypeIdx, b.flattenHandle)),
     { op: "ref.cast", typeIdx: strTypeIdx },
     { op: "local.set", index: L_FLAT },
     ...nativeStringBoundsInstrs(strTypeIdx, L_FLAT, L_DATA, L_OFF, L_END),
@@ -261,23 +260,19 @@ function qQuoteBuilders(d: number): {
   // short escape: backslash + letter
   const emitShort = (letter: number): Instr[] => [...putConst(C_BACKSLASH), ...putConst(letter)];
 
-  // Emit one hex digit for nibble `(c >> shift) & 0xf`, mapped '0'-'9'/'a'-'f'.
+  // Emit one hex digit for nibble `(c >> shift) & 0xf`, mapped '0'-'9'/'a'-'f' (§25.5.2.3 QuoteJSONString: lowercase).
   const emitHexNibble = (shift: number): Instr[] =>
-    put([
-      { op: "local.get", index: L_C },
-      ...(shift > 0 ? [{ op: "i32.const", value: shift } as Instr, { op: "i32.shr_u" } as Instr] : []),
-      { op: "i32.const", value: 0xf },
-      { op: "i32.and" },
-      { op: "local.tee", index: L_NIB },
-      { op: "i32.const", value: 10 },
-      { op: "i32.lt_s" },
-      {
-        op: "if",
-        blockType: { kind: "val", type: I32 },
-        then: [{ op: "local.get", index: L_NIB }, { op: "i32.const", value: C_ZERO }, { op: "i32.add" }],
-        else: [{ op: "local.get", index: L_NIB }, { op: "i32.const", value: C_LC_A_MINUS_10 }, { op: "i32.add" }],
-      },
-    ]);
+    put(
+      hexDigitCodeUnit(
+        [
+          { op: "local.get", index: L_C },
+          ...(shift > 0 ? [{ op: "i32.const", value: shift } as Instr, { op: "i32.shr_u" } as Instr] : []),
+          { op: "i32.const", value: 0xf },
+          { op: "i32.and" },
+        ],
+        C_LC_A,
+      ),
+    );
 
   // \uXXXX for control chars (U+0000–U+001F) and lone surrogates. All four hex
   // nibbles are emitted with the full 0-9/a-f mapping — for control chars the
@@ -449,9 +444,30 @@ export function buildJsonQuoteStringDefinition(b: JsonBodyBindings): JsonBodyDef
       { count: 1, type: { kind: "ref", typeIdx: strDataTypeIdx } }, // L_OUT
       { count: 1, type: I32 }, // L_W
       { count: 1, type: I32 }, // L_OFF
-      { count: 1, type: I32 }, // L_NIB
       { count: 1, type: I32 }, // L_NB
     ],
     body: [...flatStringPreamble(b), ...sizingLoop, ...allocOut, ...fillLoop, ...finalize],
+  };
+}
+
+/**
+ * (#8363) {@link buildJsonQuoteStringDefinition} as the realm's `js.object.json-quote` row: the locals named for the
+ * physical module's encoder, the native string converted to the contract's externref.
+ */
+export function buildJsonQuoteDefinition(
+  { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx }: NativeStringLayout,
+  flattenHandle: number,
+): { locals: LocalDef[]; body: Instr[] } {
+  const { locals, body } = buildJsonQuoteStringDefinition({
+    anyStrTypeIdx,
+    nativeStrTypeIdx,
+    nativeStrDataTypeIdx,
+    flattenHandle,
+  });
+  return {
+    locals: locals
+      .flatMap(({ count, type }) => Array.from({ length: count }, () => type))
+      .map((type, index) => ({ name: `quote${index}`, type })),
+    body: [...body, { op: "extern.convert_any" }],
   };
 }

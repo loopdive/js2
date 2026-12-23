@@ -3,7 +3,7 @@
 // #7934 — on the Prepared path a Symbol is a value of the dynamic carrier (§20.4): `Symbol(description)` makes one
 // with its own identity, the well-known ones are read off the realm's `Symbol`, `typeof` answers "symbol", a Symbol
 // is its own property key, an implicit conversion to a string or a number is the TypeError, and an object's protocol
-// property under a well-known symbol (which the realm does not honour) is the run-time abort. Each compile takes
+// property dispatches conversion or aborts for a protocol the realm does not honour. Each compile takes
 // seconds, so the sub-checks are batched. The programs pass Symbols where the lib's signatures admit none, so they
 // compile as the test262 runner compiles a script: without semantic diagnostics.
 import { afterEach, expect, it, vi } from "vitest";
@@ -111,15 +111,15 @@ var out = [
 );
 
 it(
-  "a protocol property the realm does not honour is the run-time abort, never the ordinary answer",
+  "honours @@toPrimitive and still refuses unsupported protocols",
   async () => {
     const unread = (name: string) => `an object's @@${name}, which the realm does not honour`;
-    await abortsAtRunTime(
+    await agreesWithNode(
       `var o = { valueOf: function () { return 1; } };
 o[Symbol.toPrimitive] = function () { return 2; };
-var n = o + 1;`,
+var out = String(o + 1);`,
+      true,
       runnerOptions(),
-      unread("toPrimitive"),
     );
     await abortsAtRunTime(
       `var H = {};
@@ -154,11 +154,11 @@ var out = [
       true,
       runnerOptions(),
     );
-    await abortsAtRunTime(
+    await agreesWithNode(
       `var g = Object.getOwnPropertyDescriptor(Symbol.prototype, "description").get;
 var out = g.call(Symbol("q"));`,
+      true,
       runnerOptions(),
-      "call through a value of a built-in the realm cannot call",
     );
   },
   SLOW,
@@ -218,11 +218,7 @@ var out = typeof Object.getOwnPropertyDescriptor(P, key);`,
       runnerOptions(),
       unheld("%Array.prototype%", "unscopables"),
     );
-    await abortsAtRunTime(
-      `var out = String(Array.prototype.hasOwnProperty(Symbol.iterator));`,
-      runnerOptions(),
-      unheld("%Array.prototype%", "iterator"),
-    );
+    await agreesWithNode(`var out = String(Array.prototype.hasOwnProperty(Symbol.iterator));`, true, runnerOptions());
     const keyPrimitive = "ToPropertyKey of an object whose primitive is a Symbol";
     await abortsAtRunTime(
       `var sym = Symbol(), obj = {}, key = { valueOf: function () { return sym; }, toString: null };
@@ -238,13 +234,14 @@ var out = String(obj[key]);`,
       runnerOptions(),
       keyPrimitive,
     );
-    await abortsAtRunTime(
+    // (#8441) An array's species is constructed.
+    await agreesWithNode(
       `var a = [1, 2], C = {};
 a.constructor = C;
-C[Symbol.species] = function () { return [9]; };
+C[Symbol.species] = function () { return [9, 9, 9]; };
 var out = a.filter(function () { return true; }).join();`,
+      true,
       runnerOptions(),
-      "an object's @@species, which the realm does not honour",
     );
   },
   SLOW,

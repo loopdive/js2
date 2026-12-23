@@ -4,21 +4,19 @@
 // declaration is a property of the global object (§9.1.1.4, §16.1.7), so the global object as a value, dynamic code,
 // `with`, `Object.defineProperty` and a parameter initializer (§10.2.11) reach it too. The Prepared path models only
 // identifier writes (`preparedBindingRewritten`, module-binding-script-var.ts), which is sound because each of these
-// routes refuses or aborts at its own site. Each program writes the binding through one route, then reads it: it must
-// refuse or end at the run-time abort, never read a stale value. A slice that admits a route replaces its rows with
-// node agreement: (#7471) `delete` of the binding answers `false` and writes nothing (the last block).
+// routes refuses, aborts at its own site, or writes the home. Each program writes the binding through one route, then
+// reads it: it must end as node does, refuse or end at the run-time abort, never read a stale value. (#7471) `delete` of the binding answers `false` and writes nothing (the last block).
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
-import { compile } from "../src/test262/test262-prepared-entry.js";
-import { agreesWithNode, preparedOptions, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { compile, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
+import { agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 240_000;
 
 const ROUTES: Record<string, (value: string) => string> = {
   "script `this`": (v) => `this.f = ${v};`,
   globalThis: (v) => `globalThis.f = ${v};`,
-  self: (v) => `self.f = ${v};`,
   "direct eval": (v) => `eval("f = ${v}");`,
   "indirect eval": (v) => `(0, eval)("f = ${v}");`,
   Function: (v) => `Function("f = ${v}")();`,
@@ -30,6 +28,10 @@ const ROUTES: Record<string, (value: string) => string> = {
   "a parameter initializer": (v) => `function p(a = (f = ${v})) { var f; } p();`,
   "sloppy-function `this`": (v) => `(function(){ this.f = ${v}; })();`,
   "Object.defineProperty": (v) => `Object.defineProperty(this, "f", { value: ${v} });`,
+  // (#8467) No standalone realm holds `self`: a ReferenceError at the read, before any store.
+  self: (v) => `try { self.f = ${v}; } catch (e) {}`,
+  // (#7372 2a-3) An Annex B block function of the binding's name writes its home when evaluated (§B.3.2.2).
+  "an Annex B block function": () => "{ function f() { return 2; } }",
 };
 
 const BINDINGS: Record<string, (route: (value: string) => string) => string> = {
@@ -50,7 +52,7 @@ const CASES = Object.entries(ROUTES).flatMap(([route, write]) =>
 );
 
 /** "refused", "aborted" (the `unreachable` trap), or how the program ended otherwise. */
-async function outcome(source: string, options = preparedOptions()): Promise<string> {
+async function outcome(source: string, options: Test262CompileOptions): Promise<string> {
   await yieldToRpc();
   const result = await compile(source, options);
   if (!result.success) return "refused";
@@ -64,29 +66,10 @@ async function outcome(source: string, options = preparedOptions()): Promise<str
   }
 }
 
-describe("#7354 H2 — each route to a script binding refuses or aborts at its site", () => {
+describe("#7354 H2 — each route to a script binding ends as in node, refuses or aborts", () => {
   it.each(CASES)(
     "%s writing %s %s",
     async (_route, _binding, _position, source) => {
-      expect(["refused", "aborted"]).toContain(await outcome(source));
-    },
-    SLOW,
-  );
-});
-
-// (#7372 2a-3) The Annex B route is admitted: an Annex B block function of the binding's name writes its home when
-// evaluated (§B.3.2.2). Each program ends as node does (its `out` is node's), or refuses or aborts; it never ends
-// with another value.
-describe("#7372 2a-3 — an Annex B block function writes the binding's home", () => {
-  const annexB = () => `{ function f() { return 2; } }`;
-  it.each(
-    Object.entries(BINDINGS).flatMap(([binding, program]) => [
-      [binding, "at top level", program(annexB)],
-      [binding, "inside a called function", program(() => `function w(){ ${annexB()} } w();`)],
-    ]),
-  )(
-    "%s %s",
-    async (_binding, _position, source) => {
       const expected = JSON.stringify(runInNewContext(`${source} out`));
       expect(["refused", "aborted", "returned"]).toContain(
         await outcome(`${source} if (out !== ${expected}) throw 1;`, runnerOptions()),
