@@ -101,7 +101,14 @@ export class MemoryRegions {
   #address({ type, read }: Root): Instr[] {
     if (!this.#types.isValue(type)) return [read];
     const carrier = this.#types.carrier(type);
-    const body = (): Instr[] => [get(0), ...unboxAddress(), i32(0), get(0), ...isAddress(), op("select")];
+    const body = (): Instr[] => [
+      get(0),
+      ...unboxAddress(),
+      i32(0),
+      get(0),
+      ...isAddress(0, this.#types.privateTags),
+      op("select"),
+    ];
     return [read, call(this.#sink.helper("__address_of", [carrier], [I32], [], body))];
   }
 

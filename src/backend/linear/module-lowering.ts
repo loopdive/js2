@@ -46,6 +46,24 @@ function usesObjects({ types, functions, globals }: PhysicalModuleStorage<Neutra
   return found;
 }
 
+/** Whether the exports take and give plain numbers only, so that no reference leaves the module or enters it. */
+function hasNumericInterface(
+  program: PhysicalModuleStorage<NeutralInstr>,
+  signature: (type: number) => FuncTypeDef,
+): boolean {
+  const numeric = ({ kind }: ValType): boolean => ["i32", "i64", "f32", "f64"].includes(kind);
+  return program.exports.every(({ desc }) => {
+    if (desc.kind === "global") {
+      const { type, mutable } = program.globals[desc.index]!;
+      // A writable f64 global could import arbitrary NaN payloads without the parameter check.
+      return numeric(type) && !(mutable && type.kind === "f64");
+    }
+    if (desc.kind !== "func") return false;
+    const { params, results } = signature(program.functions[physicalFunctionIndex(program, desc.index)]!.typeIdx);
+    return [...params, ...results].every(numeric);
+  });
+}
+
 class ModuleLowering implements FunctionModule, ModuleSink {
   readonly #program: PhysicalModuleStorage<NeutralInstr>;
   readonly types: DeclaredTypes;
@@ -70,7 +88,7 @@ class ModuleLowering implements FunctionModule, ModuleSink {
 
   constructor(program: PhysicalModuleStorage<NeutralInstr>) {
     this.#program = program;
-    this.types = new DeclaredTypes(program.types);
+    this.types = new DeclaredTypes(program.types, (signature) => hasNumericInterface(program, signature));
     this.layouts = new Layouts(this.types);
     this.functions = new FunctionTable(program, this.types);
     this.tests = new TypeTests(this.types, this.functions);
@@ -158,9 +176,13 @@ class ModuleLowering implements FunctionModule, ModuleSink {
   }
   #lowerGlobals(): LoweredGlobal[] {
     return this.#program.globals.map(({ name, type, mutable, init }) => {
-      const value = constant(this.#image.global(init, type));
+      const initial = this.#image.global(init, type);
+      const value = constant(initial);
+      // Fields may change, but an immutable binding still names the same allocation.
+      const known =
+        !mutable && initial.sourceType.kind === "ref" ? { type: initial.sourceType.typeIdx, nonNull: true } : undefined;
       const index = this.addGlobal({ name, type: this.types.carrier(type), mutable, init: [value] });
-      return { type, index, mutable, read: mutable ? { op: "global.get", index } : value };
+      return { type, index, mutable, known, read: mutable ? { op: "global.get", index } : value };
     });
   }
 }

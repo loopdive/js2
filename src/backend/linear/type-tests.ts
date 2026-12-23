@@ -44,12 +44,15 @@ export class TypeTests {
 
   /** `[jsvalue] -> [i32]`, false for null. `scratch` is an i64 local. */
   value(type: number, scratch: number): Instr[] {
-    if (type === SMALL_INTEGER) return isInteger();
-    if (type < 0) return [...isNull(), op("i32.eqz")];
+    if (type === SMALL_INTEGER) return isInteger(this.#types.privateTags);
+    if (type < 0) return [...isNull(this.#types.nullValue), op("i32.eqz")];
     if (this.#types.role(type) === "string") return hasTag(JS_TAG.STRING, JS_TAG.STRING_ROPE);
     const primitive = this.#types.primitive(type);
-    if (primitive) return PRIMITIVES[primitive].test();
+    if (primitive) return PRIMITIVES[primitive].test(this.#types.privateTags);
     const tag = this.#types.tag(type);
+    if (tag >= JS_TAG.FLOAT64) {
+      return hasTag(tag, JS_TAG.FLOAT64 + this.#types.range(type).last);
+    }
     if (this.#decidedByTag(type)) return hasTag(tag);
     return [
       tee(scratch),
