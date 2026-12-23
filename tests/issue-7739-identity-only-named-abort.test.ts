@@ -28,9 +28,7 @@ it.each([
   ["an unmodelled RegExp.prototype key", "var f = /a/.compile;", "%RegExp.prototype%"],
   ["RegExp.prototype's own names", "var n = Object.getOwnPropertyNames(RegExp.prototype);", "%RegExp.prototype%"],
   ["freezing Date.prototype with unmodelled symbol keys", "Object.freeze(Date.prototype);", "%Date.prototype%"],
-  ["ToString of a constructor", "var s = String(Number);", "%Number%"],
-  ["ToString of Array", "var s = String(Array);", "%Array%"],
-  ["a write to a fixed static", "Object.keys = function () { return []; };", "%Object%"],
+  ["ToPrimitive of a constructor, whose valueOf is read first", 'var s = "" + Array;', "%Array%"],
   // The integrity walk needs every own key, Symbols included, and the attributes of each. (An extensible receiver
   // answers isFrozen and isSealed false before any walk.)
   ["Object.seal of the partial realm root", "Object.seal(Object.prototype);", "%Object.prototype%"],
@@ -56,6 +54,7 @@ it.each([
     `function id(x) { return x; } var out = String(id(Number).call(undefined, 7));`,
   ],
   ["the same for Array", `function id(x) { return x; } var out = String(id(Array).call(undefined, 3).length);`],
+  ["(#8812) a write to a static", `Object.keys = function () { return [3]; }; var out = String(Object.keys({}));`],
   ["Object.freeze of Object", `Object.freeze(Object); var out = Object.isFrozen(Object) + "," + typeof Object.keys;`],
 ])("%s answers as in node", async (_, source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut), SLOW);
 

@@ -11,7 +11,7 @@ import { CARRIER, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, article, isOrdinaryObject, sharesConverting, type CarrierKind } from "./dynamic-value-kinds.js";
 import { bindsFunctions, builtinMethodChain } from "./dynamic-builtin-methods.js";
 import { unwrapConstructor } from "./dynamic-bound-construction.js";
-import { builtinSuperTests, type SuperOperands } from "./dynamic-builtin-super.js";
+import { builtinSuperTests, type SuperOperands } from "./dynamic-builtin-construction.js";
 import {
   getPrototype,
   ordinaryConstruct,
@@ -22,6 +22,7 @@ import {
   type FunctionOperationBuilders,
 } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { unlessRevoked } from "./dynamic-proxy.js";
 import { whereBaseConstructs } from "./dynamic-proxy-invocation.js";
 import { SUPER_BUILTIN_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
 
@@ -37,7 +38,7 @@ const undefinedInto = (b: FunctionOperationBuilders, instr: IrInstr) => (r: IrVa
  * IsConstructor(heritage), else a TypeError, and its `prototype` must be an object or null, else a TypeError, and the
  * constructor links to the heritage. A protoParent that is an object but no ordinary one (a function, an exotic object)
  * is the run-time abort: the realm links an ordinary object only. So is a proxy of a constructor: Get of its `prototype`
- * may run a trap, and the realm links a constructor to a function only.
+ * may run a trap, and the realm links a constructor to a function only; (#8254) for a revoked one that Get throws.
  */
 export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const f = b.functionOperations;
@@ -60,7 +61,8 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
   };
   const notConstructor = throwing(f, "Class extends value is not a constructor or null", undefinedInto(f, instr));
   /** (#8693) A proxy has a [[Construct]] where its innermost target has one (§10.5.14). */
-  const proxyOfConstructor: Arm = (r) => f.abort(instr, "a class heritage that is a proxy of a constructor", r);
+  const liveProxy = (): Arm => (r) => f.abort(instr, "a class heritage that is a proxy of a constructor", r);
+  const proxyOfConstructor = unlessRevoked(b, instr, heritage, "get", liveProxy, CARRIER);
   const ofProxy = whereBaseConstructs(b, instr, heritage, proxyOfConstructor, notConstructor);
   const evaluated = (kind: CarrierKind): Arm => {
     switch (kind) {
@@ -84,7 +86,7 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
   );
 }
 
-/** The new object of a `super(…)` whose parent is a built-in the program names as a heritage; any other is the abort. */
+/** The new object of a `super(…)` whose parent is a built-in the program names; any other is the abort. */
 function builtinSuper(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
   const f = b.functionOperations;
   const unnamed = "super() of a realm built-in constructor no class names as its heritage";
@@ -94,12 +96,13 @@ function builtinSuper(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
 
 /**
  * (#8822) {@link builtinSuper} at its site. It holds a construction per built-in the program names, so the program
- * writes it once, as a shared function (`objects/shared-functions.ts`). Two conditions keep it in place: no class names a
- * built-in as its heritage, which leaves no such construction to share; or the program reads a `Symbol` that is not the
- * realm's (`namesUnheldSymbol`), where a construction that converts refuses, and has to refuse at its site.
+ * writes it once, as a shared function (`objects/shared-functions.ts`). Two conditions keep it in place: the program
+ * names no built-in as a heritage or as a `Reflect.construct`'s target, which leaves no such construction to share; or
+ * it reads a `Symbol` that is not the realm's (`namesUnheldSymbol`), where a construction that converts refuses, and has
+ * to refuse at its site.
  */
 function superOfBuiltin(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
-  if (b.program.objects.builtinHeritages === undefined || !sharesConverting(b.program))
+  if (b.program.objects.newTargetConstructors === undefined || !sharesConverting(b.program))
     return builtinSuper(b, operands);
   const { instr, parent, prototype, list } = operands;
   return (r) => [sharedConversionCall(instr, SUPER_BUILTIN_HELPER, [parent, prototype, list], r, CARRIER)];
@@ -117,7 +120,7 @@ export function superBuiltinFunction(b: ObjectStaticBuilders, call: Call): IrIns
  * program code sees it: (#8471) each `super(…)` makes a new object with its [[Prototype]]. (#8470) A bound parent's
  * construction is its target's, which also takes the place of a newTarget that is the bound parent (§10.4.1.2). A
  * source parent's is `new`'s (`ordinaryConstruct`); a built-in the program names as a heritage makes its object
- * (`dynamic-builtin-super.ts`), and any other built-in parent is the run-time abort. A parent that is no function (a
+ * (`dynamic-builtin-construction.ts`), and any other built-in parent is the run-time abort. A parent that is no function (a
  * class that `extends null`) is a TypeError.
  */
 export function superConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] {

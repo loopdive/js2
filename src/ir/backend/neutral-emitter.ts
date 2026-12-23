@@ -306,7 +306,7 @@ export class NeutralEmitter implements BackendEmitter {
   }
 
   emitLoop(blockType: BlockType, body: LoweredInstr[], out: LoweredInstr[]): void {
-    out.push({ op: "loop", blockType, body });
+    out.push({ op: "loop", blockType, body, ofProgram: true });
   }
 
   // ---- (a6) union/boxing family (#2953) ----

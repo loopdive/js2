@@ -4,8 +4,8 @@
  * operations that are that walk with a different store: CopyDataProperties (§7.3.26; an object spread and an object
  * rest element, `COPY_DATA_PROPERTIES_HELPER`), which defines each property on its target, and `Object.assign`
  * (§20.1.2.1), which sets it. Every step is the realm's own operation in the specification's order: ToObject of the
- * source, [[OwnPropertyKeys]] once, then per key [[GetOwnProperty]], [[Get]] and the store. A source the realm cannot
- * list (a proxy's `ownKeys` trap, a string in a program without String objects) is that operation's run-time abort.
+ * source, [[OwnPropertyKeys]] once, then per key [[GetOwnProperty]], [[Get]] and the store, a proxy's by its traps. A
+ * source the realm cannot list (a string in a program without String objects) is that operation's run-time abort.
  */
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -16,12 +16,11 @@ import { getIndex } from "./dynamic-index-operations.js";
 import { forEachArgument, indexLoop } from "./dynamic-index-loop.js";
 import { computedMemberAccess } from "./dynamic-member-access.js";
 import { toObjectOf, toObjectOrThrow } from "./dynamic-object-constructors.js";
-import { objectStatic, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentCount, realmCall } from "./dynamic-realm-calls.js";
+import { objectStatic, ownPropertyKeys, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { argumentCount, getNamed, realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, canMakeWrapper, isSymbolKind, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
-import { ownKeyList } from "./own-property-guards.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 /** What is done with one copied property: its key and the value [[Get]] answered. */
@@ -125,7 +124,8 @@ function storeIfEnumerable(
   key: IrValueId,
   store: Store,
 ): IrInstr[] {
-  const [descriptor, absent, name, text, flag, enumerable, value] = Array.from({ length: 7 }, b.fresh);
+  const [descriptor, absent, flag, enumerable, value] = Array.from({ length: 5 }, b.fresh);
+  const read = getNamed(b, descriptor, "enumerable", flag);
   b.kinds.learn(descriptor, ["undefined", "object"]);
   return [
     ...objectStatic(b, instr, "getOwnPropertyDescriptor", [from, key], descriptor),
@@ -135,9 +135,8 @@ function storeIfEnumerable(
       absent,
       [],
       [
-        b.text("enumerable", text),
-        carried(text, name),
-        realmCall("js.object.get", [descriptor, name, descriptor], flag),
+        ...read.instrs,
+        read.get,
         b.intrinsic(instr, "js.value.to_boolean", [flag], enumerable),
         statementIf(enumerable, [
           ...computedMemberAccess(b.memberAccess, { instr, recv: from, key, mode: { kind: "read" } }, value),
@@ -170,18 +169,18 @@ function copySource(b: ObjectStaticBuilders, instr: Call, source: IrValueId, fro
     from,
     b.admitted.filter((kind) => IS_OBJECT[kind] || kind === "undefined"),
   );
-  return b.kindChain(instr, source, from, arm, b.kinds.kindsOf(source), CARRIER);
+  return b.answeringProxies.kindChain(instr, source, from, arm, b.kinds.kindsOf(source), CARRIER);
 }
 
 /** The [[OwnPropertyKeys]] of what {@link copySource} answered, as a realm array into `keys`: none for `undefined`. */
 function copySourceKeys(b: ObjectStaticBuilders, instr: Call, from: IrValueId, keys: IrValueId): IrInstr[] {
   const object = b.fresh();
   b.kinds.learn(object, objectKinds(b.kinds.kindsOf(from)));
-  return b.splitKinds(
+  return b.answeringProxies.splitKinds(
     instr,
     from,
     (kind) => IS_OBJECT[kind],
-    (r) => [carried(from, object), ...ownKeyList(b, instr, b.program, object, "js.object.own-keys")(r)],
+    (r) => [carried(from, object), ...ownPropertyKeys(b, instr, object)(r)],
     () => (r) => {
       const length = b.fresh();
       return [numberConst(0, length), realmCall("js.object.create-array", [length], r)];

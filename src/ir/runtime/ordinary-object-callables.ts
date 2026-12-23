@@ -109,6 +109,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-range-error": declaration("js.object.create-range-error", [EXTERNAL], [EXTERNAL]),
   // (#7354 O3) OrdinarySet (§10.1.9.2): the original receiver beside the object whose chain it walks, as Get's.
   "js.object.set": declaration("js.object.set", [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL], [BOOLEAN]),
+  // (#8860) Its operands with a primitive receiver, whose chain starts at the object.
+  "js.object.set-primitive": declaration(
+    "js.object.set-primitive",
+    [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL],
+    [BOOLEAN],
+  ),
   [SHARED_RECORD_INITIALIZER]: freshRecordDeclaration(SHARED_RECORD_INITIALIZER),
   [DISTINCT_RECORD_INITIALIZER]: freshRecordDeclaration(DISTINCT_RECORD_INITIALIZER),
   // (#7354 G1, #7352) Whether an object carries the realm brand `selector` (`REALM_BRAND`): [[ErrorData]]
@@ -196,6 +202,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.generator-resume": declaration("js.object.generator-resume", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
   "js.object.generator-done": declaration("js.object.generator-done", [EXTERNAL], [BOOLEAN]),
   "js.object.generator-delegated": declaration("js.object.generator-delegated", [EXTERNAL], [BOOLEAN]),
+  // (#8386) Whether it stopped at an `await` of an async generator; and a new async generator over its record (the
+  // coroutine, the state and the request queue), then that record.
+  "js.object.generator-awaited": declaration("js.object.generator-awaited", [EXTERNAL], [BOOLEAN]),
+  "js.object.create-async-generator": declaration("js.object.create-async-generator", [EXTERNAL], [EXTERNAL]),
+  "js.object.async-generator-record": declaration("js.object.async-generator-record", [EXTERNAL], [EXTERNAL]),
   // (#8114) A new array iterator over an object, of the kind `selector` (`ITERATION_KINDS`), and (#8126) a new
   // Map or Set iterator over a collection; an iterator's [[IteratedObject]] (`null` once exhausted), next index and
   // kind; and the write of the first two.
@@ -204,6 +215,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-set-iterator": declaration("js.object.create-set-iterator", [EXTERNAL, I32], [EXTERNAL]),
   // (#8129) A new String iterator over a string.
   "js.object.create-string-iterator": declaration("js.object.create-string-iterator", [EXTERNAL, I32], [EXTERNAL]),
+  // (#8361) A new iterator helper object over a state, of the kind `selector`.
+  "js.object.create-iterator-helper": declaration("js.object.create-iterator-helper", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.iterator-object": declaration("js.object.iterator-object", [EXTERNAL], [EXTERNAL]),
   "js.object.iterator-index": declaration("js.object.iterator-index", [EXTERNAL], [FLAGS]),
   "js.object.iterator-kind": declaration("js.object.iterator-kind", [EXTERNAL], [I32]),
@@ -214,7 +227,24 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.proxy-create": declaration("js.object.proxy-create", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.proxy-target": declaration("js.object.proxy-target", [EXTERNAL], [EXTERNAL]),
   "js.object.proxy-handler": declaration("js.object.proxy-handler", [EXTERNAL], [EXTERNAL]),
+  "js.object.create-linked": declaration("js.object.create-linked", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.proxy-link": declaration("js.object.proxy-link", [EXTERNAL], [EXTERNAL]),
+  "js.object.proxy-revoke": declaration("js.object.proxy-revoke", [EXTERNAL, EXTERNAL], []),
   "js.object.proxy-callable": declaration("js.object.proxy-callable", [EXTERNAL], [BOOLEAN]),
+  // (#8385) An object's private elements by the class evaluation, its record, that gave them: whether a value has them,
+  // and their addition, false where the object has them already.
+  "js.object.private-elements-find": declaration("js.object.private-elements-find", [EXTERNAL, EXTERNAL], [BOOLEAN]),
+  "js.object.private-elements-add": declaration("js.object.private-elements-add", [EXTERNAL, EXTERNAL], [BOOLEAN]),
+  // (#8458) Its private field at an index of that class: the field, null without it; its addition with a value, given
+  // how many the class has, false where the object has it already; and a found field's read and write.
+  "js.object.private-field-find": declaration("js.object.private-field-find", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
+  "js.object.private-field-add": declaration(
+    "js.object.private-field-add",
+    [EXTERNAL, EXTERNAL, I32, I32, EXTERNAL],
+    [BOOLEAN],
+  ),
+  "js.object.private-field-read": declaration("js.object.private-field-read", [EXTERNAL], [EXTERNAL]),
+  "js.object.private-field-write": declaration("js.object.private-field-write", [EXTERNAL, EXTERNAL], []),
   // (#8071) A promise (§27.2.6): a new pending one, its state (-1 for any other value), its result, its settlement
   // (answering the reactions it held), a reaction's append and an [[AlreadyResolved]] record's claim, (#8091) a record's
   // element write; and the realm's job queue: a job's append and the queued jobs taken whole (null for none).

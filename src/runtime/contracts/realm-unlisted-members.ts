@@ -18,7 +18,12 @@ import {
   type NativeRealmIntrinsic,
   type NativeRealmProperty,
 } from "./realm-catalog-rows.js";
-import { ITERATOR_OBJECT_KINDS, iteratorPrototypeId } from "./iterator-objects.js";
+import {
+  ITERATOR_OBJECT_KINDS,
+  LAZY_ITERATOR_KINDS,
+  iteratorPrototypeId,
+  lazyIteratorPrototypeId,
+} from "./iterator-objects.js";
 import type { WellKnownSymbolName } from "./well-known-symbols.js";
 
 interface UnlistedMembers {
@@ -72,7 +77,8 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
     buffer.method(["transfer", 0, ["ArrayBufferCopyAndDetach"]]),
     buffer.method(["transferToFixedLength", 0, ["ArrayBufferCopyAndDetach"]]),
   ],
-  "%DataView.prototype%": ["BigInt64", "BigUint64", "Float16"].flatMap((element) => [
+  "%AsyncIteratorPrototype%": [symbolMethod("AsyncIteratorPrototype")("asyncDispose", 0, ["GetMethod", "Call"])],
+  "%DataView.prototype%": ["BigInt64", "BigUint64"].flatMap((element) => [
     dataView([`get${element}`, 1, ["GetViewValue"]]),
     dataView([`set${element}`, 2, ["SetViewValue"]]),
   ]),
@@ -115,4 +121,5 @@ export const COMPLETE_ROW_IDS: ReadonlySet<string> = new Set([
   ...["%Math%", "%JSON%", "%Reflect%", "%Proxy%", "%Error%"],
   ...["%IteratorPrototype%", "%GeneratorPrototype%", "%GeneratorFunction.prototype%"],
   ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
+  ...LAZY_ITERATOR_KINDS.map(lazyIteratorPrototypeId),
 ]);

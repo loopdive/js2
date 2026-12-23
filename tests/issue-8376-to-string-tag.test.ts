@@ -116,33 +116,30 @@ it(
   SLOW,
 );
 
+// Each program runs without and with a name for the key: the initial tags, then the read of the property.
 it(
-  "names the run-time abort where the realm does not hold the tag, also in a program that names the key",
+  "tags %IteratorPrototype%, its heirs, a generator of each kind and a Set as node does",
   async () => {
-    const program = (value: string) =>
-      `var S = Object.prototype.toString, n = typeof Symbol.toStringTag; S.call(${value});`;
-    const iteratorPrototype = "Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()))";
-    await abortsAtRunTime(
-      program(iteratorPrototype),
-      runnerOptions(),
-      "Object.prototype.toString reaching %IteratorPrototype%'s @@toStringTag getter",
-    );
-    const own = `var o = Object.create(${iteratorPrototype});
-Object.defineProperty(o, Symbol.toStringTag, { value: "own" }); r.push(S.call(o), S.call([][Symbol.iterator]()));`;
-    await agrees(own);
+    const values = `var IP = Object.getPrototypeOf(Object.getPrototypeOf([].values()));
+function* g() {} async function* a() {}
+var all = [IP, Object.create(IP), [].values(),
+  g, g(), a, a(), Object.getPrototypeOf(a), Object.getPrototypeOf(a.prototype), new Set([1]), new Set().values(), Set.prototype];
+for (var i = 0; i < all.length; i++) r.push(S.call(all[i]));`;
+    await agrees(values);
+    await agrees(`var n = typeof Symbol.toStringTag;\n${values}
+var o = Object.create(IP); Object.defineProperty(o, Symbol.toStringTag, { value: "own" }); r.push(S.call(o));`);
   },
   SLOW,
 );
 
-// Whoever makes this callable: a revoked proxy's IsArray throws, which `proxyTag` (dynamic-proxy.ts) does not do.
 it(
-  "ends at the run-time abort for a revocable proxy",
+  "reads a revocable proxy's tag through its target, and throws for a revoked one",
   async () =>
-    abortsAtRunTime(
-      "typeof Symbol; Object.prototype.toString.call(Proxy.revocable([], {}).proxy);",
-      runnerOptions(),
-      "call through a value of a built-in the realm cannot call",
-    ),
+    agrees(`typeof Symbol;
+var pair = Proxy.revocable([], {}), outer = new Proxy(pair.proxy, {});
+r.push(S.call(pair.proxy), S.call(outer));
+pair.revoke();
+for (var p of [pair.proxy, outer]) try { r.push(S.call(p)); } catch (e) { r.push(e instanceof TypeError); }`),
   SLOW,
 );
 

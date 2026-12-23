@@ -5,7 +5,7 @@ import { irRuntimeFuncRef, irIntrinsicFuncRef } from "../callable-bindings.js";
 import {
   callNativeMemberWithValues,
   functionObjectDynamicValue,
-  nativeClosureWithValues,
+  callFunctionObject,
   type FunctionObjectLoweringHost,
 } from "../functions/function-object-lowering.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
@@ -68,5 +68,5 @@ export function lowerPreparedTemplate(
     return [cooked, ...substitutions.map((s) => b.emitCoerceToExternref(boxed(s)))];
   };
   if (ts.isPropertyAccessExpression(tag)) return callNativeMemberWithValues(b, boxed(tag.expression), tag, args);
-  return nativeClosureWithValues(b, boxed(tag), b.emitDynUndefined(), args());
+  return callFunctionObject(b, boxed(tag), b.emitDynUndefined(), args());
 }

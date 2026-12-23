@@ -363,6 +363,14 @@ export function effectsConflict(a: IrEffects, b: IrEffects): boolean {
   return false;
 }
 
+/**
+ * May an operand with these effects be evaluated in the middle of `consumer`? An access to an element takes the data of its
+ * vector first, and a push in the index or the value may give the vector new data.
+ */
+export function canRunInside(operand: IrEffects, consumer: IrInstr): boolean {
+  return !operand.writesHeap || (consumer.kind !== "vec.get" && consumer.kind !== "vec.set");
+}
+
 // ── #2134 slice 2 — emission-schedule verification ──────────────────────────
 
 /** One program-order violation found in a computed emission schedule. */
@@ -385,8 +393,8 @@ export interface EmissionScheduleViolation {
  *   effects conflict, `i` must execute no later than `k`. Execution point is
  *   `emissionIdx[]`; an equal index means both execute within one lazy tree,
  *   which is legal only when `k`'s tree transitively consumes `i`'s result
- *   (operands execute before their consumer; `i` can never consume `k` —
- *   SSA def-before-use).
+ *   (operands execute before their consumer, unless `canRunInside` says that
+ *   it reads before them; `i` can never consume `k` — SSA def-before-use).
  *
  * `emissionIdx[i] === Infinity` marks a never-emitted instruction (dead pure
  * value, or a read consumed only by dead chains) — it executes nowhere and
@@ -446,13 +454,13 @@ export function verifyEmissionSchedule(
       if (ei < ek) continue; // program order preserved
       if (ei === ek) {
         const r = instrs[i]!.result;
-        if (r !== null && treeConsumes(k, r)) continue; // operand-before-consumer inside one tree
+        if (r !== null && treeConsumes(k, r) && canRunInside(fi, instrs[k]!)) continue; // operand-before-consumer
         out.push({
           defIndex: i,
           pastIndex: k,
           reason:
             `conflicting ${instrs[i]!.kind}@${i} and ${instrs[k]!.kind}@${k} emitted in the same ` +
-            `tree (idx ${ei}) without consumption ordering`,
+            `tree (idx ${ei}) out of program order`,
         });
         continue;
       }

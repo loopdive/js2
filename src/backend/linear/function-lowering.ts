@@ -5,12 +5,15 @@
 
 import type { BlockType, Instr, LocalDef, TryTableCatch, ValType } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
-import type { NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
+import type { Loop, NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
+import type { AllocatingCode } from "./allocating-code.js";
 import { isNeverNull } from "./declared-types.js";
-import { call, get, I32, i64, op, set } from "./emit.js";
+import { call, get, I32, i64, op, set, when } from "./emit.js";
+import { liveAtLoops } from "./live-variables.js";
 import { LocalFacts, outcomeOf, type State } from "./local-facts.js";
+import type { PassLocals } from "./memory-regions.js";
 import {
   type CoreKind,
   type FunctionLocals,
@@ -30,6 +33,7 @@ export interface LoweredGlobal {
 }
 /** What one module's functions share. */
 export interface FunctionModule extends ObjectModule {
+  readonly allocating: AllocatingCode;
   global(index: number): LoweredGlobal;
   /** The index a call names, and the declared signature of its function. */
   callee(handle: number): { readonly index: number; readonly signature: FuncTypeDef };
@@ -51,6 +55,8 @@ interface Label {
   readonly types: readonly ValType[];
   /** The facts of every branch to it. */
   readonly states: State[];
+  /** (#8531) For a loop whose passes give back what they allocate. */
+  readonly region?: PassLocals;
 }
 export const isObjectOperation = (instr: NeutralInstr): instr is StoredObjectOperation =>
   /^(?:record|sequence|object|value|integer)\.|^function\.(?:null|value)$/.test(instr.op);
@@ -70,6 +76,7 @@ class FunctionLowering implements FunctionLocals {
   readonly #objects: ObjectLowering;
   /** The innermost label last. */
   readonly #labels: Label[];
+  #live: ReturnType<typeof liveAtLoops> | undefined;
 
   constructor(module: FunctionModule, fn: NeutralBody) {
     if (fn.locals.some(({ type }) => isNeverNull(type)))
@@ -140,7 +147,11 @@ class FunctionLowering implements FunctionLocals {
   #nested(instr: NestedInstr, stack: OperandStack): void {
     const { results, blockType } = this.#blockType(instr.blockType);
     const states: State[] = [];
-    if (instr.op === "if") {
+    if (instr.op === "loop") {
+      this.facts.forgetAssigned(instr.body);
+      const allocates = instr.ofProgram && this.#module.allocating.has(instr.body);
+      stack.emit(allocates ? this.#region(instr, blockType, results) : [this.#loop(instr, blockType, results)]);
+    } else if (instr.op === "if") {
       const { whenTrue, whenFalse } = this.#objects.popAs(stack, I32).outcome;
       const before = this.facts.snapshot();
       this.facts.learn(whenFalse);
@@ -154,15 +165,38 @@ class FunctionLowering implements FunctionLocals {
       this.facts.resume(otherwise);
       stack.emit([{ op: "if", blockType, then, ...(instr.else && { else: arm(instr.else) }) }]);
     } else {
-      if (instr.op === "loop") this.facts.forgetAssigned(instr.body);
       if (instr.op === "try_table") for (const clause of instr.catches) this.#catch(clause, instr.body);
-      // A branch to a loop repeats it and carries nothing; to a block it leaves it with the results.
-      const label = instr.op === "loop" ? { types: [], states: [] } : { types: results, states };
-      const body = this.#labelled(instr.body, results, label);
+      const body = this.#labelled(instr.body, results, { types: results, states });
       stack.emit([instr.op === "try_table" ? { ...instr, blockType, body } : { op: instr.op, blockType, body }]);
     }
     if (states.length) this.facts.join([...states, this.facts.snapshot()]);
     for (const type of results) stack.push(type);
+  }
+  /** A branch to a loop repeats it and carries nothing. `head` runs before each pass. */
+  #loop(
+    loop: Loop<NeutralInstr>,
+    blockType: BlockType,
+    results: readonly ValType[],
+    region?: PassLocals,
+    head: Instr[] = [],
+  ): Instr {
+    const body = this.#labelled(loop.body, results, { types: [], states: [], region });
+    return { op: "loop", blockType, body: [...head, ...body] };
+  }
+  /** (#8531) Each pass gives back what it allocated. */
+  #region(loop: Loop<NeutralInstr>, blockType: BlockType, results: readonly ValType[]): Instr[] {
+    const { regions } = this.#module;
+    const region = { region: this.fresh("i32"), mark: this.fresh("i32") };
+    const references = this.#locals.flatMap((type, local) => (regions.isReference(type) ? [local] : []));
+    this.#live ??= liveAtLoops(this.#fn.body, new Set(references));
+    const live = [...this.#live.get(loop)!].map((local) => ({ type: this.#locals[local]!, read: get(local) }));
+    const passes = this.#loop(loop, blockType, results, region, regions.pass(region, live));
+    return [...regions.beforePasses(region), passes, ...regions.afterPasses(region)];
+  }
+  /** What a branch out of the innermost `labels` does first: it ends the region of the outermost loop it leaves. */
+  #leave(labels: number): Instr[] {
+    const left = this.#labels.slice(this.#labels.length - labels).find(({ region }) => region !== undefined);
+    return left ? this.#module.regions.afterPasses(left.region!) : [];
   }
   /** What a catch delivers goes straight to its label: no code can convert it on the way. It may come from anywhere. */
   #catch({ kind, tagIdx, depth }: TryTableCatch, body: readonly NeutralInstr[]): void {
@@ -236,9 +270,9 @@ class FunctionLowering implements FunctionLocals {
         return true;
       }
       case "global.set": {
-        const { index, type } = this.#module.global(instr.index);
-        this.#objects.popAs(stack, type);
-        stack.emit([{ op: "global.set", index }, ...this.#module.calls.wroteGlobal(type)]);
+        const global = this.#module.global(instr.index);
+        this.#objects.popAs(stack, global.type);
+        stack.emit([{ op: "global.set", index: global.index }, ...this.#module.regions.wroteGlobal(global)]);
         return true;
       }
       case "nop":
@@ -308,12 +342,14 @@ class FunctionLowering implements FunctionLocals {
         this.#branch(instr.depth);
         this.facts.resume(before);
         this.facts.learn(whenFalse);
-        stack.emit([instr]);
+        const left = types.length ? [] : this.#leave(instr.depth);
+        stack.emit(left.length ? [when([...left, { op: "br", depth: instr.depth + 1 }])] : [instr]);
         return true;
       }
       case "br":
         this.#popAll(stack, this.#label(instr.depth).types);
         this.#branch(instr.depth);
+        stack.emit(this.#leave(instr.depth));
         break;
       case "br_table":
         this.#objects.popAs(stack, I32);
@@ -324,6 +360,7 @@ class FunctionLowering implements FunctionLocals {
         break;
       case "return":
         this.#popAll(stack, this.#fn.signature.results);
+        stack.emit(this.#leave(this.#labels.length));
         break;
       case "return_call": {
         const { index, signature } = this.#module.callee(instr.funcIdx);
