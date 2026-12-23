@@ -14,7 +14,6 @@ export function sourceFunctionRows(
     d: NativeSourceObjectDependencies,
     tx: PhysicalModuleReservations,
     methodBagType?: number,
-    sourceText?: boolean,
   ) => SourceObjectDefinition,
   fail: (detail: string) => never,
 ) {
@@ -28,7 +27,7 @@ export function sourceFunctionRows(
     },
     "js.object.init-source-function": {
       signature: { params: [EXTERNREF, EXTERNREF, F64, I32, I32, EXTERNREF], results: [] },
-      body: (d, tx) => sourceFunctionInit(d, tx, sourceBag(d, tx), true),
+      body: (d, tx) => sourceFunctionInit(d, tx, sourceBag(d, tx)),
     },
     "js.object.has-source-text": {
       signature: { params: [EXTERNREF], results: [I32] },
