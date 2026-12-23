@@ -625,7 +625,7 @@ const ROWS = {
     literals: REGEXP_MATCH_LITERALS,
   },
   "js.object.date-utc": {
-    signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },
+    signature: { params: [...DATE_UTC_DEFAULTS.map(() => F64), I32], results: [F64] },
     own: [
       {
         name: "days-from-civil",
