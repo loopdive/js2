@@ -43,10 +43,10 @@ programs select. No link exists yet: this compares producers and does not test a
 
 | Kind | Where | What to do |
 |---|---|---|
-| The number of a built-in is the index of its metadata type (`native-closures.ts`, `id: type.typeIndex`), so one type more before it moves 305 constants in `builtins:function:initialize` and `match` | 3 test files | A number of the program, so the producer is repaired: count the metadata records. With a loaded prefix the index would be the same anyway. |
+| The number of a built-in is the index of its metadata type (`native-closures.ts`, `id: type.typeIndex`), so one type more before it moves 305 constants in `builtins:function:initialize` and `match` | 3 test files | A number of the program, so the producer is repaired (issue 8703): count the metadata records. With a loaded prefix the index would be the same anyway. |
 | Order of the arms in the dispatchers, 9 bodies, with the same references on both sides | own program with a generator | Foreseen: arms are a record |
 | `globalEnumeration`, the global names of a script that a `for-in` or an unknown key can reach, 10 bodies | own script with `for-in` | Data of the program. Foreseen for step 5: the realm reads it, no body contains it. No Temporal file has a `for-in` (text search). |
-| One matcher for all RegExp literals, its key lists them all, so the image's matcher is missing (4 keys) | own program with RegExp literals | **New.** The carrier has to reach the matcher of its own text. Until then `image lacks <key>` for a consumer with a literal that the image does not have. |
+| The function that creates a text's RegExp literals has a key that lists them all, so library + test has another one than the library (4 keys) | own program with RegExp literals | Nothing. Only the text's own units call it, and each RegExp object holds its pattern itself. Two texts have two such functions, the consumer's is appended. |
 
 What the 24 programs need beyond the library alone, apart from their own units: string constants, types of closure captures and
 cells, and the RegExp literals above. They are appended.
@@ -129,6 +129,18 @@ such files. If more than 1 % hit it, what the image states is wrong, not the fil
   `native-primitive-wrapper-storage.ts`, `native-string-create.ts`, `native-realm-object-layouts.ts` (also reads `init`).
 - The audits compare the prefix with what was loaded. The partition of `module.functions` in `program-consumer.ts` gets the
   class `held`.
+
+**What a consumer may add** is decided by the family of the key, not by a list of names: string constants, RegExp literals with
+the function that creates them, types of closures and cells, and its own units. Any other key the image lacks is the error.
+
+**Go on or stop, measured at the end of the first pull request.** The same 21 Temporal files, compiled against the loaded
+prefix and from source, on one machine, one process each, reading the image included. Encoding is the only part that is
+missing then.
+
+- Go on: every file stays under 30 s and the median under 10 s, the two limits of the test runner.
+- Stop and report to the session lead: the median is more than half of the time from source. Then the time is spent where an
+  image does not help.
+- Anything between is decided with the profile of the slowest file.
 
 **Two pull requests** if the first can land with tests of its own: the prefix of the ledger with loading and comparing, then
 encoder and linker.
