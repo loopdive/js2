@@ -18,11 +18,9 @@
  * start assumed typed, and one that then may hold the dynamic value leaves the assumption, until none does. A typed
  * copy cycle (`t = a + b; a = b; b = t`) so stays typed, and one dynamic value anywhere in it widens all of it.
  */
-import { identifierWriteFact, identifierWriteTag, jsTagsOfFact, type TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
-import { HETEROGENEOUS_PRIMITIVE_SLOT_TAGS } from "../modules/heterogeneous-module-bindings.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
@@ -54,13 +52,13 @@ export interface SourceDynamicLocals {
   readonly storage: (declaration: ts.VariableDeclaration) => LocalStorage;
 }
 
-/** The locals of a program. `initialCarries` answers an initializer, `storeCarries` a store. */
+/** The locals of a program. `initialCarries` answers an initializer, `storeCarries` and `storeRetypes` a store. */
 export function sourceDynamicLocals(
   checker: ts.TypeChecker,
-  oracle: TypeOracle,
   dynamicCarrier: boolean,
   initialCarries: (initializer: ts.Expression) => boolean,
   storeCarries: (write: IdentifierWrite) => boolean,
+  storeRetypes: (initializer: ts.Expression, write: IdentifierWrite) => boolean,
 ): SourceDynamicLocals {
   const answers = new Map<ts.VariableDeclaration, LocalStorage>();
   // The locals being solved, in joining order, and those of them still assumed typed.
@@ -76,7 +74,7 @@ export function sourceDynamicLocals(
       declaration,
       hoisted: isHoistedVar(declaration, checker),
       slotlessRewritten: stores?.length !== 0 && slotlessInitializer(checker, declaration),
-      retyped: initializer !== undefined && stores?.some((write) => storeRetypes(oracle, initializer, write)) === true,
+      retyped: initializer !== undefined && stores?.some((write) => storeRetypes(initializer, write)) === true,
       stores: stores ?? [],
     };
   };
@@ -134,20 +132,6 @@ export function sourceDynamicLocals(
 function isLoopHead(declaration: ts.VariableDeclaration): boolean {
   const loop = declaration.parent.parent;
   return ts.isForInStatement(loop) || ts.isForOfStatement(loop);
-}
-
-/**
- * (#8391) `initializer` is of one primitive type, and `write` stores a value known to be of another, on some path at
- * least. A value of unknown type is no evidence: whether it is the dynamic value is `storeCarries`' question.
- */
-function storeRetypes(oracle: TypeOracle, initializer: ts.Expression, write: IdentifierWrite): boolean {
-  const [initialTag, ...otherTags] = jsTagsOfFact(oracle.typeFactOf(initializer));
-  if (initialTag === undefined || otherTags.length > 0 || !HETEROGENEOUS_PRIMITIVE_SLOT_TAGS.has(initialTag))
-    return false;
-  const stored = identifierWriteFact(oracle, write);
-  const storedTags =
-    stored === undefined ? [identifierWriteTag(oracle, write, initialTag, false)] : [...jsTagsOfFact(stored)];
-  return storedTags.some((tag) => tag !== "mixed" && tag !== initialTag);
 }
 
 /**
