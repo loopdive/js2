@@ -114,6 +114,7 @@ export interface SourceUnitLowering {
   /** (#7363, #7487) Each literal eval site's called source and each `Function` site's source. */
   readonly literalCode: Pick<
     LiteralDynamicCodeReceipt,
+    | "typeErrorEvalSites"
     | "evalCalls"
     | "privateEvalSites"
     | "syntaxErrorEvalSites"
@@ -284,6 +285,7 @@ function lowerUnitOnce(
         })),
       };
     },
+    literalEvalTypeError: (site) => lowering.literalCode.typeErrorEvalSites.has(site),
     literalSyntaxError: (site) => {
       const { syntaxErrorEvalSites, syntaxErrorFunctionSites } = lowering.literalCode;
       if (ts.isCallExpression(site) && syntaxErrorEvalSites.has(site)) return "Invalid eval source";
