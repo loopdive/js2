@@ -10,6 +10,7 @@ import { generatorMethod } from "./dynamic-generators.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
+import { AWAIT_ALGORITHMS } from "./dynamic-async-functions.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { bufferSlice } from "./dynamic-buffer-slice.js";
 import { dataViewMethod, type ByteBuffer } from "./dynamic-buffer.js";
@@ -467,6 +468,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     // (#8071) `then` and `catch`, and the resolving functions' built-ins, which only the realm's caller reaches.
     ...(holdsFamily(program, "promise")
       ? PROMISE_ALGORITHMS.map(({ id, algorithm, ...named }) => identityRung(id, algorithm, named))
+      : []),
+    // (#8333) Await's closures, which the start of an async function creates.
+    ...(holdsFamily(program, "asyncFunction")
+      ? AWAIT_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {}))
       : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {
       const native = nativeObjectStatic(value)?.name;

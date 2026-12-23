@@ -100,3 +100,34 @@ out += "|" + t(function () { return new R(1); }) + t(function () { return new G(
     ),
   SLOW,
 );
+
+it(
+  "Object.prototype.toString: the initial tags in a program that cannot name @@toStringTag",
+  async () =>
+    agrees(
+      `var tag = function (v) { return Object.prototype.toString.call(v); };
+class R extends WeakRef { constructor(t) { super(t); } }
+var out = [new WeakRef({}), new FinalizationRegistry(function () {}), WeakRef.prototype, FinalizationRegistry.prototype,
+  new R({}), Object.create(WeakRef.prototype), {}].map(tag).join();`,
+      "[object WeakRef],[object FinalizationRegistry],[object WeakRef],[object FinalizationRegistry]," +
+        "[object WeakRef],[object WeakRef],[object Object]",
+    ),
+  SLOW,
+);
+
+it(
+  "Object.prototype.toString: the tag as the program left it",
+  async () =>
+    agrees(
+      `var tag = function (v) { return Object.prototype.toString.call(v); };
+var r = new WeakRef({}), g = new FinalizationRegistry(function () {}), own = new WeakRef({});
+var out = [tag(r), tag(g), tag(own)];
+Object.defineProperty(own, Symbol.toStringTag, { value: "Own" }); out.push(tag(own), tag(r));
+Object.defineProperty(g, Symbol.toStringTag, { value: 1 }); out.push(tag(g));
+out.push(delete WeakRef.prototype[Symbol.toStringTag], tag(r), tag(own), tag(WeakRef.prototype));
+out = out.join();`,
+      "[object WeakRef],[object FinalizationRegistry],[object WeakRef],[object Own],[object WeakRef],[object Object]," +
+        "true,[object Object],[object Own],[object Object]",
+    ),
+  SLOW,
+);
