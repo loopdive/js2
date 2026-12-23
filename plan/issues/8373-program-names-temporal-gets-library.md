@@ -179,6 +179,7 @@ runner that is not in the change.
 | `Temporal/prop-desc` | passes now; it did not in the prototype, on an older main |
 | Median compile time, three at a time | 20.5 s |
 | 140 random test262 files that name no library key, main `0e2c8699` with #8769 | 94 binaries identical to main, 46 the same refusal |
+| 2,273 test262 files (all module, eval and global code; `globalThis` or `Function(…)`; a sample of the rest), run by the reviewer on 2026-12-23: head `2e2eadd59b` against main `4abe773296` with #8769 | 639 pass, 638 before, none lost. Gained: `language/module-code/instn-named-id-name.js` |
 | `var Temporal`, `typeof <library's name>` | right |
 | The program writes `Math.floor`, `WeakMap.prototype.set`, `Array.prototype.push`, or puts a setter on `Object.prototype` | the library answers unchanged |
 
@@ -213,8 +214,9 @@ wrong answer and some gaps:
   globalThis[k]`) did not bring the library in.
 - A limit: `Object.getOwnPropertyNames(Date.prototype)` alone does not bring the library in, so the list lacks
   `toTemporalInstant`.
-- A limit: `eval("…"); var Temporal; typeof Temporal` in a Script stops at compile time with "identifier Temporal is not
-  in scope".
+- A limit: after `eval("…"); var Temporal;` in a Script, a read of `Temporal` is "not in scope": a compile error at the
+  top level, an abort at run time in a function.
+- A limit: a key that is only a function's name (`globalThis[f.name]`) does not bring the library in.
 - A change for programs without a library: a Module's `var x` is no longer read through `globalThis.x`. Main answered the
   variable's value, which is wrong; the read stops now, because node's `undefined` is not there yet.
 
