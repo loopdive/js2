@@ -81,9 +81,11 @@ import { dynamicJsonStringify, sharedJsonSerialize } from "./dynamic-json-string
 import {
   ARRAY_TO_LOCALE_STRING_HELPER,
   ARRAY_TO_STRING_HELPER,
+  JSON_FORMAT_HELPER,
   JSON_SERIALIZE_HELPER,
   ARRAY_FROM_HELPER,
   TYPED_ARRAY_FROM_HELPER,
+  SUPER_BUILTIN_HELPER,
 } from "./to-primitive-variants.js";
 import {
   IR_DYN_FOR_OF_ARRAY,
@@ -117,7 +119,12 @@ import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buff
 import { bigintLiteral } from "./dynamic-bigint.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import { literalPrototypeAlgorithm } from "./dynamic-literal-prototype.js";
-import { classHeritageAlgorithm, derivedResult, superConstruct } from "./dynamic-class-heritage.js";
+import {
+  classHeritageAlgorithm,
+  derivedResult,
+  superBuiltinFunction,
+  superConstruct,
+} from "./dynamic-class-heritage.js";
 import { argumentArrayCall } from "./dynamic-array-like.js";
 import { constructSpread } from "./dynamic-reflect.js";
 import {
@@ -265,12 +272,14 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [LITERAL_PROTOTYPE_HELPER, literalPrototypeAlgorithm],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
   [SUPER_CONSTRUCT_HELPER, superConstruct],
+  [SUPER_BUILTIN_HELPER, superBuiltinFunction],
   [DERIVED_RESULT_HELPER, derivedResult],
   [CONSTRUCT_SPREAD_HELPER, constructSpread],
   [ARGUMENT_ARRAY_HELPER, argumentArrayCall],
   [ARRAY_TO_STRING_HELPER, sharedArrayToString],
   [ARRAY_TO_LOCALE_STRING_HELPER, sharedArrayToLocaleString],
   [JSON_SERIALIZE_HELPER, sharedJsonSerialize],
+  [JSON_FORMAT_HELPER, sharedJsonSerialize],
   [ARRAY_FROM_HELPER, sharedArrayFrom],
   [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],

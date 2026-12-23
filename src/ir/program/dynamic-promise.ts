@@ -19,11 +19,11 @@ import {
   speciesConstructor,
 } from "./dynamic-promise-capability.js";
 import { createResolvingFunctions, reactTo, enqueueThenableJob, settlePromise } from "./dynamic-promise-jobs.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import {
   REALM_TYPE_ERROR,
   attempt,
   callbackCall,
-  getNamed,
   operand,
   realmCall,
   requiresNew,
@@ -78,7 +78,7 @@ function resolveFunction(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, 
   const [claimed, self, message, text, error, then] = Array.from({ length: 6 }, b.fresh);
   const object = holdsObject(b, instr, resolution);
   const callable = b.callable(instr, then);
-  const read = getNamed(b, resolution, "then", then);
+  const read = getNamedOf(b, resolution, "then", then);
   const fulfil = (): IrInstr[] => settlePromise(b, instr, promise, PROMISE_STATE.fulfilled, resolution);
   const adopt: IrInstr[] = [
     ...read.instrs,

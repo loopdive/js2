@@ -1,19 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { argumentArray } from "./dynamic-array-like.js";
-import { whereConstructor, constructList, getPrototype } from "./dynamic-function-operations.js";
+import { constructOr, whereConstructor, constructList, getPrototype } from "./dynamic-function-operations.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { IS_OBJECT } from "./dynamic-value-kinds.js";
-import { namedKey, callWithList, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
+import { CONSTRUCT_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
+import { namedKey, callWithList, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { internalMethod } from "./dynamic-proxy.js";
 
 /** What decides `value`'s capabilities: a proxy's innermost target ({@link proxyBase}), any other value itself. */
 export const throughProxies = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId) =>
-  b.kinds.kindsOf(value).includes("proxy") ? proxyBase(b, instr, value) : { base: value, instrs: [] };
+  mayBeProxy(b, value) ? proxyBase(b, instr, value) : { base: value, instrs: [] };
+
+/** Whether `value` may be a Proxy. */
+export const mayBeProxy = (b: ObjectStaticBuilders, value: IrValueId): boolean =>
+  b.kinds.kindsOf(value).includes("proxy");
 
 /** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
 export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId) {
@@ -86,6 +91,7 @@ export const whereBaseConstructs =
 /**
  * §10.5.13 [[Construct]] of `proxy` with `newTarget` and the arguments `withList` reads once both are known to be
  * constructors: the `construct` trap's answer, which must be an object; without a trap, [[Construct]] of the target.
+ * Where one of them is no constructor, `notConstructor` answers.
  */
 export function proxyConstruct(
   b: ObjectStaticBuilders,
@@ -93,8 +99,8 @@ export function proxyConstruct(
   proxy: IrValueId,
   withList: (then: (list: IrValueId) => Arm) => Arm,
   newTarget: IrValueId = proxy,
+  notConstructor: Arm = (r) => typeErrorAnswer(b, instr, "Value is not a constructor", r),
 ): Arm {
-  const notConstructor: Arm = (r) => typeErrorAnswer(b, instr, "Value is not a constructor", r);
   const construct = (vector: IrValueId): Arm => {
     const list = b.fresh();
     return internalMethod(b, instr, proxy, {
@@ -130,3 +136,52 @@ export function proxyConstruct(
     newTarget === proxy ? collected : whereBaseConstructs(b, instr, newTarget, collected, notConstructor);
   return whereBaseConstructs(b, instr, proxy, whereBoth, notConstructor);
 }
+
+/**
+ * (#8039) Construct(`callee`, `args`), a proxy's by {@link proxyConstruct}: `construct` answers a callee that is no
+ * proxy, `notConstructor` a proxy of no constructor.
+ */
+export function constructThroughProxies(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  callee: IrValueId,
+  args: readonly IrValueId[],
+  construct: (callee: IrValueId) => Arm,
+  notConstructor?: Arm,
+): Arm {
+  if (!mayBeProxy(b, callee)) return construct(callee);
+  const withList = (then: (list: IrValueId) => Arm): Arm => {
+    // The trap's array reads its length, so a call without arguments has a vector too.
+    const [list, absent] = [b.fresh(), b.fresh()];
+    return (r) => [
+      b.intrinsic(instr, "js.value.undefined", [], absent),
+      ...vectorOf(b, [...args, absent], list, args.length),
+      ...then(list)(r),
+    ];
+  };
+  const proxied = (proxy: IrValueId) => proxyConstruct(b, instr, proxy, withList, undefined, notConstructor);
+  return byProxy(b, instr, callee, proxied, construct, CARRIER);
+}
+
+/**
+ * (#8684) Construct(`callee`, `args`) where IsConstructor(`callee`), else `otherwise`; the callee may be a proxy, which
+ * the program's shared construction (`CONSTRUCT_HELPER`) constructs where it has one.
+ */
+export const constructAnyOr = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  callee: IrValueId,
+  args: readonly IrValueId[],
+  otherwise: Arm,
+): Arm => {
+  const construct = (ordinary: IrValueId) => constructOr(b.functionOperations, instr, ordinary, args, otherwise);
+  if (!mayBeProxy(b, callee) || !sharesConverting(b.program))
+    return constructThroughProxies(b, instr, callee, args, construct, otherwise);
+  const shared = (proxy: IrValueId): Arm => {
+    const call: Arm = (r) => [
+      sharedConversionCall(instr, CONSTRUCT_HELPER + args.length, [proxy, ...args], r, CARRIER),
+    ];
+    return whereBaseConstructs(b, instr, proxy, call, otherwise);
+  };
+  return byProxy(b, instr, callee, shared, construct, CARRIER);
+};

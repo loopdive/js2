@@ -63,6 +63,7 @@ import { maybeRecordArrayProtoIteratorTombstone } from "./expressions/proto-over
 import { isStandaloneUnavailableTimerGlobal } from "./standalone-timers.js";
 import { isReturnOverrideMemberRead } from "./classes/ctor-return-override.js"; // (#6772 S2)
 import { strictThisMayBePrimitive } from "./expressions/bool-to-locale-string.js"; // (#6771 S6)
+import { expressionHasWidenedStaticType } from "./strict-eq-stale-type.js";
 import { typeofFoldContradictedBySlot } from "./primitive-absent-property.js"; // (#6976) the slot outranks the checker
 
 // (#2726 group (b), partial) The only value properties of the global object with
@@ -1279,10 +1280,14 @@ function isEmptyAnonymousObjectType(tsType: ts.Type): boolean {
   return withIndex.getStringIndexType?.() === undefined && withIndex.getNumberIndexType?.() === undefined;
 }
 
-/** (#6976) `staticTypeofForType`, unless the operand's slot contradicts a "number"/"boolean" fold. */
+/**
+ * (#6976) `staticTypeofForType`, unless the operand's slot contradicts a "number"/"boolean" fold, or (#8524) its value
+ * comes from a binding stored another type than the checker inferred (`typeof f()`).
+ */
 function typeofFold(ctx: CodegenContext, fctx: FunctionContext, expr: ts.Expression, tsType: ts.Type): string | null {
   const folded = staticTypeofForType(ctx, tsType);
-  return folded !== null && typeofFoldContradictedBySlot(ctx, fctx, expr, folded) ? null : folded;
+  if (folded === null || typeofFoldContradictedBySlot(ctx, fctx, expr, folded)) return null;
+  return expressionHasWidenedStaticType(ctx, expr) ? null : folded;
 }
 
 function staticTypeofForType(ctx: CodegenContext, tsType: ts.Type): string | null {
@@ -2142,6 +2147,11 @@ export function compileTypeofExpression(
   const typeofFuncIdx = ctx.funcMap.get("__typeof");
   if (typeofFuncIdx === undefined) return null;
   fctx.body.push({ op: "call", funcIdx: typeofFuncIdx });
+  if (ctx.nativeStrTypeIdx >= 0) {
+    // (#8524) The native helper always answers a native string; the WASI printer needs to see that.
+    fctx.body.push({ op: "any.convert_extern" }, { op: "ref.cast", typeIdx: ctx.anyStrTypeIdx });
+    return { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
+  }
   return { kind: "externref" };
 }
 

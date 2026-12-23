@@ -1111,5 +1111,5 @@ export function unlessUnpinned(
 }
 
 /** The (#7486) reason of a computed key's run-time abort where it names a member the realm left out (#7692). */
-const UNPINNED_KEY =
+export const UNPINNED_KEY =
   "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold";
