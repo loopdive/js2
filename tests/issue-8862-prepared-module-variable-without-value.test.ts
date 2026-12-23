@@ -23,9 +23,7 @@ it.each(["var", "let"])("`%s x;` as the only declaration beside functions", asyn
   expect(await run("return Number(read() === undefined);")).toBe(1);
   expect(await run("return Number(read() === null);")).toBe(0);
   expect(await run("return Number(typeof x === 'undefined');")).toBe(1);
-  expect(await run("const before = read() === undefined; x = 4; return Number(before) * 10 + Number(read());")).toBe(
-    14,
-  );
+  expect(await run("const before = read() === undefined; x = 4; return (before ? 10 : 0) + read();")).toBe(14);
   expect(await run("if (!x) x = { n: 1 }; x.n++; return Number(x.n);")).toBe(2);
 });
 
