@@ -28,11 +28,7 @@ import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
 import { isAmbientThis } from "../functions/this-binding.js";
-import {
-  preparedBindingRewritten,
-  preparedOtherWrites,
-  scriptVarWrites,
-} from "../modules/module-binding-script-var.js";
+import { callReadsBinding, preparedOtherWrites, scriptVarWrites } from "../modules/module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import {
   heterogeneousAssignmentRetypesModuleBinding,
@@ -72,6 +68,8 @@ export interface SourceDynamicProvenance {
   readonly bindingHomes: Required<Pick<IrModuleBindingResolverOptions, "scriptVarHome" | "lexicalHome">>;
   /** The value of `expression` may be the dynamic value. */
   readonly carries: Carries;
+  /** What the function of `expression` shows of its value is that from-ast lowers it as the dynamic value. */
+  readonly lowersDynamic: Carries;
   /** (#7354 L0b, #7687) The resolver's `localNeedsDynamicCarrier` (`source-dynamic-locals.ts`). */
   readonly localNeedsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
   /** (#8369) The program's number vectors: the empty array literals the realm does not own. */
@@ -242,6 +240,8 @@ export function sourceDynamicProvenance(
     // the yield in its key back into the same object literal.
     if (question === "may-carry" && (ts.isObjectLiteralExpression(node) || ts.isYieldExpression(node))) return true;
     if (!isFunctionOrClassExpression(node) && checker.getTypeAtLocation(node) === any) return true;
+    // (#8587) Whatever the checker types it: a chain is lowered over dynamic values.
+    if (ts.isOptionalChain(node)) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
     if (ts.isBinaryExpression(node))
@@ -296,6 +296,7 @@ export function sourceDynamicProvenance(
   return {
     bindingHomes: { scriptVarHome: bindingHome, lexicalHome: bindingHome },
     carries,
+    lowersDynamic: (expression) => walk(expression, "in-function"),
     numberVectors,
     vectorNumberStaysDynamic: staysDynamic,
     localNeedsDynamicCarrier: (declaration) =>
@@ -304,9 +305,8 @@ export function sourceDynamicProvenance(
 }
 
 /**
- * The source function declaration with a body that `call` calls directly, if any. (#7354 H2) A call of a rewritten
- * declaration reads its binding, which may hold any value; (L0c) so does a call of a declaration inside a function,
- * whose binding is the carrier's cell.
+ * The source function declaration with a body that `call` calls directly, if any: not one whose call reads its
+ * binding (`callReadsBinding`), nor (L0c) a declaration inside a function, whose binding is the carrier's cell.
  */
 export function sourceFunctionCallee(
   checker: ts.TypeChecker,
@@ -317,7 +317,7 @@ export function sourceFunctionCallee(
     ts.isFunctionDeclaration(callee) &&
     ts.isSourceFile(callee.parent) &&
     callee.body !== undefined &&
-    !preparedBindingRewritten(checker, callee.name!)
+    !callReadsBinding(checker, callee)
     ? callee
     : undefined;
 }

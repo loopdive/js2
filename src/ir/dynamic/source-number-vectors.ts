@@ -169,6 +169,8 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const isProvenUse = (use: ts.Expression): boolean => {
     if (ts.isArrayLiteralExpression(use)) return use.elements.length === 0 && initializesName(use);
     const member = use.parent;
+    // `a?.[0]`, and `a.push?.(1)`: from-ast lowers a chain over dynamic values.
+    if (ts.isOptionalChain(member) || ts.isOptionalChain(member.parent)) return false;
     if (ts.isElementAccessExpression(member) && member.expression === use) return isProvenElement(member);
     if (!ts.isPropertyAccessExpression(member) || member.expression !== use) return initializesName(use);
     if (member.name.text === "length") return !isStoreTarget(member) && !ts.isDeleteExpression(member.parent);
