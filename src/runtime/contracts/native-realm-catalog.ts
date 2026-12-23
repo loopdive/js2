@@ -172,14 +172,22 @@ export type NativeObjectStatic = (typeof NATIVE_OBJECT_STATICS)[number];
 export const OBJECT_STATIC_NAMES = Object.freeze(objectStatics.map(([name]) => name));
 /** (#7580) The native `Object` statics whose algorithms a call through a value can execute. */
 export const HELD_OBJECT_STATICS: readonly string[] = NATIVE_OBJECT_STATICS;
+const OBJECT_QUERY_METHODS = ["hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable"] as const;
+/** (#8725) §B.2.2.2-5, which define an accessor property and find one on the [[Prototype]] chain. */
+export const OBJECT_ACCESSOR_METHODS = Object.freeze([
+  "__defineGetter__",
+  "__defineSetter__",
+  "__lookupGetter__",
+  "__lookupSetter__",
+] as const);
+export type ObjectAccessorMethod = (typeof OBJECT_ACCESSOR_METHODS)[number];
 /**
  * (#7354 P1) The Object.prototype methods the realm populates: each is a built-in function object on the realm's
  * Object.prototype, and the Prepared path writes its algorithm where a call reads it (`dynamic-prototype-methods.ts`).
  */
 export const NATIVE_OBJECT_PROTOTYPE_METHODS = Object.freeze([
-  "hasOwnProperty",
-  "isPrototypeOf",
-  "propertyIsEnumerable",
+  ...OBJECT_QUERY_METHODS,
+  ...OBJECT_ACCESSOR_METHODS,
 ] as const);
 export type NativeObjectPrototypeMethod = (typeof NATIVE_OBJECT_PROTOTYPE_METHODS)[number];
 export const NUMBER_DECIMAL_FORMAT_METHODS = ["toFixed", "toPrecision", "toExponential"] as const;
@@ -195,7 +203,7 @@ export function isNativeNumberDecimalFormatMethod(name: string | undefined): nam
 }
 /**
  * (#7354 P1, #7557) The prototype methods a realm holds by name, by the prototype that holds them: where a key of the
- * program names one, the realm holds that prototype's all, or that one alone ({@link SINGLY_HELD_PROTOTYPE_METHODS};
+ * program names one, the realm holds the prototype's together, or that one alone ({@link SINGLY_HELD_PROTOTYPE_METHODS};
  * `native-realm-requirements.ts`). Object.prototype's P1
  * methods and Function.prototype's `call`, (#7560) `apply` and `bind`.
  */
@@ -204,10 +212,13 @@ export const NATIVE_PROTOTYPE_METHODS = Object.freeze({
   "Function.prototype": Object.freeze(["call", "apply", "bind"] as const),
 });
 /**
- * (#7560) The prototypes of {@link NATIVE_PROTOTYPE_METHODS} whose methods a realm holds one by one, each where a key
- * names it: a program that only calls holds `call` alone.
+ * (#7560) The methods of {@link NATIVE_PROTOTYPE_METHODS} a realm holds one by one, each where a key names it: a
+ * program that only calls holds `call` alone, (#8725) and one that asks `hasOwnProperty` holds no accessor method.
  */
-export const SINGLY_HELD_PROTOTYPE_METHODS: ReadonlySet<string> = new Set(["Function.prototype"]);
+export const SINGLY_HELD_PROTOTYPE_METHODS: ReadonlySet<string> = new Set([
+  ...NATIVE_PROTOTYPE_METHODS["Function.prototype"],
+  ...OBJECT_ACCESSOR_METHODS,
+]);
 /**
  * (#7574) The Object.prototype methods a realm holds with `Object` (§20.1.3.5-7), each as its own row; the Prepared
  * path answers a call of one by identity (`dynamic-builtin-methods.ts`).
@@ -928,7 +939,7 @@ const arrayMethods: readonly Method[] = (
 export const SLOPPY_FUNCTION_OWN_CALLER_KEY = "caller";
 
 const originalValueIntrinsics: readonly string[] = [
-  ...NATIVE_OBJECT_PROTOTYPE_METHODS.map((name) => realmMethodId("Object.prototype", name)),
+  ...OBJECT_QUERY_METHODS.map((name) => realmMethodId("Object.prototype", name)),
   ...ES5_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
   realmMethodId("Error.prototype", errorToString[0]),
   ...NATIVE_WRAPPER_CONSTRUCTORS.map((name) => `%${name}%`),
@@ -1859,6 +1870,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
       : [],
   ),
   "%Object%",
+  ...OBJECT_ACCESSOR_METHODS.map((name) => realmMethodId("Object.prototype", name)),
   // (#8039) Appended past the second Object selector, so no earlier selector moves.
   ...proxyRows().map(({ id }) => id),
   // (#8096, #8459) Not with the ES5 Error constructors, whose selectors stay where they are.
