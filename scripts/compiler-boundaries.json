@@ -296,6 +296,7 @@
         "src/runtime/contracts/collection-kind.ts",
         "src/runtime/contracts/js-value-tags.ts",
         "src/runtime/contracts/native-realm-catalog.ts",
+        "src/runtime/contracts/absent-symbols.ts",
         "src/runtime/contracts/well-known-symbols.ts",
         "src/runtime/contracts/regexp-bytecode.ts"
       ],
@@ -1994,6 +1995,11 @@
     {
       "layer": "ir-runtime",
       "entries": ["src/ir/runtime/generator-support.ts"],
+      "minModules": 1
+    },
+    {
+      "layer": "runtime-contracts",
+      "entries": ["src/runtime/contracts/absent-symbols.ts"],
       "minModules": 1
     },
     {
@@ -13820,6 +13826,14 @@
       "nextBoundary": "Move the TypeScript proof of statement and global descriptor safety into the frontend with literal eval admission."
     },
     {
+      "path": "src/ir/eval/fresh-with-store.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8214",
+      "nextBoundary": "Move the fresh with receiver proof to the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/global-var-eval.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -15642,6 +15656,14 @@
       "destination": "frontend-ts",
       "owner": "8185",
       "nextBoundary": "Separate TypeScript member-name classification from the ordered IR key conversion shared by object and class definitions."
+    },
+    {
+      "path": "src/ir/objects/literal-super.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8309",
+      "nextBoundary": "Move object method super admission into the frontend while retaining home object lowering in IR core."
     },
     {
       "path": "src/ir/objects/literal-descriptors.ts",
@@ -19502,6 +19524,11 @@
       "layer": "ir-runtime"
     },
     {
+      "path": "src/runtime/contracts/absent-symbols.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/runtime/contracts/well-known-symbols.ts",
       "state": "clean",
       "layer": "runtime-contracts"
@@ -20214,6 +20241,14 @@
       "path": "src/ir/program/slot-instrs.ts",
       "state": "clean",
       "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/arrays/prepared-tagged-template.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8217",
+      "nextBoundary": "Move template site admission to the frontend and retain frozen template object construction in IR lowering."
     },
     {
       "path": "src/ir/arrays/prepared-array-literal.ts",
