@@ -15,6 +15,7 @@ import type { IterationSlots } from "./dynamic-iterator-record.js";
 import { numberConst } from "./dynamic-value-types.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
 import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { dataObject, TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
@@ -403,7 +404,7 @@ const defineOnProxy = (
 
 /**
  * (#8690) CreateDataPropertyOrThrow(`object`, `key`, `value`) (§7.3.7): a proxy's [[DefineOwnProperty]], else the
- * realm's define, which throws its TypeError.
+ * realm's define, which throws its TypeError. `defineIndex` is the same step of an object known to be no proxy.
  */
 export function createDataPropertyOrThrow(
   b: ObjectStaticBuilders,
@@ -411,26 +412,29 @@ export function createDataPropertyOrThrow(
   object: IrValueId,
   key: IrValueId,
   value: IrValueId,
-  descriptor: IrValueId,
 ): IrInstr[] {
-  const define = (target: IrValueId) => realmCall("js.object.define-data", [target, key, value, descriptor]);
-  if (b.memberAccess.proxies === undefined) return [define(object)];
-  return withProxies(
-    b,
-    instr,
-    object,
-    (proxies, proxy) => (r) => {
+  const proxied =
+    (proxies: ProxyArms, proxy: IrValueId): Arm =>
+    (r) => {
       const [set, attributes] = [b.fresh(), b.fresh()];
       const flags = ["writable", "enumerable", "configurable"].map((name) => [name, set] as const);
       return [
         ...boxedBoolean(b, instr, (s) => [booleanConst(true, s)], set),
-        ...dataObject(b, [["value", value], ...flags], attributes),
+        ...dataObject(b, [["value", value], ...flags], attributes, "create-null"),
         ...defineOnProxy(b, instr, proxies, proxy, key, attributes)(r),
       ];
-    },
-    (ordinary) => (r) => [define(ordinary), carried(ordinary, r)],
-    CARRIER,
-  )(b.fresh());
+    };
+  const ordinary =
+    (target: IrValueId): Arm =>
+    (r) => {
+      const word = b.fresh();
+      return [
+        numberConst(FULL_DATA_DESCRIPTOR, word),
+        realmCall("js.object.define-data", [target, key, value, word]),
+        carried(target, r),
+      ];
+    };
+  return withProxies(b, instr, object, proxied, ordinary, CARRIER)(b.fresh());
 }
 
 /** The Boolean `done` of a proxy's internal method `trap`, then `proxy`, or the TypeError where it answers false. */

@@ -51,4 +51,19 @@ var trapped = new Proxy(C, { construct: function (target, args) { print("constru
 print(Array.of.call(trapped, 7, 8)[1]);
 print(Array.isArray(Array.of.call(new Proxy({}, {}), 3)));
 `));
+
+  it("builds the descriptor as a record, which inherits nothing from Object.prototype", () =>
+    printsAsNode(`
+var handler = {
+  __proto__: null,
+  defineProperty: function (t, key, d) { print("define " + Object.keys(d).join()); return Reflect.defineProperty(t, key, { __proto__: null, value: d.value }); },
+  set: function (t, key, value) { return true; }
+};
+function C() { return new Proxy({}, handler); }
+Object.prototype.get = function () { return 1; };
+var out;
+try { out = Array.of.call(C, 7)[0]; } catch (e) { out = "threw " + (e instanceof TypeError); }
+delete Object.prototype.get;
+print(out);
+`));
 });
