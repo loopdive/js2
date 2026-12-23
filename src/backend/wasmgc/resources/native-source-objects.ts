@@ -65,7 +65,6 @@ import {
   buildDateUTC,
 } from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
 import { buildDateComponent } from "../../../runtime/wasmgc/values/date-component-body.js";
-import { buildBuiltinFunctionGet } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   createRealmDate,
   readRealmDateTime,
@@ -195,7 +194,7 @@ import { reserveStringCase, fillStringCase } from "./native-string-case.js";
 import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
 import { type reserveNativeRealmRegExpMatch, type reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
 import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
-import { withTypedArrayAccessOf, type NativeRealmBuffers } from "./native-realm-buffers.js";
+import { nativeRealmGetDefinition, withTypedArrayAccessOf, type NativeRealmBuffers } from "./native-realm-buffers.js";
 import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/regexp-line-terminator-range.js";
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-line-terminator.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
@@ -1024,7 +1023,7 @@ const ROWS = {
   },
   "js.object.get": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => buildBuiltinFunctionGet(nativeBuiltinFunctionOperands(tx, kernel), "value"),
+    body: (dependencies, tx) => nativeRealmGetDefinition(tx, dependencies),
   },
   "js.object.set": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },

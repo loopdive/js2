@@ -27,6 +27,7 @@ import {
   type TypedArrayContract,
 } from "../../../runtime/contracts/realm-buffer-family.js";
 import { builtinTypeError, builtinUndefined } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { buildBuiltinFunctionGet } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   buildBufferSliceLength,
   buildBufferSliceCopy,
@@ -38,6 +39,7 @@ import {
   buildDataViewLengthDefinition,
   buildDataViewSetDefinition,
   buildToIndexDefinition,
+  type Definition,
   type RealmBufferOperands,
 } from "../../../runtime/wasmgc/values/realm-buffer-bodies.js";
 import {
@@ -141,10 +143,10 @@ const gettersOf = (owners: readonly BufferAccessorOwner[]) =>
 
 /**
  * (#7978) The kernel entries a TypedArray changes, and how (`realm-typed-array-access.ts`). `js.object.delete` binds the
- * kernel's own function, so its arm is a function of its own ({@link TypedArrayFunctions}`.delete`).
+ * kernel's own function, so its arm is a function of its own ({@link TypedArrayFunctions}`.delete`). `js.object.get`
+ * places its arm itself ({@link nativeRealmGetDefinition}).
  */
 const TYPED_ARRAY_ACCESS: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, TypedArrayAccess>>> = {
-  "js.object.get": "get",
   "js.object.set": "set",
   "js.object.has": "has",
   "js.object.has-resolved": "has",
@@ -347,13 +349,39 @@ export function fillNativeRealmBuffers(
  * the TypedArrays and the entry is one they change ({@link TYPED_ARRAY_ACCESS}).
  */
 export function withTypedArrayAccessOf(
-  { buffers, values }: { readonly buffers?: NativeRealmBuffers; readonly values: NativeValueReservations },
+  dependencies: TypedArrayAccessDependencies,
   feature: OrdinaryObjectRuntimeFeature,
-  definition: { locals: LocalDef[]; body: Instr[] },
-): { locals: LocalDef[]; body: Instr[] } {
+  definition: Definition,
+): Definition {
   const access = TYPED_ARRAY_ACCESS[feature];
+  return access
+    ? behindTypedArrayArm(dependencies, access, declaration(feature).params.length, definition)
+    : definition;
+}
+
+/** (#8782) [[Get]]: the fast reads of ordinary objects, the TypedArray's arm where the realm holds them, the lookup. */
+export function nativeRealmGetDefinition(
+  tx: PhysicalModuleReservations,
+  { kernel, ...access }: TypedArrayAccessDependencies & { readonly kernel: NativeBuiltinFunctionReservations },
+): Definition {
+  const typedArrayType = access.buffers?.typedArrays && access.buffers.carrier.typeIndex;
+  const get = buildBuiltinFunctionGet({ ...nativeBuiltinFunctionOperands(tx, kernel), typedArrayType }, "value");
+  return behindTypedArrayArm(access, "get", declaration("js.object.get").params.length, get);
+}
+
+interface TypedArrayAccessDependencies {
+  readonly buffers?: NativeRealmBuffers;
+  readonly values: NativeValueReservations;
+}
+
+function behindTypedArrayArm(
+  { buffers, values }: TypedArrayAccessDependencies,
+  access: TypedArrayAccess,
+  params: number,
+  definition: Definition & { readonly ordinaryHits?: number },
+): Definition {
   const typed = buffers?.typedArrays;
-  if (!typed || !access) return definition;
+  if (!typed) return definition;
   return withTypedArrayAccess(
     {
       bufferTypeIdx: buffers.carrier.typeIndex,
@@ -367,7 +395,7 @@ export function withTypedArrayAccessOf(
       unmodelled: typed.unmodelled.handle,
     },
     access,
-    declaration(feature).params.length,
+    params,
     definition,
   );
 }

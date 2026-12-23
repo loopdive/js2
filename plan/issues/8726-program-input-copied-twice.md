@@ -40,9 +40,10 @@ median of 3 rounds:
 ## Who can still change the input
 
 - **Between the two copies:** nobody. `prepareWholeIrProgram` calls one after the other and drops the source.
-- **During the preparation:** only the allocation registry. It took the snapshot's rows as its own, and
-  `retypeToCarrierForm` assigned `entry.site` inside such a row. Every other change (`alias`, `retire`, `annotate`)
-  already replaces the row or a map of the registry's own.
+- **During the preparation:** nothing was found. The allocation registry took the snapshot's rows as its own, and
+  `retypeToCarrierForm` assigned `entry.site` inside such a row, but only the source stage calls it
+  (`legalizeDynamicAllocations`), before the preparation. (Corrected 2026-12-23 with #8782.) Every other change
+  (`alias`, `retire`, `annotate`) already replaces the row or a map of the registry's own.
 - **Measured:** a run with no copy that compared the input before and after the preparation, over the 805 programs of
   `scripts/prepared-byte-identity.mts`: no difference. That set has no async function, generator, regular expression
   literal or number format, so `tests/issue-8726-preparation-leaves-its-input.test.ts` compares the input of one program

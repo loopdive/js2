@@ -26,7 +26,7 @@ export function buildHintedDataGet(
   firstLocal: number,
   foundStatus: () => readonly Instr[],
 ): BuiltinFunctionDefinition {
-  const { hashedStringType, stringWrapperType } = d;
+  const { hashedStringType, stringWrapperType, typedArrayType } = d;
   const [base, key, map, hash] = [firstLocal, firstLocal + 1, firstLocal + 2, firstLocal + 3];
   const occupiedKey = firstLocal + 4;
   const occupiedHash = firstLocal + 5;
@@ -38,8 +38,8 @@ export function buildHintedDataGet(
     { op: "ref.cast", typeIdx: d.objectTypeIdx },
     { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx },
   ];
-  const rejectStringWrapper = (): Instr[] =>
-    stringWrapperType === undefined ? [] : [get(base), { op: "ref.test", typeIdx: stringWrapperType }, miss];
+  const rejectCarrier = (typeIdx: number | undefined): Instr[] =>
+    typeIdx === undefined ? [] : [get(base), { op: "ref.test", typeIdx }, miss];
   const rejectIdentityOnly = (): Instr[] => [
     ...objectField(OBJECT_FIELD.flags),
     n(BUILTIN_IDENTITY_ONLY_FLAG),
@@ -112,13 +112,15 @@ export function buildHintedDataGet(
       ...(holdsIdentityOnlyObject(d) ? rejectIdentityOnly() : []),
       ...readTable(),
       // A string wrapper might have a virtual own index, even on an empty-table miss.
-      ...rejectStringWrapper(),
+      ...rejectCarrier(stringWrapperType),
+      // (#8782) An element key is never in a TypedArray's storage, so a hit above is right, but absence proves nothing.
+      ...rejectCarrier(typedArrayType),
       ...requireAbsent(),
       ...objectField(OBJECT_FIELD.proto),
       { op: "local.tee", index: base },
       { op: "ref.is_null" },
       miss,
-      ...rejectStringWrapper(),
+      ...rejectCarrier(stringWrapperType),
       // An identity-only parent may have unknown keys. Accept only a live data hit.
       ...readTable(),
     ],

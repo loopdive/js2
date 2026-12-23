@@ -65,23 +65,26 @@ function elementArm(d: TypedArrayAccessOperands, access: TypedArrayAccess, index
 
 /**
  * `definition`, the body of a kernel entry with `params` parameters, behind the arm of `access`: where the object is a
- * realm TypedArray and (but for `object-unmodelled`) the key names an element.
+ * realm TypedArray and (but for `object-unmodelled`) the key names an element. (#8782) The arm stands after the
+ * definition's `ordinaryHits`, the leading instructions that return only what is right for a TypedArray too.
  */
 export function withTypedArrayAccess(
   d: TypedArrayAccessOperands,
   access: TypedArrayAccess,
   params: number,
-  definition: Definition,
+  definition: Definition & { readonly ordinaryHits?: number },
 ): Definition {
   if (access === "object-unmodelled")
     return {
       ...definition,
       body: [...isBranded(d, OBJECT, REALM_BRAND.typedArray), ifEmpty(abort(d.unmodelled)), ...definition.body],
     };
+  const { body, ordinaryHits = 0 } = definition;
   const index = params + definition.locals.length;
   return {
     locals: [...definition.locals, { name: "elementIndex", type: { kind: "f64" } }],
     body: [
+      ...body.slice(0, ordinaryHits),
       get(OBJECT),
       get(KEY),
       { op: "call", funcIdx: d.key },
@@ -89,7 +92,7 @@ export function withTypedArrayAccess(
       f64(-2),
       { op: "f64.gt" },
       ifEmpty([...elementArm(d, access, index), { op: "return" }]),
-      ...definition.body,
+      ...body.slice(ordinaryHits),
     ],
   };
 }
