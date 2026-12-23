@@ -101,12 +101,16 @@ export interface IrModuleInitPlan {
    * sloppy write creates the key, or the source spells one nothing stores. The realm then knows the object's own keys.
    */
   readonly readsUnstoredGlobalKey?: true;
+  /** (#8862) The source owns a global of the dynamic value, into which its init stores `undefined` first. */
+  readonly storesUndefined?: true;
 }
 
 /** The fields `plan` holds: the required ones, then the optional ones it carries. */
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
-  ...["restrictedGlobalConflict", "globalKeys", "readsUnstoredGlobalKey"].filter((field) => Object.hasOwn(plan, field)),
+  ...["restrictedGlobalConflict", "globalKeys", "readsUnstoredGlobalKey", "storesUndefined"].filter((field) =>
+    Object.hasOwn(plan, field),
+  ),
 ];
 
 /** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */
@@ -144,19 +148,16 @@ export function runsAtStartup(plan: IrModuleInitPlan): boolean {
 }
 
 /**
- * GlobalDeclarationInstantiation can throw even when there are no initializers. A binding with a global of its own holds
- * no value of the language before the init runs: without an initializer it is `undefined` once that is stored.
+ * GlobalDeclarationInstantiation can throw even when there are no initializers, and (#8862) a dynamic binding without
+ * one is `undefined` only once the init has stored that.
  */
-export function hasStartupWork({
-  bindings,
-  evaluations,
-  liveSeeds,
-  restrictedGlobalConflict,
-}: Pick<IrModuleInitPlan, "bindings" | "evaluations" | "liveSeeds" | "restrictedGlobalConflict">): boolean {
+export function hasStartupWork(
+  plan: Pick<IrModuleInitPlan, "evaluations" | "liveSeeds" | "restrictedGlobalConflict" | "storesUndefined">,
+): boolean {
   return (
-    evaluations.length > 0 ||
-    liveSeeds.length > 0 ||
-    restrictedGlobalConflict === true ||
-    bindings.some(({ globalBindingId }) => globalBindingId !== null)
+    plan.evaluations.length > 0 ||
+    plan.liveSeeds.length > 0 ||
+    plan.restrictedGlobalConflict === true ||
+    plan.storesUndefined === true
   );
 }

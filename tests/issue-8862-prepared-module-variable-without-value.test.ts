@@ -7,9 +7,13 @@ import { preparedOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
-/** What `run` of the ES module `files["entry.js"]` returns. */
-async function runModule(files: Record<string, string>): Promise<number> {
-  const result = await compileMultiAfterRpc(files, "entry.js", { ...preparedOptions(), skipSemanticDiagnostics: true });
+/** What `run` of the last ES module of `files` returns. */
+async function runModule(files: Record<string, string>, target: "standalone" | "wasi" = "standalone"): Promise<number> {
+  const result = await compileMultiAfterRpc(files, Object.keys(files).at(-1)!, {
+    ...preparedOptions(),
+    skipSemanticDiagnostics: true,
+    target,
+  });
   expect(result.errors.filter(({ severity }) => severity !== "warning").map(({ message }) => message)).toEqual([]);
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary), {});
   const { __module_init: init, run } = exports as Record<string, () => number>;
@@ -44,4 +48,16 @@ it("a read before the `let` still throws", async () => {
 let x; export function run() { return r * 10 + Number(x === undefined); }`,
     }),
   ).toBe(11);
+  expect(
+    await runModule({
+      "entry.js": `function g() { x = 1; } let r = 0; try { g(); } catch (e) { r += 1; } try { typeof x; } catch (e) { r += 1; }
+let x; export function run() { return r; }`,
+    }),
+  ).toBe(2);
+});
+
+it("a typed variable needs no init, which WASI could not run", async () => {
+  const files = { "entry.ts": "var n: number; export function run(): number { n = 2; return n; }" };
+  expect(await runModule(files, "wasi")).toBe(2);
+  expect(await runModule(files)).toBe(2);
 });

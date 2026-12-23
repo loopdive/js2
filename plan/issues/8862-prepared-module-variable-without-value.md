@@ -37,19 +37,27 @@ answer, so the two are one fix.
 
 ### Target structure
 
-- `hasStartupWork` (`src/ir/program/startup.ts`), the one rule the plan, its check and the presentation ask: a binding
-  with a global of its own is startup work.
-- `lowerUninitializedVar` (`src/ir/from-ast.ts`): the module condition goes; no new arm.
+- `IrModuleInitPlan.storesUndefined` (`src/ir/program/startup.ts`): the source owns a dynamic global. `hasStartupWork`,
+  the one rule the plan, its check and the presentation ask, counts it. The producer prepares the globals before the
+  plans, so it reads the fact from them.
+- `lowerUninitializedVar` (`src/ir/from-ast.ts`): the module condition goes; its two `let` arms share one test.
 
 ### Acceptance
 
 - `var` and `let` without a value read `undefined` in functions, before and after a write, also in an imported module.
 - Reads in the temporal dead zone still throw.
-- Quality: no new branch; fewer conditions than before.
-- Only modules of declarations change their bytes.
+- Quality: no new arm; the `let` conditions are written once.
+- Only modules of declarations with a dynamic variable change their bytes.
 
 ## Result
 
 - The programs above agree with Node. One pays 24 bytes for the start function.
-- **Still open:** an exported variable without a type (`export let L;`) aborts at run time when it is read back, as
-  `export let L = null` does on main. In a TypeScript file `let n;` stays refused.
+- **Still open:** a typed `var n: number;` reads as 0, not `undefined`, as on main. In a TypeScript file `let n;` stays
+  refused. On the Prepared WASI path such a module is refused, as every module with a statement is; before, it compiled
+  and read `null`.
+
+## Review
+
+A fresh-context review (2026-12-23, about 130 programs against main) found that the first version counted typed variables
+too, so WASI refused modules main compiles, and that the two `let` arms repeated their conditions. Both are changed. On
+standalone it found no wrong answer and no regression.
