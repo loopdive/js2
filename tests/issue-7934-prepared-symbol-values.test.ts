@@ -111,7 +111,7 @@ var out = [
 );
 
 it(
-  "honours @@toPrimitive and @@toStringTag, and still refuses @@hasInstance",
+  "honours @@toPrimitive and still refuses unsupported protocols",
   async () => {
     await agreesWithNode(
       `var o = { valueOf: function () { return 1; } };
@@ -126,13 +126,6 @@ H[Symbol.hasInstance] = function () { return true; };
 var is = 1 instanceof H;`,
       runnerOptions(),
       "an object's @@hasInstance, which the realm does not honour",
-    );
-    await agreesWithNode(
-      `var o = {};
-o[Symbol.toStringTag] = "T";
-var out = Object.prototype.toString.call(o);`,
-      true,
-      runnerOptions(),
     );
   },
   SLOW,

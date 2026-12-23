@@ -84,9 +84,8 @@ Measured 2026-12-23, standalone, IR path, this change against its base main 8311
 
 - Two lists became one: `ProgramObjects.familyPrototypes` is gone, `wrappers` holds all five constructors.
 - thisSymbolValue and thisBigIntValue are one function, `thisFamilyValue`.
-- Object.prototype.toString reads a live @@toStringTag for every object and for a Symbol or BigInt primitive, where the
-  program can name the key. Before, an own or inherited tag of most objects was the run-time abort, and a changed tag of
-  a primitive's prototype was not seen.
+- The live @@toStringTag of `Object.prototype.toString` came from #8376, which reached main first; this change's own
+  version of it was dropped for that one.
 - ToPrimitive of a Symbol object is a named run-time abort until #8766. Without it `String(Object(s))` would answer
   "Symbol(d)" where the specification throws.
 - Not done: `Object.prototype.toString.call(o)` of any wrapper object whose prototype was set to null still aborts, as it

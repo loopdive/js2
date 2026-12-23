@@ -63,8 +63,7 @@ export const wellKnownSymbol = (
 
 /**
  * Get(`object`, `key`) into `value`, a well-known symbol's property, and into `absent` whether it is one of
- * `absentKinds`: the values that leave the operation on its ordinary path. `base`: the realm object a primitive
- * `object` reads through.
+ * `absentKinds`: the values that leave the operation on its ordinary path.
  */
 export const readSymbolProperty = (
   b: Pick<ChainBuilders, "anyKind">,
@@ -74,9 +73,8 @@ export const readSymbolProperty = (
   absentKinds: readonly CarrierKind[],
   value: IrValueId,
   absent: IrValueId,
-  base: IrValueId = object,
 ): IrInstr[] => [
-  realmCall("js.object.get", [base, key, object], value),
+  realmCall("js.object.get", [object, key, object], value),
   ...b.anyKind(instr, absentKinds, value, absent),
 ];
 
@@ -383,9 +381,8 @@ export function requireOwnSpecies(b: ChainBuilders, instr: IrInstr, ctor: IrValu
 
 /**
  * `ordinary`, unless Get(`object`, `@@name`) is neither `undefined` nor `null`: then the run-time abort, since the
- * operation does not honour the property there (a call of a program's `@@hasInstance` method, a `@@toStringTag` between
- * an object and the built-in whose tag it inherits). The Get is the operation's own first step, so a getter runs where
- * the specification runs it.
+ * realm does not honour this protocol property of a program's object (it calls no `@@hasInstance` method and constructs
+ * by no `@@species`). The Get is the operation's own first step, so a getter runs where the specification runs it.
  */
 export function unlessSymbolProtocol(
   b: ChainBuilders,
