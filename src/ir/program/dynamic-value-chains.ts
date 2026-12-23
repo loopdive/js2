@@ -15,13 +15,15 @@ import { ordinaryToPrimitive } from "./ordinary-to-primitive.js";
 import {
   NUMBER_FALLBACK_HELPER,
   sharedConversionCall,
+  askedHint,
   toPrimitiveHelper,
   toPrimitiveVariant,
   toPrimitiveVariantOfHelper,
+  type ToPrimitiveHint,
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
 import { hasBrand, isArrayLiteralCall, realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, I32, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
@@ -49,7 +51,7 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 
-export { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-types.js";
+export { BOOLEAN, CARRIER, I32, booleanConst, carried } from "./dynamic-value-types.js";
 /** The realm Boolean `test` leaves, boxed into the carrier `result`. */
 export function boxedBoolean(
   b: Pick<ChainBuilders, "fresh" | "intrinsic">,
@@ -62,7 +64,6 @@ export function boxedBoolean(
 }
 
 export const TEST_RESULT: IrType = INTRINSIC_DEFINITIONS["js.value.is_string"].signature.result;
-export const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
 /** The constant i32 `value` into `result`: a selector, or a flag a realm contract takes as one. */
 export const i32Const = (value: number, result: IrValueId): IrInstr => ({
   kind: "const",
@@ -403,25 +404,12 @@ export type Conversion = (
   held?: readonly CarrierKind[],
 ) => IrInstr[];
 
-/**
- * (#8297) The hints of a ToPrimitive site (`primitiveOf`): an object's is the spec's; a function's picks its variant
- * by how the site reads the source text, which the closure does not carry. The number variant answers the text as NaN
- * (ToNumber's reading of it); the default one aborts, so a site that may need the text itself takes it. Without
- * `@@toPrimitive` (no Symbol) the two call a function's methods in the same order. #8324 separates the source-text
- * answer from the hint.
- */
-export interface PrimitiveHints {
-  readonly object: "default" | "number";
-  readonly function: "default" | "number";
-}
-/** `+`'s and loose equality's hints. */
-export const DEFAULT_HINTS: PrimitiveHints = { object: "default", function: "default" };
-
 /** (#7486) The reasons of the conversions' run-time aborts. */
 const BUILTIN_ONLY = "ToPrimitive of an object whose method is a built-in, in a program that creates no function value";
 const SOURCE_TEXT = {
   string: "ToString of a function: its source text, which the closure does not carry",
   default: "+ of a function: its source text, which the closure does not carry",
+  order: "ordering or ToBigInt of a function: its source text, which the closure does not carry",
 } as const;
 const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Symbol";
 const PARTIAL_FUNCTION = "ToPrimitive of a built-in function whose own properties the realm does not all know";
@@ -462,7 +450,8 @@ export function conversionBuilders(
         ? (method: IrValueId, r: IrValueId) => intrinsic(instr, "js.value.is_function", [method], r)
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
-      // ToNumber reads any source text as NaN; ToString and `+` need the text itself. (#8631) A built-in's is the
+      // ToNumber reads any source text as NaN; ToString, `+` and the relational operators need the text
+      // itself. (#8631) A built-in's is the
       // NativeFunction text, but where the program may delete Function.prototype's `toString` (Reflect's too): the
       // realm lacks it, so cannot tell.
       sourceText: (r: IrValueId) => {
@@ -501,6 +490,7 @@ export function conversionBuilders(
               program.objects.argumentsObjects ||
               holdsRealmObject(program) ||
               holdsFamily(program, "collection") ||
+              holdsFamily(program, "weakHolder") ||
               holdsFamily(program, "buffer") ||
               holdsFamily(program, "generator") ||
               holdsFamily(program, "promise")
@@ -521,7 +511,7 @@ export function conversionBuilders(
     const ordinary: Arm = (r) => ordinaryToPrimitive(b, value, variant, r);
     // (#7934) §7.1.1 step 1.a: GetMethod(input, @@toPrimitive) first, where the program can name the key.
     return admitted.includes("symbol")
-      ? exoticToPrimitive(builders, program, instr, value, hint, primitives, ordinary, result)
+      ? exoticToPrimitive(builders, program, instr, value, askedHint(hint), primitives, ordinary, result)
       : ordinary(result);
   };
   /**
@@ -666,14 +656,13 @@ export function conversionBuilders(
   /** (#7934) A Symbol's `@@toPrimitive` and (#8297) a Date tell the default hint from the numeric one. */
   const hintsDefault = admitted.includes("symbol") || holdsFamily(program, "date");
   /**
-   * (#7354 F2) ToPrimitive of the once-evaluated `value` of `held` under `hints` (`PrimitiveHints`): a carrier of a
-   * primitive kind, which `learn` records for the operators' roles. A value that may hold no object is its own
-   * primitive.
+   * (#7354 F2) The ToPrimitive with `hint` of the once-evaluated `value` of `held`: a carrier of a primitive
+   * kind, which `learn` records for the addition's roles. A value that may hold no object is its own primitive.
    */
   const primitiveOf = (
     instr: IrInstr,
     value: IrValueId,
-    hints: PrimitiveHints,
+    hint: ToPrimitiveHint,
     held: readonly CarrierKind[] = kinds.kindsOf(value),
   ): { readonly instrs: IrInstr[]; readonly value: IrValueId } => {
     if (!held.some((kind) => ADD_ROLE[kind] === "to-primitive")) return { instrs: [], value };
@@ -684,12 +673,7 @@ export function conversionBuilders(
       result,
       (kind, r) =>
         ADD_ROLE[kind] === "to-primitive"
-          ? toPrimitive(
-              instr,
-              value,
-              toPrimitiveVariant(kind, hints[kind === "function" ? "function" : "object"], hintsDefault),
-              r,
-            )
+          ? toPrimitive(instr, value, toPrimitiveVariant(kind, hint, hintsDefault), r)
           : [carried(value, r)],
       held,
       CARRIER,
@@ -702,10 +686,11 @@ export function conversionBuilders(
   };
   /**
    * (#7354 L0a) The ToPrimitive of each once-evaluated operand in source order (`+`, the relational operators and
-   * loose equality convert the left operand first): the instructions, then the primitives they answer.
+   * loose equality convert the left operand first): the instructions, then the primitives they answer. `hint` is
+   * "number" for the numeric operators (§7.1.3) and "order" for the relational ones (§7.2.13).
    */
-  const primitivesOf = (instr: IrInstr, values: readonly IrValueId[], hints: PrimitiveHints) => {
-    const converted = values.map((value) => primitiveOf(instr, value, hints));
+  const primitivesOf = (instr: IrInstr, values: readonly IrValueId[], hint: ToPrimitiveHint = "default") => {
+    const converted = values.map((value) => primitiveOf(instr, value, hint));
     return {
       instrs: converted.flatMap((operand) => operand.instrs),
       values: converted.map((operand) => operand.value),

@@ -3,7 +3,7 @@
  * (#8297) The rows of the realm's Date contracts ({@link DATE_ROWS}): a Date object's creation and its time value
  * (`realm-date-bodies.ts`), and the algorithms over a time value, which share the calendar conversions of
  * `date-calendar-bodies.ts`: Date.UTC, the field getters (`date-component-body.ts`), Date.prototype.toString's string
- * (`date-format-body.ts`) and the time value Date.parse reads from a string (`date-parse-body.ts`).
+ * (`date-format-body.ts`), (#8713) toISOString's (`date-iso-body.ts`) and the time value Date.parse reads from a string (`date-parse-body.ts`).
  */
 import { DATE_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
@@ -13,6 +13,7 @@ import {
 } from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
 import { buildDateComponent } from "../../../runtime/wasmgc/values/date-component-body.js";
 import { buildDateFormatString, buildDateToString } from "../../../runtime/wasmgc/values/date-format-body.js";
+import { buildDateIsoString } from "../../../runtime/wasmgc/values/date-iso-body.js";
 import { buildDateParse } from "../../../runtime/wasmgc/values/date-parse-body.js";
 import {
   createRealmDate,
@@ -108,6 +109,10 @@ export const DATE_ROWS: Readonly<Record<DateContract, NativeSourceObjectRow>> = 
     own: [DATE_FORMAT],
     body: ({ kernel }, tx, _helpers, [format]) =>
       buildDateToString(format!, nativeBuiltinFunctionOperands(tx, kernel).text(INVALID_DATE)),
+  },
+  "js.object.date-iso-string": {
+    signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [EXT] },
+    body: (dependencies, tx) => buildDateIsoString(strings(dependencies, tx)),
   },
   "js.object.date-parse": {
     signature: { params: [EXT], results: [F64] },

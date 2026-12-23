@@ -63575,6 +63575,30 @@
       },
       "compilerPath": "prepared-ir",
       "packages": {}
+    },
+    {
+      "generatedAt": "2026-12-23T09:27:56.881Z",
+      "sourceRevision": "3d4df07838465abcaf75f31f31a2c14f431aef88",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 404984.80534155975,
+            "dynamic": 0.18684739852258914
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.14045262988140833,
+            "dynamic": 0.17934655377869535
+          }
+        }
+      }
     }
   ]
 }
