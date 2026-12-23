@@ -20,6 +20,8 @@ const CALLS = [
   "return Reflect.construct(a, []);",
   "return Promise.resolve(a).then(String);",
   "var f = Function.prototype.bind; return new a();",
+  "return a.replace(/x/g, a.b);",
+  "return a.replace(/x/, function (m) { return m; });",
 ];
 /** What stands beside the uncalled function: each makes the program hold different function values, none is top-level code. */
 const REST = [" var x = 1;", " var g = function () {};", " class A { m() { return 1; } }"];
@@ -38,8 +40,11 @@ describe("#8720 calls through values in a program without top-level code", () =>
   it(
     "compiles a class whose uncalled members call through values",
     async () => {
+      const calls = ["Math.abs.call(null, this)", "this.f(...this.a)", "this.a.push(...this.a)"];
       for (const member of ["m(a)", "static m(a)", "get m()", "constructor(a)"])
-        await abortBodies(`class A { ${member} { this.b = Math.abs.call(null, this); } }`, runnerOptions());
+        for (const call of calls) await abortBodies(`class A { ${member} { this.b = ${call}; } }`, runnerOptions());
+      for (const call of ["a(...a)", "Boolean(...a)", "a.push(...a)"])
+        await abortBodies(`class A { m(a) { return ${call}; } }`, runnerOptions());
     },
     SLOW,
   );
@@ -49,7 +54,8 @@ describe("#8720 calls through values in a program without top-level code", () =>
     async () => {
       await agreesWithNode(
         `function all(a) { var f = String; return [a.map(String), String.call(null, a), Math.max.apply(null, a), f(a)]; }
-var out = all([-1, 2]).join("|");`,
+function go(a, b) { return a.replace(/x/g, b); }
+var out = all([-1, 2]).concat(go("axbx", "y"), go("axbx", function (m) { return m + "z"; })).join("|");`,
         true,
         runnerOptions(),
       );

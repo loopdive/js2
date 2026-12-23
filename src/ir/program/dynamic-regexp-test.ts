@@ -82,8 +82,8 @@ export function regexpExec(b: ObjectStaticBuilders, call: BuiltinCall, result: I
  * ToNumber(lastIndex). (#8347) A function replacement collects the realm exec's results (every match from 0, or the
  * one from `lastIndex`) and calls the function for each (`regexp-function-replace.ts`) through the dispatcher's
  * argument list; it needs the realm's `exec`, which a program whose RegExp literals may need indices withholds, and
- * the list's reader, which only a program whose `replace` calls may pass a function installs (`argumentLists`):
- * elsewhere a function replacement is the abort. (#7931) Any other search value is a string search
+ * the list's reader, which only a program whose `replace` calls may pass a function (`argumentLists`) and (#8720)
+ * that has top-level code installs: elsewhere a function replacement is the abort. (#7931) Any other search value is a string search
  * (`dynamic-string-replace.ts`), except in a program that names Symbol (any object may hold its own @@replace) and
  * for %RegExp.prototype% or an heir of it, whose @@replace is the realm's. A RegExp with an own property besides
  * `lastIndex` is the run-time abort.
@@ -118,7 +118,8 @@ export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result
   ];
   const exec: Arm = (r) => builtinExec(b, instr, search, subject, "js.object.regexp-exec", [], r);
   const functional = (replaceValue: IrValueId): Arm => {
-    if (!b.program.objects.argumentLists) return unsupported("with a function replacement");
+    if (!b.program.objects.argumentLists || !b.program.sharedBuiltinCaller)
+      return unsupported("with a function replacement");
     if (!holdsRegExpExec(b.program.objects))
       return unsupported("with a function replacement, in a program whose RegExp literals may need indices");
     const gated =

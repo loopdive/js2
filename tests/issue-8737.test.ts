@@ -64,3 +64,14 @@ it(
   },
   SLOW,
 );
+
+it(
+  "answers a string replacement, and aborts at a function one, whose arguments are such a list (#8720)",
+  async () => {
+    const source = `function go(a: any, b: any): any { return a.replace(/x/g, b); }
+export function run(k: number): number { return go("axbx", k < 0 ? function () { return "y"; } : "y") === "ayby" ? 1 : 0; }`;
+    expect(await run(source, 3)).toBe(1);
+    await expect(run(source, -3)).rejects.toThrow("unreachable");
+  },
+  SLOW,
+);

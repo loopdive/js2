@@ -44,7 +44,14 @@ from the program having top-level code.
 | `src/ir/dynamic/source-dynamic-contracts.ts` | `sharedBuiltinCaller` holds only where a startup source has a module-init unit; `functions` no longer depends on it |
 | `src/ir/program/dynamic-function-methods.ts`, `dynamic-value-legalization.ts` | without the caller an argument list, whose elements it reads, is a named abort of the function |
 | `src/ir/program/builtin-method-algorithms.ts` | so is `JSON.parse`, whose reviver it calls |
+| `src/ir/program/dynamic-regexp-test.ts` | and a function replacement, whose arguments are such a list |
 | `src/ir/program/native-realm-requirements.ts` | a constructor's `prototype` is held by the rule for prototypes, no longer also as one of its named methods: `{toString: String}` beside an `instanceof` threw out of the compiler |
+
+Three places build an argument list (every use of `js.closure.argument-list`): `withArgumentList` (`apply`,
+`Reflect.apply`, `Reflect.construct`, a proxy's), a function replacement of `replace` (`regexp-function-replace.ts`) and
+a call with a spread (`function-object-lowering.ts`). Each now aborts at its own site without the caller. An abort, not a
+gap: a gap in a class member refuses the whole program. The vectors of `super(…)` (`derived-constructors.ts`) hold
+operands already read and need no caller.
 
 In a Script nothing can call such a function; an exported function of a module without top-level code stops at its abort.
 
@@ -68,3 +75,6 @@ of the compiler, now one agrees with node and five abort by name (`"prototype" i
 
 A built-in called directly through a variable in such a program is now answered (`const m = Math.max; m(k, 2)`), where
 #8737 aborted.
+
+Not changed: `this.b = Boolean(...a)` in a class is refused ("a dynamic value flows into any without a conversion"), with
+top-level code too.
