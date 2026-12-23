@@ -1,4 +1,4 @@
-// `+` on operands of unknown type, read from an object literal that never leaves its function, so none is created (#8530).
+// `+` on operands of unknown type, and a property read of an object literal.
 function join(a, b) {          //| func @join(%0: externref a, %1: externref b) -> externref {
   const pair = { x: a, y: b }; //|   %2: externref = coerce.to_externref %0
                                //|   %3: externref = coerce.to_externref %1
