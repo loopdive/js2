@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { preparedCallPlan, type PreparedCallEdge } from "../../../ir/analysis/prepared-call-plan.js";
+import type { IrFunction } from "../../../ir/core/nodes.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import {
   readCallProfile,
@@ -23,7 +25,7 @@ interface GuardedInlineFacts {
   /** Candidate descriptor reuse on this exact guarded edge. */
   readonly reusableEdgeDescriptors: number;
 }
-export interface GuardedCallFacts {
+interface GuardedCallFacts {
   /** An edge in a recursive component can carry reads but has no inlining evidence. */
   readonly inline?: GuardedInlineFacts;
   /** Only the authenticated receiver and method hit may reuse this live data read. */
@@ -37,8 +39,10 @@ export interface GuardedCallFacts {
   readonly readPairKeys?: readonly [string, string];
 }
 type ObservedGuard = GuardedCallFacts & { readonly hits: number };
-type Heat = Map<string, Map<number, Map<string, ObservedGuard>>>;
-const guardedHeat = new WeakMap<Types, Heat>();
+/** One entry for each guarded edge: by the caller, the evaluated callee and the target. */
+type ByEdge<T> = Map<string, Map<number, Map<string, T>>>;
+type GuardedFactLookup = (caller: string, value: number, target: string) => GuardedCallFacts | undefined;
+const guardedHeat = new WeakMap<Types, ByEdge<ObservedGuard>>();
 
 export const preparedGuardedCallHeat = (types: Types) => guardedHeat.get(types);
 
@@ -51,25 +55,71 @@ export function copyCallTargetProfile(from: Types, to: Types): void {
   if (heat) guardedHeat.set(to, heat);
 }
 
+function setEdge<T>(edges: ByEdge<T>, caller: string, value: number, target: string, entry: T): void {
+  const byValue = edges.get(caller) ?? new Map<number, Map<string, T>>();
+  const byTarget = byValue.get(value) ?? new Map<string, T>();
+  byTarget.set(target, entry);
+  byValue.set(value, byTarget);
+  edges.set(caller, byValue);
+}
+
+/** What the authenticated hit of one guarded edge proves. A recursive edge without a known read proves nothing. */
+function guardedEdgeFacts(edge: PreparedCallEdge): GuardedCallFacts | undefined {
+  const transferred = edge.carry?.sharedFields;
+  const readPairKeys =
+    transferred?.length === 2 &&
+    transferred.every(({ source, use, value }) => source.kind === "read" && use.kind === "read" && value !== undefined)
+      ? ([transferred[0]!.use.key, transferred[1]!.use.key] as const)
+      : undefined;
+  const falseExit = edge.guardedExits.find(
+    ({ result, reads }) => result.kind === "boolean" && !result.value && reads.length === 1 && reads[0]!.isReceiver,
+  );
+  const reads = {
+    readPairKeys,
+    conditionalReadKey: edge.conditionalRead?.key,
+    falseExitReadKey: falseExit?.reads[0]?.key,
+    arrayTailReadKey: edge.arrayTailRead?.key,
+  };
+  if (edge.recursive) return Object.values(reads).some((key) => key !== undefined) ? reads : undefined;
+  return {
+    inline: {
+      irCost: edge.cost,
+      arity: edge.actualArity,
+      escapingParameters: edge.summary.escapes.size,
+      reusableEdgeDescriptors: edge.trialCost.reusedDescriptorReads,
+    },
+    ...reads,
+  };
+}
+
+/** The facts of every guarded edge between `functions`, when `request` profiles a guarded site at all. */
+export function guardedCallFacts(
+  request: CallTargetProfile,
+  functions: readonly IrFunction[],
+): GuardedFactLookup | undefined {
+  if (!request.sites.some((site) => site.kind === "guarded")) return undefined;
+  const facts: ByEdge<GuardedCallFacts> = new Map();
+  for (const edge of preparedCallPlan(functions).edges.values()) {
+    const proof = edge.kind === "guarded" ? guardedEdgeFacts(edge) : undefined;
+    if (proof) setEdge(facts, edge.caller.unitId, edge.call.args[1]!, edge.target.unitId, proof);
+  }
+  return (caller, value, target) => facts.get(caller)?.get(value)?.get(target);
+}
+
 export function registerCallTargetProfile(
   types: Types,
   request: CallTargetProfile,
   sources: CallProfileSources,
-  guardedFacts?: (caller: string, value: number, target: string) => GuardedCallFacts | undefined,
+  guardedFacts?: GuardedFactLookup,
 ): void {
   const sites = readCallProfile(request, sources, undefined);
-  const guarded: Heat = new Map();
+  const guarded: ByEdge<ObservedGuard> = new Map();
   if (guardedFacts) {
     for (const [caller, values] of readCallProfile(request, sources, "guarded")) {
       for (const [value, targets] of values) {
         for (const [target, hits] of targets) {
           const proof = guardedFacts(caller, value, target);
-          if (!proof) continue;
-          const byValue = guarded.get(caller) ?? new Map<number, Map<string, ObservedGuard>>();
-          const byTarget = byValue.get(value) ?? new Map<string, ObservedGuard>();
-          byTarget.set(target, { ...proof, hits });
-          byValue.set(value, byTarget);
-          guarded.set(caller, byValue);
+          if (proof) setEdge(guarded, caller, value, target, { ...proof, hits });
         }
       }
     }
