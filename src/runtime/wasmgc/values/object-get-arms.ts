@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Captured operands, not evidence of a completed native resource owner. */
 export interface TemplateRawReadBinding {
@@ -8,7 +9,7 @@ export interface TemplateRawReadBinding {
   readonly vectorType: number;
   readonly flatten: FuncHandle;
   readonly equals: FuncHandle;
-  readonly rawLiteral: readonly Instr[];
+  readonly rawLiteral: readonly NeutralInstr[];
 }
 
 export type ProtoIndexReadBinding =
@@ -35,7 +36,7 @@ export interface InstanceReadBinding {
 }
 
 export type ClosureReadBinding =
-  | { readonly kind: "legacy-missing"; readonly undefinedValue: readonly Instr[] }
+  | { readonly kind: "legacy-missing"; readonly undefinedValue: readonly NeutralInstr[] }
   | {
       readonly kind: "closure";
       readonly get: FuncHandle;
@@ -52,19 +53,19 @@ export interface ReversePeerReadBinding {
   readonly ownedGlobal: number;
 }
 
-export function buildTemplateRawRead(binding: TemplateRawReadBinding | undefined): Instr[] {
+export function buildTemplateRawRead(binding: TemplateRawReadBinding | undefined): NeutralInstr[] {
   if (binding === undefined) return [];
   return [
     { op: "local.get", index: 1 },
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: binding.testStringType },
+    { op: "value.to_object" },
+    { op: "object.is", type: binding.testStringType },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: 1 },
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: binding.castStringType },
+        { op: "value.to_object" },
+        { op: "object.as", type: binding.castStringType },
         { op: "call", funcIdx: binding.flatten },
         ...binding.rawLiteral,
         { op: "call", funcIdx: binding.equals },
@@ -73,15 +74,15 @@ export function buildTemplateRawRead(binding: TemplateRawReadBinding | undefined
           blockType: { kind: "empty" },
           then: [
             { op: "local.get", index: 4 },
-            { op: "ref.test", typeIdx: binding.vectorType },
+            { op: "object.is", type: binding.vectorType },
             {
               op: "if",
               blockType: { kind: "empty" },
               then: [
                 { op: "local.get", index: 4 },
-                { op: "ref.cast", typeIdx: binding.vectorType },
-                { op: "struct.get", typeIdx: binding.vectorType, fieldIdx: 2 },
-                { op: "extern.convert_any" },
+                { op: "object.as", type: binding.vectorType },
+                { op: "record.get", type: binding.vectorType, field: 2 },
+                { op: "value.from_object" },
                 { op: "return" },
               ],
             },
@@ -92,7 +93,7 @@ export function buildTemplateRawRead(binding: TemplateRawReadBinding | undefined
   ];
 }
 
-export function buildProtoIndexRead(binding: ProtoIndexReadBinding | undefined): Instr[] | undefined {
+export function buildProtoIndexRead(binding: ProtoIndexReadBinding | undefined): NeutralInstr[] | undefined {
   if (binding === undefined) return undefined;
   if (binding.kind === "split-receiver") {
     return [
@@ -110,7 +111,7 @@ export function buildProtoIndexRead(binding: ProtoIndexReadBinding | undefined):
   ];
 }
 
-export function buildGeneratorRead(binding: GeneratorReadBinding | undefined): Instr[] {
+export function buildGeneratorRead(binding: GeneratorReadBinding | undefined): NeutralInstr[] {
   if (binding === undefined) return [];
   return [
     { op: "local.get", index: 0 },
@@ -126,7 +127,7 @@ export function buildGeneratorRead(binding: GeneratorReadBinding | undefined): I
   ];
 }
 
-export function buildInstanceRead(binding: InstanceReadBinding | undefined): Instr[] {
+export function buildInstanceRead(binding: InstanceReadBinding | undefined): NeutralInstr[] {
   if (binding === undefined) return [];
   return [
     ...buildGeneratorRead(binding.generator),
@@ -140,7 +141,7 @@ export function buildInstanceRead(binding: InstanceReadBinding | undefined): Ins
         { op: "local.get", index: 1 },
         { op: "call", funcIdx: binding.get },
         { op: "local.tee", index: binding.scratchLocal },
-        { op: "ref.is_null" },
+        { op: "object.is_null" },
         { op: "i32.eqz" },
         {
           op: "if",
@@ -152,7 +153,7 @@ export function buildInstanceRead(binding: InstanceReadBinding | undefined): Ins
   ];
 }
 
-export function buildClosureRead(binding: ClosureReadBinding): Instr[] {
+export function buildClosureRead(binding: ClosureReadBinding): NeutralInstr[] {
   if (binding.kind === "legacy-missing") return [...binding.undefinedValue, { op: "return" }];
   return [
     ...(binding.companion === undefined
@@ -166,7 +167,7 @@ export function buildClosureRead(binding: ClosureReadBinding): Instr[] {
             blockType: { kind: "empty" },
             then: [...buildProtoIndexRead(binding.companion.read)!, { op: "return" }],
           },
-        ] satisfies Instr[])),
+        ] satisfies NeutralInstr[])),
     { op: "local.get", index: 0 },
     { op: "local.get", index: 1 },
     { op: "call", funcIdx: binding.get },
@@ -174,7 +175,7 @@ export function buildClosureRead(binding: ClosureReadBinding): Instr[] {
   ];
 }
 
-export function buildVecOrClosureRead(binding: VecOrClosureReadBinding): Instr[] {
+export function buildVecOrClosureRead(binding: VecOrClosureReadBinding): NeutralInstr[] {
   const closureArm = buildClosureRead(binding.closure);
   if (binding.vector === undefined) return closureArm;
   return [
@@ -195,14 +196,14 @@ export function buildVecOrClosureRead(binding: VecOrClosureReadBinding): Instr[]
 }
 
 /** The owned channel makes a present null distinguishable from an unhandled read. */
-export function buildReversePeerRead(binding: ReversePeerReadBinding | undefined, resultLocal: number): Instr[] {
+export function buildReversePeerRead(binding: ReversePeerReadBinding | undefined, resultLocal: number): NeutralInstr[] {
   if (binding === undefined) return [];
   return [
     { op: "local.get", index: 0 },
     { op: "local.get", index: 1 },
     { op: "call", funcIdx: binding.get },
     { op: "local.tee", index: resultLocal },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },

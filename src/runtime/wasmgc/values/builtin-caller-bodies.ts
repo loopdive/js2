@@ -9,12 +9,13 @@
  * `closure-vector-apply-body.ts`), build vectors (`arguments`), make and read bound functions (`bind`, `bound`) and
  * read an array-like's elements into a vector (`argument-list`, whose loop calls the caller back for each element).
  */
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 import type { ArgumentVectorLayout } from "./argument-vector-bodies.js";
 import { CLOSURE_CAPTURE_FIELD_BASE, createSignatureWrapperShape } from "./closure-layouts.js";
 
-type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
+type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 
 /** The installed caller (`global`) and the dispatcher method of the caller's arity that calls it. */
 export interface BuiltinCallerArm {
@@ -23,10 +24,10 @@ export interface BuiltinCallerArm {
   readonly vector: ArgumentVectorLayout;
 }
 
-const vectorOf = (vector: ArgumentVectorLayout, local: number): Instr[] => [
+const vectorOf = (vector: ArgumentVectorLayout, local: number): NeutralInstr[] => [
   { op: "local.get", index: local },
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx: vector.objVecTypeIdx },
+  { op: "value.to_object" },
+  { op: "object.as", type: vector.objVecTypeIdx },
 ];
 
 /** `install(caller)`: the caller closure into its global. */
@@ -51,18 +52,18 @@ export function buildBuiltinArgumentDefinition(vector: ArgumentVectorLayout, und
       { op: "local.set", index },
       { op: "local.get", index },
       ...vectorOf(vector, 0),
-      { op: "struct.get", typeIdx: vector.objVecTypeIdx, fieldIdx: 0 },
+      { op: "record.get", type: vector.objVecTypeIdx, field: 0 },
       { op: "i32.lt_u" },
       {
         op: "if",
         blockType: { kind: "val", type: { kind: "externref" } },
         then: [
           ...vectorOf(vector, 0),
-          { op: "struct.get", typeIdx: vector.objVecTypeIdx, fieldIdx: 1 },
+          { op: "record.get", type: vector.objVecTypeIdx, field: 1 },
           { op: "local.get", index },
-          { op: "array.get", typeIdx: vector.objVecArrTypeIdx },
+          { op: "sequence.get", type: vector.objVecArrTypeIdx },
         ],
-        else: [{ op: "global.get", index: undefinedGlobal }, { op: "extern.convert_any" }],
+        else: [{ op: "global.get", index: undefinedGlobal }, { op: "value.from_object" }],
       },
     ],
   };
@@ -74,34 +75,34 @@ export function buildBuiltinArgumentCountDefinition(vector: ArgumentVectorLayout
     locals: [],
     body: [
       ...vectorOf(vector, 0),
-      { op: "struct.get", typeIdx: vector.objVecTypeIdx, fieldIdx: 0 },
+      { op: "record.get", type: vector.objVecTypeIdx, field: 0 },
       { op: "f64.convert_i32_u" },
     ],
   };
 }
 
 /** A new argument vector of the externrefs `elements` leave, as an externref. */
-export function buildArgumentVector(vector: ArgumentVectorLayout, elements: readonly Instr[][]): Instr[] {
+export function buildArgumentVector(vector: ArgumentVectorLayout, elements: readonly NeutralInstr[][]): NeutralInstr[] {
   return [
     { op: "i32.const", value: elements.length },
     ...elements.flat(),
-    { op: "array.new_fixed", typeIdx: vector.objVecArrTypeIdx, length: elements.length },
-    { op: "struct.new", typeIdx: vector.objVecTypeIdx },
-    { op: "extern.convert_any" },
+    { op: "sequence.new_fixed", type: vector.objVecArrTypeIdx, length: elements.length },
+    { op: "record.new", type: vector.objVecTypeIdx },
+    { op: "value.from_object" },
   ];
 }
 
 /** What the installed caller is called with: the call's `this` and its argument vector, each an externref. */
 export interface BuiltinCallSite {
-  readonly receiver: Instr[];
-  readonly vector: Instr[];
+  readonly receiver: NeutralInstr[];
+  readonly vector: NeutralInstr[];
   readonly undefinedGlobal: number;
 }
 
 /** The installed caller's call (method 3, its own `this` undefined) with `callee` and the site's operands. */
-const callerCall = (arm: BuiltinCallerArm, callee: Instr, site: BuiltinCallSite): Instr[] => [
+const callerCall = (arm: BuiltinCallerArm, callee: NeutralInstr, site: BuiltinCallSite): NeutralInstr[] => [
   { op: "global.get", index: site.undefinedGlobal },
-  { op: "extern.convert_any" },
+  { op: "value.from_object" },
   { op: "global.get", index: arm.global },
   callee,
   ...site.receiver,
@@ -117,11 +118,11 @@ export function buildBuiltinCallerCall(
   arm: BuiltinCallerArm,
   site: BuiltinCallSite,
   callee: number,
-  otherwise: Instr[],
-): Instr[] {
+  otherwise: NeutralInstr[],
+): NeutralInstr[] {
   return [
     { op: "global.get", index: arm.global },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
@@ -143,10 +144,10 @@ export function buildArgumentListDefinition(
   undefinedGlobal: number,
 ): Definition {
   const [length, data, index] = [2, 3, 4];
-  const get = (local: number): Instr => ({ op: "local.get", index: local });
+  const get = (local: number): PlainInstr => ({ op: "local.get", index: local });
   const element = callerCall(
     arm,
-    { op: "ref.null.extern" },
+    { op: "value.null" },
     {
       receiver: [get(0)],
       vector: buildArgumentVector(arm.vector, [
@@ -165,7 +166,7 @@ export function buildArgumentListDefinition(
       get(1),
       { op: "i32.trunc_sat_f64_u" },
       { op: "local.tee", index: length },
-      { op: "array.new_default", typeIdx: arm.vector.objVecArrTypeIdx },
+      { op: "sequence.new_default", type: arm.vector.objVecArrTypeIdx },
       { op: "local.set", index: data },
       {
         op: "block",
@@ -182,7 +183,7 @@ export function buildArgumentListDefinition(
               get(data),
               get(index),
               ...element,
-              { op: "array.set", typeIdx: arm.vector.objVecArrTypeIdx },
+              { op: "sequence.set", type: arm.vector.objVecArrTypeIdx },
               get(index),
               { op: "i32.const", value: 1 },
               { op: "i32.add" },
@@ -194,9 +195,9 @@ export function buildArgumentListDefinition(
       },
       get(length),
       get(data),
-      { op: "ref.as_non_null" },
-      { op: "struct.new", typeIdx: arm.vector.objVecTypeIdx },
-      { op: "extern.convert_any" },
+      { op: "object.non_null" },
+      { op: "record.new", type: arm.vector.objVecTypeIdx },
+      { op: "value.from_object" },
     ],
   };
 }
@@ -220,12 +221,12 @@ export function createBoundFunctionType(rootTypeIdx: number, vector: ArgumentVec
 }
 
 /** The data array and length of the vector in `local` (an externref), into `data` and `length`. */
-const unpack = (vector: ArgumentVectorLayout, local: number, data: number, length: number): Instr[] => [
+const unpack = (vector: ArgumentVectorLayout, local: number, data: number, length: number): NeutralInstr[] => [
   ...vectorOf(vector, local),
-  { op: "struct.get", typeIdx: vector.objVecTypeIdx, fieldIdx: 1 },
+  { op: "record.get", type: vector.objVecTypeIdx, field: 1 },
   { op: "local.set", index: data },
   ...vectorOf(vector, local),
-  { op: "struct.get", typeIdx: vector.objVecTypeIdx, fieldIdx: 0 },
+  { op: "record.get", type: vector.objVecTypeIdx, field: 0 },
   { op: "local.set", index: length },
 ];
 
@@ -233,10 +234,10 @@ const unpack = (vector: ArgumentVectorLayout, local: number, data: number, lengt
 const copy = (
   vector: ArgumentVectorLayout,
   target: number,
-  at: Instr[],
+  at: NeutralInstr[],
   source: number,
-  from: Instr[],
-  count: Instr[],
+  from: NeutralInstr[],
+  count: NeutralInstr[],
 ) =>
   [
     { op: "local.get", index: target },
@@ -244,8 +245,8 @@ const copy = (
     { op: "local.get", index: source },
     ...from,
     ...count,
-    { op: "array.copy", dstTypeIdx: vector.objVecArrTypeIdx, srcTypeIdx: vector.objVecArrTypeIdx },
-  ] satisfies Instr[];
+    { op: "sequence.copy", to: vector.objVecArrTypeIdx, from: vector.objVecArrTypeIdx },
+  ] satisfies NeutralInstr[];
 
 /**
  * `arguments(vector, from, tail) -> vector`: a new argument vector of `vector`'s elements from `from` (clamped to its
@@ -253,8 +254,8 @@ const copy = (
  */
 export function buildArgumentsDefinition(vector: ArgumentVectorLayout): Definition {
   const [data, length, start, tailData, tailLength, out] = [3, 4, 5, 6, 7, 8];
-  const get = (index: number): Instr => ({ op: "local.get", index });
-  const head = (): Instr[] => [get(length), get(start), { op: "i32.sub" }];
+  const get = (index: number): PlainInstr => ({ op: "local.get", index });
+  const head = (): NeutralInstr[] => [get(length), get(start), { op: "i32.sub" }];
   return {
     locals: [
       { name: "data", type: { kind: "ref_null", typeIdx: vector.objVecArrTypeIdx } },
@@ -276,7 +277,7 @@ export function buildArgumentsDefinition(vector: ArgumentVectorLayout): Definiti
       { op: "select" },
       { op: "local.set", index: start },
       get(2),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       {
         op: "if",
         blockType: { kind: "empty" },
@@ -287,7 +288,7 @@ export function buildArgumentsDefinition(vector: ArgumentVectorLayout): Definiti
       ...head(),
       get(tailLength),
       { op: "i32.add" },
-      { op: "array.new_default", typeIdx: vector.objVecArrTypeIdx },
+      { op: "sequence.new_default", type: vector.objVecArrTypeIdx },
       { op: "local.set", index: out },
       ...copy(vector, out, [{ op: "i32.const", value: 0 }], data, [get(start)], head()),
       ...copy(vector, out, head(), tailData, [{ op: "i32.const", value: 0 }], [get(tailLength)]),
@@ -295,9 +296,9 @@ export function buildArgumentsDefinition(vector: ArgumentVectorLayout): Definiti
       get(tailLength),
       { op: "i32.add" },
       get(out),
-      { op: "ref.as_non_null" },
-      { op: "struct.new", typeIdx: vector.objVecTypeIdx },
-      { op: "extern.convert_any" },
+      { op: "object.non_null" },
+      { op: "record.new", type: vector.objVecTypeIdx },
+      { op: "value.from_object" },
     ],
   };
 }
@@ -305,8 +306,8 @@ export function buildArgumentsDefinition(vector: ArgumentVectorLayout): Definiti
 /** `bind(target, vector) -> function`: a new bound function of `target` whose record is `[target, ...vector]`. */
 export function buildBindDefinition(vector: ArgumentVectorLayout, boundTypeIdx: number): Definition {
   const [data, length, out] = [2, 3, 4];
-  const get = (index: number): Instr => ({ op: "local.get", index });
-  const one = (): Instr => ({ op: "i32.const", value: 1 });
+  const get = (index: number): PlainInstr => ({ op: "local.get", index });
+  const one = (): PlainInstr => ({ op: "i32.const", value: 1 });
   return {
     locals: [
       { name: "data", type: { kind: "ref_null", typeIdx: vector.objVecArrTypeIdx } },
@@ -318,45 +319,45 @@ export function buildBindDefinition(vector: ArgumentVectorLayout, boundTypeIdx: 
       get(length),
       one(),
       { op: "i32.add" },
-      { op: "array.new_default", typeIdx: vector.objVecArrTypeIdx },
+      { op: "sequence.new_default", type: vector.objVecArrTypeIdx },
       { op: "local.tee", index: out },
       { op: "i32.const", value: 0 },
       get(0),
-      { op: "array.set", typeIdx: vector.objVecArrTypeIdx },
+      { op: "sequence.set", type: vector.objVecArrTypeIdx },
       ...copy(vector, out, [one()], data, [{ op: "i32.const", value: 0 }], [get(length)]),
-      { op: "ref.null.func" },
+      { op: "function.null" },
       { op: "i32.const", value: 0 },
-      { op: "ref.null.extern" },
+      { op: "value.null" },
       get(length),
       one(),
       { op: "i32.add" },
       get(out),
-      { op: "ref.as_non_null" },
-      { op: "struct.new", typeIdx: vector.objVecTypeIdx },
-      { op: "struct.new", typeIdx: boundTypeIdx },
-      { op: "extern.convert_any" },
+      { op: "object.non_null" },
+      { op: "record.new", type: vector.objVecTypeIdx },
+      { op: "record.new", type: boundTypeIdx },
+      { op: "value.from_object" },
     ],
   };
 }
 
 /** `bound(value) -> record`: a bound function's record, null for any other value. */
 export function buildBoundDefinition(boundTypeIdx: number): Definition {
-  const value: Instr[] = [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }];
+  const value: NeutralInstr[] = [{ op: "local.get", index: 0 }, { op: "value.to_object" }];
   return {
     locals: [],
     body: [
       ...value,
-      { op: "ref.test", typeIdx: boundTypeIdx },
+      { op: "object.is", type: boundTypeIdx },
       {
         op: "if",
         blockType: { kind: "val", type: { kind: "externref" } },
         then: [
           ...value,
-          { op: "ref.cast", typeIdx: boundTypeIdx },
-          { op: "struct.get", typeIdx: boundTypeIdx, fieldIdx: CLOSURE_CAPTURE_FIELD_BASE },
-          { op: "extern.convert_any" },
+          { op: "object.as", type: boundTypeIdx },
+          { op: "record.get", type: boundTypeIdx, field: CLOSURE_CAPTURE_FIELD_BASE },
+          { op: "value.from_object" },
         ],
-        else: [{ op: "ref.null.extern" }],
+        else: [{ op: "value.null" }],
       },
     ],
   };

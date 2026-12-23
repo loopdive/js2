@@ -140,7 +140,7 @@ describe("source Boolean return candidates require actual Boolean boxes", () => 
           policy,
           runtimePolicies: [policy],
         });
-        if (box === "unsupported" || (backend === "linear" && box === "native")) {
+        if (box === "unsupported") {
           expect(result.kind).toBe("unsupported");
           if (result.kind === "prepared") throw new Error("unavailable Boolean provider was admitted");
           expect(result.detail).toMatch(/boolean|provider|backend/i);

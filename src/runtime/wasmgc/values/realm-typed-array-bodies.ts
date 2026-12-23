@@ -9,7 +9,8 @@
  * reads); these bodies own the steps on the slots and throw the RangeErrors of a length or window the buffer cannot
  * hold. The integer-indexed exotic object's internal methods are `realm-typed-array-access.ts`.
  */
-import type { BlockType, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { BlockType, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import {
   TYPED_ARRAY_ELEMENTS,
@@ -47,8 +48,8 @@ export interface RealmTypedArrayOperands extends RealmBufferOperands {
   /** The global holding each held TypedArray constructor's prototype once the realm is initialized, by selector. */
   readonly typedArrayPrototypes: ReadonlyMap<HeldElement, number>;
   /** The realm's `undefined`, and its string literal `text`. */
-  readonly undefinedValue: Instr[];
-  readonly text: (text: string) => Instr[];
+  readonly undefinedValue: NeutralInstr[];
+  readonly text: (text: string) => NeutralInstr[];
 }
 
 /** Each TypedArray's builtinTag (§23.2.3.38), by element type. */
@@ -74,16 +75,19 @@ const I32: ValType = { kind: "i32" };
 const LITTLE_ENDIAN = [i32(1)];
 
 /** The externref `arm` pushes for the held element type whose selector `selector` pushes. */
-const ofHeldElement = (d: RealmTypedArrayOperands, selector: Instr[], arm: (element: HeldElement) => Instr[]) =>
-  bySelector(selector, value({ kind: "externref" }), [...d.typedArrayPrototypes.keys()], arm);
+const ofHeldElement = (
+  d: RealmTypedArrayOperands,
+  selector: NeutralInstr[],
+  arm: (element: HeldElement) => NeutralInstr[],
+) => bySelector(selector, value({ kind: "externref" }), [...d.typedArrayPrototypes.keys()], arm);
 
 /** A fresh TypedArray of `element` (the arg local) on `buffer` (an externref local) from `offset` (an i32). */
 const typedArrayOn = (
   d: RealmTypedArrayOperands,
   element: number,
   buffer: number,
-  offset: Instr[],
-  byteLength: Instr[],
+  offset: NeutralInstr[],
+  byteLength: NeutralInstr[],
 ) =>
   allocate(
     d,
@@ -167,7 +171,7 @@ export function buildTypedArrayViewDefinition(d: RealmTypedArrayOperands): Defin
  */
 export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Definition {
   const [length, view, bufferLength, offset, size] = [1, 2, 3, 4, 5];
-  const asF64 = (local: number): Instr[] => [get(local), { op: "f64.convert_i32_u" }];
+  const asF64 = (local: number): NeutralInstr[] => [get(local), { op: "f64.convert_i32_u" }];
   return {
     locals: [
       carrierLocal(d, "view"),
@@ -181,8 +185,8 @@ export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Def
       ...detachedTypeErrorWhere(d, viewDetached(d, [get(view)])),
       ...carrierOf(d, 0),
       slotOf(d, "buffer"),
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: d.bufferTypeIdx },
+      { op: "value.to_object" },
+      { op: "object.as", type: d.bufferTypeIdx },
       slotOf(d, "byteLength"),
       set(bufferLength),
       get(view),
@@ -233,7 +237,7 @@ export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Def
  * IsValidIntegerIndex (§10.4.5.14, an i32) of the f64 local `index` (an integer, or -1 for a key past the elements) on
  * the TypedArray carrier `view` pushes: (#8168) none is valid where its buffer is detached.
  */
-export const isValidIndex = (d: CarrierOperands, view: Instr[], index: number): Instr[] => [
+export const isValidIndex = (d: CarrierOperands, view: NeutralInstr[], index: number): NeutralInstr[] => [
   ...viewDetached(d, view),
   { op: "i32.eqz" },
   get(index),
@@ -263,7 +267,7 @@ const elementAccess = (d: RealmTypedArrayOperands, first: number) => ({
  * The position in the byte array (an i32) of the first byte of the element of `size` bytes at the f64 local `index`, a
  * valid integer index of the TypedArray carrier `view` pushes.
  */
-export const elementStart = (d: CarrierOperands, view: Instr[], index: number, size: number): Instr[] => [
+export const elementStart = (d: CarrierOperands, view: NeutralInstr[], index: number, size: number): NeutralInstr[] => [
   ...view,
   slotOf(d, "byteOffset"),
   get(index),
@@ -282,9 +286,9 @@ function atElement(
   d: RealmTypedArrayOperands,
   { typedArray, index, view, start }: ReturnType<typeof elementAccess>,
   blockType: BlockType,
-  invalid: Instr[],
-  arm: (layout: ElementLayout) => Instr[],
-): Instr[] {
+  invalid: NeutralInstr[],
+  arm: (layout: ElementLayout) => NeutralInstr[],
+): NeutralInstr[] {
   return [
     ...carrierOf(d, typedArray),
     set(view),
@@ -310,8 +314,7 @@ export function buildTypedArrayGetDefinition(d: RealmTypedArrayOperands): Defini
     locals: access.locals,
     body: [
       ...atElement(d, access, value({ kind: "f64" }), d.undefinedValue, ({ size, decode }) => [
-        ...readBits(d, view, start, size, LITTLE_ENDIAN),
-        ...decode,
+        ...decode(readBits(d, view, start, size, LITTLE_ENDIAN)),
       ]),
       { op: "call", funcIdx: d.boxNumber },
     ],

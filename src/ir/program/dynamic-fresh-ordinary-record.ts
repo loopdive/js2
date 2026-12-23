@@ -100,7 +100,8 @@ export function legalizeFreshOrdinaryRecordWrites(
   fresh: () => IrValueId,
   lowerRun: (run: readonly IrInstr[]) => IrInstr[],
 ): IrInstr[] {
-  const out: IrInstr[] = [];
+  // Parts, not one array spread into: a run can be longer than an argument list may be.
+  const parts: IrInstr[][] = [];
   let runStart = 0;
   for (let i = 0; i < buffer.length; ) {
     const first = buffer[i]!;
@@ -115,9 +116,7 @@ export function legalizeFreshOrdinaryRecordWrites(
     }
     const slots = fresh();
     const succeeded = fresh();
-    out.push(
-      ...lowerRun(buffer.slice(runStart, i)),
-      ...lowerRun(group.prelude),
+    parts.push(lowerRun(buffer.slice(runStart, i)), lowerRun(group.prelude), [
       {
         kind: "const",
         value: { kind: "i32", value: group.slots },
@@ -137,9 +136,9 @@ export function legalizeFreshOrdinaryRecordWrites(
         succeeded,
       ),
       statementIf(succeeded, [], lowerRun(group.writes)),
-    );
+    ]);
     i = runStart = group.end;
   }
-  out.push(...lowerRun(buffer.slice(runStart)));
-  return out;
+  parts.push(lowerRun(buffer.slice(runStart)));
+  return parts.flat();
 }

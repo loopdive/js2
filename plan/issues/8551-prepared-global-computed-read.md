@@ -135,6 +135,9 @@ local tag `split-survey-248a` for a PR of its own.
 
 ### Still open
 
+- A global the realm lacks misses, whether or not the program spells it: `globalThis[k]` with `k = "Float16Array"` is
+  `undefined`, as `typeof Float16Array` answers "undefined" there on main. Node 24 has it.
+- `globalThis[k]` with `k = "__proto__"` aborts, in the body of the realm's getter; main aborts at the read.
 - Abort by name: `Iterator`, the function globals (`parseInt`, `isNaN`, `eval`, …; `decodeURI` and its siblings unless the
   program reads one as a value), and `console` unless the source names a member it models.
 - A key only run time knows (`globalThis[i]`, a parameter) costs every built-in, also where it never names one: about 60 kB

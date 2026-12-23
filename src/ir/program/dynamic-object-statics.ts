@@ -67,6 +67,7 @@ import {
   article,
   holdsFamily,
   isSymbolKind,
+  objectKinds,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -237,6 +238,14 @@ export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInst
   const result = instr.result!;
   if (valid.known !== undefined) return valid.known ? lookup(result) : invalid(result);
   return [...valid.instrs, b.branch(valid.cond, lookup, invalid, result, BOOLEAN)];
+}
+
+/** `IS_OBJECT_HELPER(value)`: whether `value` is of an object kind. */
+export function dynamicIsObject(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [value] = instr.args as readonly [IrValueId];
+  const { known } = holdsObject(b, instr, value);
+  if (known !== undefined) return [booleanConst(known, instr.result!)];
+  return b.anyKind(instr, objectKinds(b.admitted), value, instr.result!);
 }
 
 /** The key a constant `operand` names: a string, or a number's canonical string. */

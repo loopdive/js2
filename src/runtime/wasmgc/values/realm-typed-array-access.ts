@@ -11,7 +11,8 @@
  * descriptors and definitions of element keys, its own-key lists, its integrity levels, and a TypedArray as another
  * object's [[Prototype]] (whose [[Get]] would read elements the ordinary walk cannot see).
  */
-import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { f64Const as f64, i32Const as i32, ifEmpty, localGet as get } from "./emit-idioms.js";
 import { isOfContentType } from "./realm-bigint-array-bodies.js";
@@ -38,12 +39,12 @@ export interface TypedArrayAccessOperands extends CarrierOperands {
 }
 
 const [OBJECT, KEY, VALUE] = [0, 1, 2];
-const abort = (handle: FuncHandle): Instr[] => [{ op: "call", funcIdx: handle }, { op: "unreachable" }];
+const abort = (handle: FuncHandle): NeutralInstr[] => [{ op: "call", funcIdx: handle }, { op: "unreachable" }];
 
 /** The [[Set]] arm: the write of a value the TypedArray's element holds as it is, else the named abort. */
-function elementSetArm(d: TypedArrayAccessOperands, index: number): Instr[] {
+function elementSetArm(d: TypedArrayAccessOperands, index: number): NeutralInstr[] {
   const { isNumber, bigints } = d;
-  const [test, write]: readonly [Instr[], Instr[]] = bigints
+  const [test, write]: readonly [NeutralInstr[], NeutralInstr[]] = bigints
     ? [
         isOfContentType(d, { isNumber, isBigInt: bigints.isBigInt }, OBJECT, VALUE),
         [{ op: "call", funcIdx: bigints.convertedSet }],
@@ -68,7 +69,7 @@ function elementSetArm(d: TypedArrayAccessOperands, index: number): Instr[] {
 }
 
 /** The arm of `access` on an element key, whose f64 index (-1 past the elements) is in the local `index`. */
-function elementArm(d: TypedArrayAccessOperands, access: TypedArrayAccess, index: number): Instr[] {
+function elementArm(d: TypedArrayAccessOperands, access: TypedArrayAccess, index: number): NeutralInstr[] {
   const valid = isValidIndex(d, carrierOf(d, OBJECT), index);
   switch (access) {
     case "get":

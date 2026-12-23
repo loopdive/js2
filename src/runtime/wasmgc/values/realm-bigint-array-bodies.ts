@@ -5,7 +5,8 @@
  * arrays reads and writes an element through these bodies, which leave a Number element to the Number bodies; the
  * carrier's `value` is its low 64 bits whatever its size, which is ToBigInt64 and ToBigUint64 (§7.1.15-16) of it.
  */
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BIGINT_ARRAY_ELEMENTS, ELEMENT_SIZE, TYPED_ARRAY_ELEMENTS } from "../../contracts/realm-buffer-family.js";
 import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
 import { boxBigIntInstrs, boxUnsignedBigIntInstrs } from "./bigint-primitive-bodies.js";
@@ -35,7 +36,7 @@ const SIZE = ELEMENT_SIZE.BigInt64;
 const LITTLE_ENDIAN = [i32(1)];
 
 /** Whether (an i32) the [[ContentType]] of the TypedArray carrier `view` pushes is BigInt. */
-const holdsBigInts = (d: CarrierOperands, view: Instr[]): Instr[] => [
+const holdsBigInts = (d: CarrierOperands, view: NeutralInstr[]): NeutralInstr[] => [
   ...view,
   slotOf(d, "element"),
   i32(TYPED_ARRAY_ELEMENTS.length),
@@ -48,7 +49,7 @@ export const isOfContentType = (
   tests: { readonly isNumber: FuncHandle; readonly isBigInt: FuncHandle },
   array: number,
   value: number,
-): Instr[] => [
+): NeutralInstr[] => [
   ...holdsBigInts(d, carrierOf(d, array)),
   i32If([get(value), { op: "call", funcIdx: tests.isBigInt }], [get(value), { op: "call", funcIdx: tests.isNumber }]),
 ];
@@ -61,9 +62,9 @@ export const isOfContentType = (
 function atBigIntElement(
   d: RealmBigIntArrayOperands,
   { view, start }: { readonly view: number; readonly start: number },
-  invalid: Instr[],
-  then: Instr[],
-): Instr[] {
+  invalid: NeutralInstr[],
+  then: NeutralInstr[],
+): NeutralInstr[] {
   const index = 1;
   return [
     ...carrierOf(d, 0),

@@ -18,6 +18,7 @@ import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepar
 import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { acceptPreparedIrProgram, emitAcceptedIrProgram } from "../src/ir/prepared-program/program-consumer.js";
 import { emitBinary } from "../src/emit/binary.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 type Request = {
   kind: "capture-source-map";
@@ -460,7 +461,7 @@ describe("unchanged genuine no-map capture and numeric execution", () => {
         if (accepted.kind !== "accepted") throw new Error(JSON.stringify(accepted));
         const emitted = emitAcceptedIrProgram(accepted);
         expect(emitted.module.imports).toEqual([]);
-        const binary = emitBinary(emitted.module);
+        const binary = emitBinary(gcModule(emitted.module));
         const { instance } = await WebAssembly.instantiate(new Uint8Array(binary));
         const call = instance.exports.calculate;
         if (typeof call !== "function") throw new Error("numeric export absent");

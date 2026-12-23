@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr } from "../../../wasm/model/instructions.js";
 import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Two reusable f64 locals for exact binary Math.min/Math.max expansion. */

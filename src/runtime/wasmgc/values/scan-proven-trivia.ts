@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const tee = (index: number): Instr => ({ op: "local.tee", index });
-const n = (value: number): Instr => ({ op: "i32.const", value });
-const br = (depth: number): Instr => ({ op: "br", depth });
-const brIf = (depth: number): Instr => ({ op: "br_if", depth });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const tee = (index: number): PlainInstr => ({ op: "local.tee", index });
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+const br = (depth: number): PlainInstr => ({ op: "br", depth });
+const brIf = (depth: number): PlainInstr => ({ op: "br_if", depth });
 const empty = { kind: "empty" } as const;
 
 export interface TriviaCursor {
@@ -23,10 +23,10 @@ export interface TriviaCursor {
 }
 
 export interface TriviaGuards {
-  readonly locations: readonly Instr[];
-  readonly callback: readonly Instr[];
-  readonly line: readonly Instr[];
-  readonly block: readonly Instr[];
+  readonly locations: readonly NeutralInstr[];
+  readonly callback: readonly NeutralInstr[];
+  readonly line: readonly NeutralInstr[];
+  readonly block: readonly NeutralInstr[];
   readonly locationsChecked: number;
   readonly callbackChecked: number;
   readonly lineChecked: number;
@@ -41,50 +41,50 @@ interface TriviaOptionOperands {
   readonly objectType: number;
   readonly entryType: number;
   readonly boxedBoolean: number;
-  readonly find: (base: number, key: number) => Instr[];
-  readonly checkDescriptor: (local: number) => Instr[];
+  readonly find: (base: number, key: number) => NeutralInstr[];
+  readonly checkDescriptor: (local: number) => NeutralInstr[];
 }
 
 export function buildTriviaOptionGuards(d: TriviaOptionOperands): Pick<TriviaGuards, "locations" | "callback"> {
-  const optionValue = (key: number): Instr[] => [
+  const optionValue = (key: number): NeutralInstr[] => [
     ...d.find(d.receiver, 3),
     set(d.property),
     ...d.checkDescriptor(d.property),
     get(d.property),
-    { op: "struct.get", typeIdx: d.entryType, fieldIdx: PROP_ENTRY_FIELD.value },
+    { op: "record.get", type: d.entryType, field: PROP_ENTRY_FIELD.value },
     tee(d.raw),
-    { op: "ref.test", typeIdx: d.objectType },
+    { op: "object.is", type: d.objectType },
     { op: "i32.eqz" },
     brIf(0),
     get(d.raw),
-    { op: "ref.cast", typeIdx: d.objectType },
+    { op: "object.as", type: d.objectType },
     tee(d.options),
-    { op: "struct.get", typeIdx: d.objectType, fieldIdx: OBJECT_FIELD.flags },
+    { op: "record.get", type: d.objectType, field: OBJECT_FIELD.flags },
     brIf(0),
     ...d.find(d.options, key),
     set(d.property),
     ...d.checkDescriptor(d.property),
     get(d.property),
-    { op: "struct.get", typeIdx: d.entryType, fieldIdx: PROP_ENTRY_FIELD.value },
+    { op: "record.get", type: d.entryType, field: PROP_ENTRY_FIELD.value },
   ];
   return {
     locations: [
       ...optionValue(4),
       tee(d.raw),
-      { op: "ref.test", typeIdx: d.boxedBoolean },
+      { op: "object.is", type: d.boxedBoolean },
       { op: "i32.eqz" },
       brIf(0),
       get(d.raw),
-      { op: "ref.cast", typeIdx: d.boxedBoolean },
-      { op: "struct.get", typeIdx: d.boxedBoolean, fieldIdx: 0 },
+      { op: "object.as", type: d.boxedBoolean },
+      { op: "record.get", type: d.boxedBoolean, field: 0 },
       brIf(0),
     ],
-    callback: [...optionValue(5), { op: "ref.is_null" }, { op: "i32.eqz" }, brIf(0)],
+    callback: [...optionValue(5), { op: "object.is_null" }, { op: "i32.eqz" }, brIf(0)],
   };
 }
 
 /** All probes are effect-free. A miss leaves the cursor at the first unhandled source iteration. */
-function checkedOnce(done: number, tests: readonly Instr[], exit: number): Instr[] {
+function checkedOnce(done: number, tests: readonly NeutralInstr[], exit: number): NeutralInstr[] {
   return [
     get(done),
     { op: "i32.eqz" },
@@ -104,8 +104,8 @@ function checkedOnce(done: number, tests: readonly Instr[], exit: number): Instr
   ];
 }
 
-const eq = (local: number, value: number): Instr[] => [get(local), n(value), { op: "i32.eq" }];
-function newline(local: number): Instr[] {
+const eq = (local: number, value: number): NeutralInstr[] => [get(local), n(value), { op: "i32.eq" }];
+function newline(local: number): NeutralInstr[] {
   return [
     ...eq(local, 10),
     ...eq(local, 13),
@@ -117,17 +117,17 @@ function newline(local: number): Instr[] {
   ];
 }
 
-const plus = (local: number, count: number): Instr[] => [get(local), n(count), { op: "i32.add" }];
-const step = (local: number, count: number): Instr[] => [...plus(local, count), set(local)];
-const at = (data: TriviaCursor, local: number, offset = 0): Instr[] => [
+const plus = (local: number, count: number): NeutralInstr[] => [get(local), n(count), { op: "i32.add" }];
+const step = (local: number, count: number): NeutralInstr[] => [...plus(local, count), set(local)];
+const at = (data: TriviaCursor, local: number, offset = 0): NeutralInstr[] => [
   get(data.input),
   get(data.offset),
   ...(offset ? plus(local, offset) : [get(local)]),
   { op: "i32.add" },
-  { op: "array.get_u", typeIdx: data.dataType },
+  { op: "sequence.get_unsigned", type: data.dataType },
 ];
 
-function lineCommentScan(cursor: TriviaCursor): Instr[] {
+function lineCommentScan(cursor: TriviaCursor): NeutralInstr[] {
   const { commentEnd, lookahead, length } = cursor;
   return [
     {
@@ -157,7 +157,7 @@ function lineCommentScan(cursor: TriviaCursor): Instr[] {
   ];
 }
 
-function blockCommentScan(cursor: TriviaCursor): Instr {
+function blockCommentScan(cursor: TriviaCursor): NeutralInstr {
   const { commentEnd, length } = cursor;
   return {
     op: "loop",
@@ -188,7 +188,7 @@ function blockCommentScan(cursor: TriviaCursor): Instr {
 }
 
 /** Consume run members, or leave ordinary ASCII selection and original-loop continuation in charge. */
-export function buildTriviaStep(c: TriviaCursor, proof: TriviaGuards): Instr[] {
+export function buildTriviaStep(c: TriviaCursor, proof: TriviaGuards): NeutralInstr[] {
   const { cursor, length, character, lookahead, commentEnd } = c;
   const locationsOff = checkedOnce(proof.locationsChecked, proof.locations, 2);
   return [
