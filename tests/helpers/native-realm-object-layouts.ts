@@ -174,7 +174,7 @@ export function realmSourceFixture(displaced = false, decoded = false) {
     target: "standalone",
   });
   const vectors = reserveNativeVectorTypes(f.tx, vectorPlan),
-    // `makeCaptured`'s closure shares its parameter in a cell, as every captured parameter of the Prepared path does.
+    // `makeCaptured`'s closure shares its numeric parameter in a cell (`sharesCell`).
     carriers = { vectors, vectorPlan, realmState: f.pack, refCells: reserveNativeRefCells(f.tx, requirements) };
   const source = beginNativeSourceClosureEmission(f.tx, requirements, carriers);
   return { ...f, program, projection, requirements, vectorPlan, vectors, carriers, source };
@@ -239,7 +239,10 @@ export function realmSourceRuntime(displaced = false, decoded = false) {
       throw new Error("unexpected control callable " + ref.name);
     },
     // The name of the closure, an operand of that call.
-    emitStringConst: () => [{ op: "ref.null.eq" }],
+    emitStringConst(value) {
+      if (value === "captured" || value === "empty") return [{ op: "ref.null.eq" }];
+      throw new Error("unexpected source string " + value);
+    },
     resolveGlobal() {
       throw new Error("unexpected source global");
     },
