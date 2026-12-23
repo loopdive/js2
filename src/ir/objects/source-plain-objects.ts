@@ -61,6 +61,7 @@ import {
   type RealmConstructor,
   realmObjectOf,
   familiesOfMethodValue,
+  heldGlobalFunction,
   type FamilyPrimitive,
   type HeritageConstructor,
   type NativeStringStatic,
@@ -177,6 +178,18 @@ const namedConstructor = (callee: ts.Expression): RealmConstructor | undefined =
 /** Whether `ctor` runs GetIterator on an argument. */
 const iteratesArgument = (ctor: RealmConstructor | undefined): boolean =>
   ctor?.family === "collection" || ctor?.family === "typedArray" || ctor?.name === "AggregateError";
+
+/** (#8572) Whether `node` reads a global function the realm holds, other than to call it (planned without its value). */
+function readsGlobalFunction(node: ts.Node, isPristine: (identifier: ts.Identifier) => boolean): boolean {
+  if (!ts.isIdentifier(node) || heldGlobalFunction(node.text) === undefined || isNonReferenceName(node)) return false;
+  const call = node.parent;
+  const planned =
+    ts.isCallExpression(call) &&
+    call.expression === node &&
+    call.questionDotToken === undefined &&
+    !call.arguments.some(ts.isSpreadElement);
+  return !planned && isPristine(node);
+}
 
 /** The constructor whose object `node` may make from an argument: a `new`'s, (#8441) or a class heritage's by `super`. */
 function argumentConstructor(node: ts.Node): ts.Expression | undefined {
@@ -504,6 +517,7 @@ export function programObjects(
     }
     const written = writtenFamily(node);
     if (written !== undefined) realmFamilies.add(written);
+    if (readsGlobalFunction(node, globals.isPristineGlobal)) realmFamilies.add("globalFunction");
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
     // (#8333) An async function's body is a coroutine, a generator frame, and its call answers a promise.
     if (generatorObjects && isAsyncFunction(node))

@@ -500,6 +500,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Uint8ClampedArray%",
       "%AwaitFulfilledFunctions%",
       "%AwaitRejectedFunctions%",
+      // (#8572) the URI functions
+      "%decodeURI%",
+      "%decodeURIComponent%",
+      "%encodeURI%",
+      "%encodeURIComponent%",
+      // (#8612) Annex B's string functions
+      "%escape%",
+      "%unescape%",
       // (#8108) the constructors' `get [Symbol.species]`
       "%get Array[@@species]%",
       "%get ArrayBuffer[@@species]%",
