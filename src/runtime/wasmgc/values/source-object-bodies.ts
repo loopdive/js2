@@ -21,6 +21,7 @@ import {
   findInStorage,
   ifSameValue,
   testEachKey,
+  unstoredGlobalKey,
   type AccessorCallOperands,
   type StorageLookupOperands,
 } from "./builtin-function-property-bodies.js";
@@ -416,7 +417,7 @@ export function buildSourceObjectSetDefinition(
       { op: "local.get", index: 3 },
       { op: "call", funcIdx: d.bag },
       { op: "local.set", index: storage },
-      ...findInStorage(d, storage, 1),
+      ...findInStorage(d, storage, 1, 3),
       { op: "local.tee", index: entry },
       { op: "object.is_null" },
       { op: "i32.eqz" },
@@ -594,16 +595,19 @@ export function buildSourceObjectIntrinsicDefinition(d: {
 /**
  * (#7354 P1) `js.object.has-own(object, key, selector) -> i32`: HasOwnProperty (§7.3.12) of a canonical key on an
  * ordinary or function object, through the kernel's own-property find (a function's own properties are in its bag);
- * selector 1 also requires the property to be enumerable (`propertyIsEnumerable`, §20.1.3.4).
+ * selector 1 also requires the property to be enumerable (`propertyIsEnumerable`, §20.1.3.4). (#8414) A key the
+ * enumerated global object has without storing it is answered before the find, which aborts on it.
  */
-export function buildSourceObjectHasOwnDefinition(d: {
-  readonly entryTypeIdx: TypeHandle;
-  readonly findOwn: FuncHandle;
-}): SourceObjectDefinition {
+export function buildSourceObjectHasOwnDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
   const entry = 3;
   return {
     locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
     body: [
+      ...unstoredGlobalKey(
+        d,
+        [{ op: "i32.const", value: 1 }, { op: "return" }],
+        [{ op: "local.get", index: 2 }, { op: "i32.eqz" }, { op: "return" }],
+      ),
       { op: "local.get", index: 0 },
       { op: "local.get", index: 1 },
       { op: "call", funcIdx: d.findOwn },

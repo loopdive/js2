@@ -478,7 +478,7 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
       (declared !== undefined && [...scriptProperties].some((name) => !declared.includes(name)))
     )
       invalid(`startup source ${source.id} has invalid declared Script properties`);
-    if (plan.readsUndeclaredKeys !== undefined && (plan.readsUndeclaredKeys !== true || declared === undefined))
+    if (plan.readsUnstoredKeys !== undefined && (plan.readsUnstoredKeys !== true || declared === undefined))
       invalid(`startup source ${source.id} reads undeclared keys of no declared Script`);
   }
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");
