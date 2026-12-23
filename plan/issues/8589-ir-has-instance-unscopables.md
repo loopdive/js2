@@ -4,7 +4,7 @@ title: "Prepared IR path: Function.prototype[@@hasInstance] (OrdinaryHasInstance
 status: done
 assignee: ttraenkler/claude
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 completed: 2026-12-22
 priority: medium
 horizon: s
@@ -17,9 +17,9 @@ sprint: current
 related: [8119, 8129, 7934, 7560, 7354]
 loc-budget-allow:
   - src/runtime/contracts/native-realm-catalog.ts
-  # 2026-12-22 (#8589): +35 lines. Catalog data only: the two ids, the boolean value kind and the
-  # `Symbol.unscopables` key, the %Array.prototype[@@unscopables]% row (the catalog's first null-prototype object), the
-  # native @@hasInstance row, Array.prototype's symbol key in `withSymbolKeys` and two appended selectors.
+  # 2026-12-23 (#8589, merge with #8547): +30 lines. Catalog data only: the two exported ids, the
+  # %Array.prototype[@@unscopables]% row (moved here from realm-unlisted-members.ts, now a key of the base row), the
+  # native @@hasInstance row, Array.prototype's symbol key in `withSymbolKeys` and one appended selector.
   - src/ir/from-ast.ts
   # 2026-12-22 (#8589, review finding 2): +1 line, the import of `planFlatPatternReads`, which replaces the inline
   # object/array plan choice here and in `isPhase1BindingPattern`; the Prepared-lane condition itself adds no line.
@@ -103,3 +103,17 @@ probes); updated `tests/issue-3518-native-realm-requirements.test.ts`, `tests/is
 `new of a bound function`, `a bound Array.prototype method's missing body`, `a sloppy target given undefined as its
 bound this`, `bind off a function expression` and `a static of Function the realm lacks` already fail on main
 6609241946 (run 2026-12-22) and are `it.fails` until that file's own refresh.
+
+## Merge with #8547 (2026-12-23)
+
+Main's #8547 already had the boolean value kind, `realmStorageKey` over every well-known symbol, null-prototype
+allocation and the %Array.prototype[@@unscopables]% row, as an *unlisted* member (a key only where a program lists
+Array.prototype's own keys). Resolution: main's backend as is (this branch's `SEEDED_SYMBOLS`, `boxedBooleanTypeIdx`
+operand and allocation change dropped); main's row moves into `arrayRows` with its names from
+`src/shared/contracts/array-unscopables.ts` (the one list, which the `with` refusal reads too), and Array.prototype's
+`@@unscopables` joins `withSymbolKeys`, so the key is the base row's in every program (and, as before, after
+`@@iterator` in a complete row). `UNSCOPABLES_OBJECTS` and the unscopables selector are gone (#8547's
+`COMPLETE_ROW_VALUES` holds a non-selector row); `HAS_INSTANCE_ID` keeps its appended selector (the identity test
+reads it). On the merge (main 583772d322): the 76-file set 72 pass, the ES5 98-file subset 98 → 98 (0 lost vs
+`w15/s5-base.jsonl`). A no-feature program is main's bytes less main's dead `[Symbol.hasInstance]` literal global
+(-88 B): the native @@hasInstance row is held with itself, no longer in every realm.

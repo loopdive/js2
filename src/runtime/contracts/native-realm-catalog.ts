@@ -38,6 +38,23 @@ import {
   type SpeciesConstructor,
 } from "../../shared/contracts/realm-species.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
+import {
+  accessor,
+  callable,
+  data,
+  functionPrototype,
+  legacyProperty,
+  methodProperties,
+  objectPrototype,
+  realmMethodId,
+  reference,
+  symbolKeyed,
+  throwTypeError,
+  toStringTag,
+  type NativeRealmIntrinsic,
+  type NativeRealmProperty,
+} from "./realm-catalog-rows.js";
+import { COMPLETE_ROW_IDS, UNLISTED_MEMBER_ROWS, unlistedProperties } from "./realm-unlisted-members.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "./well-known-symbols.js";
 import {
   COLLECTION_DEFAULT_ITERATION,
@@ -74,7 +91,6 @@ import {
   ARRAY_BUFFER_IS_VIEW,
   type BufferAccessorOwner,
 } from "./realm-buffer-family.js";
-
 import {
   ERROR_IS_ERROR,
   ES5_ERROR_CONSTRUCTORS,
@@ -83,6 +99,14 @@ import {
   type NativeErrorConstructor,
 } from "./realm-error-family.js";
 
+/** (#8547) The row types and builders live beside the catalog, which re-exports what its readers use. */
+export type {
+  NativeRealmIntrinsic,
+  NativeRealmProperty,
+  NativeRealmPropertyKey,
+  NativeRealmPropertyValue,
+} from "./realm-catalog-rows.js";
+export { realmMethodId } from "./realm-catalog-rows.js";
 /**
  * (#7932, #7978) The buffer family's and (#8353) the Error family's names and contracts live beside the catalog, which
  * re-exports them.
@@ -90,161 +114,6 @@ import {
 export * from "./realm-buffer-family.js";
 export * from "./realm-error-family.js";
 
-/** Semantic data only. A catalog entry is never an implementation or completion capability.
- * ECMA-262 2026 §§9.3.2, 10.2.4, 18, 20.1, 20.2:
- * https://tc39.es/ecma262/2026/multipage/fundamental-objects.html
- */
-export type NativeRealmPropertyKey =
-  | { readonly kind: "string"; readonly value: string }
-  | {
-      readonly kind: "symbol";
-      readonly value:
-        | "Symbol.hasInstance"
-        | "Symbol.toStringTag"
-        | "Symbol.species"
-        | "Symbol.iterator"
-        | "Symbol.split"
-        | "Symbol.unscopables";
-    };
-export type NativeRealmPropertyValue =
-  | { readonly kind: "undefined" }
-  | { readonly kind: "well-known-symbol"; readonly id: number }
-  | { readonly kind: "intrinsic"; readonly id: string }
-  | { readonly kind: "string"; readonly value: string }
-  | { readonly kind: "number"; readonly value: number }
-  | { readonly kind: "boolean"; readonly value: boolean };
-export type NativeRealmProperty = {
-  readonly key: NativeRealmPropertyKey;
-  /** Enumerable only on (#7709) the console's methods, which node's console makes enumerable. */
-  readonly enumerable: boolean;
-  readonly configurable: boolean;
-  readonly normativeOptional?: true;
-  readonly legacy?: true;
-} & (
-  | { readonly kind: "data"; readonly writable: boolean; readonly value: NativeRealmPropertyValue }
-  | { readonly kind: "accessor"; readonly get: string; readonly set?: string }
-);
-export interface NativeRealmIntrinsic {
-  readonly id: string;
-  /**
-   * (#7354 G1) The realm value whose presence in a realm brings this row: a family's constructor (the Error family's
-   * prototypes and methods come with it), or (#7561) the row itself, a wrapper family member a realm holds one by one.
-   * A row without one belongs to every realm. What a realm holds, and so the literals it carries, follows this field.
-   */
-  readonly heldWith?: string;
-  /**
-   * (#7350 B3a) The realm models only this row's identity and the own properties named here (`length`, `name`,
-   * Number's eight constants, (#7561) `prototype`): the rest of `properties` (the statics) is catalog data no realm
-   * holds yet ({@link modelledRow}). A query that misses the modelled properties is unknown unless the full
-   * constructor row proves its absence (see {@link provesConstructorOwnMiss}).
-   */
-  readonly identityOnly?: readonly string[];
-  /** Complete initial string-key set for ordinary reads of a partially materialized singleton. */
-  readonly initialStringKeys?: readonly string[];
-  /**
-   * (#8138) `properties` lists every own key, string and symbol: where a realm holds each, an own-key walk is exact.
-   * Without it an object may own a key the catalog does not list (%Date.prototype%'s @@toPrimitive).
-   */
-  readonly listsEveryOwnKey?: true;
-  /**
-   * (#7580) The own properties whose value the Prepared path answers without reading them (an `Object` static's call,
-   * `src/ir/realm/realm-static-call.ts`), which holds only while each is the realm's. Where a realm holds one, the kernel
-   * aborts a define on the row, function or plain object, and a [[Set]] or a delete that would take effect
-   * (`BUILTIN_FIXED_FLAG`); where it holds none, a write of one misses the identity row, which aborts already.
-   */
-  readonly fixed?: readonly string[];
-  /**
-   * (#7826, #8150) The own properties the RegExp VM answers for from a RegExp's matcher (flags, `exec`, `constructor`).
-   * Unlike `fixed`, a write takes effect: it clears the object's guard mark (`BUILTIN_GUARDED_FLAG`), after which the
-   * VM's gate (`js.object.regexp-global`) answers `shadowed`.
-   */
-  readonly guarded?: readonly string[];
-  /** (#7350 B3b-0) A wrapper prototype's [[StringData]], [[NumberData]] or [[BooleanData]] (§22.1.3, §21.1.3, §20.3.3). */
-  readonly primitiveData?: string | number | boolean;
-  /** (#7352) An Array exotic object: %Array.prototype% is itself an array (§23.1.3). */
-  readonly array?: true;
-  readonly aliases: readonly string[];
-  readonly prototype: string | null;
-  readonly extensible: boolean;
-  readonly immutablePrototype: boolean;
-  readonly constructible: boolean;
-  readonly normativeOptional: boolean;
-  readonly legacy: boolean;
-  readonly properties: readonly NativeRealmProperty[];
-  readonly callable?: {
-    readonly initialName: string;
-    readonly length: number;
-    readonly algorithm: string;
-    /**
-     * (#7354 O1) `native`: the Prepared path lowers the built-in's call form (`src/ir/realm/realm-static-call.ts`); (P1, G1)
-     * for a member of {@link NATIVE_VALUE_INTRINSICS}, the realm also holds it as a function object.
-     */
-    readonly implementation: "function-prototype" | "throw-type-error" | "native" | "unavailable";
-    readonly requires: readonly string[];
-  };
-}
-const objectPrototype = "%Object.prototype%",
-  functionPrototype = "%Function.prototype%",
-  throwTypeError = "%ThrowTypeError%";
-const key = (value: string): NativeRealmPropertyKey => ({ kind: "string", value });
-function data(
-  name: string,
-  value: NativeRealmPropertyValue,
-  writable = true,
-  configurable = true,
-  enumerable = false,
-): NativeRealmProperty {
-  return { key: key(name), kind: "data", value, writable, enumerable, configurable };
-}
-function reference(
-  name: string,
-  id: string,
-  writable = true,
-  configurable = true,
-  enumerable = false,
-): NativeRealmProperty {
-  return data(name, { kind: "intrinsic", id }, writable, configurable, enumerable);
-}
-/** An accessor property; (#7739) without `set`, its [[Set]] is undefined. */
-function accessor(name: string, get: string, set?: string): NativeRealmProperty {
-  return {
-    key: key(name),
-    kind: "accessor",
-    get,
-    ...(set === undefined ? {} : { set }),
-    enumerable: false,
-    configurable: true,
-  };
-}
-function callable(
-  id: string,
-  initialName: string,
-  length: number,
-  algorithm: string,
-  requires: readonly string[],
-  properties: readonly NativeRealmProperty[] = [],
-  constructible = false,
-  implementation: NonNullable<NativeRealmIntrinsic["callable"]>["implementation"] = "unavailable",
-  legacy = false,
-): NativeRealmIntrinsic {
-  const restricted = id === throwTypeError;
-  return {
-    id,
-    aliases: [id],
-    prototype: id === functionPrototype ? objectPrototype : functionPrototype,
-    extensible: !restricted,
-    immutablePrototype: false,
-    constructible,
-    normativeOptional: legacy,
-    legacy,
-    callable: { initialName, length, algorithm, implementation, requires },
-    properties: [
-      data("length", { kind: "number", value: length }, false, !restricted),
-      data("name", { kind: "string", value: initialName }, false, !restricted),
-      ...properties,
-    ],
-  };
-}
 const objectStatics: readonly Method[] = [
   ["assign", 2, ["ToObject", "OwnPropertyKeys", "GetOwnProperty", "Get", "Set"]],
   ["create", 2, ["OrdinaryObjectCreate", "ObjectDefineProperties"]],
@@ -282,6 +151,7 @@ const NATIVE_OBJECT_STATICS = Object.freeze([
   "freeze",
   "getOwnPropertyDescriptor",
   "getOwnPropertyNames",
+  "getOwnPropertySymbols",
   "getPrototypeOf",
   "hasOwn",
   "is",
@@ -344,8 +214,8 @@ export const OBJECT_PROTOTYPE_ID = objectPrototype;
 export const FUNCTION_PROTOTYPE_ID = functionPrototype;
 /** (#8589) §20.2.3.6: Function.prototype[@@hasInstance], which answers OrdinaryHasInstance(this, V). */
 export const HAS_INSTANCE_ID = "%Function.prototype[@@hasInstance]%";
-/** (#8589) §23.1.3.41: the object Array.prototype[@@unscopables] holds. */
-const ARRAY_UNSCOPABLES_ID = "%Array.prototype[@@unscopables]%";
+/** (#8547) §23.1.3.41: the object Array.prototype[@@unscopables] holds. */
+export const ARRAY_UNSCOPABLES_ID = "%Array.prototype[@@unscopables]%";
 /** (#7350 B3a) The primitive wrapper constructors (§22.1.1, §21.1.1, §20.3.1). */
 export const NATIVE_WRAPPER_CONSTRUCTORS = Object.freeze(["String", "Number", "Boolean"] as const);
 export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[number];
@@ -662,7 +532,6 @@ const functionMethods: readonly Method[] = [
   ["toString", 0, ["HostHasSourceTextAvailable", "SourceText", "InitialName", "IsCallable"]],
 ];
 /** The catalog id of the member `name` of the intrinsic `parent` (`%Object.prototype.hasOwnProperty%`). */
-export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
 export const ARRAY_ITERATOR_NEXT_ID = iteratorNextId("Array");
 const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map((name) => realmMethodId("IteratorPrototype", name));
 export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
@@ -693,14 +562,6 @@ function members(parent: string, rows: readonly Method[], legacy = false): Nativ
     ),
   );
 }
-const methodProperties = (parent: string, rows: readonly Method[], enumerable = false) =>
-  rows.map(([name]) => reference(name, realmMethodId(parent, name), true, true, enumerable));
-/** An Annex B member's property: Normative Optional and legacy. */
-const legacyProperty = (row: NativeRealmProperty): NativeRealmProperty => ({
-  ...row,
-  normativeOptional: true,
-  legacy: true,
-});
 const errorToString: Method = ["toString", 0, ["Get", "ToString"]];
 /** (#8353) §20.5.2.1: Error.isError reads only its argument's [[ErrorData]] slot. */
 const isError: readonly Method[] = [[ERROR_IS_ERROR, 1, []]];
@@ -770,17 +631,6 @@ const JSON_OBJECT: PlainObject = {
   tagged: true,
   nativeMethods: [],
 };
-const TO_STRING_TAG_KEY: NativeRealmPropertyKey = { kind: "symbol", value: "Symbol.toStringTag" };
-/** An object's own `@@toStringTag` (non-writable, configurable). */
-const toStringTag = (value: string): NativeRealmProperty => ({
-  ...data("", { kind: "string", value }, false),
-  key: TO_STRING_TAG_KEY,
-});
-/** `property` under the well-known symbol `value` instead of its string key. */
-const symbolKeyed = (
-  property: NativeRealmProperty,
-  value: Extract<NativeRealmPropertyKey, { kind: "symbol" }>["value"],
-): NativeRealmProperty => ({ ...property, key: { kind: "symbol", value } });
 const SPECIES_ROWS = new Map(SPECIES_CONSTRUCTORS.map((name) => [intrinsicId(name), speciesGetterId(name)]));
 /**
  * (#8119) §23.1.3.42, §23.2.3.37, §27.1.2.1: the owners of a default iterator, each with the function its own
@@ -797,24 +647,20 @@ export const DEFAULT_ITERATORS: ReadonlyMap<string, string> = new Map([
   ]),
   ["%String.prototype%", STRING_ITERATOR_ID],
 ]);
-/** (#8589) §23.1.3.41: the owner of an `@@unscopables` object, with the object. */
-export const UNSCOPABLES_OBJECTS: ReadonlyMap<string, string> = new Map([["%Array.prototype%", ARRAY_UNSCOPABLES_ID]]);
 /**
  * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
  * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` (writable, configurable), (#8589)
- * then an `@@unscopables` owner's object (read-only, configurable).
+ * then Array.prototype's `@@unscopables` (read-only, configurable).
  */
 function withSymbolKeys(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntrinsic[] {
   return rows.map((row) => {
-    const [getter, iterator, unscopables] = [
-      SPECIES_ROWS.get(row.id),
-      DEFAULT_ITERATORS.get(row.id),
-      UNSCOPABLES_OBJECTS.get(row.id),
-    ];
+    const [getter, iterator] = [SPECIES_ROWS.get(row.id), DEFAULT_ITERATORS.get(row.id)];
     const own = [
       ...(getter === undefined ? [] : [symbolKeyed(accessor("", getter), "Symbol.species")]),
       ...(iterator === undefined ? [] : [symbolKeyed(reference("", iterator), "Symbol.iterator")]),
-      ...(unscopables === undefined ? [] : [symbolKeyed(reference("", unscopables, false), "Symbol.unscopables")]),
+      ...(row.id === "%Array.prototype%"
+        ? [symbolKeyed(reference("", ARRAY_UNSCOPABLES_ID, false), "Symbol.unscopables")]
+        : []),
     ];
     return own.length === 0 ? row : { ...row, properties: [...row.properties, ...own] };
   });
@@ -1301,6 +1147,7 @@ function arrayRows(): NativeRealmIntrinsic[] {
     ]),
     ...members("Array", arrayStatics),
     ...members("Array.prototype", arrayMethods),
+    // (#8547) §23.1.3.41: an object without a prototype, `true` under each method that no `with` scope shows.
     {
       id: ARRAY_UNSCOPABLES_ID,
       aliases: [ARRAY_UNSCOPABLES_ID],
@@ -1883,10 +1730,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
         ...methodProperties("Function.prototype", functionMethods.slice(0, 3)),
         reference("constructor", "%Function%"),
         ...methodProperties("Function.prototype", functionMethods.slice(3)),
-        {
-          ...reference("", HAS_INSTANCE_ID, false, false),
-          key: { kind: "symbol", value: "Symbol.hasInstance" },
-        },
+        symbolKeyed(reference("", HAS_INSTANCE_ID, false, false), "Symbol.hasInstance"),
         accessor("caller", throwTypeError, throwTypeError),
         accessor("arguments", throwTypeError, throwTypeError),
       ],
@@ -1989,6 +1833,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
     // (#8136) Last, so no earlier row moves.
     ...intlRows(),
+    ...UNLISTED_MEMBER_ROWS,
   ]);
   return rows.map((row) => ({
     ...row,
@@ -2099,7 +1944,6 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("Error", ERROR_IS_ERROR),
   // (#8589) Appended, so no earlier selector moves.
   HAS_INSTANCE_ID,
-  ARRAY_UNSCOPABLES_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */
@@ -2147,3 +1991,19 @@ const MODELLED_ROWS: ReadonlyMap<string, NativeRealmIntrinsic> = new Map(
  * realm holds of it.
  */
 export const modelledRow = (row: NativeRealmIntrinsic): NativeRealmIntrinsic => MODELLED_ROWS.get(row.id)!;
+/**
+ * (#8547) The catalog row `id` with every own property of its object, an ordinary object once a realm holds the value of
+ * each: `undefined` where the list is not known to be complete.
+ */
+export const completeRow = (id: string): NativeRealmIntrinsic | undefined => COMPLETE_ROWS.get(id);
+const COMPLETE_ROWS: ReadonlyMap<string, NativeRealmIntrinsic> = new Map(
+  NATIVE_REALM_CATALOG.intrinsics.flatMap((row) => {
+    if (!COMPLETE_ROW_IDS.has(row.id)) return [];
+    const { identityOnly: _partial, initialStringKeys: _names, ...ordinary } = row;
+    return [[row.id, freeze({ ...ordinary, properties: [...row.properties, ...unlistedProperties(row.id)] })] as const];
+  }),
+);
+/** (#8547) The rows no selector reads, which a realm holds only where a complete row's properties lead to them. */
+export const COMPLETE_ROW_VALUES: readonly string[] = NATIVE_REALM_CATALOG.intrinsics.flatMap(({ id }) =>
+  NATIVE_VALUE_INTRINSICS.includes(id) ? [] : [id],
+);

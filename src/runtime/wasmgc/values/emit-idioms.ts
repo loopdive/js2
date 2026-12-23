@@ -107,6 +107,11 @@ export function clampToLength(position: number, length: number): PlainInstr[] {
   ];
 }
 
+/** `lo <= value <= hi` (unsigned), as an i32; `value` is emitted twice, so it must be a pure read. */
+export function inRangeInstrs(value: readonly Instr[], lo: number, hi: number): Instr[] {
+  return [...value, i32Const(lo), { op: "i32.ge_u" }, ...value, i32Const(hi), { op: "i32.le_u" }, { op: "i32.and" }];
+}
+
 /** (#7700) `if (cond) { then } else { otherwise }` over the i32 on the stack, leaving nothing. */
 export function ifEmpty(then: Instr[], otherwise: Instr[] = []): Instr {
   return { op: "if", blockType: { kind: "empty" }, then, else: otherwise };
