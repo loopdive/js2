@@ -12663,7 +12663,27 @@
       "layer": "wasm-emit"
     },
     {
+      "path": "src/emit/index-resolution.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/emit/index-validation.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/emit/instr-encoding.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
       "path": "src/emit/object.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/emit/opcode-tables.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
     },
@@ -12682,6 +12702,11 @@
     },
     {
       "path": "src/emit/sourcemap.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/emit/type-encoding.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
     },
@@ -15003,6 +15028,14 @@
       "nextBoundary": "Number forwarding uses the mixed IR node aliases and the inliner operand walker. Separate their type closure and intrinsic signature checks before moving to ir-passes."
     },
     {
+      "path": "src/ir/passes/forward-int32-words.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "8851",
+      "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
+    },
+    {
       "path": "src/ir/passes/narrow-bitwise-results.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -15433,6 +15466,30 @@
       "destination": "frontend-ts",
       "owner": "7609",
       "nextBoundary": "The top-level variable storage plan split out of prepareIrProgramSources (#7609); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/realm-library/program-parts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8373",
+      "nextBoundary": "Which sources of a program are a realm library's (#8373); moves with source-dynamic-contracts.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/realm-library/demand.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8373",
+      "nextBoundary": "Source-and-checker answer which realm libraries a program names (#8373); moves with program-parts.ts under frontend/ts."
+    },
+    {
+      "path": "src/compiler/realm-library-supply.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8373",
+      "nextBoundary": "Where a realm library's code comes from (#8373); holds the TypeScript graph until the frontend boundary supplies its sources."
     },
     {
       "path": "src/ir/realm/early-global-var-read.ts",
@@ -16511,6 +16568,14 @@
       "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
     },
     {
+      "path": "src/stdlib/math/kernel-rem-pio2.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
       "path": "src/stdlib/math/pow.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -16519,7 +16584,39 @@
       "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
     },
     {
+      "path": "src/stdlib/math/rem-pio2.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
       "path": "src/stdlib/math/rounding.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/stdlib/math/scratch.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/stdlib/math/trig-kernels.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
+      "path": "src/stdlib/math/trig.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "compiler",
@@ -19387,6 +19484,11 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/runtime/contracts/primitive-object-constructors.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/runtime/contracts/realm-catalog-rows.ts",
       "state": "clean",
       "layer": "runtime-contracts"
@@ -20832,6 +20934,11 @@
       "layer": "wasm-physical"
     },
     {
+      "path": "src/wasm/physical/trig-storage.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
+    },
+    {
       "path": "src/shared/intl-locale-canonicalization.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -21295,6 +21402,11 @@
     },
     {
       "path": "src/ir/program/dynamic-reflect.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-set-prototype.ts",
       "state": "clean",
       "layer": "ir-program"
     },
