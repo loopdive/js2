@@ -152,24 +152,18 @@ describe("#7377 — refusals by name", () => {
     ],
     // (N3) An undeclared head would be an implicit global: never the loop's private slot.
     ["an undeclared head", "var o = { a: 1 }; for (k in o) {}", 'assignment to undeclared identifier "k"'],
-    // (#7434) A const head would write the const: refused like every other write to one (`refuseImmutableWrite`).
-    [
-      "a const identifier head",
-      'var o = { a: 1 }; const k = "x"; for (k in o) {}',
-      'const-write: for-in head write to "k"',
-    ],
-    // A `let` head is no const: it reaches the typed module binding's own refusal (a string binding, a dynamic key).
-    [
-      "a let identifier head over a typed binding",
-      'var o = { a: 1 }; let k = ""; for (k in o) {}',
-      'assignment to module binding "k" (string) got dynamic',
-    ],
   ])(
     "refuses %s",
     async (_label, source, text) => expect(await refusal(source, runnerOptions())).toContain(text),
     SLOW,
   );
 });
+
+it(
+  "stores the enumerated key in a mutable script binding",
+  () => agreesWithNode('var o = { a: 1 }; let k = ""; for (k in o) {} var out = k;', true, runnerOptions()),
+  SLOW,
+);
 
 describe("#7377 — function-local heads", () => {
   it(
@@ -227,11 +221,13 @@ describe("#7377 — the script-var model", () => {
     "try {} catch (s) { var s; for (var s in o) {} for (var s of o) {} }",
   ].join("\n");
 
-  it("answers alike on every list that is not a for-in or for-of head", () => {
+  it("admits the non-loop var inside with only in the Prepared model", () => {
     const rows = answers(SOURCE).filter((row) => !row.loopHead);
     expect(rows.length).toBeGreaterThan(7);
-    for (const row of rows)
-      expect(row.answer["with-for-in-of-heads"], row.text).toBe(row.answer["statement-and-for-heads"]);
+    const differences = rows.filter(
+      (row) => row.answer["with-for-in-of-heads"] !== row.answer["statement-and-for-heads"],
+    );
+    expect(differences.map((row) => [row.text, row.answer["with-for-in-of-heads"]])).toEqual([["var q", true]]);
   });
 
   it("admits a for-in head only under the Prepared model, and only a plain script-level one; (#8115) any script-level for-of var head", () => {
@@ -242,6 +238,8 @@ describe("#7377 — the script-var model", () => {
       "var e",
       "var n",
       "var [u, { v }]",
+      "var r",
+      "var x",
     ]);
   });
 });

@@ -20,8 +20,9 @@
  * needs the presentation's string policies (#7354 Str).
  *
  * (#7831) A top-level `let`/`const` holding a value the resolver does not type (`holdsUntypedValue`) has the same
- * `dynamic` home on that lane. The resolver still types a native-Map binding itself and asks for this home only where it
- * has no typed value kind; the binding's TDZ global, not a reads proof, guards a read before its initializer.
+ * `dynamic` home on that lane. (#8413) That includes a Map, whose native struct only the ordinary pipeline stores. The
+ * resolver asks for this home where it has no typed value kind; the binding's TDZ global, not a reads proof, guards a
+ * read before its initializer.
  *
  * Not shared with codegen's classifier: that one reads back the slot legacy's
  * allocation chose (including legacy's own zero for an unwritten typed slot),
@@ -31,7 +32,8 @@ import type { BindingLeaf } from "../bindings/binding-pattern-plan.js";
 import { isBareFunctionVar, isLeafModule, moduleBindingLexicalFlags } from "./module-init-vars.js";
 import { GLOBAL_CONSTANTS } from "../../shared/ambient-intrinsics.js";
 import { withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
-import { isJsPropertyDeclarationTarget } from "../../shared/binding-writes.js";
+import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
+import { isJsPropertyDeclarationTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { type NamedVariableDeclaration, scriptVarReadsFollowInitializer } from "./module-binding-script-var.js";
 import {
@@ -150,13 +152,23 @@ function entryExportsOnlyLocalBindings(checker: ts.TypeChecker, entry: ts.Source
 }
 
 /**
- * No part of the binding's checker type is a number, boolean or string (the resolver's typed kinds), `any` or
- * `unknown`: an object, symbol, bigint, `null` or `undefined`, a union of them, or an intersection with an object (a
- * branded string). `any`/`unknown` keep their pre-#7831 answer: #5289 already stores them, and naming them a dynamic
- * home here would change what the provenance reports for bindings this slice does not reach.
+ * A dispatched method can override the scalar result inferred from the library.
+ * Otherwise keep number, boolean and string parts in the resolver's typed kinds.
+ * Existing any and unknown storage comes from #5289 and needs no new provenance.
  */
 function holdsUntypedValue(checker: ts.TypeChecker, declaration: NamedVariableDeclaration): boolean {
   const type = checker.getTypeAtLocation(declaration.name);
+  // A mutable primitive method can return any value, even when its library signature
+  // says number or boolean. Match the dispatch decision used by lowerMethodCall.
+  const init = declaration.initializer && skipOuterExpressions(declaration.initializer);
+  if (
+    init &&
+    ts.isCallExpression(init) &&
+    ts.isPropertyAccessExpression(init.expression) &&
+    (type.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0 &&
+    primitiveRealmMethodCall(init.expression, checker)
+  )
+    return true;
   const excluded =
     ts.TypeFlags.NumberLike |
     ts.TypeFlags.BooleanLike |

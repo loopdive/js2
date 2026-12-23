@@ -55,6 +55,8 @@ import {
   BUFFER_GETTER_IDS,
   BUFFER_UNMODELLED,
   DATA_VIEW_METHODS,
+  DATA_VIEW_METHOD_ROWS,
+  ARRAY_BUFFER_STATICS,
   ELEMENT_SIZE,
   TYPED_ARRAY_ELEMENTS,
   TYPED_ARRAY_ID,
@@ -64,13 +66,28 @@ import {
   TYPED_ARRAY_ROW_IDS,
   TYPED_ARRAY_STATIC_LENGTHS,
   TYPED_ARRAY_STATICS,
+  UINT8_ARRAY_METHOD_LENGTHS,
+  UINT8_ARRAY_METHODS,
+  UINT8_ARRAY_STATIC_LENGTHS,
+  UINT8_ARRAY_STATICS,
   bufferGetterId,
   ARRAY_BUFFER_IS_VIEW,
   type BufferAccessorOwner,
 } from "./realm-buffer-family.js";
 
-/** (#7932, #7978) The buffer family's names and contracts live beside the catalog, which re-exports them. */
+import {
+  ERROR_IS_ERROR,
+  ES5_ERROR_CONSTRUCTORS,
+  NATIVE_ERROR_CONSTRUCTORS,
+  type NativeErrorConstructor,
+} from "./realm-error-family.js";
+
+/**
+ * (#7932, #7978) The buffer family's and (#8353) the Error family's names and contracts live beside the catalog, which
+ * re-exports them.
+ */
 export * from "./realm-buffer-family.js";
+export * from "./realm-error-family.js";
 
 /** Semantic data only. A catalog entry is never an implementation or completion capability.
  * ECMA-262 2026 §§9.3.2, 10.2.4, 18, 20.1, 20.2:
@@ -80,7 +97,12 @@ export type NativeRealmPropertyKey =
   | { readonly kind: "string"; readonly value: string }
   | {
       readonly kind: "symbol";
-      readonly value: "Symbol.hasInstance" | "Symbol.toStringTag" | "Symbol.species" | "Symbol.iterator";
+      readonly value:
+        | "Symbol.hasInstance"
+        | "Symbol.toStringTag"
+        | "Symbol.species"
+        | "Symbol.iterator"
+        | "Symbol.split";
     };
 export type NativeRealmPropertyValue =
   | { readonly kind: "undefined" }
@@ -311,29 +333,6 @@ export type NativeObjectPrototypeConversion = (typeof NATIVE_OBJECT_PROTOTYPE_CO
 export const OBJECT_PROTOTYPE_ID = objectPrototype;
 /** (#7557) The catalog id of every function's [[Prototype]]. */
 export const FUNCTION_PROTOTYPE_ID = functionPrototype;
-/** (#7354 G1) The ES5 Error constructors (§20.5.1, §20.5.6.1): `Error` first, then the six NativeErrors. */
-const ES5_ERROR_CONSTRUCTORS = [
-  "Error",
-  "EvalError",
-  "RangeError",
-  "ReferenceError",
-  "SyntaxError",
-  "TypeError",
-  "URIError",
-] as const;
-/**
- * The Error constructors, in `js.object.create-error`'s selector order: (#8096) AggregateError (§20.5.7.1) follows the
- * ES5 ones, so their selectors stay.
- */
-export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([...ES5_ERROR_CONSTRUCTORS, "AggregateError"] as const);
-export type NativeErrorConstructor = (typeof NATIVE_ERROR_CONSTRUCTORS)[number];
-/**
- * (#7350 B3e) The builtin tags of the errors the invocation substrate builds as `$Error_struct` where the realm holds
- * no Error family: the one table, which `BUILTIN_TYPE_TAGS` (`src/codegen/builtin-tags.ts`) reads too.
- */
-export const NATIVE_ERROR_TAGS = Object.freeze({ TypeError: -11, RangeError: -12, SyntaxError: -13 } as const);
-/** (#7350 B3e, #7699) The errors a realm builds beyond its TypeError, each only where the program can raise it. */
-export type RaisedErrorName = Exclude<keyof typeof NATIVE_ERROR_TAGS, "TypeError">;
 /** (#7350 B3a) The primitive wrapper constructors (§22.1.1, §21.1.1, §20.3.1). */
 export const NATIVE_WRAPPER_CONSTRUCTORS = Object.freeze(["String", "Number", "Boolean"] as const);
 export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[number];
@@ -420,6 +419,9 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "slice",
   "reverse",
   "sort",
+  "shift",
+  "unshift",
+  "at",
   ...ITERATION_KINDS,
 ] as const;
 export const REGEXP_ID = "%RegExp%";
@@ -574,6 +576,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "Boolean.prototype": WRAPPER_THIS_VALUE_METHODS,
   Array: ARRAY_STATICS,
   "Array.prototype": NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
+  Error: [ERROR_IS_ERROR],
   Date: [DATE_UTC_METHOD],
   "Date.prototype": [...DATE_TIME_METHODS, ...DATE_FIELD_METHODS],
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
@@ -581,10 +584,13 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "Symbol.prototype": SYMBOL_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
+  "ArrayBuffer.prototype": ["slice"],
   "DataView.prototype": DATA_VIEW_METHODS,
   ArrayBuffer: [ARRAY_BUFFER_IS_VIEW],
   TypedArray: TYPED_ARRAY_STATICS,
   "TypedArray.prototype": TYPED_ARRAY_METHODS,
+  Uint8Array: UINT8_ARRAY_STATICS,
+  "Uint8Array.prototype": UINT8_ARRAY_METHODS,
   GeneratorPrototype: GENERATOR_METHODS,
   ArrayIteratorPrototype: ITERATOR_OBJECT_METHODS,
   MapIteratorPrototype: ITERATOR_OBJECT_METHODS,
@@ -623,6 +629,7 @@ export const realmMethodId = (parent: string, name: string) => `%${parent}.${nam
 export const ARRAY_ITERATOR_NEXT_ID = iteratorNextId("Array");
 const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map((name) => realmMethodId("IteratorPrototype", name));
 export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
+export const REGEXP_SPLIT_ID = "%RegExp.prototype[@@split]%";
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
 const regexpMethods: readonly Method[] = [
@@ -658,6 +665,8 @@ const legacyProperty = (row: NativeRealmProperty): NativeRealmProperty => ({
   legacy: true,
 });
 const errorToString: Method = ["toString", 0, ["Get", "ToString"]];
+/** (#8353) §20.5.2.1: Error.isError reads only its argument's [[ErrorData]] slot. */
+const isError: readonly Method[] = [[ERROR_IS_ERROR, 1, []]];
 /**
  * A plain object the realm serves under the global `name`: its `methods` as own properties, each row held on its
  * own. `identityOnly`: the members modelled, where the object has more.
@@ -695,7 +704,7 @@ const MATH: PlainObject = {
   methods: Object.entries(MATH_METHOD_LENGTHS).map(
     ([name, length]): Method => [name, length, mathRequires[name] ?? ["ToNumber"]],
   ),
-  nativeMethods: REALM_MATH_ALGORITHMS,
+  nativeMethods: [...REALM_MATH_ALGORITHMS, "atan2"],
   tagged: true,
   constants: MATH_CONSTANTS.map((name) => data(name, { kind: "number", value: Math[name] }, false, false)),
   initialStringKeys: mathInitialKeys,
@@ -820,6 +829,7 @@ const globalValueProperties = [
   data("NaN", { kind: "number", value: NaN }, false, false),
   data("Infinity", { kind: "number", value: Infinity }, false, false),
   data("undefined", { kind: "undefined" }, false, false),
+  reference("Function", "%Function%"),
   reference(JSON_OBJECT.name, intrinsicId(JSON_OBJECT.name)),
 ];
 const globalObjectRow: NativeRealmIntrinsic = {
@@ -858,11 +868,11 @@ function errorRows(name: NativeErrorConstructor): NativeRealmIntrinsic[] {
     aggregate ? 2 : 1,
     name,
     aggregate ? [...ERROR_REQUIRES, "IterableToList", "CreateArrayFromList"] : ERROR_REQUIRES,
-    [reference("prototype", prototype, false, false)],
+    [reference("prototype", prototype, false, false), ...(base ? methodProperties(name, isError) : [])],
     true,
     "native",
   );
-  return [
+  const family: NativeRealmIntrinsic[] = [
     { ...ctor, aliases: [id, name], ...(base ? {} : { prototype: "%Error%" }) },
     {
       id: prototype,
@@ -881,7 +891,10 @@ function errorRows(name: NativeErrorConstructor): NativeRealmIntrinsic[] {
       ],
     },
     ...(base ? members("Error.prototype", [errorToString]) : []),
-  ].map((row) => ({ ...row, heldWith: id }));
+  ];
+  // (#8353) The static is held on its own: only a program that reaches it holds its function object.
+  const statics = base ? members(name, isError) : [];
+  return [...family.map((row) => ({ ...row, heldWith: id })), ...statics.map((row) => ({ ...row, heldWith: row.id }))];
 }
 /** (#7350 B3a) §21.1.2: the Number value properties the realm models, each {!w, !e, !c}. */
 const NUMBER_CONSTANTS: readonly (readonly [name: string, value: number])[] = [
@@ -1517,6 +1530,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
       ...familyPrototype("RegExp", {}, [
         reference("constructor", REGEXP_ID),
         ...methodProperties("RegExp.prototype", regexpMethods),
+        symbolKeyed(reference("", REGEXP_SPLIT_ID), "Symbol.split"),
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
       ]),
       identityOnly: keys,
@@ -1527,6 +1541,10 @@ function regexpRows(): NativeRealmIntrinsic[] {
       guarded: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
     ...members("RegExp.prototype", regexpMethods),
+    callable(REGEXP_SPLIT_ID, "[Symbol.split]", 2, "RegExp.prototype [ @@split ]", [
+      "SpeciesConstructor",
+      "RegExpExec",
+    ]),
     ...REGEXP_ACCESSORS.map((name) =>
       callable(
         regexpGetterId(name),
@@ -1557,6 +1575,7 @@ function collectionRows({ name, weak, members: list, aliases = [] }: KeyedCollec
       ...methodProperties(parent, methods),
       ...aliases.map(([alias, target]) => reference(alias, realmMethodId(parent, target))),
       ...size.map((getter) => accessor("size", getter)),
+      toStringTag(name),
     ]),
     ...members(parent, methods),
     ...size.map((getter) => callable(getter, "get size", 0, `get ${parent}.size`, [], [], false, "native")),
@@ -1708,10 +1727,7 @@ interface BufferConstructorRow {
   readonly statics?: readonly Method[];
   readonly aliases?: readonly string[];
 }
-/**
- * §25.1.4-6 and §25.3.2-4. Derive prototype keys from the actual descriptors, including shared functions.
- * Unmodelled keys appear only in initialStringKeys so reads abort instead of silently missing.
- */
+/** §25.1, §25.3. Unmodelled keys belong only in initialStringKeys so reads abort instead of silently missing. */
 function bufferRows(
   owner: BufferAccessorOwner,
   { length, requires, statics = [], aliases }: BufferConstructorRow,
@@ -1725,6 +1741,7 @@ function bufferRows(
       return name === "Symbol.toStringTag" ? symbolKeyed(property, name) : property;
     }),
     ...methodProperties(`${owner}.prototype`, methods),
+    ...(owner === "TypedArray" ? [] : [toStringTag(owner)]),
     ...(owner === "TypedArray" ? [reference("toString", realmMethodId("Array.prototype", "toString"))] : []),
   ];
   const keys = prototype.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
@@ -1760,13 +1777,19 @@ const typedArrayStatics: readonly Method[] = TYPED_ARRAY_STATICS.map((name) => [
   TYPED_ARRAY_STATIC_LENGTHS[name],
   ["IsConstructor", "TypedArrayCreate"],
 ]);
-/** (#8168) §25.1.5.1: ArrayBuffer.isView reads only its argument's internal slots. */
-const isView: readonly Method[] = [[ARRAY_BUFFER_IS_VIEW, 1, []]];
+/** (#8332) §23.3: the statics and the prototype methods only Uint8Array has, its bytes' base64 and hex forms. */
+const textForms = (lengths: Readonly<Record<string, number>>, receiver: readonly string[]): readonly Method[] =>
+  Object.entries(lengths).map(([name, length]) => {
+    const decoding = name.startsWith("to") ? [] : [name.endsWith("Hex") ? "FromHex" : "FromBase64"];
+    return [name, length, [...receiver, ...(name.endsWith("Base64") ? ["GetOptionsObject"] : []), ...decoding]];
+  });
+const uint8ArrayStatics = textForms(UINT8_ARRAY_STATIC_LENGTHS, []);
+const uint8ArrayMethods = textForms(UINT8_ARRAY_METHOD_LENGTHS, ["ValidateUint8Array"]);
 /**
  * (#7978) §23.2.1-8: %TypedArray% (length 0, no global name; (#8098) its statics `from` and `of`; (#8108) its
  * @@species, `withSymbolKeys`) with its prototype's rows ((#8070) its methods' too), then each constructor (length 3,
  * [[Prototype]] %TypedArray%) and its prototype ([[Prototype]] %TypedArray.prototype%), both with `BYTES_PER_ELEMENT`
- * {!w, !e, !c}.
+ * {!w, !e, !c}; (#8332) Uint8Array's and its prototype's own functions too.
  */
 const typedArrayRows = (): NativeRealmIntrinsic[] => [
   ...bufferRows(
@@ -1779,23 +1802,25 @@ const typedArrayRows = (): NativeRealmIntrinsic[] => [
     const size = data("BYTES_PER_ELEMENT", { kind: "number", value: ELEMENT_SIZE[element] }, false, false);
     const [id, prototype] = [intrinsicId(name), reference("prototype", `%${name}.prototype%`, false, false)];
     const requires = ["AllocateTypedArray", "ToIndex", "IsDetachedBuffer"];
+    const [statics, methods] = name === "Uint8Array" ? [uint8ArrayStatics, uint8ArrayMethods] : [[], []];
     // (#8098) Not identity-only: these are all its own keys, so a key it lacks is read on %TypedArray% (`from`).
-    const ctor = callable(id, name, 3, name, requires, [prototype, size], true, "native");
+    const own = [prototype, size, ...methodProperties(name, statics)];
+    const ctor = callable(id, name, 3, name, requires, own, true, "native");
     return [
       { ...ctor, aliases: [id, name], prototype: TYPED_ARRAY_ID },
       {
-        ...familyPrototype(name, {}, [reference("constructor", intrinsicId(name)), size]),
+        ...familyPrototype(name, {}, [
+          reference("constructor", intrinsicId(name)),
+          size,
+          ...methodProperties(`${name}.prototype`, methods),
+        ]),
         prototype: TYPED_ARRAY_PROTOTYPE_ID,
       },
+      ...members(`${name}.prototype`, methods),
+      ...members(name, statics),
     ].map((row) => ({ ...row, heldWith: row.id }));
   }),
 ];
-const dataViewMethods: readonly Method[] = DATA_VIEW_METHODS.map((name) => [
-  name,
-  name.startsWith("set") ? 2 : 1,
-  ["ToIndex", "ToNumber", "ToBoolean", name.startsWith("set") ? "SetViewValue" : "GetViewValue"],
-]);
-
 function catalog(): readonly NativeRealmIntrinsic[] {
   const rows = withSymbolKeys([
     {
@@ -1910,11 +1935,15 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...generatorRows(),
     ...ITERATOR_OBJECT_KINDS.flatMap(iteratorObjectRows),
     ...proxyRows(),
-    ...bufferRows("ArrayBuffer", { length: 1, requires: ["ToIndex", "AllocateArrayBuffer"], statics: isView }),
+    ...bufferRows(
+      "ArrayBuffer",
+      { length: 1, requires: ["ToIndex", "AllocateArrayBuffer"], statics: ARRAY_BUFFER_STATICS },
+      [["slice", 2, ["SpeciesConstructor", "ToNumber"]]],
+    ),
     ...bufferRows(
       "DataView",
       { length: 1, requires: ["RequireInternalSlot", "ToIndex", "OrdinaryCreateFromConstructor"] },
-      dataViewMethods,
+      DATA_VIEW_METHOD_ROWS,
     ),
     ...typedArrayRows(),
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
@@ -2014,6 +2043,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   // (#8138) Appended, so no earlier selector moves.
   GENERATOR_FUNCTION_ID,
+  // (#8333) With the generator functions: only the selectors up to the second "%Object%" keep their place.
+  ...Object.values(AWAIT_FUNCTIONS).map(({ id }) => id),
   // (#8136) Appended, so no earlier selector moves.
   ...intlRows().map(({ id }) => id),
   // (#8150) Appended, so no earlier selector moves.
@@ -2024,8 +2055,10 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("ArrayBuffer", ARRAY_BUFFER_IS_VIEW),
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
-  // (#8333) Appended, so no earlier selector moves.
-  ...Object.values(AWAIT_FUNCTIONS).map(({ id }) => id),
+  realmMethodId("ArrayBuffer.prototype", "slice"),
+  REGEXP_SPLIT_ID,
+  // (#8353) Appended, so no earlier selector moves.
+  realmMethodId("Error", ERROR_IS_ERROR),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

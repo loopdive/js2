@@ -41,6 +41,8 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
     readonly hiddenKeys: readonly Instr[][];
     readonly whole?: true;
   }[];
+  /** A key's array index as an i64, or -1. */
+  readonly arrayIndex: FuncHandle;
   readonly propertyStringType: number;
   readonly propertySymbolType: number;
   readonly provenOwnMisses: readonly { readonly singleton: number; readonly keys: readonly (readonly Instr[])[] }[];
@@ -165,10 +167,11 @@ export type StorageLookupOperands = Pick<
 
 /**
  * The caller already resolved this bag. Only a marked bag or an actual String wrapper
- * needs the kernel to authenticate missing keys or provide virtual index descriptors.
+ * needs the kernel to authenticate missing keys or provide virtual index descriptors. (#8350) `owner` is the value whose
+ * storage it is: the kernel knows a function's missing Symbols by the function, not by its bag.
  */
-export function findInStorage(d: StorageLookupOperands, storage: number, key: number): Instr[] {
-  const validated = [get(storage), get(key), call(d.findOwn)];
+export function findInStorage(d: StorageLookupOperands, storage: number, key: number, owner = storage): Instr[] {
+  const validated = [get(owner), get(key), call(d.findOwn)];
   const object = (): Instr[] => [
     get(storage),
     { op: "any.convert_extern" },
@@ -313,8 +316,6 @@ export function createdKeyMiss(
 /** Skip the trap only for a proven (constructor singleton, own-missing key) pair or a created key. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
   const created = createdKeyMiss(d, 0, 1, 0);
-  if (!d.provenOwnMisses.length && !d.partialObjectShapes.length && !created.length)
-    return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, abortUnmodelledRow(d, storage));
   const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): Instr[] => [
     get(0),
     { op: "global.get", index: singleton },
@@ -323,16 +324,25 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
     {
       op: "if",
       blockType: empty,
-      then: keys.flatMap((key): Instr[] => [
+      // A realm builtin function has no initial indexed own properties. Its live bag has
+      // already missed, so an index continues on the actual prototype, even after deletion.
+      then: [
         get(1),
-        ...structuredClone(key),
-        call(d.sameValue),
+        call(d.arrayIndex),
+        { op: "i64.const", value: 0n },
+        { op: "i64.ge_s" },
         { op: "br_if", depth: 1 },
-      ]),
+        ...keys.flatMap((key): Instr[] => [
+          get(1),
+          ...structuredClone(key),
+          call(d.sameValue),
+          { op: "br_if", depth: 1 },
+        ]),
+      ],
     },
   ]);
-  // A configurable, explicitly seeded Symbol is known absent after deletion.
-  // Match both the singleton and key. Other well-known Symbols may be omitted.
+  // A configurable, explicitly seeded Symbol is known absent after deletion. Match both the singleton and key. Other
+  // well-known Symbols may be omitted. A function's storage is complete for every Symbol (`symbolStorageIsComplete`).
   const deletedSymbols = d.objects.flatMap(({ identityOnly, global, properties }): Instr[] => {
     if (!identityOnly || d.boxFamilySymbol === undefined) return [];
     const keys = properties.flatMap(({ key, configurable }): Instr[] =>

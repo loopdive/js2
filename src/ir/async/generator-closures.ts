@@ -27,12 +27,16 @@ import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { asyncEntryCanThrow, isClassFrameMethod } from "./generator-selection.js";
 import { demoteToLegacy } from "../outcomes.js";
 
-/** One entry binding as the body unit receives it; `slot` where the entry stored it in a slot. */
+/**
+ * One entry binding as the body unit receives it; `slot` where the entry stored it in a slot. (#8348) A captured
+ * binding's cell arrives as its `externref` view, which the frame holds; `held` is then the cell's type.
+ */
 interface EntryValue {
   readonly name: string;
   readonly type: IrType;
   readonly value: IrValueId;
   readonly slot: boolean;
+  readonly held?: IrType;
 }
 
 /** The slice of the closure body's lowering context the generator start reads. */
@@ -79,15 +83,17 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   const entry: EntryValue[] = [];
   for (const [name, binding] of cx.scope) {
     if (binding.kind === "local" && binding.value === self) selfNames.push(name);
-    else if (binding.kind === "local" && binding.type.kind !== "boxed")
-      entry.push({ name, type: binding.type, value: binding.value, slot: false });
+    else if (binding.kind === "local" && binding.type.kind === "boxed") {
+      const view = cx.builder.emitCoerceToExternref(binding.value, true);
+      entry.push({ name, type: cx.builder.typeOf(view), value: view, slot: false, held: binding.type });
+    } else if (binding.kind === "local") entry.push({ name, type: binding.type, value: binding.value, slot: false });
     else if (binding.kind === "slot") {
       const type = heldType(binding)!;
       entry.push({ name, type, value: cx.builder.emitSlotReadAs(binding.slotIndex, type), slot: true });
     } else
       demoteToLegacy(
         "body-shape-rejected",
-        `ir/from-ast: a generator's frame cannot hold its ${binding.kind === "local" ? "captured cell" : binding.kind} "${name}" (${cx.funcName})`,
+        `ir/from-ast: a generator's frame cannot hold its ${binding.kind} "${name}" (${cx.funcName})`,
       );
   }
   const name = `${cx.funcName}__generator`;
@@ -112,7 +118,10 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
       entry.forEach((binding, index) => {
         const received = { ...binding, value: values[index]! };
         if (binding.slot) lowering.storeSlot(received, bodyCx);
-        else scope.set(binding.name, { kind: "local", value: received.value, type: binding.type });
+        else {
+          const value = binding.held ? builder.emitFrameHeld(received.value, binding.held) : received.value;
+          scope.set(binding.name, { kind: "local", value, type: binding.held ?? binding.type });
+        }
       });
       // A coroutine is no object a program reads: its frame starts from a null-prototype object, so that the frame's
       // object is made without the read of `prototype` a generator function's is made with (§27.5.3.1).
