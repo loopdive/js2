@@ -88,5 +88,5 @@ Measured 2026-12-22 against the head of #8370's PR, b7aafbca57, which this branc
   (`var O = Object; O.values = f`) answers as in node. A guarded polyfill (`if (!Object.values) { … }`, also with
   `typeof`) runs and uses the built-in; `Object.values = Object.values || f` aborts, although it writes the same value, as
   `Object.keys = Object.keys || f` does on main (#8736).
-- **Older tests corrected:** the rows of `issue-7574-object-value` and `issue-7350-slice1-expando-escape` that asked
-  `Object.values` for a static the realm lacks.
+- **Older tests corrected:** the rows of `issue-7574-object-value`, `issue-7350-slice1-expando-escape` and
+  `issue-7915-intrinsic-method-descriptors` that asked `Object.values` for a static the realm lacks ask `Object.fromEntries`.

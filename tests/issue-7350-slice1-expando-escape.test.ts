@@ -549,7 +549,7 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
   });
 
   it.each([
-    `Object.values = ${F}; var out = String(Object.values({}));`,
+    `Object.fromEntries = ${F}; var out = String(Object.fromEntries([]));`,
     `Math.abs = ${F}; var out = String(Math.abs(-1));`,
   ])(
     "observes a changed static in %s",
