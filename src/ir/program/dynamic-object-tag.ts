@@ -12,6 +12,7 @@
  * (#7609) The global object's tag is the host's (node's has an own `@@toStringTag` "global"), which the realm does not
  * know: where the program holds it, an object that is it ends at the run-time abort.
  */
+import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   BUFFER_CONSTRUCTORS,
@@ -32,9 +33,10 @@ import {
   REALM_OBJECT_ROWS,
 } from "./builtin-prototype-keys.js";
 import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
+import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
 import { INTL_SERVICES, intlServicePath } from "../../shared/contracts/intl-services.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
-import { realmCall, wrapperKindChain } from "./dynamic-realm-calls.js";
+import { hasBrand, realmCall, wrapperKindChain } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import {
   IS_OBJECT,
@@ -270,10 +272,12 @@ function initialTag(
         inherited: true,
         answer: (r) => [b.text(`[object ${OBJECT_TAG[kind]}]`, r)],
       });
-  // (#7933) §24.1.3.13 and its siblings, (#7932) §25.1.6.7 and §25.3.4.25, (#8040) §27.2.5.5, (#8136) ECMA-402
-  // §10.3.2 and its siblings: a collection, buffer, Promise or Intl service prototype's own @@toStringTag.
+  // (#7933) §24.1.3.13 and its siblings, (#7932) §25.1.6.7 and §25.3.4.25, (#8040) §27.2.5.5, (#8570) §26.1.3.3
+  // and §26.2.3.4, (#8136) ECMA-402 §10.3.2 and its siblings: a collection, buffer, Promise, weak holder or Intl
+  // service prototype's own @@toStringTag.
   const prototypeTagged = [
     ...(holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
+    ...(holdsFamily(program, "weakHolder") ? WEAK_HOLDERS.map(({ name }) => name) : []),
     ...(holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
     ...(holdsFamily(program, "sharedBuffer") ? SHARED_BUFFER_CONSTRUCTORS : []),
     ...(holdsFamily(program, "promise") ? ["Promise"] : []),
@@ -304,7 +308,7 @@ function builtinTag(
     holdsFamily(program, family),
   );
   if (program.objects.argumentsObjects) brands.push("arguments");
-  const tagged: [brand: number, tag: Arm][] = brands.map((brand) => [
+  const tagged: [brand: RealmBrand, tag: Arm][] = brands.map((brand) => [
     REALM_BRAND[brand],
     (s) => [b.text(`[object ${BRAND_TAG[brand]}]`, s)],
   ]);
@@ -324,10 +328,7 @@ function builtinTag(
     (otherwise: Arm, [brand, tag]) =>
       (r: IrValueId): IrInstr[] => {
         const branded = b.fresh();
-        return [
-          ...b.selectorCall("js.object.has-brand", [value], brand, branded),
-          b.branch(branded, tag, otherwise, r),
-        ];
+        return [...hasBrand(b, value, brand, branded), b.branch(branded, tag, otherwise, r)];
       },
     (r: IrValueId): IrInstr[] => [b.text(`[object ${OBJECT_TAG.object}]`, r)],
   );

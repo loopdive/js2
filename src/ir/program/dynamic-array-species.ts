@@ -11,7 +11,7 @@ import { getNamedOf } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { proxyBase } from "./dynamic-proxy-invocation.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { readSpecies, readsSpecies, requireOwnSpecies } from "./dynamic-symbol.js";
+import { readSpecies, readsSpecies } from "./dynamic-symbol.js";
 import { boxedBoolean, type Arm } from "./dynamic-value-chains.js";
 import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-types.js";
@@ -119,21 +119,15 @@ export function arraySpeciesCreate(
       ];
     };
   const fromSpecies = (ctor: IrValueId): Arm => {
-    // (#8108) %Array%'s getter answers %Array% unless the program, which then holds Symbols, redefined it.
-    const own: Arm = b.admitted.includes("symbol")
-      ? (r) => [...requireOwnSpecies(b, instr, ctor), ...ordinary(r)]
-      : ordinary;
-    return whereArrayElse(
-      ctor,
-      own,
-      readSpecies(b, instr, ctor, ordinary, (species) =>
-        whereArrayElse(
-          species,
-          ordinary,
-          unlessBuiltinSpecies(b, instr, species, constructed(species), "ArraySpeciesCreate"),
-        ),
+    const bySpecies = readSpecies(b, instr, ctor, ordinary, (species) =>
+      whereArrayElse(
+        species,
+        ordinary,
+        unlessBuiltinSpecies(b, instr, species, constructed(species), "ArraySpeciesCreate"),
       ),
     );
+    // (#8108) %Array%'s getter answers %Array% unless the program, which then holds Symbols, redefined it.
+    return b.admitted.includes("symbol") ? bySpecies : whereArrayElse(ctor, ordinary, bySpecies);
   };
   const fromConstructor: Arm = (r) => {
     const [ctor, valid] = [b.fresh(), b.fresh()];

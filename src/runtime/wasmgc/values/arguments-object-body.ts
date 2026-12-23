@@ -13,7 +13,7 @@ import {
   argumentVectorLength,
   type ArgumentVectorTypes,
 } from "./argument-vector-bodies.js";
-import { markObjectFlag } from "./ordinary-object-descriptor-common.js";
+import { markBrand } from "./ordinary-object-descriptor-common.js";
 import {
   sourceObjectCreate,
   type SourceObjectCreateOperands,
@@ -62,7 +62,7 @@ export function buildArgumentsObjectDefinition(d: Operands): SourceObjectDefinit
     body: [
       ...sourceObjectCreate(d),
       { op: "local.set", index: object },
-      ...markObjectFlag(d.objectTypeIdx, [get(object)], REALM_BRAND.arguments),
+      ...markBrand(d.objectTypeIdx, [get(object)], REALM_BRAND.arguments),
       get(argv),
       { op: "ref.is_null" },
       { op: "i32.eqz" },
