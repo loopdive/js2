@@ -249,7 +249,7 @@ export function hasSourceClosureLayout(d: Pick<BuiltinFunctionBodyOperands, "mat
   return [{ op: "call", funcIdx: d.match }, { op: "i32.const", value: sourceClosureOrdinal(d) }, { op: "i32.eq" }];
 }
 /** (#8827) Whether the object in `local` is a bound function: a source closure without a funcref. */
-export const isBoundFunction = (d: BuiltinFunctionBodyOperands, local: number): Instr[] => [
+export const isBoundFunction = (d: BuiltinFunctionBodyOperands, local: number): NeutralInstr[] => [
   get(local),
   ...hasSourceClosureLayout(d),
   {
@@ -257,8 +257,8 @@ export const isBoundFunction = (d: BuiltinFunctionBodyOperands, local: number): 
     blockType: { kind: "val", type: { kind: "i32" } },
     then: [
       ...builtinRoot(d, local),
-      { op: "struct.get", typeIdx: d.rootTypeIdx, fieldIdx: CLOSURE_FUNC_FIELD_IDX },
-      { op: "ref.is_null" },
+      { op: "record.get", type: d.rootTypeIdx, field: CLOSURE_FUNC_FIELD_IDX },
+      { op: "object.is_null" },
     ],
     else: [{ op: "i32.const", value: 0 }],
   },
