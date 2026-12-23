@@ -1,17 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { AllocSiteId, IrFunction, IrType, IrValueId } from "../core/nodes.js";
+import type { AllocSiteId, IrType, IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
-import { nativeAsyncCallableValueTypes } from "../runtime/native-async-callables.js";
+import { preparedValueTypes } from "./prepared-value-types.js";
 import { indexNativeStringValueOwners, type NativeStringValueDemands } from "./native-string-value-demands.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 
+/** A cell holds no concrete reference: that would need the carrier's own type. */
+export type NativeRefCellScalar = Exclude<ValType, { kind: "ref" | "ref_null" }>;
 export interface NativeRefCellDescription {
   readonly id: string;
-  readonly inner: ValType;
+  readonly inner: NativeRefCellScalar;
 }
 export interface NativeRefCellAllocation {
   readonly occurrence: number;
@@ -33,9 +35,11 @@ function same(actual: unknown, expected: unknown, detail: string): void {
 }
 
 /** No raw numeric reference coordinate grants a native cell carrier. */
-export function nativeRefCellScalarInner(type: IrType): ValType | undefined {
+export function nativeRefCellScalarInner(type: IrType): NativeRefCellScalar | undefined {
   if (type.kind !== "boxed" || type.inner.kind !== "val" || type.inner.typeRef) return undefined;
-  return ["i32", "i64", "f32", "f64", "externref"].includes(type.inner.val.kind) ? type.inner.val : undefined;
+  return ["i32", "i64", "f32", "f64", "externref"].includes(type.inner.val.kind)
+    ? (type.inner.val as NativeRefCellScalar)
+    : undefined;
 }
 
 /** Complete current type/allocation observations, issued by the enclosing source requirements. */
@@ -44,7 +48,6 @@ export function collectNativeRefCellRequirements(demands: NativeStringValueDeman
     refCellAllocations: NativeRefCellAllocation[] = [];
   const gaps: { unitId: IrUnitId; detail: string }[] = [];
   const registry = preparedAllocationSites(demands.allocations);
-  const typeMaps = new Map<IrFunction, ReturnType<typeof nativeAsyncCallableValueTypes>>();
   const owners = new Map<AllocSiteId, IrUnitId>();
   const sites = new Set<string>();
   const logical = new Map<string, { readonly refCellId: string | null; readonly value: IrValueId }>();
@@ -101,13 +104,8 @@ export function collectNativeRefCellRequirements(demands: NativeStringValueDeman
     const owner = index.owners.get(region.ownerUnitId);
     if (!owner) invalid("allocation has no actual owner");
     const fn = region.view === "program" ? owner.programFunction : owner.projectedFunction;
-    let types = typeMaps.get(fn);
-    if (!types) {
-      types = nativeAsyncCallableValueTypes(fn);
-      typeMaps.set(fn, types);
-    }
     same(
-      types.get(instruction.value),
+      preparedValueTypes(fn).get(instruction.value),
       instruction.resultType.inner,
       "new value differs from its exact cell inner type",
     );

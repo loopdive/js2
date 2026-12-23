@@ -23,7 +23,6 @@ import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "./ordinary-object-descriptor-common.js";
 import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
-import { ASCII_METHOD_IDENTITY_FIELD } from "./source-function-object-bodies.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { localGet } from "./emit-idioms.js";
@@ -570,7 +569,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     miss(),
     get(raw),
     cast(methodBag),
-    field(methodBag, ASCII_METHOD_IDENTITY_FIELD),
+    field(methodBag, k.firstSlot),
     get(source),
     call(k.sameValue),
     { op: "i32.eqz" },

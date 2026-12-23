@@ -59,16 +59,16 @@ it("initializes a leaf module's private array before the typed importer runs", a
 });
 
 it.each([
-  ["an exported binding", "var entries = [2, 4]; export { entries };"],
-  ["a module with a re-export dependency", 'var entries = [2, 4]; export { read } from "./leaf.mjs";'],
-])("keeps the existing storage refusal for %s", async (_, source) => {
+  ["exports it", "var entries = [2, 4]; if (entries[1] !== 4) throw 12; export { entries };"],
+  [
+    "re-exports another module's function",
+    'var entries = [2, 4]; if (entries[1] !== 4) throw 12; export { read } from "./leaf.mjs";',
+  ],
+])("(#8569) owns an array var of an entry with a second module that %s", async (_, source) => {
   const result = await compileMulti(
     { "entry.mjs": source, "leaf.mjs": "export function read() { return 4; }" },
     "entry.mjs",
     options("entry.mjs"),
   );
-  expect(requiredPreparedEmission(result)).toBeUndefined();
-  expect(result.errors.map(({ message }) => message).join("\n")).toContain(
-    "module binding entries has no exact typed storage",
-  );
+  moduleInit(result)();
 });

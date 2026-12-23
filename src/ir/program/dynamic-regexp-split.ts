@@ -4,8 +4,8 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { withProxies, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { methodAbort, ownProtocol } from "./dynamic-regexp-test.js";
-import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
-import { whereProxyConstructs } from "./dynamic-proxy-invocation.js";
+import { REGEXP_ID } from "./builtin-prototype-keys.js";
+import { whereBaseConstructs } from "./dynamic-proxy-invocation.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
 import { whereConstructor } from "./dynamic-function-operations.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -45,7 +45,7 @@ export function regexpSymbolSplit(b: ObjectStaticBuilders, call: BuiltinCall, re
   const custom = unsupported("with a custom species");
   const notConstructor: Arm = (r) => typeErrorAnswer(b, instr, "RegExp species is not a constructor", r);
   const ordinary = (value: IrValueId) => whereConstructor(b.functionOperations, instr, value, custom, notConstructor);
-  const proxied = (_: unknown, proxy: IrValueId) => whereProxyConstructs(b, instr, proxy, custom, notConstructor);
+  const proxied = (_: unknown, proxy: IrValueId) => whereBaseConstructs(b, instr, proxy, custom, notConstructor);
   const object: Arm = (r) => [
     ...argumentString(b, instr, str, subject),
     ...speciesConstructor(b, instr, rx, ctor, REGEXP_ID),

@@ -101,6 +101,10 @@ export function planElementReads(pattern: ts.ArrayBindingPattern): SourceReadPla
   return planFlatReads(pattern, (_leaf, index) => index);
 }
 
+/** The typed readers' plan of `pattern`: its keys or its indices. */
+export const planFlatPatternReads = (pattern: ts.BindingPattern): SourceReadPlan<string | number> | null =>
+  ts.isObjectBindingPattern(pattern) ? planPropertyReads(pattern) : planElementReads(pattern);
+
 /**
  * A flat pattern the typed readers lower as one `object.get` / `vec.get` per
  * leaf: identifier leaves (no default, rest or nesting), at least one element,
@@ -108,8 +112,7 @@ export function planElementReads(pattern: ts.ArrayBindingPattern): SourceReadPla
  */
 export function isPhase1BindingPattern(pattern: ts.BindingPattern, scope: ReadonlySet<string>): boolean {
   if (pattern.elements.length === 0) return false;
-  const plan = ts.isObjectBindingPattern(pattern) ? planPropertyReads(pattern) : planElementReads(pattern);
-  if (plan === null) return false;
+  if (planFlatPatternReads(pattern) === null) return false;
   const names = [...collectPatternBindingNames(pattern)];
   return new Set(names).size === names.length && !names.some((name) => scope.has(name));
 }

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { IrBindingId } from "../../shared/contracts/ir-identity.js";
-import type { IrInstr } from "../core/nodes.js";
-import { irTypeEquals } from "../core/types.js";
+import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { irTypeEquals, type IrType } from "../core/types.js";
 import { frameBindsResume, frameEntries, planSuspendOperand } from "../core/async-plan.js";
 import { irCallableBindingKey } from "../core/callable-bindings.js";
 import type { CurrentPreparedIrAsyncRuntime } from "../runtime/contracts/prepared.js";
@@ -29,6 +29,7 @@ export class FrameOperations<B extends FrameBridge> {
   readonly conversions: FrameConversionRow<B>[] = [];
   undefinedSource: FrameUndefinedSource<B> = { kind: "not-required" };
   private readonly values: Map<number, FrameValue>;
+  private readonly logicalTypes: ReadonlyMap<IrValueId | null, IrType>;
   constructor(
     readonly input: PreparedFrameInput,
     readonly runtime: CurrentPreparedIrAsyncRuntime,
@@ -37,6 +38,7 @@ export class FrameOperations<B extends FrameBridge> {
     readonly mode: "host" | "native",
   ) {
     this.values = new Map(values.map((value) => [value.id, value]));
+    this.logicalTypes = new Map(runtime.plan.values.map((row) => [row.value, row.type]));
   }
   type(id: number, state: number): ValType {
     return this.values.get(id)?.type ?? gap(`unknown value ${id}`, state, id);
@@ -57,18 +59,28 @@ export class FrameOperations<B extends FrameBridge> {
     this.undefinedSource = this.bridge("async.value.undefined");
   }
   result(instr: IrInstr, state: number): number {
-    const logical = this.runtime.plan.values.find((row) => row.value === instr.result);
-    if (instr.result === null || !instr.resultType || !logical || !irTypeEquals(logical.type, instr.resultType))
+    const logical = this.logicalTypes.get(instr.result);
+    if (instr.result === null || !instr.resultType || !logical || !irTypeEquals(logical, instr.resultType))
       return gap("untyped or foreign instruction result", state);
     scalar(instr.resultType, "instruction result", this.mode);
     return Number(instr.result);
   }
   call(instr: Extract<IrInstr, { kind: "call" }>, state: number): void {
     const key = irCallableBindingKey(instr.target.binding);
+    const { params, results } = this.calls.get(key) ?? this.planCall(key, instr.target.name, state);
+    if (params.length !== instr.args.length) gap("unsupported call signature", state);
+    instr.args.forEach((id, index) => this.convert(this.type(Number(id), state), params[index]!, state));
+    if (instr.result !== null) {
+      if (results.length !== 1) gap("missing call result", state);
+      this.convert(results[0]!, this.type(this.result(instr, state), state), state);
+    } else if (instr.resultType !== null) gap("discarded call retains a result type", state);
+  }
+  /** Resolves the callee `key` names through its aliases to its one function slot, once per frame. */
+  private planCall(key: string, name: string, state: number): PreparedHostAsyncFramePlan["calls"][number] {
     const rows = this.input.abiEntries.filter(
       (row) => row.plan.structuralReferenceKey === key && row.contract.kind === "callable",
     );
-    if (rows.length !== 1) gap(`missing or ambiguous accepted call binding ${instr.target.name}`, state);
+    if (rows.length !== 1) gap(`missing or ambiguous accepted call binding ${name}`, state);
     let row = rows[0]!;
     const contract = abiCallable(row);
     const seen = new Set<IrBindingId>();
@@ -88,26 +100,16 @@ export class FrameOperations<B extends FrameBridge> {
         gap("call alias signature mismatch", state);
       row = next;
     }
-    if (
-      row.plan.slotPolicy !== "required" ||
-      row.plan.slotSpace !== "function" ||
-      contract.params.length !== instr.args.length ||
-      contract.results.length > 1
-    )
+    if (row.plan.slotPolicy !== "required" || row.plan.slotSpace !== "function" || contract.results.length > 1)
       gap("unsupported call signature", state);
-    const params = contract.params.map((type) => scalar(type, "call parameter", this.mode));
-    const results = contract.results.map((type) => scalar(type, "call result", this.mode));
-    instr.args.forEach((id, index) => this.convert(this.type(Number(id), state), params[index]!, state));
-    if (instr.result !== null) {
-      if (results.length !== 1) gap("missing call result", state);
-      this.convert(results[0]!, this.type(this.result(instr, state), state), state);
-    } else if (instr.resultType !== null) gap("discarded call retains a result type", state);
-    this.calls.set(key, {
+    const planned = {
       referenceKey: key,
       bindingId: row.plan.id,
-      params,
-      results,
-    });
+      params: contract.params.map((type) => scalar(type, "call parameter", this.mode)),
+      results: contract.results.map((type) => scalar(type, "call result", this.mode)),
+    };
+    this.calls.set(key, planned);
+    return planned;
   }
   instruction(instr: IrInstr, state: number): void {
     if (instr.kind === "call") {

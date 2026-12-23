@@ -24,6 +24,7 @@ import type {
   PreparedIrSourceLocation,
 } from "../program/prepared-contracts.js";
 export type {
+  IntrinsicGap,
   PreparedIrAbiContract,
   PreparedIrAbiEntry,
   PreparedIrAbiSnapshot,
@@ -40,6 +41,7 @@ export type {
 export interface PreparedIrBackendOptions {
   readonly backend: RuntimeManifestPolicy["backend"];
   readonly target: RuntimeManifestPolicy["target"];
+  readonly exceptionKindExport?: boolean;
   readonly sharedExceptionTag: boolean;
   readonly utf8Storage: boolean;
   readonly sourceMap: boolean;

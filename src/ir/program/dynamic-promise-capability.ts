@@ -10,9 +10,8 @@
  * record `[resolve, reject]` it fills; the construction is `new`'s (`constructAnyOr`), whose run-time abort a built-in
  * constructor other than %Promise% is.
  */
-import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { realmConstructorId } from "./builtin-prototype-keys.js";
+import { REGEXP_ID, realmConstructorId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
@@ -23,7 +22,7 @@ import { getNamedOf } from "./dynamic-object-operations.js";
 import { TO_OBJECT, argumentOf, callbackCall, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
-import { readSymbolProperty, wellKnownSymbol } from "./dynamic-symbol.js";
+import { readSpecies } from "./dynamic-symbol.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
 export const PROMISE_ID = realmConstructorId("Promise")!.id;
@@ -200,14 +199,11 @@ export function speciesConstructor(
   result: IrValueId,
   defaultId: string = PROMISE_ID,
 ): IrInstr[] {
-  const [ctor, key, species, absent] = Array.from({ length: 4 }, b.fresh);
+  const ctor = b.fresh();
   const read = getNamedOf(b, receiver, "constructor", ctor);
   const intrinsic: Arm = (r) => b.realmIntrinsic(defaultId, r);
-  const fromSpecies: Arm = (r) => [
-    ...wellKnownSymbol(b, "species", key),
-    ...readSymbolProperty(b, instr, ctor, key, ["undefined", "null"], species, absent),
-    b.branch(absent, intrinsic, (s) => [carried(species, s)], r, CARRIER),
-  ];
+  const fromSpecies = readSpecies(b, instr, ctor, intrinsic, (species) => (r) => [carried(species, r)]);
+  const absent = b.holds(instr, ctor, ["undefined"]);
   const object = holdsObject(b, instr, ctor);
   const defined: Arm = (r) => [
     ...object.instrs,
@@ -234,6 +230,5 @@ export function speciesConstructor(
       CARRIER,
     ),
   ];
-  const unset = b.holds(instr, ctor, ["undefined"]);
-  return [...read.instrs, read.get, ...unset.instrs, b.branch(unset.cond, intrinsic, defined, result, CARRIER)];
+  return [...read.instrs, read.get, ...absent.instrs, b.branch(absent.cond, intrinsic, defined, result, CARRIER)];
 }

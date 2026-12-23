@@ -79,16 +79,18 @@ var [x, y] = p.g(); out += x + y;`,
   );
 
   it(
-    "a body the frame cannot hold refuses by name: an object method's owner aborts, a class method's program refuses",
+    "a body the producer cannot represent refuses by name: an object method's owner aborts, a class method's program refuses",
     async () => {
-      const program = `function outer() { var o = { *m(a) { var f = function () { return a; }; yield f(); } }; return 0; }
+      // (#8348) An inner closure is held, (#8595) and a computed string; a comparison of strings is a plain i32.
+      const body = `*m() { yield "a" === "b"; }`;
+      const program = `function outer() { var o = { ${body} }; return 0; }
 var out = "ok";`;
       await agreesWithNode(program, true, runnerOptions());
       expect(await abortBodies(program, runnerOptions())).toEqual([
-        "outer: ir/from-ast: outer__closure_0__generator: its frame cannot hold value 4 of type closure",
+        "outer: ir/from-ast: outer__closure_0__generator: the generator producer cannot represent its body",
       ]);
-      expect(await refusal(`class C { *m(a) { var f = function () { return a; }; yield f(); } }`)).toContain(
-        "C_m__generator: its frame cannot hold value 4 of type closure",
+      expect(await refusal(`class C { ${body} }`)).toContain(
+        "C_m__generator: the generator producer cannot represent its body",
       );
     },
     SLOW,

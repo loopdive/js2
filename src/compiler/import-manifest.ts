@@ -432,12 +432,22 @@ function checkJsTypeCoverage(ast: TypedAST): CompileError[] {
   return warnings;
 }
 
+/**
+ * TypeScript's codes for a name it finds no declaration of. No early error: evaluating the reference throws a
+ * ReferenceError (§6.2.5.5 GetValue, step 3.a), and a reference never evaluated does nothing.
+ */
+const UNRESOLVED_NAME_DIAG_CODES: ReadonlySet<number> = new Set([
+  2304, // "Cannot find name 'X'" — unknown identifiers compiled as externref/unreachable
+  2552, // "Cannot find name 'X'. Did you mean 'Y'?"
+  2580, // "Cannot find name 'X'. Do you need to install type definitions for node?" — e.g. `process` under --target wasi, supported natively (node-fs-api.ts)
+  2584, // "Cannot find name 'X'. Do you need to change your target library?" — `document` where the library has no DOM (#8467)
+  2591, // "Cannot find name 'X'. Do you need to install type definitions for a web worker?" — DOM/worker globals codegen handles or stubs
+]);
+
 // TS diagnostics that the wasm codegen can handle gracefully —
 // downgrade from error to warning so they don't block compilation.
 const DOWNGRADE_DIAG_CODES = new Set([
-  2304, // "Cannot find name 'X'" — unknown identifiers compiled as externref/unreachable
-  2580, // "Cannot find name 'X'. Do you need to install type definitions for node?" — e.g. `process` under --target wasi, supported natively (node-fs-api.ts)
-  2591, // "Cannot find name 'X'. Do you need to install type definitions for a web worker?" — DOM/worker globals codegen handles or stubs
+  ...UNRESOLVED_NAME_DIAG_CODES,
   2339, // "Property 'X' does not exist on type 'Y'" — dynamic property access
   2551, // "Property 'X' does not exist on type 'Y'. Did you mean 'Z'?" — variant of 2339 with suggestion (#613)
   2454, // "Variable 'X' is used before being assigned"
@@ -464,7 +474,6 @@ const DOWNGRADE_DIAG_CODES = new Set([
   2363, // "The right-hand side of an arithmetic operation must be..."
   2869, // "Right operand of ?? is unreachable because the left operand is never nullish"
   2349, // "This expression is not callable"
-  2552, // "Cannot find name 'X'. Did you mean 'Y'?"
   18046, // "'X' is of type 'unknown'"
   2881, // "This expression is never nullish" — false positive in allowJs mode
   2871, // "This expression is always nullish"
@@ -590,4 +599,11 @@ const DOWNGRADE_DIAG_CODES = new Set([
   1488, // "Escape sequence '\\8'/'\\9' is not allowed." (NonOctalDecimalEscapeSequence)
 ]);
 
-export { buildImportManifest, checkJsTypeCoverage, classifyImport, DOWNGRADE_DIAG_CODES, looksLikeTsSyntaxOnJs };
+export {
+  buildImportManifest,
+  checkJsTypeCoverage,
+  classifyImport,
+  DOWNGRADE_DIAG_CODES,
+  looksLikeTsSyntaxOnJs,
+  UNRESOLVED_NAME_DIAG_CODES,
+};
