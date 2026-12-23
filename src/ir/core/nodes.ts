@@ -1995,6 +1995,8 @@ export interface IrFunction extends IrFunctionIdentity {
 
   /** (#8731) Strict source code with a call in tail position (§15.10.2), which gives up this function's frame. */
   readonly properTail?: true;
+  /** (#8781) The parameter whose built-in's [[Realm]] this function runs in (`lifted-helper-function.ts`). */
+  readonly realmOfParameter?: number;
 }
 
 // ---------------------------------------------------------------------------

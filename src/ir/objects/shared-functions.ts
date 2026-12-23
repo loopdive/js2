@@ -32,10 +32,10 @@ export function liftSharedFunctions(
     const { symbol } = binding;
     const shared = sharedConversionFunction(symbol) ?? sharedBuiltinFunction(symbol) ?? sharedConstruct(symbol);
     if (shared === undefined) return undefined;
-    const { name, parameters, result } = shared;
+    const { name, parameters, result, realmOfParameter } = shared;
     let lifted = helpers.get(name);
     if (lifted === undefined) {
-      lifted = liftHelperFunction(host, name, binding.symbol, parameters, undefined, result);
+      lifted = liftHelperFunction(host, name, binding.symbol, parameters, { resultType: result, realmOfParameter });
       helpers.set(name, lifted);
     }
     return lifted;

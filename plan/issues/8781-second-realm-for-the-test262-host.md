@@ -16,6 +16,10 @@ goal: ir-full-coverage
 sprint: current
 parent: 7354
 related: [4274, 6657, 8551, 8710, 8718, 8732]
+loc-budget-allow:
+  # 2026-12-23 (#8781): one optional field on IrFunction, `realmOfParameter`, the identity by which the realm copies
+  # find the functions they route (review finding: no function found by its name). IrFunction's fields live here.
+  - src/ir/core/nodes.ts
 ---
 
 # A second realm on standalone
@@ -164,8 +168,10 @@ Stacked on PR 8599 (#8551, head 7be68140e2 after it merged main): it lands after
 | Module | Concern |
 |---|---|
 | `src/ir/program/host-realm-entry.ts` (new) | the private name `__js2wasm_create_realm` and its legalization arm: `js.object.create-realm` with the copy count as its selector, a sibling of `hostDetachArrayBuffer` |
-| `src/ir/realm/realm-entry.ts` (new) | front end: the count (`….createRealm(…)` calls in a Script that names the entry), the call's lowering, and the functions that run in their callee's realm (`routedCallee`) |
-| `src/backend/wasmgc/program/realm-copies.ts` (new) | the slots (`realmCopySlots`) and the pass (`copyRealms`): held functions, one copy per realm, the three dispatch shapes, `realm-of` by [[Realm]] |
+| `src/ir/realm/realm-entry.ts` (new) | front end: the count (`$262.createRealm(…)` calls in a Script that names the entry), `makesRealms` (the second trigger, beside `globalThis[name]`, for holding every built-in; both survey sites ask it), the entry's `typeof`, and the call's lowering |
+| `src/ir/bindings/global-typeof.ts` | the entry's `typeof` joins the `typeof <global>` fold (#7106 S1b): "function" in a Script that makes realms, "undefined" in one that does not, so the prelude's `?:` keeps one arm |
+| `src/ir/functions/lifted-helper-function.ts`, `src/ir/core/nodes.ts` | `IrFunction.realmOfParameter`: a lifted helper (the built-in caller, `__construct:N`, `shared-functions.ts`) says which parameter's realm it runs in; the consumer reads it, no function is found by its name |
+| `src/backend/wasmgc/program/realm-copies.ts` (new) | the slots (`realmCopySlots`) and the pass (`copyRealms`): held functions, one copy per realm, the dispatch shapes (entry, `match`, the unmodelled rows' stop, routed), `realm-of` by [[Realm]]; it refuses a module that names a held function in a table, the start function or a global of no realm |
 | `src/backend/wasmgc/resources/native-source-objects.ts` | the entry's row `js.object.create-realm`, which shares its body with `js.object.global-binding-object` (`globalObject`, through the existing `heldObject`) |
 | `src/ir/prepared-program/program-consumer.ts` | the slots are attached next to `invocationContext`; the receipt check moved into `emittedUnits`, which keeps `materializePhysicalProgram` under its budget |
 | `src/backend/wasmgc/program/internal-gc-carriers.ts` | `copyRealms` runs first in `finalizeInternalGcProgram`: the projection passes see the copies as ordinary functions, and the slots' type and function indices are still those of the reservations |
@@ -173,7 +179,7 @@ Stacked on PR 8599 (#8551, head 7be68140e2 after it merged main): it lands after
 | `src/ir/objects/source-plain-objects.ts` (`methodValueSurvey`) | where the program makes realms, a member call or `new` of a built-in's name holds it as a value, and `@@hasInstance` counts as read: only the built-in caller and `new` of a value answer another realm's built-in, and `instanceof` (#8589) calls the other realm's `@@hasInstance` through the caller |
 | `src/ir/dynamic/source-dynamic-contracts.ts` (hot, one line) | `readsGlobalNames` is also true where the program makes realms: the copy's global object answers every built-in |
 | `src/ir/program/dynamic-value-legalization.ts` (hot, one row + import) | the helper row |
-| `scripts/test262-fyi-runtime.js` | `createRealm` takes `global` from the entry, with the `ReferenceError` fallback to the stand-in (`standIn`), as `evalScript` does |
+| `scripts/test262-fyi-runtime.js` | `createRealm` takes `global` from the entry where `typeof` says it is a function, else the stand-in; its comments moved out of its body, whose source text every program that keeps `$262` holds |
 
 `native-realm.ts` is not edited: the consumer reaches the kernel pack through `nativeRealmReservationInventory`.
 
@@ -185,42 +191,70 @@ realm 0 (the null test also keeps an uninitialized copy, whose identity is null,
 **Not this slice.** `new other.Function()` and GetFunctionRealm (slice 2), `other.eval` (slice 3). `new` of a
 constructor read from the global object by a computed key aborts on PR 8599's head too (`var g =
 globalThis["glob" + "alThis"]; new g.Array()`, "call through a value of a built-in the realm cannot call"); here the
-method-name survey holds the constructors for programs that make realms only. Element segments and `call_indirect`
-are not copied: no realm function is in a table.
+method-name survey holds the constructors for programs that make realms only. Element segments, the start function and
+the inits of globals of no realm are not copied: the pass refuses a module where one names a held function.
+
+**Unmodelled rows.** The kernel's dispatch of the unmodelled rows compares the object with its realm's held objects
+and calls the row's named abort. A read on another realm's object reaches realm 0's dispatch (the generic Get is
+realm 0's), so the shared dispatch tries each initialized realm's rows in turn, each body without its final stop, and
+stops past the last: the trap names the row (`…:unmodelled:%GlobalObject%`) and the copy (`…:unmodelled:realm-1`).
+
+**A count past the copies** calls `realm-copies:create-realm-past-the-copies`, a function whose name is the stop.
 
 ## Results (2026-12-23)
 
-Base: PR 8599 head 7be68140e2 (it had merged main); branch: this PR at b18062c6c1. Runs on this box, 2026-12-23.
+Base: PR 8599 head 7be68140e2 (it had merged main); branch: this PR after the second review round. Runs on this box,
+2026-12-23.
 
-**The 188 files** (`prepared-census.mts --harness real`):
+**The 188 files** (`prepared-census.mts --harness real --jobs 1`):
 
 | | Base | Branch |
 |---|---|---|
 | pass | 0 | **47** (lost 0) |
 | the 14 that need the copy itself | 0 | 14 |
 
-Branch verdicts of the rest: 63 `new` with a function `prototype` (`new other.Function()`, slice 2), 49 run-time stop
-at an unmodelled row of realm 0 (Proxy, Function, GeneratorFunction of the other realm), 11 "call through a value of
-a built-in the realm cannot call", 9 JavaScript exceptions (mostly ArraySpeciesCreate across realms), 9 other.
-Per-file verdicts: `plan/log/8781-second-realm-20261223/census-slice1.tsv`.
+Branch verdicts of the rest: 63 `new` with a function `prototype` (`new other.Function()`, slice 2), 25 the
+unmodelled row `%Proxy%` and 24 the unmodelled row `%GlobalObject%` (`other.eval`, `other.parseInt`, …) of the other
+realm, 11 "call through a value of a built-in the realm cannot call", 9 JavaScript exceptions (mostly
+ArraySpeciesCreate across realms), 9 other. Per-file verdicts: `plan/log/8781-second-realm-20261223/census-slice1.tsv`.
 
-**ES5 guard** (`/home/user/lanes/s5.txt`, 1200 files, `--jobs 2`): 1090 pass on base and on branch, 0 lost, 0 won.
+**ES5 guard.** The full sample (`/home/user/lanes/s5.txt`, 1,200 files, first round): 1,090 pass on base and branch, 0
+lost. The second round changed the prelude, so its 230 files that name `$262` or `global` ran again: 184 pass on base
+and branch, 0 lost, 0 won.
 
-**Programs without `createRealm` are byte-identical**: `scripts/prepared-byte-identity.mts` (805 programs, 761 with
-bytes) gives the same output on base and branch, and so do 60 test262 programs assembled with this PR's prelude
-(53 with bytes, 20 of them hold `$262`).
+**Programs that keep `$262` and never call `createRealm` shrink** against main's prelude: the stand-in's comments left
+`createRealm`'s body (a program holds the source text of each function it keeps), and the `typeof` fold leaves the
+entry's call out. 10 programs, bytes, unoptimized:
 
-**Size of a program that makes a realm** (bytes, unoptimized):
+| Program | Base code, main's prelude | Branch code, main's prelude | Branch code, this prelude |
+|---|---|---|---|
+| `typeof $262.createRealm` | 100,671 | 100,671 (same sha) | 97,229 |
+| `var f = $262.createRealm` | 100,671 | 100,671 (same sha) | 97,229 |
+| `$262.detachArrayBuffer` | 114,596 | 114,596 (same sha) | 111,154 |
+| `$262.evalScript` + `globalThis[k]` | 486,543 | 486,543 (same sha) | 483,101 |
+| `o.createRealm()` on another receiver + `$262` | 100,092 | 100,092 (same sha) | 96,650 |
+| `globalThis[k]` | 485,204 | 485,204 (same sha) | 481,762 |
+| 3 programs without `$262` | | same sha | same sha |
+| 1 program the compiler refuses | refused | refused | refused |
 
-| File | Base | Branch |
-|---|---|---|
-| RegExp/prototype/global/cross-realm.js | 180,702 | 1,428,481 |
-| Symbol/for/cross-realm.js | 189,273 | 1,360,137 |
-| harness/assert-throws-same-realm.js | 166,575 | 1,356,590 |
-| Array/prototype/map/create-proto-from-ctor-realm-non-array.js | 266,963 | 1,459,274 |
+**Size and compile time of a program that makes a realm** (`hash262.mts`, the census assembly, bytes, unoptimized):
 
-The split of the growth by cause is not measured. Estimate: most of it is `readsGlobalNames` (the copy's global object
-answers every built-in, so the program holds every family), the rest one copy of the kernel per call site. A compile of such a program peaks at roughly 4 to 6.5 GB.
-Narrowing the held families to those the Script reads off the other realm is follow-up work.
+| File | Base | First round | Branch |
+|---|---|---|---|
+| RegExp/prototype/global/cross-realm.js | 180,702 | 1,428,481 | 1,131,507 (14.2 s) |
+| Symbol/for/cross-realm.js | 189,273 | 1,360,137 | 1,087,083 (10.8 s) |
+| harness/assert-throws-same-realm.js | 166,575 | 1,356,590 | 1,093,819 (11.5 s) |
+| Array/prototype/map/create-proto-from-ctor-realm-non-array.js | 266,963 | 1,459,274 | 1,181,160 (11.2 s) |
+
+The review measured the split on the RegExp file: about +454 kB is the copy of the kernel, about +520 kB holding
+every family. Holding only the families a Script reads off `createRealm().global` is the next slice (1b): it needs a
+global object that holds some built-ins by name, which is PR 8599's `globalNames` mechanism in the hot
+`source-plain-objects.ts` and `source-dynamic-contracts.ts`, so it waits for 8599 to land.
+
+**Compile time.** The review's 676 s for `p3.js` is an artifact of its probe: the probe runs the source in node, in
+the compiler's own process, before it compiles, and the source writes `Array.prototype.q`. A changed
+`Array.prototype` turns off the settled verdicts (`src/shared/contracts/settled-verdict.ts`), so every currentness
+check re-runs at each use (`--cpu-prof`: 300 s in `preparedIrDataMismatch` under `assertNativeObjectAccessRequirementsCurrent`).
+The same source compiled in a clean process takes 25 s.
 
 Tests: `tests/issue-8781-second-realm.test.ts`.

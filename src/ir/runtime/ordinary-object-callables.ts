@@ -95,7 +95,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.has": declaration("js.object.has", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.has-resolved": declaration("js.object.has-resolved", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.global-binding-object": declaration("js.object.global-binding-object", [EXTERNAL], [EXTERNAL]),
-  // (#8781) The global object of the next of the realms the program makes (`realm-entry.ts`); the operand counts them.
+  // (#8781) The global object of the next of the realms the program makes (`realm-entry.ts`); `selector`, the constant
+  // operand, counts them.
   "js.object.create-realm": declaration("js.object.create-realm", [I32], [EXTERNAL]),
   // (#7354 O4) A TypeError the realm builds, its message a native string: the dynamic-value legalization's
   // RequireObjectCoercible.

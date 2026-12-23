@@ -95,11 +95,13 @@ export interface SharedFunction {
   readonly name: string;
   readonly parameters: readonly string[];
   readonly result?: IrType;
+  /** (#8781) The parameter whose built-in's realm the function runs in (`IrFunction.realmOfParameter`). */
+  readonly realmOfParameter?: number;
 }
 
 const VALUE: readonly string[] = ["value"];
 const FROM: readonly string[] = ["constructor", "items", "mapfn", "thisArg"];
-const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
+const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map<string, SharedFunction>([
   [NUMBER_FALLBACK_HELPER, { name: "__to_number_slow", parameters: VALUE, result: F64 }],
   [ARRAY_TO_LOCALE_STRING_HELPER, { name: "__array_to_locale_string", parameters: VALUE }],
   [ARRAY_TO_STRING_HELPER, { name: "__array_to_string", parameters: VALUE }],

@@ -59,15 +59,42 @@ out += ";" + [[] instanceof other.Array, other.Array.of(1) instanceof Array].joi
         trap = error;
       }
       expect((trap as Error).message).toBe("unreachable");
-      expect(wasmErrorSite(trap).frames[0]).toBe("native-realm:source-objects:js.object.create-realm");
+      expect(wasmErrorSite(trap).frames.slice(0, 2)).toEqual([
+        "realm-copies:create-realm-past-the-copies",
+        "native-realm:source-objects:js.object.create-realm",
+      ]);
     },
     SLOW,
   );
 
   it(
-    "holds no copy where the Script never makes a realm",
+    "stops at the named row a copy does not model",
     async () => {
-      const result = await compileAfterRpc(`${PRELUDE}\nvar out = typeof $262.createRealm;`, {
+      const result = await compileAfterRpc(
+        `${PRELUDE}\nvar other = $262.createRealm().global;\nother.parseInt("1");`,
+        runnerOptions(),
+      );
+      const { exports } = instantiatePreparedArtifact(result).instance;
+      let trap: unknown;
+      try {
+        (exports.__module_init as () => void)();
+      } catch (error) {
+        trap = error;
+      }
+      expect(wasmErrorSite(trap).frames.slice(0, 2)).toEqual([
+        "native-realm:builtins:unmodelled:%GlobalObject%",
+        "native-realm:builtins:unmodelled:realm-1",
+      ]);
+    },
+    SLOW,
+  );
+
+  it(
+    "holds no copy where the Script never calls $262.createRealm",
+    async () => {
+      const body =
+        "var o = { createRealm: function () { return 1; } };\no.createRealm();\nvar out = typeof $262.createRealm;";
+      const result = await compileAfterRpc(`${PRELUDE}\n${body}`, {
         ...runnerOptions(),
         emitWat: true,
       });

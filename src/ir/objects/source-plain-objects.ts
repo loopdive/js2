@@ -84,7 +84,7 @@ import {
   STRING_MATCH_METHOD,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
-import { realmCopyCount } from "../realm/realm-entry.js";
+import { makesRealms } from "../realm/realm-entry.js";
 import { copiesDataProperties } from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
@@ -168,7 +168,7 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
   // (#8781) Where the program makes realms, a member call, a `new` or an `instanceof` can reach another realm's built-in,
   // which only the realm's built-in caller and `new` of a value answer, and those only for a built-in they hold as a
   // value: a member call takes the method, a constructor's name holds it, and @@hasInstance counts as read.
-  const crossRealm = sourceFiles.some((file) => realmCopyCount(file) > 0);
+  const crossRealm = makesRealms(sourceFiles);
   return {
     crossRealm,
     note(node: ts.Identifier | ts.StringLiteralLike) {

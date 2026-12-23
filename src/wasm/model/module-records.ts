@@ -117,11 +117,12 @@ export interface RealmCopySlots {
   readonly builtins: readonly TypeHandle[];
   /** `(selector) -> global object`: initializes its realm. Each of its calls answers the next copy's. */
   readonly entry: FuncHandle;
-  /**
-   * Functions that answer for a value of any realm: the first realm's nonzero answer, or each realm's effect. The
-   * built-in `match`, `(value) -> i32`, comes first.
-   */
-  readonly shared: readonly FuncHandle[];
+  /** `(value) -> i32`, the type of the pass's `realm-of`. */
+  readonly realmOfType: TypeHandle;
+  /** The built-in `match`, which answers for a value of any realm: the first realm's nonzero answer. */
+  readonly match: FuncHandle;
+  /** The dispatch of the unmodelled rows, which stops for a value of any realm: the first realm's stop. */
+  readonly unmodelled?: FuncHandle;
   /** Functions that run in the realm of their parameter `callee`, where it is a built-in function. */
   readonly routed: readonly { readonly handle: FuncHandle; readonly callee: number }[];
 }

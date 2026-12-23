@@ -1,27 +1,32 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8781) The Test262 host's private entry for a new realm, a name no program binds: `$262.createRealm` takes the
- * realm's global object from `__js2wasm_create_realm()` (`scripts/test262-fyi-runtime.js`), as `$262.detachArrayBuffer`
- * calls `__js2wasm_detach_array_buffer`. Where the Script calls `createRealm` n times, the module holds n copies of
- * the realm (`backend/wasmgc/program/realm-copies.ts`) and the entry's k-th call answers the k-th copy's global object.
- * Where it calls it nowhere, the entry is an unbound name like any other, and the program's bytes are those of a
- * compiler without this entry.
+ * realm's global object from `__js2wasm_create_realm()` (`scripts/test262-fyi-runtime.js`) where `typeof` says the
+ * entry is a function, as `$262.detachArrayBuffer` calls `__js2wasm_detach_array_buffer`. Where the Script calls
+ * `$262.createRealm` n times, the entry is one and the module holds n copies of the realm
+ * (`backend/wasmgc/program/realm-copies.ts`), the entry's k-th call answering the k-th copy's global object. Where it
+ * calls it nowhere, `typeof` folds to "undefined": the stand-in is the program's, and the entry's call is not.
  */
 import { ts } from "../../ts-api.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
-import type { IrFunction } from "../core/nodes.js";
 import { irDynamic, irVal, type IrValueId } from "../nodes.js";
-import { isSharedConstruct } from "../program/dynamic-construct.js";
 import { CREATE_REALM_ENTRY } from "../program/host-realm-entry.js";
-import { REALM_BUILTIN_CALLER } from "./realm-builtin-caller.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 
 const counts = new WeakMap<ts.SourceFile, number>();
 
+/** A call `$262.createRealm(…)`. */
+const createsRealm = (node: ts.Node): boolean =>
+  ts.isCallExpression(node) &&
+  ts.isPropertyAccessExpression(node.expression) &&
+  node.expression.name.text === "createRealm" &&
+  ts.isIdentifier(node.expression.expression) &&
+  node.expression.expression.text === "$262";
+
 /**
- * The realms `file` makes, where it names the entry: its `….createRealm(…)` call sites, a bound, since a site runs once
- * per copy at most (a site that runs again stops, `realm-copies.ts`); none elsewhere.
+ * The realms `file` makes, where it names the entry: its `$262.createRealm(…)` call sites, a bound, since a site runs
+ * once per copy at most (a call past the copies stops, `realm-copies.ts`); none elsewhere.
  */
 export function realmCopyCount(file: ts.SourceFile): number {
   let count = counts.get(file);
@@ -30,12 +35,7 @@ export function realmCopyCount(file: ts.SourceFile): number {
     let names = false;
     const visit = (node: ts.Node): void => {
       names ||= ts.isIdentifier(node) && node.text === CREATE_REALM_ENTRY;
-      if (
-        ts.isCallExpression(node) &&
-        ts.isPropertyAccessExpression(node.expression) &&
-        node.expression.name.text === "createRealm"
-      )
-        calls++;
+      if (createsRealm(node)) calls++;
       ts.forEachChild(node, visit);
     };
     visit(file);
@@ -44,6 +44,18 @@ export function realmCopyCount(file: ts.SourceFile): number {
   }
   return count;
 }
+
+/**
+ * Whether the program makes realms. Its built-ins are then reached through a copy's global object by name, as through
+ * `globalThis[name]`: the program holds each one (`source-dynamic-contracts.ts`), and each as a value
+ * (`source-plain-objects.ts`).
+ */
+export const makesRealms = (sourceFiles: readonly ts.SourceFile[]): boolean =>
+  sourceFiles.some((file) => realmCopyCount(file) > 0);
+
+/** The `typeof` of an unbound `id` that names the entry: a function in a Script that makes realms. */
+export const createRealmEntryTypeof = (id: ts.Identifier): "function" | "undefined" | undefined =>
+  id.text !== CREATE_REALM_ENTRY ? undefined : realmCopyCount(id.getSourceFile()) > 0 ? "function" : "undefined";
 
 /** Whether `expr` calls the entry: without arguments, in a Script that makes realms. */
 export const callsCreateRealmEntry = (expr: ts.CallExpression): boolean =>
@@ -54,12 +66,3 @@ export function lowerCreateRealmCall(expr: ts.CallExpression, { builder }: { bui
   const count = builder.emitConst({ kind: "i32", value: realmCopyCount(expr.getSourceFile()) }, irVal({ kind: "i32" }));
   return builder.emitCall(irRuntimeFuncRef(CREATE_REALM_ENTRY), [count], irDynamic(JS_TAG_IDS.Object))!;
 }
-
-/**
- * The parameter of `fn` in whose built-in's realm a realm copy runs it, if it is one that does: the realm's built-in
- * caller and the shared construct functions, which call or construct their parameter `callee`.
- */
-export const routedCallee = (fn: IrFunction): number | undefined =>
-  fn.name === REALM_BUILTIN_CALLER || isSharedConstruct(fn.name)
-    ? fn.params.findIndex(({ name }) => name === "callee")
-    : undefined;

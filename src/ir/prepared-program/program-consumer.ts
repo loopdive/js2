@@ -128,7 +128,6 @@ import { irCallableBindingKey } from "../callable-bindings.js";
 import type { IrBindingId, IrUnitId } from "../identity.js";
 import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } from "../lower.js";
 import type { IrFuncRef, IrFunction, IrGlobalRef } from "../nodes.js";
-import { routedCallee } from "../realm/realm-entry.js";
 import { realmCopySlots } from "../../backend/wasmgc/program/realm-copies.js";
 import type { RealmCopySlots } from "../../wasm/model/module-records.js";
 import { ProgramAbiMap, type ProgramAbiFinalIndex } from "./program-abi.js";
@@ -1164,14 +1163,18 @@ function realmCopies(
   if (!inventory || !requirements) return undefined;
   const entry = inventory.sourceObjects.find(({ feature }) => feature === "js.object.create-realm");
   if (!entry) return undefined;
-  const counts = requirements.access.uses.flatMap(({ feature, selector }) =>
-    feature === "js.object.create-realm" && selector !== undefined ? [selector] : [],
+  // Every call of the entry carries its Script's one count.
+  const counts = new Set(
+    requirements.access.uses.flatMap(({ feature, selector }) =>
+      feature === "js.object.create-realm" ? [selector] : [],
+    ),
   );
-  const routed = functions.flatMap((fn) => {
-    const callee = routedCallee(fn);
-    return callee === undefined ? [] : [{ handle: slots.get(fn.unitId)!.handle, callee }];
-  });
-  return realmCopySlots(reservations, inventory.kernel, entry.token, Math.max(...counts), routed);
+  const [count] = counts;
+  if (counts.size !== 1 || count === undefined || count < 1) emissionFailed("realm entry without one count of realms");
+  const routed = functions.flatMap(({ unitId, realmOfParameter: callee }) =>
+    callee === undefined ? [] : [{ handle: slots.get(unitId)!.handle, callee }],
+  );
+  return realmCopySlots(reservations, inventory.kernel, entry.token, count, routed);
 }
 
 function materializePhysicalProgram(

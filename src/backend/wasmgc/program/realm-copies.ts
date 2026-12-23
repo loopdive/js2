@@ -9,6 +9,8 @@
  * Three kinds of function keep their index and answer for every realm: the entry, whose k-th call answers the k-th
  * copy's global object; the shared ones (the built-in `match`, the unmodelled rows' dispatch), which ask each live
  * realm; the routed ones (the built-in caller, `new` of a value), which run in the realm of their callee's [[Realm]].
+ * A held function is reached only through calls and function references in bodies: the pass refuses a module that
+ * names one in a table, the start function or a global of no realm.
  */
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
@@ -47,7 +49,9 @@ export function realmCopySlots(
     state: tx.physicalIndex(kernel.globals.state),
     builtins: kernel.entries.map(({ type }) => tx.physicalIndex(type)),
     entry: entry.handle,
-    shared: [kernel.functions.match.handle, ...(kernel.unmodelled ? [kernel.unmodelled.dispatch.handle] : [])],
+    realmOfType: kernel.functions.match.object.typeIdx,
+    match: kernel.functions.match.handle,
+    ...(kernel.unmodelled ? { unmodelled: kernel.unmodelled.dispatch.handle } : {}),
     routed: [...ROUTED_ROLES.map((role) => ({ handle: kernel.functions[role].handle, callee: 0 })), ...routed],
   };
 }
@@ -67,6 +71,13 @@ const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
 const when = (then: Instr[]): Instr => ({ op: "if", blockType: { kind: "empty" }, then });
 const RETURN: Instr = { op: "return" };
 const UNREACHABLE: Instr = { op: "unreachable" };
+/** The stop of a call of the realm entry past the realms the Script makes: a trap's innermost frame names it. */
+const PAST_THE_COPIES = "realm-copies:create-realm-past-the-copies";
+/** A shared stop's body that falls through where it does not stop. */
+const withoutFinalStop = (body: Instr[]): Instr[] => {
+  if (body.at(-1)?.op !== "unreachable") throw new Error("realm copies: a shared stop's body does not end in its stop");
+  return body.slice(0, -1);
+};
 const I32_GT: Instr = { op: "i32.gt_s" };
 const calleeOf = (op: Instr): number | undefined =>
   op.op === "call" || op.op === "return_call" || op.op === "ref.func" ? op.funcIdx : undefined;
@@ -79,20 +90,45 @@ const imported = (mod: PhysicalModuleStorage, kind: "func" | "global"): number =
 export function copyRealms<M extends RealmModule>(mod: M): M {
   const slots = mod.realmCopies;
   if (!slots) return mod;
-  const { realmCopies: _, ...rest } = mod;
   const space = moduleSpace(mod);
   const held = heldFunctions(mod, slots, space.position);
+  refuseUnbodiedReferences(mod, slots, new Set(held), space.position);
   const keeps = new Set(
-    [slots.entry, ...slots.shared, ...slots.routed.map(({ handle }) => handle)].map(space.position),
+    [slots.entry, slots.match, ...(slots.unmodelled === undefined ? [] : [slots.unmodelled])]
+      .concat(slots.routed.map(({ handle }) => handle))
+      .map(space.position),
   );
   const realms = Array.from({ length: slots.count }, (_, index) => copyRealm(space, slots, held, keeps, index + 1));
   const dispatch = dispatcher(space, held, realms);
-  for (const handle of slots.shared) dispatch.share(handle);
+  dispatch.share(slots.match);
+  if (slots.unmodelled !== undefined) dispatch.shareStop(slots.unmodelled);
   const realmOf = space.add(realmOfFunction(mod, slots, realms));
   for (const { handle, callee } of slots.routed) dispatch.route(handle, [get(callee), call(realmOf)]);
   dispatch.count(slots.entry);
   const { functions, globals, declaredFuncRefs } = space;
-  return { ...rest, functions, globals, declaredFuncRefs } as unknown as M;
+  return { ...mod, realmCopies: undefined, functions, globals, declaredFuncRefs };
+}
+
+/** Throws where `mod` names a held function outside a function body, where no copy would rename it. */
+function refuseUnbodiedReferences(
+  mod: PhysicalModuleStorage,
+  slots: RealmCopySlots,
+  held: ReadonlySet<number>,
+  position: (handle: number) => number,
+): void {
+  const isHeld = (handle: number) => held.has(position(handle));
+  const realmGlobals = new Set(slots.globals);
+  const offset = imported(mod, "global");
+  const inits = mod.globals.filter((_, at) => !realmGlobals.has(offset + at)).map(({ init }) => init);
+  const named =
+    mod.elements.some(({ funcIndices }) => funcIndices.some(isHeld)) ||
+    (mod.startFuncIdx !== undefined && isHeld(mod.startFuncIdx)) ||
+    inits.some((init) => {
+      let names = false;
+      walkInstructionDag(init, (op) => (names ||= op.op === "ref.func" && isHeld(op.funcIdx)));
+      return names;
+    });
+  if (named) throw new Error("realm copies: a table, the start function or a global names a function of the realm");
 }
 
 /** The module's functions, globals and function references as the copies grow them, addressed as the module does. */
@@ -112,6 +148,11 @@ function moduleSpace(mod: PhysicalModuleStorage) {
     nextGlobal: (): number => globalOffset + globals.length,
     original: (g: number) => mod.globals[g - globalOffset]!,
     add: (fn: WasmFunction): number => offset + functions.push(fn) - 1,
+    /** Gives the function at absolute index `index` the body `rewrite` makes of its own. */
+    rewrite: (index: number, rewrite: (body: Instr[]) => Instr[]): void => {
+      const fn = functions[index - offset]!;
+      functions[index - offset] = { ...fn, body: rewrite(fn.body) };
+    },
   };
 }
 type ModuleSpace = ReturnType<typeof moduleSpace>;
@@ -159,26 +200,43 @@ function dispatcher(space: ModuleSpace, held: readonly number[], realms: readonl
   /** Copy k's answer where `ordinal` (an i32 the arm reads) is k. */
   const byRealm = (ordinal: Instr, handle: number): Instr[] =>
     realms.flatMap((realm, at) => [ordinal, i32(at + 1), { op: "i32.eq" }, when([...inRealm(realm, handle), RETURN])]);
-  /** Gives `handle` the body `answer` writes, around its own realm's body, moved to a function of its own. */
-  const answerForEveryRealm = (handle: number, locals: LocalDef[], answer: (own: Instr[]) => Instr[]): void => {
+  /**
+   * Gives `handle` the body `answer` writes, around its own realm's body, moved to a function of its own; the absolute
+   * index of that function, or none for a function no copy holds.
+   */
+  const answerForEveryRealm = (handle: number, locals: LocalDef[], answer: (own: Instr[]) => Instr[]) => {
     const f = position(handle);
-    if (!holds.has(f)) return;
+    if (!holds.has(f)) return undefined;
     const own = space.add({ ...mod.functions[f]!, name: mod.functions[f]!.name + ":realm-0", exported: false });
     space.functions[f] = { ...mod.functions[f]!, locals, body: answer([...forward(handle), call(own)]) };
+    return own;
   };
+  const initialized = (realm: Realm): Instr[] => [{ op: "global.get", index: realm.state }, i32(0), I32_GT];
+  /** `ask` of each initialized realm's body, the module's own (`own`) first. */
+  const askEach = (handle: number, own: Instr[], ask: (asked: Instr[]) => Instr[]): Instr[] => [
+    ...ask(own),
+    ...realms.flatMap((realm) => [...initialized(realm), when(ask(inRealm(realm, handle)))]),
+  ];
   return {
-    /** The first nonzero answer of the realms, in order, among those initialized; or each one's effect. */
+    /** The first nonzero answer of the realms among those initialized. */
     share(handle: number): void {
-      const answers = typeOf(handle).results.length > 0;
       const answer = typeOf(handle).params.length;
-      const ask = (asked: Instr[]): Instr[] =>
-        answers ? [...asked, { op: "local.tee", index: answer }, when([get(answer), RETURN])] : asked;
-      const initialized = (realm: Realm): Instr[] => [{ op: "global.get", index: realm.state }, i32(0), I32_GT];
-      answerForEveryRealm(handle, answers ? [{ name: "answer", type: I32 }] : [], (own) => [
-        ...ask(own),
-        ...realms.flatMap((realm) => [...initialized(realm), when(ask(inRealm(realm, handle)))]),
-        ...(answers ? [i32(0)] : []),
-      ]);
+      const ask = (asked: Instr[]): Instr[] => [
+        ...asked,
+        { op: "local.tee", index: answer },
+        when([get(answer), RETURN]),
+      ];
+      answerForEveryRealm(handle, [{ name: "answer", type: I32 }], (own) => [...askEach(handle, own, ask), i32(0)]);
+    },
+    /**
+     * The stop of the first realm whose body stops, among those initialized: each realm's body, its own final stop
+     * removed, falls through where it is not the one; past the last, the stop.
+     */
+    shareStop(handle: number): void {
+      const own = answerForEveryRealm(handle, [], (own) => [...askEach(handle, own, (asked) => asked), UNREACHABLE]);
+      if (own === undefined) return;
+      for (const index of [own, ...realms.map(({ functions }) => functions.get(position(handle))!)])
+        space.rewrite(index, withoutFinalStop);
     },
     /** The answer of the realm `realmOf` names (0: the module's own). */
     route(handle: number, realmOf: Instr[]): void {
@@ -190,13 +248,15 @@ function dispatcher(space: ModuleSpace, held: readonly number[], realms: readonl
         ...own,
       ]);
     },
-    /** The k-th call answers copy k; a call past the copies stops. */
+    /** The k-th call answers copy k; a call past the copies stops, in a function named for it. */
     count(handle: number): void {
       const made = space.nextGlobal();
       space.globals.push({ name: "realm:made", type: I32, mutable: true, init: [i32(0)] });
       const read: Instr = { op: "global.get", index: made };
+      const entry = mod.functions[position(handle)]!;
+      const past = space.add({ ...entry, name: PAST_THE_COPIES, exported: false, locals: [], body: [UNREACHABLE] });
       space.functions[position(handle)] = {
-        ...mod.functions[position(handle)]!,
+        ...entry,
         locals: [],
         body: [
           read,
@@ -204,7 +264,8 @@ function dispatcher(space: ModuleSpace, held: readonly number[], realms: readonl
           { op: "i32.add" },
           { op: "global.set", index: made },
           ...byRealm(read, handle),
-          UNREACHABLE,
+          ...forward(handle),
+          call(past),
         ],
       };
     },
@@ -275,15 +336,12 @@ function functionSignatures(mod: PhysicalModuleStorage) {
   };
 }
 
-/**
- * `(value) -> realm`: 1 to n for a built-in function of a copy, by its [[Realm]], else 0. Its type is that of the
- * built-in `match`, the first shared function, `(value) -> i32` too.
- */
+/** `(value) -> realm`: 1 to n for a built-in function of a copy, by its [[Realm]], else 0. */
 function realmOfFunction(mod: PhysicalModuleStorage, slots: RealmCopySlots, realms: readonly Realm[]): WasmFunction {
   const realm = mod.globals[slots.realm - imported(mod, "global")]!.type;
   return {
     name: "realm-copies:realm-of",
-    typeIdx: mod.functions[physicalFunctionIndex(mod, slots.shared[0]!) - imported(mod, "func")]!.typeIdx,
+    typeIdx: slots.realmOfType,
     exported: false,
     locals: [
       { name: "value", type: { kind: "anyref" } },
