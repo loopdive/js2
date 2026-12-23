@@ -55,28 +55,27 @@ it. Each group becomes a function in the same file, directly above `reserveKerne
 
 ## Result
 
-2026-12-23, code at ff2824f42d (main c76c807739 merged):
+2026-12-23, after the merge of main 0077f74c1a, which has 8529 and 8627:
 
 | Function | Lines |
 | --- | --: |
-| `reserveKernelResources` | 296 → 91 |
+| `reserveKernelResources` | 294 → 87 |
 | `heldFamilies` | 32 |
 | `reserveKernelValues` | 15 |
-| `reserveKernelLayouts` | 40 |
+| `reserveKernelLayouts` | 31 |
 | `reserveKernelRegExp` | 53 |
 | `reserveKernelFamilies` | 57 |
-| `reserveKernelObjectModel` | 65 |
+| `reserveKernelObjectModel` | 67 |
 
-- **Bytes:** the 805 programs have the same result as main c76c807739: 748 the same bytes, 29 the same refusal, 28 the
-  same thrown error. `tests/issue-7380-prepared-production-setting.test.ts` runs programs of the same list.
-- **Named pull requests:** 8536 (237518d480) and 8529 merge without a conflict; typecheck and `check:func-budget` pass on
-  each merge. 8393 has seven files in conflict, as with main, but not this one. With 8529 and 8393 the function has 94
-  lines.
+- **Bytes:** the 805 programs have the same result as main 0077f74c1a (and, before the merge, as main c76c807739): 748
+  the same bytes, 29 the same refusal, 28 the same thrown error. `tests/issue-7380-prepared-production-setting.test.ts` runs programs of the same list.
+- **Merge with 8627 and 8529:** two conflicts in this file, and one line that git put into the wrong function without a
+  conflict: `mappedArguments` reads `features`, so `reserveKernelObjectModel` takes the held families too.
 - **New conflicts in this file:** 8394, 8491, 8561, 8573, 8605. All but 8394 conflict with main already. A new object
   family is a flag in `subtypes` of `heldFamilies`; a new resource goes to its group and that group's `return`.
-- **File size:** `native-realm.ts` has 1359 lines, 1478 with 8393. The limit for a file is 1500.
+- **File size:** `native-realm.ts` has 1352 lines. The limit for a file is 1500.
 - **Review** with fresh context on 7d453d4b85: no change of behaviour found. Five findings to fix (three statements of
   this issue, two comments) and seven optional ones; fixed, except that `reserveKernelRegExp` takes the shared input
-  record for one field, and that two lookups wait for 8529, which changes the lines beside them.
-- **Tests:** seven neighbouring files. 19 tests in five of them fail, on main c76c807739 with the same names and
+  record for one field. The lookups that waited for 8529 use `holds` since the merge.
+- **Tests**, before the merge: seven neighbouring files. 19 tests in five of them fail, on main c76c807739 with the same names and
   messages; the rest passes.
