@@ -14,13 +14,14 @@
  */
 import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import type { BlockType, FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import {
   DATA_VIEW_ELEMENTS,
   DETACHED_BUFFER_MESSAGE,
   ELEMENT_SIZE,
-  type TypedArrayElement,
+  TYPED_ARRAY_ELEMENTS,
+  type ViewElement,
 } from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
@@ -162,7 +163,7 @@ export function allocate(
 ): NeutralInstr[] {
   return [
     { op: "call", funcIdx: d.initializer },
-    ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, prototype, brand),
+    ...nativeObjectHeader(d, prototype, brand),
     ...slots,
     ...element,
     { op: "record.new", type: d.bufferTypeIdx },
@@ -305,8 +306,8 @@ export function buildDataViewLengthDefinition(d: RealmBufferOperands): Definitio
 /** How an element type's bytes are a Number: its size, and the conversion between its raw bits and the f64. */
 export interface ElementLayout {
   readonly size: 1 | 2 | 4 | 8;
-  /** The f64 of the zero-extended raw bits (an i64) on the stack. */
-  readonly decode: NeutralInstr[];
+  /** The f64 of the zero-extended raw bits (an i64) that `bits` pushes. */
+  readonly decode: (bits: NeutralInstr[]) => NeutralInstr[];
   /** The raw bits (an i64, any bits above the element's ignored) of the f64 in the local `number`. */
   readonly encode: (number: number) => NeutralInstr[];
 }
@@ -360,7 +361,8 @@ function integerLayout(
   const unused = BigInt(64 - 8 * size);
   return {
     size,
-    decode: [
+    decode: (bits) => [
+      ...bits,
       ...(signed
         ? ([
             { op: "i64.const", value: unused },
@@ -389,7 +391,88 @@ const uint8Clamped: ElementLayout = {
   ],
 };
 
-const ELEMENT_LAYOUTS: Readonly<Record<TypedArrayElement, ElementLayout>> = {
+const i64 = (number: bigint): PlainInstr => ({ op: "i64.const", value: number });
+
+/**
+ * (#8419) IEEE 754 binary16 through the f64's own fields: five exponent bits, biased by 15, over ten fraction bits.
+ *
+ * To an f64: the fields moved to the f64's places are the value times 2^-1008 (the difference of the biases), for a
+ * subnormal too. All exponent bits set would then read as a number from 2^16, so the value is divided by
+ * min(1, sqrt(0x7c00 - magnitude)): 1 below that magnitude, 0 at an infinity's, NaN above it.
+ *
+ * From an f64: at the exponent `e` of the magnitude, at least that of the subnormals, the fraction is the magnitude in
+ * units of 2^(e - 10), rounded once with ties to even; added to the exponent field, a rounded-up fraction carries into
+ * it, up to the infinity at 2^16, which stands for every greater magnitude.
+ */
+const FLOAT16: ElementLayout = {
+  size: ELEMENT_SIZE.Float16,
+  decode: (bits) => [
+    ...bits,
+    i64(48n),
+    { op: "i64.shl" },
+    i64(6n),
+    { op: "i64.shr_s" },
+    i64(~(0x3fn << 57n)),
+    { op: "i64.and" },
+    { op: "f64.reinterpret_i64" },
+    f64(2 ** 1008),
+    { op: "f64.mul" },
+    f64(0x7c00),
+    ...bits,
+    i64(0x7fffn),
+    { op: "i64.and" },
+    { op: "f64.convert_i64_s" },
+    { op: "f64.sub" },
+    { op: "f64.sqrt" },
+    f64(1),
+    { op: "f64.min" },
+    { op: "f64.div" },
+  ],
+  encode: (number) => {
+    const magnitude: NeutralInstr[] = [get(number), { op: "f64.abs" }, f64(2 ** 16), { op: "f64.min" }];
+    /** The magnitude's biased f64 exponent, at least that of binary16's least normal number, 2^-14. */
+    const exponent: NeutralInstr[] = [
+      ...magnitude,
+      f64(2 ** -14),
+      { op: "f64.max" },
+      { op: "i64.reinterpret_f64" },
+      i64(52n),
+      { op: "i64.shr_u" },
+    ];
+    return [
+      ...exponent,
+      i64(1009n),
+      { op: "i64.sub" },
+      i64(10n),
+      { op: "i64.shl" },
+      ...magnitude,
+      i64(2056n),
+      ...exponent,
+      { op: "i64.sub" },
+      i64(52n),
+      { op: "i64.shl" },
+      { op: "f64.reinterpret_i64" },
+      { op: "f64.mul" },
+      { op: "f64.nearest" },
+      { op: "i64.trunc_sat_f64_s" },
+      { op: "i64.add" },
+      i64(0x7e00n),
+      get(number),
+      get(number),
+      { op: "f64.eq" },
+      { op: "select" },
+      get(number),
+      { op: "i64.reinterpret_f64" },
+      i64(48n),
+      { op: "i64.shr_u" },
+      i64(0x8000n),
+      { op: "i64.and" },
+      { op: "i64.or" },
+    ];
+  },
+};
+
+const ELEMENT_LAYOUTS: Readonly<Record<ViewElement, ElementLayout>> = {
   Int8: integerLayout("Int8", true),
   Uint8: integerLayout("Uint8", false),
   Int16: integerLayout("Int16", true),
@@ -398,7 +481,7 @@ const ELEMENT_LAYOUTS: Readonly<Record<TypedArrayElement, ElementLayout>> = {
   Uint32: integerLayout("Uint32", false),
   Float32: {
     size: ELEMENT_SIZE.Float32,
-    decode: [{ op: "i32.wrap_i64" }, { op: "f32.reinterpret_i32" }, { op: "f64.promote_f32" }],
+    decode: (bits) => [...bits, { op: "i32.wrap_i64" }, { op: "f32.reinterpret_i32" }, { op: "f64.promote_f32" }],
     encode: (number) => [
       get(number),
       { op: "f32.demote_f64" },
@@ -408,22 +491,23 @@ const ELEMENT_LAYOUTS: Readonly<Record<TypedArrayElement, ElementLayout>> = {
   },
   Float64: {
     size: ELEMENT_SIZE.Float64,
-    decode: [{ op: "f64.reinterpret_i64" }],
+    decode: (bits) => [...bits, { op: "f64.reinterpret_i64" }],
     encode: (number) => [get(number), { op: "i64.reinterpret_f64" }],
   },
   Uint8Clamped: uint8Clamped,
+  Float16: FLOAT16,
 };
 
 /**
  * One arm per element type of `elements`, chosen by the selector `selector` pushes (its position in the list); the
  * arm is given the type's layout and name.
  */
-export function byElement(
+export function byElement<T extends ViewElement>(
   selector: NeutralInstr[],
   blockType: BlockType,
-  elements: readonly TypedArrayElement[] = DATA_VIEW_ELEMENTS,
+  elements: readonly T[],
 ) {
-  return (arm: (layout: ElementLayout, element: TypedArrayElement) => NeutralInstr[]): NeutralInstr[] =>
+  return (arm: (layout: ElementLayout, element: T) => NeutralInstr[]): NeutralInstr[] =>
     elements.reduceRight(
       (otherwise: NeutralInstr[], element, index): NeutralInstr[] =>
         index === elements.length - 1
@@ -438,9 +522,9 @@ export function byElement(
     );
 }
 
-/** Each element type's log2 size, two bits per selector. */
-const LOG2_SIZES = Object.values(ELEMENT_SIZE).reduce(
-  (packed, size, selector) => packed | (Math.log2(size) << (2 * selector)),
+/** Each TypedArray element type's log2 size, two bits per selector. */
+const LOG2_SIZES = TYPED_ARRAY_ELEMENTS.reduce(
+  (packed, element, selector) => packed | (Math.log2(ELEMENT_SIZE[element]) << (2 * selector)),
   0,
 );
 /** The element size in bytes (an i32) of the TypedArray element type `selector` pushes: `1 << log2size`. */
@@ -556,10 +640,10 @@ export function buildDataViewGetDefinition(d: RealmBufferOperands): Definition {
     body: byElement(
       [get(selector)],
       value({ kind: "f64" }),
+      DATA_VIEW_ELEMENTS,
     )(({ size, decode }) => [
       ...viewWindow(d, index, size, view, start),
-      ...readBits(d, view, start, size, [get(little)]),
-      ...decode,
+      ...decode(readBits(d, view, start, size, [get(little)])),
     ]),
   };
 }
@@ -575,6 +659,7 @@ export function buildDataViewSetDefinition(d: RealmBufferOperands): Definition {
     body: byElement(
       [get(selector)],
       empty,
+      DATA_VIEW_ELEMENTS,
     )(({ size, encode }) => [
       ...viewWindow(d, index, size, view, start),
       ...encode(number),

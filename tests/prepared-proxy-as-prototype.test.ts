@@ -80,6 +80,24 @@ add("locked", [Reflect.setPrototypeOf(child, {}), Reflect.setPrototypeOf(child, 
 try { Object.setPrototypeOf(child, {}); } catch (e) { add("throws", e instanceof TypeError); }
 add("prototype", [Object.getPrototypeOf(child) === proxy, child.a, Object.keys(child)]);`,
   ],
+  [
+    "private elements installed on the object, on the proxy and on a proxy of the object",
+    `class B { constructor(o) { return o; } }
+class C extends B {
+  #x = 1;
+  #m(a) { return a + this.#x; }
+  get #g() { return this.#x; }
+  set #g(v) { this.#x = v; }
+  static has(o) { return #x in o; }
+  static use(o) { o.#g = o.#x + 1; return [o.#g, o.#m(10)]; }
+}
+var use = function (o) { try { return C.use(o); } catch (e) { return e instanceof TypeError; } };
+var twice = function (o) { try { new C(o); return "none"; } catch (e) { return e instanceof TypeError; } };
+[["object", child], ["proxy", proxy], ["proxy of it", new Proxy(child, {})]].forEach(function (row) {
+  add(row[0], [C.has(row[1]), use(row[1]), new C(row[1]) === row[1], C.has(row[1]), use(row[1]), twice(row[1])]);
+});
+add("own lists", [use(child), use(proxy), C.has(Object.create(proxy)), C.has(Object.create(child)), Object.keys(child)]);`,
+  ],
 ] as const)("%s agree with node", (_label, body) => agreesWithNode(TRACED + body, true, runnerOptions()), 900_000);
 
 // (#8602) A proxy is callable where its target is; an object that inherits from one never is.

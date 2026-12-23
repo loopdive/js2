@@ -979,7 +979,7 @@ const setPrototypeOf: ObjectTrapMethods["setPrototypeOf"] = (b, instr, [proto]) 
       result,
     ),
   forward: (target) => ordinarySetPrototype(b, instr, target, proto),
-  // The link is immutable: a change that would be made is the abort.
+  // The link is immutable: a change is the abort, also one refused as a cycle.
   linked: (own, prototype) => (r) => {
     const same = b.fresh();
     const change: Arm = (s) => byExtensibility(b, own, unsupportedChange(b, instr), (t) => [booleanConst(false, t)], s);

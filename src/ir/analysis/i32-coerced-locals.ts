@@ -21,8 +21,8 @@
 import { forEachChild, ts } from "../../ts-api.js";
 import { directlyWrittenIdentifier, identifierWritesOf, isBindingSiteName } from "../../shared/binding-writes.js";
 import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 import { isI32LoopVarRead, type CheckedBounds } from "./loop-counter.js";
-import { isFunctionScopeBoundary } from "./ast-scope.js";
 import { fitsInt32 } from "./counter-bounds.js";
 
 /** A variable of a `let` or `const` statement: not of a loop head, a pattern or a catch clause. */

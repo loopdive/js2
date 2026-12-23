@@ -85,4 +85,6 @@ Review (2026-12-22, head `1373eb27`): the goal was not met, as five realm sites 
 Merged with main `4457040f2b` (2026-12-23): such an object is never callable, also where its prototype is a callable
 proxy (#8602), and `Object.assign` (#8370) to and from it agrees with node; both are in the test. `setPrototypeOf`
 (#8211) with the prototype the object has answers `true`, on an object that is not extensible `false`; a real change is
-the named abort, as the link is immutable.
+the named abort, as the link is immutable, and so is one that the specification refuses as a cycle. Private elements
+(#8385) a class installs on it by a constructor that returns it are the object's own, apart from the proxy's, and reach
+no trap.

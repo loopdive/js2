@@ -155,7 +155,12 @@ export function reserveNativeRealmRegExpResources(
         { op: "call", funcIdx: initialize.handle },
         { op: "global.get", index: tx.physicalIndex(prototype) },
         ...asOrdinaryObject(object.typeIndex),
-        ...ordinaryObjectStorageFields(propMap.typeIndex, NATIVE_OBJECT_INITIAL_CAPACITY, REALM_BRAND.regexp),
+        ...ordinaryObjectStorageFields(
+          propMap.typeIndex,
+          NATIVE_OBJECT_INITIAL_CAPACITY,
+          matcherField,
+          REALM_BRAND.regexp,
+        ),
         { op: "local.get", index: 0 },
         { op: "record.new", type: carrier.typeIndex },
         { op: "value.from_object" },

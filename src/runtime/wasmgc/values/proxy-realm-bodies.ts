@@ -13,15 +13,19 @@ import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 
-const PROXY_FIELD = { target: 0, handler: 1, link: 2 } as const;
+/** `link`: null for a proxy. `elements`, in a program with private elements alone: the ordinary object that holds the proxy's own (#8385). */
+export const PROXY_FIELD = { target: 0, handler: 1, link: 2, elements: 3 } as const;
 
-export const createProxyCarrierType = (): StructTypeDef => ({
+export const createProxyCarrierType = (holdsPrivateElements: boolean): StructTypeDef => ({
   kind: "struct",
   name: "$Proxy",
   fields: [
     { name: "[[ProxyTarget]]", type: { kind: "externref" }, mutable: false },
     { name: "[[ProxyHandler]]", type: { kind: "externref" }, mutable: false },
     { name: "link", type: { kind: "externref" }, mutable: false },
+    ...(holdsPrivateElements
+      ? [{ name: "[[PrivateElements]]", type: { kind: "externref" as const }, mutable: false }]
+      : []),
   ],
 });
 
@@ -72,14 +76,20 @@ export const orProxyTest = (local: number, proxyTypeIdx: number | undefined): Ne
 
 /**
  * `(target, handler) -> externref`: §10.5.14 ProxyCreate's new proxy. `linked`: `(target, handler, link)`, a new object
- * with the own properties of `target` and the prototype `link`.
+ * with the own properties of `target` and the prototype `link`. Its private elements, where the carrier holds them, are
+ * those of the new object `elements` pushes.
  */
-export const buildProxyCreateDefinition = (proxyTypeIdx: number, linked: boolean): Definition => ({
+export const buildProxyCreateDefinition = (
+  proxyTypeIdx: number,
+  linked: boolean,
+  elements: readonly NeutralInstr[],
+): Definition => ({
   locals: [],
   body: [
     { op: "local.get", index: 0 },
     { op: "local.get", index: 1 },
     linked ? { op: "local.get", index: 2 } : { op: "value.null" },
+    ...elements,
     { op: "record.new", type: proxyTypeIdx },
     { op: "value.from_object" },
   ],
@@ -89,7 +99,7 @@ export const buildProxyCreateDefinition = (proxyTypeIdx: number, linked: boolean
  * `(externref) -> externref`: the proxy param 0's [[ProxyTarget]], [[ProxyHandler]] or link (`field`), null for no
  * link.
  */
-export const buildProxySlotDefinition = (proxyTypeIdx: number, field: keyof typeof PROXY_FIELD): Definition => ({
+export const buildProxySlotDefinition = (proxyTypeIdx: number, field: "target" | "handler" | "link"): Definition => ({
   locals: [],
   body: [...proxy(proxyTypeIdx), { op: "record.get", type: proxyTypeIdx, field: PROXY_FIELD[field] }],
 });
