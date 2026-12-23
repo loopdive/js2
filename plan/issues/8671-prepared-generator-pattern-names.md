@@ -35,7 +35,7 @@ the entry. An ordinary function has no such join: its `try` stays one instructio
 ## Implementation Plan
 
 - `boundPastIteration` (`src/ir/dynamic/dynamic-binding-pattern.ts`) wraps the one place a pattern iterates: at the end of
-  the iteration each name it bound is written to a slot, and after the join the name is one read of that slot. The state
+  the iteration each local it bound is written to a slot, and after the join the name is one read of that slot. The state
   graph carries slots across joins already, and `declareDynamicSlot` declares them. Per array pattern, not per whole
   pattern: a later property of an outer object pattern reads the names of an inner array pattern. During the pattern a
   name stays the local it was bound as, so a closure in a default captures it (`const [x, f = () => x] = o`).

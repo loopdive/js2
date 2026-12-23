@@ -121,20 +121,24 @@ function lowerPattern<Pattern, Leaf>(pattern: Pattern, source: IrValueId, walk: 
 /**
  * (#8671) Run `iterate`, whose `bindsNames` step binds names, so that in a generator body their values dominate what
  * follows. They bind inside the iteration's `try`, whose `finally` joins the ways out of it, in the body's state graph
- * also those that never bound them. A slot crosses that join; before and after it a name is the local it was bound as.
+ * also those that never bound them. A slot crosses that join, and after it the name is a local again, the slot's read.
+ * A name with a slot of its own (a reassigned `let`) needs none.
  */
 function boundPastIteration(
-  host: Pick<DynamicPatternHost<unknown>, keyof SlotContext | "scope" | "funcKind">,
+  host: DynamicPatternHost<unknown>,
   iterate: (bindsNames: (bind: () => void) => void) => void,
 ): void {
+  if (host.funcKind !== "generator") {
+    iterate((bind) => bind());
+    return;
+  }
   const { builder, scope } = host;
   const crossing: { name: string; binding: Extract<ScopeBinding, { kind: "local" }>; slotIndex: number }[] = [];
   iterate((bind) => {
     const outer = new Map(scope);
     bind();
-    if (host.funcKind !== "generator") return;
     for (const [name, binding] of scope) {
-      if (binding === outer.get(name) || binding.kind !== "local" || binding.type.kind !== "dynamic") continue;
+      if (binding === outer.get(name) || binding.kind !== "local") continue;
       const { slotIndex } = declareDynamicSlot(name, undefined, host);
       builder.emitSlotWrite(slotIndex, binding.value);
       crossing.push({ name, binding, slotIndex });
