@@ -149,9 +149,10 @@ function relative(body: Instr[], slot: number): { instructions: string[]; slots:
 
 describe("slot accesses follow the ordinary object's field count (#8480)", () => {
   it.each(Object.keys(BODIES))("%s", (name) => {
-    const [six, eight] = [6, 8].map((slot) => relative(BODIES[name]!(slot), slot));
-    expect(six!.slots).toBeGreaterThan(0);
-    expect(eight).toStrictEqual(six);
+    // From seven fields on, a new object also gets its empty list of private elements (#8385).
+    const [seven, nine] = [7, 9].map((slot) => relative(BODIES[name]!(slot), slot));
+    expect(seven!.slots).toBeGreaterThan(0);
+    expect(nine).toStrictEqual(seven);
   });
 
   it.each([6, 8])("the link of a derived constructor copies all %i ordinary fields of its bag", (count) => {

@@ -22,7 +22,12 @@ import {
 import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
-import { isAsyncFunction, isSyncGeneratorFunction } from "../async/generator-selection.js";
+import {
+  delegatingFunction,
+  isAsyncFunction,
+  isAsyncGeneratorFunction,
+  isSyncGeneratorFunction,
+} from "../async/generator-selection.js";
 import {
   isNonReferenceName,
   isPlainAssignmentTarget,
@@ -73,6 +78,7 @@ import {
   type RealmFamily,
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
+import { SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
 import { ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { wellKnownSymbolNamed, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
@@ -88,9 +94,8 @@ import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { copiesDataProperties } from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
-import { isClassDefinition } from "../../shared/class-syntax.js";
+import { classHeritage, isClassDefinition } from "../../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
-import { classHeritage } from "../classes/derived-constructors.js";
 import { exactKey, keyValues } from "./key-values.js";
 import { hasSpread } from "../functions/spread-arguments.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
@@ -322,8 +327,7 @@ export interface ProgramLane {
 
 /** (#8139) A `yield*` of a sync generator. */
 function isSyncDelegation(node: ts.Node): boolean {
-  if (!ts.isYieldExpression(node) || node.asteriskToken === undefined) return false;
-  const fn = ts.findAncestor(node.parent, ts.isFunctionLike);
+  const fn = delegatingFunction(node);
   return fn !== undefined && isSyncGeneratorFunction(fn);
 }
 
@@ -466,7 +470,6 @@ export function programObjects(
   let functions = readsDeclarationValue;
   let namesSymbol = false;
   let iteratorKey = false;
-  let holdsIterators = false;
   const symbolKeys = new Set<WellKnownSymbolName>();
   let delegatesYield = false;
   let derivedClasses = false;
@@ -499,6 +502,7 @@ export function programObjects(
   let namesArrayIterationKind = false;
   let namesIterableCollection = false;
   let iterates = false;
+  let syncGenerators = false;
   let iteratesString = false;
   let readsString = false;
   const namedStringStatics = new Set<NativeStringStatic>();
@@ -576,8 +580,8 @@ export function programObjects(
     const written = writtenFamily(node);
     if (written !== undefined) realmFamilies.add(written);
     if (readsGlobalFunction(node, globals.isPristineGlobal)) realmFamilies.add("globalFunction");
-    if (generatorObjects) frameFamilies(node).forEach((family) => realmFamilies.add(family));
-    holdsIterators ||= generatorObjects && isSyncGeneratorFunction(node);
+    if (generatorObjects) coroutineFamilies(node).forEach((family) => realmFamilies.add(family));
+    syncGenerators ||= generatorObjects && isSyncGeneratorFunction(node);
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
     const heritage = ts.isClassLike(node) ? classHeritage(node) : undefined;
     derivedClasses ||= heritage !== undefined && heritage.kind !== ts.SyntaxKind.NullKeyword;
@@ -696,13 +700,14 @@ export function programObjects(
   // (#7661) A String method the realm runs, and (#8129) a String iterator (where the source may iterate a string or
   // read its @@iterator), needs String.prototype held, but makes no String object.
   if (iteratesString) realmFamilies.add("stringIterator");
-  holdsIterators ||= iteratorKey || namesArrayIterationKind || ITERATION_KINDS.some((kind) => methodValues.has(kind));
+  const holdsIterators = iteratorKey || namesArrayIterationKind || holdsNamedIterators(syncGenerators, methodValues);
   const mayHoldStringObjects = wrappers.has("String");
   const readsConstructor = memberNames.has("constructor") || computedRead || readsDescriptors;
   if (holdsIterators && readsConstructor) holdLazyIterators(realmFamilies, lazyIteratorNames, mayHoldStringObjects);
   if (callsStringMethods || iteratesString) holdWrapper(realmFamilies, wrappers, "String");
   // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
   if (readsNumberFormat) holdWrapper(realmFamilies, wrappers, "Number");
+  if (namesIterableCollection) holdSetProtocol(realmFamilies, methodValues, memberNames);
   return {
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(argumentLists ? { argumentLists: true as const } : {}),
@@ -761,11 +766,36 @@ function holdWrapper(
   realmFamilies.add("wrapper");
 }
 
-/** The families of the frame a call of the function `node` runs in, where it is a sync generator's or a coroutine's. */
-function frameFamilies(node: ts.Node): readonly RealmFamily[] {
+/**
+ * What `node`'s call reaches where it is a coroutine, a generator frame: (#8333) an async function's answers a promise,
+ * and (#8386) an async generator's methods answer promises.
+ */
+function coroutineFamilies(node: ts.Node): readonly RealmFamily[] {
   if (isSyncGeneratorFunction(node)) return ["generator", "function"];
-  // (#8333) An async function's body is a coroutine, a generator frame, and its call answers a promise.
-  return isAsyncFunction(node) ? ["generator", "function", "promise", "asyncFunction"] : [];
+  if (isAsyncFunction(node)) return ["generator", "function", "promise", "asyncFunction"];
+  return isAsyncGeneratorFunction(node) ? ["generator", "function", "promise", "asyncGenerator"] : [];
+}
+
+/**
+ * (#8358) Whether a sync generator, or `keys`, `values` or `entries` read as a value, may answer the source an iterator.
+ * (#8361) An async function's frame, of the generator family too, is none the source can reach.
+ */
+const holdsNamedIterators = (syncGenerators: boolean, methodValues: ReadonlySet<string>): boolean =>
+  syncGenerators || ITERATION_KINDS.some((kind) => methodValues.has(kind));
+
+/**
+ * (#8407) A Set method that takes another set calls that set's `has` and `keys` as values, and a Map's or a Set's
+ * `keys` answers a collection iterator.
+ */
+function holdSetProtocol(
+  realmFamilies: Set<RealmFamily>,
+  methodValues: Set<string>,
+  memberNames: ReadonlySet<string>,
+): void {
+  if (!SET_ALGEBRA_METHODS.some((name) => memberNames.has(name) || methodValues.has(name))) return;
+  realmFamilies.add("collectionIterator");
+  // `Set.prototype.keys` is `values`.
+  for (const name of ["has", "keys", "values"]) methodValues.add(name);
 }
 
 /** The statics that answer an object's symbol keys, so that no program need spell one. */

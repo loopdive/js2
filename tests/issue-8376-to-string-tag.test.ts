@@ -116,14 +116,19 @@ it(
   SLOW,
 );
 
+// Each program runs without and with a name for the key: the initial tags, then the read of the property.
 it(
-  "reads %IteratorPrototype%'s tag through its getter, and an heir's own tag before it",
-  async () =>
-    agrees(`var IP = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
-var o = Object.create(IP);
-r.push(typeof Symbol.toStringTag, S.call(IP), S.call(o));
-Object.defineProperty(o, Symbol.toStringTag, { value: "own" });
-r.push(S.call(o), S.call([][Symbol.iterator]()));`),
+  "tags %IteratorPrototype%, its heirs, a generator of each kind and a Set as node does",
+  async () => {
+    const values = `var IP = Object.getPrototypeOf(Object.getPrototypeOf([].values()));
+function* g() {} async function* a() {}
+var all = [IP, Object.create(IP), [].values(),
+  g, g(), a, a(), Object.getPrototypeOf(a), Object.getPrototypeOf(a.prototype), new Set([1]), new Set().values(), Set.prototype];
+for (var i = 0; i < all.length; i++) r.push(S.call(all[i]));`;
+    await agrees(values);
+    await agrees(`var n = typeof Symbol.toStringTag;\n${values}
+var o = Object.create(IP); Object.defineProperty(o, Symbol.toStringTag, { value: "own" }); r.push(S.call(o));`);
+  },
   SLOW,
 );
 

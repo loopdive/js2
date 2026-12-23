@@ -4,6 +4,7 @@ import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
 import {
+  EAGER_ITERATOR_HELPERS,
   HELPER_OBJECT_KINDS,
   ITERATOR_GETTER_IDS,
   type HelperObjectKind,
@@ -16,8 +17,10 @@ import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
 import { iteratorConcat } from "./dynamic-iterator-concat.js";
 import { HELPER_METHODS } from "./dynamic-lazy-iterators.js";
+import { iteratorHelper } from "./dynamic-iterator-helpers.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { AWAIT_ALGORITHMS } from "./dynamic-async-functions.js";
+import { ASYNC_GENERATOR_ALGORITHMS, asyncGeneratorMethod } from "./dynamic-async-generators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { bufferSlice } from "./dynamic-buffer-slice.js";
 import { dataViewMethod, type ByteBuffer } from "./dynamic-buffer.js";
@@ -60,6 +63,7 @@ import {
   BUILTIN_RUNG_NAMES,
   realmConstructorId,
   NATIVE_GETTER_IDS,
+  ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
   GENERATOR_METHODS,
   REGEXP_EXEC_ID,
   REGEXP_EXEC_METHOD,
@@ -551,8 +555,31 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           }),
         )
       : []),
+    // (#8386) %AsyncGeneratorPrototype%'s methods, the @@asyncIterator it inherits, which answers its `this`, and the
+    // drivers of a generator's queue.
+    ...(holdsFamily(program, "asyncGenerator")
+      ? [
+          ...GENERATOR_METHODS.map((name) =>
+            identityRung(
+              realmMethodId("AsyncGeneratorPrototype", name),
+              (b, call, r) => asyncGeneratorMethod(b, name, call, r),
+              { name },
+            ),
+          ),
+          identityRung(ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {}),
+          ...ASYNC_GENERATOR_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {})),
+        ]
+      : []),
     ...heldIteratorNexts(program).map(([id, next]) => identityRung(id, next, { name: "next" })),
     ...(holdsFamily(program, "lazyIterator") ? lazyIteratorRungs(objects) : []),
+    // (#8358) %IteratorPrototype%'s helpers.
+    ...(reachesIteratorPrototype(program)
+      ? EAGER_ITERATOR_HELPERS.map((name) =>
+          identityRung(realmMethodId("IteratorPrototype", name), (b, call, r) => iteratorHelper(b, name, call, r), {
+            name,
+          }),
+        )
+      : []),
     // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`, where the source spells its key.
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
       ? [identityRung(ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {})]

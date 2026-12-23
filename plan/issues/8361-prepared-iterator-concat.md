@@ -77,6 +77,11 @@ nothing is lost under `built-ins/Iterator` and in the iterator tests. Quality: n
 protocol steps or the iterator carrier; each new module has one concern; a program outside "When it is held" grows by no
 more than the getters.
 
+**With #8358 merged (PR 8703, 2026-12-23).** `%Iterator%`, the accessors with their getters, the member list and the tag of
+%IteratorPrototype% are #8358's; this issue adds `concat` to its list of statics, the helper object and its prototype.
+Points 1, 2 and 7 above are therefore no longer this issue's: `concat` reads @@iterator through the shared `symbolMethodOf`.
+A helper object inherits #8358's eager helpers.
+
 ## Result
 
 With main merged (`6e143a4f`, 2026-12-23), **29 of 32** files of `built-ins/Iterator/concat` pass, as

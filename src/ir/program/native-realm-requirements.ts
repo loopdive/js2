@@ -7,7 +7,11 @@ import { SIZED_COLLECTIONS, collectionSizeGetterId } from "../../shared/contract
 import { COLLECTION_CARRIED } from "../../shared/contracts/weak-holders.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { ITERATOR_ID, ITERATOR_PROTOTYPE_ACCESSOR_IDS } from "../../shared/contracts/iterator-members.js";
-import { AWAIT_FUNCTIONS, PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
+import {
+  ASYNC_GENERATOR_FUNCTIONS,
+  AWAIT_FUNCTIONS,
+  PROMISE_ABSTRACT_FUNCTIONS,
+} from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
@@ -56,7 +60,11 @@ import {
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
-  GENERATOR_FUNCTION_ID,
+  ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID,
+  ASYNC_GENERATOR_METHOD_IDS,
+  ASYNC_GENERATOR_PROTOTYPE_ID,
+  ASYNC_ITERATOR_PROTOTYPE_ID,
+  ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHOD_IDS,
   GENERATOR_OBJECT_IDS,
@@ -100,7 +108,7 @@ import {
   iteratorPrototypeId,
   objectPrototypeMethodId,
   V8_ERROR_KEYS,
-  holdsGeneratorFunction,
+  heldGeneratorFunctions,
   type IteratorObjectKind,
 } from "./builtin-prototype-keys.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
@@ -281,7 +289,7 @@ function bindsCaughtValue(program: PreparedIrProgram): boolean {
 /** (#8038) Whether the program owns a generator, whose factory creates a generator object. */
 const ownsGenerator = (program: PreparedIrProgram): boolean =>
   program.ir.functions.some((fn) => fn.asyncPlan?.kind === "generator");
-/** What every iterator family brings: (#8361) %IteratorPrototype% with the functions of its accessors, %Iterator%. */
+/** What every iterator family brings: (#8358) %IteratorPrototype% with the functions of its accessors, %Iterator%. */
 const ITERATOR_BASE = [ITERATOR_PROTOTYPE_ID, ITERATOR_ID, ...ITERATOR_PROTOTYPE_ACCESSOR_IDS];
 const GENERATOR_IDS = [
   ...ITERATOR_BASE,
@@ -448,8 +456,8 @@ const pinnedMembers =
   };
 /**
  * (#8121) The iterator helpers a key of the program reaches on %IteratorPrototype%, which both iterator families' chains
- * pass: each held (unmodelled, so a call of one aborts) instead of missing; (#8361) and %Iterator%'s statics, which a
- * list of its own names reaches too, and those the built-in caller compares its callee with.
+ * pass: each held instead of missing; (#8358) and %Iterator%'s statics, which a list of its own names reaches too, and
+ * (#8361) those the built-in caller compares its callee with.
  */
 const iteratorHelpers = (uses: readonly Use[], named: ReadonlySet<string>): readonly string[] => {
   const methods = pinDataMethods(uses);
@@ -518,6 +526,23 @@ const GENERATOR_FAMILY: HeldFamily = {
   base: GENERATOR_IDS,
   implied: ownsGenerator,
   pinned: iteratorHelpers,
+};
+const ASYNC_GENERATOR_IDS = [
+  ASYNC_ITERATOR_PROTOTYPE_ID,
+  ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
+  ASYNC_GENERATOR_PROTOTYPE_ID,
+  ASYNC_GENERATOR_FUNCTION_PROTOTYPE_ID,
+  ...ASYNC_GENERATOR_METHOD_IDS,
+];
+/** (#8386) The async generator family alike, and the drivers its algorithms name. */
+const ASYNC_GENERATOR_FAMILY: HeldFamily = {
+  members: [...ASYNC_GENERATOR_IDS, ...Object.values(ASYNC_GENERATOR_FUNCTIONS).map(({ id }) => id)],
+  contracts: new Set([
+    "js.object.generator-awaited",
+    "js.object.create-async-generator",
+    "js.object.async-generator-record",
+  ]),
+  base: ASYNC_GENERATOR_IDS,
 };
 /**
  * (#7557) The Function family: `Function`, read itself or through `Function.prototype` (the realm's bootstrap
@@ -769,6 +794,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   FUNCTION_FAMILY,
   // (#8333) Await's closures, which only the start of an async function names.
   { members: Object.values(AWAIT_FUNCTIONS).map(({ id }) => id), contracts: new Set(), base: [] },
+  ASYNC_GENERATOR_FAMILY,
   // (#8612) Annex B's global functions of a string, each alone; their contracts throw nothing.
   { members: ANNEX_B_STRING_FUNCTION_NAMES.map(intrinsicId), contracts: new Set(), base: [] },
   // (#8572) The URI functions, each alone; a malformed string throws the realm's URIError.
@@ -799,14 +825,14 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
       family.implied?.(program) === true,
   );
   const thrown = used.flatMap((family) => family.throws ?? []);
-  const linked = { function: FUNCTION_FAMILY, generator: GENERATOR_FAMILY };
+  const linked = { function: FUNCTION_FAMILY, generator: GENERATOR_FAMILY, asyncGenerator: ASYNC_GENERATOR_FAMILY };
   return new Set([
     ...used.flatMap((family) => [
       ...family.base,
       ...family.members.filter((id) => named.has(id) || thrown.includes(id)),
       ...(family.pinned?.(uses, named) ?? []),
     ]),
-    ...(holdsGeneratorFunction((family) => used.includes(linked[family])) ? [GENERATOR_FUNCTION_ID] : []),
+    ...heldGeneratorFunctions((family) => used.includes(linked[family])),
   ]);
 }
 /**

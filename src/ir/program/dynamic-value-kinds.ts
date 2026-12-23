@@ -244,10 +244,7 @@ export interface ProgramObjects {
   readonly regexpSymbolMethods?: ReadonlySet<string>;
   /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
   readonly iteratorKey?: true;
-  /**
-   * (#8361) The source may hold an iterator object: it has a sync generator, or names what answers one. An async
-   * function's frame, of the generator family too, is none it can reach.
-   */
+  /** (#8358) The source may hold an iterator object: it has a generator, or names what answers one. */
   readonly holdsIterators?: true;
   /**
    * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, and @@unscopables where a
@@ -442,12 +439,6 @@ export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): 
 /** (#8119) Whether the program holds %IteratorPrototype%, which is on every iterator family's chain. */
 export const holdsIteratorPrototype = (program: LegalizationProgram): boolean =>
   holdsIteratorFamily(program.objects.realmFamilies);
-/**
- * (#8361) Whether a call of the program may reach %IteratorPrototype%'s own functions: it holds the object, and not only
- * for the iterators the realm makes and drops itself (`new Set([1])`).
- */
-export const reachesIteratorPrototype = (program: LegalizationProgram): boolean =>
-  program.objects.holdsIterators === true && holdsIteratorPrototype(program);
 /** (#8395) Whether the program can reach the symbol `name`, and so give an object a method of its own under it. */
 export const mayReplaceSymbolMethod = (
   objects: Pick<ProgramObjects, "regexpSymbolMethods">,
@@ -457,6 +448,12 @@ export const mayReplaceSymbolMethod = (
 export const readsSymbolKey = (objects: Pick<ProgramObjects, "symbolKeys">, name: WellKnownSymbolName): boolean =>
   objects.symbolKeys?.has(name) === true;
 
+/**
+ * (#8358) Whether a call of the program may reach %IteratorPrototype%'s own functions: it holds the object, and not only
+ * for the iterators the realm makes and drops itself (`new Set([1])`).
+ */
+export const reachesIteratorPrototype = (program: LegalizationProgram): boolean =>
+  program.objects.holdsIterators === true && holdsIteratorPrototype(program);
 /**
  * (#8037) Whether the program names `Symbol` without holding the realm's (a binding of its own): it may still hold a
  * protocol key the realm leaves unread, so ToPrimitive and the tag of an object refuse.

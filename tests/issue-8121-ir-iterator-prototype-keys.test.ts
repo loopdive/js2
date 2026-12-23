@@ -2,7 +2,7 @@
 //
 // #8121 — %IteratorPrototype% and %GeneratorPrototype% list every own key on the Prepared path: a for-in, a key query
 // or a property descriptor over a generator object or an array iterator walks them exactly, and a key whose value the
-// realm does not hold (an iterator helper's call, %IteratorPrototype%'s setters) ends at the run-time abort instead
+// realm does not hold (a lazy iterator helper's call, %IteratorPrototype%'s setters) ends at the run-time abort instead
 // of missing. (#8130) %GeneratorPrototype%'s `constructor`, %GeneratorFunction.prototype%, is held.
 import { describe, it } from "vitest";
 
@@ -89,7 +89,7 @@ var out = [t.call(it), t.call(GP), t.call(g.prototype), t.call([].values())].joi
 
   it.each([
     ["a write of an accessor through an heir", "Object.create(IP).constructor = 1"],
-    ["a call of an iterator helper", "it.toArray()"],
+    ["a call of a lazy iterator helper", "it.take(1)"],
   ])(
     "ends at the run-time abort for %s",
     async (_, read) => {

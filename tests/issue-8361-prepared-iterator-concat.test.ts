@@ -99,6 +99,16 @@ var f = I.concat; note(all(f([1], [2]))); note(all(f.apply(null, [[1], [2], [3]]
       "true,false,true concat0 true 1,2 1,2,3 TypeError",
     ],
     [
+      "answers an iterator whose eager helpers run, and close it early",
+      `var plus = function (a, b) { return a + b; }; note(I.concat([1], [2]).toArray()); note(I.concat([1, 2], g()).reduce(plus)); note(I.concat(of(2, "a"), of(1, "b")).some(function (v) { return v === "a1"; }));`,
+      "1,2 fin 6 ao0 an ar true",
+    ],
+    [
+      "has a prototype whose own keys are its methods and its tag",
+      `var P = Object.getPrototypeOf(I.concat()); note(Reflect.ownKeys(P).map(String)); note(Object.getPrototypeOf(P) === I.prototype); note(P[Symbol.toStringTag]);`,
+      "next,return,Symbol(Symbol.toStringTag) true Iterator Helper",
+    ],
+    [
       "keeps its list out of reach of an accessor on Array.prototype",
       `note("s"); var c; Object.defineProperty(Array.prototype, "0", { set: function () { throw "set"; }, get: function () { throw "get"; }, configurable: true });
 c = I.concat([1], [2]); note(c.next().value); note(c.next().value); delete Array.prototype[0];`,
@@ -134,12 +144,6 @@ var out = [typeof I, I.name, I.length, I.prototype === IP, g().constructor === I
 ${statement}
 var out = [t.call(IP), t.call(Object.create(IP)), t.call(g())].join();`,
     ]),
-    // Apart: without the key @@toStringTag in the program, the initial tags are answered and no property is read.
-    [
-      "Object.prototype.toString reads the tag of %IteratorPrototype% through its heirs",
-      `var t = Object.prototype.toString;
-var out = [t.call(IP), t.call(Object.create(Object.create(IP))), t.call(g())].join();`,
-    ],
   ])(
     "%s",
     // Node answers in a realm of its own: some of the programs write %IteratorPrototype%.
@@ -178,7 +182,8 @@ ${body}`,
   it(
     "no lazy iterator comes with an async function, whose generator frame the source cannot reach",
     async () => {
-      const calling = (method: string) => `(async function (x) { await x; return x.${method}(1)[0]; })([1]);`;
+      const calling = (method: string) =>
+        `(async function (x) { await x; return x.${method}(1)[0]; })(JSON.parse("[1]"));`;
       expect((await size(calling("concat"))) - (await size(calling("slice")))).toBeLessThan(4_000);
     },
     SLOW,

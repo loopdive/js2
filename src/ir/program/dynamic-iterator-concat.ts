@@ -8,7 +8,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { createArrayIterator } from "./dynamic-array-iterators.js";
 import { appendAt, elementAt, emptyArray } from "./dynamic-array-like.js";
-import { iterationByMethod, iteratorMethod, type Iterated } from "./dynamic-for-of.js";
+import { iterationByMethod, symbolMethodOf, type Iterated } from "./dynamic-for-of.js";
 import { INDEX, callArguments, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { helperObject, pairOf, type HelperStep } from "./dynamic-iterator-helper-object.js";
 import { recordOf } from "./dynamic-iterator-protocol.js";
@@ -31,7 +31,7 @@ function openMethod(b: ObjectStaticBuilders, instr: IrInstr, item: IrValueId, re
     return (r) => [...test.instrs, b.branch(test.cond, (s) => [carried(method, s)], notIterable, r, CARRIER)];
   };
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (isIterable(kind)) return iteratorMethod(b, instr, item, kind, CONCAT, callable, notIterable)(r);
+    if (isIterable(kind)) return symbolMethodOf(b, instr, item, kind, CONCAT, "iterator", callable, notIterable)(r);
     return IS_OBJECT[kind] ? b.abort(instr, `${CONCAT} over ${article(kind)}`, r) : notIterable(r);
   };
   return b.kindChain(instr, item, result, arm, b.kinds.kindsOf(item), CARRIER);

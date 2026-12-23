@@ -208,7 +208,7 @@ describe("explicit standalone source-preparation forwarding", () => {
     { backend: "wasmgc", target: "host" },
     { backend: "wasmgc", target: "wasi" },
     { backend: "wasmgc", target: "strict-no-host" },
-    { backend: "linear", target: "standalone" },
+    { backend: "linear", target: "host" },
   ];
   it.each(incompatiblePolicies)("rejects source policy $backend:$target before source planning", (policy) => {
     let reads = 0;
@@ -245,7 +245,7 @@ describe("explicit standalone source-preparation forwarding", () => {
               throw new Error("lowering must not start for any conflicting runtime projection");
             },
           }),
-        "cannot request a runtime projection outside wasmgc:standalone",
+        "cannot request a runtime projection outside the standalone target",
       );
       expect(reads).toBe(0);
     }

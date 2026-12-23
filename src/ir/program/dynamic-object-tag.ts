@@ -19,7 +19,8 @@ import {
   SHARED_BUFFER_CONSTRUCTORS,
   FAMILY_PRIMITIVES,
   type FamilyPrimitive,
-  GENERATOR_FUNCTION_PROTOTYPE_ID,
+  ASYNC_GENERATOR_PROTOTYPE_ID,
+  GENERATOR_FUNCTIONS,
   GENERATOR_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
   ITERATOR_OBJECT_FAMILIES,
@@ -73,7 +74,8 @@ const BRAND_TAG = {
  */
 const ITERATOR_TAGS: readonly (readonly [family: RealmFamily, id: string, tag: string])[] = [
   ["generator", GENERATOR_PROTOTYPE_ID, "Generator"],
-  ["generator", GENERATOR_FUNCTION_PROTOTYPE_ID, "GeneratorFunction"],
+  ["asyncGenerator", ASYNC_GENERATOR_PROTOTYPE_ID, "AsyncGenerator"],
+  ...GENERATOR_FUNCTIONS.map(({ family, prototype, tag }) => [family, prototype, tag] as const),
   ...ITERATOR_OBJECT_KINDS.map(
     (kind) => [ITERATOR_OBJECT_FAMILIES[kind], iteratorPrototypeId(kind), ITERATOR_OBJECTS[kind].tag] as const,
   ),
@@ -100,7 +102,7 @@ export function objectTagOf(
         kind === "object" ? builtinTag(b, program, instr, value, s) : [b.text(`[object ${OBJECT_TAG[kind]}]`, s)];
       if (b.admitted.includes("symbol")) return readTag(b, program, instr, { value, kind }, builtin, r);
       if (kind === "object") return initialTag(b, program, instr, value, builtin, r);
-      return kind === "function" && holdsFamily(program, "generator") ? functionTag(b, instr, value, r) : builtin(r);
+      return kind === "function" ? functionTag(b, program, instr, value, builtin, r) : builtin(r);
     },
     kinds,
   );
@@ -163,21 +165,25 @@ export function tagOr(
 }
 
 /**
- * (#8038) A function's tag where the program holds generator functions: (#8130) a generator function's is its
- * [[Prototype]]'s, %GeneratorFunction.prototype%'s @@toStringTag; every other function has none.
+ * (#8038) A function's tag: the one of its [[Prototype]] where that is (#8130) %GeneratorFunction.prototype% or (#8386)
+ * %AsyncGeneratorFunction.prototype%; every other function has the `builtin` one.
  */
-function functionTag(b: ChainBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
-  const [prototype, generatorFunctionPrototype, generator] = [b.fresh(), b.fresh(), b.fresh()];
+function functionTag(
+  b: ChainBuilders,
+  program: LegalizationProgram,
+  instr: IrInstr,
+  value: IrValueId,
+  builtin: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const rows = GENERATOR_FUNCTIONS.filter(({ family }) => holdsFamily(program, family)).map(
+    ({ prototype: id, tag }): TaggedObject => ({ id, answer: (r) => [b.text(`[object ${tag}]`, r)] }),
+  );
+  if (rows.length === 0) return builtin(result);
+  const prototype = b.fresh();
   return [
     realmCall("js.object.get-prototype-of", [value], prototype),
-    ...b.realmIntrinsic(GENERATOR_FUNCTION_PROTOTYPE_ID, generatorFunctionPrototype),
-    b.intrinsic(instr, "js.value.strict_eq", [prototype, generatorFunctionPrototype], generator),
-    b.branch(
-      generator,
-      (r) => [b.text("[object GeneratorFunction]", r)],
-      (r) => [b.text(`[object ${OBJECT_TAG.function}]`, r)],
-      result,
-    ),
+    ...byTaggedObject(b, instr, prototype, rows, builtin)(result),
   ];
 }
 
@@ -221,6 +227,12 @@ const globalObjectTag = (b: ChainBuilders, program: LegalizationProgram, instr: 
       ]
     : [];
 
+/** (#8121) §27.1.4.14: %IteratorPrototype%'s @@toStringTag, which the tags of its heirs shadow. */
+const iteratorPrototypeTag = (b: ChainBuilders, program: LegalizationProgram): TaggedObject[] =>
+  holdsIteratorPrototype(program)
+    ? [{ id: ITERATOR_PROTOTYPE_ID, inherited: true, answer: (r) => [b.text("[object Iterator]", r)] }]
+    : [];
+
 /** The realm objects of `program` with an initial @@toStringTag of their own, which their heirs have too. */
 function tagHolders(program: LegalizationProgram): { readonly id: string; readonly tag: string }[] {
   const tagged: { id: string; tag: string }[] = [];
@@ -250,8 +262,6 @@ function tagHolders(program: LegalizationProgram): { readonly id: string; readon
   ];
   for (const name of prototypeTagged) tagged.push({ id: `%${name}.prototype%`, tag: name });
   for (const [family, id, tag] of ITERATOR_TAGS) if (holdsFamily(program, family)) tagged.push({ id, tag });
-  // (#8121) §27.1.4.14, last: the rows above have tags that shadow %IteratorPrototype%'s on their heirs.
-  if (holdsIteratorPrototype(program)) tagged.push({ id: ITERATOR_PROTOTYPE_ID, tag: "Iterator" });
   return tagged;
 }
 
@@ -261,6 +271,7 @@ function tagHolders(program: LegalizationProgram): { readonly id: string; readon
  */
 export const tagSourceIds = (program: LegalizationProgram): string[] => [
   ...tagHolders(program).map(({ id }) => id),
+  ...(holdsIteratorPrototype(program) ? [ITERATOR_PROTOTYPE_ID] : []),
   ...(holdsFamily(program, "typedArray") ? [TYPED_ARRAY_PROTOTYPE_ID] : []),
   ...(["string", "number", "boolean"] as const).flatMap((kind) => heldPrototype(program, kind) ?? []),
 ];
@@ -285,6 +296,8 @@ function initialTag(
       inherited: true,
       answer: (r: IrValueId) => [b.text(`[object ${tag}]`, r)],
     })),
+    // Last: the rows above have tags that shadow it on their heirs.
+    ...iteratorPrototypeTag(b, program),
   ];
   return byTaggedObject(b, instr, value, tagged, builtin)(result);
 }

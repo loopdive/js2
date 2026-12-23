@@ -5,7 +5,7 @@
  * whose operand slots and canonical result these share). A BigInt's bits are those of its two's complement at
  * unbounded width; the carrier holds sign and magnitude, so each body converts limb by limb.
  */
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   allocate,
   beyondLonger,
@@ -39,9 +39,9 @@ const shiftSlots = (types: BigIntCarrierTypes) =>
   });
 type ShiftSlots = ReturnType<typeof shiftSlots>["at"];
 
-const bitCount = (at: ShiftSlots): Instr[] => [localGet(at.BITS), { op: "i64.extend_i32_u" }];
+const bitCount = (at: ShiftSlots): NeutralInstr[] => [localGet(at.BITS), { op: "i64.extend_i32_u" }];
 /** Limb `I + WORDS + offset`. */
-const shifted = (at: ShiftSlots, offset: number): Instr[] => [
+const shifted = (at: ShiftSlots, offset: number): NeutralInstr[] => [
   localGet(at.I),
   localGet(at.WORDS),
   i32Const(offset),
@@ -50,9 +50,9 @@ const shifted = (at: ShiftSlots, offset: number): Instr[] => [
 ];
 
 /** `OUT = |a| << count`, no answer past {@link MAX_BIT_COUNT}. Zero is zero at any count, which it need not count. */
-function shiftLeft(types: BigIntCarrierTypes, at: ShiftSlots): Instr[] {
+function shiftLeft(types: BigIntCarrierTypes, at: ShiftSlots): NeutralInstr[] {
   const { a, b } = operandMagnitudes(at);
-  const top: Instr[] = [localGet(at.LEN_A), localGet(at.WORDS), { op: "i32.add" }];
+  const top: NeutralInstr[] = [localGet(at.LEN_A), localGet(at.WORDS), { op: "i32.add" }];
   return [
     localGet(at.LEN_A),
     { op: "i32.eqz" },
@@ -91,14 +91,14 @@ function shiftLeft(types: BigIntCarrierTypes, at: ShiftSlots): Instr[] {
     ...top,
     localGet(at.CARRY),
     { op: "i32.wrap_i64" },
-    { op: "array.set", typeIdx: types.limbs },
+    { op: "sequence.set", type: types.limbs },
   ];
 }
 
 /** `LOST`: whether a limb of `a` below the cut, or a bit below it in the cut's limb, is set. */
-function lostBits(types: BigIntCarrierTypes, at: ShiftSlots): Instr[] {
+function lostBits(types: BigIntCarrierTypes, at: ShiftSlots): NeutralInstr[] {
   const { a } = operandMagnitudes(at);
-  const lost: Instr[] = [i64Const(0n), { op: "i64.ne" }, ifEmpty([i32Const(1), localSet(at.LOST)])];
+  const lost: NeutralInstr[] = [i64Const(0n), { op: "i64.ne" }, ifEmpty([i32Const(1), localSet(at.LOST)])];
   return [
     i32Const(0),
     localSet(at.I),
@@ -122,9 +122,9 @@ function lostBits(types: BigIntCarrierTypes, at: ShiftSlots): Instr[] {
  * `OUT = |a| >> count`, rounded toward negative infinity: a negative value that loses a set bit gains one in
  * magnitude. `OUT` keeps one limb above the shifted magnitude for that carry.
  */
-function shiftRight(types: BigIntCarrierTypes, at: ShiftSlots): Instr[] {
+function shiftRight(types: BigIntCarrierTypes, at: ShiftSlots): NeutralInstr[] {
   const { a } = operandMagnitudes(at);
-  const everyBitLost: Instr[] = [
+  const everyBitLost: NeutralInstr[] = [
     localGet(at.LEN_B),
     i32Const(1),
     { op: "i32.gt_u" },
@@ -162,7 +162,7 @@ function shiftRight(types: BigIntCarrierTypes, at: ShiftSlots): Instr[] {
             ...bitCount(at),
             { op: "i64.shr_u" },
             { op: "i32.wrap_i64" },
-            { op: "array.set", typeIdx: types.limbs },
+            { op: "sequence.set", type: types.limbs },
           ],
         }),
       ],
@@ -180,7 +180,7 @@ function shiftRight(types: BigIntCarrierTypes, at: ShiftSlots): Instr[] {
       body: [
         localGet(at.OUT),
         localGet(at.I),
-        { op: "array.get", typeIdx: types.limbs },
+        { op: "sequence.get", type: types.limbs },
         { op: "i64.extend_i32_u" },
         localGet(at.CARRY),
         { op: "i64.add" },
@@ -238,8 +238,8 @@ export function buildBigIntBitwiseDefinition(types: BigIntCarrierTypes): BigIntK
   });
   const { a, b } = operandMagnitudes(at);
   /** The operator by the flag, over the two `type` values on the stack. */
-  const operator = (type: "i32" | "i64", left: Instr[], right: Instr[]): Instr[] => {
-    const apply = (op: "and" | "or" | "xor"): Instr[] => [...left, ...right, { op: `${type}.${op}` }];
+  const operator = (type: "i32" | "i64", left: NeutralInstr[], right: NeutralInstr[]): NeutralInstr[] => {
+    const apply = (op: "and" | "or" | "xor"): NeutralInstr[] => [...left, ...right, { op: `${type}.${op}` }];
     const blockType = { kind: "val", type: { kind: type } } as const;
     return [
       localGet(KERNEL_FLAG),
@@ -257,9 +257,9 @@ export function buildBigIntBitwiseDefinition(types: BigIntCarrierTypes): BigIntK
       },
     ];
   };
-  const complement: Instr[] = [i64Const(-1n), { op: "i64.xor" }, LIMB_MASK, { op: "i64.and" }];
+  const complement: NeutralInstr[] = [i64Const(-1n), { op: "i64.xor" }, LIMB_MASK, { op: "i64.and" }];
   /** Limb I of the operand's two's complement into `limb`, carrying the borrow of `magnitude - 1`. */
-  const twosComplementLimb = (magnitude: typeof a, negative: number, borrow: number, limb: number): Instr[] => [
+  const twosComplementLimb = (magnitude: typeof a, negative: number, borrow: number, limb: number): NeutralInstr[] => [
     ...limbOrZero(types, magnitude, [localGet(at.I)]),
     localGet(borrow),
     { op: "i64.sub" },
