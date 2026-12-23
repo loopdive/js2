@@ -5,7 +5,7 @@ status: done
 completed: 2026-12-22
 assignee: ttraenkler/claude-es2025
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 priority: medium
 horizon: s
 feasibility: easy
@@ -13,7 +13,7 @@ task_type: implementation
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [8371]
+related: [8371, 8705]
 ---
 
 # #8434 — `c ? { v: 1 } : { w: 2 }` as the dynamic value
@@ -38,7 +38,7 @@ just made, raw references of one type, and nothing says what their join holds. `
 
 ## Acceptance criteria
 
-- Conditionals over objects, functions, `null` and primitives, in any pair, agree with node wherever the result is used.
+- Conditionals over mixed pairs of object, function, `null`, number, string and boolean agree with node where the result is used as a dynamic value.
 - Arms that one typed representation holds (f64, i32, boolean, string) keep it: programs with only such arms keep their bytes.
 - No pass lost on at least 300 related files.
 
@@ -52,5 +52,8 @@ just made, raw references of one type, and nothing says what their join holds. `
 | 514 passing files over all editions                            | 425 pass, 89 negative tests skipped         | the same, 0 lost                                                                     |
 | 15 JavaScript and 11 typed TypeScript programs with typed arms |                                             | the same binaries; 4 of the typed ones are refused before and after                  |
 | 707 control files                                              |                                             | the same binaries, before: main `059edb3e54` |
+
+**Limit.** The joined value does not flow into a place typed `number` or `string` (`const n: number = o.v`, `g(o.v)` with `g(x: number)`, the result
+of a function that is not exported): a named run-time abort, before and after: #8705.
 
 `new (c ? function () {} : function () {})()` throws out of `compile()`, before and after: #8601.

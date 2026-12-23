@@ -15421,6 +15421,7 @@ function lowerShortCircuit(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: Low
   const rhsBody = cx.builder.collectBodyInstrs(() => {
     rhs = lowerExpr(expr.right, rhsCx, irDynamic());
     const rhsType = cx.builder.typeOf(rhs);
+    // Decides off the Prepared lane, and on it for a boolean beside an i32 number, which share a value type.
     const unlike = !irTypeEquals(lhsType, rhsType) || irTypeIsBoolean(lhsType) !== irTypeIsBoolean(rhsType);
     if (booleanPosition) rhs = truth(rhs, expr.right, rhsCx);
     else if (unlike || joinsOnCarrier(cx.resolver, lhsType, rhsType)) {

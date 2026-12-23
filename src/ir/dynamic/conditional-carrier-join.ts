@@ -20,9 +20,9 @@ export interface ConditionalArm {
 }
 
 /**
- * Whether arms of these types join on the carrier, on the Prepared dynamic lane: where no single representation holds both, and (#8434) where one is a
- * raw `externref`, an object the realm just made (`{ v: 1 }`), since a join of two such arms has no definition that says
- * what it holds.
+ * Whether arms of these types join on the carrier, on the Prepared dynamic lane: where no single representation holds
+ * both, and (#8434) where one is a raw `externref`, an object the realm just made (`{ v: 1 }`), since a join of two such
+ * arms has no definition that says what it holds.
  */
 export function joinsOnCarrier(resolver: LaneResolver, whenTrue: IrType, whenFalse: IrType): boolean {
   if (!onPreparedDynamicLane(resolver)) return false;
