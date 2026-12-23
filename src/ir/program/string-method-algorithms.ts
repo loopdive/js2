@@ -14,7 +14,6 @@ import {
   type NativeStringPrototypeAlgorithm,
   type StringHtmlMethod,
 } from "../../runtime/contracts/native-realm-catalog.js";
-import { STRING_FROM_CHAR_CODE } from "../../shared/contracts/string-from-char-code.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { stringConcat } from "./dynamic-string-concat.js";
@@ -32,8 +31,9 @@ import { CARRIER, carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, type Positions } from "./string-positions.js";
 import { argumentString } from "./string-operands.js";
 
-export function holdsFromCharCode(program: LegalizationProgram): boolean {
-  return program.objects.realmFamilies.has("wrapper") && program.objects.methodValues.has(STRING_FROM_CHAR_CODE);
+/** Whether `program` holds the native String static `name`, which its source reads. */
+export function holdsStringStatic(program: LegalizationProgram, name: string): boolean {
+  return program.objects.realmFamilies.has("wrapper") && program.objects.methodValues.has(name);
 }
 
 /** Convert the arguments left to right into one preallocated UTF-16 array. Fixed calls use the scalar arguments. */

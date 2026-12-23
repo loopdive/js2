@@ -22,6 +22,7 @@ import {
 } from "../dynamic/source-dynamic-contracts.js";
 import { generatorLoweringOption } from "../async/generator-selection.js";
 import type { IrDerivedUnitProvenance } from "../identity.js";
+import { nearestKnownUnit } from "../../shared/contracts/identity-values.js";
 import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
 import { liftSharedFunctions } from "../objects/shared-functions.js";
@@ -115,6 +116,7 @@ export interface SourceUnitLowering {
     LiteralDynamicCodeReceipt,
     | "typeErrorEvalSites"
     | "evalCalls"
+    | "localEvalVars"
     | "privateEvalSites"
     | "syntaxErrorEvalSites"
     | "syntaxErrorFunctionSites"
@@ -141,10 +143,11 @@ export function lowerSourceUnit(lowering: SourceUnitLowering, unit: TerminalUnit
   const abortBodies = family || lowering.certifiedDelays.has(unit.id) ? undefined : lowering.abortBodies;
   if (!abortBodies) return lowerUnitOnce(lowering, unit, family, undefined);
   // A script's module-init has no declaration: a refusal no function inside it owns stays the program's.
-  const result = abortBodies.lower(lowering.allocations, identity.declarationByUnitId.get(unit.id), () =>
+  const declaration = identity.declarationByUnitId.get(unit.id);
+  const result = abortBodies.lower(lowering.allocations, declaration, () =>
     lowerUnitOnce(lowering, unit, family, abortBodies),
   );
-  abortBodies.report(result.functions, (id) => identity.declarationByUnitId.get(id));
+  abortBodies.report(result.functions, sourceFunctionOf(identity, result.lowered.liftedUnitProvenance));
   return result;
 }
 
@@ -251,6 +254,7 @@ function lowerUnitOnce(
         inputs: evaluation.inputs,
       };
     },
+    literalLocalEvalVar: (call) => lowering.literalCode.localEvalVars.get(call),
     literalEvalCalledInit: (call) => {
       const outcome = lowering.literalCode.privateEvalSites.get(call);
       if (outcome) return { init: null, completion: false, tdz: outcome === "tdz" };
@@ -376,7 +380,7 @@ function lowerUnitOnce(
   const functions = dynamicContracts.legalize(
     sourceRoots,
     [lowered.main, ...lowered.lifted],
-    refusalOwners(lowering, abortBodies),
+    refusalOwners(lowering, abortBodies, lowered.liftedUnitProvenance),
     (call) =>
       isLiteralFunctionSite(lowering.literalCode, call) ||
       (ts.isCallExpression(call) &&
@@ -392,8 +396,22 @@ function lowerUnitOnce(
   return { lowered, functions };
 }
 
-const refusalOwners = ({ identity }: SourceUnitLowering, abortBodies: AbortBodies | undefined): RefusalOwners => ({
+/**
+ * (#8402) The source function the body of a lowered unit is written in: the unit's own declaration or, for a body the
+ * lowering lifted out of another (`lifted`), the one its nearest parent has. None for top-level code.
+ */
+const sourceFunctionOf = (
+  identity: SourceUnitLowering["identity"],
+  lifted: readonly IrDerivedUnitProvenance[],
+): ((unit: IrUnitId) => ts.Node | undefined) => nearestKnownUnit(lifted, identity.declarationByUnitId);
+
+const refusalOwners = (
+  { identity }: SourceUnitLowering,
+  abortBodies: AbortBodies | undefined,
+  lifted: readonly IrDerivedUnitProvenance[],
+): RefusalOwners => ({
   declarationOf: (id) => identity.declarationByUnitId.get(id),
+  sourceOf: sourceFunctionOf(identity, lifted),
   aborted: (fn) => abortBodies?.has(fn) === true,
   abortSite: (fn, reason, shared) => abortBodies?.site(fn, reason, shared),
 });
@@ -436,13 +454,14 @@ export function liftSourceSharedFunctions(
 ): { readonly functions: IrFunction[]; readonly provenance: readonly IrDerivedUnitProvenance[] } {
   const ordinals = derivedUnits.filter((unit) => unit.parentId === owner).map((unit) => unit.ordinal);
   const host: LiftedFunctionHost = {
-    ownerUnitId: owner,
+    builder: { id: { unitId: owner } },
     liftedCounter: { value: Math.max(-1, ...ordinals) + 1 },
     lifted: [],
     liftedUnitProvenance: [],
     allocRegistry: lowering.allocations,
   };
-  const owners = refusalOwners(lowering, lowering.abortBodies);
+  // No source function holds a helper: it is the program's, not a unit's.
+  const owners = refusalOwners(lowering, lowering.abortBodies, []);
   const legalize = (helper: IrFunction) => lowering.dynamicContracts.legalizeDerived(helper, owners);
   return { functions: liftSharedFunctions(functions, host, legalize), provenance: host.liftedUnitProvenance };
 }

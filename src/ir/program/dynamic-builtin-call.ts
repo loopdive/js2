@@ -10,21 +10,23 @@
  * (#8455) The ladder answers a value's built-in by a call of that built-in's shared function
  * ({@link dynamicBuiltinFunction}, the algorithm a method call writes at its site). One body holding every algorithm
  * grew with the built-ins a program holds until an engine took seconds and gigabytes to compile it. In place stay
- * the function methods, which pass the argument vector on, and `String.fromCharCode`, a loop over the whole vector that
- * is no rung of the held built-ins.
+ * the function methods, which pass the argument vector on, and `String.fromCharCode` and `String.raw`, loops over the
+ * whole vector that are no rungs of the held built-ins.
  */
-import { STRING_FROM_CHAR_CODE_ID } from "../../shared/contracts/string-from-char-code.js";
+import { STRING_RAW, STRING_RAW_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../shared/contracts/string-from-char-code.js";
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { functionMethodRungs, type CallerCall, type FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import { heldAsValue, heldBuiltinRungs, type BuiltinRung } from "./dynamic-prototype-methods.js";
+import { stringRaw } from "./dynamic-string-raw.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { argumentOf, builtinFunctionHelper } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER } from "./dynamic-value-types.js";
-import { fromCharCode, holdsFromCharCode } from "./string-method-algorithms.js";
+import { fromCharCode, holdsStringStatic } from "./string-method-algorithms.js";
 
 /** The most arguments a built-in of `program` reads: `Object.defineProperty`'s three, (#8540) `Atomics.wait`'s four. */
 const builtinArguments = (program: LegalizationProgram): number => (holdsFamily(program, "atomics") ? 4 : 3);
@@ -32,6 +34,22 @@ const builtinArguments = (program: LegalizationProgram): number => (holdsFamily(
 /** The rungs of the built-ins a value of `program` may be. */
 const valueRungs = (program: LegalizationProgram): BuiltinRung[] =>
   heldBuiltinRungs(program).filter((rung) => heldAsValue(program, rung));
+
+// Variadic String statics consume the original argument vector.
+const stringStatics: readonly {
+  readonly name: string;
+  readonly id: string;
+  readonly emit: (b: FunctionMethodBuilders, call: CallerCall, result: IrValueId) => IrInstr[];
+}[] = [
+  { name: STRING_FROM_CHAR_CODE, id: STRING_FROM_CHAR_CODE_ID, emit: fromCharCode },
+  {
+    name: STRING_RAW,
+    id: STRING_RAW_ID,
+    emit: (b, { instr, argumentVector }, result) => stringRaw(b, instr, argumentVector, result),
+  },
+];
+const heldStringStatics = (program: LegalizationProgram) =>
+  stringStatics.filter(({ name }) => holdsStringStatic(program, name));
 
 /**
  * The built-in functions a value of `program` may be that the caller answers: Function.prototype's methods the source
@@ -43,7 +61,7 @@ export const heldNonConstructors = (program: LegalizationProgram): readonly stri
     ...functionMethodRungs(program).filter((rung) => heldAsValue(program, rung)),
     ...valueRungs(program).filter((rung) => rung.constructible !== true),
   ].flatMap((rung) => rung.ids),
-  ...(holdsFromCharCode(program) ? [STRING_FROM_CHAR_CODE_ID] : []),
+  ...heldStringStatics(program).map(({ id }) => id),
 ];
 
 /** The call a caller's operands describe, and the reads that define its arguments. */
@@ -98,10 +116,14 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
       CARRIER,
     )(r),
   ];
-  if (!holdsFromCharCode(b.program)) return fixed(instr.result!);
+  const statics = heldStringStatics(b.program);
   return builtinMethodChain(
     b,
-    [() => identityTest(b, instr, STRING_FROM_CHAR_CODE_ID, callee, (r) => fromCharCode(b, call, r))],
+    statics.map(
+      ({ id, emit }) =>
+        () =>
+          identityTest(b, instr, id, callee, (r) => emit(b, call, r)),
+    ),
     fixed,
     CARRIER,
   )(instr.result!);

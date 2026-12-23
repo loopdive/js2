@@ -133,29 +133,47 @@ function withOptional(
   ];
 }
 
-/** §28.1.2 Reflect.construct: newTarget is the target where the call passes none. */
+/** §28.1.2 steps 1–6 over `list`, an array-like: newTarget is the target where none is given. */
+function constructOverArrayLike(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  target: IrValueId,
+  list: IrValueId,
+  newTarget: IrValueId | undefined,
+): Arm {
+  const withList = (then: (list: IrValueId) => Arm) => withArgumentList(b, instr, list, false, then);
+  const otherwise: Arm = (r) =>
+    b.answeringProxies.splitKinds(
+      instr,
+      target,
+      (kind) => kind === "proxy",
+      (s) => proxyInvoke(b, instr, target, [], undefined, { arrayLike: list, newTarget })(s),
+      () => (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, s),
+      r,
+      CARRIER,
+    );
+  return withTypedArrayTarget(b, instr, target, newTarget, withList, otherwise);
+}
+
+/** §28.1.2 Reflect.construct. */
 const construct: Algorithm = (b, call, result) => {
   const { instr } = call;
   const padded = paddedArguments(b, instr, call.args, REFLECT_METHODS.construct.length);
   const [target, list] = padded.values as [IrValueId, IrValueId];
-  const withList = (then: (list: IrValueId) => Arm) => withArgumentList(b, instr, list, false, then);
-  const constructWith =
-    (newTarget: IrValueId | undefined): Arm =>
-    (r) =>
-      b.answeringProxies.splitKinds(
-        instr,
-        target,
-        (kind) => kind === "proxy",
-        (s) => proxyInvoke(b, instr, target, [], undefined, { arrayLike: list, newTarget })(s),
-        () => (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, s),
-        r,
-        CARRIER,
-      );
   b.kinds.learn(result, b.functionOperations.objects);
-  const dispatch = (newTarget: IrValueId | undefined) =>
-    withTypedArrayTarget(b, instr, target, newTarget, withList, constructWith(newTarget));
+  const dispatch = (newTarget: IrValueId | undefined) => constructOverArrayLike(b, instr, target, list, newTarget);
   return [...padded.instrs, ...withOptional(b, call, 2, dispatch, result)];
 };
+
+/**
+ * (#8337) `__ir_construct_spread(callee, arguments)`: `new` (§13.3.5.1.1) after its operands, where an argument is a
+ * spread. The Array is the site's own, so reading it as a list is not observable.
+ */
+export function constructSpread(b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
+  const [callee, args] = instr.args as readonly [IrValueId, IrValueId];
+  b.kinds.learn(instr.result!, b.functionOperations.objects);
+  return constructOverArrayLike(b, instr, callee, args, undefined)(instr.result!);
+}
 
 /**
  * §28.1.3 Reflect.defineProperty: ToPropertyKey, ToPropertyDescriptor and [[DefineOwnProperty]], its Boolean

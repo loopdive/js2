@@ -499,10 +499,14 @@ export function reserveNativeProgramFoundation(
 }
 
 /**
- * The final subtypes of the extensible ordinary carrier with one internal slot after its fields: the ASCII method bag,
+ * The final subtypes of the extensible ordinary carrier with one internal slot after its fields: the source function bag, the ASCII method bag,
  * (#8167) a derived constructor's bag, Date's time value.
  */
 const ORDINARY_SLOT_SUBTYPES = {
+  "source-function-bag": {
+    name: "$SourceFunctionBag",
+    slot: { name: "[[SourceText]]", type: { kind: "anyref" }, mutable: false },
+  },
   "ascii-method-bag": {
     name: "$AsciiMethodBag",
     slot: { name: "[[AsciiMethodIdentity]]", type: { kind: "externref" }, mutable: false },
@@ -527,6 +531,13 @@ function reserveOrdinarySlotSubtype(
   return reserveSlotCarrier(tx, `${key}:${kind}`, name, object, [slot]);
 }
 
+/** (#8327) The features that write or read the text a source function keeps in its bag. */
+const SOURCE_TEXT_FEATURES = [
+  "js.object.init-source-function",
+  "js.object.source-text",
+  "js.object.has-source-text",
+] as const;
+
 /** What the realm holds and the features it uses, which decide the resources the kernel reserves. */
 function heldFamilies({ requirements: { description }, strings }: NativeRealmReservations) {
   const { features } = description,
@@ -540,6 +551,7 @@ function heldFamilies({ requirements: { description }, strings }: NativeRealmRes
     holdsRegExp: strings.regexp !== undefined,
     holdsDate: holds(DATE_PROTOTYPE_ID),
     holdsBuffers: holds(ARRAY_BUFFER_PROTOTYPE_ID),
+    holdsSourceBag: SOURCE_TEXT_FEATURES.some((feature) => features.includes(feature)),
     holdsAsciiMethodBag: features.includes("js.object.init-ascii-method"),
     holdsDerivedConstructors: features.includes("js.object.link-constructor-heritage"),
     holdsCollections: collectionSizes.length > 0 || usesCollectionStorage(features),
@@ -691,6 +703,7 @@ function reserveKernelFamilies(
     holdsIterators,
     holdsProxies,
     holdsPromises,
+    holdsSourceBag,
     holdsAsciiMethodBag,
     holdsDerivedConstructors,
   }: HeldFamilies,
@@ -718,6 +731,9 @@ function reserveKernelFamilies(
   const realmSymbols = reserveNativeRealmSymbols(tx, key + ":symbols", features, intrinsics, symbols, equality.equals);
   const species = reserveNativeRealmSpecies(tx, key, intrinsics);
   const sumPrecise = reserveNativeRealmSumPrecise(tx, key + ":sum-precise", features);
+  const sourceBag = holdsSourceBag
+    ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "source-function-bag")
+    : undefined;
   const asciiMethodBag = holdsAsciiMethodBag
     ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "ascii-method-bag")
     : undefined;
@@ -733,6 +749,7 @@ function reserveKernelFamilies(
     realmSymbols,
     species,
     sumPrecise,
+    sourceBag,
     asciiMethodBag,
     derivedConstructorBag,
   };
@@ -832,7 +849,7 @@ function reserveKernelResources(
   const { layouts, wrappers, arrays, indexKeys, date, buffers } = objects;
   const { regexp, regexpMatch, regexpAccessors } = regexps;
   const { collections, generators, iterators, proxies, promises, realmSymbols, species, sumPrecise } = families;
-  const { asciiMethodBag, derivedConstructorBag } = families;
+  const { sourceBag, asciiMethodBag, derivedConstructorBag } = families;
   const { storage, descriptors, descriptorDependencies } = model;
   const kernelDependencies = {
     requests: pack.requests,
@@ -850,6 +867,7 @@ function reserveKernelResources(
     ...(collections ? { collection: collections.carrier } : {}),
     ...(buffers ? { buffer: buffers.carrier } : {}),
     ...(generators ? { generator: generators.carrier } : {}),
+    ...(sourceBag ? { sourceBag } : {}),
     ...(derivedConstructorBag ? { derivedConstructor: derivedConstructorBag } : {}),
     ...(iterators ? { iterator: iterators } : {}),
     ...(promises ? { promise: promises.carrier } : {}),
@@ -888,6 +906,7 @@ function reserveKernelResources(
     ...(number.dynamicValues?.toBoolean ? { toBoolean: number.dynamicValues.toBoolean } : {}),
     ...(falseBoolean ? { falseBoolean } : {}),
     ...(number.booleanBoxes ? { boxBoolean: number.booleanBoxes.boxBoolean } : {}),
+    ...(sourceBag ? { sourceBag } : {}),
     ...(asciiMethodBag ? { asciiMethodBag } : {}),
     ...(collections ? { collections: collections.carrier } : {}),
     ...(generators ? { generators } : {}),
@@ -1002,6 +1021,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(indexKeys?.types ?? []),
     ...(k.regexpMatch?.types ?? []),
     ...(k.regexpCompiler?.types ?? []),
+    ...(k.sourceBag ? [k.sourceBag] : []),
     ...(k.sumPrecise?.types ?? []),
     ...(k.asciiMethodBag ? [k.asciiMethodBag] : []),
     ...(k.derivedConstructorBag ? [k.derivedConstructorBag] : []),

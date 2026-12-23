@@ -86,8 +86,8 @@ export const KIND_TEST: Readonly<
  * formatter, "true"/"false", the kind's own name, or (O2b) an object's ((#7354 G1) an error's too) and (F2) a
  * function's OrdinaryToPrimitive (`ordinary-to-primitive.ts`), which calls an own conversion method, or (#7732) a
  * BigInt's exact radix-10 format (`js.object.bigint-to-string`), or (#7934) a Symbol's TypeError (step 2); a
- * function's absent `toString` is Function.prototype.toString, its source text, which no closure carries (the
- * run-time abort). The last kind is reached untested because the chain is total over this table; an object stays
+ * function's absent `toString` is Function.prototype.toString, its source text, when carried by the
+ * closure (#8327), otherwise the existing fallback. The last kind is reached untested because the chain is total over this table; an object stays
  * last, the complement of the others.
  */
 export const TO_STRING_ARM: Readonly<
@@ -380,7 +380,7 @@ export interface LegalizationProgram {
   readonly sharedToPrimitive?: boolean;
   /**
    * (#7844) Some callable observes new.target, so [[Construct]] records its callee (`dynamicConstruct`): a class,
-   * whose [[Call]] throws without the record, or a function that reads it (`source-dynamic-contracts.ts`,
+   * whose [[Call]] throws without the record, or a function that reads it (`source-program-facts.ts`,
    * `receiverBindings`).
    */
   readonly observesNewTarget?: boolean;
@@ -451,6 +451,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsRealmObject(program) ||
         holdsFamily(program, "regexp") ||
         holdsFamily(program, "collection") ||
+        holdsFamily(program, "weakHolder") ||
         holdsFamily(program, "generator") ||
         holdsFamily(program, "promise") ||
         holdsFamily(program, "object") ||
@@ -498,13 +499,14 @@ export function carrierKindOf(
   )
     return "object";
   // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself; (#8400) so is a string the
-  // realm answers as a carrier (`escape` / `unescape`).
+  // realm answers as a carrier (`escape` / `unescape`, (#8713) `toISOString`).
   if (
     feature === "js.object.get" ||
     feature === "js.object.scan-ascii-word" ||
     feature === "js.object.try-ascii-word-entry" ||
     feature === "js.object.escape" ||
     feature === "js.object.unescape" ||
+    feature === "js.object.date-iso-string" ||
     feature === "js.object.try-array-index-read" ||
     feature === "js.object.try-element-field-read" ||
     feature === "js.object.try-array-backward-mask-scan" ||

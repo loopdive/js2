@@ -283,16 +283,14 @@ function checkAllocationSites(mod: WasmModule) {
   const compact = indexPhysicalTypes(mod.types).entries.find(({ definition }) => definition.name === "$CompactRecord");
   expect(factory).toBeGreaterThanOrEqual(0);
   if (!compact) throw new Error("Missing compact record type");
-  // (#8585) `new` of a value is one shared function per argument count: it allocates for its caller `make`.
-  const construct = "__construct:1";
-  expect(callsFrom(mod, "make")).toContain(mod.functions.findIndex((fn) => fn.name === construct));
   for (const [name, selected] of [
     ["createEntry", true],
     ["createFlags", true],
     ["createReordered", true],
     ["inherit", false],
     ["createOther", false],
-    [construct, false],
+    // `make` constructs a value: the shared function allocates for it (#8585).
+    ["__construct:1", false],
   ] as const) {
     const calls = callsFrom(mod, name);
     const fn = mod.functions.find((fn) => fn.name === name);
@@ -305,6 +303,8 @@ function checkAllocationSites(mod: WasmModule) {
     expect(calls.has(factory), name).toBe(false);
     expect(calls.has(ordinary), name).toBe(!selected);
   }
+  const shared = mod.functions.findIndex((fn) => fn.name === "__construct:1");
+  expect(callsFrom(mod, "make").has(shared), "make").toBe(true);
 }
 
 function counter(mod: WasmModule, name: string) {

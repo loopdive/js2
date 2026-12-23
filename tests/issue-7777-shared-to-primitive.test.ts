@@ -206,9 +206,9 @@ try { read(box); } catch (e) {}`;
   );
 
   it(
-    "`+` of a function without a toString aborts by its own reason, at the shared helper",
+    "`+` of a bound function without stored source aborts by its own reason, at the shared helper",
     async () => {
-      const source = "var f = function () {};\nvar out = f + 1;";
+      const source = "function f() {}\nvar out = f.bind(null) + 1;";
       const reason = "+ of a function: its source text, which the closure does not carry";
       await abortsAtRunTime(source, runnerOptions(), reason);
       const sites = requiredPreparedAbortSites(await compile(source, runnerOptions()))!;

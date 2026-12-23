@@ -2,12 +2,12 @@
 /**
  * (#7354 P1, #7352, #7557) The algorithms of the built-in methods a call answers by the callee's identity
  * (`dynamic-prototype-methods.ts` names them as rungs), each over a {@link BuiltinCall}: Object.prototype's
- * `hasOwnProperty`, `propertyIsEnumerable`, `isPrototypeOf` and (#8142) `toLocaleString`, `Array.isArray`, `Math.pow`, `Math.trunc`,
- * `Math.min`, `Math.max` and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their steps
- * (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
+ * `hasOwnProperty`, `propertyIsEnumerable`, `isPrototypeOf` and (#8142) `toLocaleString`, `Array.isArray`, (#8402) the
+ * Math members the realm calls natively and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their
+ * steps (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
  */
 import { REALM_BRAND, anyBrand, type RealmBrand } from "../../shared/contracts/realm-brands.js";
-import { NUMERIC_MATH_METHODS } from "../../shared/contracts/math-methods.js";
+import { NUMERIC_MATH_METHODS, mathParameters, type NumericMathMethod } from "../../shared/contracts/math-methods.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
 import { builtinMethodChain, conversionMethodTests, receiverKinds } from "./dynamic-builtin-methods.js";
@@ -55,16 +55,15 @@ export type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrV
 /** (#8119) A built-in's call without a callee: a protocol step's (`dynamic-iterator-protocol.ts`), a shared body's. */
 export type InPlaceCall = Pick<BuiltinCall, "receiver" | "args" | "detached"> & { readonly instr: IrInstr };
 
-/** Convert only the required operands in order, after all argument effects. */
+/** Convert only the parameters in order, after all argument effects; a missing one is `undefined`, whose ToNumber is NaN. */
 export function mathFixed(
   b: ObjectStaticBuilders,
   { instr, args }: BuiltinCall,
-  name: "pow" | "log" | "atan2" | "trunc",
+  name: NumericMathMethod,
   result: IrValueId,
 ): IrInstr[] {
-  const { arity, intrinsic } = NUMERIC_MATH_METHODS[name];
-  const operands = arity === 2 ? [args[0], args[1]] : [args[0]];
-  const numbers = operands.map((value) => {
+  const plan = NUMERIC_MATH_METHODS[name];
+  const numbers = mathParameters<IrValueId | undefined>(plan, args, () => undefined).map((value) => {
     const id = b.fresh();
     const body: IrInstr[] = value === undefined ? [numberConst(NaN, id)] : b.toNumber(instr, value, id);
     return { id, body };
@@ -74,12 +73,18 @@ export function mathFixed(
     ...numbers.flatMap(({ body }) => body),
     b.intrinsic(
       instr,
-      intrinsic,
+      plan.intrinsic,
       numbers.map(({ id }) => id),
       answer,
     ),
     b.intrinsic(instr, "js.number.box", [answer], result),
   ];
+}
+
+/** (#8402) `Math.random`: the realm's generator, after all argument effects; no parameter converts. */
+export function mathRandom(b: ObjectStaticBuilders, { instr }: BuiltinCall, result: IrValueId): IrInstr[] {
+  const answer = b.fresh();
+  return [realmCall("js.object.math-random", [], answer), b.intrinsic(instr, "js.number.box", [answer], result)];
 }
 
 /** All arguments have been evaluated. Convert each in order, even after the result becomes NaN. */
