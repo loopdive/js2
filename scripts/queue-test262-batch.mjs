@@ -92,13 +92,61 @@ function gh(...args) {
 }
 function snapshot(api, repository) {
   const [owner, name] = repository.split("/");
-  const query = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){
-    defaultBranchRef{name target{oid}}
-    mergeQueue(branch:"main"){configuration{mergingStrategy maximumEntriesToBuild maximumEntriesToMerge checkResponseTimeout}
-      entries(first:2){nodes{position state headCommit{oid parents(first:1){nodes{oid}}}}}}
-  }}`;
-  return JSON.parse(api("graphql", "-f", "query=" + query, "-f", "owner=" + owner, "-f", "name=" + name)).data
-    .repository;
+  const fields = "position state headCommit{oid parents(first:1){nodes{oid}}}";
+  function read(selection, cursor) {
+    const query = `query($owner:String!,$name:String!${cursor ? ",$cursor:String!" : ""}){
+      repository(owner:$owner,name:$name){defaultBranchRef{name target{oid}} ${selection}}
+    }`;
+    const args = ["graphql", "-f", "query=" + query, "-f", "owner=" + owner, "-f", "name=" + name];
+    if (cursor) args.push("-f", "cursor=" + cursor);
+    const result = JSON.parse(api(...args));
+    if (result.errors?.length) throw Error(result.errors[0].message);
+    return result.data.repository;
+  }
+
+  // Some installation tokens can read PRs but not Repository.mergeQueue.
+  let repo;
+  try {
+    repo = read(`mergeQueue(branch:"main"){entries(first:2){nodes{${fields}}}}`);
+  } catch (error) {
+    if (!/Resource not accessible by integration/.test(error.message)) throw error;
+  }
+  if (!repo?.mergeQueue) {
+    const nodes = [];
+    let cursor;
+    do {
+      const page = read(
+        `pullRequests(first:100,states:OPEN,baseRefName:"main"${cursor ? ",after:$cursor" : ""}){
+        nodes{mergeQueueEntry{${fields}}} pageInfo{hasNextPage endCursor}}`,
+        cursor,
+      );
+      if (repo && repo.defaultBranchRef.target.oid !== page.defaultBranchRef.target.oid)
+        throw Error("main moved during queue lookup");
+      repo = page;
+      for (const { mergeQueueEntry: entry } of page.pullRequests.nodes) {
+        if (entry?.position !== 1 && entry?.position !== 2) continue;
+        if (nodes[entry.position - 1]) throw Error("ambiguous queue position");
+        nodes[entry.position - 1] = entry;
+      }
+      const { hasNextPage, endCursor } = page.pullRequests.pageInfo;
+      if (!hasNextPage) break;
+      if (!endCursor || endCursor === cursor) throw Error("invalid PR cursor");
+      cursor = endCursor;
+    } while (true);
+    repo.mergeQueue = { entries: { nodes } };
+  }
+
+  // The GraphQL configuration field can require elevated permissions.
+  const rules = JSON.parse(api("repos/" + repository + "/rules/branches/main")).filter((r) => r.type === "merge_queue");
+  const config = rules.length === 1 && rules[0].parameters;
+  if (Number.isSafeInteger(config?.check_response_timeout_minutes) && Number.isSafeInteger(config.max_entries_to_merge))
+    repo.mergeQueue.configuration = {
+      mergingStrategy: config.grouping_strategy,
+      maximumEntriesToBuild: config.max_entries_to_build,
+      maximumEntriesToMerge: config.max_entries_to_merge,
+      checkResponseTimeout: config.check_response_timeout_minutes * 60,
+    };
+  return repo;
 }
 export function coordinate(mode, env, api, writeOutput = appendFileSync) {
   const root = "repos/" + env.GITHUB_REPOSITORY;

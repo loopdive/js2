@@ -144,6 +144,7 @@ import {
   CARRIER,
   additionBuilder,
   chainBuilders,
+  type ChainBuilders,
   conversionBuilders,
   knownKinds,
   type AbortSite,
@@ -309,6 +310,49 @@ function expandInvocation(
 }
 
 /**
+ * The carrier value of `kind` an entry (a box to the dynamic value, (#7354 Fa) the function-value projection) builds
+ * from its raw `value`; a value of no kind refuses.
+ */
+const carrierEntry =
+  (
+    { intrinsic }: Pick<ChainBuilders, "intrinsic">,
+    types: ReadonlyMap<IrValueId, IrType>,
+    definitions: ReadonlyMap<IrValueId, IrInstr>,
+  ) =>
+  (instr: IrInstr, value: IrValueId, kind: ReturnType<typeof carrierKindOf>): IrInstr[] => {
+    switch (kind) {
+      case "boolean":
+        return [intrinsic(instr, "js.boolean.box", [value])];
+      // The Null partition has one value, the carrier's null reference.
+      case "null":
+        return [{ kind: "const", value: { kind: "null", ty: CARRIER }, result: instr.result, resultType: CARRIER }];
+      case "number":
+        return [intrinsic(instr, "js.number.box", [value])];
+      // (#7354 Str) A native string is its own carrier payload: the externref that wraps it; (#7354 O2) an ordinary
+      // object and (Fa) a function value's packed closure are one already, and (L0a) so is a carrier the realm answered.
+      case "string":
+      case "object":
+      case "function":
+      case "dynamic":
+        return [
+          {
+            kind: "coerce.to_externref",
+            value,
+            result: instr.result,
+            resultType: CARRIER,
+            ...(instr.site === undefined ? {} : { site: instr.site }),
+          },
+        ];
+      default:
+        return gap(
+          instr.kind === "call"
+            ? `${instr.target.name} of ${unadmittedValue(value, types, definitions)}, which is not a packed callable`
+            : "box of a non-primitive value",
+        );
+    }
+  };
+
+/**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's
  * registry: (#7354 Str2) ToString's literal arms are string allocation sites. (#7486) `abortSite` mints the id of each
  * run-time abort site, where the build records them.
@@ -396,43 +440,7 @@ export function legalizeDynamicValues(
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
   const { useCounts, sourceEntries, guardSourceEntries, indexOf } = valueUses(fn, definitions, program, boxedNumber);
   const typeofs = typeofComparisons(fn, useCounts);
-  /**
-   * The carrier value of `kind` an entry (a box to the dynamic value, (#7354 Fa) the function-value projection) builds
-   * from its raw `value`; a value of no kind refuses.
-   */
-  const intoCarrier = (instr: IrInstr, value: IrValueId, kind: ReturnType<typeof carrierKindOf>): IrInstr[] => {
-    switch (kind) {
-      case "boolean":
-        return [intrinsic(instr, "js.boolean.box", [value])];
-      // The Null partition has one value, the carrier's null reference.
-      case "null":
-        return [{ kind: "const", value: { kind: "null", ty: CARRIER }, result: instr.result, resultType: CARRIER }];
-      case "number":
-        return [intrinsic(instr, "js.number.box", [value])];
-      // (#7354 Str) A native string is its own carrier payload: the externref that wraps it; (#7354 O2) an ordinary
-      // object and (Fa) a function value's packed closure are one already, and (L0a) so is a carrier the realm answered.
-      case "string":
-      case "object":
-      case "function":
-      case "dynamic":
-        return [
-          {
-            kind: "coerce.to_externref",
-            value,
-            result: instr.result,
-            resultType: CARRIER,
-            ...(instr.site === undefined ? {} : { site: instr.site }),
-          },
-        ];
-      default:
-        return gap(
-          instr.kind === "call"
-            ? `${instr.target.name} of ${unadmittedValue(value, types, definitions)}, which is not a packed callable`
-            : "box of a non-primitive value",
-        );
-    }
-  };
-
+  const intoCarrier = carrierEntry(builders, types, definitions);
   const expand = (instr: IrInstr): readonly IrInstr[] => {
     switch (instr.kind) {
       case "closure.new": {
