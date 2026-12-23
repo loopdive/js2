@@ -22,16 +22,21 @@ function initializedRegion(list: ts.VariableDeclarationList): ts.Node | undefine
 /** B.3.2.3. The called Script may use ordinary block lowering only if eval creates no
  * var binding in its caller and every lexical name is read after its declaration. */
 export function hasOnlyLexicalEvalBindings(script: ParsedEvalScript): boolean {
-  const source = script.sourceFile;
+  return validBlockBindings(script.sourceFile, script.evalIsStrict, false);
+}
+
+/** A mixed eval has the same initialization and capture constraints as a lexical
+ * eval. Its eligible block functions also need the global publication proof. */
+export function validBlockBindings(source: ts.SourceFile, strict: boolean, allowVarCopies: boolean): boolean {
   const blocks = annexBBlockFunctions(source);
   if (
     !blocks.length ||
     blocks.some(
       ({ declaration, writesVar }) =>
-        writesVar ||
+        (writesVar && !allowVarCopies) ||
         declaration.asteriskToken ||
         ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async ||
-        (!script.evalIsStrict && evalBodyHasUseStrictDirective(declaration.body!.statements)),
+        (!strict && evalBodyHasUseStrictDirective(declaration.body!.statements)),
     )
   )
     return false;

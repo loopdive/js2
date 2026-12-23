@@ -14,7 +14,7 @@ const SLOW = 300_000;
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions(), freshRealmOut);
 
 describe("#8157 — the caller's native getters", () => {
-  it("are every catalog getter with a native algorithm but the species getters (not in this slice)", () => {
+  it("are every catalog getter with a native algorithm apart from the separately gated species getters", () => {
     const species = new Set(SPECIES_CONSTRUCTORS.map(speciesGetterId));
     const native = NATIVE_REALM_CATALOG.intrinsics
       .filter(({ callable }) => callable?.implementation === "native" && callable.initialName.startsWith("get "))
@@ -81,3 +81,21 @@ var out = d.call(Symbol("x")) + "|" + String(d.call(Symbol()));`,
     ],
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
+
+it(
+  "saved species getters return their exact this and ignore extra arguments",
+  async () =>
+    agreesWithNode(
+      `var constructors = [Array, ArrayBuffer, Map, Set, Promise, RegExp, Object.getPrototypeOf(Int8Array)];
+ var token = {};
+ var out = "";
+ for (var i = 0; i < constructors.length; ++i) {
+   var get = Object.getOwnPropertyDescriptor(constructors[i], Symbol.species).get;
+   out += (get.call(token, 17) === token) + ":" + (get.call(null) === null) + ":" + (get.call(42) === 42) + ";";
+ }`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  300000,
+);

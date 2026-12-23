@@ -312,6 +312,7 @@ function rewriteInstruction(instr: IrInstr, resolve: Resolve): IrInstr | null {
     case "vec.new_fixed":
       return { ...instr, elements: mapIds(instr.elements, resolve) };
     case "coerce.to_externref":
+    case "coerce.from_externref":
       return { ...instr, value: resolve(instr.value) };
     case "iter.new":
       return { ...instr, iterable: resolve(instr.iterable) };
@@ -437,7 +438,10 @@ function inlinedPrefix(instrs: readonly IrInstr[], inlined: ReadonlyMap<IrValueI
  * in the helper's own body (`native-object-access-requirements.ts`), as a RegExp literal requires its selector.
  */
 const rematerializes = (instr: IrInstr, inlined: ReadonlyMap<IrValueId, IrInstr>): boolean =>
-  instr.kind === "coerce.to_externref" && inlined.has(instr.value);
+  // A fused producer can call user code such as a property key's toString.
+  // Only conversions rooted in a constant can safely run again in another helper.
+  instr.kind === "coerce.to_externref" &&
+  (inlined.get(instr.value)?.kind === "string.const" || inlined.get(instr.value)?.kind === "const");
 
 function makeHelper(
   owner: IrFunction,
@@ -502,9 +506,10 @@ function makeHelper(
  * the state graph takes a decomposed instruction apart, so none of those is such a reader.
  *
  * Fusing moves an instruction past those between it and its reader, so each of them must be deferrable: it runs in
- * the reader's helper too (it is fused, or a string constant), or it has no observable effect (`effectsOf`) and a
- * value the frame holds, so that it keeps its own helper or plan entry and the moved instruction cannot be observed
- * crossing it. A suspension is never pure, so no fused instruction crosses one.
+ * the reader's helper too (it is fused, a string constant, or (#8348) a reference derived from its frame view), or
+ * it has no observable effect (`effectsOf`) and a value the frame holds, so that it keeps its own helper or plan
+ * entry and the moved instruction cannot be observed crossing it. A suspension is never pure, so no fused
+ * instruction crosses one.
  */
 function fuseInstructions(
   instrs: readonly IrInstr[],
@@ -528,7 +533,8 @@ function fuseInstructions(
       instr.resultType !== null &&
       isNativeFrameValue(instr.resultType) &&
       effectsArePure(effectsOf(instr))) ||
-    instr.kind === "string.const";
+    instr.kind === "string.const" ||
+    instr.kind === "coerce.from_externref";
   for (let index = instrs.length - 1; index >= 0; index--) {
     const { result, resultType } = instrs[index]!;
     const reading = result === null ? undefined : readers.get(result);
@@ -560,9 +566,15 @@ function closureRegions(fn: IrFunction) {
   function find(ops: readonly IrInstr[], fused: ReadonlySet<IrInstr>) {
     for (let i = 0; i < ops.length; i++) {
       const start = ops[i]!;
-      if (start.kind !== "closure.new" || start.result === null || fused.has(start)) continue;
+      // Computed method names are strings used only by the following closure's
+      // initialization. Keep the producer in the same helper, in source order.
+      const named = (start.kind === "call" || start.kind === "intrinsic") && start.resultType?.kind === "string";
+      const closure = named ? ops[i + 1] : start;
+      if (closure?.kind !== "closure.new" || closure.result === null || fused.has(closure) || fused.has(start))
+        continue;
       uses ??= countUses();
-      if ((uses.get(start.result) ?? 0) < 2) continue;
+      if ((uses.get(closure.result) ?? 0) < 2) continue;
+      if (named && (start.result === null || uses.get(start.result) !== 1)) continue;
       const pending = new Map<IrValueId, number>();
       for (let j = i; j < ops.length; j++) {
         const op = ops[j]!;
@@ -571,6 +583,8 @@ function closureRegions(fn: IrFunction) {
           op.kind !== "call" &&
           op.kind !== "const" &&
           op.kind !== "string.const" &&
+          op !== closure &&
+          !(named && op.kind === "string.concat") &&
           j !== i
         )
           break;
@@ -647,7 +661,8 @@ function helperEmitter(
         body.push(rewritten);
         return true;
       }
-      if (fused.has(sourceInstr) && rewritten.result !== null) {
+      // (#8348) A cell or closure derived from its frame-held view is derived again by each helper that reads it.
+      if ((fused.has(sourceInstr) || rewritten.kind === "coerce.from_externref") && rewritten.result !== null) {
         inlined.set(rewritten.result, rewritten);
         return true;
       }

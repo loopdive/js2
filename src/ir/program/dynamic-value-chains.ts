@@ -358,7 +358,7 @@ export function chainBuilders(
   };
   const { kindChain, splitKinds } = kindChains(false);
   const answeringProxies = kindChains(true);
-  /** (#7354 Str2) `typeof value`'s answer string into `result`; (#8039) a proxy's is "object". */
+  /** (#7354 Str2) `typeof value`'s answer string into `result`; the caller first follows proxies to their targets. */
   const typeofText = (instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] =>
     answeringProxies.kindChain(instr, value, result, (kind, r) => [text(TYPEOF_NAME[kind], r)]);
   return {
@@ -504,7 +504,7 @@ export function conversionBuilders(
   const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     if (namesUnheldSymbol(program.objects)) gap("ToPrimitive of an object in a program that names 'Symbol'");
     if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
-    return [sharedConversionCall(instr, toPrimitiveHelper(variant), value, result, CARRIER)];
+    return [sharedConversionCall(instr, toPrimitiveHelper(variant), [value], result, CARRIER)];
   };
   const toStringArm = (
     instr: IrInstr,
@@ -629,7 +629,7 @@ export function conversionBuilders(
           return convert(r);
         // Keep the program-wide abort id and diagnostic owner at the first conversion site.
         if (converted.includes("bigint")) builders.abortSite(BIGINT_ABORT.toNumber, true);
-        return [sharedConversionCall(instr, NUMBER_FALLBACK_HELPER, value, r, F64)];
+        return [sharedConversionCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)];
       };
       return [...anyKind(instr, primitives, value, cond), branch(cond, (r) => unbox(value, r), fallback, result, F64)];
     }

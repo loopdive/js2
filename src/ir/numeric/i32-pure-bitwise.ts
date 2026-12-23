@@ -27,22 +27,17 @@
  * ALWAYS int32-range by ECMA-262 spec regardless of ITS OWN operands) are
  * safe to obtain via `i32.trunc_sat_f64_s`, because a leaf's value is
  * independently proven bounded, not inferred from its parts. But `+`/`-`/
- * guarded-`*` COMPOSITIONS of pure operands are computed via genuine
+ * bounded-`*` COMPOSITIONS of pure operands are computed via genuine
  * NATIVE `i32.add`/`i32.sub`/`i32.mul` (added in `ir/nodes.ts`), which wrap
  * modulo 2^32 exactly like ToInt32 does — never via trunc_sat.
  *
- * `+`/`-` need no extra guard: f64 add/sub of two int32-range operands is
- * exact (|a±b| < 2^32 < 2^53), so wrapping the exact sum via native i32.add
- * is bit-identical to ToInt32(a+b) — mirrors legacy's own reasoning in
- * `src/codegen/binary-ops.ts`'s `isI32PureExpr`. `*` additionally requires
- * `isI32MulSafe` (at least one operand a "small" literal, |n| < 2^21) —
- * not for wrap correctness (native i32.mul always wraps exactly) but
- * because JS `*` itself computes in f64 first: for large operands the true
- * product can exceed 2^53 and round, so an exact native i32.mul could
- * diverge from what JS's (lossy) float64 multiply followed by ToInt32
- * would actually produce. The guard keeps native i32.mul aligned with what
- * JS itself computes. Same rationale, same bound, as legacy's own
- * `isI32MulSafe`.
+ * (#8485) Native i32 arithmetic is exact mod 2^32, but JS computes `+`, `-`
+ * and `*` in f64, which rounds past 2^53. So every intermediate result carries
+ * a bound on its magnitude (`exactArithmeticMagnitude`), and an expression in
+ * which one may pass 2^53 is not pure: `x * 31` is (2^36), `x * y` is not
+ * (2^62), nor is `x * 65599 * 65599` (2^63), although each of its factors is a
+ * small literal. Legacy's `isI32PureExpr` (`src/codegen/binary-ops.ts`) uses
+ * the same function.
  *
  * Deliberately excludes `>>>` results as a "safe unconditional leaf": its
  * value range is [0, 2^32), which does NOT fit signed `i32.trunc_sat_f64_s`
@@ -62,6 +57,13 @@
  * int32-range, hence a genuine bounded leaf in exactly the sense the header
  * above requires. Every OTHER call expression still returns false.
  */
+import {
+  identifierWritesOf,
+  isBindingSiteName,
+  isNonReferenceName,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
+import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { collectI32CoercedLocals } from "../analysis/i32-coerced-locals.js";
 import { detectI32LoopVar } from "../analysis/loop-shape.js";
@@ -88,27 +90,113 @@ const FUNCTION_SCOPE_KINDS = (node: ts.Node): boolean =>
  * (#8049) Minus every name of a local held in the dynamic carrier (`carrier`):
  * a read of it is the carrier, not an f64 a leaf narrows, whatever the proofs
  * say of its writes (a counter the body also stores a dynamic value into).
+ *
+ * (#8416) The consumers ask by name, so a name counts only where it means proven variables alone: every declaration of
+ * it in the function is one, every read of it is in the scope of one, no store changes a counter to anything but an
+ * int32 besides its loop's own step, and a local that copies another name counts only if that name does.
  */
 export function computeI32PureNames(
   fn: ts.FunctionLikeDeclaration,
   carrier: (declaration: ts.VariableDeclaration) => boolean = () => false,
 ): I32PureNames {
-  const names = new Set<string>(collectI32CoercedLocals(fn));
-  const carriers: string[] = [];
-  if (fn.body && ts.isBlock(fn.body)) {
-    const visit = (node: ts.Node): void => {
-      if (node !== fn && FUNCTION_SCOPE_KINDS(node)) return; // nested scope — independent
-      if (ts.isForStatement(node)) {
-        const info = detectI32LoopVar(node);
-        if (info) names.add(info.name);
+  if (!fn.body || !ts.isBlock(fn.body)) return new Set();
+  const coerced = collectI32CoercedLocals(fn);
+  const scopes = new Map<string, ts.Node[]>();
+  const proven = new Set<ts.Node>();
+  const steps = new Set<ts.Node>();
+  const refused = new Set<string>();
+  const copies: { readonly name: string; readonly source: string }[] = [];
+
+  const collect = (node: ts.Node): void => {
+    if (FUNCTION_SCOPE_KINDS(node)) return; // nested scope — independent
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      const loop = counterLoop(node);
+      const scope = loop ?? (coerced.has(node.name.text) ? coercedScope(node) : undefined);
+      if (scope && !carrier(node)) {
+        proven.add(node);
+        if (loop) steps.add(loop.incrementor!);
+        const { text } = node.name;
+        scopes.set(text, [...(scopes.get(text) ?? []), isHoisted(node) ? fn : scope]);
       }
-      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && carrier(node)) carriers.push(node.name.text);
-      forEachChild(node, visit);
-    };
-    forEachChild(fn.body, visit);
+    }
+    forEachChild(node, collect);
+  };
+  forEachChild(fn.body, collect);
+  if (scopes.size === 0) return new Set();
+
+  const check = (node: ts.Node, nested: boolean): void => {
+    const inNested = nested || FUNCTION_SCOPE_KINDS(node);
+    if (ts.isIdentifier(node) && !inNested) {
+      if (isBindingSiteName(node) ? !proven.has(node.parent) : !isNonReferenceName(node) && !isInScope(node))
+        refused.add(node.text);
+    }
+    if (ts.isVariableDeclaration(node) && proven.has(node)) copy(node.name as ts.Identifier, node.initializer);
+    else
+      for (const write of identifierWritesOf(node)) {
+        copy(write.target, write.kind === "value" ? write.expr : undefined);
+        // `collectI32CoercedLocals` has checked the stores into its own locals.
+        if (!coerced.has(write.target.text) && !steps.has(node) && !keepsInt32(node)) refused.add(write.target.text);
+      }
+    forEachChild(node, (child) => check(child, inNested));
+  };
+  const isInScope = (read: ts.Identifier): boolean =>
+    scopes.get(read.text)?.some((scope) => scope.pos <= read.pos && read.end <= scope.end) !== false;
+  const copy = ({ text: name }: ts.Identifier, value: ts.Expression | undefined): void => {
+    const source = value && copiedName(value);
+    if (source !== undefined) copies.push({ name, source });
+  };
+  for (const parameter of fn.parameters) check(parameter, false);
+  check(fn.body, false);
+
+  const names = new Set([...scopes.keys()].filter((name) => !refused.has(name)));
+  for (let size = -1; size !== names.size; ) {
+    size = names.size;
+    for (const { name, source } of copies) if (!names.has(source)) names.delete(name);
   }
-  for (const name of carriers) names.delete(name);
   return names;
+}
+
+/** The loop whose counter `declaration` is, if `detectI32LoopVar` accepts it. */
+function counterLoop({ parent: list }: ts.VariableDeclaration): ts.ForStatement | undefined {
+  const loop = list.parent;
+  return ts.isForStatement(loop) && loop.initializer === list && detectI32LoopVar(loop) !== null ? loop : undefined;
+}
+
+/** The block of a `let` or `const` statement: `collectI32CoercedLocals` answers for those only. */
+function coercedScope(declaration: ts.VariableDeclaration): ts.Node | undefined {
+  const statement = declaration.parent.parent;
+  return ts.isVariableStatement(statement) && !isHoisted(declaration) ? statement.parent : undefined;
+}
+
+function isHoisted({ parent: list }: ts.VariableDeclaration): boolean {
+  return ts.isVariableDeclarationList(list) && isVarDeclarationList(list);
+}
+
+/**
+ * The store leaves an int32 in a counter that stays inside int32: `++`, `--`, or an int32 literal assigned or added. A
+ * counter that leaves it wraps in its own i32 slot, whatever this answers.
+ */
+function keepsInt32(store: ts.Node): boolean {
+  if (ts.isPrefixUnaryExpression(store) || ts.isPostfixUnaryExpression(store)) return true;
+  if (!ts.isBinaryExpression(store)) return ts.isVariableDeclaration(store);
+  return (
+    COUNTER_STORES.has(store.operatorToken.kind) &&
+    ts.isNumericLiteral(peel(store.right)) &&
+    isI32PureExprIR(store.right, new Set())
+  );
+}
+
+const COUNTER_STORES: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.EqualsToken,
+  ts.SyntaxKind.PlusEqualsToken,
+  ts.SyntaxKind.MinusEqualsToken,
+]);
+
+/** The name whose value `value` is, perhaps after a unary operator. */
+function copiedName(value: ts.Expression): string | undefined {
+  const node = skipOuterExpressions(value);
+  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) return copiedName(node.operand);
+  return ts.isIdentifier(node) ? node.text : undefined;
 }
 
 function peel(e: ts.Expression): ts.Expression {
@@ -117,16 +205,22 @@ function peel(e: ts.Expression): ts.Expression {
   return inner;
 }
 
-/** Mirrors legacy binary-ops.ts's `isI32MulSafe`: at least one operand must be a small (|n| < 2^21) integer literal, so the true product stays exactly representable in f64 and native i32.mul agrees with JS's own float64 `*`. */
-export function isI32MulSafe(l: ts.Expression, r: ts.Expression): boolean {
-  return isSmallIntLiteral(l) || isSmallIntLiteral(r);
-}
+/** Bound on |value| of a ToInt32 result, and of a ToUint32 result (`>>>`). */
+export const INT32_MAGNITUDE = 2 ** 31;
+export const UINT32_MAGNITUDE = 2 ** 32;
 
-function isSmallIntLiteral(e: ts.Expression): boolean {
-  const inner = peel(e);
-  if (!ts.isNumericLiteral(inner)) return false;
-  const n = Number(inner.text.replace(/_/g, ""));
-  return Number.isInteger(n) && Math.abs(n) < 1 << 21;
+/**
+ * (#8485) Bound on |left `op` right| for `+`, `-` and `*` of two integers with
+ * the given bounds, or Infinity when the result may pass 2^53. Up to there the
+ * f64 result is the exact integer, so native i32 arithmetic (exact mod 2^32)
+ * equals ToInt32 of it. Past it JS rounds and the two part: every intermediate
+ * result needs this bound, not only the outermost one. Infinity marks an
+ * operand that is not i32-computable at all, and stays Infinity.
+ */
+export function exactArithmeticMagnitude(op: ts.SyntaxKind, left: number, right: number): number {
+  const isSum = op === ts.SyntaxKind.PlusToken || op === ts.SyntaxKind.MinusToken;
+  const bound = isSum ? left + right : op === ts.SyntaxKind.AsteriskToken ? left * right : Infinity;
+  return bound <= 2 ** 53 ? bound : Infinity;
 }
 
 function isBitwiseOpKind(k: ts.SyntaxKind): boolean {
@@ -158,36 +252,34 @@ function isSignedBoundedBitwiseOpKind(k: ts.SyntaxKind): boolean {
  * comment for the wrap-vs-saturate soundness argument.
  */
 export function isI32PureExprIR(e: ts.Expression, names: I32PureNames, charReads?: ProvenCharReads): boolean {
+  return i32PureMagnitude(e, names, charReads) < Infinity;
+}
+
+/** Bound on |value| of an i32-pure expression (every step of it exact in f64), Infinity for any other one. */
+function i32PureMagnitude(e: ts.Expression, names: I32PureNames, charReads?: ProvenCharReads): number {
   const inner = peel(e);
-  if (ts.isIdentifier(inner)) return names.has(inner.text);
+  if (ts.isIdentifier(inner)) return names.has(inner.text) ? INT32_MAGNITUDE : Infinity;
   if (ts.isNumericLiteral(inner)) {
     const n = Number(inner.text.replace(/_/g, ""));
-    return Number.isInteger(n) && n >= -2147483648 && n <= 2147483647;
+    return Number.isInteger(n) && n >= -2147483648 && n <= 2147483647 ? Math.abs(n) : Infinity;
   }
   // (#3931) The ONE admitted call leaf: a proven-in-bounds `recv.charCodeAt(i)`
   // inside a canonical char-read loop. Its value is a u16 code unit — bounded
   // independently of anything else in the expression — and the proof makes the
   // NaN arm unreachable, so it is a leaf in the strict sense this module means.
-  if (ts.isCallExpression(inner)) return matchProvenCharRead(inner, charReads) !== null;
-  if (!ts.isBinaryExpression(inner)) return false;
+  if (ts.isCallExpression(inner)) return matchProvenCharRead(inner, charReads) !== null ? 0xffff : Infinity;
+  if (!ts.isBinaryExpression(inner)) return Infinity;
   const k = inner.operatorToken.kind;
   // A nested bitwise/shift (non-`>>>`) sub-expression's OWN result is
   // ALWAYS int32-range by ECMA-262 spec, independent of its own operands —
   // its correct computation is independently handled (unchanged) by the
   // existing bitwise lowering, so no recursion into ITS operands is needed
   // here to establish that ITS result is a safe leaf.
-  if (isSignedBoundedBitwiseOpKind(k)) return true;
-  if (k === ts.SyntaxKind.PlusToken || k === ts.SyntaxKind.MinusToken) {
-    return isI32PureExprIR(inner.left, names, charReads) && isI32PureExprIR(inner.right, names, charReads);
-  }
-  if (k === ts.SyntaxKind.AsteriskToken) {
-    return (
-      isI32PureExprIR(inner.left, names, charReads) &&
-      isI32PureExprIR(inner.right, names, charReads) &&
-      isI32MulSafe(inner.left, inner.right)
-    );
-  }
-  return false;
+  if (isSignedBoundedBitwiseOpKind(k)) return INT32_MAGNITUDE;
+  const left = i32PureMagnitude(inner.left, names, charReads);
+  return left === Infinity
+    ? Infinity
+    : exactArithmeticMagnitude(k, left, i32PureMagnitude(inner.right, names, charReads));
 }
 
 /** The six bitwise/shift operator token kinds the outer fast-path gate applies to (including `>>>` — the OUTER op's own result-type handling is unchanged/unaffected by this module). */
