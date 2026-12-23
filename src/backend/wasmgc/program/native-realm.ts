@@ -387,9 +387,7 @@ function beginRealm(
           ? "object-prototype-method"
           : "native";
     const supported =
-      index < catalog.bootstrap.length
-        ? behavior === "function-prototype" || behavior === "throw-type-error"
-        : call !== undefined && (behavior === "native" || call.implementation === "native");
+      index >= catalog.bootstrap.length || behavior === "function-prototype" || behavior === "throw-type-error";
     if (!row || !call || !supported) fail("catalog row lacks its supported canonical behavior");
     const entry = behavior as NativeBuiltinFunctionBehavior;
     const properties = familyProperties(row, entryOf, seedsAccessors(row, requirements.description));
@@ -426,7 +424,7 @@ function beginRealm(
     {
       ...builtinRows,
       ...(uses("js.object.own-names") ? { completeOwnNames: true as const } : {}),
-      ...(uses("js.object.set-integrity", "js.object.test-integrity", "js.object.own-keys")
+      ...(uses("js.object.set-integrity", "js.object.test-integrity", "js.object.own-symbols", "js.object.own-keys")
         ? { completeOwnKeys: true as const }
         : {}),
       ...(uses("js.object.prevent-extensions", "js.object.set-integrity")
