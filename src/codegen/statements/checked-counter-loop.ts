@@ -61,7 +61,7 @@ function kindOfName(ctx: CodegenContext, fctx: FunctionContext, { text }: ts.Ide
   if (type?.kind === "f64") return "number";
   if (type?.kind === "i32") return "scalar";
   if (type?.kind !== "ref" && type?.kind !== "ref_null") return undefined;
-  if (type.typeIdx === ctx.anyStrTypeIdx || type.typeIdx === ctx.nativeStrTypeIdx) return "string";
+  if (type.typeIdx === ctx.anyStrTypeIdx || type.typeIdx === ctx.nativeStrTypeIdx) return "short";
   const elements = ctx.mod.types[getArrTypeIdxFromVec(ctx, type.typeIdx)];
   return elements?.kind === "array" && NUMBERS.has(elements.element.kind) ? "numbers" : undefined;
 }
