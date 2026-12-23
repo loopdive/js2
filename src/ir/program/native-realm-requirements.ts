@@ -725,9 +725,10 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
  */
 function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): ReadonlySet<string> {
   const named = new Set(uses.map(intrinsicOf).filter((id): id is string => id !== undefined));
-  // A presence test of a conversion method needs the root's own property, also where nothing reads its value.
+  // A presence test of a conversion method needs the root's own property, also where nothing reads its value. Its proof
+  // of absence tells it from the `js.object.has` ToPrimitive makes itself.
   for (const { feature, constantKey } of uses) {
-    const method = feature === "js.object.has" ? objectPrototypeConversion(constantKey ?? "") : undefined;
+    const method = feature === "js.object.unheld" ? objectPrototypeConversion(constantKey ?? "") : undefined;
     if (method !== undefined) named.add(OBJECT_PROTOTYPE_ID).add(objectPrototypeMethodId(method));
   }
   const used = HELD_FAMILIES.filter(
