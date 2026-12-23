@@ -213,6 +213,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Math.min%",
       "%Math.pow%",
       "%Math.atan2%",
+      // (#8359) Math.sumPrecise
+      "%Math.sumPrecise%",
       "%console.log%",
       "%console.warn%",
       "%console.error%",
