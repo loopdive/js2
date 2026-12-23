@@ -326,6 +326,8 @@ const foldedTagNameTest =
 
 /** (#8651) The descriptor reads of `Object`: of one key, or of every own key. */
 const isDescriptorRead = (name: string | undefined): boolean => name === DESCRIPTOR_READ || name === DESCRIPTORS_READ;
+/** (#8725) The Object.prototype methods that answer an accessor's getter or setter itself. */
+const LOOKUP_METHODS = ["__lookupGetter__", "__lookupSetter__"];
 
 /** (#8370, #8507, #8651) The statics of `Object` that walk a list of own keys without answering it. */
 const OWN_KEY_WALKS: ReadonlySet<string | undefined> = new Set(["assign", "entries", DESCRIPTORS_READ, "values"]);
@@ -654,7 +656,11 @@ export function programObjects(
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(argumentLists ? { argumentLists: true as const } : {}),
     ...(listsOwnKeys ? { listsOwnKeys: true as const } : {}),
-    ...(readsDescriptors || [...heldStatics].some(isDescriptorRead) ? { readsDescriptors: true as const } : {}),
+    ...(readsDescriptors ||
+    [...heldStatics].some(isDescriptorRead) ||
+    LOOKUP_METHODS.some((m) => prototypeMethodNames.has(m))
+      ? { readsDescriptors: true as const }
+      : {}),
     ...(namesSymbol ? { regexpSymbolMethods: regexpSymbolMethods(sourceFiles) } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),

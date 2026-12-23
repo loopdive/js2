@@ -133,15 +133,6 @@ export function callbackCallWithList(
   });
 }
 
-/** `whole` where `callee` is callable (IsCallable, §7.2.3), else the TypeError `message`. */
-export const requireCallable =
-  (b: ObjectStaticBuilders, instr: IrInstr, callee: IrValueId, message: string, whole: Arm): Arm =>
-  (r) => {
-    const callable = b.holds(instr, callee, ["function"]);
-    const invalid: Arm = (s) => typeErrorAnswer(b, instr, message, s);
-    return [...callable.instrs, b.branch(callable.cond, whole, invalid, r, CARRIER)];
-  };
-
 /** The operand `value` of a built-in's call, or `undefined` where the call passes none. */
 export function operand(b: Pick<ChainBuilders, "fresh" | "intrinsic">, instr: IrInstr, value: IrValueId | undefined) {
   if (value !== undefined) return { value, instrs: [] };
@@ -251,13 +242,21 @@ export function dataObject(
   result: IrValueId,
   create: "js.object.create-default" | "js.object.create-null" = "js.object.create-default",
 ): IrInstr[] {
+  return [realmCall(create, [], result), ...createDataProperties(b, result, properties)];
+}
+
+/** CreateDataProperty(`object`, name, value) for each of `properties` in order. */
+export function createDataProperties(
+  b: Pick<ChainBuilders, "fresh" | "text">,
+  object: IrValueId,
+  properties: readonly (readonly [name: string, value: IrValueId])[],
+): IrInstr[] {
   const word = b.fresh();
   return [
-    realmCall(create, [], result),
     numberConst(FULL_DATA_DESCRIPTOR, word),
     ...properties.flatMap(([name, value]) => {
       const { key, instrs } = namedKey(b, name);
-      return [...instrs, realmCall("js.object.define-data", [result, key, value, word])];
+      return [...instrs, realmCall("js.object.define-data", [object, key, value, word])];
     }),
   ];
 }

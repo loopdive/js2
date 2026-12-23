@@ -87,10 +87,11 @@ import {
 } from "./source-dynamic-provenance.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
-import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
+import { isTopLevelStatementDeclaration, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { isNonReferenceName, storesRightOperand, stripParens } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
+import { valuelessGlobalVars } from "../realm/valueless-global-vars.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { isClassMemberDeclaration, isMemberClosure } from "../classes/class-values.js";
 import {
@@ -407,6 +408,10 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
   readonly sharedFunctionOwner?: IrUnitId;
   readonly evalGlobalNames: ReadonlySet<string>;
   readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
+  /** (#7672) The entry's `var`s that repeat a global of the realm (`valuelessGlobalVars`). */
+  readonly repeatedGlobals: RepeatedGlobals;
+  /** Whether the binding of `node` is a property of the global object, so it has no storage of its own. */
+  readonly declaresGlobalProperty: (node: ts.Node) => boolean;
   /** An implementation is needed only if a retained lowered function actually called it. */
   readonly propertyReadBase?: (functions: readonly IrFunction[]) => IrFunction | undefined;
   /** (#7354 F1b, #7840) The top-level declarations read as values (`function-declaration-values.ts`). */
@@ -618,11 +623,29 @@ export function programDynamicContracts(
       )
     : [];
   const blockFunctions = functionObjects ? scriptBlockFunctions(startupSources) : [];
-  const globals: RealmGlobals = {
-    isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
-    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
-  };
   const sourceGoal = planSourceGoal(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
+  // Every verified global eval text executes against the entry's global object. Only the
+  // startup Script instantiates its properties; eval's own function activations stay separate.
+  const globalEvalSources = new Set(literalCode.evalCalls.values());
+  const literalFunctions = new Set(literalCode.functionSites.values());
+  const entry = startupSources[0];
+  const isScript = entry !== undefined && sourceGoal(entry) === "script";
+  const scriptReceiverWrites =
+    isScript &&
+    !globalEvalSources.size &&
+    !literalCode.isolatedEvalOwners?.size &&
+    sourceFiles.every((source) => source === entry || literalFunctions.has(source));
+  const onlyEntryAndGlobalEval =
+    !literalCode.isolatedEvalOwners?.size &&
+    sourceFiles.every((source) => source === startupSources[0] || globalEvalSources.has(source));
+  const ownsGlobalObject =
+    nativeDynamicLane(policy) && startupSources.length === 1 && (onlyEntryAndGlobalEval || scriptReceiverWrites);
+  const repeatedGlobals: RepeatedGlobals =
+    ownsGlobalObject && isScript ? valuelessGlobalVars(entry, sourceFiles) : new Map();
+  const globals: RealmGlobals = {
+    isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles, repeatedGlobals),
+    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles, repeatedGlobals),
+  };
   let isolated: boolean | undefined;
   const isolatedSymbolBinding = (node: ts.Identifier): boolean =>
     functionObjects &&
@@ -630,36 +653,22 @@ export function programDynamicContracts(
     globals.isPristineGlobal(node) &&
     (isolated ??= programIsolatesSymbol(checker, sourceFiles, sourceGoal));
   const topLevelThis = planTopLevelThis(sourceGoal);
-  // Every verified global eval text executes against the entry's global object. Only the
-  // startup Script instantiates its properties; eval's own function activations stay separate.
-  const globalEvalSources = new Set(literalCode.evalCalls.values());
-  const literalFunctions = new Set(literalCode.functionSites.values());
-  const entry = startupSources[0];
-  const scriptReceiverWrites =
-    entry !== undefined &&
-    sourceGoal(entry) === "script" &&
-    !globalEvalSources.size &&
-    !literalCode.isolatedEvalOwners?.size &&
-    sourceFiles.every((source) => source === entry || literalFunctions.has(source));
-  const onlyEntryAndGlobalEval =
-    !literalCode.isolatedEvalOwners?.size &&
-    sourceFiles.every((source) => source === startupSources[0] || globalEvalSources.has(source));
   const evalGlobalNames = new Set(
     [...(literalCode.publishingEvalSources?.values() ?? [])].flatMap((names) => [...names]),
   );
-  const propertyVars =
-    nativeDynamicLane(policy) && startupSources.length === 1 && (onlyEntryAndGlobalEval || scriptReceiverWrites)
-      ? scriptVarProperties(
-          checker,
-          startupSources[0]!,
-          sourceFiles,
-          (node) => topLevelThis(node) === "script",
-          globals,
-          scriptReceiverWrites,
-          sourceGoal(startupSources[0]!) === "script",
-          evalGlobalNames,
-        )
-      : undefined;
+  const propertyVars = ownsGlobalObject
+    ? scriptVarProperties(
+        checker,
+        startupSources[0]!,
+        sourceFiles,
+        (node) => topLevelThis(node) === "script",
+        globals,
+        scriptReceiverWrites,
+        isScript,
+        evalGlobalNames,
+        repeatedGlobals,
+      )
+    : undefined;
   const source = programObjects(
     sourceFiles,
     // (#8093) A `*default*` home holds an expression's value, no function object of the program's.
@@ -754,7 +763,10 @@ export function programDynamicContracts(
     ...provenance,
     sharedFunctionOwner,
     evalGlobalNames,
+    bindingHomes: { ...provenance.bindingHomes, repeatedGlobals },
     scriptVarProperties: propertyVars,
+    repeatedGlobals,
+    declaresGlobalProperty: (node) => propertyVars?.owns(node) === true || repeatedGlobals.has(node),
     declarationValues,
     blockFunctions,
     codeStrictness,
@@ -827,8 +839,9 @@ export function programDynamicContracts(
               : undefined,
         }
       : {}),
-    legalize: (roots, functions, owners, converts) =>
-      legalizeSourceDynamicValues(
+    legalize: (roots, functions, owners, converts) => {
+      if (nativeDynamicLane(policy) && !("kind" in roots)) refuseScriptVarOfRealmGlobal(sourceFiles, repeatedGlobals);
+      return legalizeSourceDynamicValues(
         checker,
         policy,
         roots,
@@ -846,7 +859,8 @@ export function programDynamicContracts(
         },
         owners,
         converts,
-      ),
+      );
+    },
     legalizeDerived: (fn, owners) => {
       const retargeted = retargetNumberToString(fn);
       const legalized = legalizeOwnDynamicValues(retargeted, allocations, legalizationProgram(), owners);
@@ -1164,6 +1178,21 @@ function landsInCarrier(
   return parameter !== undefined && sourceDynamicParameter(checker, policy, callee, parameter)?.kind === "dynamic";
 }
 
+/** (#7354 G1) The script's top level owns its `var`s: a bare one of a global the realm serves refuses by name. */
+function refuseScriptVarOfRealmGlobal(sourceFiles: readonly ts.SourceFile[], repeated: RepeatedGlobals): void {
+  const aliasing = scriptVarOfRealmGlobal(sourceFiles, repeated);
+  if (!aliasing) return;
+  const name = aliasing.name.getText();
+  throw ownRefusal(
+    new IrUnsupportedError(
+      "type-resolution-unsupported",
+      "build",
+      `script var '${name}' binds the global's existing ${name}, which this path does not read through it`,
+    ),
+    aliasing,
+  );
+}
+
 /**
  * (#7354 D1) On the native dynamic lane every function lowered from `declaration` is legalized to the
  * intrinsic/externref form; an operation without a Prepared intrinsic is a named refusal, and a function without a
@@ -1192,17 +1221,6 @@ function legalizeSourceDynamicValues(
 ): readonly IrFunction[] {
   const roots = "kind" in declaration ? [declaration] : declaration;
   if (!nativeDynamicLane(policy)) return functions;
-  // (#7354 G1) The script's top level owns its `var`s: a bare one of a global the realm serves refuses by name.
-  const aliasing = "kind" in declaration ? undefined : scriptVarOfRealmGlobal(sourceFiles);
-  if (aliasing)
-    throw ownRefusal(
-      new IrUnsupportedError(
-        "type-resolution-unsupported",
-        "build",
-        `script var '${aliasing.name.getText()}' binds the global's existing ${aliasing.name.getText()}, which this path does not read through it`,
-      ),
-      aliasing,
-    );
   // (#7354 Str2) Number::toString has one binding on this lane, typed or dynamic (number-to-string-target.ts).
   const retargeted = functions.map(retargetNumberToString);
   const legalized = retargeted.map((fn) => legalizeOwnDynamicValues(fn, allocations, program, owners));

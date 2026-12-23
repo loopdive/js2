@@ -25,7 +25,7 @@ import {
   toPropertyKey,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
-import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { VALUE, slotValue, writeSlot } from "./dynamic-index-loop.js";
 import {
   computedMemberAccess,
   type MemberAccessBuilders,
@@ -147,19 +147,6 @@ interface ForwardingWalk {
   readonly instrs: IrInstr[];
   readonly reached: IrValueId;
   readonly found: number;
-}
-
-/** A read of a slot into a value of known kinds. */
-interface SlotValue {
-  readonly value: IrValueId;
-  readonly read: IrInstr;
-}
-
-/** A read of the slot `slot` into a fresh value of `kinds`. */
-function slotValue(b: ObjectStaticBuilders, slot: number, kinds: readonly CarrierKind[]): SlotValue {
-  const value = b.fresh();
-  b.kinds.learn(value, kinds);
-  return { value, read: readSlot(slot, value, CARRIER) };
 }
 
 /**

@@ -24,7 +24,7 @@ import {
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
+import { requireCallable, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { forEachIterated } from "./dynamic-for-of.js";
 import { forEachEntry } from "./dynamic-iterated-objects.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
@@ -35,7 +35,6 @@ import {
   getNamed,
   operand,
   realmCall,
-  requireCallable,
   requiresNew,
   typeErrorAnswer,
   type RealmConstruction,
@@ -148,8 +147,17 @@ function requireKey(
   return [...held.instrs, b.branch(held.cond, whole, invalid, result, CARRIER)];
 }
 
-/** What a collection's method throws for a callback that is none. */
-const NO_CALLBACK = "The collection's callback is not a function";
+/** The operand `callback` evaluated, then `whole` where it is callable, else a TypeError. */
+const requireCallback = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  callback: ReturnType<typeof operand>,
+  whole: Arm,
+  result: IrValueId,
+): IrInstr[] => [
+  ...callback.instrs,
+  ...requireCallable(b, instr, callback.value, "The collection's callback is not a function", whole, result),
+];
 
 const has: Algorithm = (b, _collection, operands, result) => {
   const entry = lookup(b, operands);
@@ -226,8 +234,7 @@ const upsert =
       b.branch(entry.present, entryPart(b, receiver, entry.index, "value"), insert, r, CARRIER),
     ];
     const keyed: Arm = (r) => [...entry.instrs, ...requireKey(b, instr, collection, entry.key, found, r)];
-    const whole = computed ? requireCallable(b, instr, second.value, NO_CALLBACK, keyed) : keyed;
-    return [...second.instrs, ...whole(result)];
+    return computed ? requireCallback(b, instr, second, keyed, result) : [...second.instrs, ...keyed(result)];
   };
 
 const clear: Algorithm = (b, _collection, { instr, receiver }, result) => [
@@ -276,7 +283,7 @@ const forEach: Algorithm = (b, collection, { instr, receiver, args }, result) =>
       b.intrinsic(instr, "js.value.undefined", [], r),
     ];
   };
-  return [...callback.instrs, ...requireCallable(b, instr, callback.value, NO_CALLBACK, visit)(result)];
+  return requireCallback(b, instr, callback, visit, result);
 };
 
 /**
