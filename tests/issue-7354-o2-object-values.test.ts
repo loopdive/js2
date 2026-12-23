@@ -196,6 +196,7 @@ describe("#7354 O2 — what a program's source allows its objects", () => {
       realmFamilies: new Set(),
       wrappers: new Set(),
       createsFromPrototype: false,
+      setsPrototypeOf: false,
       deletes: false,
       methodValues: new Set(),
       prototypeMethodNames: new Set(),

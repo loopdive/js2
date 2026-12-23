@@ -100,6 +100,9 @@ Refused by name ("RegExp pattern outside the run-time compiler"), at run time on
 Script_Extensions and the other binary properties, any `\p` under `i`, `\q{…}` and the properties of strings, a
 backreference under `u` with `i`, the folding of a non-ASCII class, repeats over 1000.
 
+The branch holds main b3cc71b150; on it the 114 files of `escape`, `match-indices`, `named-groups` and
+`prototype/unicodeSets` answer as in the table.
+
 Follow-up: link the tables of those properties only where the program's text holds `p{`; and once the PRs on the RegExp
 methods have landed, remove the `NO_EXEC_RESULT` guards of `dynamic-regexp-test.ts` and `dynamic-string-replace.ts`,
 which no RegExp reaches any more.
