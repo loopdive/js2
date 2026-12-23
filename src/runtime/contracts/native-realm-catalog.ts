@@ -9,7 +9,7 @@ import {
 } from "../../shared/contracts/keyed-collections.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
-import { MATH_METHOD_LENGTHS, MATH_SUM_PRECISE } from "../../shared/contracts/math-methods.js";
+import { MATH_METHOD_LENGTHS, MATH_SUM_PRECISE, REALM_MATH_ALGORITHMS } from "../../shared/contracts/math-methods.js";
 import {
   NATIVE_PROMISE_METHODS,
   NATIVE_PROMISE_STATICS,
@@ -261,6 +261,7 @@ export interface UnheldKeys<Key = string, HeldObject = string> {
 }
 export { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
+export const STRING_RAW = "raw" as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
 export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
@@ -465,7 +466,7 @@ const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Number: NUMBER_PREDICATES,
   Object: NATIVE_OBJECT_STATICS,
-  String: [STRING_FROM_CHAR_CODE],
+  String: [STRING_FROM_CHAR_CODE, STRING_RAW],
   "Function.prototype": NATIVE_PROTOTYPE_METHODS["Function.prototype"],
   "Object.prototype": [...NATIVE_OBJECT_PROTOTYPE_METHODS, ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS],
   "Error.prototype": ["toString"],
@@ -536,6 +537,7 @@ const regexpMethods: readonly Method[] = [
   ["toString", 0, ["ToString"]],
 ];
 
+export const STRING_RAW_ID = realmMethodId("String", STRING_RAW);
 export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
 /** The catalog id of the intrinsic the global `name` names (`%Math%`). */
 export const intrinsicId = (name: string) => `%${name}%`;
@@ -577,7 +579,6 @@ interface PlainObject {
 export const MATH_ID = intrinsicId("Math");
 const MATH_CONSTANTS = ["E", "LN10", "LN2", "LOG10E", "LOG2E", "PI", "SQRT1_2", "SQRT2"] as const;
 const mathInitialKeys = Object.freeze([...Object.keys(MATH_METHOD_LENGTHS), ...MATH_CONSTANTS]);
-export const REALM_MATH_ALGORITHMS = ["pow", ...MATH_EXTREMA_NAMES] as const;
 export const initialObjectStringKeys = (id: string): readonly string[] | undefined =>
   MODELLED_ROWS.get(id)?.initialStringKeys;
 /** (#8138) Whether the catalog row `id` lists every own key of its object (`NativeRealmIntrinsic.listsEveryOwnKey`). */
@@ -594,7 +595,7 @@ const MATH: PlainObject = {
   methods: Object.entries(MATH_METHOD_LENGTHS).map(
     ([name, length]): Method => [name, length, mathRequires[name] ?? ["ToNumber"]],
   ),
-  nativeMethods: [...REALM_MATH_ALGORITHMS, "atan2", "trunc", MATH_SUM_PRECISE],
+  nativeMethods: [...REALM_MATH_ALGORITHMS, MATH_SUM_PRECISE],
   tagged: true,
   constants: MATH_CONSTANTS.map((name) => data(name, { kind: "number", value: Math[name] }, false, false)),
   initialStringKeys: mathInitialKeys,
@@ -799,7 +800,7 @@ const WRAPPER_MEMBERS: Readonly<
     statics: [
       [STRING_FROM_CHAR_CODE, 1, ["ToUint16"]],
       ["fromCodePoint", 1, ["ToNumber", "IsIntegralNumber", "UTF16EncodeCodePoint"]],
-      ["raw", 1, ["ToObject", "LengthOfArrayLike", "ToString"]],
+      [STRING_RAW, 1, ["ToObject", "LengthOfArrayLike", "ToString"]],
     ],
     methods: [
       ["at", 1, ["RequireObjectCoercible", "ToString", "ToIntegerOrInfinity"]],
@@ -965,7 +966,8 @@ const originalValueIntrinsics: readonly string[] = [
   DATE_PROTOTYPE_ID,
   ...DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
   MATH_ID,
-  ...REALM_MATH_ALGORITHMS.map((name) => realmMethodId("Math", name)),
+  // (#7557) The first Math methods the realm called natively keep their selectors; the other members follow, appended.
+  ...(["pow", ...MATH_EXTREMA_NAMES] as const).map((name) => realmMethodId("Math", name)),
   DATE_NOW_ID,
   DATE_UTC_ID,
   STRING_FROM_CHAR_CODE_ID,
@@ -1048,7 +1050,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     "length",
     "name",
     ...modelled.map((property) => property.key.value),
-    ...(name === "String" ? [STRING_FROM_CHAR_CODE] : []),
+    ...(name === "String" ? [STRING_FROM_CHAR_CODE, STRING_RAW] : []),
     ...(name === "Number" ? NUMBER_PREDICATES : []),
     "prototype",
   ];
@@ -1920,6 +1922,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8686) Appended, so no earlier selector moves.
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
+  // (#8215) Appended, so no earlier selector moves.
+  STRING_RAW_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

@@ -153,8 +153,8 @@ import {
   tryLowerRealmStaticCall,
 } from "./realm/realm-static-call.js";
 import type { RealmStringFunctionName } from "../shared/contracts/realm-string-functions.js";
-import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee, mathParameters } from "./realm/math-method-table.js";
-import { realmAnswersMathCall } from "../shared/contracts/math-methods.js";
+import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee } from "./realm/math-method-table.js";
+import { mathParameters, realmAnswersMathCall } from "../shared/contracts/math-methods.js";
 import { lowerPreparedArrayLiteral } from "./arrays/prepared-array-literal.js";
 import { referencesNamed } from "./dynamic/dynamic-home-uses.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/contracts/dynamic-for-of-helper.js";

@@ -2446,6 +2446,22 @@
       "nextBoundary": "Frontend lowering of an element of a function's own arguments object (literal and run-time keys) over arguments-object.ts's entry frame; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/functions/prepared-lane.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "The front end's questions about the Prepared lane, over the resolver's answer and an IR type; a leaf that is clean once the active ir-core layer lists it."
+    },
+    {
+      "path": "src/ir/functions/spread-arguments.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Frontend evaluation of an argument list with a spread (AST in, IR builder out) over the iteration helpers of src/ir/dynamic/; moves with from-ast's frontend half."
+    },
+    {
       "path": "src/ir/functions/function-declaration-values.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2958,6 +2974,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-json-parse.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-math-random.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -13769,6 +13790,14 @@
       "nextBoundary": "Move the private caller and binding proofs to the frontend when the Prepared source inventory is separated from IR core."
     },
     {
+      "path": "src/ir/eval/local-eval-var.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8313",
+      "nextBoundary": "Move the direct eval caller binding proof with literal eval admission into the frontend."
+    },
+    {
       "path": "src/ir/eval/literal-dynamic-code.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -19374,6 +19403,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-string-raw.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-string-split.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19787,6 +19821,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/date-iso-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-realm-arrays.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -20049,6 +20088,11 @@
       "path": "src/ir/runtime/number-remainder-callables.ts",
       "state": "clean",
       "layer": "ir-runtime"
+    },
+    {
+      "path": "src/wasm/physical/math-random.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
     },
     {
       "path": "src/wasm/physical/number-remainder.ts",
@@ -20594,6 +20638,21 @@
     },
     {
       "path": "src/ir/program/dynamic-proxy.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-proxy-own-keys.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/proxy-key-lists.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/proxy-target-checks.ts",
       "state": "clean",
       "layer": "ir-program"
     },

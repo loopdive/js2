@@ -272,6 +272,19 @@ export function getNamed(
   return { key, instrs, get: realmCall("js.object.get", [object, key, object], result) };
 }
 
+/** The Boolean ToBoolean(Get(`descriptor`, `field`)) of a descriptor object into `result`. */
+export function flag(
+  b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic">,
+  instr: IrInstr,
+  descriptor: IrValueId,
+  field: string,
+  result: IrValueId,
+): IrInstr[] {
+  const value = b.fresh();
+  const read = getNamed(b, descriptor, field, value);
+  return [...read.instrs, read.get, b.intrinsic(instr, "js.value.to_boolean", [value], result)];
+}
+
 const INTRINSIC_HELPER_PREFIX = "__ir_realm_intrinsic:";
 /**
  * (#7354 G1) The front end's helper symbol for a read of the realm's built-in function object `id` (an identifier
@@ -342,6 +355,11 @@ export const EVALUATED_KEY_HELPER = "__ir_evaluated_key";
 export const CLASS_HERITAGE_HELPER = "__ir_class_heritage";
 export const SUPER_CONSTRUCT_HELPER = "__ir_super_construct";
 export const DERIVED_RESULT_HELPER = "__ir_derived_result";
+/**
+ * (#8337) The front end's helper symbol of `new F(…)` with a spread argument (`function-object-lowering.ts`): F's
+ * [[Construct]] over the Array of the collected arguments (`dynamic-reflect.ts`).
+ */
+export const CONSTRUCT_SPREAD_HELPER = "__ir_construct_spread";
 /**
  * (#8383) The front end's helper symbol of a rest parameter's value (`arguments-object.ts`): a new Array of an
  * argument vector's arguments from an index on (`dynamic-array-like.ts`).
