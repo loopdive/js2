@@ -28,7 +28,7 @@ import {
 import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import { computedReadKey } from "../realm/realm-member-writes.js";
-import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
+import { isGlobalFunctionValueSite, readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import {
   holdsRegExpExec,
   namesUnheldSymbol,
@@ -65,6 +65,7 @@ import {
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/intrinsic-prototype-writes.js";
 import {
+  GLOBAL_FUNCTION_IDS,
   OBJECT_STATIC_NAMES,
   isNativeNumberDecimalFormatMethod,
   isStringHtmlMethod,
@@ -400,6 +401,14 @@ export function programObjects(
       ts.isPropertyAccessExpression(node) &&
       NATIVE_STRING_METHOD_NAMES.has(node.name.text) &&
       !namesOwnKey(node.name, declaresMember);
+    // A live global function value needs the function carrier even when no constructor is named.
+    if (
+      ts.isIdentifier(node) &&
+      isGlobalFunctionValueSite(node) &&
+      !isNonReferenceName(node) &&
+      globals.isPristineGlobal(node)
+    )
+      realmFamilies.add("function");
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
@@ -507,6 +516,9 @@ export function programObjects(
   };
   sourceFiles.forEach(visit);
   if (listsOwnKeys) realmFamilies.add("array").add("symbol");
+  // The same value may be reached through an alias of the global object.
+  if (globalObject && [...GLOBAL_FUNCTION_IDS.keys()].some((name) => memberNames.has(name)))
+    realmFamilies.add("function");
   if (mathOwnProperties) realmFamilies.add("math");
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
   if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists
