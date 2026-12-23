@@ -1,7 +1,8 @@
 ---
 id: 8373
 title: "Prepared IR path: a program that names Temporal gets the library"
-status: in-progress
+status: done
+completed: 2026-12-23
 assignee: ttraenkler/session-g
 created: 2026-12-21
 updated: 2026-12-23
@@ -166,18 +167,18 @@ other source can read this class", and `Temporal` in `STANDALONE_ABSENT_GLOBAL_N
 5. Code quality: `kind` of a supply is read in one place. No file name is compared to find the library. No function
    asks over the wrong part: each caller names the part.
 
-## Result of step 2 (2026-12-23, main `9a362e9d`)
+## Result of step 2 (2026-12-23)
 
 The mechanism is built as planned. The library of the runs is #8647's (`b30f37b3b2`), supplied by a local patch of the
 runner that is not in the change.
 
 | Question | Answer |
 |---|---|
-| The 58 test262 files of the prototype's list, official runner, IR path | 55 pass (4 without the library). `ZonedDateTime/prototype/toJSON/basic` ran out of the worker's 1 GB and passes with 2 GB |
+| The 58 test262 files of the prototype's list, official runner, IR path, workers with 2 GB (`ZonedDateTime/prototype/toJSON/basic` runs out of 1 GB) | 56 pass, again after the review's fixes (4 without the library) |
 | The two others | `epochMilliseconds/basic` and `toTemporalInstant/this-value-valid-date` stop at a negated BigInt literal. PR 8408 (#8349) brings that operator; both files pass on a tree that contains it (Session K, 2026-12-23) |
 | `Temporal/prop-desc` | passes now; it did not in the prototype, on an older main |
 | Median compile time, three at a time | 20.5 s |
-| 140 random test262 files that name no library key | 94 binaries identical to main, 46 the same refusal |
+| 140 random test262 files that name no library key, main `0e2c8699` with #8769 | 94 binaries identical to main, 46 the same refusal |
 | `var Temporal`, `typeof <library's name>` | right |
 | The program writes `Math.floor`, `WeakMap.prototype.set`, `Array.prototype.push`, or puts a setter on `Object.prototype` | the library answers unchanged |
 
