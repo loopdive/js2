@@ -12,8 +12,7 @@ area: test262
 language_feature: temporal
 goal: ir-full-coverage
 sprint: current
-depends_on: [8373, 8635, 8710, 8718]
-related: [3451, 5353, 6723, 7551, 8374]
+related: [3451, 5353, 6723, 7551, 8373, 8374, 8635, 8710, 8718]
 ---
 
 # The test262 runner uses the precompiled Temporal library
@@ -106,6 +105,12 @@ For the second pull request of #8635:
 5. The proof that the whole program came through the Prepared path (`compilerPathVerified`) accepts functions the library
    holds. Without it no linked file counts as a pass.
 
+**Speed of linked code.** The linked form skips the compiler's last step (`finalizeInternalGcProgram`): fast property reads, number
+regions, the internal form of values. Since PR 8319 a file compiled from source with the runner's options skips it as well, by
+accident; that is being repaired. Afterwards the same file runs slower on the library than from source. In a small loop of
+property reads the step is worth 247 to 93 ms (2026-12-23, one round). To be measured on a Temporal file that computes a lot,
+in both forms. If the library's own code is much slower, the step has to run when the library is built.
+
 ### 6. Modules
 
 | Module | Change | Lane |
@@ -131,6 +136,7 @@ harness provider). The third would be a copy. The common part becomes one helper
 
 - The 52 files of #8373 give the same verdict with `temporal` and `temporal:source`, and the 26 files of #8635 do where the source
   fits the limit.
+- A Temporal file that computes a lot is timed in both forms, and the issue says whether the last step has to run on the library.
 - With four workers at once: median under 10 s, every file under 30 s.
 - Files that do not name Temporal: same bytes, same verdicts, no measurable extra time in the worker.
 - A library of another compiler is a miss. A changed byte is refused by name. Each has a test.
