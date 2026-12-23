@@ -144,6 +144,8 @@ import {
   type IrPreparationFailure,
 } from "../../ir/outcomes.js";
 import type { FuncTypeDef, Instr, ValType, WasmFunction } from "../../ir/types.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 import { verifyIrFunction } from "../../ir/verify.js";
 import { prepareIrRuntimeManifest } from "../../ir/intrinsic-support.js";
 import {
@@ -1562,9 +1564,9 @@ export function compileLinearIrFunctions(
   bindMemoryPlan(memoryPlan);
   preflightLinearBackendResources(ctx, irModule, memoryPlan);
 
-  let consumedBodies: ReturnType<typeof consumeFrozenIrBodyBatchWithFactories<Instr[], ValType>>;
+  let consumedBodies: ReturnType<typeof consumeFrozenIrBodyBatchWithFactories<LoweredInstr[], ValType>>;
   try {
-    consumedBodies = consumeFrozenIrBodyBatchWithFactories<Instr[], ValType>({
+    consumedBodies = consumeFrozenIrBodyBatchWithFactories<LoweredInstr[], ValType>({
       batch: frozenBodyBatch,
       backend: "linear",
       factories: {
@@ -1603,7 +1605,7 @@ export function compileLinearIrFunctions(
     }
     {
       const main = consumed.func;
-      const body = consumed.lowered;
+      const body = { ...consumed.lowered, body: neutralToGc(consumed.lowered.body) };
       const emitter = consumed.emitter as LinearEmitter;
       requireLinearOwnerPair(owner, body.name);
       const vecScratchLocals = new Set(emitter.getVecScratchLocalIndices());

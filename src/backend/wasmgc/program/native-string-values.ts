@@ -34,6 +34,7 @@ import {
 import { freezePreparedIrValue, preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { PreparedIrProgramInvariantError } from "../../../ir/program/errors.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
+import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   NativeStringValueDeclaration,
   NativeStringValueReservationStep,
@@ -318,13 +319,13 @@ export function planNativeStringValuePhysical(
   )
     fail("foreign realm program/projection");
   const regexpTable = demands.program.runtimeSupport?.regexpLiterals;
-  const objectUses = realmRequirements?.description.objectUses ?? [];
-  if (!regexpTable && objectUses.some(({ feature }) => feature === "js.object.create-regexp"))
+  const realmFeatures = realmRequirements?.description.features ?? [];
+  if (!regexpTable && realmFeatures.includes("js.object.create-regexp"))
     fail("RegExp creation has no verified literal table");
   // A refused source body can leave live brand tests and matching code without any constructor selector.
   const regexpPrograms =
     regexpTable?.rows.map((row) => row.program) ??
-    (objectUses.some(({ feature }) => REGEXP_MATCHING.has(feature)) ? [] : undefined);
+    (realmFeatures.some((feature) => REGEXP_MATCHING.has(feature)) ? [] : undefined);
   const executable = (occurrence: number) =>
     demands.buffers[demands.occurrences[occurrence]!.bufferIndex]!.view === "projection";
   const invocationRequirements = nativeStringInvocationRequirements(demands, options.utf8Storage, expectedInvocation);
@@ -352,10 +353,7 @@ export function planNativeStringValuePhysical(
     nativeStringsReachCarrier(demands),
     {
       undefinedValue: generatorFrames,
-      toBoolean: nativeRealmNeedsToBoolean(
-        realmRequirements?.description.intrinsics ?? [],
-        objectUses.map(({ feature }) => feature),
-      ),
+      toBoolean: nativeRealmNeedsToBoolean(realmRequirements?.description.intrinsics ?? [], realmFeatures),
       bigInts: realmRequirements?.description.intrinsics.includes(BIGINT_ID) === true,
     },
   );
@@ -879,13 +877,10 @@ export function emitPreparedNativeStringLiteral(
 }
 
 /** (#7354 Str) `string.len` reads the carrier field the selected `js.string.len` provider names. */
-function emitPreparedNativeStringLength(
-  tx: PhysicalModuleReservations,
-  pack: NativeStringValueReservations,
-): readonly Instr[] {
+function emitPreparedNativeStringLength(pack: NativeStringValueReservations): readonly LoweredInstr[] {
   const field = preparedStringLenProvider(ownerFor(pack).input.demands.projection.prepared);
   if (field?.arm !== "native") fail("string.len has no selected carrier field");
-  return tx.stored([{ op: "record.get", type: pack.strings.layout.anyStrTypeIdx, field: field.fieldIndex }]);
+  return [{ op: "record.get", type: pack.strings.layout.anyStrTypeIdx, field: field.fieldIndex }];
 }
 
 /**
@@ -908,7 +903,7 @@ export function preparedNativeStringResolver(
   ) => readonly Instr[];
   readonly emitStringConcat?: () => readonly Instr[];
   readonly emitStringEquals: () => readonly Instr[];
-  readonly emitStringLen: () => readonly Instr[];
+  readonly emitStringLen: () => readonly LoweredInstr[];
 } {
   const { output, equality } = pack;
   return {
@@ -916,6 +911,6 @@ export function preparedNativeStringResolver(
       emitPreparedNativeStringLiteral(tx, pack, ownerUnitId, value, alloc, storage, materializer),
     ...(output ? { emitStringConcat: () => [{ op: "call", funcIdx: output.concat.handle }] } : {}),
     emitStringEquals: () => [{ op: "call", funcIdx: equality!.equals.handle }],
-    emitStringLen: () => emitPreparedNativeStringLength(tx, pack),
+    emitStringLen: () => emitPreparedNativeStringLength(pack),
   };
 }

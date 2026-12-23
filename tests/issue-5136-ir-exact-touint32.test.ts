@@ -6,7 +6,7 @@ import { compile, type CompileResult } from "../src/index.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { LinearEmitter } from "../src/ir/backend/linear-emitter.js";
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
-import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
@@ -114,7 +114,7 @@ function resolverFor(module: WasmModule): IrLowerResolver {
 
 async function lowerAndInstantiate(
   fn: IrFunction,
-  emitter: WasmGcEmitter | LinearEmitter,
+  emitter: NeutralEmitter | LinearEmitter,
 ): Promise<{ body: Instr[]; invoke: (value: number) => number }> {
   const module = createEmptyModule();
   const lowered = lowerIrFunctionToWasm(fn, resolverFor(module), emitter).func;
@@ -219,7 +219,7 @@ describe("#5136 exact ToUint32 prerequisite", () => {
     if (!prepared) throw new Error("expected a non-empty runtime manifest");
 
     const [wasmgc, linear] = await Promise.all([
-      lowerAndInstantiate(prepared.functions[0]!, new WasmGcEmitter()),
+      lowerAndInstantiate(prepared.functions[0]!, new NeutralEmitter()),
       lowerAndInstantiate(prepared.functions[0]!, new LinearEmitter()),
     ]);
     expect(linear.body).toEqual(wasmgc.body);
