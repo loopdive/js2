@@ -3780,8 +3780,10 @@ function lowerBitwiseOperand(e: ts.Expression, parent: ts.BinaryExpression | nul
     return withNodeSourceSite(cx, e, () => lowerBitwiseOperand(e, parent, cx));
   if (isFusedI32Lowerable(e, cx) || isNestedBitwiseResult(e)) return lowerAsI32(e, cx, "wrap");
   const v = lowerExpr(e, cx, IR_F64);
+  // The caller reads the dynamic value as a number once both operands are evaluated (`lowerBitwiseOperands`).
+  if (cx.builder.typeOf(v).kind === "dynamic") return v;
   // Taking the fused path means we bypassed `lowerBinary`'s operand-shape
-  // gates (string / dynamic / packed). Reproduce its verdict EXACTLY for a
+  // gates (string / packed). Reproduce its verdict EXACTLY for a
   // non-scalar operand rather than feeding an externref to `js.bit*`: a
   // checker-proven coercion gap is a soft demote, anything else stays the
   // loud producer-contract invariant.
@@ -3803,6 +3805,18 @@ function lowerBitwiseOperand(e: ts.Expression, parent: ts.BinaryExpression | nul
     );
   }
   return v;
+}
+
+/** A bitwise operator's operands as numbers: all evaluated first, for ToNumeric of a dynamic one may call its `valueOf`. */
+function lowerBitwiseOperands(
+  sources: readonly ts.Expression[],
+  parent: ts.BinaryExpression | null,
+  cx: LowerCtx,
+): readonly IrValueId[] {
+  const values = sources.map((source) => lowerBitwiseOperand(source, parent, cx));
+  const isDynamic = (value: IrValueId): boolean => cx.builder.typeOf(value).kind === "dynamic";
+  if (values.some(isDynamic)) refuseBigIntDynamicOperand(cx, ...sources);
+  return values.map((value) => (isDynamic(value) ? cx.builder.emitDynToNumber(value) : value));
 }
 
 /**
@@ -3895,9 +3909,8 @@ function lowerBitwiseAsI32(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId {
     // invariant (producer-promise): caller contract: reachable only for bitwise operators — #4502.
     throw new Error(`ir/from-ast: '${ts.tokenToString(k)}' is not a bitwise operator (${cx.funcName}) (#3741)`);
   }
-  const lhs = lowerBitwiseOperand(expr.left, expr, cx);
-  const rhs = lowerBitwiseOperand(expr.right, expr, cx);
-  return cx.builder.emitBinary(binop, lhs, rhs, IR_I32);
+  const [lhs, rhs] = lowerBitwiseOperands([expr.left, expr.right], expr, cx);
+  return cx.builder.emitBinary(binop, lhs!, rhs!, IR_I32);
 }
 
 /** Invariant W — store `rhs` into an i32-promoted slot. */
@@ -3951,13 +3964,13 @@ function lowerPromotedI32CompoundAssignment(
   const bitwiseToken = compoundBitwiseToken(compoundOp);
   if (bitwiseToken !== undefined) {
     const lhs = cx.builder.emitSlotRead(slotIndex);
-    const rhsValue = lowerBitwiseOperand(rhs, null, cx);
+    const [rhsValue] = lowerBitwiseOperands([rhs], null, cx);
     const binop = jsBitwiseBinop(bitwiseToken);
     if (binop === null) {
       // invariant (producer-promise): caller contract: reachable only for bitwise operators — #4502.
       throw new Error(`ir/from-ast: unmapped bitwise compound op in ${cx.funcName} (#3741)`);
     }
-    const result = cx.builder.emitBinary(binop, lhs, rhsValue, IR_I32);
+    const result = cx.builder.emitBinary(binop, lhs, rhsValue!, IR_I32);
     cx.builder.emitSlotWrite(slotIndex, result);
     return result;
   }
@@ -4025,9 +4038,8 @@ function tryLowerFusedI32Binary(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx
     }
     // `>>>` — the uint32 result must stay f64-typed so `lower.ts` tails it with
     // the UNSIGNED `f64.convert_i32_u`. Only the operands are fused.
-    const lhs = lowerBitwiseOperand(expr.left, expr, cx);
-    const rhs = lowerBitwiseOperand(expr.right, expr, cx);
-    return cx.builder.emitBinary("js.shr_u", lhs, rhs, IR_F64);
+    const [lhs, rhs] = lowerBitwiseOperands([expr.left, expr.right], expr, cx);
+    return cx.builder.emitBinary("js.shr_u", lhs!, rhs!, IR_F64);
   }
 
   // (b) Magnitude comparison where BOTH operands are exactly-int32 (Q-CANON,

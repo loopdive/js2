@@ -49,7 +49,7 @@ const overCallback =
   (r) => {
     const { instr, what, iterator } = call;
     const callback = operand(b, instr, call.args[0]);
-    const callable = b.holds(instr, callback.value, ["function"]);
+    const callable = b.callable(instr, callback.value);
     const absent = b.fresh();
     const visit: Visit = (value, count, answer, leading = []) => {
       const boxed = b.fresh();

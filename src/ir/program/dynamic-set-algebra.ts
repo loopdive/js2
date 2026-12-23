@@ -52,7 +52,7 @@ function setRecord(b: ObjectStaticBuilders, instr: IrInstr, what: string, value:
   const method = (name: "has" | "keys") => {
     const found = b.fresh();
     const read = getNamed(b, object, name, found);
-    const callable = b.holds(instr, found, ["function"]);
+    const callable = b.callable(instr, found);
     const refusal = typeError({ ...b, carrier: CARRIER }, `${what}: '${name}' of the other set is not a function`);
     return { found, instrs: [...read.instrs, read.get, ...callable.instrs, statementIf(callable.cond, [], refusal)] };
   };
