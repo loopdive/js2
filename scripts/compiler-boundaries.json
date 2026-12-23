@@ -353,6 +353,9 @@
         "src/backend/wasmgc/program/invocation-context.ts",
         "src/backend/wasmgc/program/invocation-families.ts",
         "src/backend/wasmgc/program/invocation-scope.ts",
+        "src/backend/wasmgc/program/tail-frames.ts",
+        "src/backend/wasmgc/program/clean-entries.ts",
+        "src/backend/wasmgc/program/function-names.ts",
         "src/backend/wasmgc/program/compact-record-access.ts",
         "src/backend/wasmgc/program/compact-record-reads.ts",
         "src/backend/wasmgc/program/compact-record-shapes.ts",
@@ -2714,6 +2717,21 @@
     },
     {
       "path": "src/backend/wasmgc/program/invocation-scope.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/clean-entries.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/function-names.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/tail-frames.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -16472,6 +16490,11 @@
     },
     {
       "path": "src/wasm/model/instructions.ts",
+      "state": "clean",
+      "layer": "wasm-model"
+    },
+    {
+      "path": "src/wasm/model/tail-calls.ts",
       "state": "clean",
       "layer": "wasm-model"
     },
