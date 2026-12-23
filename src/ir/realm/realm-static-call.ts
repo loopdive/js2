@@ -3,8 +3,8 @@
  * (#7354 O1) The call form of a built-in the realm serves: `Object.<name>(…)` with `Object` the unshadowed global and
  * `%Object.<name>%` native in the catalog (`NATIVE_OBJECT_STATICS`), on the lane where the realm holds the program's
  * objects (closures are function objects there). Every argument is lowered as a carrier in source order, an extra one
- * is evaluated and dropped, a missing one is `undefined`; the call is one front-end helper, which the dynamic-value
- * legalization expands (`program/dynamic-object-statics.ts`).
+ * is evaluated and dropped (`Object.assign` reads every one), a missing one is `undefined`; the call is one front-end
+ * helper, which the dynamic-value legalization expands (`program/dynamic-object-statics.ts`).
  *
  * The receiver must be the unchanged global `Object` (`builtin-global-binding.ts`: lib-declared only, never assigned).
  * (#7580) The fold reads no member, and stays right where `Object` is a value because the kernel aborts every write
@@ -37,7 +37,7 @@ import { MATH_RANDOM, mathParameters } from "../../shared/contracts/math-methods
 import type { RealmStringFunctionName } from "../../shared/contracts/realm-string-functions.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { REALM_STRING_FUNCTIONS } from "../program/realm-string-function-contracts.js";
-import { objectStaticHelper } from "../program/dynamic-object-statics.js";
+import { objectStaticHelper, readsEveryArgument } from "../program/dynamic-object-statics.js";
 import {
   identityOnlyKeyRefusal,
   isNativeStringStatic,
@@ -494,7 +494,7 @@ export function tryLowerRealmStaticCall(call: ts.CallExpression, host: FunctionO
     dynamicStoreOperand(host.lowerExpression(argument), argument, host, "Object static argument"),
   );
   const args = Array.from(
-    { length },
+    { length: readsEveryArgument(name) ? Math.max(length, values.length) : length },
     (_, index) => values[index] ?? host.builder.emitDynUndefined(JS_TAG_IDS.Undefined),
   );
   return host.builder.emitCall(irRuntimeFuncRef(objectStaticHelper(name)), args, irDynamic());
