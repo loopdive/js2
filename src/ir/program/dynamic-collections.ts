@@ -29,6 +29,7 @@ import { forEachIterated } from "./dynamic-for-of.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import { slotLoop, successor } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import {
   callbackCall,
   getNamed,
@@ -352,7 +353,7 @@ function addEntries(
   const entry = (item: IrValueId): IrInstr[] => {
     if (!collection.keyed) return add([item]);
     const [key, value] = [b.fresh(), b.fresh()];
-    const [readKey, readValue] = [getNamed(b, item, "0", key), getNamed(b, item, "1", value)];
+    const [readKey, readValue] = [getNamedOf(b, item, "0", key), getNamedOf(b, item, "1", value)];
     const object = holdsObject(b, instr, item);
     const fields: Arm = (r) => [
       ...readKey.instrs,

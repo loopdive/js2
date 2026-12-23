@@ -92,7 +92,7 @@ function fromObject(
       return [...listOf(b, values, list), ...copy(list)(r)];
     };
   const iterate = iteratorMethodOf(b, instr, source, kind, "a TypedArray", listed, copy(source));
-  if (kind === "function") return iterate(result);
+  if (!isOrdinaryObject(kind)) return iterate(result);
   // InitializeTypedArrayFromTypedArray uses internal slots even when the
   // source shadows length or @@iterator. Equal element types copy raw bytes.
   const typed: Arm = (r) => {
@@ -154,14 +154,11 @@ function typedArrayConstruction(
     return [...toIndex(b, instr, first, length), ...create(allocated(length)(element))(r)];
   };
   if (first === undefined) return ofLength(result);
-  return b.kindChain(
+  return b.answeringProxies.kindChain(
     instr,
     first,
     result,
-    (kind, r) =>
-      isOrdinaryObject(kind) || kind === "function"
-        ? create((s) => fromObject(b, instr, element, args, s, kind))(r)
-        : ofLength(r),
+    (kind, r) => (IS_OBJECT[kind] ? create((s) => fromObject(b, instr, element, args, s, kind))(r) : ofLength(r)),
     b.kinds.kindsOf(first),
     CARRIER,
   );

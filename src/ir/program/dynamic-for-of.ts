@@ -52,6 +52,7 @@ import {
 } from "./dynamic-iterator-protocol.js";
 import { keyPathReaches, unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import {
@@ -117,10 +118,10 @@ export function byIterableKind(
     const iterates =
       kind === "string"
         ? holdsFamily(b.program, "stringIterator")
-        : requireIterator || isOrdinaryObject(kind) || kind === "function";
+        : requireIterator || isOrdinaryObject(kind) || kind === "function" || kind === "proxy";
     return iterates ? iterate(kind)(r) : b.abort(instr, `${what} over ${article(kind)}`, r);
   };
-  return (r) => b.kindChain(instr, value, r, arm, b.kinds.kindsOf(value), CARRIER);
+  return (r) => b.answeringProxies.kindChain(instr, value, r, arm, b.kinds.kindsOf(value), CARRIER);
 }
 
 /**
@@ -261,7 +262,7 @@ function iterationByMethod(
   const brands = isOrdinaryObject(kind);
   const byRecord = (iterator: Arm): Arm => byProtocol(b, instr, what, iterated, () => recordOf(b, iterator));
   const fromMethod: Arm = (r) => iteratorFromMethod(b, instr, what, object, method, r);
-  if (!brands && kind !== "function" && kind !== "string") return byRecord(fromMethod);
+  if (!brands && kind !== "function" && kind !== "proxy" && kind !== "string") return byRecord(fromMethod);
   const created =
     (family: IteratorObjectKind, iteration: IterationKind): Arm =>
     (r) =>
@@ -366,6 +367,10 @@ export function iteratorMethodOf(
       const prototype = b.fresh();
       return [...b.realmIntrinsic(id, prototype), realmCall("js.object.get", [prototype, key, object], value)];
     });
+  if (kind === "proxy") {
+    const trapped = byValue((value) => [objectOperation(b, "get", [object, key, object], value)]);
+    return (r) => [...wellKnownSymbol(b, "iterator", key), ...trapped(r)];
+  }
   if (kind === "string") return (r) => [...wellKnownSymbol(b, "iterator", key), ...inherited(STRING_PROTOTYPE)(r)];
   if (!brands && kind !== "function") {
     const base = primitiveBase(b.memberAccess, kind);

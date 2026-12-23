@@ -34,6 +34,7 @@ import {
 } from "./dynamic-iterator-protocol.js";
 import { iterResult } from "./dynamic-generators.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import { getNamed } from "./dynamic-realm-calls.js";
 import { I32, i32Const } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
@@ -149,7 +150,7 @@ function byFamily(
 /** One step of a program iterator: IteratorStep, then Get(answer, "value") into the value slot where it proceeds. */
 function protocolStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationSlots): IrInstr[] {
   const [iterator, next, answer, proceed, value] = Array.from({ length: 5 }, b.fresh);
-  const read = getNamed(b, answer, "value", value);
+  const read = getNamedOf(b, answer, "value", value);
   return [
     readSlot(slots.iterator, iterator, CARRIER),
     readSlot(slots.next, next, CARRIER),
