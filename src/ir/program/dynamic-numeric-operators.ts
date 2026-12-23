@@ -27,9 +27,9 @@ import { SYMBOL_CONVERSION } from "./dynamic-symbol.js";
 import { BIGINT, choose, operandsHold, pair, type Pair } from "./dynamic-operand-kinds.js";
 import { sharedOperatorHelper } from "./to-primitive-variants.js";
 import type { Arm, ChainBuilders, conversionBuilders } from "./dynamic-value-chains.js";
-import type { CarrierKind, LegalizationProgram } from "./dynamic-value-kinds.js";
+import { sharesConverting, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
-import { numbersOrShared, sharesOperators, type OperatorExpansion } from "./shared-operator-site.js";
+import { numbersOrShared, type OperatorExpansion } from "./shared-operator-site.js";
 
 /** V8's message for a numeric operator of a BigInt and a value of another type (§13.15.3 step 6). */
 const MIXED_TYPES = "Cannot mix BigInt and other types, use explicit conversions";
@@ -315,7 +315,7 @@ export function numericOperatorBuilders(
     const ofOther: Arm = (r) => numberOf(builders, toNumber, instr, primitive, r);
     return [...instrs, ...choose(builders, builders.holds(instr, primitive, BIGINT), ofBigInt, ofOther, result, F64)];
   };
-  const sharing = sharesOperators(program);
+  const sharing = sharesConverting(program);
   /**
    * (#8378) An operator's site: where its operands do not decide whether the answer is a Number or a BigInt, the shared
    * function has what is not a Number. `ofUnboxed` answers from the operands' f64s.
@@ -331,11 +331,12 @@ export function numericOperatorBuilders(
       const undecided = args.every((arg) => kinds.kindsOf(arg).some((kind) => MAY_ANSWER_BIGINT.includes(kind)));
       if (!sharing || !undecided) return whole(instr);
       kinds.learn(result!, NUMERIC);
-      return numbersOrShared(builders, instr, sharedOperatorHelper(helper), (r) => {
+      const ofNumbers: Arm = (r) => {
         const numbers = args.map(() => fresh());
         const unboxed = args.map((arg, i) => intrinsic(instr, "js.number.unbox", [arg], numbers[i]!));
         return [...unboxed, ...ofUnboxed(instr, numbers, r)];
-      });
+      };
+      return numbersOrShared(builders, instr, args, sharedOperatorHelper(helper), ofNumbers, result!, CARRIER);
     };
   const operatorExpansions = (
     helper: string,
