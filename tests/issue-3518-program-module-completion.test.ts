@@ -54,7 +54,8 @@ async function execute(
       expect(module.startFuncIdx).toBeUndefined();
       expect(module.exports.some((entry) => entry.name === "__module_init")).toBe(false);
     }
-    expect(module.functions.length).toBe(expected.units + (expected.startup ? 1 : 0));
+    // (#8016) A deferred start-up also adds `__module_closed` and the entry in front of `read`.
+    expect(module.functions.length).toBe(expected.units + (expected.startup ? (deferred ? 3 : 1) : 0));
     for (const exported of module.exports) {
       if (exported.desc.kind !== "func") continue;
       expect(exported.desc.index).toBeGreaterThanOrEqual(0);

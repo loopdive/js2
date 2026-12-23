@@ -12,25 +12,41 @@ const PAGE_BITS = 16;
 /** Memory grows by this many pages more than it must, so that growth stays rare. */
 const SPARE_PAGES = 256;
 
-export interface BumpAllocator {
-  /** `__alloc: [payload bytes] -> [payload address]`, aligned to eight. The memory is zero. */
-  readonly allocate: number;
-  /** `[] -> [address]`: the header of the next block goes there. */
-  readonly top: Instr;
-  /** `[] -> []`: free every block from the address `from` pushes on. */
-  release(from: Instr): Instr[];
-}
+export class BumpAllocator {
+  readonly #sink: ModuleSink;
+  readonly #firstFree: number;
+  #index: number | undefined;
 
-/** Static data ends at `firstFree`. */
-export function addBumpAllocator(sink: ModuleSink, firstFree: number): BumpAllocator {
-  const index = sink.addGlobal({ name: "__heap_top", type: I32, mutable: true, init: [i32(firstFree)] });
-  const top: Instr = { op: "global.get", index };
-  const setTop: Instr = { op: "global.set", index };
-  return {
-    allocate: sink.helper("__alloc", [I32], [I32], [I32], () => body(top, setTop)),
-    top,
-    release: (from) => [from, i32(0), top, from, op("i32.sub"), op("memory.fill"), from, setTop],
-  };
+  /** Static data ends at `firstFree`. */
+  constructor(sink: ModuleSink, firstFree: number) {
+    this.#sink = sink;
+    this.#firstFree = firstFree;
+  }
+
+  /** Whether the program allocates at all; one that does not gets no allocator. */
+  get used(): boolean {
+    return this.#index !== undefined;
+  }
+  #top(): number {
+    const init = [i32(this.#firstFree)];
+    return (this.#index ??= this.#sink.addGlobal({ name: "__heap_top", type: I32, mutable: true, init }));
+  }
+  get #setTop(): Instr {
+    return { op: "global.set", index: this.#top() };
+  }
+
+  /** `[] -> [address]`: the header of the next block goes there. */
+  get top(): Instr {
+    return { op: "global.get", index: this.#top() };
+  }
+  /** `__alloc: [payload bytes] -> [payload address]`, aligned to eight. The memory is zero. */
+  get allocate(): number {
+    return this.#sink.helper("__alloc", [I32], [I32], [I32], () => body(this.top, this.#setTop));
+  }
+  /** `[] -> []`: free every block from the address `from` pushes on. */
+  release(from: readonly Instr[]): Instr[] {
+    return [...from, i32(0), this.top, ...from, op("i32.sub"), op("memory.fill"), ...from, this.#setTop];
+  }
 }
 
 /** A payload must stay below 2 GiB, so that rounding its size up cannot overflow. */
