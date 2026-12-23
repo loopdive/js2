@@ -173,9 +173,8 @@ export function scriptVarProperties(
         const fromLibrary = libraryNames.includes(name.text);
         if ((dynamicScope && !fromLibrary) || !(globalEscapes || observed.has(name.text))) continue;
         if (
-          isProvidedGlobalName(name.text) ||
-          REALM_GLOBAL_NAMES.has(name.text) ||
-          name.text === "globalThis" ||
+          (!fromLibrary &&
+            (isProvidedGlobalName(name.text) || REALM_GLOBAL_NAMES.has(name.text) || name.text === "globalThis")) ||
           !ts.isVariableDeclaration(declaration) ||
           !isModuleInitVarList(declaration.parent, "with-for-in-of-heads") ||
           !ts.isVariableStatement(declaration.parent.parent) ||

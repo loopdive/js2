@@ -37,11 +37,17 @@ const supply: RealmLibrarySupply = {
   text: `${BODY}export {};\n`,
 };
 const options = { ...runnerOptions(), realmLibraries: [supply] };
+/** The same library under a name the realm knows it lacks. */
+const temporal = (text: string): string => text.replaceAll("Toolbox", "Temporal");
+const temporalOptions = {
+  ...options,
+  realmLibraries: [{ ...supply, library: { ...supply.library, globals: ["Temporal"] }, text: temporal(supply.text) }],
+};
 
-const inNode = (body: string): string => {
+const inNode = (body: string, library = BODY): string => {
   const context = createContext({});
   // The library's own `Math` is the realm's built-in, whatever the program does to the global one.
-  runInContext(`(function (Math) { "use strict"; ${BODY} })({ floor: Math.floor });`, context);
+  runInContext(`(function (Math) { "use strict"; ${library} })({ floor: Math.floor });`, context);
   return String(runInContext(`${body}\n;String(out);`, context));
 };
 const HEAD = `var out = ""; function add(v) { out += v + "|"; }
@@ -73,6 +79,9 @@ it(
 add(Object.getOwnPropertyDescriptor(this, "Toolbox").enumerable); Toolbox = 1; add(this.Toolbox); add(delete this.Toolbox); add(typeof Toolbox);`);
     await yieldToRpc();
     await agrees(`var before = typeof Toolbox; var Toolbox = 3; add(before); add(Toolbox); add(this.Toolbox);`);
+    await yieldToRpc();
+    const source = `${HEAD}var before = typeof Temporal; var Temporal = 3; add(before); add(Temporal); add(this.Temporal);`;
+    await agreesWithNode(source, true, temporalOptions, (body) => inNode(body, temporal(BODY)));
   },
   TIMEOUT,
 );
