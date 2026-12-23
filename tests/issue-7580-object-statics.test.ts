@@ -351,10 +351,17 @@ var out = run();`,
       "a static written with a literal key on the global",
       'Object["defineProperty"] = function () { return "f"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
     ],
-    // (#7574 r2) A static's ToString is Function.prototype's, its source text, never the root's tag.
-    ["ToString of a static held as a value", "var c = Object.create;\nvar out = String(c);"],
-    ["a static held as a value concatenated", 'var c = Object.create;\nvar out = "" + c;'],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
+
+  // (#7574 r2) A static's ToString is Function.prototype's, its source text, never the root's tag. (#8631) The text has
+  // the NativeFunction form, in which node writes the name.
+  it(
+    "answers the source text of a static held as a value, also concatenated",
+    () =>
+      agrees(`var c = Object.create, native = /^function \\w*\\(\\) \\{ \\[native code\\] \\}$/;
+var out = String(native.test(String(c))) + String("" + c === String(c));`),
+    SLOW,
+  );
 
   it(
     "aborts a computed key off Object",

@@ -76,6 +76,7 @@ Each pinned an abort or a refusal. The first is right since this change; the oth
 | `tests/issue-7557-function-call.test.ts` | an own-property query of Function.prototype through `call` | `true`, and `false` for an absent key and for a function's own `call` |
 | `tests/issue-7580-object-statics.test.ts` | `Object.freeze(Object)` | frozen, as in node; the abort stays pinned with Array.prototype |
 | `tests/issue-7580-object-statics.test.ts` | `sort` of a frozen array | the TypeError, and the array is unchanged |
+| `tests/issue-7580-object-statics.test.ts` | ToString and `+` of `Object.create` held as a value, two rows (outdated since #8631) | the NativeFunction text |
 | `tests/issue-7692-computed-key-absent.test.ts` | a read of `map` off an array after a write to Object.prototype | the method, because the source spells `map`; the abort stays pinned with a key built at run time |
 | `tests/issue-7354-m-refusals.test.ts` | `Object.assign(o, {})` | no refusal at compile time: the abort where the call runs |
 
