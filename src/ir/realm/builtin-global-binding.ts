@@ -492,12 +492,12 @@ export function foldsBuiltinMember(
 
 /**
  * (#7354 G1) The first script-level `var` without an initializer declaring a global the realm serves a built-in for
- * (`REALM_GLOBAL_NAMES`): such a `var` binds the global object's existing property (§16.1.7
- * GlobalDeclarationInstantiation), so the name keeps reading the built-in, while this path gives a script `var` its
- * own home starting at `undefined`. The name is no pristine global either (`bindingFacts`); the Prepared path
- * refuses the program by this declaration rather than read either value. A `var` with an initializer replaces the
- * built-in where it runs (a read before it still sees the home's `undefined`: not handled here, as before G1); a `var`
- * inside a function binds a local.
+ * (`REALM_GLOBAL_NAMES`), of those the program still holds: the front door blanks the ones that declare nothing
+ * (#7672, `blankValuelessGlobalVars`), so this one is annotated, in a module or an eval text, or its name is assigned or
+ * bound by another kind of declaration. This path would give it a home of its own starting at `undefined`, and the name is no
+ * pristine global either (`bindingFacts`), so the Prepared path refuses the program by this declaration rather than
+ * read either value. A `var` with an initializer replaces the built-in where it runs (a read before it still sees the
+ * home's `undefined`: not handled here, as before G1); a `var` inside a function binds a local.
  */
 export function scriptVarOfRealmGlobal(sourceFiles: readonly ts.SourceFile[]): ts.VariableDeclaration | undefined {
   let found: ts.VariableDeclaration | undefined;

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import * as path from "path";
 import { rewriteCjsRequire } from "../cjs-rewrite.js";
+import { blankPreservingLines } from "../shared/blank-source.js";
 import { ts } from "../ts-api.js";
 
 type Demand = Set<string> | null;
@@ -363,10 +364,6 @@ function forEachRuntimeIdentifier(node: ts.Node, callback: (identifier: ts.Ident
     ts.forEachChild(current, visit);
   };
   visit(node);
-}
-
-function blankPreservingLines(source: string): string {
-  return source.replace(/[^\r\n]/g, " ");
 }
 
 function preserveLineCount(original: string, replacement: string): string {

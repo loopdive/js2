@@ -12,6 +12,7 @@
 import { INTL_ID, INTL_NAMESPACE } from "../../shared/contracts/intl-services.js";
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import {
+  GLOBAL_VALUE_NAMES,
   HOST_ONLY_GLOBAL_NAMES,
   PROVIDED_GLOBAL_NAMES,
   STANDALONE_ABSENT_GLOBAL_NAMES,
@@ -565,6 +566,13 @@ export const realmGlobalMayHold = (name: string): boolean =>
     REALM_GLOBAL_NAMES.has(name) ||
     OBJECT_PROTOTYPE_KEYS.has(name) ||
     Object.hasOwn(Object.prototype, name));
+
+/**
+ * (#7672) Whether a standalone realm's global object has its own property `name` before any code runs: a language
+ * global, not a host's or test262's name (`self`, `print`).
+ */
+export const realmOwnsGlobal = (name: string): boolean =>
+  (REALM_GLOBAL_NAMES.has(name) || GLOBAL_VALUE_NAMES.has(name)) && !isUnheldGlobalName(name);
 
 /**
  * (#8045) The provided and realm globals a standalone realm's global object has. (#8136) `Intl`, a provided global

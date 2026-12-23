@@ -9,6 +9,7 @@ import {
 } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
+import { blankValuelessGlobalVars } from "./prepared-valueless-global-vars.js";
 import {
   preparedFrontendRejectionObservation,
   runPreparedIrPipelinePresentation,
@@ -550,7 +551,12 @@ function present(
   const parserFiles = lexed === source ? exactFiles : { [entryFile]: lexed };
   // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
   const suppliedAst = analyze(parserFiles);
-  const analyzedFiles = elide(parserFiles, suppliedAst, profile, options);
+  const analyzedFiles = blankValuelessGlobalVars(
+    elide(parserFiles, suppliedAst, profile, options),
+    suppliedAst.sourceFiles,
+    profile,
+    options,
+  );
   const analyzedAst = analyzedFiles === parserFiles ? suppliedAst : analyze(analyzedFiles);
   // (#7363) The dynamic-code sources join after F0, which elides only a one-source graph and keeps every name a
   // literal eval or Function text mentions; so the sites are the elided entry's.

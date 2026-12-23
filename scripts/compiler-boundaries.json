@@ -7811,6 +7811,14 @@
       "nextBoundary": "Frontend source-shape predicate: the raw `use strict` directive test behind is-strict-function.ts (#7372); moves with it."
     },
     {
+      "path": "src/shared/blank-source.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7672",
+      "nextBoundary": "Same-length blanking of source text, shared by the pre-parse rewrites (#7672); moves with them to the frontend."
+    },
+    {
       "path": "src/shared/constant-condition.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18986,6 +18994,14 @@
       "destination": "compiler",
       "owner": "3525-prepared-presentation",
       "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: a source-text pre-pass over frontend diagnostics, before compiler-layer activation."
+    },
+    {
+      "path": "src/test262/prepared-valueless-global-vars.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3525-prepared-presentation",
+      "nextBoundary": "Moves with the strict Test262 frontend analysis it serves: a source-text pre-pass that blanks declarators which declare nothing, before compiler-layer activation."
     },
     {
       "path": "src/test262/test262-prepared-runtime.ts",
