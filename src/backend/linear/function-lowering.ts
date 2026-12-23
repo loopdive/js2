@@ -3,13 +3,19 @@
 // (#8381) Lowering of one function body: control flow, variables and calls. The walk keeps the declared type of every
 // operand, because the same object operation becomes different code for a `JSValue` and for an address.
 
-import type { BlockType, Instr, LocalDef, ValType } from "../../wasm/model/instructions.js";
+import type { BlockType, Instr, LocalDef, TryTableCatch, ValType } from "../../wasm/model/instructions.js";
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
-import type { NestedInstr, NeutralInstr, ObjectOperation, PlainInstr } from "../../wasm/model/neutral-instructions.js";
+import type { NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
 import { call, get, I32, i64, set } from "./emit.js";
-import { type CoreKind, ObjectLowering, type ObjectModule, type ScratchLocals } from "./object-lowering.js";
+import {
+  type CoreKind,
+  ObjectLowering,
+  type ObjectModule,
+  type ScratchLocals,
+  type StoredObjectOperation,
+} from "./object-lowering.js";
 import { OperandStack } from "./operand-stack.js";
 
 export interface LoweredGlobal {
@@ -23,6 +29,10 @@ export interface FunctionModule extends ObjectModule {
   global(index: number): LoweredGlobal;
   /** The index a call names, and the declared signature of its function. */
   callee(handle: number): { readonly index: number; readonly signature: FuncTypeDef };
+  /** The function type of the output that carries a declared signature. */
+  signature(declared: FuncTypeDef): number;
+  /** What an exception of the tag carries. */
+  payload(tag: number): readonly ValType[];
 }
 export interface NeutralBody {
   readonly signature: FuncTypeDef;
@@ -32,10 +42,9 @@ export interface NeutralBody {
 
 /** The declared types a branch to a label carries. */
 type Label = readonly ValType[];
-export const isObjectOperation = (instr: NeutralInstr): instr is ObjectOperation =>
-  /^(?:record|sequence|object|value)\./.test(instr.op);
-const isNested = (instr: NeutralInstr): instr is NestedInstr =>
-  instr.op === "block" || instr.op === "loop" || instr.op === "if";
+export const isObjectOperation = (instr: NeutralInstr): instr is StoredObjectOperation =>
+  /^(?:record|sequence|object|value|integer)\.|^function\.(?:null|value)$/.test(instr.op);
+const isNested = (instr: NeutralInstr): instr is NestedInstr => /^(?:block|loop|if|try_table)$/.test(instr.op);
 
 export function lowerFunction(module: FunctionModule, fn: NeutralBody): { locals: ValType[]; body: Instr[] } {
   return new FunctionLowering(module, fn).lower();
@@ -99,6 +108,7 @@ class FunctionLowering implements ScratchLocals {
   #instruction(instr: NeutralInstr, stack: OperandStack): boolean {
     if (isObjectOperation(instr)) this.#objects.lower(instr, stack);
     else if (isNested(instr)) this.#nested(instr, stack);
+    else if (instr.op === "function.call") this.#callValue(instr.type, stack);
     else return this.#plain(instr, stack);
     return true;
   }
@@ -114,9 +124,20 @@ class FunctionLowering implements ScratchLocals {
     } else {
       // A branch to a loop repeats it and carries nothing; to a block it leaves it with the results.
       const body = this.#labelled(instr.body, results, instr.op === "loop" ? [] : results);
-      stack.emit([{ op: instr.op, blockType, body }]);
+      if (instr.op === "try_table") for (const clause of instr.catches) this.#checkCatch(clause);
+      stack.emit([instr.op === "try_table" ? { ...instr, blockType, body } : { op: instr.op, blockType, body }]);
     }
     for (const type of results) stack.push(type);
+  }
+  /** What a catch delivers goes straight to its label: no code can convert it on the way. */
+  #checkCatch({ kind, tagIdx, depth }: TryTableCatch): void {
+    const { types } = this.#module;
+    const payload = tagIdx === undefined ? [] : this.#module.payload(tagIdx);
+    const label = this.#label(depth);
+    const fits = (type: ValType, index: number): boolean =>
+      types.carrier(type).kind === types.carrier(label[index]!).kind;
+    if (kind.endsWith("_ref") || payload.length !== label.length || !payload.every(fits))
+      throw new Error(`linear backend: a ${kind} does not deliver what its label takes`);
   }
   #blockType(type: BlockType): { results: Label; blockType: BlockType } {
     if (type.kind === "type") throw new Error("linear backend: a block has parameters");
@@ -197,6 +218,14 @@ class FunctionLowering implements ScratchLocals {
     }
   }
 
+  /** The function's type is checked at the call, as the cast that produced the value has already done. */
+  #callValue(type: number, stack: OperandStack): void {
+    const signature = this.#module.types.signature(type);
+    stack.pop();
+    this.#popAll(stack, signature.params);
+    stack.emit([{ op: "call_indirect", typeIdx: this.#module.signature(signature), tableIdx: 0 }]);
+    this.#pushResults(signature.results, stack);
+  }
   /** Several results go through locals, because only the last of them has its producer directly before it. */
   #pushResults(results: Label, stack: OperandStack): void {
     if (results.length === 1) {
@@ -211,7 +240,7 @@ class FunctionLowering implements ScratchLocals {
     });
   }
 
-  /** A branch, a return or a trap. Only a conditional branch goes on. */
+  /** A branch, a return, a throw or a trap. Only a conditional branch goes on. */
   #exit(instr: PlainInstr, stack: OperandStack): boolean {
     switch (instr.op) {
       case "br_if": {
@@ -231,6 +260,15 @@ class FunctionLowering implements ScratchLocals {
         break;
       case "return":
         this.#popAll(stack, this.#fn.signature.results);
+        break;
+      case "return_call": {
+        const { index, signature } = this.#module.callee(instr.funcIdx);
+        this.#popAll(stack, signature.params);
+        stack.emit([{ op: "return_call", funcIdx: index }]);
+        return false;
+      }
+      case "throw":
+        this.#popAll(stack, this.#module.payload(instr.tagIdx));
         break;
       case "unreachable":
         break;

@@ -186,3 +186,22 @@ describe("#8377 — review of 8469: ToPrimitive's hint", () => {
     ],
   ]);
 });
+
+describe("#8377 — logical assignment (#8468) and `+=` over BigInts", () => {
+  const VALUES = "var log = '', values = [0n, 5n, 0, 'a', undefined];\n";
+  const step = (target: string) =>
+    `${target} &&= 1n; log += typeof t(); r(); ${target} ||= 1n; log += typeof t(); r(); ${target} ??= 1n; log += typeof t(); r();`;
+  const answers = "bigintbigintbigintbigintbigintbigintnumberbigintnumberbigintstringstringundefinedbigintbigint";
+  const body = (declaration: string, target: string) =>
+    `${VALUES}for (var i = 0; i < values.length; i++) { ${declaration} = values[i]; ` +
+    `var t = function () { return ${target}; }, r = function () { ${target} = values[i]; }; ${step(target)} }\n` +
+    `if (log !== "${answers}") throw 1;\n` +
+    `${target} = 5n; ${target} += 1n; if (${target} !== 6n) throw 1; ${target} = 's'; ${target} += 1n; if (${target} !== 's1') throw 1;\n` +
+    `${target} = 1; ${thrown(`${target} += 1n`, "TypeError")}`;
+  const wrong: [string, string] = ["!== 6n", "!== 7n"];
+  accepted([
+    ["of a variable", body("var x", "x"), wrong],
+    ["of a property", body("var o = {}; o.p", "o.p"), wrong],
+    ["of an element", body("var a = [0], k = 0; a[k]", "a[k]"), wrong],
+  ]);
+});
