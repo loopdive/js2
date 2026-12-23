@@ -387,7 +387,6 @@ function sourceFunctionInit(
   dependencies: NativeSourceObjectDependencies,
   tx: PhysicalModuleReservations,
   methodBagType?: number,
-  sourceText = false,
 ) {
   const key = literalKey(tx, dependencies);
   const kernel = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
@@ -399,7 +398,6 @@ function sourceFunctionInit(
     prototypeKey: key("prototype"),
     constructorKey: key("constructor"),
     callerKey: key(SLOPPY_FUNCTION_OWN_CALLER_KEY),
-    sourceText,
     ...(methodBagType !== undefined && { methodBagType }),
     ...(generatorPrototype !== undefined && { generatorPrototype }),
   });

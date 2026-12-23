@@ -208,7 +208,8 @@ function callsFrom(mod: WasmModule, name: string) {
   if (!fn) throw new Error("Missing source wrapper " + name);
   const calls = new Set<number>();
   walkInstructionDag(fn.body, (op) => {
-    if (op.op === "call") calls.add(absoluteFuncIndex(mod, op.funcIdx));
+    // (#8731) A call in return position is a tail call.
+    if (op.op === "call" || op.op === "return_call") calls.add(absoluteFuncIndex(mod, op.funcIdx));
   });
   return calls;
 }
