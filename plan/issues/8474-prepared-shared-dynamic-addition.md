@@ -125,8 +125,8 @@ Acorn matches 23 of 23 syntax trees and both API checks on both sides.
 
 A program with one mixed `+` pays about 300 bytes for the shared function; between three and ten sites it is even.
 
-Byte fixture, 805 programs against the split: 802 identical, no verdict changed; three grew, by 264, 184 and 44 of 23,213
-to 58,805 bytes, 492 of 5,112,578 together. Census on the Prepared path, 336
+Byte fixture, 805 programs against the split: 802 identical, no verdict changed; three grew, by 264, 184 and 44 bytes, of
+23,213, 23,573 and 55,479 bytes; 492 of 5,019,601 together. Census on the Prepared path, 336
 BigInt files and the 640-file control list, against the split: the same verdict and message in 974 of 976 files, 0 gained; the
 other two (`BYTES_PER_ELEMENT` of Float32Array and Uint32Array) ran into the time limit on the loaded machine and compile to
 byte-identical modules on both sides.

@@ -53,6 +53,7 @@ import { identifierWritesOf, isCommaExpression } from "../../shared/binding-writ
 import { moduleInitChunksRequired } from "../../shared/module-init-chunk-plan.js";
 import { namesBeforeScript, resolvesBelowScript, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { isolatedEvalOwner, hasIsolatedEvalBindings, lexicalEvalBlockText } from "./isolated-activation-eval.js";
+import { provenBlockPublication } from "./block-publication.js";
 import { MODULE_INIT_UNIT_NAME } from "../modules/module-init.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
@@ -425,6 +426,9 @@ export function literalDynamicCodeSiteRefusal(
     literalFunctionSites(code).length > 0 &&
     contracts.ambientThisMayBeGlobal &&
     (!checker || mayWriteGlobalKey(checker, sources, "Function", literalDynamicCodeCallees(code)));
+  const proven = code.publishingEvalSources?.size
+    ? provenBlockPublication(soleStartupScript(code, sources), code, contracts.resolver.isPristineBuiltinGlobal)
+    : undefined;
   const kinds = [
     ["eval", literalEvalSites(code), contracts.ambientThisMayBeGlobal],
     ["function", literalFunctionSites(code), receiverMayWriteFunction],
@@ -433,8 +437,9 @@ export function literalDynamicCodeSiteRefusal(
   // script is found only when a receiver may write.
   let startup: { readonly script: ts.SourceFile | undefined } | undefined;
   const firstEvaluation = (site: ts.Node, name: ts.Expression): boolean =>
-    site.getSourceFile() === (startup ??= { script: soleStartupScript(code, sources) }).script &&
-    readsBeforeAnyCode(name);
+    site === proven?.site ||
+    (site.getSourceFile() === (startup ??= { script: soleStartupScript(code, sources) }).script &&
+      readsBeforeAnyCode(name));
   for (const [kind, sites, receiverMayWrite] of kinds)
     for (const site of sites) {
       const name = literalSiteCallee(site);
@@ -477,6 +482,7 @@ export function literalDynamicCodeSiteRefusal(
         contracts.scriptVarProperties,
         literalDynamicCodeCallees(code),
         contracts.resolver.foldsBuiltinMember,
+        proven,
       ))
   )
     return siteRefusal("global eval declarations: unmodelled binding or global object mutation (#7363)");
