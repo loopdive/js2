@@ -19,20 +19,20 @@
  * carrier cannot hold yet is refused at its store, not here. A string home
  * needs the presentation's string policies (#7354 Str).
  *
- * (#7831) A top-level `let`/`const` holding a value the resolver does not type (`holdsUntypedValue`) has the same
- * `dynamic` home on that lane. The resolver still types a native-Map binding itself and asks for this home only where it
- * has no typed value kind; the binding's TDZ global, not a reads proof, guards a read before its initializer.
+ * (#7831) A top-level `let`/`const` of a type the resolver has no typed storage for, (#8413) a Map too, or (#8508) one of
+ * whose values, the first or a later store, may be the dynamic value or of another type, has the same `dynamic` home on
+ * that lane. The binding's TDZ global, not a reads proof, guards a read before its initializer.
  *
  * Not shared with codegen's classifier: that one reads back the slot legacy's
  * allocation chose (including legacy's own zero for an unwritten typed slot),
  * so a common core would either change legacy's answer or inherit its zero.
  */
 import type { BindingLeaf } from "../bindings/binding-pattern-plan.js";
-import { isBareFunctionVar, isLeafModule, moduleBindingLexicalFlags } from "./module-init-vars.js";
+import { isLeafModule, moduleBindingLexicalFlags } from "./module-init-vars.js";
+import { sharesFunctionBinding } from "./script-function-bindings.js";
 import { GLOBAL_CONSTANTS } from "../../shared/ambient-intrinsics.js";
 import { withBodyReferenceSymbol } from "../../shared/var-declaration-lists.js";
-import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
-import { isJsPropertyDeclarationTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isJsPropertyDeclarationTarget } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { type NamedVariableDeclaration, scriptVarReadsFollowInitializer } from "./module-binding-script-var.js";
 import {
@@ -43,6 +43,9 @@ import {
 } from "./module-bindings.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { moduleDeclares } from "./module-declares.js";
+
+/** The types the resolver has a typed `let`/`const` storage for: none for a union of them or a BigInt. */
+const TYPED_LEXICAL_STORAGE = ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.StringLike;
 
 /**
  * The `scriptVarHome` and (#7831) `lexicalHome` resolver options of a pipeline whose IR owns every top-level
@@ -89,17 +92,20 @@ export function irOwnedScriptVarHome(
   return (declaration) => {
     if (!isNamedBinding(declaration)) return undefined;
     const leaf = ts.isBindingElement(declaration);
-    // (#7831) A `let`/`const` stores no hoisted `undefined` and has one declarator: only the startup and value rules.
+    // (#7831) A `let`/`const` stores no hoisted `undefined` and has one declarator: only the startup and store rules.
     // (#7953) A pattern leaf holds what a [[Get]] answered, whatever the checker types it.
-    if (moduleBindingLexicalFlags(declaration) !== 0)
+    if (moduleBindingLexicalFlags(declaration) !== 0) {
+      const typed = (checker.getTypeAtLocation(declaration.name).flags & TYPED_LEXICAL_STORAGE) !== 0;
       return storesDynamic &&
         ownsStartup(declaration) &&
-        (leaf || (declaration.type === undefined && holdsUntypedValue(checker, declaration)))
+        (leaf || (declaration.type === undefined && (!typed || storesDynamic(declaration))))
         ? "dynamic"
         : undefined;
-    if (storesDynamic && isBareFunctionVar(declaration)) return undefined;
-    // (#7354 Fa, N1) The var's home would not hold the hoisted function, and a direct call of the name binds the
-    // declaration: a var sharing its name with a function declaration has no sound home.
+    }
+    // (#8232, #8300) A Script `var` of a function's name stores into the function's home.
+    if (storesDynamic && sharesFunctionBinding(declaration)) return undefined;
+    // (#7354 Fa, N1) Any other var sharing its name with a function declaration (a pattern, a loop head, a nested
+    // `var`) would need its own store into the function's home: it has no sound home.
     if (moduleDeclares(declaration.getSourceFile(), declaration.name.text, true))
       throw new IrUnsupportedError(
         "type-resolution-unsupported",
@@ -148,33 +154,6 @@ function entryExportsOnlyLocalBindings(checker: ts.TypeChecker, entry: ts.Source
   } catch {
     return false;
   }
-}
-
-/**
- * A dispatched method can override the scalar result inferred from the library.
- * Otherwise keep number, boolean and string parts in the resolver's typed kinds.
- * Existing any and unknown storage comes from #5289 and needs no new provenance.
- */
-function holdsUntypedValue(checker: ts.TypeChecker, declaration: NamedVariableDeclaration): boolean {
-  const type = checker.getTypeAtLocation(declaration.name);
-  // A mutable primitive method can return any value, even when its library signature
-  // says number or boolean. Match the dispatch decision used by lowerMethodCall.
-  const init = declaration.initializer && skipOuterExpressions(declaration.initializer);
-  if (
-    init &&
-    ts.isCallExpression(init) &&
-    ts.isPropertyAccessExpression(init.expression) &&
-    (type.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0 &&
-    primitiveRealmMethodCall(init.expression, checker)
-  )
-    return true;
-  const excluded =
-    ts.TypeFlags.NumberLike |
-    ts.TypeFlags.BooleanLike |
-    ts.TypeFlags.StringLike |
-    ts.TypeFlags.Any |
-    ts.TypeFlags.Unknown;
-  return (type.isUnion() ? type.types : [type]).every((part) => (part.flags & excluded) === 0);
 }
 
 function isNamedBinding(

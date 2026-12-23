@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7978) The bodies of the realm's TypedArray constructors (§23.2): a TypedArray is the buffer family's carrier
- * (`realm-buffer-bodies.ts`) with the `typedArray` brand and its element type in {@link BUFFER_FIELD}`.element`, a
+ * (`realm-buffer-bodies.ts`) with the `typedArray` brand and its element type in the slot `element`, a
  * view of a whole number of elements on its ArrayBuffer. Its elements are its window's bytes in little-endian order,
  * the order every host this compiler targets uses (§25.1.3.10 step 7 leaves it to the implementation).
  *
@@ -14,17 +14,17 @@ import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { TYPED_ARRAY_ELEMENTS, type TypedArrayElement } from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
 import {
-  BUFFER_FIELD,
   MAX_BYTE_LENGTH,
   allocate,
-  arrayBufferOf,
+  byteBufferOf,
   byElement,
   carrierLocal,
   carrierOf,
   detachedTypeErrorWhere,
   elementCount,
   elementSize,
-  field,
+  setSlot,
+  slotOf,
   isBranded,
   rangeErrorWhere,
   readBits,
@@ -84,7 +84,7 @@ const typedArrayOn = (
       value({ kind: "externref" }),
     )((_, name) => [{ op: "global.get", index: d.typedArrayPrototypes[name] }]),
     REALM_BRAND.typedArray,
-    [...carrierOf(d, buffer), field(d, BUFFER_FIELD.data), get(buffer), ...offset, ...byteLength],
+    [...carrierOf(d, buffer), slotOf(d, "data"), get(buffer), ...offset, ...byteLength],
     [get(element)],
   );
 
@@ -117,7 +117,7 @@ export function buildTypedArrayCreateDefinition(d: RealmTypedArrayOperands): Def
       ...elementSize([get(element)]),
       { op: "i32.mul" },
       set(byteLength),
-      ...arrayBufferOf(d, [get(byteLength)]),
+      ...byteBufferOf(d, "arrayBuffer", [get(byteLength)]),
       set(buffer),
       ...typedArrayOn(d, element, buffer, [i32(0)], [get(byteLength)]),
     ],
@@ -175,15 +175,15 @@ export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Def
       set(view),
       ...detachedTypeErrorWhere(d, viewDetached(d, [get(view)])),
       ...carrierOf(d, 0),
-      field(d, BUFFER_FIELD.buffer),
+      slotOf(d, "buffer"),
       { op: "any.convert_extern" },
       { op: "ref.cast", typeIdx: d.bufferTypeIdx },
-      field(d, BUFFER_FIELD.byteLength),
+      slotOf(d, "byteLength"),
       set(bufferLength),
       get(view),
-      field(d, BUFFER_FIELD.byteOffset),
+      slotOf(d, "byteOffset"),
       set(offset),
-      ...elementSize([get(view), field(d, BUFFER_FIELD.element)]),
+      ...elementSize([get(view), slotOf(d, "element")]),
       set(size),
       get(view),
       get(length),
@@ -219,7 +219,7 @@ export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Def
           { op: "i32.mul" },
         ],
       },
-      { op: "struct.set", typeIdx: d.bufferTypeIdx, fieldIdx: BUFFER_FIELD.byteLength },
+      setSlot(d, "byteLength"),
     ],
   };
 }
@@ -273,11 +273,11 @@ function atElement(
     { op: "i32.eqz" },
     { op: "if", blockType: empty, then: [...invalid, { op: "return" }] },
     ...byTypedElement(
-      [get(view), field(d, BUFFER_FIELD.element)],
+      [get(view), slotOf(d, "element")],
       blockType,
     )((layout) => [
       get(view),
-      field(d, BUFFER_FIELD.byteOffset),
+      slotOf(d, "byteOffset"),
       get(index),
       { op: "i32.trunc_sat_f64_u" },
       i32(layout.size),
@@ -300,8 +300,7 @@ export function buildTypedArrayGetDefinition(d: RealmTypedArrayOperands): Defini
     locals: access.locals,
     body: [
       ...atElement(d, access, value({ kind: "f64" }), d.undefinedValue, ({ size, decode }) => [
-        ...readBits(d, view, start, size, LITTLE_ENDIAN),
-        ...decode,
+        ...decode(readBits(d, view, start, size, LITTLE_ENDIAN)),
       ]),
       { op: "call", funcIdx: d.boxNumber },
     ],
@@ -336,7 +335,7 @@ export function buildTypedArrayNameGetter(d: RealmTypedArrayOperands): Definitio
         op: "if",
         blockType: value({ kind: "externref" }),
         then: byTypedElement(
-          [...carrierOf(d, 0), field(d, BUFFER_FIELD.element)],
+          [...carrierOf(d, 0), slotOf(d, "element")],
           value({ kind: "externref" }),
         )((_, element) => d.text(`${element}Array`)),
         else: d.undefinedValue,
@@ -350,7 +349,7 @@ export function buildTypedArrayTagDefinition(d: RealmTypedArrayOperands): Defini
   return {
     locals: [],
     body: byTypedElement(
-      [...carrierOf(d, 0), field(d, BUFFER_FIELD.element)],
+      [...carrierOf(d, 0), slotOf(d, "element")],
       value({ kind: "externref" }),
     )((_, element) => d.text(tagOf(element))),
   };
@@ -385,12 +384,12 @@ export function buildTypedArrayOutOfBoundsDefinition(d: RealmTypedArrayOperands)
 
 /** (#8098) `js.object.typed-array-element(typedArray) -> element`: its element type, as `create-typed-array` takes. */
 export function buildTypedArrayElementDefinition(d: RealmTypedArrayOperands): Definition {
-  return { locals: [], body: [...carrierOf(d, 0), field(d, BUFFER_FIELD.element)] };
+  return { locals: [], body: [...carrierOf(d, 0), slotOf(d, "element")] };
 }
 
 /** (#8098) `js.object.typed-array-buffer(typedArray) -> buffer`: its [[ViewedArrayBuffer]]. */
 export function buildTypedArrayBufferDefinition(d: RealmTypedArrayOperands): Definition {
-  return { locals: [], body: [...carrierOf(d, 0), field(d, BUFFER_FIELD.buffer)] };
+  return { locals: [], body: [...carrierOf(d, 0), slotOf(d, "buffer")] };
 }
 
 /**
@@ -403,10 +402,10 @@ export function buildTypedArrayByteOffsetDefinition(d: RealmTypedArrayOperands):
     locals: [],
     body: [
       ...carrierOf(d, 0),
-      field(d, BUFFER_FIELD.byteOffset),
+      slotOf(d, "byteOffset"),
       { op: "f64.convert_i32_s" },
       get(1),
-      ...elementSize([...carrierOf(d, 0), field(d, BUFFER_FIELD.element)]),
+      ...elementSize([...carrierOf(d, 0), slotOf(d, "element")]),
       { op: "f64.convert_i32_s" },
       { op: "f64.mul" },
       { op: "f64.add" },
