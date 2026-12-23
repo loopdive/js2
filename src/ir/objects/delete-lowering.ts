@@ -40,11 +40,13 @@ export function lowerDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): 
  */
 function lowerDynamicDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): IrValueId | null {
   const operand = skipOuterExpressions(expr.expression);
+  // Every link after a `?.` belongs to the chain (`delete o?.a.b`): a nullish `o` skips the key and answers `true`.
+  if (ts.isOptionalChain(operand)) return null;
   let keyExpr: ts.Expression | undefined;
   let keyName: string | undefined;
-  if (ts.isPropertyAccessExpression(operand) && ts.isIdentifier(operand.name) && !operand.questionDotToken) {
+  if (ts.isPropertyAccessExpression(operand) && ts.isIdentifier(operand.name)) {
     keyName = operand.name.text;
-  } else if (ts.isElementAccessExpression(operand) && !operand.questionDotToken) {
+  } else if (ts.isElementAccessExpression(operand)) {
     const indexed = cx.lowerIndexedArgument(operand);
     if (indexed !== undefined) return indexed;
     keyExpr = operand.argumentExpression;

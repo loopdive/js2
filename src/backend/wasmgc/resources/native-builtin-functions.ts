@@ -715,6 +715,7 @@ function operands(
     push: input.arguments.push.handle,
     createNull: dd.storage.createNull.handle,
     boxNumber: values.functions.boxNumber.handle,
+    boxedBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
     boxFamilySymbol: lookup.symbols.functions.box.handle,
     defineDataBody: owner.descriptorInventory.functions[0]!.handle,
     defineAccessorBody: owner.descriptorInventory.functions[1]!.handle,
@@ -924,9 +925,7 @@ export function fillNativeBuiltinFunctionResources(
     "deleteOwn",
     buildBuiltinFunctionDeleteOwn({
       ...d,
-      mappedArguments: owner.dependencies.descriptorDependencies.access.uses.some(
-        (use) => use.feature === "js.object.bind-argument",
-      ),
+      mappedArguments: owner.dependencies.descriptorDependencies.mappedArguments,
     }),
   );
   fill("isExtensible", buildBuiltinFunctionExtensibility(d, false));
