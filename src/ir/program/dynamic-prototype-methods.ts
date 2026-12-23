@@ -33,6 +33,7 @@ import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
  * is the dispatcher's built-in arm, which calls the realm's built-in caller, the one body that tests every such rung
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
+import { numberPredicate } from "./dynamic-number-predicates.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
@@ -260,6 +261,14 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           { name },
         ),
       ),
+    ...(holdsFamily(program, "wrapper")
+      ? BUILTIN_RUNG_NAMES.numberPredicates.map((name) =>
+          identityRung(realmMethodId("Number", name), (b, call, r) => numberPredicate(b, call, name, r), {
+            name,
+            thisless: true,
+          }),
+        )
+      : []),
     ...(objects.wrappers.has("String")
       ? BUILTIN_RUNG_NAMES.string.map((name) =>
           identityRung(wrapperMethodId("String", name), (b, call, r) => stringMethod(b, call, name, r), { name }),

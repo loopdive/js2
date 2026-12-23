@@ -635,7 +635,7 @@ const argumentObjectShapes = new WeakMap<ArgumentsFrameOwner, false | ReadonlySe
 
 /**
  * (#8464) A function whose Prepared entry can take its invocation's arguments: a declaration, an expression, and an
- * object literal's method or accessor, whose closure is lowered as an expression's.
+ * object literal's method or accessor, or a synchronous generator method (#8314).
  */
 export type ArgumentsFrameOwner =
   | ts.FunctionDeclaration
@@ -647,6 +647,7 @@ export function hasArgumentsFrame(fn: ts.Node): fn is ArgumentsFrameOwner {
   return (
     ts.isFunctionDeclaration(fn) ||
     ts.isFunctionExpression(fn) ||
+    (ts.isMethodDeclaration(fn) && generatorArgumentsMethod(fn)) ||
     ((ts.isMethodDeclaration(fn) || ts.isAccessor(fn)) && ts.isObjectLiteralExpression(fn.parent))
   );
 }
@@ -809,10 +810,20 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   const mutates = writes.size + deletes.size > 0;
   if ((computedReads && (mutates || isNestedDeclaration(fn))) || (!ts.isFunctionDeclaration(fn) && mutates))
     use = "other";
+  if (generatorArgumentsMethod(fn) && (computedReads || mutates)) use = "other";
   if (initializesArguments && use !== "none") use = "other";
   const plan = { use, writes, deletes, extras, computedReads, rebinds };
   argumentsObjectUses.set(fn, plan);
   return plan;
+}
+
+/** Sync generator methods can carry their entry values into a suspended body. */
+export function generatorArgumentsMethod(fn: ts.SignatureDeclaration): boolean {
+  return (
+    ts.isMethodDeclaration(fn) &&
+    !!fn.asteriskToken &&
+    !fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)
+  );
 }
 
 /**
