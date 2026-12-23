@@ -113,9 +113,10 @@ import {
   type ModuleBoundaryReceipt,
 } from "../../backend/wasmgc/program/module-boundary.js";
 import {
-  reserveNativeVectorHelper,
+  reserveNativeVectorHelpers,
   fillNativeVectorHelper,
   nativeVectorPhysicalType,
+  nativeVectorTypeIndices,
   resolveNativeVector,
   resolveNativeVectorForElement,
   type NativeVectorTypeReservations,
@@ -186,6 +187,7 @@ export interface EmittedSupportFunctionReceipt {
 interface EmissionObservation {
   readonly physical: PhysicalSetupPlan;
   readonly realm?: EmittedNativeRealmSlots;
+  readonly vectorTypes: readonly number[];
   readonly reservations: PhysicalModuleReservations;
   readonly functions: readonly FunctionReservation[];
   readonly support: readonly EmittedSupportFunctionReceipt[];
@@ -451,6 +453,13 @@ export function emittedNativeRealmSlots(emitted: EmittedPreparedIrProgram): Emit
   return record.realm;
 }
 
+/** (#8369) The completed type slots of an authenticated emission's vector layouts, their shared base included. */
+export function emittedVectorTypeIndices(emitted: EmittedPreparedIrProgram): readonly number[] {
+  const record = startupAdapters.get(emitted);
+  if (!record) programInvariant("invalid-transaction-capability", "emission was not produced by this consumer");
+  return record.vectorTypes;
+}
+
 /** Final binding index observed at emission; does not authenticate later module mutations. */
 export function emittedProgramBindingIndex(
   emitted: EmittedPreparedIrProgram,
@@ -671,6 +680,7 @@ function recordEmissionObservation(
   sourceFunctions: readonly FunctionReservation[],
   supportFunctions: readonly FunctionReservation[],
   realm: EmittedNativeRealmSlots | undefined,
+  vectors: NativeVectorTypeReservations,
 ): EmittedPreparedIrProgram {
   const bindings: (readonly [IrBindingId, ProgramAbiFinalIndex])[] = [];
   for (const entry of abi.entries()) {
@@ -693,6 +703,7 @@ function recordEmissionObservation(
       ...(boundary ? { boundary: moduleBoundaryReceipt(reservations, boundary) } : {}),
       bindings: Object.freeze(bindings),
       physical: plan,
+      vectorTypes: nativeVectorTypeIndices(reservations, vectors),
       reservations,
       functions: Object.freeze(functions),
       support: Object.freeze(support),
@@ -886,10 +897,10 @@ function bindPhysicalAbi(
   plan: PhysicalSetupPlan,
   context: NativeReconciliationContext & {
     readonly slots: ReadonlyMap<IrUnitId, FunctionReservation>;
-    readonly vectorHelper: ReturnType<typeof reserveNativeVectorHelper>;
+    readonly vectorHelpers: ReturnType<typeof reserveNativeVectorHelpers>;
   },
 ): void {
-  const { reservations, functionsByKey, globalsByKey, resourcesByBinding, slots, vectorHelper } = context;
+  const { reservations, functionsByKey, globalsByKey, resourcesByBinding, slots, vectorHelpers } = context;
   const native = plan.nativeStrings;
   const formatter = plan.nativeNumberFormat;
   for (const imported of plan.importedFunctions) {
@@ -904,10 +915,10 @@ function bindPhysicalAbi(
       index: reservations.physicalIndex(slots.get(declared.unitId)!),
     });
   }
-  if (vectorHelper && plan.vectors.helper) {
-    abi.bindFinalIndex(plan.vectors.helper.bindingId, {
+  for (const helper of vectorHelpers) {
+    abi.bindFinalIndex(helper.plan.bindingId, {
       space: "function",
-      index: reservations.physicalIndex(vectorHelper.function),
+      index: reservations.physicalIndex(helper.function),
     });
   }
   for (const leaf of plan.f64Leaves) {
@@ -1290,14 +1301,11 @@ function materializePhysicalProgram(
   ]);
   reconcileNativeCallBindings(plan, invocationFunctions, realmInventory?.sourceObjects ?? [], reconciliation);
   const frames = reservePreparedFrames(plan.asyncFrames, slots, reconciliation, supportFunctions);
-  const vectorHelper = reserveNativeVectorHelper(reservations, plan.vectors, vectorTypes, exceptionTag);
-  if (vectorHelper) {
-    supportFunctions.set(vectorHelper.function.object, vectorHelper.function);
-    if (!plan.vectors.helper) emissionFailed("vector helper has no authenticated binding plan");
-    functionsByKey.set(plan.vectors.helper.referenceKey, vectorHelper.function);
-    resourcesByBinding.set(plan.vectors.helper.bindingId, vectorHelper.function);
-  } else if (plan.vectors.helper) {
-    emissionFailed("planned vector helper was not reserved");
+  const vectorHelpers = reserveNativeVectorHelpers(reservations, plan.vectors, vectorTypes, exceptionTag);
+  for (const helper of vectorHelpers) {
+    supportFunctions.set(helper.function.object, helper.function);
+    functionsByKey.set(helper.plan.referenceKey, helper.function);
+    resourcesByBinding.set(helper.plan.bindingId, helper.function);
   }
   reserveF64Leaves(plan, reconciliation, supportFunctions);
   const boundary = reserveProgramBoundary(plan, slots, physicalSignature, reservations);
@@ -1314,12 +1322,12 @@ function materializePhysicalProgram(
     for (const entry of program.abi.entries) abi.plan(entry.plan);
     abi.sealPlan();
   }
-  bindPhysicalAbi(abi, plan, { ...reconciliation, slots, vectorHelper });
+  bindPhysicalAbi(abi, plan, { ...reconciliation, slots, vectorHelpers });
   if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory);
   else if (strings) fillNativeStringLiteralResources(reservations, strings);
   const realmValues = realm && fillNativeRealmResources(reservations, realm);
   if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack, realmInventory?.arrayIndexKey);
-  if (vectorHelper) fillNativeVectorHelper(reservations, vectorHelper);
+  for (const helper of vectorHelpers) fillNativeVectorHelper(reservations, helper);
   if (invocationPack) {
     if (!sourceClosures || !exceptionTag || !record.nativeInvocation)
       emissionFailed("native invocation lost its source or exception owner");
@@ -1404,7 +1412,6 @@ function materializePhysicalProgram(
     if (unitId === undefined) {
       if (
         !boundary?.functions.some((token) => token.object === fn) &&
-        fn !== vectorHelper?.function.object &&
         fn !== formatterPack?.functions["radix-body"].object &&
         !nativeFunctions.has(fn) &&
         !supportFunctions.has(fn)
@@ -1430,5 +1437,6 @@ function materializePhysicalProgram(
     [...slots.values()],
     [...supportFunctions.values()],
     realmSlots,
+    vectorTypes,
   );
 }

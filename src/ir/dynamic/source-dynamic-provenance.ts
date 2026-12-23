@@ -30,14 +30,16 @@ import {
 import { ts } from "../../ts-api.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
+import { isHoistedVar } from "../functions/function-hoisting.js";
 import { someReturnedValue } from "../functions/function-returns.js";
 import { isAmbientThis } from "../functions/this-binding.js";
-import { callReadsBinding, scriptVarWrites } from "../modules/module-binding-script-var.js";
+import { callReadsBinding, preparedOtherWrites, scriptVarWrites } from "../modules/module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { heterogeneousAssignmentRetypesModuleBinding, storeRetypes } from "../modules/heterogeneous-module-bindings.js";
-import { yieldsRight } from "../analysis/carrier-expression.js";
+import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { stringMemberReadLowerable } from "../capability.js";
+import { checkerOracleOf } from "../modules/module-bindings.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { isModuleInitGlobalDeclaration, moduleBindingLexicalFlags } from "../modules/module-init-vars.js";
@@ -49,6 +51,8 @@ import {
 } from "../modules/module-bindings.js";
 import { realmConstantRead, realmMathPlan, type RealmGlobals } from "../realm/realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
+import { sourceNumberVectors, type SourceNumberVectors } from "./source-number-vectors.js";
+import { vectorNumberStaysDynamic } from "./vector-number-uses.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
@@ -75,6 +79,10 @@ export interface SourceDynamicProvenance extends OrdinaryObjectAccess {
   readonly lowersDynamic: Carries;
   /** (#7354 L0b, #7687) The resolver's `localNeedsDynamicCarrier` (`source-dynamic-locals.ts`). */
   readonly localNeedsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
+  /** (#8369) The program's number vectors: the empty array literals the realm does not own. */
+  readonly numberVectors: SourceNumberVectors;
+  /** (#8369) The resolver's question about a number out of one (`vector-number-uses.ts`). */
+  readonly vectorNumberStaysDynamic: (expression: ts.Expression) => boolean;
 }
 
 /**
@@ -83,7 +91,17 @@ export interface SourceDynamicProvenance extends OrdinaryObjectAccess {
  * home. `resultIsDynamic` is the unannotated-result contract, which asks `carries` of each returned value;
  * `parameterIsDynamic` the parameter contract.
  */
-export function sourceDynamicProvenance(
+export function sourceDynamicProvenance(...program: DynamicProgram): SourceDynamicProvenance {
+  // (#8369) An array is a number vector if nothing dynamic is stored in it, and what is read out of it is typed only
+  // then. So a provenance of its own proves the vectors, all in one fixpoint; for the program's they are given.
+  const { numberVectors } = provenanceWith(undefined, ...program);
+  return provenanceWith(numberVectors, ...program);
+}
+
+type DynamicProgram = Parameters<typeof provenanceWith> extends [unknown, ...infer Program] ? Program : never;
+
+function provenanceWith(
+  provenVectors: SourceNumberVectors | undefined,
   { checker, oracle }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle },
   sourceFiles: readonly ts.SourceFile[],
   startupSources: readonly ts.SourceFile[],
@@ -95,15 +113,17 @@ export function sourceDynamicProvenance(
   resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
   parameterIsDynamic: (declaration: ts.SignatureDeclaration, parameter: ts.ParameterDeclaration) => boolean,
 ): SourceDynamicProvenance {
+  const typeOracle = oracle ?? checkerOracleOf(checker);
   const any = checker.getAnyType();
   const { isBigIntOperand } = bigIntOperandOption(checker);
   // Fail-closed: only a ToNumeric update (`++`, `-=`) is known to store a number; an element, a property or a key
   // read out of a value may be anything, which a store answered in its function does not count. (#8113) An assignment
   // pattern or a for-of head stores the dynamic value it reads, also out of a literal source; (#8135) so does a store
   // through an object environment (`lowering/object-environment.ts`).
+  const alwaysCarries = ({ target }: IdentifierWrite): boolean =>
+    isAssignedByPatternOrForOfHead(target) || isInWithBody(target);
   const storeCarries = (write: IdentifierWrite, question: Question): boolean =>
-    isAssignedByPatternOrForOfHead(write.target) ||
-    isInWithBody(write.target) ||
+    alwaysCarries(write) ||
     (write.kind === "value" ? walk(write.expr, question) : question === "may-carry" && write.kind !== "numeric");
   // Every store after the first value. Fail-closed: without a write list (`with`, direct `eval`) anything may be
   // stored. (#7372 2a-3) An Annex B block function of the name stores a function object. A later assignment of another
@@ -218,10 +238,14 @@ export function sourceDynamicProvenance(
   });
   const isTypedString = (receiver: ts.Expression): boolean =>
     (checker.getTypeAtLocation(receiver).flags & ts.TypeFlags.StringLike) !== 0 && !walk(receiver, "may-carry");
-  const walk = (expression: ts.Expression, question: Question): boolean => {
+  const walk = (expression: ts.Expression, question: Question): boolean =>
+    staysDynamic(expression) || valueCarries(expression, question);
+  /** The value may be the dynamic value for a user that takes a number out of a number vector typed. */
+  const valueCarries = (expression: ts.Expression, question: Question): boolean => {
     const node = skipOuterExpressions(expression);
     // An `=` or `,` evaluates to its right operand, even where the checker types an assignment declaration by its left.
     if (yieldsRight(node)) return walk(node.right, question);
+    if (numberVectors.isVector(node) || numberVectors.readsNumber(node)) return false;
     // Object literals and yield both reach the may-carry default. Asking TypeScript
     // for a computed generator method's contextual type can recurse through
     // the yield in its key back into the same object literal.
@@ -233,7 +257,8 @@ export function sourceDynamicProvenance(
     if (ts.isOptionalChain(node)) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
-    if (ts.isBinaryExpression(node)) return binaryCarries(node, question);
+    if (ts.isBinaryExpression(node))
+      return yieldsOperandOrSum(node) && (walk(node.left, question) || walk(node.right, question));
     if (answersNumber(node)) return false;
     // (#8492) An object literal is the dynamic value.
     if (question === "in-function")
@@ -257,24 +282,38 @@ export function sourceDynamicProvenance(
         return true;
     }
   };
-  const binaryCarries = (node: ts.BinaryExpression, question: Question): boolean => {
-    switch (node.operatorToken.kind) {
-      // The value is one of the operands (`||`, `&&`, `??` and their assignments) or a dynamic `+` of them.
-      case ts.SyntaxKind.BarBarToken:
-      case ts.SyntaxKind.AmpersandAmpersandToken:
-      case ts.SyntaxKind.QuestionQuestionToken:
-      case ts.SyntaxKind.BarBarEqualsToken:
-      case ts.SyntaxKind.AmpersandAmpersandEqualsToken:
-      case ts.SyntaxKind.QuestionQuestionEqualsToken:
-      case ts.SyntaxKind.PlusToken:
-      case ts.SyntaxKind.PlusEqualsToken:
-        return walk(node.left, question) || walk(node.right, question);
-      default:
-        // Every other binary operator answers a number or a Boolean (a BigInt answer is the checker's, above).
-        return false;
-    }
-  };
   const carries: Carries = (expression) => walk(expression, "may-carry");
+  const otherWrites = (name: ts.Identifier): readonly IdentifierWrite[] | undefined => {
+    const writes = preparedOtherWrites(checker, name);
+    return writes?.some(alwaysCarries) ? undefined : writes;
+  };
+  const numberVectors =
+    provenVectors ??
+    sourceNumberVectors(
+      dynamicCarrier
+        ? {
+            sourceFiles,
+            oracle: typeOracle,
+            solved,
+            carries: (expression) => valueCarries(expression, "may-carry"),
+            otherWrites,
+            isHoisted: (declaration) => isHoistedVar(declaration, checker),
+          }
+        : undefined,
+    );
+  const staysDynamic = vectorNumberStaysDynamic({
+    oracle: typeOracle,
+    vectors: numberVectors,
+    // While the vectors are being proven, an array counts as one that may still turn out to be a realm array: its
+    // numbers then are the dynamic value either way.
+    readsNumber: provenVectors?.readsNumber ?? numberVectors.mayReadNumber,
+    otherWrites,
+    calleeOf: (call) => sourceFunctionCallee(checker, call),
+    parameterIsDynamic,
+    isTypedGlobal: (declaration) =>
+      isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads") && !mayCarry(declaration),
+    isPristineGlobal: pristine,
+  });
   const localNeedsDynamicCarrier = (declaration: ts.VariableDeclaration): boolean =>
     isLocal(declaration) && locals.widened(declaration);
   const objectAccess = prepareOrdinaryObjectAccessResolver(checker, sourceFiles, {
@@ -282,11 +321,14 @@ export function sourceDynamicProvenance(
     returnsDynamic: (getter) => someReturnedValue(getter.body!, carries),
     needsDynamicCarrier: localNeedsDynamicCarrier,
     realmOwnsLiterals: dynamicCarrier,
+    isNumberVector: numberVectors.isVector,
   });
   return {
     bindingHomes: { scriptVarHome: bindingHome, lexicalHome: bindingHome },
     carries,
     lowersDynamic: (expression) => walk(expression, "in-function"),
+    numberVectors,
+    vectorNumberStaysDynamic: staysDynamic,
     localNeedsDynamicCarrier,
     ...objectAccess,
   };
