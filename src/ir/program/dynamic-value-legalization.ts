@@ -68,6 +68,9 @@ import {
   dynamicInstanceOf,
 } from "./dynamic-function-operations.js";
 import {
+  dynamicCopySource,
+  dynamicEvaluatedKey,
+  dynamicCopySourceKeys,
   dynamicHasProperty,
   dynamicWithBinding,
   dynamicObjectStatic,
@@ -123,6 +126,9 @@ import {
   DERIVED_RESULT_HELPER,
   KEY_FUNCTION_NAME_HELPER,
   PROPERTY_KEY_HELPER,
+  COPY_SOURCE_HELPER,
+  EVALUATED_KEY_HELPER,
+  COPY_SOURCE_KEYS_HELPER,
   SUPER_CONSTRUCT_HELPER,
   REALM_BUILTIN_CALL_HELPER,
   REALM_DRAIN_JOBS_HELPER,
@@ -238,6 +244,9 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
+  [COPY_SOURCE_HELPER, dynamicCopySource],
+  [EVALUATED_KEY_HELPER, dynamicEvaluatedKey],
+  [COPY_SOURCE_KEYS_HELPER, dynamicCopySourceKeys],
   [BIGINT_LITERAL_HELPER, bigintLiteral],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
   [LITERAL_PROTOTYPE_HELPER, literalPrototypeAlgorithm],
@@ -576,7 +585,8 @@ export function legalizeDynamicValues(
       case "coerce.to_externref": {
         const target = instr.resultType;
         const toCarrier = target?.kind === "dynamic" || (target?.kind === "val" && target.val.kind === "externref");
-        return !toCarrier || carrierKindOf(instr.value, types, definitions) !== undefined
+        // (#8348) A frame's view of a cell or a closure is no value of the language, so no kind admits it.
+        return !toCarrier || instr.frameView || carrierKindOf(instr.value, types, definitions) !== undefined
           ? [instr]
           : gap(`coerce.to_externref of ${unadmittedValue(instr.value, types, definitions)}`);
       }
