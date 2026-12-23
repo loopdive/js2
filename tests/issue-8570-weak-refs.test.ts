@@ -3,7 +3,7 @@
 // #8570 — WeakRef and FinalizationRegistry (§26.1-26.2) on the Prepared path, against node. Each compile takes seconds,
 // so the sub-checks share programs.
 import { afterEach, expect, it, vi } from "vitest";
-import { agreesWithNode, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -12,9 +12,9 @@ const SLOW = 900_000;
 const PRELUDE = `function t(f) { try { return String(f()); } catch (e) { return e.constructor.name + ":" + e.message; } }\n`;
 
 /** node's answer to `body`, which is also written out: a check that both sides get wrong alike would show there. */
-async function agrees(body: string, expected: string): Promise<void> {
-  expect(nodeOut(PRELUDE + body)).toBe(expected);
-  await agreesWithNode(PRELUDE + body, true, runnerOptions());
+async function agrees(body: string, expected: string, node = nodeOut): Promise<void> {
+  expect(node(PRELUDE + body)).toBe(expected);
+  await agreesWithNode(PRELUDE + body, true, runnerOptions(), node);
 }
 
 it(
@@ -97,6 +97,38 @@ out += "|" + g.register(o, 1, token) + g.unregister(token) + g.unregister(token)
 out += "|" + t(function () { return new R(1); }) + t(function () { return new G(1); }) + t(function () { return r.deref.call(g); }).slice(0, 9);`,
       "true1truetruetrue|undefinedtruefalse2truetrue" +
         "|TypeError:WeakRef: invalid targetTypeError:FinalizationRegistry: cleanup must be callableTypeError",
+    ),
+  SLOW,
+);
+
+it(
+  "Object.prototype.toString: the initial tags in a program that cannot name @@toStringTag",
+  async () =>
+    agrees(
+      `var tag = function (v) { return Object.prototype.toString.call(v); };
+class R extends WeakRef { constructor(t) { super(t); } }
+var out = [new WeakRef({}), new FinalizationRegistry(function () {}), WeakRef.prototype, FinalizationRegistry.prototype,
+  new R({}), Object.create(WeakRef.prototype), {}].map(tag).join();`,
+      "[object WeakRef],[object FinalizationRegistry],[object WeakRef],[object FinalizationRegistry]," +
+        "[object WeakRef],[object WeakRef],[object Object]",
+    ),
+  SLOW,
+);
+
+it(
+  "Object.prototype.toString: the tag as the program left it",
+  async () =>
+    agrees(
+      `var tag = function (v) { return Object.prototype.toString.call(v); };
+var r = new WeakRef({}), g = new FinalizationRegistry(function () {}), own = new WeakRef({});
+var out = [tag(r), tag(g), tag(own)];
+Object.defineProperty(own, Symbol.toStringTag, { value: "Own" }); out.push(tag(own), tag(r));
+Object.defineProperty(g, Symbol.toStringTag, { value: 1 }); out.push(tag(g));
+out.push(delete WeakRef.prototype[Symbol.toStringTag], tag(r), tag(own), tag(WeakRef.prototype));
+out = out.join();`,
+      "[object WeakRef],[object FinalizationRegistry],[object WeakRef],[object Own],[object WeakRef],[object Object]," +
+        "true,[object Object],[object Own],[object Object]",
+      freshRealmOut,
     ),
   SLOW,
 );
