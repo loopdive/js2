@@ -104,3 +104,6 @@ Measured on main b8631823f1 against this change, 2026-12-22.
 A shared local's value is dynamic, so a function this issue admits could reach `n = (n + g()) | 0` over an int32 counter,
 where the lowering threw out of the compile ("Phase 1 requires matching operand types for '|'"). The cure is the
 `from-ast.ts` part of 3db0eeb7d5 from #8471, `lowerBitwiseOperands`, taken over word for word so that both meet.
+
+Still a named abort, with and without this piece: a compound assignment whose left side is no int32 counter any more,
+`let r = 0; for (…) { r = r ^ i; r ^= g(5); }` with `g` answering an object ("compound assign RHS has no numeric carrier").
