@@ -38,8 +38,8 @@ path-excluded PR, `test262-pr-stub.yml`. The one other PR-triggered run is
 `issue-tests.yml`, and only when a PR changes that detector's own five
 machinery files. In `merge_group` all six run in full.
 Fast feedback before the queue comes from the pre-push hook (`.husky/pre-push`:
-typecheck, lint, format, ratchets, size budgets, issue-id gates and the
-changed root test files, each alone). Forks have no hook: their only real
+typecheck, lint, format, ratchets, size budgets, issue-id gates, the compiler
+boundary inventory and the changed root test files, each alone). Forks have no hook: their only real
 validation is the queue, which an external PR reaches only by a deliberate
 maintainer enqueue (`auto-enqueue`'s author-trust gate). Accepted price: a
 broken PR is found in the queue, costs one queue run and is auto-parked.
