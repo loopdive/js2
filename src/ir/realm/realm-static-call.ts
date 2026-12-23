@@ -279,7 +279,7 @@ export function mayReadDescriptorOperand(value: ts.Expression, globals: RealmGlo
  * `mathCallee` also names a computed `Math["<method>"]`, but `foldsBuiltinMember` folds a dot member only, so on this
  * path the computed form stays refused (#7883's scope note).
  */
-function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (identifier: ts.Identifier) => boolean) {
+export function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (identifier: ts.Identifier) => boolean) {
   const callee = mathCallee(call.expression);
   if (
     callee === undefined ||
@@ -375,83 +375,55 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
   );
 }
 
-/**
- * (#7933) The argument of `new` of a keyed collection constructor, or an element at any depth of an array literal
- * passed as it: the constructor reads the iterable's values, and a Map's entries, by [[Get]], whatever the lib's
- * `Iterable<readonly [K, V]>` types them.
- */
-function collectionIterableOperand(node: ts.Expression, globals: RealmGlobals): boolean {
-  let operand = node;
-  while (ts.isArrayLiteralExpression(operand.parent)) operand = operand.parent;
-  const site = operand.parent;
-  return (
-    ts.isNewExpression(site) &&
-    site.arguments?.includes(operand) === true &&
-    ts.isIdentifier(site.expression) &&
-    realmConstructorId(site.expression.text)?.family === "collection" &&
-    globals.isPristineGlobal(site.expression)
-  );
-}
+/** The constructor families that take every argument of a call or `new` as a carrier. */
+const CARRIER_ARGUMENT_FAMILIES: ReadonlySet<string | undefined> = new Set([
+  "error",
+  "regexp",
+  "proxy",
+  "date",
+  "array",
+  "bigint",
+  "symbol",
+  "promise",
+  "buffer",
+  "sharedBuffer",
+  "typedArray",
+]);
 
 /**
- * (#7354 O1) The flow rule's exemption: an argument of a native `Object` static, or a descriptor field (name or value)
- * of a literal descriptor or descriptor map passed as one, is taken as a carrier whatever the lib's signature types it
- * (`PropertyDescriptor`'s `enumerable: boolean` does not bind a test262 `enumerable: 1`); (#7354 G1) so is an argument
- * of a call or `new` of an Error constructor the realm holds, or a field of a literal passed as one (the lib's
+ * (#7354 O1) The flow rule's exemption: an argument of a native `Object` static is taken as a carrier whatever the
+ * lib's signature types it (`PropertyDescriptor`'s `enumerable: boolean` does not bind a test262 `enumerable: 1`);
+ * (#7354 G1) so is an argument of a call or `new` of an Error constructor the realm holds (the lib's
  * `message?: string` does not bind a message object, which ToString reads through the program); (#7564) so is an
  * argument of a pristine `Math` method call, which converts it, or a direct Date, Array, (#7699) RegExp, (#7732)
  * BigInt, (#7934) Symbol, (#8040) Promise or (#7932) buffer constructor argument, (#8039) a Proxy's target or handler
- * or a member of a literal handler (its traps take carriers), or (#7933) a keyed collection's iterable
- * ({@link collectionIterableOperand}). RegExp reads ordinary pattern and flags object fields through runtime ToString.
- * Array distinguishes a single numeric length from element values using their runtime kinds.
+ * (its traps take carriers), or (#7933) the iterable of `new` of a keyed collection, whose values, and a Map's
+ * entries, the constructor reads by [[Get]]. RegExp reads ordinary pattern and flags object fields through runtime
+ * ToString. Array distinguishes a single numeric length from element values using their runtime kinds.
  */
 export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals): boolean {
-  if (collectionIterableOperand(node, globals)) return true;
-  let operand: ts.Expression = node;
-  let depth = 0;
-  for (; ts.isPropertyAssignment(operand.parent); depth++) operand = operand.parent.parent;
-  const call = operand.parent;
-  if (
-    (ts.isCallExpression(call) || ts.isNewExpression(call)) &&
-    call.arguments?.includes(operand) === true &&
-    ts.isIdentifier(call.expression) &&
-    globals.isPristineGlobal(call.expression)
-  ) {
+  const call = node.parent;
+  if (!(ts.isCallExpression(call) || ts.isNewExpression(call)) || !call.arguments?.includes(node)) return false;
+  if (ts.isIdentifier(call.expression) && globals.isPristineGlobal(call.expression)) {
     const family = realmConstructorId(call.expression.text)?.family;
-    if (
-      family === "error" ||
-      ((family === "regexp" || family === "proxy") && depth <= 1) ||
-      (depth === 0 &&
-        (family === "date" ||
-          family === "array" ||
-          family === "bigint" ||
-          family === "symbol" ||
-          family === "promise" ||
-          family === "buffer" ||
-          family === "typedArray"))
-    )
-      return true;
+    if (CARRIER_ARGUMENT_FAMILIES.has(family) || (family === "collection" && ts.isNewExpression(call))) return true;
   }
   if (!ts.isCallExpression(call)) return false;
-  const name = nativeObjectStaticCall(call, globals.foldsBuiltinMember)?.name;
-  const index = call.arguments.indexOf(operand);
-  if (index >= 0 && realmMathPlan(call, globals.foldsBuiltinMember)) return true;
+  if (realmMathPlan(call, globals.foldsBuiltinMember)) return true;
   const member = ts.isPropertyAccessExpression(call.expression) ? call.expression : undefined;
   if (
-    index >= 0 &&
-    depth === 0 &&
     member &&
     ts.isIdentifier(member.expression) &&
     ((member.name.text === DATE_UTC_METHOD && member.expression.text === "Date") ||
       (member.name.text === STRING_FROM_CHAR_CODE && member.expression.text === "String") ||
       // (#8205) The live registry method converts or checks its first argument at dispatch.
-      (index === 0 &&
+      (call.arguments[0] === node &&
         member.expression.text === "Symbol" &&
         SYMBOL_STATICS.some((method) => method === member.name.text))) &&
     globals.isPristineGlobal(member.expression)
   )
     return true;
-  return name !== undefined && index >= 0 && depth <= (DESCRIPTOR_DEPTH[name]?.[index] ?? 0);
+  return nativeObjectStaticCall(call, globals.foldsBuiltinMember) !== undefined;
 }
 
 /**

@@ -69,8 +69,35 @@ export class Heap {
     });
   }
 
-  /** `[length] -> [address]`: every element is zero, or null where the elements are `JSValue`s. */
+  /** The carrier of a value the sequence stores. */
+  #element(type: number): ValType {
+    const { element } = this.#types.sequence(type);
+    return element.kind === "i8" || element.kind === "i16" ? I32 : this.#types.carrier(element);
+  }
+
+  /** `[length] -> [address]`: every element is its type's default. */
   sequence(type: number): number {
+    if (!this.#types.isValue(this.#types.sequence(type).element)) return this.zeroed(type);
+    return this.#helper(`__new_nulls_${type}`, [I32], [I32], [], () => [i64(JS_NULL), get(0), call(this.filled(type))]);
+  }
+
+  /** `[value, length] -> [address]`. */
+  filled(type: number): number {
+    const [value, length, address] = [0, 1, 2];
+    return this.#helper(`__new_filled_${type}`, [this.#element(type), I32], [I32], [I32], () => [
+      get(length),
+      call(this.zeroed(type)),
+      tee(address),
+      i32(0),
+      get(value),
+      get(length),
+      call(this.fill(type)),
+      get(address),
+    ]);
+  }
+
+  /** `[length] -> [address]`: every element is zero, which a `JSValue` never is. */
+  zeroed(type: number): number {
     const [length, address] = [0, 1];
     return this.#helper(`__new_${type}`, [I32], [I32], [I32], () => {
       const { elements, elementSize, length: lengthField } = this.#layouts.sequence(type);
@@ -88,10 +115,38 @@ export class Heap {
         ...this.#block(type, address),
         ...header(address, HEADER_COUNT, [inHeader ? get(length) : i32(1)]),
         ...(inHeader ? [] : [get(address), get(length), ...store(lengthField)]),
-        ...(this.#types.isValue(this.#types.sequence(type).element) ? fillWithNull(address, length) : []),
         get(address),
       ];
     });
+  }
+
+  /** `[sequence, start, value, count] -> []`. */
+  fill(type: number): number {
+    const layout = this.#layouts.sequence(type);
+    const [sequence, start, value, count, at, end] = [0, 1, 2, 3, 4, 5];
+    return this.#helper(`__fill_${type}`, [I32, I32, this.#element(type), I32], [], [I32, I32], () => [
+      ...checkRange(sequence, start, count, layout),
+      ...elementAddress(sequence, start, layout),
+      tee(at),
+      get(count),
+      i32(layout.elementSize),
+      op("i32.mul"),
+      op("i32.add"),
+      set(end),
+      loop([
+        get(at),
+        get(end),
+        op("i32.eq"),
+        { op: "br_if", depth: 1 },
+        get(at),
+        get(value),
+        ...store({ storage: layout.elements.storage, offset: 0 }),
+        get(at),
+        i32(layout.elementSize),
+        op("i32.add"),
+        set(at),
+      ]),
+    ]);
   }
 
   /** `[target, targetStart, source, sourceStart, count] -> []`; the ranges may overlap. */
@@ -118,31 +173,13 @@ function header(address: number, { offset, storage }: FieldLayout, value: Instr[
   return [get(address), i32(-offset), op("i32.sub"), ...value, ...store({ offset: 0, storage })];
 }
 
-/** Every element of the `JSValue` sequence in `address` becomes null; the count in `rest` runs down to zero. */
-function fillWithNull(address: number, rest: number): Instr[] {
-  return [
-    loop([
-      get(rest),
-      op("i32.eqz"),
-      { op: "br_if", depth: 1 },
-      get(address),
-      get(rest),
-      i32(1),
-      op("i32.sub"),
-      tee(rest),
-      i32(8),
-      op("i32.mul"),
-      op("i32.add"),
-      i64(JS_NULL),
-      ...store({ storage: "i64", offset: 0 }),
-    ]),
-  ];
-}
-
-/** Traps unless `[start, start + count)` lies in the sequence. */
+/** Traps for null, and unless `[start, start + count)` lies in the sequence. */
 function checkRange(sequence: number, start: number, count: number, layout: SequenceLayout): Instr[] {
   const wide = op("i64.extend_i32_u");
   return [
+    get(sequence),
+    op("i32.eqz"),
+    trapIf(),
     get(start),
     wide,
     get(count),

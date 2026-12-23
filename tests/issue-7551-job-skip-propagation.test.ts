@@ -67,7 +67,12 @@ function parseJobs(text: string): Job[] {
     for (let k = 0; k < block.length; k++) {
       const line = block[k]!;
       const display = /^ {4}name:\s*(.*)$/.exec(line);
-      if (display) job.display = display[1]!.trim().replace(/^"(.*)"$/, "$1");
+      if (display) {
+        job.display = display[1]!.trim().replace(/^"(.*)"$/, "$1");
+        // This graph models a normal run (no deferred successor output).
+        if (job.display.startsWith("merge shard reports${{") && job.display.endsWith("|| '' }}"))
+          job.display = "merge shard reports";
+      }
       const needs = /^ {4}needs:\s*(.*)$/.exec(line);
       if (needs) {
         let value = needs[1]!.trim();
@@ -262,18 +267,14 @@ describe("#7551 skip propagation in test262-sharded.yml", () => {
       expect(states.get(job), job).not.toBe("skipped");
   });
 
-  it("a failed cheap queue gate prevents IR fan-out", () => {
-    expect(runStates(jobs, "merge_group", new Set(["gate"])).get("test262-ir-measurement-shard")).toBe("skipped");
-    expect(runStates(jobs, "merge_group").get("test262-ir-measurement-shard")).not.toBe("skipped");
+  it("the queue's IR shards do not wait for the cheap gate (#8796)", () => {
+    expect(ancestors(jobs, "test262-ir-measurement-shard")).not.toContain("gate");
   });
 
   it("the model has teeth: the pre-fix IR conditions are flagged on schedule", () => {
     const preFix = "needs.compiler-path-measurement-plan.outputs.run == 'true'";
-    // Recreate the old graph too. The new direct gate dependency skips on schedule.
     const broken = jobs.map((j) =>
-      j.name === "test262-ir-measurement-shard" || j.name === "merge-ir-measurement"
-        ? { ...j, needs: j.needs.filter((n) => n !== "gate"), condition: preFix }
-        : j,
+      j.name === "test262-ir-measurement-shard" || j.name === "merge-ir-measurement" ? { ...j, condition: preFix } : j,
     );
     expect(violations(broken, "schedule").map((v) => v.split(" ")[0])).toEqual([
       "test262-ir-measurement-shard",

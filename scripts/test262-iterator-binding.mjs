@@ -5,6 +5,10 @@
 // JavaScript: both the forked Test262 worker tooling and TypeScript test files
 // consume it without a TypeScript loader.
 
+import { createRequire } from "node:module";
+
+const requireParser = createRequire(import.meta.url);
+
 // The iterator-helpers proposal exposes `%IteratorPrototype%` through an
 // Array iterator's prototype chain. js2 does not otherwise provide a global
 // `Iterator` constructor BINDING, so tests that extend the intrinsic need a
@@ -60,7 +64,7 @@ if (typeof __js2wasmIteratorIntrinsic === "function") {
 
 /**
  * (#6492 round 4b) The predicate is still deliberately broad — a provision
- * gate, not a parser — but it no longer counts mentions inside COMMENTS.
+ * gate that first ignores mentions inside comments.
  *
  * "A false positive merely adds a local shim" was true of a shim that only
  * declared a name, and stopped being true once the shim reads
@@ -80,5 +84,18 @@ function stripComments(source) {
 
 export function needsIteratorBinding(source) {
   const code = stripComments(source);
-  return /\bIterator\b/.test(code) && !/\b(?:var|let|const|function|class)\s+Iterator\b/.test(code);
+  if (!/\bIterator\b/.test(code) || /\b(?:var|let|const|function|class)\s+Iterator\b/.test(code)) return false;
+
+  // A diagnostic string is not a binding use. Parse only candidates, keeping
+  // the existing conservative answer for syntax errors, dynamic code and
+  // explicit string keys. Template expressions still contain real identifiers.
+  const ts = requireParser("typescript");
+  const file = ts.createSourceFile("test.js", source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+  if (file.parseDiagnostics.length) return true;
+  function usesBinding(node) {
+    if (ts.isIdentifier(node) && ["Iterator", "eval", "Function"].includes(node.text)) return true;
+    if (ts.isStringLiteralLike(node) && node.text === "Iterator") return true;
+    return ts.forEachChild(node, usesBinding);
+  }
+  return !!usesBinding(file);
 }

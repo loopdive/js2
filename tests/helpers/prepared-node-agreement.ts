@@ -152,6 +152,21 @@ export async function throwsAsNode(source: string): Promise<void> {
   expect(await runPrepared(source)).toBe("threw");
 }
 
+/** The slot types of the locals `names` in `source` (WAT), each named with its function: `f.x`. */
+export async function slotTypes(
+  source: string,
+  names: readonly string[],
+  options: Test262CompileOptions,
+): Promise<string[]> {
+  const result = await compileAfterRpc(source, { ...options, emitWat: true } as Test262CompileOptions);
+  return (result.wat ?? "").split("(func $").flatMap((fn) =>
+    [...fn.matchAll(/\(local \$\$slot_(\w+) (\w+)\)/g)]
+      .map(([, slot, type]) => [`${/^\w+/.exec(fn)}.${slot}`, type] as const)
+      .filter(([name]) => names.includes(name))
+      .map(([name, type]) => `${name}:${type}`),
+  );
+}
+
 /** (#7354 U) The functions of `source`, which must compile, whose body is the run-time abort: `name: refusal`. */
 export async function abortBodies(
   source: string,
