@@ -16,6 +16,7 @@ import {
   type IrPlanningDiagnosticOwner,
   type IrPlanningIdentityContext,
 } from "../planning-identity.js";
+import { endsExpectedArguments } from "./parameter-entry-bindings.js";
 import { assertSourceClosureInvocationEffects } from "./source-closure-invocation-effects.js";
 import {
   sourceClosureLiteralBinding,
@@ -51,11 +52,11 @@ export function fixedClosureParameters(
     node.parameters.length !== signature.params.length ||
     node.parameters.some(
       // (#7928) A binding pattern is one fixed parameter, destructured in the entry.
-      (p) => p.dotDotDotToken || p.questionToken || (ts.isIdentifier(p.name) && p.name.text === "this"),
+      (p) => p.questionToken || (ts.isIdentifier(p.name) && p.name.text === "this"),
     )
   )
     return {};
-  const firstDefault = node.parameters.findIndex((p) => p.initializer !== undefined);
+  const firstDefault = node.parameters.findIndex(endsExpectedArguments);
   const publicLength = firstDefault < 0 ? node.parameters.length : firstDefault;
   if (publicLength !== (signature.defaultParamStart ?? signature.params.length)) return {};
   return { parameters: { kind: "fixed", count: node.parameters.length, publicLength } };

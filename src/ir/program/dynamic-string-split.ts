@@ -7,7 +7,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
 import { wellKnownSymbol } from "./dynamic-symbol.js";
-import { methodAbort, ownProtocol, unlessRegExpHeir } from "./dynamic-regexp-test.js";
+import { methodAbort, ownProtocol, unlessRegExpHeir, unlessSubclassMade } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
@@ -109,15 +109,7 @@ function ordinarySplit(
   return [
     ...b.stringOf(instr, receiver, text),
     carried(text, subject),
-    ...splitArgument(
-      b,
-      instr,
-      limit,
-      (s) => [numberConst(UNLIMITED, s)],
-      (v, s) => b.toNumber(instr, v, s),
-      count,
-      F64,
-    ),
+    ...splitLimit(b, instr, limit, count),
     ...(regexp ? regExpSplit(b, instr, separator!, subject, count, plain, result) : plain(result)),
   ];
 }
@@ -142,7 +134,13 @@ function regExpSplit(
     (then: (flags: IrValueId, result: IrValueId) => IrInstr[]): Arm =>
     (r) =>
       ownProtocol(b, separator, unsupported, then, r);
-  const branded = protocol((_, s) => [realmCall("js.object.regexp-split", [subject, separator, count], s)]);
+  const branded = unlessSubclassMade(
+    b,
+    instr,
+    separator,
+    unsupported,
+    protocol((_, s) => [realmCall("js.object.regexp-split", [subject, separator, count], s)]),
+  );
   // (#8150) %RegExp.prototype% splits on its empty pattern while no write has changed it.
   const intrinsic = identityTest(
     b,
@@ -171,6 +169,23 @@ function regExpSplit(
   };
   const object = b.holds(instr, separator, ["object"]);
   return [...object.instrs, b.branch(object.cond, onObject, plain, result, CARRIER)];
+}
+
+export function splitLimit(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  limit: IrValueId | undefined,
+  count: IrValueId,
+): IrInstr[] {
+  return splitArgument(
+    b,
+    instr,
+    limit,
+    (s) => [numberConst(UNLIMITED, s)],
+    (v, s) => b.toNumber(instr, v, s),
+    count,
+    F64,
+  );
 }
 
 function splitArgument(

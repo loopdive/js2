@@ -13,8 +13,6 @@ import { createClosureCaptureType } from "./closure-capture-layouts.js";
 
 export const REALM_STATE_PROTOTYPE_FIELD = 0;
 export const REALM_STATE_IDENTITY_FIELD = 1;
-export const REALM_ORDINARY_STATE_FIELD = 6;
-export const REALM_WRAPPER_STATE_FIELD = 7;
 
 /** The allocation identifies a realm. Structural type equality is not realm identity. */
 export function createRealmIdentityDeclaration(): NativeDeclaredType {
@@ -54,7 +52,7 @@ export function createRealmOrdinaryObjectDeclaration(
   };
 }
 
-/** Private payload stays at six; state follows the concrete payload, never the shared root. */
+/** Private payload is the first slot; state follows the concrete payload, never the shared root. */
 export function createRealmPrimitiveWrapperDeclaration(
   kind: PrimitiveWrapperKind,
   keys: PrimitiveWrapperTypeKeys,

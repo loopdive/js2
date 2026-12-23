@@ -89,7 +89,6 @@ export function realmInput(program: PreparedIrProgram, utf8Storage = false) {
   if (!input || "kind" in input || !input.valueRequirements)
     throw Error("realm string preparation: " + JSON.stringify(input));
   const vectorPlan = deriveNativeVectorResourcePlan({
-    anchor: input.valueRequirements.anchor,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,
