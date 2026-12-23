@@ -75,6 +75,12 @@ describe("#8523 a key known only at run time", () => {
   typeof get(Object.prototype, key("fo", "o")), String(Object.hasOwn(Object.prototype, key("is", "PrototypeOf")))].join();`,
     ],
     [
+      "Object.prototype's `__proto__` and an Annex B method, which its realm stores (#8547)",
+      `var d = get(Object.prototype, key("__pro", "to__"));
+var out = [typeof d.get, d.get.name, typeof d.set, d.set.length, d.enumerable, d.configurable, "value" in d,
+  String(Object.hasOwn(Object.prototype, key("__define", "Getter__")))].join();`,
+    ],
+    [
       "a key no function has, Function.prototype's constructor and its accessors",
       `var out = [typeof get(Function.prototype, key("fo", "o")), typeof get(Function.prototype, key("con", "structor")),
   typeof get(Function.prototype, key("cal", "ler")), String(Object.hasOwn(Function.prototype, key("fo", "o")))].join();`,
@@ -114,7 +120,6 @@ out += String(Object.hasOwn(Function.prototype, "stack")) + get(Function.prototy
   ])("%s", (_name, body) => agreesWithNode(PRELUDE + body, true, runnerOptions(), freshRealmOut), SLOW);
 
   it.each([
-    ["Object.prototype's `__proto__`", 'var out = typeof get(Object.prototype, key("__pro", "to__"));', ROOT_OWN],
     [
       "a Function.prototype method the source does not spell",
       'var out = typeof get(Function.prototype, key("ca", "ll"));',
