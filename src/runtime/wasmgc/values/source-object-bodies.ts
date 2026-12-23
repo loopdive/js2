@@ -470,8 +470,8 @@ export function buildSourceObjectHasDefinition(d: {
 
 /**
  * (#7692) `js.object.unheld(object, key, selector) -> i32`: whether a member the realm left out (`unheld`) would answer
- * the access `selector` names (`UNHELD_ACCESS`) of `key` on `object`, before any property the realm holds: one of V8's
- * error keys on any object (but for `own`), else one of a held object's keys on the chain walked with the kernel's
+ * the access `selector` names (`UNHELD_ACCESS`) of `key` on `object`, before any property the realm holds: V8's
+ * own `stack` of an error, on any object (but for `own`), else one of a held object's keys on the chain walked with the kernel's
  * [[GetPrototypeOf]] step, met before an object that owns `key` (which answers the access exactly, so a property behind
  * a left-out member never stands in for it). Every key of the object counts at `object` itself and, for a read, past
  * it; past it a write counts only those that stop it creating `object`'s own property (each object's first `blocking`),

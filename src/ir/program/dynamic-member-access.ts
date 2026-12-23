@@ -368,10 +368,10 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   const method = nativeObjectPrototypeMethod(name);
   if (method !== undefined && !b.admitted.includes("function"))
     gap(`member read '${name}' in a program that creates no function value`);
-  if (b.errors && V8_ERROR_KEYS.has(name))
-    gap(`member read '${name}' (V8's own error property) where a value may be an error`);
+  const errorStatic = b.errors && V8_ERROR_KEYS.has(name);
+  if (errorStatic && ctor?.family === "error") gap(`member read '${name}' of an Error constructor (V8's own property)`);
   const inheritsFromRoot = b.root && FUNCTION_INHERITED_ROOT_KEYS.has(name);
-  const access: Access = {
+  const plain: Access = {
     operation: `member read '${name}'`,
     resultType: b.carrier,
     missing: (kind) => {
@@ -414,6 +414,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     },
   };
   const site = memberSite(instr);
+  const access = errorStatic ? errorStaticRead(b, site, plain) : plain;
   const kinds = b.kindsOf(instr.recv);
   // Use one Get only when every possible base takes that same operation. The function arguments check remains part
   // of the fallback, as do reads that require a per-kind refusal, (#7693) a string's own keys and (#8659) a Symbol's
@@ -421,6 +422,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   // first test keeps out.
   if (
     !BUILTIN_REACHABLE_KEYS.object.has(name) &&
+    !errorStatic &&
     kinds.length >= 3 &&
     kinds.includes("object") &&
     !kinds.includes("proxy") &&
@@ -466,6 +468,36 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     );
   }
   return memberAccess(b, site, access, result);
+}
+
+/**
+ * (#8827) `plain`, the read of one of `V8_ERROR_KEYS`. V8 gives them to the Error constructor alone, so the read is the
+ * realm's own for every receiver but one whose chain reaches that constructor before an own property of the program's
+ * (an Error constructor, a class that extends one), where it is the run-time abort.
+ */
+function errorStaticRead(b: MemberAccessBuilders, { instr, recv, key }: MemberSite, plain: Access): Access {
+  const from = (base: IrValueId, r: IrValueId, abort: Abort): IrInstr[] =>
+    unlessUnpinned(
+      b,
+      base,
+      key,
+      "read",
+      (s) => [realmCall("js.object.get", [base, key, recv], s)],
+      (s) => abort(`${plain.operation} of a value that inherits V8's own property of Error`, s),
+      r,
+      b.carrier,
+    );
+  return {
+    ...plain,
+    object: (r, abort) => from(recv, r, abort),
+    function: (r, _throwTypeError, abort) => from(recv, r, abort),
+    primitive: (kind, r, throwTypeError) => {
+      const prototype = primitiveBase(b, kind);
+      if (prototype === undefined) return plain.primitive(kind, r, throwTypeError);
+      const base = b.fresh();
+      return [...b.realmIntrinsic(prototype, base), ...from(base, r, (why, s) => b.abort(instr, why, s))];
+    },
+  };
 }
 
 /**

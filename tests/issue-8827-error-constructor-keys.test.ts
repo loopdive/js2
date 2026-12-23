@@ -1,0 +1,142 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #8827 — V8 gives `stackTraceLimit`, `captureStackTrace` and `prepareStackTrace` to the Error constructor alone. On the
+// Prepared path a read of one is an ordinary absent key for every value whose chain does not reach that constructor,
+// though the program holds errors; one that does reach it aborts by name.
+import { describe, expect, it } from "vitest";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  gapText,
+  refusal,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
+
+const SLOW = 300_000;
+const CALLS = "\nvar k = function () { return 1; }; k();";
+const INHERITS = "member read 'stackTraceLimit' of a value that inherits V8's own property of Error";
+const UNPINNED_KEY =
+  "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold";
+
+const agrees = (body: string) => agreesWithNode(body + CALLS, true, runnerOptions(), freshRealmOut);
+const aborts = (body: string, reason: string) => abortsAtRunTime(body + CALLS, runnerOptions(), reason, freshRealmOut);
+
+describe("#8827 — V8's keys of the Error constructor off another value", () => {
+  it("the first value of the program", () => agrees(`var out = typeof new Error("x").stackTraceLimit;`), SLOW);
+
+  it(
+    "every kind of receiver",
+    () =>
+      agrees(`function limit(v) { try { return typeof v.stackTraceLimit; } catch (e) { return e.message; } }
+function hooks(v) { return typeof v.captureStackTrace + typeof v.prepareStackTrace; }
+var out = [limit(new Error("x")), limit(new TypeError("x")), limit({}), limit([]), limit(/x/), limit(new Date(0)),
+  limit(limit), limit(5), limit("s"), limit(true), limit(null), limit(undefined), limit(Object.create(null)),
+  hooks(new Error("x")), hooks({}), hooks(hooks)].join();`),
+    SLOW,
+  );
+
+  it(
+    "an own or an inherited property of the program's",
+    () =>
+      agrees(`function limit(v) { return v.stackTraceLimit; }
+var log = "", e = new Error("x"); e.stackTraceLimit = 4;
+var getter = { get stackTraceLimit() { log += "g"; return this.n; }, n: 5 }, heir = Object.create(getter); heir.n = 6;
+function F() {} F.stackTraceLimit = 7;
+var out = [limit(e), limit(getter), limit(heir), limit(F), log].join();
+Error.prototype.stackTraceLimit = "p"; Number.prototype.stackTraceLimit = "n";
+out += limit(new TypeError("y")) + limit(5) + limit({});`),
+    SLOW,
+  );
+
+  it(
+    "the Error constructor's own once the program wrote it",
+    () =>
+      agrees(`function limit(v) { return v.stackTraceLimit; }
+Error.stackTraceLimit = 3; var out = [limit(Error), limit(TypeError), limit({})].join();
+TypeError.stackTraceLimit = 1; out += limit(TypeError) + limit(Error);`),
+    SLOW,
+  );
+
+  it(
+    "isError of kind-of and redux",
+    () =>
+      agrees(`function isError(val) {
+  return val instanceof Error || (typeof val.message === "string" && val.constructor &&
+    typeof val.constructor.stackTraceLimit === "number");
+}
+function Failure(m) { this.message = m; }
+var out = [isError(new Error("x")), isError({}), isError(5), isError(new Failure("m"))].join();`),
+    SLOW,
+  );
+
+  it(
+    "computed and `in`",
+    () =>
+      agrees(`function read(o, k) { return typeof o[k]; } function has(o) { return "stackTraceLimit" in o; }
+function put(o, k, v) { o[k] = v; return o[k]; }
+var e = new Error("x"), d = {};
+var out = [read(e, "stackTraceLimit"), read(d, "captureStackTrace"), has(e), put(d, "stackTraceLimit", 1), has(d),
+  put(e, "prepareStackTrace", 2), delete d.stackTraceLimit, has(d)].join();`),
+    SLOW,
+  );
+
+  it(
+    "a proxy's target",
+    () =>
+      agrees(`function limit(v) { return v.stackTraceLimit; }
+var e = new Error("x");
+var out = String(limit(new Proxy({}, {}))) + limit(new Proxy({}, { get: function (t, k) { return k; } })) + e.message;`),
+    SLOW,
+  );
+});
+
+describe("#8827 — a value that reaches the Error constructor", () => {
+  it.each([
+    ["the constructor", "Error"],
+    ["a native error's constructor", "TypeError"],
+    ["an instance's constructor", "new RangeError('x').constructor"],
+    ["a class that extends it", "class extends Error {}"],
+  ])(
+    "aborts by name for %s",
+    async (_label, value) => {
+      await aborts(`function limit(v) { return typeof v.stackTraceLimit; } var out = limit(${value});`, INHERITS);
+    },
+    SLOW,
+  );
+
+  it(
+    "aborts by name for the constructor behind a proxy or under a computed key",
+    async () => {
+      await aborts(
+        `function limit(v) { return typeof v.stackTraceLimit; } var out = limit(new Proxy(Error, {}));`,
+        UNPINNED_KEY,
+      );
+      await aborts(
+        `function read(o, k) { return typeof o[k]; } var out = read(TypeError, "stackTraceLimit");`,
+        UNPINNED_KEY,
+      );
+    },
+    SLOW,
+  );
+
+  it(
+    "aborts for the constructor after the program deleted what it wrote",
+    () =>
+      aborts(
+        `function limit(v) { return typeof v.stackTraceLimit; }
+Error.stackTraceLimit = 3; delete Error.stackTraceLimit; var out = limit(Error);`,
+        INHERITS,
+      ),
+    SLOW,
+  );
+
+  it(
+    "refuses a read off the global by name",
+    async () =>
+      expect(await refusal(`var n = TypeError.stackTraceLimit;${CALLS}`, runnerOptions())).toContain(
+        gapText("member read 'stackTraceLimit' of an Error constructor (V8's own property)"),
+      ),
+    SLOW,
+  );
+});

@@ -2,10 +2,9 @@
 //
 // #7354 G1 — what the Error family does not answer on the Prepared path, and why each is sound: a refusal by name or
 // the run-time abort where JavaScript would answer, never a wrong value.
-// - V8's own keys of Error (`captureStackTrace`,
-//   `stackTraceLimit`) refuse by name: the realm answers the specification, the engine beside it V8.
+// - V8's own keys of Error (`captureStackTrace`, `stackTraceLimit`) refuse by name off a constructor: the realm
+//   answers the specification, the engine beside it V8.
 // - A shadowed or written name is no longer the realm's constructor: the existing rules refuse it.
-// - The constructor called through another value (a variable) is the dispatcher's built-in abort.
 // - The premise re-proof (`dynamic-error-constructors.ts`): a function's [[Prototype]] chain answers `false` to
 //   `instanceof` / `isPrototypeOf`, but `%Error%` (a NativeError constructor's [[Prototype]]) is the abort.
 // - Unproven global reads still refuse by name. A certified absent name throws at GetValue.
@@ -22,12 +21,12 @@ describe("#7354 G1 — refusals by name", () => {
     [
       "Error.captureStackTrace",
       "var c = Error.captureStackTrace;",
-      gapText("member read 'captureStackTrace' (V8's own error property) where a value may be an error"),
+      gapText("member read 'captureStackTrace' of an Error constructor (V8's own property)"),
     ],
     [
       "Error.stackTraceLimit",
       "var n = Error.stackTraceLimit;",
-      gapText("member read 'stackTraceLimit' (V8's own error property) where a value may be an error"),
+      gapText("member read 'stackTraceLimit' of an Error constructor (V8's own property)"),
     ],
     [
       "a script function named TypeError",
@@ -65,10 +64,20 @@ it(
   SLOW,
 );
 
+// (#8663) Both ended at the run-time abort before the realm's constructors were called through values.
+it(
+  "#7354 G1 — constructs and calls the constructor through a variable",
+  () =>
+    agreesWithNode(
+      `var E = TypeError, R = RangeError; var out = new E("m") + String(R("n") instanceof RangeError);${CALLS}`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
 describe("#7354 G1 — the run-time abort", () => {
   it.each([
-    ["new through a variable", "var E = TypeError; var e = new E('m');"],
-    ["a call through a variable", "var E = RangeError; var e = E('m');"],
     [
       "instanceof whose prototype is %Error%",
       "var F = function(){}; F.prototype = Error; var b = TypeError instanceof F;",

@@ -865,10 +865,10 @@ export const refersWithin = (ids: ReadonlySet<string>, property: NativeRealmProp
  * receiver's chain lacks may name one, which would answer the access in the realm's stead (`js.object.unheld`). A
  * data property is left out where its value is a row the realm does not hold, or (Math held as an identity) is no
  * function, an accessor unless the kernel seeds it (`familyProperties`: (#7489)
- * where the program can reach one and the realm holds both its functions), and (#7354 G1) `V8_ERROR_KEYS` where the
- * realm holds the Error family. An identity-only row is omitted: an own miss in one aborts in the kernel. A key stops
- * an inherited write where OrdinarySet would not create the receiver's own property (§10.1.9.2): an accessor's or a
- * read-only data property's.
+ * where the program can reach one and the realm holds both its functions), and (#7354 G1) of the Error constructor
+ * `V8_ERROR_KEYS`, writable data properties. An identity-only row is omitted: an own miss in one aborts in the kernel.
+ * A key stops an inherited write where OrdinarySet would not create the receiver's own property (§10.1.9.2): an
+ * accessor's or a read-only data property's.
  */
 export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | undefined {
   if (!description.features.includes("js.object.unheld")) return undefined;
@@ -880,14 +880,17 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
     const seeded = (property: NativeRealmProperty): boolean =>
       refersWithin(values, property) && (property.kind === "data" || accessors);
     const unheld = properties.filter((property) => property.key.kind === "string" && !seeded(property));
-    if (unheld.length === 0) return [];
     const blocking = unheld.filter(blocksWrite);
-    const keys = [...blocking, ...unheld.filter((property) => !blocksWrite(property))].map(({ key }) => key.value);
+    const keys = [
+      ...[...blocking, ...unheld.filter((property) => !blocksWrite(property))].map(({ key }) => key.value),
+      ...(id === ERROR_ID ? V8_ERROR_KEYS : []),
+    ];
+    if (keys.length === 0) return [];
     return [{ object: id, keys, blocking: blocking.length }];
   });
   // (#8686) V8 gives every error an own `stack`: a key the realm answers only where it holds Error.prototype's.
-  const errorKeys = values.has(ERROR_STACK_GETTER_ID) ? [...V8_ERROR_KEYS] : [ERROR_STACK, ...V8_ERROR_KEYS];
-  return { anyReceiver: values.has(ERROR_ID) ? errorKeys : [], objects };
+  const ownStack = values.has(ERROR_ID) && !values.has(ERROR_STACK_GETTER_ID);
+  return { anyReceiver: ownStack ? [ERROR_STACK] : [], objects };
 }
 /**
  * Whether the kernel seeds the accessors of `row` whose functions the realm holds (`familyProperties`): (#7739) a family
