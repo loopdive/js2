@@ -6,22 +6,23 @@
  * rounded to a double: NaN where the Number is NaN, else the BigInt's magnitude against the Number's integral part,
  * limb by limb, and the Number's fraction where those agree.
  */
-import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { compareMagnitudes, readMagnitude, trimLength, type Magnitude } from "./bigint-arithmetic-bodies.js";
 import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
 import { f64Const, i32Const, i64Const, ifEmpty, localGet, localSet, localSlotTable } from "./emit-idioms.js";
 
-type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
+type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 
 const I32: ValType = { kind: "i32" };
 const I64: ValType = { kind: "i64" };
 const F64: ValType = { kind: "f64" };
-const answer = (value: Instr[]): Instr[] => [...value, { op: "return" }];
+const answer = (value: NeutralInstr[]): NeutralInstr[] => [...value, { op: "return" }];
 const X = 1;
 
 /** `(externref, externref) -> f64`: the ordering of the BigInt carriers params 0 and 1, by `order` (anyref pair). */
 export function buildBigIntCompareDefinition(order: FuncHandle): Definition {
-  const operand = (index: number): Instr[] => [{ op: "local.get", index }, { op: "any.convert_extern" }];
+  const operand = (index: number): NeutralInstr[] => [{ op: "local.get", index }, { op: "value.to_object" }];
   return {
     locals: [],
     body: [...operand(0), ...operand(1), { op: "call", funcIdx: order }, { op: "f64.convert_i32_s" }],
@@ -54,23 +55,23 @@ type Slots = ReturnType<typeof compareNumberSlots>["at"];
  * The magnitude of the finite integral f64 in `WHOLE`, into `MAG_X` / `LEN_X`: its 53-bit significand shifted by its
  * exponent, which spans at most three limbs starting at limb `exponent / 32`.
  */
-function wholeMagnitude(types: BigIntCarrierTypes, at: Slots): Instr[] {
-  const storeLimb = (offset: number, value: Instr[]): Instr[] => [
+function wholeMagnitude(types: BigIntCarrierTypes, at: Slots): NeutralInstr[] {
+  const storeLimb = (offset: number, value: NeutralInstr[]): NeutralInstr[] => [
     localGet(at.MAG_X),
     localGet(at.FIRST),
     i32Const(offset),
     { op: "i32.add" },
     ...value,
     { op: "i32.wrap_i64" },
-    { op: "array.set", typeIdx: types.limbs },
+    { op: "sequence.set", type: types.limbs },
   ];
-  const shift = (local: number, by: Instr[], op: "i64.shl" | "i64.shr_u"): Instr[] => [
+  const shift = (local: number, by: NeutralInstr[], op: "i64.shl" | "i64.shr_u"): NeutralInstr[] => [
     localGet(local),
     ...by,
     { op: "i64.extend_i32_u" },
     { op },
   ];
-  const withinLimb: Instr[] = [localGet(at.EXPONENT), i32Const(31), { op: "i32.and" }];
+  const withinLimb: NeutralInstr[] = [localGet(at.EXPONENT), i32Const(31), { op: "i32.and" }];
   return [
     localGet(at.WHOLE),
     { op: "f64.abs" },
@@ -125,13 +126,13 @@ function wholeMagnitude(types: BigIntCarrierTypes, at: Slots): Instr[] {
     localGet(at.FIRST),
     i32Const(3),
     { op: "i32.add" },
-    { op: "array.new_default", typeIdx: types.limbs },
+    { op: "sequence.new_default", type: types.limbs },
     localSet(at.MAG_X),
     ...storeLimb(0, [localGet(at.LOW)]),
     ...storeLimb(1, [localGet(at.LOW), i64Const(32n), { op: "i64.shr_u" }]),
     ...storeLimb(2, [localGet(at.HIGH)]),
     localGet(at.MAG_X),
-    { op: "array.len" },
+    { op: "sequence.length" },
     localSet(at.LEN_X),
     ...trimLength(types, at.MAG_X, at.LEN_X),
   ];
@@ -143,7 +144,7 @@ export function buildBigIntCompareNumberDefinition(types: BigIntCarrierTypes): D
   const a: Magnitude = { limbs: at.MAG_A, length: at.LEN_A };
   const x: Magnitude = { limbs: at.MAG_X, length: at.LEN_X };
   /** `negative ? -value : value` as the f64 answer. */
-  const signed = (value: Instr[]): Instr[] => [
+  const signed = (value: NeutralInstr[]): NeutralInstr[] => [
     i32Const(0),
     ...value,
     { op: "i32.sub" },
@@ -152,7 +153,7 @@ export function buildBigIntCompareNumberDefinition(types: BigIntCarrierTypes): D
     { op: "select" },
     { op: "f64.convert_i32_s" },
   ];
-  const fraction: Instr[] = [localGet(X), localGet(at.WHOLE), { op: "f64.sub" }];
+  const fraction: NeutralInstr[] = [localGet(X), localGet(at.WHOLE), { op: "f64.sub" }];
   return {
     locals,
     body: [
@@ -166,7 +167,7 @@ export function buildBigIntCompareNumberDefinition(types: BigIntCarrierTypes): D
       { op: "f64.eq" },
       ifEmpty(answer([f64Const(-1), f64Const(1), localGet(X), f64Const(0), { op: "f64.gt" }, { op: "select" }])),
       { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
+      { op: "value.to_object" },
       localSet(at.A),
       ...readMagnitude(types, at.A, at.NEG_A, a, at.LOW),
       localGet(X),

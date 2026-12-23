@@ -9,12 +9,14 @@
  * authoritative UTF-16 comparison. Hash collisions therefore cannot change
  * RegExp semantics.
  */
-import type { Instr, LocalDef } from "../ir/types.js";
+import type { Instr } from "../ir/types.js";
+import type { NeutralFunction } from "../wasm/model/neutral-instructions.js";
 import { readEnv } from "../env.js";
 import {
   writeIndexedLiteralAlternatives,
   buildIndexedAnchoredLiteralAltSearch as indexedSearch,
 } from "../runtime/wasmgc/values/regexp-indexed-alternatives.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 export { REGEX_ANCHORED_LITERAL_ALT_HASH_MARKER } from "../runtime/contracts/regexp-bytecode.js";
 export { REGEX_ALT_HASH_OFFSET, REGEX_ALT_HASH_PRIME } from "../runtime/wasmgc/values/regexp-indexed-alternatives.js";
@@ -66,29 +68,28 @@ export function buildIndexedAnchoredLiteralAltProgram(arrayTypeIdx: number, stri
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: writeIndexedLiteralAlternatives(arrayTypeIdx, stringDataTypeIdx, {
-        cursor: I,
-        unit: CH,
-        start: START,
-        end: END,
-        separators: PIPES,
-        length: CHARS,
-        count: NINSTR,
-        program: PROG,
-        record: PC,
-        wordStart: J,
-        ordinal: K,
-        hash: ALTN,
-        data: PDATA,
-        offset: POFF,
-      }),
+      then: neutralToGc(
+        writeIndexedLiteralAlternatives(arrayTypeIdx, stringDataTypeIdx, {
+          cursor: I,
+          unit: CH,
+          start: START,
+          end: END,
+          separators: PIPES,
+          length: CHARS,
+          count: NINSTR,
+          program: PROG,
+          record: PC,
+          wordStart: J,
+          ordinal: K,
+          hash: ALTN,
+          data: PDATA,
+          offset: POFF,
+        }),
+      ),
     },
   ];
 }
 
-export function buildIndexedAnchoredLiteralAltSearch(
-  arrayTypeIdx: number,
-  stringDataTypeIdx: number,
-): { body: Instr[]; locals: LocalDef[] } {
+export function buildIndexedAnchoredLiteralAltSearch(arrayTypeIdx: number, stringDataTypeIdx: number): NeutralFunction {
   return enabled() ? indexedSearch(arrayTypeIdx, stringDataTypeIdx) : { body: [], locals: [] };
 }

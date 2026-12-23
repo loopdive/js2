@@ -3,17 +3,18 @@
  * #6677 — a small structured builder for hand-authored Wasm helper bodies.
  *
  * The run-time RegExp compiler (this directory) is a few dozen Wasm helper
- * functions written as `Instr[]`. Writing those with raw `br` depths is the
+ * functions written as `NeutralInstr[]`. Writing those with raw `br` depths is the
  * classic source of silent mis-targeted branches: every enclosing `if` shifts
  * the depth. This module lets a body name its `block`/`loop` targets instead
  * and resolves the names to depths ONCE, in {@link resolveLabels}, when the
  * function is finalized. It adds nothing to the emitted Wasm — the output is
- * ordinary `Instr[]`.
+ * ordinary `NeutralInstr[]`.
  */
-import type { BlockType, Instr, ValType } from "../../../../wasm/model/instructions.js";
+import type { BlockType, ValType } from "../../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../../wasm/model/neutral-instructions.js";
 
 /** A value-producing (or statement) instruction sequence. */
-export type X = Instr[];
+export type X = NeutralInstr[];
 
 export const I32: ValType = { kind: "i32" };
 const EMPTY: BlockType = { kind: "empty" };
@@ -50,7 +51,7 @@ type BinOp =
   | "i32.ge_u";
 const bin =
   (op: BinOp) =>
-  (a: X, b: X): X => [...a, ...b, { op } as Instr];
+  (a: X, b: X): X => [...a, ...b, { op } as NeutralInstr];
 export const add = bin("i32.add");
 export const sub = bin("i32.sub");
 export const mul = bin("i32.mul");
@@ -93,26 +94,26 @@ export const ret = (...value: X[]): X => [...value.flat(), { op: "return" }];
 export const call = (funcIdx: number, ...args: X[]): X => [...args.flat(), { op: "call", funcIdx }];
 
 export function block(label: string, body: X): X {
-  const instr: Instr = { op: "block", blockType: EMPTY, body };
+  const instr: NeutralInstr = { op: "block", blockType: EMPTY, body };
   containerLabel.set(instr, label);
   return [instr];
 }
 
 export function loop(label: string, body: X): X {
-  const instr: Instr = { op: "loop", blockType: EMPTY, body };
+  const instr: NeutralInstr = { op: "loop", blockType: EMPTY, body };
   containerLabel.set(instr, label);
   return [instr];
 }
 
 /** Branch to a named container (resolved by {@link resolveLabels}). */
 export function br(label: string): X {
-  const instr: Instr = { op: "br", depth: -1 };
+  const instr: NeutralInstr = { op: "br", depth: -1 };
   branchLabel.set(instr, label);
   return [instr];
 }
 
 export function brIf(label: string, cond: X): X {
-  const instr: Instr = { op: "br_if", depth: -1 };
+  const instr: NeutralInstr = { op: "br_if", depth: -1 };
   branchLabel.set(instr, label);
   return [...cond, instr];
 }
@@ -145,7 +146,7 @@ export function resolveLabels(body: X): X {
     throw new Error(`regexp-pattern-compiler dsl: branch to unknown label '${label}'`);
   };
   const walk = (instrs: X): X =>
-    instrs.map((instr): Instr => {
+    instrs.map((instr): NeutralInstr => {
       switch (instr.op) {
         case "block":
         case "loop": {
@@ -160,14 +161,6 @@ export function resolveLabels(body: X): X {
           const otherwise = instr.else === undefined ? undefined : walk(instr.else);
           stack.pop();
           return otherwise === undefined ? { ...instr, then } : { ...instr, then, else: otherwise };
-        }
-        case "try": {
-          stack.push(null);
-          const body = walk(instr.body);
-          const catches = instr.catches.map((clause) => ({ ...clause, body: walk(clause.body) }));
-          const catchAll = instr.catchAll === undefined ? undefined : walk(instr.catchAll);
-          stack.pop();
-          return catchAll === undefined ? { ...instr, body, catches } : { ...instr, body, catches, catchAll };
         }
         case "br":
         case "br_if": {

@@ -18,7 +18,7 @@ export const buildProgramAccessorDefinition = (
   body: [
     { op: "local.get", index: 0 },
     { op: "global.get", index: singleton },
-    { op: "extern.convert_any" },
+    { op: "value.from_object" },
     ...(half === "set" ? buildBuiltinFunctionArgument(d, 1, 0) : []),
     { op: "call", funcIdx: method },
   ],

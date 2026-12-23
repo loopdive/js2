@@ -14,7 +14,8 @@
  * holds, because the array is replaced when it is full: values whose exponents rise by two each keep one partial
  * each (a tie bit is lost at every step), so only the count of finite doubles' bit positions bounds the partials.
  */
-import type { Instr, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import {
   f64Const as f64,
@@ -25,7 +26,7 @@ import {
   whileLoopInstrs,
 } from "./emit-idioms.js";
 
-type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
+type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 
 /** The state's header slots: the count of partials, the overflow count and {@link SUM}. */
 const COUNT = 0;
@@ -53,34 +54,47 @@ const HALF_MAX_ULP = 2 ** 970;
 
 const F64: ValType = { kind: "f64" };
 /** `copysign(magnitude, sign)`, the stack's `sign` being the instructions `sign`. */
-const signed = (magnitude: number, sign: Instr[]): Instr[] => [f64(magnitude), ...sign, { op: "f64.copysign" }];
-const sameSign = (a: Instr[], b: Instr[]): Instr[] => [...signed(1, a), ...signed(1, b), { op: "f64.eq" }];
-const isInfinite = (value: Instr[]): Instr[] => [...value, { op: "f64.abs" }, f64(Infinity), { op: "f64.eq" }];
+const signed = (magnitude: number, sign: NeutralInstr[]): NeutralInstr[] => [
+  f64(magnitude),
+  ...sign,
+  { op: "f64.copysign" },
+];
+const sameSign = (a: NeutralInstr[], b: NeutralInstr[]): NeutralInstr[] => [
+  ...signed(1, a),
+  ...signed(1, b),
+  { op: "f64.eq" },
+];
+const isInfinite = (value: NeutralInstr[]): NeutralInstr[] => [
+  ...value,
+  { op: "f64.abs" },
+  f64(Infinity),
+  { op: "f64.eq" },
+];
 
 /** The reads and writes of a state held in local `state`, and of its partial at the i32 local `index`. */
 function stateAccess({ partials: type, box }: SumPreciseTypes, state: number) {
-  const slot = (index: Instr[]) => [get(state), ...index];
-  const partialIndex = (index: number): Instr[] => [get(index), i32(PARTIALS), { op: "i32.add" }];
-  const read = (index: Instr[]): Instr[] => [...slot(index), { op: "array.get", typeIdx: type }];
-  const write = (index: Instr[], value: Instr[]): Instr[] => [
+  const slot = (index: NeutralInstr[]) => [get(state), ...index];
+  const partialIndex = (index: number): NeutralInstr[] => [get(index), i32(PARTIALS), { op: "i32.add" }];
+  const read = (index: NeutralInstr[]): NeutralInstr[] => [...slot(index), { op: "sequence.get", type: type }];
+  const write = (index: NeutralInstr[], value: NeutralInstr[]): NeutralInstr[] => [
     ...slot(index),
     ...value,
-    { op: "array.set", typeIdx: type },
+    { op: "sequence.set", type: type },
   ];
   return {
     /** The state param 0 (an externref) into its local. */
-    box: [get(0), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: box }] as Instr[],
+    box: [get(0), { op: "value.to_object" }, { op: "object.as", type: box }] as NeutralInstr[],
     open: [
       get(0),
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: box },
-      { op: "struct.get", typeIdx: box, fieldIdx: 0 },
+      { op: "value.to_object" },
+      { op: "object.as", type: box },
+      { op: "record.get", type: box, field: 0 },
       set(state),
-    ] as Instr[],
+    ] as NeutralInstr[],
     header: (index: number) => read([i32(index)]),
-    setHeader: (index: number, value: Instr[]) => write([i32(index)], value),
+    setHeader: (index: number, value: NeutralInstr[]) => write([i32(index)], value),
     partial: (index: number) => read(partialIndex(index)),
-    setPartial: (index: number, value: Instr[]) => write(partialIndex(index), value),
+    setPartial: (index: number, value: NeutralInstr[]) => write(partialIndex(index), value),
   };
 }
 
@@ -90,15 +104,15 @@ export function buildSumPreciseNewDefinition({ partials, box }: SumPreciseTypes)
     locals: [],
     body: [
       i32(INITIAL_LENGTH),
-      { op: "array.new_default", typeIdx: partials },
-      { op: "struct.new", typeIdx: box },
-      { op: "extern.convert_any" },
+      { op: "sequence.new_default", type: partials },
+      { op: "record.new", type: box },
+      { op: "value.from_object" },
     ],
   };
 }
 
 /** `(x, y) -> (hi, lo)` into the locals: `hi` the rounded `x + y`, `lo` its exact error, where `|x| >= |y|`. */
-const twoSum = (x: number, y: number, hi: number, lo: number): Instr[] => [
+const twoSum = (x: number, y: number, hi: number, lo: number): NeutralInstr[] => [
   get(x),
   get(y),
   { op: "f64.add" },
@@ -116,9 +130,9 @@ export function buildSumPreciseAddDefinition(types: SumPreciseTypes): Definition
   const [X, STATE_REF, COUNT_LOCAL, READ, WRITE, Y, HI, LO, SWAP, GROWN] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
   const type = types.partials;
   const s = stateAccess(types, STATE_REF);
-  const length: Instr[] = [get(STATE_REF), { op: "array.len" }];
+  const length: NeutralInstr[] = [get(STATE_REF), { op: "sequence.length" }];
   /** A pass keeps at most every partial and the value: a full array gives way to one twice as long. */
-  const grown: Instr[] = [
+  const grown: NeutralInstr[] = [
     get(COUNT_LOCAL),
     i32(PARTIALS),
     { op: "i32.add" },
@@ -128,33 +142,33 @@ export function buildSumPreciseAddDefinition(types: SumPreciseTypes): Definition
       ...length,
       i32(2),
       { op: "i32.mul" },
-      { op: "array.new_default", typeIdx: type },
+      { op: "sequence.new_default", type: type },
       set(GROWN),
       get(GROWN),
       i32(0),
       get(STATE_REF),
       i32(0),
       ...length,
-      { op: "array.copy", dstTypeIdx: type, srcTypeIdx: type },
+      { op: "sequence.copy", to: type, from: type },
       ...s.box,
       get(GROWN),
-      { op: "ref.as_non_null" },
-      { op: "struct.set", typeIdx: types.box, fieldIdx: 0 },
+      { op: "object.non_null" },
+      { op: "record.set", type: types.box, field: 0 },
       get(GROWN),
       set(STATE_REF),
     ]),
   ];
-  const decide = (state: number): Instr[] => [...s.setHeader(STATE, [f64(state)]), { op: "return" }];
-  const stateIs = (state: number): Instr[] => [...s.header(STATE), f64(state), { op: "f64.eq" }];
+  const decide = (state: number): NeutralInstr[] => [...s.setHeader(STATE, [f64(state)]), { op: "return" }];
+  const stateIs = (state: number): NeutralInstr[] => [...s.header(STATE), f64(state), { op: "f64.eq" }];
   /** An infinity of one sign decides the sum, unless the other sign was seen: then it is NaN. */
-  const infinity = (value: number, own: number, other: number): Instr[] => [
+  const infinity = (value: number, own: number, other: number): NeutralInstr[] => [
     get(X),
     f64(value),
     { op: "f64.eq" },
     ifEmpty([...stateIs(other), ifEmpty(decide(SUM.notANumber)), ...decide(own)]),
   ];
   /** The larger magnitude of `x` and `y` into `x`: two-sum's precondition. */
-  const order: Instr[] = [
+  const order: NeutralInstr[] = [
     get(X),
     { op: "f64.abs" },
     get(Y),
@@ -162,7 +176,7 @@ export function buildSumPreciseAddDefinition(types: SumPreciseTypes): Definition
     { op: "f64.lt" },
     ifEmpty([get(X), set(SWAP), get(Y), set(X), get(SWAP), set(Y)]),
   ];
-  const lowerByTwo1023: Instr[] = [...signed(TWO_1023, [get(HI)]), { op: "f64.sub" }];
+  const lowerByTwo1023: NeutralInstr[] = [...signed(TWO_1023, [get(HI)]), { op: "f64.sub" }];
   return {
     locals: [
       { name: "state", type: { kind: "ref_null", typeIdx: type } },
@@ -244,16 +258,16 @@ export function buildSumPreciseResultDefinition(types: SumPreciseTypes): Definit
   const type = types.partials;
   const [STATE_REF, TOP, HI, LO, X, Y, OVER] = [1, 2, 3, 4, 5, 6, 7];
   const s = stateAccess(types, STATE_REF);
-  const answer = (state: number, value: number): Instr[] => [
+  const answer = (state: number, value: number): NeutralInstr[] => [
     ...s.header(STATE),
     f64(state),
     { op: "f64.eq" },
     ifEmpty([f64(value), { op: "return" }]),
   ];
   const overflow = [get(OVER)];
-  const has = [get(TOP), i32(0), { op: "i32.ge_s" }] as Instr[];
-  const lower: Instr[] = [get(TOP), i32(1), { op: "i32.sub" }, set(TOP)];
-  const toward = (magnitude: number): Instr[] => [...signed(magnitude, overflow), { op: "return" }];
+  const has = [get(TOP), i32(0), { op: "i32.ge_s" }] as NeutralInstr[];
+  const lower: NeutralInstr[] = [get(TOP), i32(1), { op: "i32.sub" }, set(TOP)];
+  const toward = (magnitude: number): NeutralInstr[] => [...signed(magnitude, overflow), { op: "return" }];
   return {
     locals: [
       { name: "state", type: { kind: "ref_null", typeIdx: type } },
