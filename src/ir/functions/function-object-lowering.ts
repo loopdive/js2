@@ -18,11 +18,18 @@ import {
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
 import { ts } from "../../ts-api.js";
 import { isSyncGeneratorFunction } from "../async/generator-selection.js";
+import { emitNullishTest } from "../control-flow/logical-select.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ast-lowering-plans.js";
 import type { IrFunctionMemberClosures } from "./function-member-closure-plan.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
-import { irClosureMethodReference } from "../core/closure-invocation-callables.js";
+import { iterateDynamic } from "../dynamic/dynamic-iteration.js";
+import { iterationArray } from "../dynamic/iteration-array.js";
+import {
+  IR_CLOSURE_ARGUMENT_LIST,
+  IR_CLOSURE_APPLY_ARGUMENTS,
+  irClosureMethodReference,
+} from "../core/closure-invocation-callables.js";
 import { functionInstanceName, propertyKeyFunctionName } from "../../shared/named-evaluation.js";
 import { expectedArgumentCountOfParams } from "../../shared/function-expected-argument-count.js";
 import {
@@ -455,6 +462,23 @@ export function carrierOperand(
   return cx.builder.typeOf(carried).kind === "dynamic" ? carried : null;
 }
 
+/** An `&&` / `||` / `??` operand on the carrier ({@link storedCarrierValue}). A value with no carrier refuses by name. */
+export function logicalOperandCarrier(
+  value: IrValueId,
+  operand: ts.Expression,
+  side: "left" | "right",
+  opName: string,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  return (
+    carrierOperand(value, operand, cx) ??
+    demoteToLegacy(
+      "logical-value-unsupported",
+      `ir/from-ast: operator '${opName}' ${side} operand of ${describeIrType(cx.builder.typeOf(value))} has no dynamic carrier in ${cx.funcName}`,
+    )
+  );
+}
+
 /**
  * A dynamic member store's key or value, or (#7354 C2) a dynamic construct's argument (`role`), onto the carrier
  * ({@link storedCarrierValue}). A value with no carrier refuses by name.
@@ -524,6 +548,20 @@ export function lowerDynamicInstanceOf(expr: ts.BinaryExpression, cx: FunctionOb
   return cx.builder.emitDynInstanceOf(value, target);
 }
 
+/** The [[Get]] of `access` on `receiver`, a dynamic value already evaluated; an element access's key runs after it. */
+export function dynamicMemberRead(
+  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+  receiver: IrValueId,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  return ts.isPropertyAccessExpression(access)
+    ? namedMemberRead(cx.builder, receiver, access.name.text)
+    : cx.builder.emitDynMemberGet(
+        receiver,
+        functionObjectDynamicValue(cx.lowerExpression(access.argumentExpression), access.argumentExpression, cx),
+      );
+}
+
 export function lowerFunctionObjectMemberCall(
   expr: ts.CallExpression,
   access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
@@ -553,12 +591,7 @@ export function lowerDynamicMemberCall(
   );
   const value = lowerReceiver();
   const receiver = createsFunctionObjects(cx) ? functionObjectDynamicValue(value, access.expression, cx) : value;
-  const callee = ts.isPropertyAccessExpression(access)
-    ? namedMemberRead(cx.builder, receiver, access.name.text)
-    : cx.builder.emitDynMemberGet(
-        receiver,
-        functionObjectDynamicValue(cx.lowerExpression(access.argumentExpression), access.argumentExpression, cx),
-      );
+  const callee = dynamicMemberRead(access, receiver, cx);
   if (!createsFunctionObjects(cx))
     return applyDynamicCallee(callee, receiver, expr.arguments, notCallable("Value is not callable"), cx);
   const plan = planRegExpLineTerminatorRange(expr);
@@ -651,7 +684,7 @@ const callsHostDetachEntry = (callee: ts.Identifier, resolver: Parameters<typeof
  * (`dynamic-buffer.ts`); it answers `undefined`.
  */
 function lowerHostDetachCall(expr: ts.CallExpression, cx: FunctionObjectLoweringHost): IrValueId {
-  refuseCallShape(expr, false, "call-resolution-unsupported", "spread argument of the host's detach entry", cx);
+  refuseCallShape(expr, false, "call-resolution-unsupported", "spread argument of the host's detach entry", cx, false);
   const [buffer = cx.builder.emitDynUndefined()] = expr.arguments.map((argument) =>
     dynamicStoreOperand(cx.lowerExpression(argument), argument, cx, "host entry argument"),
   );
@@ -708,16 +741,17 @@ export function lowerReceiverCall(
   return nativeClosureCall(callee, receiver, expr.arguments, cx);
 }
 
-/** An optional call, or (#7354 F2: by its own name on the Prepared lane) a spread argument, has no call through a value. */
+/** Only ordinary calls through Prepared values can collect a dynamic argument list. */
 function refuseCallShape(
   expr: ts.CallExpression,
   optionalAccess: boolean,
   reason: "method-call-unsupported" | "call-resolution-unsupported",
   text: string,
   cx: FunctionObjectLoweringHost,
+  allowSpread = createsFunctionObjects(cx),
 ): void {
   const spread = expr.arguments.some(ts.isSpreadElement);
-  if (!optionalAccess && !expr.questionDotToken && !spread) return;
+  if (!optionalAccess && !expr.questionDotToken && (!spread || allowSpread)) return;
   demoteToLegacy(
     reason,
     createsFunctionObjects(cx) && spread
@@ -797,14 +831,8 @@ function applyDynamicCallee(
     notCallableMessages.nullish === notCallableMessages.other
       ? throwNotCallable(notCallableMessages.other)
       : cx.builder.collectBodyInstrs(() => {
-          const nullish = cx.builder.emitBinary(
-            "i32.or",
-            cx.builder.emitTagTest(callee, JS_TAG_IDS.Undefined),
-            cx.builder.emitTagTest(callee, JS_TAG_IDS.Null),
-            irVal({ kind: "i32" }),
-          );
           cx.builder.emitIfStmt({
-            cond: nullish,
+            cond: emitNullishTest(cx.builder, callee),
             then: throwNotCallable(notCallableMessages.nullish),
             else: throwNotCallable(notCallableMessages.other),
           });
@@ -832,7 +860,7 @@ function applyDynamicCallee(
  * extra ones by the callee's arity, and throws its catchable TypeError for a value that is not a source closure. Its
  * result is a dynamic value whose kind only the callee knows.
  */
-function nativeClosureCall(
+export function nativeClosureCall(
   callee: IrValueId,
   receiver: IrValueId,
   argumentSources: readonly ts.Expression[],
@@ -840,6 +868,27 @@ function nativeClosureCall(
   prototypeMethod?: string,
 ): IrValueId {
   const { builder } = cx;
+  // (§13.3.8) GetValue of the callee precedes every argument. Exhaust a spread
+  // before evaluating the next expression, even when the callee is not callable.
+  if (argumentSources.some(ts.isSpreadElement)) {
+    const values = iterationArray(builder);
+    for (const arg of argumentSources) {
+      const expr = ts.isSpreadElement(arg) ? arg.expression : arg;
+      const value = functionObjectDynamicValue(cx.lowerExpression(expr), expr, cx);
+      if (ts.isSpreadElement(arg)) iterateDynamic(builder, value, values.consume);
+      else values.append(value);
+    }
+    const list = builder.emitCall(
+      irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT_LIST),
+      [builder.emitCoerceToExternref(values.array), values.length()],
+      irVal({ kind: "externref" }),
+    )!;
+    return builder.emitCall(
+      irIntrinsicFuncRef(IR_CLOSURE_APPLY_ARGUMENTS),
+      [builder.emitCoerceToExternref(callee), builder.emitCoerceToExternref(receiver), list],
+      irDynamic(),
+    )!;
+  }
   const args = argumentSources.map((argument) =>
     builder.emitCoerceToExternref(functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx)),
   );
