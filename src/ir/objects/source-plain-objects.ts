@@ -128,13 +128,14 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
         bindings.add(text);
       else reads.add(text);
     },
-    reserve(values: Set<string>, families: ReadonlySet<RealmFamily>, indirect: boolean) {
+    reserve(values: Set<string>, families: Set<RealmFamily>, indirect: boolean) {
+      // (#8686) An error whose `stack` the source names may be caught, or be the reason of a rejected promise.
+      if (reads.has(ERROR_STACK) && (families.has("promise") || sourceFiles.some(readsCatchPayload)))
+        families.add("error");
       if (indirect || reflective) for (const name of bindings) reads.add(name);
-      const held = (family: RealmFamily) =>
-        families.has(family) || (family === "error" && sourceFiles.some(readsCatchPayload));
       for (const name of reads) {
         const owners = familiesOfMethodValue(name);
-        if (owners.length === 0 || owners.some(held)) values.add(name);
+        if (owners.length === 0 || owners.some((family) => families.has(family))) values.add(name);
       }
     },
   };

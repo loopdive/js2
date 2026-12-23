@@ -28,12 +28,16 @@ export function prototypeIgnoringSetter(
   const unread = (r: IrValueId) => b.intrinsic(instr, "js.value.undefined", [], r);
   const create: Arm = (r) => {
     const [yes, attributes] = [b.fresh(), b.fresh()];
-    const fields = ["value", "writable", "enumerable", "configurable"] as const;
     return [
       ...boxedBoolean(b, instr, (s) => [booleanConst(true, s)], yes),
       ...dataObject(
         b,
-        fields.map((field) => [field, field === "value" ? value : yes]),
+        [
+          ["value", value],
+          ["writable", yes],
+          ["enumerable", yes],
+          ["configurable", yes],
+        ],
         attributes,
         "js.object.create-null",
       ),

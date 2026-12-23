@@ -4,6 +4,7 @@
 // answers are written out from the proposal, since node gives each error an own `stack` with frames instead.
 import { afterEach, expect, it, vi } from "vitest";
 import { abortsAtRunTime, gapText, refusal, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -122,6 +123,14 @@ it(
     expect(await refusal("var c = Error.captureStackTrace;", runnerOptions())).toContain(
       gapText("member read 'captureStackTrace' (V8's own error property) where a value may be an error"),
     ),
+  SLOW,
+);
+
+it(
+  "of a rejected promise's reason, in a program that names no Error constructor and reads no catch binding",
+  () =>
+    printsAsNode(`Promise.any([]).catch(function (x) { print(typeof x.stack); });
+Promise.resolve().then(function () { null.x; }).then(null, function (x) { print(x.name + typeof x.stack); });`),
   SLOW,
 );
 

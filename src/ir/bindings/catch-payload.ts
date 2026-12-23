@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** Whether a program reads what it catches: the one way a realm error becomes a program value. */
+/** Whether a program reads what it catches, and so may hold an error of the realm. */
 import { ts } from "../../ts-api.js";
 
 /**

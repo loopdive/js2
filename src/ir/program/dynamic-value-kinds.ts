@@ -26,7 +26,6 @@ import {
   type RealmFamily,
 } from "./builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
-import { ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 
 /**
@@ -407,12 +406,6 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
  */
 export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): boolean =>
   (family === "error" && program.catches) || program.objects.realmFamilies.has(family);
-/**
- * (#8686) Whether the program names an error's `stack`, so its built-in caller answers Error.prototype's accessor and
- * the realm holds it. Elsewhere a read of that key is refused or ends at the run-time abort.
- */
-export const answersErrorStack = (program: LegalizationProgram): boolean =>
-  holdsFamily(program, "error") && program.objects.methodValues.has(ERROR_STACK);
 /** (#8119) Whether the program holds %IteratorPrototype%, which is on every iterator family's chain. */
 export const holdsIteratorPrototype = (program: LegalizationProgram): boolean =>
   holdsFamily(program, "generator") || holdsIteratorObjects(program.objects.realmFamilies);

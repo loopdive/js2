@@ -473,7 +473,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       ...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
       ERROR_TO_STRING_ID,
       ERROR_IS_ERROR_ID,
-      // (#8686) Held where the program's built-in caller answers them (`answersErrorStack`).
+      // (#8686) Held where the program's built-in caller answers them: the source names `stack`.
       ERROR_STACK_GETTER_ID,
       ERROR_STACK_SETTER_ID,
     ],

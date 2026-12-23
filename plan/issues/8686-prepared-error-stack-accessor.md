@@ -34,12 +34,12 @@ accessor (#5269).
 
 The pair is two rows of the realm's catalog and two rungs, as `Error.isError` (#8353) is one.
 
-- **Catalog** (`native-realm-catalog.ts`): `Error.prototype` gets the accessor `stack`, non-enumerable and configurable,
+- **Catalog** (`realm-error-stack.ts`): where the realm holds its functions, `Error.prototype` gets the accessor `stack`, non-enumerable and configurable,
   with the rows `%get Error.prototype.stack%` and `%set Error.prototype.stack%`.
-- **Held only where the program names `stack` and holds the Error family** (`answersErrorStack`, `dynamic-value-kinds.ts`):
+- **Held only where the program names `stack` and holds the Error family** (`methodValueSurvey`, `source-plain-objects.ts`):
   the realm holds the pair where the built-in caller has its rungs, by one rule. A program that lists the own keys of
-  `Error.prototype` without naming `stack` does not see the key, nor does a query by a key built at run time; a read or a
-  write by such a key ends at the named abort.
+  `Error.prototype` without naming `stack` does not see the key, nor does a query by a key the source does not spell;
+  a read or a write by such a key ends at the named abort.
 - **Getter** (new `src/ir/program/dynamic-error-stack.ts`): a TypeError for a non-object, `undefined` for an object
   without [[ErrorData]] (the test `Error.isError` uses; a proxy of an error is none), else the text.
 - **Text**: the header line, `Name: message`, without frames, since the realm records none. It is what the realm's
@@ -56,7 +56,8 @@ The pair is two rows of the realm's catalog and two rungs, as `Error.isError` (#
 
 - `isError/fake-errors.js` passes. The number of the other 35 files that pass is measured and stated, and each one left
   is named with its reason (createRealm, BigInt, a proxy step the realm lacks).
-- No test262 file that passes today stops passing; programs that do not name `stack` are byte-identical.
+- No test262 file that passes today stops passing; programs that do not name `stack` are byte-identical, except that
+  RegExp programs shrink (Result, "Bytes").
 - Code quality: no second [[ErrorData]] test and no second setter algorithm; the refusal's special case for `stack` is gone.
 
 ## Result
@@ -79,7 +80,12 @@ The 20 `stack` files left:
 - `setter-receiver-is-proxy`: `'get' in passedDesc` on a descriptor object, where `Object.prototype` is not fully held.
 - `setter-non-string-value`: a BigInt operand.
 
+On the merge with main `e28ee648be` 182 of the 345 pass; the three more are `JSON.parse` files that PR 8606 turned.
+
 What the plan did not say:
+
+- **A promise's reason may be an error.** A program that names `stack` and holds promises now holds the Error family.
+  Before, `stack` of a reason read `undefined` in a program with neither a `catch` nor an Error constructor.
 
 - **The catalog's row of `Error.prototype` leaves the property out**, and a realm that holds the pair adds it
   (`withErrorStack`, `src/runtime/contracts/realm-error-stack.ts`). As a key of the row it counted in every program: `"stack" in {}` and the own keys of
