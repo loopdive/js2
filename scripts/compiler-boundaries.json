@@ -13820,6 +13820,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies. See the src/ir/objects/key-values.ts entry for this file's #7628 import debt."
     },
     {
+      "path": "src/ir/classes/class-binding-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Checker-backed reads of a class declaration's binding and what they ask of its home (#8825); moves with the Prepared class refusals to frontend/ts."
+    },
+    {
       "path": "src/ir/classes/class-definition-expressions.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

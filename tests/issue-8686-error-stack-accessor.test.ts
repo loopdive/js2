@@ -121,7 +121,7 @@ it(
   "leaves V8's own keys of Error refused by name",
   async () =>
     expect(await refusal("var c = Error.captureStackTrace;", runnerOptions())).toContain(
-      gapText("member read 'captureStackTrace' (V8's own error property) where a value may be an error"),
+      gapText("member read 'captureStackTrace' of an Error constructor (V8's own property)"),
     ),
   SLOW,
 );

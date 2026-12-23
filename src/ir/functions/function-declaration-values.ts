@@ -94,6 +94,13 @@ export function exportLeavesProgram(declaration: ts.Declaration, program: Carrie
   return program?.entrySource === undefined || declaration.getSourceFile() === program.entrySource;
 }
 
+/** (#7829) Whether an export of `declaration` leaves the program as a global of the dynamic carrier. */
+export function exportsCarriers(declaration: ts.Declaration, program: CarrierExportProgram | undefined): boolean {
+  return (
+    program?.exportCarrierProjection === "standalone-native" && declaration.getSourceFile() === program.entrySource
+  );
+}
+
 /**
  * (#7829, #7833) Whether the program's export of a function declaration is its function value: under the
  * carrier-export projection, a synchronous entry declaration without a primitive signature (`primitiveSignature`),
@@ -107,8 +114,7 @@ export function exportsAsValue(
   program: CarrierExportProgram | undefined,
 ): boolean {
   return (
-    program?.exportCarrierProjection === "standalone-native" &&
-    declaration.getSourceFile() === program.entrySource &&
+    exportsCarriers(declaration, program) &&
     (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) === 0 &&
     primitiveSignature(checker, declaration) === undefined
   );
@@ -121,13 +127,13 @@ export function exportsAsValue(
  */
 export type ValueDeclaration = ts.FunctionDeclaration | ts.ClassDeclaration | ts.ExportAssignment | ts.SourceFile;
 
-/** (#7840) A named top-level class declaration with code: its binding holds its constructor's function object. */
+/** (#7840) A top-level class declaration with code: its binding holds its constructor's function object. */
 export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclaration {
-  return isClassDefinition(node) && ts.isClassDeclaration(node) && node.name !== undefined;
+  return isClassDefinition(node) && ts.isClassDeclaration(node);
 }
 
 /**
- * (#7833) A declaration's binding: its name, or for an anonymous `export default function` (and (#8093) an
+ * (#7833) A declaration's binding: its name, or for an anonymous `export default function` or class (and (#8093) an
  * `export default <expression>`) the module's `*default*` binding (§16.2.1.6.4), or (#8162) a module's `*namespace*`
  * one, which no source name can spell.
  */
@@ -180,15 +186,16 @@ export function declarationsReadAsValues(
     materializesStableArguments(declaration, true) &&
     supportsModuleHome(declaration) &&
     !hasSecondDeclaration(checker, declaration);
-  const owners = multiple ? startupSources.filter(moduleExports.initializesBeforeItsReaders) : startupSources;
-  if (owners.length === 0) return [];
   const read = new Set<ts.Declaration>();
   const called = new Set<ts.Declaration>();
   const calledByName = new Set<ts.Declaration>();
   const calledWithSpread = new Set<ts.Declaration>();
   const exported = new Set<ts.Declaration>();
   const visit = (node: ts.Node, startup: boolean): void => {
-    if (ts.isFunctionDeclaration(node) && node.body && ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export)
+    if (
+      ((ts.isFunctionDeclaration(node) && node.body) || isClassValueDeclaration(node)) &&
+      ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export
+    )
       exported.add(node);
     else if (ts.isExportSpecifier(node) && !node.parent.parent.moduleSpecifier) {
       const declaration = checker.getExportSpecifierLocalTargetSymbol(node)?.valueDeclaration;
@@ -231,28 +238,32 @@ export function declarationsReadAsValues(
   // (#7372 2a-3, #8300) A declaration that stores into the binding (an Annex B block function, an initialized `var`)
   // needs the home it stores into.
   // (#7840) A read class is too: nothing calls a class's constructor but through its value. (#7844) So is a called
-  // one: a class has no direct call, and its value's [[Call]] throws.
-  return owners.flatMap((source) => [
-    ...source.statements.filter(
+  // one: a class has no direct call, and its value's [[Call]] throws. (#8825) So is an exported one. Its statement, not
+  // the prologue, initializes its home, so any module may own one: a read before that is a ReferenceError.
+  return startupSources.flatMap((source) => {
+    const prologueRunsFirst = !multiple || moduleExports.initializesBeforeItsReaders(source);
+    const declarations = source.statements.filter(
       (statement): statement is Exclude<ValueDeclaration, ts.SourceFile> =>
-        (isClassValueDeclaration(statement) && (read.has(statement) || called.has(statement))) ||
-        (modules && isModuleInitDefaultExport(statement) && (read.has(statement) || suspendsAtAwait(statement))) ||
-        (ts.isFunctionDeclaration(statement) &&
-          liveFunctionDeclaration(statement) === statement &&
-          (!multiple || supportsModuleHome(statement)) &&
-          (read.has(statement) ||
-            (statement.name !== undefined &&
-              (declarationsStoreInto(statement.name) ||
-                isGeneratorDeclaration(statement) ||
-                buildsArgumentsWithHome(statement) ||
-                (calledWithSpread.has(statement) &&
-                  canHaveHome(statement) &&
-                  !hasSecondDeclaration(checker, statement)) ||
-                (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)))) ||
-            (exported.has(statement) && exportedAsValue(statement)))),
-    ),
-    ...(read.has(source) ? [source] : []),
-  ]);
+        (isClassValueDeclaration(statement) &&
+          (read.has(statement) || called.has(statement) || exported.has(statement))) ||
+        (prologueRunsFirst &&
+          ((modules && isModuleInitDefaultExport(statement) && (read.has(statement) || suspendsAtAwait(statement))) ||
+            (ts.isFunctionDeclaration(statement) &&
+              liveFunctionDeclaration(statement) === statement &&
+              (!multiple || supportsModuleHome(statement)) &&
+              (read.has(statement) ||
+                (statement.name !== undefined &&
+                  (declarationsStoreInto(statement.name) ||
+                    isGeneratorDeclaration(statement) ||
+                    buildsArgumentsWithHome(statement) ||
+                    (calledWithSpread.has(statement) &&
+                      canHaveHome(statement) &&
+                      !hasSecondDeclaration(checker, statement)) ||
+                    (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)))) ||
+                (exported.has(statement) && exportedAsValue(statement)))))),
+    );
+    return prologueRunsFirst && read.has(source) ? [...declarations, source] : declarations;
+  });
 }
 
 /**
@@ -278,10 +289,10 @@ const isCallee = (callee: ts.Expression): boolean =>
  * The startup bindings of the homes, numbered after the script's declarations (`firstOrdinal`). A function
  * declaration's is `var`-like: mutable and set at instantiation (the module-init stores the value before any other
  * code). (#7840) A class's is declared as its home is built: initialized where its statement runs (§15.7.15
- * InitializeBoundName), with no TDZ slot since select admits no read that may precede that, and not mutable since
- * select admits no write either (`prepared-class-refusals.ts`). The source binding is `let`-like; #7842, which admits
- * a write and an earlier read, gives it both. (#8093) A `*default*` binding is initialized at its statement too, and
- * no identifier writes it; (#8569) it has a TDZ slot, since a module that imports itself may read it before.
+ * InitializeBoundName), with a TDZ slot where a read may precede that (#8825, `readBeforeDefinition`), and not mutable
+ * since select admits no write (`prepared-class-refusals.ts`, #7842). (#8093) A `*default*` binding is initialized at
+ * its statement too, and no identifier writes it; (#8569) it has a TDZ slot, since a module that imports itself may
+ * read it before.
  */
 export function declarationValueBindings(
   sourceFile: ts.SourceFile,
@@ -289,10 +300,13 @@ export function declarationValueBindings(
   declarations: readonly ValueDeclaration[],
   firstOrdinal: number,
   functionKind: "var" | "block-function" = "var",
+  readBeforeDefinition: (declaration: ts.ClassDeclaration) => boolean = () => false,
 ): IrModuleInitBindingIntent[] {
   return declarations.map((declaration, index) => {
     const ordinal = firstOrdinal + index;
     const lexical = !ts.isFunctionDeclaration(declaration);
+    const hasTdzSlot =
+      ts.isExportAssignment(declaration) || (ts.isClassDeclaration(declaration) && readBeforeDefinition(declaration));
     return Object.freeze({
       declarationOrdinal: ordinal,
       names: Object.freeze([valueBindingName(declaration)]),
@@ -300,7 +314,7 @@ export function declarationValueBindings(
       mutable: !lexical,
       initialization: lexical ? ("tdz" as const) : ("undefined-at-instantiation" as const),
       globalBindingId: irModuleGlobalBindingId(sourceId, ordinal),
-      tdzBindingId: ts.isExportAssignment(declaration) ? irModuleTdzGlobalBindingId(sourceId, ordinal) : null,
+      tdzBindingId: hasTdzSlot ? irModuleTdzGlobalBindingId(sourceId, ordinal) : null,
       start: declaration.getStart(sourceFile),
       end: declaration.end,
     });
