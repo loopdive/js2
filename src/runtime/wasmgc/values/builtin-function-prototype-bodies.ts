@@ -12,9 +12,7 @@ import {
 import {
   abortIfUnmodelled,
   buildBuiltinFunctionEntryGet,
-  createdKeyMiss,
   findInStorage,
-  unstoredGlobalKey,
   type BuiltinFunctionPropertyOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FUNCTION_PROTOTYPE_FIELD, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
@@ -24,6 +22,7 @@ import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-
 import { checkKernelGetStatus } from "./kernel-get-body.js";
 import { buildHintedDataGet } from "./hinted-data-get.js";
 import { entryLinkedObjects } from "./realm-family-bodies.js";
+import { wherePresentGlobalKey } from "./global-key-bodies.js";
 
 export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropertyOperands {
   readonly getPrototypeOf: FuncHandle;
@@ -46,15 +45,10 @@ const object = (d: BuiltinFunctionPrototypeOperands, local: number): Instr[] => 
 ];
 /**
  * The [[Prototype]] link of the ordinary object in `cursor`. (#7609) An identity-only object's is unknown, unless its
- * initial shape is known or (#7372 slice 3) the lookup's `key` is one only a write creates on the global object
- * (`createdKeyMiss`), so the walk continues to the seeded parent. (#8130) An object linked to an entry answers it.
+ * initial shape is known. (#8130) An object linked to an entry answers it.
  */
-const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, key?: number): Instr[] => {
-  const unmodelled = abortIfUnmodelled(
-    d,
-    object(d, cursor),
-    key === undefined ? [] : createdKeyMiss(d, cursor, key, 0),
-  );
+const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): Instr[] => {
+  const unmodelled = abortIfUnmodelled(d, object(d, cursor));
   return [
     ...(d.partialObjectShapes.length
       ? [
@@ -137,10 +131,9 @@ export function ordinaryParent(
   cursor: number,
   next: number,
   gap: Instr[],
-  key?: number,
 ): Instr[] {
   return [
-    ...parentLink(d, cursor, key),
+    ...parentLink(d, cursor),
     { op: "local.tee", index: next },
     { op: "ref.is_null" },
     {
@@ -300,7 +293,7 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
               // Do not follow a parent or report its incompleteness until the own entry misses.
               get(3),
               { op: "ref.is_null" },
-              { op: "if", blockType: empty, then: ordinaryParent(d, 2, 4, missing(2), 1) },
+              { op: "if", blockType: empty, then: ordinaryParent(d, 2, 4, missing(2)) },
             ],
             else: [
               get(2),
@@ -369,12 +362,16 @@ export function buildBuiltinFunctionGet(
   };
 }
 export function buildBuiltinFunctionHas(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
-  // (#8045) A declared or unstored hidden key of the enumerated global object is present; its shape
-  // (`partialObjectShapes`) and storage answer every other key.
-  const present: Instr[] = [n(1), { op: "return" }];
+  const state = 2;
   return {
-    locals: [],
-    body: [...unstoredGlobalKey(d, present, present), get(0), get(1), call(d.lookup), { op: "drop" }],
+    locals: d.globalObject ? [{ name: "state", type: { kind: "i32" } }] : [],
+    body: [
+      ...wherePresentGlobalKey(d, state, [n(1), { op: "return" }]),
+      get(0),
+      get(1),
+      call(d.lookup),
+      { op: "drop" },
+    ],
   };
 }
 

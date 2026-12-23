@@ -16,7 +16,6 @@ import {
   PROVIDED_GLOBAL_NAMES,
   STANDALONE_ABSENT_GLOBAL_NAMES,
   isProvidedGlobalName,
-  type GlobalObjectEnumeration,
 } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
@@ -583,19 +582,9 @@ export const realmGlobalMayHold = (name: string): boolean =>
  * (#8365) the shared buffers alike.
  */
 const PROVIDED_BEFORE_HELD: ReadonlySet<string> = new Set([INTL_NAMESPACE, ...SHARED_BUFFER_CONSTRUCTORS]);
-const STANDALONE_GLOBAL_NAMES = [
+export const STANDALONE_GLOBAL_NAMES: readonly string[] = [
   ...new Set([...[...REALM_GLOBAL_NAMES].filter((name) => !PROVIDED_BEFORE_HELD.has(name)), ...PROVIDED_GLOBAL_NAMES]),
 ].filter((name) => !isUnheldGlobalName(name));
-
-/**
- * (#8045) The enumeration of the global object of a Script declaring `declared`; none where a declaration names one
- * of its globals, whose existing property the declaration binds without making it enumerable.
- */
-export function globalObjectEnumeration(declared: readonly string[]): GlobalObjectEnumeration | undefined {
-  return declared.some((name) => STANDALONE_GLOBAL_NAMES.includes(name))
-    ? undefined
-    : { declared, hidden: STANDALONE_GLOBAL_NAMES };
-}
 
 /**
  * (#7586) Whether the realm's global object holds `name` only through its [[Prototype]]: a key of `Object.prototype`

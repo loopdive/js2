@@ -22,7 +22,10 @@ export interface FoldedEvalDeclarationNames {
 /** Collect ordinary VarDeclaredNames separately from sloppy Annex-B block
  * functions. The former collide with intervening lexical records; the latter
  * use B.3.3's cancellation rule and must fall back instead of throwing. */
-export function foldedEvalDeclarationNames(sourceFile: ts.SourceFile): FoldedEvalDeclarationNames {
+export function foldedEvalDeclarationNames(
+  sourceFile: ts.SourceFile,
+  statements: readonly ts.Statement[] = sourceFile.statements,
+): FoldedEvalDeclarationNames {
   const varNames = new Set<string>();
   const blockFunctionNames = new Set<string>();
   const visit = (node: ts.Node): void => {
@@ -52,33 +55,50 @@ export function foldedEvalDeclarationNames(sourceFile: ts.SourceFile): FoldedEva
     }
     ts.forEachChild(node, visit);
   };
-  ts.forEachChild(sourceFile, visit);
+  statements.forEach(visit);
   return { varNames, blockFunctionNames };
 }
 
+/** (#8045) What GlobalDeclarationInstantiation (§16.1.7) binds on the global object for a Script. */
+export interface ScriptGlobalDeclarations {
+  /** In creation order. */
+  readonly names: readonly string[];
+  /** The top-level functions' names: a function also makes the property enumerable where the realm already has one. */
+  readonly functions: ReadonlySet<string>;
+  /** False where a declaration is not modelled, so `names` can hold more than the Script binds. */
+  readonly exact: boolean;
+}
+
+const isAmbient = (statement: ts.Statement): boolean =>
+  ts.canHaveModifiers(statement) &&
+  ts.getModifiers(statement)?.some(({ kind }) => kind === ts.SyntaxKind.DeclareKeyword) === true;
+
 /**
- * (#8045) The keys GlobalDeclarationInstantiation (§16.1.7) creates on the global object for the Script
- * `sourceFile`, in creation order: (#8143) the new var bindings of its Annex B block functions (B.3.2.2, in place of
- * step 12), the top-level functions' names, each placed by its last declaration (functionsToInitialize), then the other
- * VarDeclaredNames in source order. Undefined where a block function is not one `annexBBlockFunctions` models, or
- * where a TypeScript ambient, namespace or enum declaration's emit differs from its names.
+ * The declarations of the Script `sourceFile`: (#8143) the new var bindings of its Annex B block functions (B.3.2.2, in
+ * place of step 12), the top-level functions, each placed by its last declaration (functionsToInitialize), then the
+ * other VarDeclaredNames in source order. An ambient declaration binds nothing. A block function `annexBBlockFunctions`
+ * does not model and a TypeScript namespace or enum, whose emit declares more than its name, make the names inexact.
  */
-export function scriptGlobalDeclarationKeys(sourceFile: ts.SourceFile): readonly string[] | undefined {
-  const { varNames, blockFunctionNames } = foldedEvalDeclarationNames(sourceFile);
-  const typeScriptOnly = (statement: ts.Statement) =>
-    ts.isModuleDeclaration(statement) ||
-    ts.isEnumDeclaration(statement) ||
-    (ts.canHaveModifiers(statement) &&
-      ts.getModifiers(statement)?.some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword));
+export function scriptGlobalDeclarations(sourceFile: ts.SourceFile): ScriptGlobalDeclarations {
+  const statements = sourceFile.statements.filter((statement) => !isAmbient(statement));
+  const { varNames, blockFunctionNames } = foldedEvalDeclarationNames(sourceFile, statements);
   const blockFunctions = annexBBlockFunctions(sourceFile);
   const modelled = new Set(blockFunctions.map(({ declaration }) => declaration.name.text));
-  if ([...blockFunctionNames].some((name) => !modelled.has(name)) || sourceFile.statements.some(typeScriptOnly))
-    return undefined;
-  const functions = sourceFile.statements.flatMap((statement) =>
+  const unmodelled = [
+    ...[...blockFunctionNames].filter((name) => !modelled.has(name)),
+    ...statements.flatMap((statement) =>
+      ts.isModuleDeclaration(statement) || ts.isEnumDeclaration(statement) ? [statement.name.text] : [],
+    ),
+  ];
+  const functions = statements.flatMap((statement) =>
     ts.isFunctionDeclaration(statement) && statement.name ? [statement.name.text] : [],
   );
   const annexB = blockFunctions.flatMap(({ declaration, writesVar, varExists }) =>
     writesVar && !varExists ? [declaration.name.text] : [],
   );
-  return [...new Set([...annexB, ...[...new Set(functions.reverse())].reverse(), ...varNames])];
+  return {
+    names: [...new Set([...annexB, ...[...new Set(functions.reverse())].reverse(), ...varNames, ...unmodelled])],
+    functions: new Set(functions),
+    exact: unmodelled.length === 0,
+  };
 }

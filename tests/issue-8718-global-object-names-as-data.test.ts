@@ -1,0 +1,105 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #8718 — the names a program puts on the global object are data the kernel's bodies walk. So no body of the kernel
+// depends on them, a name the realm's own globals share is modelled like any other, and a Module declares none.
+import { expect, it } from "vitest";
+import { agreesWithNode, runnerOptions, runPrepared, scriptRealmOut } from "./helpers/prepared-node-agreement.js";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+
+const SLOW = 300_000;
+
+/** The text of each function of `source`'s module: callees by name, globals without their number. */
+async function functionTexts(source: string): Promise<ReadonlyMap<string, string>> {
+  const { wat, errors } = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
+  expect(errors.filter(({ severity }) => severity !== "warning")).toEqual([]);
+  const names = [...wat.matchAll(/^ {2}\((?:import .*?\()?func (\S+)/gm)].map(([, name]) => name!);
+  return new Map(
+    [...wat.matchAll(/^ {2}\(func (\S+).*?^ {2}\)$/gms)].map(([text, name]) => [
+      name!,
+      text
+        .replace(/\bglobal\.(get|set) \d+/g, "global.$1")
+        .replace(/\b(call|ref\.func) (\d+)/g, (_, op, index) => `${op} ${names[Number(index)]}`),
+    ]),
+  );
+}
+
+it(
+  "programs with other names, and another number of them, have the same kernel",
+  async () => {
+    const uses = (key: string) => `
+      var out = ""; for (var k in this) out += k;
+      created${key} = 1; delete this["created" + "${key}"];
+      out = ("a" + "${key}" in this) + Object.prototype.hasOwnProperty.call(this, "${key}");
+      Object.getOwnPropertyDescriptor(this, "o" + "ut");`;
+    const few = await functionTexts(`function f() {} ${uses("One")}`);
+    const many = await functionTexts(
+      `var a, b, c; function g() {} function h() {} function parseInt() {} ${uses("Two")}`,
+    );
+    const kernel = [...few.keys()].filter((name) => name.startsWith("$native-realm:"));
+    for (const role of ["findOwn", "deleteOwn", "lookup", "has", "initialize", "globalKeyState"])
+      expect(kernel).toContain(`$native-realm:builtins:${role}`);
+    expect(kernel).toContain("$native-realm:source-objects:js.object.for-in-keys");
+    expect(kernel.filter((name) => few.get(name) !== many.get(name))).toEqual([]);
+  },
+  SLOW,
+);
+
+it.each([
+  [
+    "a declaration's and a created key by computed names",
+    `var v = 1; function f() {} w = 2; var o = this; var out = "";
+     var keys = ["v", "f", "w", "nope", "parseInt"];
+     for (var i = 0; i < keys.length; i++) out += (keys[i] in o) + "," + Object.prototype.hasOwnProperty.call(o, keys[i]) + ";";
+     out += (delete o["v" + ""]) + "," + (delete o["w" + ""]) + "," + ("w" + "" in o) + "," + (delete o["no" + "pe"]);`,
+  ],
+  [
+    "a function named like one of the realm's globals is enumerable, a var changes nothing",
+    `function parseInt() { return 7; } var escape; w = 1; var o = this; var out = ""; for (var k in o) out += k + ",";
+     out += o["w" + ""] + "," + o["no" + "pe"] + "," + ("esc" + "ape" in o) + ",";
+     out += Object.prototype.propertyIsEnumerable.call(o, "parse" + "Int") + ",";
+     out += Object.prototype.propertyIsEnumerable.call(o, "esc" + "ape");`,
+  ],
+  ["a missing computed key beside a created one", `w = 1; var out = ("no" + "pe" in this) + "," + ("w" + "" in this);`],
+])("%s", async (_name, body) => agreesWithNode(body, true, runnerOptions(), scriptRealmOut), SLOW);
+
+it(
+  "a descriptor by a computed key",
+  async () => {
+    // Expected as in a real global: the vm context of `scriptRealmOut` makes a var configurable.
+    const source = `var globalObject = this; function describeKey(key) {
+      var d = Object.getOwnPropertyDescriptor(globalObject, key);
+      return d === undefined ? "none;" : typeof d.value + d.writable + d.enumerable + d.configurable + ";";
+    }
+    var v = 1; w = 2; var out = describeKey("v") + describeKey("w") + describeKey("no" + "pe");`;
+    const expected = "numbertruetruefalse;numbertruetruetrue;none;";
+    expect(await runPrepared(`${source} if (out !== "${expected}") throw 1;`, runnerOptions())).toBe("returned");
+  },
+  SLOW,
+);
+
+it(
+  "more names than one array literal of an engine can hold",
+  async () => {
+    const names = Array.from({ length: 5000 }, (_, index) => `n${index}`);
+    const source = `var ${names.join()}; var o = this; var count = 0; for (var k in o) count++;
+      if (count !== 5003 || "no" + "pe" in o || !("n" + "4999" in o)) throw 1;`;
+    expect(await runPrepared(source, runnerOptions())).toBe("returned");
+  },
+  SLOW,
+);
+
+it(
+  "a Module's declarations are no properties of globalThis",
+  async () => {
+    const moduleOptions = { ...runnerOptions(), scriptGoal: false, inferModuleStrictArguments: true };
+    const program = (answer: string) => `var x = 1; function f() {} var out = "";
+      for (var k in globalThis) out = out + k + ",";
+      out = out + ("x" in globalThis) + "," + ("f" in globalThis) + "," + ("Ma" + "th" in globalThis);
+      if (out !== "${answer}") throw out;
+      export {};`;
+    // Node answers the same for this module in a file of its own, after the names its host adds.
+    expect(await runPrepared(program("false,false,true"), moduleOptions)).toBe("returned");
+    expect(await runPrepared(program("x,f,out,k,true,true,true"), moduleOptions)).toBe("threw");
+  },
+  SLOW,
+);

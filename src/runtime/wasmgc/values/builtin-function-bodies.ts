@@ -16,6 +16,7 @@ import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, asOrdinaryObject } from "
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { realmFamilyAllocation, realmFamilySeed, type RealmFamilyOperands } from "./realm-family-bodies.js";
+import { TABLE_WALK_LOCALS, tableWalkFrom, type GlobalObjectOperands } from "./global-key-bodies.js";
 
 export interface BuiltinFunctionEntryOperands {
   readonly id: string;
@@ -63,6 +64,8 @@ export interface BuiltinFunctionBodyOperands extends Pick<
   readonly firstSlot: number;
   readonly vectorTypeIdx: number;
   readonly vectorArrayTypeIdx: number;
+  /** (#8718) Where the realm holds the global object. */
+  readonly globalObject?: GlobalObjectOperands;
   readonly realm: number;
   readonly objectPrototype: number;
   readonly state: number;
@@ -465,7 +468,7 @@ export function buildBuiltinFunctionInitializer(d: BuiltinFunctionBodyOperands):
     return body;
   });
   return {
-    locals: [],
+    locals: d.globalObject ? [...TABLE_WALK_LOCALS] : [],
     body: [
       global(d.state),
       { op: "i32.const", value: -1 },
@@ -481,7 +484,7 @@ export function buildBuiltinFunctionInitializer(d: BuiltinFunctionBodyOperands):
         [
           ...allocate,
           ...seed,
-          ...realmFamilySeed(d),
+          ...realmFamilySeed(d, tableWalkFrom(0)),
           { op: "i32.const", value: BUILTIN_REALM_INITIALIZED },
           { op: "global.set", index: d.state },
         ],

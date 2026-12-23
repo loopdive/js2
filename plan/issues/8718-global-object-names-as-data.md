@@ -1,0 +1,118 @@
+---
+id: 8718
+title: "The names a script puts on the global object are data, not code of the kernel"
+status: done
+completed: 2026-12-23
+created: 2026-12-23
+updated: 2026-12-23
+priority: high
+horizon: m
+feasibility: hard
+task_type: refactor
+area: ir
+goal: ir-full-coverage
+sprint: current
+parent: 7354
+related: [8045, 8143, 8414]
+---
+
+# The global object's names as data
+
+## Problem
+
+A script's `var x` and its functions are properties of the global object. The compiler wrote these names into the bodies of the realm's
+kernel: `findOwn`, `deleteOwn`, `has`, `has-own`, the realm's `initialize` and the for-in compared a key with each name in turn, or defined
+each name in turn. So these bodies differed from program to program, and a program on a compiled library (issue 8710) is refused with
+`image holds another body of …`.
+
+Measured on 2026-12-23 on the branch of issue 8710: 16 of 110 test262 files, 3 bodies in most of them, 11 or 12 in a file with
+`propertyHelper.js`. Nearly every Temporal test about a property's descriptor includes that file.
+
+The kernel had three lists of the program's names (`scriptProperties`, `createdProperties`, `globalEnumeration.declared`) and one of the
+realm's own (`globalEnumeration.hidden`), each with its own validation and its own loop over inlined comparisons.
+
+## Implementation Plan
+
+First version by Session I, written on 2026-12-23 from reading the code. Corrected on the same day from measurements on main 36388b7e14;
+the coordinator approved the three changes marked with *.
+
+**One table.** The kernel has one global, `declared-keys`. It holds a vector: for each name the program declares, in creation order, the name and
+its state, in parts of 4,096 names, since V8 refuses an array literal of more than 10,000 operands. The bodies walk the vector; no name is in them.
+
+| State | Example | The kernel |
+|---|---|---|
+| stored | `var x` that something reads through `this` | the realm's start defines it in a loop; the storage answers |
+| declared | `function f() {}`, a `var` nothing reads that way | present and enumerable, although the storage lacks it |
+| undetermined | a name of a file that could be a Script or a Module | aborts, as before |
+
+- *The table is complete in every program that holds the global object, there is no "null" for the difficult ones. The plan had a null
+  table where the program is not one Script or names one of the realm's globals. A Module contributes no name: its `var` is no
+  property. `var escape` leaves the realm's property as it is; `function parseInt() {}` makes it enumerable, so it is in the table.
+- *One function of the kernel, `globalKeyState(key)`, answers what is known of a key without the storage: the table's state, else "present" for
+  one of the realm's about 75 globals that the storage lacks, else 0. It replaces three inlined copies. It has two bodies: this one, or, where no
+  code of the program can look for a key the storage lacks, the constant "undetermined" (attaching the realm's names to every program that
+  holds the global object costs about 5.6 KB: 37,353 → 43,056 and 25,047 → 30,634 bytes in two small programs). Its callers are the same in both
+  cases, and a library holds the whole runtime, so it always has the full body.
+- *In a module of its own the table is the initial value of its global, a constant expression. On a library, the program's start
+  function stores the value of the same expression before the library's start runs. That half belongs to issue 8710's branch, since
+  main has no program on a library yet; the global is mutable for it, in every module.
+- `createdProperties` and `createdKeyMiss` go away: a created name is not in the table, not one of the realm's and not stored, so it is an own miss
+  like any unknown name. A program that creates a name counts as one that can look for a key the storage lacks.
+
+| Module | Change |
+|---|---|
+| `src/ir/realm/declared-global-keys.ts` (new) | The names and states of one startup source; pure |
+| `src/ir/program/startup.ts`, `modules/module-init-plan.ts`, `program/validation.ts` | `globalKeys` and `readsUnstoredGlobalKey` instead of three fields |
+| `src/ir/program/native-realm-requirements.ts` | One field `globalKeys` instead of three |
+| `src/runtime/wasmgc/values/global-key-bodies.ts` (new) | The table, the walks over it, `globalKeyState` |
+| `builtin-function-property-bodies.ts`, `builtin-function-prototype-bodies.ts`, `own-key-walk-bodies.ts`, `realm-family-bodies.ts`, `source-object-bodies.ts` | Walk the table or ask `globalKeyState`; `createdKeyMiss`, `unstoredGlobalKey`, `enumeratedGlobal` are deleted |
+| `src/backend/wasmgc/resources/native-builtin-function*.ts` | Reserve and fill the global and the function; one validation instead of three |
+
+The compiler's direct access to a script variable stays as it is. Reused: the argument vector and its loop (`argumentVectorEach`,
+`buildArgumentVector`), which the for-in and the callers of built-ins have.
+
+### Acceptance
+
+- The kernel's bodies are the same in two programs with other names, and another number of them. (Test.)
+- No regression in ES5 and ES2015 files that use the global object, a for-in or `propertyHelper.js`, and none in the time of computed access to the
+  global object.
+- `var`, function, `delete`, for-in and `Object.getOwnPropertyDescriptor(this, …)` each have a test.
+- Code quality: one mechanism for these names. `scriptProperties`, `createdProperties` and `globalEnumeration` are gone from kernel and plan.
+- On the branch of issue 8710: the 16 files reach the seal on a library with no differing body.
+
+## Result
+
+All figures of 2026-12-23; "before" is main 9e88baec57, "after" the same commit with this change, unless a line says otherwise.
+
+**The bodies.** In two programs with other global names and another number of them, none of the kernel's functions differs (test); before, six did. On
+the branch of issue 8710 (2211f78701, this change merged into a scratch copy, a small library, 60 test262 files): 54 reach the end and the only
+thing in them that differs from the library is the initial value of `declared-keys`, 5 are refused at compile time as on main, and one is a script
+that TypeScript rejects. The start function that stores the program's table is part of issue 8710.
+
+A library that itself has a top-level `var` works too: four programs on
+`var keep = [Object.prototype.toString]; keep[0].call({}); var text = "" + {} + [1];`, the text on which every program failed with "another body of
+`initialize`", differ from it in `declared-keys` only.
+
+**Programs that aborted and answer now** (each compared with Node):
+
+| Program | Before |
+|---|---|
+| `function parseInt() {…}`, a created name and a computed key | abort `unmodelled:%GlobalObject%` |
+| `foo = 1; ("no" + "pe") in this` | the same |
+| `var escape; for (var k in this) …` | the same |
+| A Module: `var x = 1; for (var k in globalThis) …; export {};` | the same |
+
+**A wrong answer that is gone.** In a Module, `var x = 1; if ("x" in globalThis) throw "x"; export {};` threw: the kernel took a Module's `var`
+for a property of the global object.
+
+**Size** in bytes:
+
+| Program | Before | After |
+|---|---|---|
+| `assert.js`, `sta.js`, `propertyHelper.js` and one `verifyProperty` | 290,311 | 285,191 |
+| 5,200 vars, a for-in and a computed key | 655,971 | 274,904 |
+| `var x = 1; this.x` | 25,047 | 25,360 |
+| a constructor and a prototype method | 37,353 | 37,671 |
+| `n = 0` without a declaration | 45,486 | 49,770 |
+
+The last one grows since the kernel now tells an unknown name from one of the realm's, where it had the name `n` in its code.

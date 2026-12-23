@@ -86,6 +86,7 @@ import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lis
 import { isNonReferenceName, stripParens } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
+import { globalKeyPlan } from "../realm/declared-global-keys.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { isClassMemberDeclaration, isMemberClosure } from "../classes/class-values.js";
 import {
@@ -383,6 +384,11 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
   readonly sharedFunctionOwner?: IrUnitId;
   readonly evalGlobalNames: ReadonlySet<string>;
   readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
+  /** (#8718) What a source's startup plan says of the global object's keys. */
+  readonly globalKeyPlan: (
+    source: ts.SourceFile,
+    receiverMayEscape: boolean,
+  ) => ReturnType<typeof globalKeyPlan> | undefined;
   /** An implementation is needed only if a retained lowered function actually called it. */
   readonly propertyReadBase?: (functions: readonly IrFunction[]) => IrFunction | undefined;
   /** (#7354 F1b, #7840) The top-level declarations read as values (`function-declaration-values.ts`). */
@@ -726,6 +732,10 @@ export function programDynamicContracts(
     sharedFunctionOwner,
     evalGlobalNames,
     scriptVarProperties: propertyVars,
+    globalKeyPlan: (source, receiverMayEscape) =>
+      nativeDynamicLane(policy) && startupSources.includes(source)
+        ? globalKeyPlan(source, sourceGoal(source), propertyVars, receiverMayEscape)
+        : undefined,
     declarationValues,
     blockFunctions,
     codeStrictness,
