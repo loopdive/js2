@@ -54,7 +54,6 @@ import {
   NAMED_BUFFER_GETTERS,
   NATIVE_GETTER_IDS,
   GENERATOR_METHODS,
-  REGEXP_SPLIT_ID,
   REGEXP_EXEC_ID,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
@@ -106,6 +105,7 @@ import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
   holdsFamily,
+  mayReplaceSymbolMethod,
   holdsIteratorPrototype,
   holdsRegExpExec,
   namesUnheldSymbol,
@@ -125,8 +125,10 @@ import { jsonStringify } from "./dynamic-json-stringify.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
 import { arrayToReversed, arrayToSpliced, arrayWith } from "./dynamic-array-copies.js";
 import { regexpSymbolSplit } from "./dynamic-regexp-split.js";
-import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayCopyWithin, arrayFill } from "./dynamic-array-fill.js";
+import { regexpSymbolReplace } from "./regexp-symbol-replace.js";
+import { REGEXP_SYMBOL_METHODS, type RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
+import { regexpExec, regexpSymbolMatchOrSearch, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayAt } from "./dynamic-array-at.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
@@ -185,6 +187,13 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   ),
 ]);
 
+/** RegExp.prototype's methods under a well-known symbol, by the symbol. */
+const REGEXP_SYMBOL_ALGORITHMS: Readonly<Record<RegExpSymbolMethod["name"], Algorithm>> = {
+  split: regexpSymbolSplit,
+  match: regexpSymbolMatchOrSearch("match"),
+  search: regexpSymbolMatchOrSearch("search"),
+  replace: regexpSymbolReplace,
+};
 /**
  * Whether a value of the program may be `rung`'s built-in: the source reads its name as a value
  * (`ProgramObjects.methodValues`), the only read that reaches it other than the call `x.name(…)`, or (#8071) the realm
@@ -470,7 +479,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(holdsFamily(program, "regexp")
       ? [
-          ...(objects.namesSymbol ? [identityRung(REGEXP_SPLIT_ID, regexpSymbolSplit, {})] : []),
+          ...REGEXP_SYMBOL_METHODS.filter(({ name }) => mayReplaceSymbolMethod(objects, name)).map(({ name, id }) =>
+            identityRung(id, REGEXP_SYMBOL_ALGORITHMS[name], {}),
+          ),
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
           ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
         ]

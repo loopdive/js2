@@ -16,7 +16,7 @@ import * as tagged from "../src/ir/passes/tagged-unions.js";
 import * as batch from "../src/ir/passes/batch-string-concat.js";
 import * as allocations from "../src/ir/verify-alloc.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
-import { asValueId, type IrFunction } from "../src/ir/nodes.js";
+import { asBlockId, asValueId, type IrFunction } from "../src/ir/nodes.js";
 import { createDerivedIrUnitId } from "../src/shared/contracts/identity-values.js";
 import {
   optimizePreparedIrProgram,
@@ -146,7 +146,8 @@ describe("resolved middle-end controls and historical compatibility", () => {
       expect(result.ir.functions).toHaveLength(1);
       expect(evaluateNumeric(result.ir.functions[0]!)).toBe(mode === "poison" ? 424247 : 10);
       expect(counters).toEqual({
-        functions: mode === "off" ? 0 : 4,
+        // One round of two iterations; the later rounds skip a function no pass changes any more (#8730).
+        functions: mode === "off" ? 0 : 2,
         merged: mode === "on" ? 1 : 0,
         poisoned: mode === "poison" ? 1 : 0,
       });
@@ -181,8 +182,17 @@ describe("resolved middle-end controls and historical compatibility", () => {
     if (wantEscape) expect(esc.mock.calls[0]![2]).toBe(own.mock.results[0]!.value);
   });
 
-  it.each([false, true])("passes explicit naive=%s to all three intermediate verifications", (enabled) => {
+  it.each([
+    [false, false, 0],
+    // The first round and the end of the pipeline; the verification after inlining is for a function it changed (#8730).
+    [true, false, 2],
+    [true, true, 3],
+  ])("passes explicit naive=%s to every verification, inlining changed=%s", (enabled, inlined, calls) => {
     ambient(enabled ? "off" : "1");
+    if (inlined)
+      vi.spyOn(inline, "inlineSmall").mockImplementation((mod) => ({
+        functions: mod.functions.map((fn) => ({ ...fn })),
+      }));
     const naive = vi.spyOn(dominance, "crossCheckDominance");
     optimizePreparedIrProgramIr(
       producerInput(),
@@ -190,7 +200,27 @@ describe("resolved middle-end controls and historical compatibility", () => {
       { ...disabled, verifyDominanceNaive: enabled },
       core.createGvnCounters(),
     );
-    expect(naive).toHaveBeenCalledTimes(enabled ? 3 : 0);
+    expect(naive).toHaveBeenCalledTimes(calls);
+  });
+
+  it("(#8730) goes on cleaning a function whose first round ran out of iterations", () => {
+    ambient("off");
+    const fn = identityFunction();
+    const last = fn.blocks[0]!;
+    // Each iteration merges one block, so ten of them leave four of the fourteen jumps.
+    const blocks = Array.from({ length: 15 }, (_, id) => ({
+      ...last,
+      id: asBlockId(id),
+      terminator:
+        id === 14 ? last.terminator : ({ kind: "br", branch: { target: asBlockId(id + 1), args: [] } } as const),
+    }));
+    const { ir } = optimizePreparedIrProgramIr(
+      producerInput([{ ...fn, blocks }]),
+      new AllocSiteRegistry(),
+      disabled,
+      core.createGvnCounters(),
+    );
+    expect(ir.functions[0]!.blocks).toHaveLength(1);
   });
 
   it.each([
@@ -272,7 +302,7 @@ describe("resolved middle-end controls and historical compatibility", () => {
     });
     vi.spyOn(batch, "batchStringConcat").mockImplementation((...args) => {
       events.push("batch");
-      return implementations.batch(...args);
+      return { ...implementations.batch(...args) };
     });
     const counter = core.createGvnCounters();
     vi.spyOn(core, "gvnCore").mockImplementation((...args) => {
@@ -287,9 +317,9 @@ describe("resolved middle-end controls and historical compatibility", () => {
       { ...disabled, gvnMode: "on" },
       counter,
     );
-    expect(events).toEqual(["gvn", "inline", "gvn", "mono", "tagged", "gvn", "batch", "gvn"]);
-    expect(counter).toEqual({ functions: 4, merged: 0, poisoned: 0 });
-    expect(result.ir.functions[0]).toBe(input.ir.functions[0]);
+    expect(events).toEqual(["gvn", "inline", "mono", "tagged", "batch", "gvn"]);
+    expect(counter).toEqual({ functions: 2, merged: 0, poisoned: 0 });
+    expect(result.ir.functions[0]).toEqual(input.ir.functions[0]);
   });
 
   it("historical optimizer records once in finally and does not mask a post-merge sentinel", () => {
