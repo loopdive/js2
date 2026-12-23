@@ -14,126 +14,66 @@
  * script `var`'s dynamic home, a function's dynamic result), and a read the checker narrows to the local's own type of
  * a local created with a value of several types (`let u = c ? "a" : 1; if (typeof u === "number") n = u`).
  *
- * The locals whose stores pass values among themselves are answered together, as the least fixpoint over them: all
- * start assumed typed, and one that then may hold the dynamic value leaves the assumption, until none does. A typed
- * copy cycle (`t = a + b; a = b; b = t`) so stays typed, and one dynamic value anywhere in it widens all of it.
+ * The locals whose stores pass values among themselves are answered together (`solved`): a typed copy cycle
+ * (`t = a + b; a = b; b = t`) stays typed, and one dynamic value anywhere in it widens all of it.
  */
 import { ts } from "../../ts-api.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
+import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { isConstantDeclarationList, isInWithBody } from "../../shared/var-declaration-lists.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
 
-/** A local's answer: `carries`, its value may be the dynamic value; `carrier`, from-ast widens it. */
-export interface LocalStorage {
-  readonly carries: boolean;
-  readonly carrier: boolean;
-}
-
-const TYPED: LocalStorage = { carries: false, carrier: false };
-
-/** What a pass of the fixpoint does not change about a local. */
-interface LocalFacts {
-  readonly declaration: ts.VariableDeclaration;
-  readonly hoisted: boolean;
-  /** Created with a value the lane has no typed slot for, and stored into again (or its stores are unknown). */
-  readonly slotlessRewritten: boolean;
-  /** Created with a value of one known type, and a store may be of another. */
-  readonly retyped: boolean;
-  /** The stores other than the declaration's own. A `const` has none that land (each throws). */
-  readonly stores: readonly IdentifierWrite[];
-}
-
-/** Locals solved together, in joining order, and those of them still assumed typed. */
-interface Solution {
-  readonly members: LocalFacts[];
-  readonly assumedTyped: Set<ts.VariableDeclaration>;
-}
-
 export interface SourceDynamicLocals {
-  /** A read of the local inside a value being answered: a local not answered yet joins the locals being solved. */
+  /** The local's value may be the dynamic value. */
   readonly carries: (declaration: ts.VariableDeclaration) => boolean;
-  /** The local's answer. */
-  readonly storage: (declaration: ts.VariableDeclaration) => LocalStorage;
+  /** from-ast widens the local, which then carries. */
+  readonly widened: (declaration: ts.VariableDeclaration) => boolean;
 }
 
-/** The locals of a program. `initialCarries` answers an initializer, `storeCarries` and `storeRetypes` a store. */
+/**
+ * The locals of a program. `initialCarries` answers an initializer, `storeCarries` and `storeRetypes` a store. `solved`
+ * is the program's fixpoint: a store may ask the plan of a member read, which rests on what the object's literal stores.
+ */
 export function sourceDynamicLocals(
   checker: ts.TypeChecker,
   dynamicCarrier: boolean,
+  solved: FixpointQuestions,
   initialCarries: (initializer: ts.Expression) => boolean,
   storeCarries: (write: IdentifierWrite) => boolean,
   storeRetypes: (initializer: ts.Expression, write: IdentifierWrite) => boolean,
 ): SourceDynamicLocals {
-  const answers = new Map<ts.VariableDeclaration, LocalStorage>();
-  // (#8668) A store may ask the plan of an object's member read, which asks `storage` of the object: that solution is
-  // one of its own.
-  let solving: Solution | undefined;
-  const facts = (declaration: ts.VariableDeclaration): LocalFacts => {
-    const stores =
-      ts.isIdentifier(declaration.name) && !isConstantDeclarationList(declaration.parent as ts.VariableDeclarationList)
-        ? preparedOtherWrites(checker, declaration.name)
-        : [];
+  // The stores other than the declaration's own. A `const` has none that land (each throws).
+  const laterStores = (declaration: ts.VariableDeclaration): readonly IdentifierWrite[] | undefined =>
+    ts.isIdentifier(declaration.name) && !isConstantDeclarationList(declaration.parent as ts.VariableDeclarationList)
+      ? preparedOtherWrites(checker, declaration.name)
+      : [];
+  const widens = solved((declaration: ts.VariableDeclaration): boolean => {
+    const stores = laterStores(declaration);
     const { initializer } = declaration;
-    return {
-      declaration,
-      hoisted: isHoistedVar(declaration, checker),
-      slotlessRewritten: stores?.length !== 0 && slotlessInitializer(checker, declaration),
-      retyped: initializer !== undefined && stores?.some((write) => storeRetypes(initializer, write)) === true,
-      stores: stores ?? [],
-    };
-  };
-  const answer = ({ declaration, hoisted, slotlessRewritten, retyped, stores }: LocalFacts): LocalStorage => {
-    // (#8135) A declaration in a `with` body initializes through the object environment, on the carrier.
-    const carrier =
+    return (
       dynamicCarrier &&
-      (hoisted || slotlessRewritten || retyped || isInWithBody(declaration) || stores.some(storeCarries));
+      (isHoistedVar(declaration, checker) ||
+        // Created with a value the lane has no typed slot for, and stored into again (or its stores are unknown).
+        (stores?.length !== 0 && slotlessInitializer(checker, declaration)) ||
+        // (#8135) A declaration in a `with` body initializes through the object environment, on the carrier.
+        isInWithBody(declaration) ||
+        // Created with a value of one known type, and a store may be of another.
+        (initializer !== undefined && stores?.some((write) => storeRetypes(initializer, write)) === true) ||
+        (stores ?? []).some(storeCarries))
+    );
+  });
+  const mayCarry = solved((declaration: ts.VariableDeclaration): boolean => {
     const { initializer } = declaration;
     // Without an initializer a local starts as `undefined`; a for-in or for-of head is bound by its loop.
-    const unbound = initializer === undefined && !isLoopHead(declaration);
-    return { carrier, carries: carrier || unbound || (initializer !== undefined && initialCarries(initializer)) };
+    return widens(declaration) || (initializer === undefined ? !isLoopHead(declaration) : initialCarries(initializer));
+  });
+  const unannotated = (declaration: ts.VariableDeclaration): boolean => syntacticAnnotation(declaration) === undefined;
+  return {
+    carries: (declaration) => unannotated(declaration) && mayCarry(declaration),
+    widened: (declaration) => unannotated(declaration) && widens(declaration),
   };
-  const join = (declaration: ts.VariableDeclaration, { members, assumedTyped }: Solution): void => {
-    assumedTyped.add(declaration);
-    members.push(facts(declaration));
-  };
-  // Each pass answers every member (one joining meanwhile too), so the last answers all under the final assumption.
-  const solve = (first: ts.VariableDeclaration): void => {
-    const outer = solving;
-    const solved = new Map<ts.VariableDeclaration, LocalStorage>();
-    const solution: Solution = { members: [], assumedTyped: new Set() };
-    const { members, assumedTyped } = solution;
-    solving = solution;
-    join(first, solution);
-    try {
-      for (let changed = true; changed; ) {
-        changed = false;
-        for (const member of members) {
-          const storage = answer(member);
-          solved.set(member.declaration, storage);
-          if (storage.carries && assumedTyped.delete(member.declaration)) changed = true;
-        }
-      }
-    } finally {
-      solving = outer;
-    }
-    solved.forEach((storage, declaration) => answers.set(declaration, storage));
-  };
-  const storage = (declaration: ts.VariableDeclaration): LocalStorage => {
-    if (syntacticAnnotation(declaration) !== undefined) return TYPED;
-    if (!answers.has(declaration)) solve(declaration);
-    return answers.get(declaration)!;
-  };
-  const carries = (declaration: ts.VariableDeclaration): boolean => {
-    if (solving === undefined || answers.has(declaration)) return storage(declaration).carries;
-    if (syntacticAnnotation(declaration) !== undefined || solving.assumedTyped.has(declaration)) return false;
-    // Not assumed typed and not answered: one of the locals being solved that left the assumption, or a new one.
-    if (solving.members.some((member) => member.declaration === declaration)) return true;
-    join(declaration, solving);
-    return false;
-  };
-  return { carries, storage };
 }
 
 function isLoopHead(declaration: ts.VariableDeclaration): boolean {

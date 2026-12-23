@@ -209,3 +209,17 @@ all.then(function () { print(log.join()); log = []; return loops(); }).then(func
     ),
   SLOW,
 );
+
+it.each([
+  ["without a resource", "{"],
+  ["beside a resource", "{ using s = new DisposableStack();"],
+])(
+  "keeps the RegExp methods where the source lists own keys and does not spell Symbol: %s",
+  async (_name, block) =>
+    prints(
+      `Reflect.ownKeys(RegExp.prototype);
+${block} print("abc".match(/b/).index); print("a,b".split(/,/).length); print([] instanceof Array); }`,
+      ["1", "2", "true"],
+    ),
+  SLOW,
+);
