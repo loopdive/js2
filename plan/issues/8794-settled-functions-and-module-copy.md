@@ -25,7 +25,7 @@ trap code of proxies is shared (#8541). Two parts of it change nothing in the ou
 
 1. `optimizePreparedIrProgramIr` runs the hygiene passes and the verifier three times over every function: after
    lowering, after inlining and after the union pass. Most functions come out of the inliner and the union pass as the
-   same object. Hygiene ran to its fixpoint on them and the verifier accepted them.
+   same object, which hygiene has finished and the verifier accepted.
 2. `beginPreparedPresentationFinalization` copies the whole module, so that `completePreparedPresentationFinalization`
    can prove the emitted one unchanged. With the Prepared self-checks off (#7380), as in every production compile,
    nothing is observed and the copy has no reader.
@@ -46,19 +46,18 @@ byte-identical in all three.
 
 Two PRs, one per part.
 
-1. `src/ir/prepared-program/program-middleend-ir.ts`: a `WeakSet` of the call holds each function that went through
-   hygiene and the verifier. Both return early for it. IR is never changed in place, so the object stands for its
-   content: a function a pass changed is another object and goes through both again. The check of allocation
-   provenance reads the registry, which later passes change, and still runs in each round.
+1. `src/ir/prepared-program/program-middleend-ir.ts`: two `WeakSet`s of the call hold the functions hygiene no longer
+   changes and those the verifier accepted; each step returns early for its own. IR is never changed in place, so the
+   object stands for its content: a function a pass changed is another object and goes through both again. Hygiene
+   stops after ten rounds, finished or not, and `simplifyCFG` merges one pair of blocks per round, so a function with
+   many constant conditions needs the later rounds; it is not remembered until it is finished. The check of
+   allocation provenance reads the registry, which later passes change, and still runs in each round.
 2. `src/compiler/ir-program-presentation.ts`: the module is copied only where there are observations of the original.
    Without the copy the module holds single instructions and types that are constants of the compiler, shared by
    every compile of the process (probed: 24 unfrozen kinds in three programs). `widenNonDefaultableTypes`, the one
    step that rewrites in place, changes only slots with a type index, which no constant has. To pin with a test.
 
 No new module, no option, no change of what the self-checks prove: with them on, the copy and the comparison stay.
-
-A function that still changes in hygiene's tenth and last round got up to 30 rounds before and gets 10 now. None is
-near: the most seen was 4.
 
 ## Acceptance criteria
 
@@ -75,5 +74,7 @@ near: the most seen was 4.
 - 805 of 805 programs of `scripts/prepared-byte-identity.mts` give the same line (760 modules, 45 refusals).
 - `assert.js`, `sta.js` and `temporalHelpers.js` without `propertyBagObserver` (the calls with spread rewritten), eight
   interleaved runs: CPU 9.56 → 9.00 s (least), 9.82 → 9.37 s (median); wall 6.42 → 6.03 s (median); same bytes.
-- Four tests of `issue-3518-typed-middleend-controls` counted the repeated rounds. Three keep their numbers, with
-  passes that return changed functions; the counter test expects 2 hygiene rounds instead of 4.
+- Programs with 3 to 40 constant conditions, which need more than ten rounds, give the same bytes too. The first
+  version remembered a function too early here; a review found it, and a test pins it.
+- Four rows of `issue-3518-typed-middleend-controls` counted the repeated rounds. Two keep their numbers, with passes
+  that return changed functions; the counter test expects 2 hygiene rounds instead of 4 in its other two.
