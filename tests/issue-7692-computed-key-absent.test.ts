@@ -100,6 +100,11 @@ for (var i = 0; i < words.length; i++) kw(words[i]);
 function look(name) { var t = keywords[name]; if (t === undefined) return "-"; return t.label; }
 var out = look("with") + look("catch") + look("map") + look("constructor") + look("toString") + look("nope");`,
     ],
+    [
+      "a member the program spells, before a property of that name further on the chain",
+      `function put(o, k) { o[k] = 77; } function read(o, k) { return o[k]; }
+put(Object.prototype, "map"); var out = typeof read([], "map") + read({}, "map");`,
+    ],
     // OrdinaryDelete reads only the receiver's own property (§10.1.10.1): an inherited member left out is no matter.
     [
       "a delete of an inherited member's key the realm left out",
@@ -148,11 +153,9 @@ ${runTimeKey("k", "map")} put(Object.prototype, k); var out = typeof read([], k)
       "a delete of a member the realm left out of the receiver itself",
       `${runTimeKey("k", "map")} var out = String(delete Array.prototype[k]);`,
     ],
-    // V8's own error keys, which node answers and the realm (the specification) lacks, as a constant key refuses them.
-    [
-      "an error's V8 stack",
-      `function get(r, k) { return r[k]; } var e = new Error("m"); var out = typeof get(e, "stack");`,
-    ],
+    // V8's own error keys, which node answers and the realm (the specification) lacks, as a constant key refuses them;
+    // (#8686) `stack` where the source does not spell it, so the realm leaves its accessor out.
+    ["an error's V8 stack", `var e = new Error("m"); ${runTimeKey("k", "stack")} var out = typeof e[k];`],
     [
       "the Error constructor's V8 statics",
       `function get(r, k) { return r[k]; }
@@ -160,13 +163,22 @@ var out = typeof get(Error, "captureStackTrace") + typeof get(Error, "stackTrace
     ],
     [
       "a write of an error's V8 stack",
-      `function put(r, k, v) { r[k] = v; } var e = new Error("m"); put(e, "stack", "x"); var out = e.message;`,
+      `var e = new Error("m"); ${runTimeKey("k", "stack")} e[k] = "x"; var out = e.message;`,
     ],
     [
       "a delete of an error's V8 stack",
-      `function del(r, k) { return delete r[k]; } var e = new Error("m"); var out = String(del(e, "stack"));`,
+      `var e = new Error("m"); ${runTimeKey("k", "stack")} var out = String(delete e[k]);`,
     ],
   ])("%s", async (_label, body) => aborts(body, UNPINNED_KEY), SLOW);
+
+  // The realm holds Array.prototype's `map`, whose key the source spells: it answers before Object.prototype's.
+  it(
+    "a read of a member the source spells, before one of its name further along the chain",
+    () =>
+      agrees(`function put(o, k) { o[k] = 77; } function read(o, k) { return o[k]; }
+put(Object.prototype, "map"); var out = typeof read([], "map"); delete Object.prototype.map;`),
+    SLOW,
+  );
 
   // Outside #7692: `in` with a run-time key is answered at its own site (main answers it since), without `js.object.unheld`.
   it(
