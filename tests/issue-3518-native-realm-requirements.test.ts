@@ -75,6 +75,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.freeze%",
       "%Object.getOwnPropertyDescriptor%",
       "%Object.getOwnPropertyNames%",
+      "%Object.getOwnPropertySymbols%",
       "%Object.getPrototypeOf%",
       "%Object.hasOwn%",
       "%Object.is%",
@@ -226,6 +227,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.setYear%",
       "%Math.max%",
       "%Math.min%",
+      "%Math.trunc%",
       "%Math.pow%",
       "%Math.atan2%",
       // (#8359) Math.sumPrecise

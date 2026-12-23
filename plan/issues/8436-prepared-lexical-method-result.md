@@ -87,3 +87,15 @@ locals and one for the program. One set of conversion plans for the program, not
 **Limits, as before.** An annotated binding is a contract and stays refused. A later store of another kind (`let n = 0;
 n = "text"`) and an exported binding of a method result have no storage yet. A write to a `const` is refused by name.
 `**` of a dynamic number is refused (#8473). `let a = Number.isInteger(5)` has a dynamic global, 10 bytes more.
+
+## The union with #8633
+
+2026-12-23, merged with PR 8654 at 4a51ac65aa (main 89bbfe8c0e). #8633 brings the fixpoint and the names of its questions, so this
+change only adds questions to it: `least-fixpoint.ts` and `source-dynamic-locals.ts` are #8633's, unchanged. Two rules of the
+i32 fast path that #8416's follow-up made part of its proofs are gone here.
+
+| What | PR 8654 | With this change |
+|---|---|---|
+| 805 programs of `prepared-byte-identity.mts` | | 803 equal; two have other bytes, both with a function that returns a conversion (`return parseInt(v)`) |
+| 260 random programs of top-level bindings, two seeds | 247 as in node, 13 refused | 259 as in node, 1 refused |
+| 26 test files on bindings, stores and compounds | one row of #7372 fails | the same row, no other |
