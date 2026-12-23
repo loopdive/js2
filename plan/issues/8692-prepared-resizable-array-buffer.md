@@ -41,7 +41,7 @@ of that array, and the buffer's otherwise unused element slot says that it is re
 holds a negative byte length.
 
 **Cost for other programs.** A view asks for its live window only in a program that can make a resizable buffer: one
-that spells `maxByteLength` (`ProgramObjects.resizableBuffers`). Every other program keeps its reads of the slots.
+whose syntax names the option `maxByteLength` of an object (`ProgramObjects.resizableBuffers`). Every other program keeps its reads of the slots.
 Without the spelling, an options object keeps today's named abort.
 
 **Structure**
@@ -94,3 +94,27 @@ An earlier head with #8511 (47f61bc8bf) ran 70 of such passing files, and all pa
 
 - The byte array has the maximum length from the start, so a large `maxByteLength` costs its memory at once.
 - #8741: a length just below 2^30 traps in the engine.
+- An options object whose key `maxByteLength` is put together at run time stops at the named abort.
+- `Object.freeze` and `seal` of a TypedArray stop at a named abort, as before.
+- A computed call of a method the realm does not hold (`buffer["res" + "ize"](1)`) is refused by name.
+
+## After the review
+
+The review at c54609b86c found four errors, all fixed with tests:
+
+- `compile()` threw for a program that names `maxByteLength` (in a comment, say), calls `subarray` and makes no
+  resizable buffer. The front end and the backend each decided on their own whether such a buffer can exist. Now the
+  front end alone decides, from the syntax: a string that contains the name, or any use of the name but the read of a
+  member. The backend reserves the contracts that the program calls.
+- `setFromHex`, `setFromBase64`, `toHex` and `toBase64` read the byte length slot, which is negative in a view that
+  follows its buffer. They ask `viewLength` now.
+- `set` from an array-like read the target's length after the source's `length`, not before it (§23.2.3.26.2). A getter
+  that detaches a fixed buffer was wrong in the same way.
+- `preventExtensions` of a TypedArray on a resizable buffer succeeded. It is `false`, or the TypeError (§10.4.5.1).
+
+A Proxy as the options object works too: ArrayBuffer and Uint8Array's text methods share one reader of an option.
+
+**Reads of the byte length slot of a view.** All of `src/runtime` and `src/backend` was searched. Beside the two of the
+text methods, what remains is: `viewLength` itself, in programs without resizable buffers; the function of the live
+window and the test whether a view follows its buffer; and DataView's constructor, which narrows the view it just made.
+Every other read is of a buffer's own length.
