@@ -42,6 +42,7 @@ import {
   forEachInstrDeep,
   irTypeEquals,
   irVal,
+  mapDirectUses,
   type IrConst,
   type IrFunction,
   type IrInstr,
@@ -124,7 +125,7 @@ export const GENERATOR_SUSPENSION: SuspensionProfile<"generator"> = {
     instr.kind === "gen.start"
       ? { cause: "start", functionObject: resolve(instr.operand) }
       : instr.kind === "gen.yield"
-        ? { cause: "yield", yielded: resolve(instr.operand), ...(instr.delegation ? { delegated: true as const } : {}) }
+        ? { cause: "yield", yielded: resolve(instr.operand), ...(instr.mark ? { mark: instr.mark } : {}) }
         : null,
   resumeCarrier: (type) => isResumeCarrier(type) || irTypeEquals(type, EXTERNREF),
   nativeFrameShapes: true,
@@ -167,180 +168,18 @@ function isUnsupportedControl(instr: IrInstr): boolean {
     case "gen.epilogue":
     case "gen.yieldStar":
     case "gen.setReturn":
+    case "gen.start":
+    case "gen.yield":
+    case "await":
       return true;
     default:
       return false;
   }
 }
 
-function mapIds(ids: readonly IrValueId[], resolve: Resolve): readonly IrValueId[] {
-  return ids.map(resolve);
-}
-
-/**
- * Rewrite only SSA operands.  Every buffer-bearing instruction is rejected by
- * `isUnsupportedControl`; the explicit switch keeps slot indices, field
- * indices, labels, and other non-SSA numeric data untouched.
- */
+/** `instr` with its operands resolved, or null where it suspends or is control the plan has to take apart. */
 function rewriteInstruction(instr: IrInstr, resolve: Resolve): IrInstr | null {
-  if (isUnsupportedControl(instr)) return null;
-  switch (instr.kind) {
-    case "const":
-    case "global.get":
-    case "raw.wasm":
-    case "string.const":
-    case "slot.read":
-    case "extern.regex":
-      return instr;
-    case "call":
-      return { ...instr, args: mapIds(instr.args, resolve) };
-    case "intrinsic":
-      return { ...instr, args: mapIds(instr.args, resolve) };
-    case "global.set":
-      return { ...instr, value: resolve(instr.value) };
-    case "binary":
-      return { ...instr, lhs: resolve(instr.lhs), rhs: resolve(instr.rhs) };
-    case "unary":
-      return { ...instr, rand: resolve(instr.rand) };
-    case "select":
-      return {
-        ...instr,
-        condition: resolve(instr.condition),
-        whenTrue: resolve(instr.whenTrue),
-        whenFalse: resolve(instr.whenFalse),
-      };
-    case "dyn.undefined":
-      return instr;
-    case "dyn.arguments_length":
-    case "dyn.current_this":
-    case "dyn.global_object":
-      return instr; // no operands (#7106 S1e/S3c)
-    case "dyn.instanceof_fn":
-      return { ...instr, value: resolve(instr.value) };
-    case "dyn.instanceof":
-      return { ...instr, value: resolve(instr.value), target: resolve(instr.target) };
-    case "dyn.publish_argc":
-      return instr; // no operands (#7106 S1e/S1i)
-    case "dyn.own_property":
-      return { ...instr, receiver: resolve(instr.receiver), key: resolve(instr.key) };
-    case "box":
-    case "unbox":
-    case "tag.test":
-    case "dyn.truthy":
-    case "dyn.typeof":
-    case "dyn.to_string":
-    case "dyn.json_stringify":
-    case "dyn.object_tag":
-    case "dyn.string_carrier":
-    case "dyn.to_number":
-      return { ...instr, value: resolve(instr.value) };
-    case "dyn.construct":
-      return { ...instr, callee: resolve(instr.callee), args: mapIds(instr.args, resolve) };
-    case "dyn.eq":
-    case "string.concat":
-    case "string.eq":
-      return { ...instr, lhs: resolve(instr.lhs), rhs: resolve(instr.rhs) };
-    case "string.repeat":
-      return { ...instr, value: resolve(instr.value), count: resolve(instr.count) };
-    case "dyn.member_get":
-      return { ...instr, recv: resolve(instr.recv), key: resolve(instr.key) };
-    case "dyn.member_set":
-      return {
-        ...instr,
-        recv: resolve(instr.recv),
-        key: resolve(instr.key),
-        value: resolve(instr.value),
-      };
-    case "string.len":
-      return { ...instr, value: resolve(instr.value) };
-    case "string.char_at":
-    case "string.char_code_at":
-      return { ...instr, value: resolve(instr.value), index: resolve(instr.index) };
-    case "fnctor.new":
-      return {
-        ...instr,
-        captureArgs: mapIds(instr.captureArgs, resolve),
-        args: mapIds(instr.args, resolve),
-        constructorIdentity: instr.constructorIdentity === null ? null : resolve(instr.constructorIdentity),
-      };
-    case "fnctor.get":
-      return { ...instr, value: resolve(instr.value) };
-    case "object.new":
-      return { ...instr, values: mapIds(instr.values, resolve) };
-    case "object.get":
-      return { ...instr, value: resolve(instr.value) };
-    case "object.set":
-      return { ...instr, value: resolve(instr.value), newValue: resolve(instr.newValue) };
-    case "closure.new":
-      return { ...instr, captures: mapIds(instr.captures, resolve) };
-    case "closure.cap":
-      return { ...instr, self: resolve(instr.self) };
-    case "closure.call":
-      return { ...instr, callee: resolve(instr.callee), args: mapIds(instr.args, resolve) };
-    case "refcell.new":
-      return { ...instr, value: resolve(instr.value) };
-    case "refcell.get":
-      return { ...instr, cell: resolve(instr.cell) };
-    case "refcell.set":
-      return { ...instr, cell: resolve(instr.cell), value: resolve(instr.value) };
-    case "class.new":
-      return { ...instr, args: mapIds(instr.args, resolve) };
-    case "class.get":
-      return { ...instr, value: resolve(instr.value) };
-    case "class.set":
-      return { ...instr, value: resolve(instr.value), newValue: resolve(instr.newValue) };
-    case "class.call":
-      return { ...instr, receiver: resolve(instr.receiver), args: mapIds(instr.args, resolve) };
-    case "class.super_init":
-      return { ...instr, self: resolve(instr.self), args: mapIds(instr.args, resolve) };
-    case "class.super_call":
-      return { ...instr, receiver: resolve(instr.receiver), args: mapIds(instr.args, resolve) };
-    case "class.instanceof":
-      return { ...instr, value: resolve(instr.value) };
-    case "class.static_call":
-      return { ...instr, args: mapIds(instr.args, resolve) };
-    case "slot.write":
-      return { ...instr, value: resolve(instr.value) };
-    case "vec.len":
-      return { ...instr, vec: resolve(instr.vec) };
-    case "vec.get":
-      return { ...instr, vec: resolve(instr.vec), index: resolve(instr.index) };
-    case "vec.set":
-      return {
-        ...instr,
-        vec: resolve(instr.vec),
-        index: resolve(instr.index),
-        newValue: resolve(instr.newValue),
-      };
-    case "vec.set_length":
-      return { ...instr, vec: resolve(instr.vec), length: resolve(instr.length) };
-    case "vec.new_fixed":
-      return { ...instr, elements: mapIds(instr.elements, resolve) };
-    case "coerce.to_externref":
-    case "coerce.from_externref":
-      return { ...instr, value: resolve(instr.value) };
-    case "iter.new":
-      return { ...instr, iterable: resolve(instr.iterable) };
-    case "iter.next":
-      return { ...instr, iter: resolve(instr.iter) };
-    case "iter.done":
-    case "iter.value":
-      return { ...instr, resultObj: resolve(instr.resultObj) };
-    case "iter.return":
-      return { ...instr, iter: resolve(instr.iter) };
-    case "extern.new":
-      return { ...instr, args: mapIds(instr.args, resolve) };
-    case "extern.call":
-      return { ...instr, receiver: resolve(instr.receiver), args: mapIds(instr.args, resolve) };
-    case "extern.prop":
-      return { ...instr, receiver: resolve(instr.receiver) };
-    case "extern.propSet":
-      return { ...instr, receiver: resolve(instr.receiver), value: resolve(instr.value) };
-    case "await":
-      return null;
-    default:
-      return null;
-  }
+  return isUnsupportedControl(instr) ? null : mapDirectUses(instr, resolve);
 }
 
 /**

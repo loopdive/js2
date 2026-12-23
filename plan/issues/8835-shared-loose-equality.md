@@ -43,22 +43,21 @@ program.
 
 ## Result
 
-CPU time per run, node 22.24, 13 interleaved rounds in separate processes, median (minimum) in ms, 2026-12-23. Both sides
-hold #8829 and #8841.
+CPU time per run in ms, median (minimum), on main 645a718e00 without and with this change, 2026-12-23: `one.mjs` over the
+module of `benchmarks/octane`'s bench, node 22.24, main and branch alternating, one process per round, on a box that other
+work loaded (so the minimum is the steadier figure).
 
-| Bench | Before | After | Median | Bytes |
-|---|--:|--:|--:|--:|
-| richards | 3.59 (3.55) | 3.09 (3.06) | -14 % | 241,304 → 239,072 |
-| deltablue | 10.26 (10.02) | 9.07 (9.01) | -12 % | 293,094 → 284,762 |
-| crypto | 302 (289) | 284 (274) | -6 % | 633,298 → 624,909 |
-| splay | 12.61 (10.97) | 12.37 (11.06) | none | 214,623 → 213,302 |
+| Bench | Rounds | Main | This change | Minimum | Bytes |
+|---|--:|--:|--:|--:|--:|
+| richards | 9 | 3.78 (3.75) | 3.28 (3.25) | -13 % | 251,739 → 249,716 |
+| deltablue | 13 | 8.60 (8.34) | 7.84 (7.30) | -12 % | 305,110 → 297,309 |
+| crypto | 13 | 249 (242) | 252 (240) | none | 614,318 → 606,852 |
+
+Two earlier rounds gave the same picture: richards 3.76 → 3.28 and deltablue 8.72 → 8.08 (minimum of 13), crypto 260 → 258
+(minimum of 9).
 
 `tests/issue-8835-shared-loose-equality.test.ts` pins the answers, which pass on the base too; the row that reads the sharing
 fails there. 42 neighbouring test files fail in the same 50 rows with and without the change.
-
-On main `63868a62c8` with #8829 (13 rounds, crypto 7, a less quiet machine): richards 3.95 (3.52) → 3.76 (3.10),
-deltablue 9.10 (7.79) → 7.68 (6.64), crypto 304 (298) → 286 (274), splay no change; bytes 235,995 → 233,763,
-288,585 → 280,253, 621,890 → 613,501 and 210,447 → 209,118.
 
 ## Review (2026-12-23)
 
@@ -72,4 +71,7 @@ deltablue 9.10 (7.79) → 7.68 (6.64), crypto 304 (298) → 286 (274), splay no 
 After the review, on main 4457040f2b: `scripts/prepared-byte-identity.mts` keeps 804 of 805 programs, and the other one
 compares with `==`. Before, 212 programs without a `==` changed, because `x === 1` compared its operands in the other order;
 `numbersEqual` puts the raw number first again. 40 neighbouring test files fail in the same 118 rows with and without the
-change. The CPU times above were not taken again.
+change.
+
+Merged with main 645a718e00: rows 0 to 199 of `scripts/prepared-byte-identity.mts` equal main's, and the CPU times above
+are from that merge.

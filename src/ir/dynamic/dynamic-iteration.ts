@@ -51,40 +51,76 @@ export function iterateDynamic(
   builder.emitTry({ body, catchClause: { payloadSlot, body: caught }, finallyBody });
 }
 
+/** What a `yield*` passes on to the inner iterator, read anew for each step: how the generator was resumed, and with what. */
+export interface DelegatedCall {
+  readonly mode: () => IrValueId;
+  readonly received: () => IrValueId;
+}
+
+/** The inner iteration of a `yield*`, whose last answer the generator's frame keeps. */
+interface Delegation {
+  /** Call the inner iterator; whether its result is done. */
+  readonly step: () => IrValueId;
+  /** What the generator yields for the last answer, and how. */
+  readonly yielded: () => IrValueId;
+  readonly mark?: "delegated";
+  /** The last answer's value. */
+  readonly value: () => IrValueId;
+}
+
 /**
- * (#8139) `yield* iterable` in a generator (YieldExpression : yield * AssignmentExpression): GetIterator, then a loop
- * whose step passes what the generator received to the inner iterator's `next`, `throw` or `return`, as the generator
- * was resumed (`IR_DYN_ITERATOR_DELEGATE`), and while that result is not done, yields it as it is (a delegating
- * `gen.yield`). The done result's `value` is the answer, which `complete` returns from the generator where it answered
- * a `return`.
+ * (#8139) The loop of a `yield*` (YieldExpression : yield * AssignmentExpression): each step passes what the generator
+ * received to the inner iterator, and while its result is not done, the generator yields. The done result's value is the
+ * answer, which `complete` returns from the generator where it answered a `return`.
  */
+export function delegate(
+  builder: IrFunctionBuilder,
+  open: (call: DelegatedCall) => Delegation,
+  complete: (value: IrValueId) => void,
+): IrValueId {
+  const i32 = irVal({ kind: "i32" });
+  const modeConst = (value: number): IrValueId => builder.emitConst({ kind: "i32", value }, i32);
+  const receivedSlot = builder.declareSlot("__delegation_received", { kind: "externref" });
+  const modeSlot = builder.declareSlot("__delegation_mode", { kind: "i32" });
+  const mode = (): IrValueId => builder.emitSlotRead(modeSlot);
+  const inner = open({ mode, received: () => builder.emitSlotReadAs(receivedSlot, irDynamic()) });
+  builder.emitSlotWrite(receivedSlot, builder.emitDynUndefined(JS_TAG_IDS.Undefined));
+  builder.emitSlotWrite(modeSlot, modeConst(RESUME_MODE.next));
+  let proceed: IrValueId | undefined;
+  const cond = builder.collectBodyInstrs(() => {
+    proceed = builder.emitUnary("i32.eqz", inner.step(), i32);
+  });
+  const body = builder.collectBodyInstrs(() =>
+    builder.emitGenYield(inner.yielded(), { delegation: { receivedSlot, modeSlot }, mark: inner.mark }),
+  );
+  builder.emitWhileLoop({ cond, condValue: proceed!, body });
+  const value = inner.value();
+  const returned = builder.emitBinary("i32.eq", mode(), modeConst(RESUME_MODE.return), i32);
+  builder.emitIfStmt({ cond: returned, then: builder.collectBodyInstrs(() => complete(value)), else: [] });
+  return value;
+}
+
+/** `yield* iterable` in a sync generator, which yields the inner iterator's result objects as they are. */
 export function delegateDynamic(
   builder: IrFunctionBuilder,
   iterable: IrValueId,
   complete: (value: IrValueId) => void,
 ): IrValueId {
-  const i32 = irVal({ kind: "i32" });
-  const modeConst = (value: number): IrValueId => builder.emitConst({ kind: "i32", value }, i32);
   const record = builder.emitCall(irRuntimeFuncRef(IR_DYN_ITERATOR_OPEN), [iterable], irDynamic());
-  const received = builder.declareSlot("__delegation_received", { kind: "externref" });
-  const mode = builder.declareSlot("__delegation_mode", { kind: "i32" });
-  const answer = builder.declareSlot("__delegation_answer", { kind: "externref" });
-  const readAnswer = (): IrValueId => builder.emitSlotReadAs(answer, irDynamic());
-  builder.emitSlotWrite(received, builder.emitDynUndefined(JS_TAG_IDS.Undefined));
-  builder.emitSlotWrite(mode, modeConst(RESUME_MODE.next));
-  let proceed: IrValueId | undefined;
-  const cond = builder.collectBodyInstrs(() => {
-    const args = [record, builder.emitSlotRead(mode), builder.emitSlotReadAs(received, irDynamic())];
-    builder.emitSlotWrite(answer, builder.emitCall(irRuntimeFuncRef(IR_DYN_ITERATOR_DELEGATE), args, irDynamic()));
-    const done = builder.emitDynTruthy(dynamicNamedPropertyRead(readAnswer(), "done", { builder }));
-    proceed = builder.emitUnary("i32.eqz", done, i32);
-  });
-  const body = builder.collectBodyInstrs(() =>
-    builder.emitGenYield(readAnswer(), { receivedSlot: received, modeSlot: mode }),
-  );
-  builder.emitWhileLoop({ cond, condValue: proceed!, body });
-  const value = dynamicNamedPropertyRead(readAnswer(), "value", { builder });
-  const returned = builder.emitBinary("i32.eq", builder.emitSlotRead(mode), modeConst(RESUME_MODE.return), i32);
-  builder.emitIfStmt({ cond: returned, then: builder.collectBodyInstrs(() => complete(value)), else: [] });
-  return value;
+  const open = ({ mode, received }: DelegatedCall): Delegation => {
+    const answer = builder.declareSlot("__delegation_answer", { kind: "externref" });
+    const readAnswer = (): IrValueId => builder.emitSlotReadAs(answer, irDynamic());
+    const member = (name: string): IrValueId => dynamicNamedPropertyRead(readAnswer(), name, { builder });
+    return {
+      step: () => {
+        const args = [record, mode(), received()];
+        builder.emitSlotWrite(answer, builder.emitCall(irRuntimeFuncRef(IR_DYN_ITERATOR_DELEGATE), args, irDynamic()));
+        return builder.emitDynTruthy(member("done"));
+      },
+      yielded: readAnswer,
+      mark: "delegated",
+      value: () => member("value"),
+    };
+  };
+  return delegate(builder, open, complete);
 }

@@ -69,7 +69,7 @@ export function reserveNativeRealmSymbols(
       tx.fillFunction(create, buildSymbolCreateDefinition(symbol, d.anyStringTypeIdx, tx.physicalIndex(lastId)));
     }
     if (registry) {
-      tx.fillGlobal(registry, [{ op: "ref.null", typeIdx: table }]);
+      tx.fillGlobal(registry, [{ op: "object.null", type: table }]);
       const operands = { symbol, table, global: tx.physicalIndex(registry) };
       if (symbolFor && create)
         tx.fillFunction(

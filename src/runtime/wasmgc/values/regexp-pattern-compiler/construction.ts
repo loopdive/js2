@@ -45,14 +45,11 @@ function scanUnits(
   lookahead = 0,
 ): X {
   const INDEX = L.add("index");
-  const flat = (field: number): X => [
-    ...get(0),
-    { op: "struct.get", typeIdx: types.flatStringTypeIdx, fieldIdx: field },
-  ];
+  const flat = (field: number): X => [...get(0), { op: "record.get", type: types.flatStringTypeIdx, field: field }];
   const unitAt = (offset: number): X => [
     ...flat(2),
     ...add(flat(1), add(get(INDEX), c(offset))),
-    { op: "array.get_u", typeIdx: types.stringDataTypeIdx },
+    { op: "sequence.get_unsigned", type: types.stringDataTypeIdx },
   ];
   return whileLoop("units", lt(add(get(INDEX), c(lookahead)), flat(0)), [...step(unitAt), ...inc(INDEX)]);
 }

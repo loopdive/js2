@@ -7,7 +7,8 @@
  * leading zero limb (the form carrier equality and ordering rely on). No operation goes through an i64 that could
  * wrap.
  */
-import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BIGINT_ARITHMETIC, type BigIntArithmetic } from "../../../shared/contracts/bigint-arithmetic.js";
 import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
 import { WIDE_FIELD_MAG, WIDE_FIELD_SIGN } from "./bigint-carrier-layouts.js";
@@ -32,7 +33,7 @@ export interface Magnitude {
 }
 
 /** `limbs[index]` of `magnitude` as an unsigned i64, or 0 past its significant limbs. */
-export function limbOrZero(types: BigIntCarrierTypes, magnitude: Magnitude, index: Instr[]): Instr[] {
+export function limbOrZero(types: BigIntCarrierTypes, magnitude: Magnitude, index: NeutralInstr[]): NeutralInstr[] {
   return [
     ...index,
     localGet(magnitude.length),
@@ -43,7 +44,7 @@ export function limbOrZero(types: BigIntCarrierTypes, magnitude: Magnitude, inde
       then: [
         localGet(magnitude.limbs),
         ...index,
-        { op: "array.get", typeIdx: types.limbs },
+        { op: "sequence.get", type: types.limbs },
         { op: "i64.extend_i32_u" },
       ],
       else: [i64Const(0n)],
@@ -52,7 +53,7 @@ export function limbOrZero(types: BigIntCarrierTypes, magnitude: Magnitude, inde
 }
 
 /** Drop the leading zero limbs of `limbs[0..length)` from the count in `length`. */
-export function trimLength(types: BigIntCarrierTypes, limbs: number, length: number): Instr[] {
+export function trimLength(types: BigIntCarrierTypes, limbs: number, length: number): NeutralInstr[] {
   return whileLoopInstrs([
     localGet(length),
     { op: "i32.eqz" },
@@ -61,7 +62,7 @@ export function trimLength(types: BigIntCarrierTypes, limbs: number, length: num
     localGet(length),
     i32Const(1),
     { op: "i32.sub" },
-    { op: "array.get", typeIdx: types.limbs },
+    { op: "sequence.get", type: types.limbs },
     { op: "br_if", depth: 1 },
     localGet(length),
     i32Const(1),
@@ -81,22 +82,22 @@ export function readMagnitude(
   negative: number,
   magnitude: Magnitude,
   scratch: number,
-): Instr[] {
-  const wideField = (fieldIdx: number): Instr[] => [
+): NeutralInstr[] {
+  const wideField = (fieldIdx: number): NeutralInstr[] => [
     localGet(carrier),
-    { op: "ref.cast", typeIdx: types.wide },
-    { op: "struct.get", typeIdx: types.wide, fieldIdx },
+    { op: "object.as", type: types.wide },
+    { op: "record.get", type: types.wide, field: fieldIdx },
   ];
-  const storeLimb = (index: number, value: Instr[]): Instr[] => [
+  const storeLimb = (index: number, value: NeutralInstr[]): NeutralInstr[] => [
     localGet(magnitude.limbs),
     i32Const(index),
     ...value,
     { op: "i32.wrap_i64" },
-    { op: "array.set", typeIdx: types.limbs },
+    { op: "sequence.set", type: types.limbs },
   ];
   return [
     localGet(carrier),
-    { op: "ref.test", typeIdx: types.wide },
+    { op: "object.is", type: types.wide },
     ifEmpty(
       [
         ...wideField(WIDE_FIELD_SIGN),
@@ -108,8 +109,8 @@ export function readMagnitude(
       ],
       [
         localGet(carrier),
-        { op: "ref.cast", typeIdx: types.narrow },
-        { op: "struct.get", typeIdx: types.narrow, fieldIdx: 0 },
+        { op: "object.as", type: types.narrow },
+        { op: "record.get", type: types.narrow, field: 0 },
         localSet(scratch),
         localGet(scratch),
         i64Const(0n),
@@ -118,21 +119,21 @@ export function readMagnitude(
         localGet(negative),
         ifEmpty([i64Const(0n), localGet(scratch), { op: "i64.sub" }, localSet(scratch)]),
         i32Const(2),
-        { op: "array.new_default", typeIdx: types.limbs },
+        { op: "sequence.new_default", type: types.limbs },
         localSet(magnitude.limbs),
         ...storeLimb(0, [localGet(scratch)]),
         ...storeLimb(1, [localGet(scratch), i64Const(32n), { op: "i64.shr_u" }]),
       ],
     ),
     localGet(magnitude.limbs),
-    { op: "array.len" },
+    { op: "sequence.length" },
     localSet(magnitude.length),
     ...trimLength(types, magnitude.limbs, magnitude.length),
   ];
 }
 
 /** `result = x > y ? 1 : -1` for unsigned `type` values `x != y`. */
-const order = (type: "i32" | "i64", x: Instr[], y: Instr[], result: number): Instr[] => [
+const order = (type: "i32" | "i64", x: NeutralInstr[], y: NeutralInstr[], result: number): NeutralInstr[] => [
   i32Const(1),
   i32Const(-1),
   ...x,
@@ -148,13 +149,13 @@ const order = (type: "i32" | "i64", x: Instr[], y: Instr[], result: number): Ins
  */
 export function compareLimbsBelow(
   types: BigIntCarrierTypes,
-  top: Instr[],
+  top: NeutralInstr[],
   x: Magnitude,
   y: Magnitude,
   index: number,
   result: number,
-): Instr[] {
-  const limb = (magnitude: Magnitude): Instr[] => limbOrZero(types, magnitude, [localGet(index)]);
+): NeutralInstr[] {
+  const limb = (magnitude: Magnitude): NeutralInstr[] => limbOrZero(types, magnitude, [localGet(index)]);
   return [
     i32Const(0),
     localSet(result),
@@ -183,7 +184,7 @@ export function compareMagnitudes(
   b: Magnitude,
   index: number,
   result: number,
-): Instr[] {
+): NeutralInstr[] {
   return [
     localGet(a.length),
     localGet(b.length),
@@ -243,7 +244,7 @@ export const operandMagnitudes = (at: OperandSlots): { readonly a: Magnitude; re
 });
 
 /** Read the carriers in the anyref locals `a` and `b` into the operand slots ({@link readMagnitude}). */
-export function readOperands(types: BigIntCarrierTypes, at: OperandSlots, a: number, b: number): Instr[] {
+export function readOperands(types: BigIntCarrierTypes, at: OperandSlots, a: number, b: number): NeutralInstr[] {
   const magnitudes = operandMagnitudes(at);
   return [
     ...readMagnitude(types, a, at.NEG_A, magnitudes.a, at.T),
@@ -266,12 +267,16 @@ export type CarryLoopSlots = Pick<OperandSlots, "T"> & { readonly I: number; rea
 export type MagnitudeLoopSlots = Pick<OperandSlots, "OUT" | "N"> & CarryLoopSlots & { readonly J: number };
 
 /** `OUT = new limbs[N]`, with `N` computed by `length`. */
-export function allocate(types: BigIntCarrierTypes, at: Pick<OperandSlots, "OUT" | "N">, length: Instr[]): Instr[] {
+export function allocate(
+  types: BigIntCarrierTypes,
+  at: Pick<OperandSlots, "OUT" | "N">,
+  length: NeutralInstr[],
+): NeutralInstr[] {
   return [
     ...length,
     localSet(at.N),
     localGet(at.N),
-    { op: "array.new_default", typeIdx: types.limbs },
+    { op: "sequence.new_default", type: types.limbs },
     localSet(at.OUT),
   ];
 }
@@ -284,15 +289,15 @@ export function storeAndCarry(
   types: BigIntCarrierTypes,
   at: Pick<CarryLoopSlots, "T" | "CARRY">,
   target: number,
-  index: Instr[],
+  index: NeutralInstr[],
   borrow = false,
-): Instr[] {
+): NeutralInstr[] {
   return [
     localGet(target),
     ...index,
     localGet(at.T),
     { op: "i32.wrap_i64" },
-    { op: "array.set", typeIdx: types.limbs },
+    { op: "sequence.set", type: types.limbs },
     localGet(at.T),
     i64Const(borrow ? 63n : 32n),
     { op: "i64.shr_u" },
@@ -301,7 +306,7 @@ export function storeAndCarry(
 }
 
 /** One limb more than the longer of `x` and `y`. */
-export const beyondLonger = (x: Magnitude, y: Magnitude): Instr[] => [
+export const beyondLonger = (x: Magnitude, y: Magnitude): NeutralInstr[] => [
   localGet(x.length),
   localGet(y.length),
   localGet(x.length),
@@ -313,7 +318,7 @@ export const beyondLonger = (x: Magnitude, y: Magnitude): Instr[] => [
 ];
 
 /** `OUT = x + y`, one limb longer than the longer operand. */
-function addMagnitudes(types: BigIntCarrierTypes, at: MagnitudeLoopSlots, x: Magnitude, y: Magnitude): Instr[] {
+function addMagnitudes(types: BigIntCarrierTypes, at: MagnitudeLoopSlots, x: Magnitude, y: Magnitude): NeutralInstr[] {
   return [
     ...allocate(types, at, beyondLonger(x, y)),
     i64Const(0n),
@@ -341,10 +346,10 @@ export function subtractInto(
   types: BigIntCarrierTypes,
   at: CarryLoopSlots,
   target: number,
-  length: Instr[],
+  length: NeutralInstr[],
   x: Magnitude,
   y: Magnitude,
-): Instr[] {
+): NeutralInstr[] {
   return [
     i64Const(0n),
     localSet(at.CARRY),
@@ -367,7 +372,12 @@ export function subtractInto(
 }
 
 /** `OUT = x - y` for `x >= y`, as long as `x`. */
-function subtractMagnitudes(types: BigIntCarrierTypes, at: MagnitudeLoopSlots, x: Magnitude, y: Magnitude): Instr[] {
+function subtractMagnitudes(
+  types: BigIntCarrierTypes,
+  at: MagnitudeLoopSlots,
+  x: Magnitude,
+  y: Magnitude,
+): NeutralInstr[] {
   return [...allocate(types, at, [localGet(x.length)]), ...subtractInto(types, at, at.OUT, [localGet(at.N)], x, y)];
 }
 
@@ -377,12 +387,12 @@ export function multiplyMagnitudes(
   at: MagnitudeLoopSlots,
   x: Magnitude,
   y: Magnitude,
-): Instr[] {
-  const position: Instr[] = [localGet(at.I), localGet(at.J), { op: "i32.add" }];
-  const limb = (magnitude: Magnitude, index: number): Instr[] => [
+): NeutralInstr[] {
+  const position: NeutralInstr[] = [localGet(at.I), localGet(at.J), { op: "i32.add" }];
+  const limb = (magnitude: Magnitude, index: number): NeutralInstr[] => [
     localGet(magnitude.limbs),
     localGet(index),
-    { op: "array.get", typeIdx: types.limbs },
+    { op: "sequence.get", type: types.limbs },
     { op: "i64.extend_i32_u" },
   ];
   return [
@@ -406,7 +416,7 @@ export function multiplyMagnitudes(
             { op: "i64.mul" },
             localGet(at.OUT),
             ...position,
-            { op: "array.get", typeIdx: types.limbs },
+            { op: "sequence.get", type: types.limbs },
             { op: "i64.extend_i32_u" },
             { op: "i64.add" },
             localGet(at.CARRY),
@@ -421,7 +431,7 @@ export function multiplyMagnitudes(
         { op: "i32.add" },
         localGet(at.CARRY),
         { op: "i32.wrap_i64" },
-        { op: "array.set", typeIdx: types.limbs },
+        { op: "sequence.set", type: types.limbs },
       ],
     }),
   ];
@@ -431,9 +441,9 @@ export function multiplyMagnitudes(
  * The canonical carrier of sign `NEG` and magnitude `OUT[0..N)`, as the function's `externref` answer. `N` is trimmed
  * first; zero is never negative; a magnitude of at most 2^63 - 1, or of 2^63 when negative, is narrow.
  */
-export function canonicalCarrier(types: BigIntCarrierTypes, at: OperandSlots): Instr[] {
+export function canonicalCarrier(types: BigIntCarrierTypes, at: OperandSlots): NeutralInstr[] {
   const out: Magnitude = { limbs: at.OUT, length: at.N };
-  const signedLow: Instr[] = [
+  const signedLow: NeutralInstr[] = [
     i64Const(0n),
     localGet(at.LOW),
     { op: "i64.sub" },
@@ -441,7 +451,7 @@ export function canonicalCarrier(types: BigIntCarrierTypes, at: OperandSlots): I
     localGet(at.NEG),
     { op: "select" },
   ];
-  const fitsNarrow: Instr[] = [
+  const fitsNarrow: NeutralInstr[] = [
     localGet(at.N),
     i32Const(2),
     { op: "i32.le_u" },
@@ -471,17 +481,17 @@ export function canonicalCarrier(types: BigIntCarrierTypes, at: OperandSlots): I
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
-      then: [...signedLow, { op: "struct.new", typeIdx: types.narrow }, { op: "extern.convert_any" }],
+      then: [...signedLow, { op: "record.new", type: types.narrow }, { op: "value.from_object" }],
       else: [
         localGet(at.N),
-        { op: "array.new_default", typeIdx: types.limbs },
+        { op: "sequence.new_default", type: types.limbs },
         localSet(at.MAG),
         localGet(at.MAG),
         i32Const(0),
         localGet(at.OUT),
         i32Const(0),
         localGet(at.N),
-        { op: "array.copy", dstTypeIdx: types.limbs, srcTypeIdx: types.limbs },
+        { op: "sequence.copy", to: types.limbs, from: types.limbs },
         ...signedLow,
         i32Const(1),
         localGet(at.NEG),
@@ -489,20 +499,20 @@ export function canonicalCarrier(types: BigIntCarrierTypes, at: OperandSlots): I
         { op: "i32.shl" },
         { op: "i32.sub" },
         localGet(at.MAG),
-        { op: "ref.as_non_null" },
-        { op: "struct.new", typeIdx: types.wide },
-        { op: "extern.convert_any" },
+        { op: "object.non_null" },
+        { op: "record.new", type: types.wide },
+        { op: "value.from_object" },
       ],
     },
   ];
 }
 
 /** A function the arithmetic function hands an operation to: `(anyref a, anyref b, i32 flag) -> externref`. */
-export type BigIntKernelDefinition = { readonly locals: LocalDef[]; readonly body: Instr[] };
+export type BigIntKernelDefinition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 /** The kernel's `flag` parameter, which picks one of its operations. */
 export const KERNEL_FLAG = 2;
 /** The kernel's answer where the operation throws a RangeError, which its caller raises: null. */
-export const NO_ANSWER: Instr[] = [{ op: "ref.null.extern" }, { op: "return" }];
+export const NO_ANSWER: NeutralInstr[] = [{ op: "value.null" }, { op: "return" }];
 /**
  * The shift count and the exponent past which a result that grows with them counts as too large: this runtime's own
  * limit. V8's is a result of 2^30 bits.
@@ -524,20 +534,20 @@ export interface BigIntArithmeticDelegate {
 export function buildBigIntArithmeticDefinition(
   types: BigIntCarrierTypes,
   delegates: readonly BigIntArithmeticDelegate[],
-): { locals: LocalDef[]; body: Instr[] } {
+): { locals: LocalDef[]; body: NeutralInstr[] } {
   const { at, locals } = arithmeticSlots(types);
   const { a, b } = operandMagnitudes(at);
-  const operationIs = (operation: BigIntArithmetic): Instr[] => [
+  const operationIs = (operation: BigIntArithmetic): NeutralInstr[] => [
     { op: "local.get", index: 2 },
     { op: "f64.const", value: BIGINT_ARITHMETIC[operation] },
     { op: "f64.eq" },
   ];
-  const differenceUnder = (sign: number, x: Magnitude, y: Magnitude): Instr[] => [
+  const differenceUnder = (sign: number, x: Magnitude, y: Magnitude): NeutralInstr[] => [
     ...subtractMagnitudes(types, at, x, y),
     localGet(sign),
     localSet(at.NEG),
   ];
-  const sum: Instr[] = [
+  const sum: NeutralInstr[] = [
     localGet(at.NEG_B),
     ...operationIs("subtract"),
     { op: "i32.xor" },
@@ -556,16 +566,16 @@ export function buildBigIntArithmeticDefinition(
       ],
     ),
   ];
-  const product: Instr[] = [
+  const product: NeutralInstr[] = [
     ...multiplyMagnitudes(types, at, a, b),
     localGet(at.NEG_A),
     localGet(at.NEG_B),
     { op: "i32.xor" },
     localSet(at.NEG),
   ];
-  const operand = (param: number, local: number): Instr[] => [
+  const operand = (param: number, local: number): NeutralInstr[] => [
     { op: "local.get", index: param },
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     localSet(local),
   ];
   return {

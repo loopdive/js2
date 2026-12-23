@@ -13,6 +13,7 @@ import { widenUndefinedDefaultParamSlot } from "./destructuring-params.js";
 import { expressionHasWidenedStaticType, functionReturnsWidenedValue } from "./strict-eq-stale-type.js";
 import { bindingHoldsStandaloneClassProto } from "./class-proto-object.js"; // (#7053)
 import { isCjsModuleExportsObject } from "./declarations/cjs-module-exports.js"; // (#7032)
+import { bindingEscapesAsValue } from "./analysis/binding-value-escape.js";
 import { ts, forEachChild } from "../ts-api.js";
 import {
   isBigIntType,
@@ -806,50 +807,6 @@ function implicitAnyParamNeedsDynamicObjectCarrier(
 const dynamicObjectReturnByFunction = new WeakMap<ts.FunctionDeclaration, boolean>();
 const hostObjectLiteralReturnByFunction = new WeakMap<ts.FunctionDeclaration, boolean>();
 
-const functionValueEscapeByDeclaration = new WeakMap<ts.FunctionDeclaration, boolean>();
-
-/**
- * Whether a function declaration is consumed as a first-class value rather
- * than only invoked through statically visible `f(...)` / `new f(...)` sites.
- *
- * Call-site inference can only describe the latter. Once the function is put
- * in an object, collection, callback argument, or returned value, an
- * implicit-any parameter may receive values from calls the source scan cannot
- * see. Narrowing such a parameter to one observed anonymous object shape is
- * unsound because WasmGC shapes are nominal even when JavaScript objects are
- * structurally compatible.
- */
-function functionDeclarationEscapesAsValue(
-  ctx: CodegenContext,
-  stmt: ts.FunctionDeclaration,
-  sourceFile: ts.SourceFile,
-): boolean {
-  const cached = functionValueEscapeByDeclaration.get(stmt);
-  if (cached !== undefined) return cached;
-
-  let escapes = false;
-  const visit = (node: ts.Node): void => {
-    if (escapes) return;
-    if (ts.isIdentifier(node) && node !== stmt.name) {
-      const parent = node.parent;
-      const valueDeclaration = ctx.oracle.valueDeclarationOf(node);
-      if (valueDeclaration !== stmt) {
-        forEachChild(node, visit);
-        return;
-      }
-      const isDirectCall = (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node;
-      if (!isDirectCall) {
-        escapes = true;
-        return;
-      }
-    }
-    forEachChild(node, visit);
-  };
-  forEachChild(sourceFile, visit);
-  functionValueEscapeByDeclaration.set(stmt, escapes);
-  return escapes;
-}
-
 /**
  * Detect a function that returns an empty object populated/read through computed
  * keys. Its representation is the native open `$Object`, so an inferred closed
@@ -1163,7 +1120,7 @@ function lowerParamType(
         inferred.kind === "i64" ||
         ((inferred.kind === "ref" || inferred.kind === "ref_null") && inferred.typeIdx === ctx.anyStrTypeIdx);
       const inferredEscapingAnonymousObject =
-        inferredStructName?.startsWith("__anon_") === true && functionDeclarationEscapesAsValue(ctx, stmt, sourceFile);
+        inferredStructName?.startsWith("__anon_") === true && bindingEscapesAsValue(ctx, stmt);
       // A call-site object literal is only one observed shape of an untyped JS
       // parameter. In standalone, specialising that parameter to the literal's
       // nominal `__anon_*` struct breaks forwarding chains (`parse(input,
