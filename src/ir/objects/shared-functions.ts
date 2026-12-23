@@ -7,11 +7,13 @@
  * has no function, so it asks nothing of the program (its algorithm may call through the dispatcher, which a program
  * with a closure that is not dispatchable cannot hold).
  *
- * (#8541) An object operation of `program/dynamic-object-operations.ts` is one too.
+ * (#8541) An object operation of `program/dynamic-object-operations.ts` is one too, and (#8853) so is a property access's
+ * TypeError (`program/dynamic-property-errors.ts`).
  */
 import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "../nodes.js";
 import { sharedConstruct } from "../program/dynamic-construct.js";
+import { sharedPropertyError } from "../program/dynamic-property-errors.js";
 import { sharedBuiltinFunction } from "../program/dynamic-realm-calls.js";
 import { retargetCalls } from "../program/retarget-calls.js";
 import { sharedConversionFunction } from "../program/to-primitive-variants.js";
@@ -30,7 +32,11 @@ export function liftSharedFunctions(
   const helperOf = ({ binding }: IrFuncRef): IrFuncRef | undefined => {
     if (binding.kind !== "runtime") return undefined;
     const { symbol } = binding;
-    const shared = sharedConversionFunction(symbol) ?? sharedBuiltinFunction(symbol) ?? sharedConstruct(symbol);
+    const shared =
+      sharedConversionFunction(symbol) ??
+      sharedBuiltinFunction(symbol) ??
+      sharedConstruct(symbol) ??
+      sharedPropertyError(symbol);
     if (shared === undefined) return undefined;
     const { name, parameters, result } = shared;
     let lifted = helpers.get(name);

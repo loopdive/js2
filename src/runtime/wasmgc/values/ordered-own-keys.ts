@@ -217,7 +217,7 @@ export function orderedOwnKeys(d: Order, first: number) {
     tee(at.capacity),
     n(64),
     { op: "i32.lt_u" },
-    ifEmpty(small, orderedEntries(d, at, scan, [...next(), ifEmpty(emit(candidate))])),
+    ifEmpty<NeutralInstr>(small, orderedEntries(d, at, scan, [...next(), ifEmpty(emit(candidate))])),
   ];
   return { locals, body };
 }

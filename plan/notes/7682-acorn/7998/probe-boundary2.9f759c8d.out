@@ -1,0 +1,5 @@
+wasi, functions only imports:  exports: get:function
+wasi, var without initialiser refused: ["top-level global storage needs a number or, on the carrier-export projection, a non-Boolean slot"]
+standalone, var without initialiser, defer imports:  exports: x:global,get:function
+standalone, wrap as value, defer refused: ["function declaration 'wrap' read as a value is in a module that runs no top-level code"]
+standalone, function value without export imports:  exports: __module_init:function,two:function

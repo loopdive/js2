@@ -452,8 +452,10 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8129) %StringIteratorPrototype%.next
       "%StringIteratorPrototype.next%",
       "%RegExpStringIteratorPrototype.next%",
-      // (#8039) the Proxy constructor (`revocable` is a function object without an algorithm yet)
+      // (#8039) the Proxy constructor, (#8254) `revocable` and the revokers' algorithm
       "%Proxy%",
+      "%Proxy.revocable%",
+      "%Proxy.revoker%",
       // (#7932) the buffer family: the constructors, their prototypes' getters and DataView's accessors
       "%ArrayBuffer%",
       "%get ArrayBuffer.prototype.byteLength%",

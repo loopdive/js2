@@ -13,6 +13,8 @@ import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
 import { iteratorHelper } from "./dynamic-iterator-helpers.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
+import { REVOKER_ID } from "../../shared/contracts/proxy.js";
+import { revocable, revokeProxy } from "./dynamic-proxy-revocable.js";
 import { AWAIT_ALGORITHMS } from "./dynamic-async-functions.js";
 import { ASYNC_GENERATOR_ALGORITHMS, asyncGeneratorMethod } from "./dynamic-async-generators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
@@ -337,6 +339,31 @@ const ARRAY_ALGORITHMS = {
   entries: arrayIteratorMethod("entries", arrayLikeElements),
 };
 
+/** The methods of an ArrayBuffer and a DataView. */
+const bufferRungs = (program: LegalizationProgram): BuiltinRung[] => [
+  bufferSliceRung("ArrayBuffer"),
+  identityRung(realmMethodId("ArrayBuffer.prototype", BUFFER_RESIZE_METHOD), bufferResize, {
+    name: BUFFER_RESIZE_METHOD,
+  }),
+  ...BUFFER_TRANSFER_METHODS.map((name) =>
+    identityRung(realmMethodId("ArrayBuffer.prototype", name), (b, call, r) => bufferTransfer(b, call, name, r), {
+      name,
+    }),
+  ),
+  identityRung(realmMethodId("ArrayBuffer", BUILTIN_RUNG_NAMES.arrayBufferIsView), isView, {
+    name: BUILTIN_RUNG_NAMES.arrayBufferIsView,
+    thisless: true,
+  }),
+  // A BigInt element's accessor is a rung where the program holds BigInts, which its name brings.
+  ...BUILTIN_RUNG_NAMES.dataView
+    .filter((name) => !DATA_VIEW_ACCESSES[name].bigint || holdsFamily(program, "bigint"))
+    .map((name) =>
+      identityRung(realmMethodId("DataView.prototype", name), (b, call, r) => dataViewMethod(b, call, name, r), {
+        name,
+      }),
+    ),
+];
+
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
  * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the
@@ -395,37 +422,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             : []),
         ]
       : []),
-    ...(holdsFamily(program, "buffer")
-      ? [
-          bufferSliceRung("ArrayBuffer"),
-          identityRung(realmMethodId("ArrayBuffer.prototype", BUFFER_RESIZE_METHOD), bufferResize, {
-            name: BUFFER_RESIZE_METHOD,
-          }),
-          ...BUFFER_TRANSFER_METHODS.map((name) =>
-            identityRung(
-              realmMethodId("ArrayBuffer.prototype", name),
-              (b, call, r) => bufferTransfer(b, call, name, r),
-              { name },
-            ),
-          ),
-          identityRung(realmMethodId("ArrayBuffer", BUILTIN_RUNG_NAMES.arrayBufferIsView), isView, {
-            name: BUILTIN_RUNG_NAMES.arrayBufferIsView,
-            thisless: true,
-          }),
-          // A BigInt element's accessor is a rung where the program holds BigInts, which its name brings.
-          ...BUILTIN_RUNG_NAMES.dataView
-            .filter((name) => !DATA_VIEW_ACCESSES[name].bigint || holdsFamily(program, "bigint"))
-            .map((name) =>
-              identityRung(
-                realmMethodId("DataView.prototype", name),
-                (b, call, r) => dataViewMethod(b, call, name, r),
-                {
-                  name,
-                },
-              ),
-            ),
-        ]
-      : []),
+    ...(holdsFamily(program, "buffer") ? bufferRungs(program) : []),
     ...(holdsFamily(program, "sharedBuffer") ? [bufferSliceRung("SharedArrayBuffer")] : []),
     ...(holdsFamily(program, "typedArray")
       ? [
@@ -599,6 +596,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     // (#8157) The native getters, held as values through a property descriptor's `get`.
     ...(objects.readsDescriptors ? nativeGetterRungs(program) : []),
+    ...(holdsFamily(program, "proxy")
+      ? [
+          identityRung(realmMethodId("Proxy", "revocable"), revocable, { name: "revocable", thisless: true }),
+          identityRung(REVOKER_ID, revokeProxy, {}),
+        ]
+      : []),
     // (#8071) `then` and `catch`, and the resolving functions' built-ins, which only the realm's caller reaches.
     ...(holdsFamily(program, "promise")
       ? PROMISE_ALGORITHMS.map(({ id, algorithm, ...named }) => identityRung(id, algorithm, named))

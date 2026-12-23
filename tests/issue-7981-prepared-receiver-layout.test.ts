@@ -274,7 +274,6 @@ function directReads(
   const result = propertyReads.fusePropertyReads(mod, mod);
   expect(result.functions.some((fn) => fn.name === "__bind_layout")).toBe(mixed);
   expect(result.functions.some((fn) => fn.name === "__get_with_property_read_base")).toBe(mixed);
-  expect(result.globals.some((g) => g.name === "propertyReadMessages")).toBe(mixed);
   return observedReads(gcProgram(result), get);
 }
 

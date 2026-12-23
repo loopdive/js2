@@ -36,7 +36,7 @@ import { specializeArrayMethodReads } from "./array-method-reads.js";
 import { inlineGuardedArrayTails } from "./inline-array-tail.js";
 import { forwardAsciiWordValues } from "./ascii-word-values.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
-import { localGet as local, globalGet, i32Const as constant } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import { localGet as local } from "../../../runtime/wasmgc/values/emit-idioms.js";
 
 interface ReadSlots {
   readonly probes?: readonly number[];
@@ -50,6 +50,11 @@ type PropertyReadSlots = ReadSlots | (ReadSlots & { readonly guard: number; read
 const slotsByTypes = new WeakMap<readonly TypeDef[], PropertyReadSlots>();
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
+/**
+ * The third operand of a fused read's call, where a plain Get passes its receiver again: the passes that specialize a
+ * read tell the two calls apart by it (`receiver-layout.ts`, `inline-own-data-read.ts`).
+ */
+const FUSED_READ: PlainInstr = { op: "i32.const", value: 0 };
 
 /** Only the finalized presentation can supply the native contracts and private normalizer. */
 export function registerPropertyReadSlots(types: readonly TypeDef[], slots: PropertyReadSlots): void {
@@ -92,7 +97,7 @@ function preparePropertyReads<
   )
     return { kind: "complete", complete: withoutSites() } as const;
 
-  // A direct Get retains its receiver and needs no normalization or diagnostic table.
+  // A direct Get retains its receiver and needs no normalization.
   const receiverReads = (mod: M, layout: NativeReceiverSlots | undefined, fused?: number, trackParents = false) =>
     layout && !layout.recordsOnly
       ? specializeReceiverReads(mod, layout, { get: slots.get, fused }, rewriteChildren, trackParents)
@@ -120,16 +125,11 @@ function preparePropertyReads<
   if (!("guard" in slots)) return { kind: "complete", complete: direct(slots.receiverLayout) } as const;
 
   const normalizeType = signature(slots.normalize);
-  const message = normalizeType?.params[1];
-  const otherMessage = normalizeType?.params[2];
   if (
-    normalizeType?.params.length !== 3 ||
-    normalizeType.params[0]?.kind !== "anyref" ||
+    normalizeType?.params.length !== 2 ||
+    normalizeType.params.some((param) => param.kind !== "anyref") ||
     normalizeType.results.length !== 1 ||
-    normalizeType.results[0]?.kind !== "anyref" ||
-    message?.kind !== "ref_null" ||
-    otherMessage?.kind !== "ref_null" ||
-    message.typeIdx !== otherMessage.typeIdx
+    normalizeType.results[0]?.kind !== "anyref"
   )
     return { kind: "complete", complete: withoutSites() } as const;
 
@@ -168,22 +168,11 @@ function preparePropertyReads<
   if (fastUsesReceiver) return { kind: "complete", complete: withoutSites() } as const;
 
   const helper = closed.functions.length;
-  const tableType = entries.length;
-  const table = closed.globals.length;
-  const diagnosticSlots: NeutralInstr[] = [];
-  const pairs = new Map<number, Map<number, number>>();
+  const helperType = entries.length;
+  let fusesReads = false;
   const isCall = directCallMatcher(closed);
-  const isGlobal = (op: NeutralInstr | undefined) => op?.op === "global.get" && !closed.globals[op.index]?.mutable;
-  const diagnosticSlot = (undefinedMessage: number, nullMessage: number) => {
-    let second = pairs.get(undefinedMessage);
-    if (!second) pairs.set(undefinedMessage, (second = new Map()));
-    const existing = second.get(nullMessage);
-    if (existing !== undefined) return existing;
-    const index = diagnosticSlots.length;
-    second.set(nullMessage, index);
-    diagnosticSlots.push(globalGet(undefinedMessage), globalGet(nullMessage));
-    return index;
-  };
+  const isGlobal = (op: NeutralInstr | undefined): op is Extract<PlainInstr, { op: "global.get" }> =>
+    op?.op === "global.get" && !closed.globals[op.index]?.mutable;
   const owners = training && new Set<number>();
   const functions = closed.functions.map((fn, functionIndex) => {
     const reads = new Map<number, number>();
@@ -215,31 +204,28 @@ function preparePropertyReads<
           branch.then.length === 1 &&
           branch.then[0]?.op === "local.get" &&
           branch.then[0].index === op.index &&
-          branch.else?.length === 6 &&
+          branch.else?.length === 5 &&
           (key?.op === "local.get" || isGlobal(key)) &&
           receiver?.op === "local.get" &&
           receiver.index === op.index &&
           isCall(get, slots.get)
         ) {
-          const [raw, undef, nil, normalize, store, read] = branch.else;
+          const [raw, name, normalize, store, read] = branch.else;
           if (
             raw?.op === "local.get" &&
             raw.index === op.index &&
-            undef?.op === "global.get" &&
-            isGlobal(undef) &&
-            nil?.op === "global.get" &&
-            isGlobal(nil) &&
+            // The name of the read's own key, also where the key itself is in a local (`o.x += 1`).
+            isGlobal(name) &&
             isCall(normalize, slots.normalize) &&
             store?.op === "local.set" &&
             read?.op === "local.get" &&
             read.index === store.index &&
             reads.get(read.index) === 1 &&
-            (key?.op !== "local.get" || key.index !== store.index) &&
-            diagnosticSlots.length < 4096
+            (key.op !== "local.get" || key.index !== store.index)
           ) {
             owners?.add(functionIndex);
-            const index = diagnosticSlot(undef.index, nil.index);
-            result.push(op, key!, constant(index), { ...get, funcIdx: helper });
+            fusesReads = true;
+            result.push(op, key, FUSED_READ, { ...get, funcIdx: helper });
             cursor += 5;
             continue;
           }
@@ -252,20 +238,14 @@ function preparePropertyReads<
   });
   const layout =
     slots.receiverLayout && objectTest.type === slots.receiverLayout.object ? slots.receiverLayout : undefined;
-  if (!diagnosticSlots.length) return { kind: "complete", complete: direct(layout) } as const;
+  if (!fusesReads) return { kind: "complete", complete: direct(layout) } as const;
 
-  // Parameter two carries the diagnostic index. Its former receiver moves to the first local.
+  // Parameter two is the mark of a fused read. Its former receiver moves to the first local.
   const shift = (ops: NeutralInstr[]): NeutralInstr[] =>
     ops.map((op) => (isLocalAccess(op) && op.index >= 2 ? { ...op, index: op.index + 1 } : rewriteChildren(op, shift)));
-  const readMessage = (offset: number): NeutralInstr[] => [
-    globalGet(table),
-    local(2),
-    ...(offset ? [constant(offset), { op: "i32.add" } as const] : []),
-    { op: "sequence.get", type: tableType },
-  ];
   functions.push({
     name: "__get_with_property_read_base",
-    typeIdx: tableType + 1,
+    typeIdx: helperType,
     locals: [{ name: "originalReceiver", type: anyref }, ...getter.locals],
     body: [
       ...shift([fast]),
@@ -279,8 +259,7 @@ function preparePropertyReads<
         blockType: { kind: "empty" },
         then: [
           local(0),
-          ...readMessage(0),
-          ...readMessage(1),
+          local(1),
           { op: "call", funcIdx: slots.normalize },
           { op: "local.set", index: 0 },
           // The selected base can now have an own data hit. Keep the receiver in local 3.
@@ -294,20 +273,7 @@ function preparePropertyReads<
   const emitted = {
     ...closed,
     functions,
-    types: [
-      ...closed.types,
-      { kind: "array", name: "PropertyReadMessages", element: message, mutable: false },
-      { kind: "func", params: [anyref, anyref, i32], results: [anyref] },
-    ],
-    globals: [
-      ...closed.globals,
-      {
-        name: "propertyReadMessages",
-        type: { kind: "ref", typeIdx: tableType },
-        mutable: false,
-        init: [...diagnosticSlots, { op: "sequence.new_fixed", type: tableType, length: diagnosticSlots.length }],
-      },
-    ],
+    types: [...closed.types, { kind: "func", params: [anyref, anyref, i32], results: [anyref] }],
   } satisfies M;
 
   return { kind: "fused" as const, slots, helper, emitted, objectTest, receiverReads, layout, fast, getter, owners };

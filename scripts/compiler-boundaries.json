@@ -363,6 +363,7 @@
         "src/backend/wasmgc/program/number-regions.ts",
         "src/backend/wasmgc/program/inline-own-data-read.ts",
         "src/backend/wasmgc/program/module-field-reads.ts",
+        "src/backend/wasmgc/program/module-boundary.ts",
         "src/backend/wasmgc/program/property-read-profile.ts",
         "src/backend/wasmgc/program/inherited-layout-pair.ts",
         "src/backend/wasmgc/program/internal-gc-carriers.ts",
@@ -2980,6 +2981,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/module-field-reads.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/module-boundary.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -21392,6 +21398,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-property-errors.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-property-read-base.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -22321,6 +22332,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-proxy-revocable.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-proxy-tag.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -22467,12 +22483,12 @@
       "nextBoundary": "The front end's BigInt literal lowering (#8335): the TypeScript literal node's digits, then one helper call on the dynamic carrier; the TypeScript half moves with from-ast's frontend half."
     },
     {
-      "path": "src/backend/linear/bump-allocator.ts",
+      "path": "src/backend/linear/allocating-code.ts",
       "state": "clean",
       "layer": "backend-linear"
     },
     {
-      "path": "src/backend/linear/call-memory.ts",
+      "path": "src/backend/linear/bump-allocator.ts",
       "state": "clean",
       "layer": "backend-linear"
     },
@@ -22502,7 +22518,17 @@
       "layer": "backend-linear"
     },
     {
+      "path": "src/backend/linear/live-variables.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
       "path": "src/backend/linear/local-facts.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/memory-regions.ts",
       "state": "clean",
       "layer": "backend-linear"
     },

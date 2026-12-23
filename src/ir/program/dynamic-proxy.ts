@@ -12,7 +12,8 @@
  * forward. Calls and constructions share this walk (dynamic-proxy-invocation.ts). (#8541) [[Get]], [[HasProperty]],
  * [[Set]] and [[Delete]] are one function each in the program (dynamic-object-operations.ts), which the built-ins call
  * too. Unsupported operations abort, including handlers that are proxies and invariant checks against a proxy target. A
- * [[Set]] without a trap is OrdinarySet with the proxy as its Receiver (dynamic-ordinary-set.ts).
+ * [[Set]] without a trap is OrdinarySet with the proxy as its Receiver (dynamic-ordinary-set.ts). (#8254) Every
+ * operation on a revoked proxy throws before its trap's lookup ({@link unlessRevoked}).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -36,7 +37,7 @@ import {
 } from "./dynamic-descriptor-objects.js";
 import { ordinarySet } from "./dynamic-ordinary-set.js";
 import { ordinarySetPrototype } from "./dynamic-set-prototype.js";
-import { VALUE, slotValue, writeSlot } from "./dynamic-index-loop.js";
+import { VALUE, readSlot, slotValue, writeSlot } from "./dynamic-index-loop.js";
 import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
 import {
   computedMemberAccess,
@@ -85,6 +86,16 @@ export function dynamicProxyConstruction(
 ): IrInstr[] {
   const result = instr.result!;
   if (instr.kind !== "dyn.construct") return typeErrorAnswer(b, instr, "Constructor Proxy requires 'new'", result);
+  return proxyCreate(b, instr, args, result);
+}
+
+/** §10.5.14 ProxyCreate(target, handler) of the first two of `args`. */
+export function proxyCreate(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  args: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr[] {
   const padded = paddedArguments(b, instr, args, PROXY_LENGTH);
   const [target, handler] = padded.values as [IrValueId, IrValueId];
   const object =
@@ -135,11 +146,35 @@ export interface InternalMethod {
   readonly forward: (target: IrValueId) => Arm;
 }
 
-/** A {@link forwardingWalk}: its instructions, the object it reached and the slot of the trap it found. */
+/** A {@link forwardingWalk}: its instructions, the object it reached and the slots of the trap it found and of its handler. */
 interface ForwardingWalk {
   readonly instrs: IrInstr[];
   readonly reached: IrValueId;
   readonly found: number;
+  /** (#8254) The handler whose trap was read: the trap's getter may have revoked the proxy since. */
+  readonly savedHandler: number;
+}
+
+/**
+ * (#8254) ValidateNonRevokedProxy(`proxy`) (§10.5.14.1): `then` with its [[ProxyHandler]], else the TypeError that names
+ * the `operation`.
+ */
+export function unlessRevoked(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  proxy: IrValueId,
+  operation: string,
+  then: (handler: IrValueId) => Arm,
+  resultType: IrType,
+): Arm {
+  const [handler, revoked] = [b.fresh(), b.fresh()];
+  const message = `Cannot perform '${operation}' on a proxy that has been revoked`;
+  const throwing: Arm = (r) => typeErrorThen({ ...b, carrier: CARRIER }, message, b.unreadAnswer(instr, r, resultType));
+  return (r) => [
+    realmCall("js.object.proxy-handler", [proxy], handler),
+    ...b.kindTest(instr, "undefined", handler, revoked, BOOLEAN),
+    b.branch(revoked, throwing, then(handler), r, resultType),
+  ];
 }
 
 /**
@@ -156,9 +191,8 @@ function forwardingWalk(
 ): ForwardingWalk {
   const objects = objectKinds(b.admitted);
   const [current, found] = [b.slot(`${name} proxy`, VALUE), b.slot(`${name} trap`, VALUE)];
+  const savedHandler = b.slot(`${name} handler`, VALUE);
   const forwards = (object: IrValueId, result: IrValueId): IrInstr[] => {
-    const handler = b.fresh();
-    b.kinds.learn(handler, objects);
     const lookUp =
       (ordinaryHandler: IrValueId): Arm =>
       (r) => {
@@ -166,10 +200,11 @@ function forwardingWalk(
         const read = getNamed(b, ordinaryHandler, name, trap);
         return [...read.instrs, read.get, writeSlot(found, trap), ...b.anyKind(instr, NULLISH, trap, r)];
       };
-    return [
-      realmCall("js.object.proxy-handler", [object], handler),
-      ...unlessProxy(b, instr, handler, "a Proxy whose handler is a Proxy", lookUp, BOOLEAN)(result),
-    ];
+    const step = (handler: IrValueId): Arm => {
+      const trapped = unlessProxy(b, instr, handler, "a Proxy whose handler is a Proxy", lookUp, BOOLEAN);
+      return (r) => [writeSlot(savedHandler, handler), ...trapped(r)];
+    };
+    return unlessRevoked(b, instr, object, name, step, BOOLEAN)(result);
   };
   // The slot's value at the loop's condition, in its body and after it.
   const [visited, walked, reached] = [
@@ -196,7 +231,7 @@ function forwardingWalk(
     result: null,
     resultType: null,
   };
-  return { instrs: [writeSlot(current, proxy), walk, reached.read], reached: reached.value, found };
+  return { instrs: [writeSlot(current, proxy), walk, reached.read], reached: reached.value, found, savedHandler };
 }
 
 /**
@@ -247,7 +282,7 @@ export function internalMethod(b: ObjectStaticBuilders, instr: IrInstr, proxy: I
         ];
       };
       return [
-        realmCall("js.object.proxy-handler", [reached], handler),
+        readSlot(chain.savedHandler, handler, CARRIER),
         realmCall("js.object.proxy-target", [reached], target),
         trap.read,
         ...callable.instrs,
