@@ -10,6 +10,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
 import {
   IR_CLOSURE_ARGUMENTS_LENGTH,
   IR_CLOSURE_PUBLISH_ARGC,
@@ -81,7 +82,7 @@ export type FunctionOperationBuilders = Builders;
 export const throwing = (b: Builders, message: string, answer: (result: IrValueId) => IrInstr) => (result: IrValueId) =>
   typeErrorThen({ ...b, carrier: CARRIER }, message, answer(result));
 
-/** Get(C, "prototype") of the once-evaluated function value `callee` into `prototype` (its own data property). */
+/** Get(C, "prototype") of the once-evaluated function value `callee` into `prototype`; an accessor runs here. */
 export function getPrototype(b: Builders, callee: IrValueId, prototype: IrValueId): IrInstr[] {
   const [name, key] = [b.fresh(), b.fresh()];
   return [b.text("prototype", name), carried(name, key), realmCall("js.object.get", [callee, key, callee], prototype)];
@@ -220,6 +221,25 @@ export const whereSourceClosure =
   };
 
 /**
+ * §20.2.3.5: the text of the function `value`: (#8327) the one a source function keeps, (#8631) a built-in's NativeFunction
+ * text, else `unknown` (a bound function, a class, a method, an accessor).
+ */
+export const functionSourceText =
+  (b: Pick<Builders, "fresh" | "branch" | "text">, value: IrValueId, unknown: Arm): Arm =>
+  (r) => {
+    const hasText = b.fresh();
+    const kept: Arm = (s) => [realmCall("js.object.source-text", [value], s)];
+    const native: Arm = (s) => {
+      const string = b.fresh();
+      return [b.text(NATIVE_FUNCTION_SOURCE, string), carried(string, s)];
+    };
+    return [
+      realmCall("js.object.has-source-text", [value], hasText),
+      b.branch(hasText, kept, whereSourceClosure(b, value, unknown, native), r, CARRIER),
+    ];
+  };
+
+/**
  * [[Construct]] of the source function `callee` (§10.2.2) once it passed IsConstructor: OrdinaryCreateFromConstructor
  * reads `prototype` once off `newTarget` (the callee, but (#7979) for `Reflect.construct`) and links the new object to
  * it, `invoke` runs the body with the new object as `this`, and an object result replaces the new object.
@@ -337,7 +357,7 @@ const constructorBit =
  * (#7979) §28.1.2 Reflect.construct(target, argumentsList, newTarget) after its operands: IsConstructor(target), then
  * IsConstructor(newTarget) where one is passed, then `withList`'s CreateListFromArrayLike and [[Construct]] of the
  * target over that list. A bound constructor substitutes its target only for a matching newTarget.
- * Keep the existing refusal for built-in targets.
+ * (#8593) `builtin` constructs a target that is no source function.
  */
 export function reflectConstruct(
   b: Builders,
@@ -345,21 +365,24 @@ export function reflectConstruct(
   target: IrValueId,
   newTarget: IrValueId | undefined,
   withList: (then: (list: IrValueId) => Arm) => Arm,
+  builtin: BuiltinConstruct,
   result: IrValueId,
 ): IrInstr[] {
   b.kinds.learn(result, b.objects);
   const typeError = notConstructor(b, instr);
-  const construct = withList((list) =>
-    constructList(b, instr, target, list, newTarget ?? target, "Reflect.construct of a built-in target"),
-  );
+  const construct = withList((list) => constructList(b, instr, target, list, newTarget ?? target, builtin));
   const checked = newTarget === undefined ? construct : whereConstructor(b, instr, newTarget, construct, typeError);
   return whereConstructor(b, instr, target, checked, typeError)(result);
 }
 
+/** Construct(target, list, newTarget) of a target that is no source function, over its unbound operands. */
+export type BuiltinConstruct = (target: IrValueId, list: IrValueId, newTarget: IrValueId) => Arm;
+
 /**
- * [[Construct]] of `target` with the arguments `list`, after the checks of both constructors. For a bound function its
- * target runs, the bound arguments first, and is the new.target where the bound function was (§10.4.1.2).
- * `readPrototype` replaces the Get of `prototype` for a new.target that may be a proxy.
+ * [[Construct]] of `target` with the arguments `list`, after the checks of both constructors; `builtin` answers a
+ * target that is no source function. For a bound function its target runs, the bound arguments first, and is the
+ * new.target where the bound function was (§10.4.1.2). `readPrototype` replaces the Get of `prototype` for a
+ * new.target that may be a proxy.
  */
 export function constructList(
   b: Builders,
@@ -367,7 +390,7 @@ export function constructList(
   target: IrValueId,
   list: IrValueId,
   newTarget: IrValueId,
-  reason: string,
+  builtin: BuiltinConstruct,
   {
     nonConstructor,
     readPrototype,
@@ -386,7 +409,7 @@ export function constructList(
       nt,
       readPrototype?.(nt),
     );
-    const invoke = whereSourceClosure(b, fn, construct, (s) => b.abort(instr, reason, s));
+    const invoke = whereSourceClosure(b, fn, construct, builtin(fn, args, nt));
     const valid = nonConstructor ? constructorBit(b, instr, fn, invoke, nonConstructor) : invoke;
     return [...(walk?.instrs ?? []), ...valid(r)];
   };
@@ -399,11 +422,12 @@ function boundConstruct(
   callee: IrValueId,
   nonConstructor: Arm,
 ): Arm {
+  const refused: BuiltinConstruct = () => (r) => b.abort(instr, "new on a bound built-in function", r);
   return (r) => {
     const site = b.fresh();
     return [
       ...siteVector(b, args, site),
-      ...constructList(b, instr, callee, site, callee, "new on a bound built-in function", { nonConstructor })(r),
+      ...constructList(b, instr, callee, site, callee, refused, { nonConstructor })(r),
     ];
   };
 }

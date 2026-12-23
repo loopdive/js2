@@ -5,7 +5,8 @@
  * the kernel's [[OwnPropertyKeys]] order; neither re-derives the order or the attribute. (#7710) The own-key lists
  * (`realm-array-bodies.ts`) walk it too, reading the attribute only for EnumerableOwnProperties.
  */
-import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   argumentVectorEach,
   argumentVectorElement,
@@ -43,13 +44,13 @@ export interface OwnKeyWalkLocals {
  */
 export function eachOwnKey(
   d: OwnKeyWalkOperands,
-  object: readonly Instr[],
+  object: readonly NeutralInstr[],
   locals: OwnKeyWalkLocals,
-  body: readonly Instr[],
-  list: readonly Instr[] = [...object, { op: "call", funcIdx: d.ownKeys }],
-): Instr[] {
+  body: readonly NeutralInstr[],
+  list: readonly NeutralInstr[] = [...object, { op: "call", funcIdx: d.ownKeys }],
+): NeutralInstr[] {
   const { keys, index, key, word } = locals;
-  const attribute: Instr[] =
+  const attribute: NeutralInstr[] =
     word === undefined
       ? []
       : [
@@ -76,7 +77,7 @@ export function eachOwnKey(
 
 /** (#7739) A held receiver whose own keys the realm does not hold all of, with its catalog row's named abort. */
 export interface PartialOwnKeyReceiver {
-  readonly receiver: readonly Instr[];
+  readonly receiver: readonly NeutralInstr[];
   readonly abort: FuncHandle;
 }
 
@@ -87,9 +88,9 @@ export interface PartialOwnKeyReceiver {
 export function abortAtPartialReceivers(
   sameValue: FuncHandle,
   receivers: readonly PartialOwnKeyReceiver[],
-  object: readonly Instr[],
-): Instr[] {
-  return receivers.flatMap(({ receiver, abort }): Instr[] => [
+  object: readonly NeutralInstr[],
+): NeutralInstr[] {
+  return receivers.flatMap(({ receiver, abort }): NeutralInstr[] => [
     ...object,
     ...receiver,
     { op: "call", funcIdx: sameValue },
@@ -132,10 +133,10 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
   const [result, seen, cursor, next, keys, index, key, word, probe, hidden, walksGlobal] = [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
   ];
-  const get = (local: number): Instr => ({ op: "local.get", index: local });
-  const set = (local: number): Instr => ({ op: "local.set", index: local });
-  const push = (list: number): Instr[] => [get(list), get(key), { op: "call", funcIdx: d.push }];
-  const isSeen: Instr[] = [
+  const get = (local: number): PlainInstr => ({ op: "local.get", index: local });
+  const set = (local: number): PlainInstr => ({ op: "local.set", index: local });
+  const push = (list: number): NeutralInstr[] => [get(list), get(key), { op: "call", funcIdx: d.push }];
+  const isSeen: NeutralInstr[] = [
     { op: "i32.const", value: 0 },
     set(hidden),
     ...argumentVectorEach(d, [get(seen)], probe, 1, [
@@ -151,7 +152,7 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
             op: "if",
             blockType: { kind: "empty" },
             then: [...mayHaveUnstoredKey(d.globalObject, key), get(hidden), { op: "i32.or" }, set(hidden)],
-          } satisfies Instr,
+          } satisfies NeutralInstr,
         ]
       : []),
     get(hidden),
@@ -162,10 +163,10 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
   ]);
   const ownKeyList = globalLevel(d, { cursor, keys, index, key, probe, walksGlobal }, () => push(result), objectList);
   // A string key not seen on the way: it hides any later one of its name, and is listed when enumerable.
-  const visit: Instr[] = [
+  const visit: NeutralInstr[] = [
     get(key),
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: d.anyStrTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.is", type: d.anyStrTypeIdx },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -187,7 +188,7 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
     },
   ];
   // A function's [[Prototype]] is the kernel's; an ordinary object's is its link.
-  const link: Instr[] = [
+  const link: NeutralInstr[] = [
     get(cursor),
     { op: "call", funcIdx: d.match },
     {
@@ -203,7 +204,7 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
       ]),
     },
   ];
-  const empty: Instr[] = [get(result), { op: "return" }];
+  const empty: NeutralInstr[] = [get(result), { op: "return" }];
   return {
     locals: [
       ...["result", "seen", "cursor", "next", "keys"].map((name) => ({ name, type: { kind: "externref" } as const })),
@@ -219,11 +220,11 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
       { op: "call", funcIdx: d.newVector },
       set(result),
       get(0),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       { op: "if", blockType: { kind: "empty" }, then: empty },
       get(0),
       { op: "global.get", index: d.undefinedGlobal },
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
       { op: "call", funcIdx: d.sameValue },
       { op: "if", blockType: { kind: "empty" }, then: empty },
       // (#7354 O2b convention) Run-time abort, never a wrong answer: a primitive or an unknown carrier is no object
@@ -231,8 +232,8 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
       get(0),
       { op: "call", funcIdx: d.match },
       get(0),
-      { op: "any.convert_extern" },
-      { op: "ref.test", typeIdx: d.objectTypeIdx },
+      { op: "value.to_object" },
+      { op: "object.is", type: d.objectTypeIdx },
       { op: "i32.or" },
       { op: "i32.eqz" },
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
@@ -247,7 +248,7 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
           ...eachOwnKey(d, [get(cursor)], { keys, index, key, word }, visit, ownKeyList),
           ...link,
           get(next),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "if", blockType: { kind: "empty" }, then: empty },
           get(next),
           set(cursor),
@@ -268,10 +269,10 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
 function shapeLevel(
   d: ForInKeysOperands,
   { cursor, key }: { readonly cursor: number; readonly key: number },
-  markSeen: () => Instr[],
-  otherwise: readonly Instr[],
-): Instr[] {
-  return d.partialObjectShapes.reduceRight<Instr[]>(
+  markSeen: () => NeutralInstr[],
+  otherwise: readonly NeutralInstr[],
+): NeutralInstr[] {
+  return d.partialObjectShapes.reduceRight<NeutralInstr[]>(
     (rest, { singleton, hiddenKeys, whole }) =>
       whole || singleton === d.globalObject?.object
         ? rest
@@ -283,7 +284,7 @@ function shapeLevel(
               op: "if",
               blockType: { kind: "val", type: { kind: "externref" } },
               then: [
-                ...hiddenKeys.flatMap((hidden): Instr[] => [
+                ...hiddenKeys.flatMap((hidden): NeutralInstr[] => [
                   ...structuredClone(hidden),
                   { op: "local.set", index: key },
                   ...markSeen(),
@@ -307,13 +308,13 @@ function shapeLevel(
 function globalLevel(
   d: ForInKeysOperands,
   locals: Readonly<Record<"cursor" | "keys" | "index" | "key" | "probe" | "walksGlobal", number>>,
-  list: () => Instr[],
-  otherwise: readonly Instr[],
-): Instr[] {
+  list: () => NeutralInstr[],
+  otherwise: readonly NeutralInstr[],
+): NeutralInstr[] {
   if (!d.globalObject) return [...otherwise];
   const { cursor, keys, index, key, probe, walksGlobal } = locals;
-  const get = (local: number): Instr => ({ op: "local.get", index: local });
-  const abort: Instr = { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] };
+  const get = (local: number): PlainInstr => ({ op: "local.get", index: local });
+  const abort: NeutralInstr = { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] };
   return [
     get(cursor),
     { op: "global.get", index: d.globalObject.object },
@@ -330,7 +331,7 @@ function globalLevel(
         ...eachEnumerableGlobalKey(
           d,
           { number: probe, part: keys, position: index },
-          abortUnmodelledRow(d, [get(cursor), { op: "any.convert_extern" }]),
+          abortUnmodelledRow(d, [get(cursor), { op: "value.to_object" }]),
           (name) => [...name, { op: "local.set", index: key }, ...list()],
         ),
         { op: "i32.const", value: 1 },
