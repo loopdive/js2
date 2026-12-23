@@ -44,7 +44,9 @@ or stops at a named abort.
 - Reads and writes at the edges of 64 bits, signed and unsigned, in both byte orders, agree with node; the conversions
   run in the specification's order, before the bounds check.
 - No second byte loop, no second ToBigInt, no arm per element type.
-- A program that names none of the four keeps its bytes.
+- A program that names none of the four keeps its size. Only a program that lists the keys of `DataView.prototype`
+  grows, by the four names (52 bytes). The bytes are not all the same: the four rows stand beside their family in the
+  catalog, so the selectors after them move by four (15 of the review's 24 programs).
 
 ## Results
 
@@ -55,9 +57,19 @@ or stops at a named abort.
 | the 336 test262 files that use a BigInt | 163 pass | 186 pass, none lost |
 | 640 control files | 402 pass, 238 skipped | the same |
 
-All 23 are files of the four accessors. Every answer of `tests/issue-8734-bigint-data-view.test.ts` is node's.
+All 23 are files of the four accessors that use a BigInt literal. The four accessors' directories have 69 files, most of
+them outside that list. Review of 2026-12-23, d59bd33597: none passes before, 61 after. The eight open ones:
+
+- `resizable-buffer.js`, four: resizable buffers.
+- `immutable-buffer.js`, two (setters): immutable buffers.
+- `toindex-byteoffset-errors.js`, two (getters): the offset is a BigInt, #8378.
+
+In a program that also names one of the four, the Number accessors are about 12 % slower (review), as beside any BigInt
+literal.
+
+Every answer of `tests/issue-8734-bigint-data-view.test.ts` is node's.
 
 ## Not done
 
 - `BigInt64Array` and `BigUint64Array`: #8653.
-- An offset that is a BigInt stops at ToNumber's named abort until #8378.
+- An offset that is a BigInt, and `Number(view.getBigUint64(0))`, stop at ToNumber's named abort until #8378.

@@ -172,7 +172,7 @@ export function dataViewMethod(
   result: IrValueId,
 ): IrInstr[] {
   const { instr, receiver, args } = call;
-  const { bigint, selector, stores } = DATA_VIEW_ACCESSES[name];
+  const { bigint, contract, selector, stores } = DATA_VIEW_ACCESSES[name];
   const [byteOffset, value, littleEndian] = stores ? args : [args[0], undefined, args[1]];
   const access: Arm = (r) => {
     const [index, element, little] = [b.fresh(), b.fresh(), b.fresh()];
@@ -184,24 +184,17 @@ export function dataViewMethod(
         : b.intrinsic(instr, "js.value.to_boolean", [littleEndian], little),
     ];
     if (stores) {
-      const set = bigint ? "js.object.data-view-set-bigint" : "js.object.data-view-set";
       return [
         ...converted,
-        ...b.selectorCall(set, [receiver, index, element, little], selector, null),
+        ...b.selectorCall(contract, [receiver, index, element, little], selector, null),
         b.intrinsic(instr, "js.value.undefined", [], r),
       ];
     }
-    if (bigint) {
-      b.kinds.learn(r, ["bigint"]);
-      return [
-        ...converted,
-        ...b.selectorCall("js.object.data-view-get-bigint", [receiver, index, little], selector, r),
-      ];
-    }
+    if (bigint) b.kinds.learn(r, ["bigint"]);
     return [
       ...converted,
-      ...b.selectorCall("js.object.data-view-get", [receiver, index, little], selector, element),
-      b.intrinsic(instr, "js.number.box", [element], r),
+      ...b.selectorCall(contract, [receiver, index, little], selector, bigint ? r : element),
+      ...(bigint ? [] : [b.intrinsic(instr, "js.number.box", [element], r)]),
     ];
   };
   return requireReceiverBrand(b, call, REALM_BRAND.dataView, "DataView", name, access, result);

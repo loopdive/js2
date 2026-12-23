@@ -61,18 +61,21 @@ export type BigIntElement = (typeof BIGINT_ELEMENTS)[number];
 export type DataViewMethod = `${"get" | "set"}${DataViewElement | BigIntElement}`;
 /**
  * What each accessor does: whether its values are BigInts, its element type's position in {@link BIGINT_ELEMENTS} or
- * {@link DATA_VIEW_ELEMENTS}, and whether it stores.
+ * {@link DATA_VIEW_ELEMENTS}, whether it stores, and the realm contract that reads or writes the bytes.
  */
 export interface DataViewAccess {
   readonly bigint: boolean;
+  readonly contract: `js.object.data-view-${"get" | "set"}${"" | "-bigint"}`;
   readonly selector: number;
   readonly stores: boolean;
 }
-const accessesOf = (elements: readonly string[], bigint: boolean): readonly (readonly [string, DataViewAccess])[] =>
-  elements.flatMap((element, selector) => [
-    [`get${element}`, { bigint, selector, stores: false }],
-    [`set${element}`, { bigint, selector, stores: true }],
+const accessesOf = (elements: readonly string[], bigint: boolean): readonly (readonly [string, DataViewAccess])[] => {
+  const values = bigint ? "-bigint" : "";
+  return elements.flatMap((element, selector) => [
+    [`get${element}`, { bigint, contract: `js.object.data-view-get${values}`, selector, stores: false }],
+    [`set${element}`, { bigint, contract: `js.object.data-view-set${values}`, selector, stores: true }],
   ]);
+};
 export const DATA_VIEW_ACCESSES = Object.freeze(
   Object.fromEntries([...accessesOf(DATA_VIEW_ELEMENTS, false), ...accessesOf(BIGINT_ELEMENTS, true)]),
 ) as Readonly<Record<DataViewMethod, DataViewAccess>>;
