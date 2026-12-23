@@ -32,7 +32,7 @@ describe("#7488 — Prepared path refuses a top-level class definition that runs
   });
 
   // (#8167) A heritage the class value does not take is refused by the class value's rule.
-  it.each([["an extends built-in", "class S extends Symbol {}"]])("%s", async (_label, source) => {
+  it.each([["an extends built-in", "class S extends Proxy {}"]])("%s", async (_label, source) => {
     for (const policy of ["abort", "refuse"] as const)
       expect(await refusal(source, policy)).toEqual({ success: false, codes: ["class-value-unsupported"] });
   });

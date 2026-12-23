@@ -33,6 +33,7 @@ import {
   isStaticElement,
 } from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
+import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
 import { selfContainedClass } from "./class-accessor-safety.js";
@@ -364,12 +365,9 @@ function derivedConstructorRefusal(member: ClassMemberDeclaration): string | und
   return undefined;
 }
 
-/** The realm's `Object`: the one built-in heritage whose [[Construct]] for a derived new.target is the new object. */
-const OBJECT_HERITAGE = "Object";
-
 /**
  * (#8167) A heritage the class value does not take: one that makes a function (the inventory owns it by the class),
- * a realm built-in other than `Object` (its instances are no ordinary objects), and a program that reads `new.target`,
+ * (#8441) a realm global whose object `super(…)` does not make, and a program that reads `new.target`,
  * which a parent's [[Construct]] would answer as itself (the construct record names the callee alone). `undefined`
  * and any other non-constructor is ClassDefinitionEvaluation's TypeError at run time.
  */
@@ -383,7 +381,8 @@ function heritageRefusal(
   if (anyNode(heritage, (child) => ts.isFunctionLike(child) || ts.isClassLike(child)))
     return "has a heritage that makes a function, which no unit lifts (#8167)";
   if (heritage.kind === ts.SyntaxKind.NullKeyword) return undefined;
-  if (ts.isIdentifier(heritage) && heritage.text !== OBJECT_HERITAGE) {
+  const ctor = ts.isIdentifier(heritage) ? realmConstructorId(heritage.text) : undefined;
+  if (ts.isIdentifier(heritage) && !(ctor && isHeritageConstructor(ctor))) {
     const declarations = checker.getSymbolAtLocation(heritage)?.declarations ?? [];
     if (declarations.length > 0 && declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile))
       return `extends the realm global \`${heritage.text}\`, whose instances the Prepared path does not make (#8167)`;
