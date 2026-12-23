@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { argumentArray } from "./dynamic-array-like.js";
 import { whereConstructor, constructList, getPrototype } from "./dynamic-function-operations.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { namedKey, callWithList, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { internalMethod, proxyGet } from "./dynamic-proxy.js";
+import { objectOperation } from "./dynamic-object-operations.js";
+import { internalMethod } from "./dynamic-proxy.js";
 
 /** What decides `value`'s capabilities: a proxy's innermost target ({@link proxyBase}), any other value itself. */
 export const throughProxies = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId) =>
@@ -70,7 +70,7 @@ const prototypeReader =
       (proxy: IrValueId): Arm =>
       (r) => {
         const name = namedKey(b, "prototype");
-        return [...name.instrs, ...proxyGet(b, instr, proxy, name.key, proxy)(r)];
+        return [...name.instrs, objectOperation(b, "get", [proxy, name.key, proxy], r)];
       };
     return byProxy(b, instr, newTarget, throughGet, (fn) => (r) => getPrototype(b.functionOperations, fn, r), CARRIER);
   };

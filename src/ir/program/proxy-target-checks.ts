@@ -1,16 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8039) The steps §10.5's internal methods share to check a trap's answer against the proxy's target: the target as
- * no proxy, its own properties and their attributes, and the TypeError of a violated invariant.
+ * no proxy and the TypeError of a violated invariant. What they ask of its properties: dynamic-descriptor-objects.ts.
  */
 import type { ProxyTrap } from "../../shared/contracts/proxy.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { flag, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { BOOLEAN, CARRIER, booleanConst } from "./dynamic-value-types.js";
-import { unlessUnheldOwnKey } from "./own-property-guards.js";
+import { CARRIER } from "./dynamic-value-types.js";
 
 /** `then` with `value` as an object that is no proxy, else the run-time abort `reason`. */
 export const unlessProxy = (
@@ -49,29 +48,4 @@ export function invariant(
     result,
     CARRIER,
   );
-}
-
-/** `then` with the target's own property `key`: its descriptor object, or `undefined`. */
-export const ownDescriptor =
-  (b: ObjectStaticBuilders, instr: IrInstr, target: IrValueId, key: IrValueId, then: (descriptor: IrValueId) => Arm) =>
-  (result: IrValueId): IrInstr[] => {
-    const descriptor = b.fresh();
-    const read: Arm = (r) => [realmCall("js.object.own-descriptor", [target, key], descriptor), ...then(descriptor)(r)];
-    return unlessUnheldOwnKey(b, instr, b.program, target, { key, known: undefined }, read)(result);
-  };
-
-/** `when` where the descriptor's `field` is false, else `false`, into the Boolean `result`. */
-export function unless(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  descriptor: IrValueId,
-  field: string,
-  when: Arm,
-  result: IrValueId,
-): IrInstr[] {
-  const set = b.fresh();
-  return [
-    ...flag(b, instr, descriptor, field, set),
-    b.branch(set, (s) => [booleanConst(false, s)], when, result, BOOLEAN),
-  ];
 }
