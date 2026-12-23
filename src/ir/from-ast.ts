@@ -295,6 +295,9 @@ import {
   emitIteratorKey,
   isRawExternrefReceiver,
   isScriptVarVec,
+  keyMayRunCode,
+  memberReference,
+  type DynamicMember,
 } from "./dynamic/dynamic-member-keys.js";
 import { foldedTypeofConditionArm, globalTypeofTag } from "./bindings/global-typeof.js";
 import {
@@ -6667,9 +6670,8 @@ function dynamicIndexedRead(recv: IrValueId, arg: ts.Expression, cx: LowerCtx): 
 }
 
 /**
- * The `dyn.member_get` / `dyn.member_set` operands of a named member write (`recv.name = v`, and on the Prepared lane
- * `recv.name op= v`, (#7579) `recv[key] op= v`) whose receiver is a dynamic value, or `undefined`: the receiver, the
- * key (a name boxed as a string), and whether a failed `[[Set]]` is ignored (sloppy) rather than a TypeError.
+ * The operands of a named member write (`recv.name = v`, and on the Prepared lane `recv.name op= v`, (#7579)
+ * `recv[key] op= v`) whose receiver is a dynamic value, or `undefined`.
  * - (#7106 S3c) a dynamic receiver in a function whose code strictness the lowering knows (an ambient-`this`
  *   subject): PutValue's strict/sloppy failure rule preserved;
  * - (#7354 O3) a raw externref receiver (a Prepared function-local object), and (#8344) a closure where closures are
@@ -6681,7 +6683,7 @@ function dynamicMember(
   lhs: ts.PropertyAccessExpression | ts.ElementAccessExpression,
   recv: IrValueId,
   cx: LowerCtx,
-): { readonly target: IrValueId; readonly key: IrValueId; readonly sloppy: boolean } | undefined {
+): DynamicMember | undefined {
   const recvType = cx.builder.typeOf(recv);
   const moduleVec = recvType.kind === "vec" && isScriptVarVec(lhs.expression, cx);
   const carried = isRawExternrefReceiver(recvType, cx) || isFunctionObjectValue(recvType, cx.resolver);
@@ -6689,11 +6691,15 @@ function dynamicMember(
   const name = ts.isPropertyAccessExpression(lhs) ? lhs.name : undefined;
   if (name === undefined ? !dynamic : (!dynamic && !moduleVec) || !ts.isIdentifier(name)) return undefined;
   const target = moduleVec ? boxVecToDynamic(recv, cx) : memberCarrier(recv, lhs.expression, cx);
+  const sloppy = moduleVec || !cx.functionCodeStrict;
+  if (ts.isPropertyAccessExpression(lhs)) {
+    const key = cx.builder.emitBox(cx.builder.emitStringConst(lhs.name.text), irDynamic(JS_TAG_IDS.String));
+    return { target, key, sloppy };
+  }
   // (#7579) An element's key is evaluated after the receiver, as the dynamic value its access converts.
-  const key = ts.isPropertyAccessExpression(lhs)
-    ? cx.builder.emitBox(cx.builder.emitStringConst(lhs.name.text), irDynamic(JS_TAG_IDS.String))
-    : lowerDynamicStoreOperand(lhs.argumentExpression, cx);
-  return { target, key, sloppy: moduleVec || !cx.functionCodeStrict };
+  const value = lowerExpr(lhs.argumentExpression, cx, irDynamic());
+  const convertsKey = keyMayRunCode(lhs.argumentExpression, cx.builder.typeOf(value));
+  return { target, key: boxDynamicStoreOperand(value, lhs.argumentExpression, cx), convertsKey, sloppy };
 }
 
 /** A dynamic member store's key or value, boxed onto the carrier when it lowers concrete. */
@@ -10432,18 +10438,7 @@ function lowerDynamicMemberCompound(
   if (cx.resolver?.dynamicCompoundMemberWrites?.() !== true) return undefined;
   const member = dynamicMember(lhs, recv, cx);
   if (member === undefined) return undefined;
-  return lowerCarrierCompound(lhs, token, rhs, memberReference(member, cx), cx);
-}
-
-/** A dynamic member as a {@link objectEnvironments.CarrierReference}: its `[[Get]]` and its `[[Set]]`. */
-function memberReference(
-  member: NonNullable<ReturnType<typeof dynamicMember>>,
-  cx: LowerCtx,
-): objectEnvironments.CarrierReference {
-  return {
-    read: () => cx.builder.emitDynMemberGet(member.target, member.key),
-    write: (value) => cx.builder.emitDynMemberSet(member.target, member.key, value, member.sloppy),
-  };
+  return lowerCarrierCompound(lhs, token, rhs, memberReference(cx.builder, member), cx);
 }
 
 /** A mapped parameter's cell as a {@link objectEnvironments.CarrierReference}. */
@@ -13295,7 +13290,8 @@ function lowerCompoundAssignment(
     return lowerCarrierCompound(id, compoundOp, rhs, immutable, cx).updated;
   }
   if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id)) {
-    return lowerCarrierCompound(id, compoundOp, rhs, memberReference(scriptPropertyReference(id, cx), cx), cx).updated;
+    return lowerCarrierCompound(id, compoundOp, rhs, memberReference(cx.builder, scriptPropertyReference(id, cx)), cx)
+      .updated;
   }
   const binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) return lowerUnboundUpdate(id, cx, "compound assign to undeclared identifier");
@@ -13459,7 +13455,7 @@ function lowerIncrementDecrement(
   const immutable = immutableWriteReference(id, cx);
   if (immutable) return lowerCarrierCompound(id, op, null, immutable, cx);
   if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id))
-    return lowerCarrierCompound(id, op, null, memberReference(scriptPropertyReference(id, cx), cx), cx);
+    return lowerCarrierCompound(id, op, null, memberReference(cx.builder, scriptPropertyReference(id, cx)), cx);
   let binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) {
     const writable = cx.resolver?.resolveModuleBinding?.(id, expr);
