@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { completeRow } from "../src/runtime/contracts/native-realm-catalog.js";
 import { COMPLETE_ROW_IDS } from "../src/runtime/contracts/realm-unlisted-members.js";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { runInNewContext } from "node:vm";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -24,14 +25,23 @@ const NEWER = [
     "try",
     "isRawJSON",
     "rawJSON",
+    "isError",
+    "Symbol.dispose",
+    "dispose",
+    "asyncDispose",
   ],
 ];
 
-const intrinsicOf = (id: string): object | undefined => {
-  const [name, member] = id.slice(1, -1).split(".") as [string, string?];
-  const owner = name === "TypedArray" ? Object.getPrototypeOf(Uint8Array) : Reflect.get(globalThis, name);
-  return member === undefined ? owner : owner.prototype;
-};
+/** The intrinsic `id` of a fresh realm: the host adds keys to its own (Node's `Error.prepareStackTrace`). */
+const intrinsicOf = (id: string): object | undefined =>
+  runInNewContext(`
+const { getPrototypeOf } = Reflect;
+const [TypedArray, GeneratorFunction] = [getPrototypeOf(Uint8Array), getPrototypeOf(function* () {}).constructor];
+const GeneratorPrototype = GeneratorFunction.prototype.prototype;
+const [ArrayIteratorPrototype, MapIteratorPrototype, SetIteratorPrototype, StringIteratorPrototype] =
+  [[], new Map(), new Set(), ""].map((iterable) => getPrototypeOf(iterable[Symbol.iterator]()));
+const IteratorPrototype = getPrototypeOf(GeneratorPrototype);
+${id.slice(1, -1)};`);
 
 it("the complete rows list the own keys of the engine, and beyond them only newer members", () => {
   const differences = [...COMPLETE_ROW_IDS].flatMap((id) => {
