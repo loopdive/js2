@@ -58,6 +58,7 @@ import {
 } from "./dynamic-builtin-methods.js";
 
 import { toObjectOf } from "./dynamic-object-constructors.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import { getMethod } from "./dynamic-symbol.js";
 
 type CurrentThis = Extract<IrInstr, { kind: "dyn.current_this" }>;
@@ -545,7 +546,7 @@ function ordinaryHasInstanceTest(
   };
 }
 
-/** (#8589) §7.3.21 OrdinaryHasInstance(`target`, `value`) as a boolean arm, `notCallable` where `target` is no function. */
+/** (#8589) §7.3.21 OrdinaryHasInstance(`target`, `value`) as a boolean arm, `notCallable` where `target` is not callable. */
 export const ordinaryHasInstance = (
   b: Builders,
   instr: IrInstr,
@@ -555,13 +556,13 @@ export const ordinaryHasInstance = (
 ): Arm => hasInstanceSteps(b, instr, value, target, notCallable, true);
 
 /**
- * OrdinaryHasInstance's steps: `notCallable` where `target` is no function; (#8589) a bound function's
- * InstanceofOperator over its target, where `unwrapsBound` (a target that is itself bound is the run-time abort,
- * which ends the program before the arm's own unread answer); a non-object `value` is not an instance (before
- * `prototype` is read); `target`'s `prototype` must be an object, else a TypeError; and an ordinary object's chain is
- * walked (`isOrdinaryObject`, (#7354 G1) an error's included): a function's holds built-in prototypes alone, which no
- * Prepared program obtains (M1, C1; tests/issue-7354-m-prototype-premise.test.ts), so no `prototype` is on it, but
- * (G1) %Error% (`functionChainAnswer`).
+ * OrdinaryHasInstance's steps: `notCallable` where `target` is not callable ((#8602) a proxy of a function is);
+ * (#8589) a bound function's InstanceofOperator over its target, where `unwrapsBound` (a target that is itself bound
+ * is the run-time abort, which ends the program before the arm's own unread answer); a non-object `value` is not an
+ * instance (before `prototype` is read); `target`'s `prototype` must be an object, else a TypeError; and an ordinary
+ * object's chain is walked (`isOrdinaryObject`, (#7354 G1) an error's included): a function's holds built-in
+ * prototypes alone, which no Prepared program obtains (M1, C1; tests/issue-7354-m-prototype-premise.test.ts), so no
+ * `prototype` is on it, but (G1) %Error% (`functionChainAnswer`).
  */
 function hasInstanceSteps(
   b: Builders,
@@ -574,6 +575,7 @@ function hasInstanceSteps(
   const instance = (r: IrValueId): IrInstr[] => {
     const valueObjects = b.kinds.kindsOf(value).filter((kind) => IS_OBJECT[kind]);
     const prototype = b.fresh();
+    const read = getNamedOf(b, target, "prototype", prototype);
     const objectValue = b.holds(instr, value, b.objects);
     const prototypeObject = b.holds(instr, prototype, b.objects);
     const walk = (kind: CarrierKind, s: IrValueId): IrInstr[] =>
@@ -581,7 +583,8 @@ function hasInstanceSteps(
         ? [realmCall("js.object.inherits", [value, prototype], s)]
         : functionChainAnswer(b, instr, b.program, value, prototype, notInstance, s, BOOLEAN);
     const ordinary = (s: IrValueId): IrInstr[] => [
-      ...getPrototype(b, target, prototype),
+      ...read.instrs,
+      read.get,
       ...prototypeObject.instrs,
       b.branch(
         prototypeObject.cond,
@@ -602,7 +605,7 @@ function hasInstanceSteps(
       : (r) => [...b.abort(instr, "instanceof a function bound twice", b.fresh()), unread(r)];
   const bound = bindsFunctions(b.program) ? [() => boundFunctionTest(b, target, boundTarget)] : [];
   return (r) => {
-    const callable = b.holds(instr, target, ["function"]);
+    const callable = b.callable(instr, target);
     return [
       ...callable.instrs,
       b.branch(callable.cond, builtinMethodChain(b, bound, instance, BOOLEAN), notCallable, r, BOOLEAN),
