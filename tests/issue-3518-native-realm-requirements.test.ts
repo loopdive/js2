@@ -69,6 +69,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object%",
       "%Function%",
       // (#7354 O1) the Object statics whose call form the Prepared path lowers
+      "%Object.assign%",
       "%Object.create%",
       "%Object.defineProperties%",
       "%Object.defineProperty%",
@@ -254,6 +255,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCMonth%",
       "%Date.prototype.getUTCSeconds%",
       "%Date.prototype.toISOString%",
+      // (#8297) ToDateString's method, which ToPrimitive of a Date calls
+      "%Date.prototype.toString%",
       // (#8621) the component setters
       "%Date.prototype.setDate%",
       "%Date.prototype.setMilliseconds%",
