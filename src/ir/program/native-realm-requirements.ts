@@ -37,6 +37,7 @@ import {
   REGEXP_LEGACY_STATIC_IDS,
   SYMBOL_DESCRIPTION_GETTER_ID,
   SYMBOL_ID,
+  SYMBOL_PROTOTYPE_ID,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
   MATH_ID,
@@ -794,6 +795,7 @@ function heldSymbolKeyedValues(uses: readonly Use[], held: ReadonlySet<string>):
  * (`completeRow`): of a built-in the source names, that row; of any other value (`Reflect.ownKeys(x)`), every held row
  * and those its properties lead to. Adds the values of their properties to `held`. `Object.getOwnPropertyNames(x)` of
  * an unnamed value reaches none: the kernel aborts it on a built-in, as test262's own helpers call it everywhere.
+ * (#8752) %Symbol.prototype% is complete where the program makes Symbol objects: their conversion finds its @@toPrimitive.
  */
 function reachCompleteRows(uses: readonly Use[], held: Set<string>): readonly string[] {
   const queries = uses.filter(({ feature }) => feature === "js.object.own-keys" || feature === "js.object.own-names");
@@ -808,10 +810,12 @@ function reachCompleteRows(uses: readonly Use[], held: Set<string>): readonly st
       use.receiverIntrinsicSelector === undefined &&
       use.creationOccurrence === undefined,
   );
+  const makesSymbolObjects = uses.some(createsObjectOf("Symbol"));
   const complete: string[] = [];
   // A Set's iteration visits the values added during it.
   for (const id of held) {
-    const row = reachesAny || named.has(id) ? completeRow(id) : undefined;
+    const converts = makesSymbolObjects && id === SYMBOL_PROTOTYPE_ID;
+    const row = reachesAny || converts || named.has(id) ? completeRow(id) : undefined;
     if (row === undefined) continue;
     complete.push(id);
     for (const value of row.properties.flatMap(propertyFunctions)) held.add(value);

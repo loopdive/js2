@@ -83,12 +83,13 @@ Measured 2026-12-23, standalone, IR path, this change against its base main 8311
 | compile time of the 136 | 558.2 s | 556.5 s |
 
 With main f0aaa67440 merged in, against that main: 53 -> 72 of the 208, none lost, the 805 programs byte-identical.
+With @@toPrimitive held (below): 74, none lost; the 805 programs byte-identical to main 3d4df07838.
 
 - Two lists became one: `ProgramObjects.familyPrototypes` is gone, `wrappers` holds all five constructors.
 - thisSymbolValue and thisBigIntValue are one function, `thisFamilyValue`.
 - The live @@toStringTag of `Object.prototype.toString` came from #8376, which reached main first; this change's own
   version of it was dropped for that one.
-- ToPrimitive of a Symbol object is a named run-time abort until #8766. Without it `String(Object(s))` would answer
-  "Symbol(d)" where the specification throws.
+- A realm that makes Symbol objects holds %Symbol.prototype% complete (`completeRow`, #8547), so with its non-writable
+  @@toPrimitive. That method has no algorithm until #8766: ToPrimitive of a Symbol object is its run-time abort.
 - Not done: `Object.prototype.toString.call(o)` of any wrapper object whose prototype was set to null still aborts, as it
   did for a Number object.

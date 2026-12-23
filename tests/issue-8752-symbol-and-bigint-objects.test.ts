@@ -51,6 +51,15 @@ for (var i = 0; i < values.length; i++) {
 var out = names.join("|");`,
   ],
   [
+    "Symbol.prototype's @@toPrimitive is not writable, and can be shadowed or deleted",
+    `var o = Object(Symbol("a")), own = Object(Symbol("b")), strict;
+o[Symbol.toPrimitive] = thrown;
+strict = thrown(function () { "use strict"; o[Symbol.toPrimitive] = thrown; }).slice(0, 9);
+Object.defineProperty(own, Symbol.toPrimitive, { value: function (hint) { return hint; } });
+var out = [o[Symbol.toPrimitive] === thrown, strict, String(own), delete Symbol.prototype[Symbol.toPrimitive],
+  String(o)].join();`,
+  ],
+  [
     "the description getter takes an object",
     `var get = Object.getOwnPropertyDescriptor(Symbol.prototype, "description").get;
 var out = [get.call(Object(Symbol("x"))), get.call(Symbol("y")), get.call(Object(Symbol())),
@@ -79,13 +88,13 @@ out = out.join();`,
   SLOW,
 );
 
-it.each(["o == s", "({})[o]", "[thrown(function () { String(o); })]"])(
-  "ToPrimitive of a Symbol object is the named run-time abort, without the realm's @@toPrimitive: %s",
+it.each(["o == s", "({})[o]", "[thrown(function () { String(o); })]", "(o[Symbol.toPrimitive] = thrown, o)"])(
+  "ToPrimitive of a Symbol object is the run-time abort of the realm's @@toPrimitive, which has no algorithm: %s",
   async (use) => {
     await abortsAtRunTime(
       `${THROWN}var s = Symbol("k"), o = Object(s); var out = String(${use});`,
       runnerOptions(),
-      "ToPrimitive of a Symbol object: Symbol.prototype[@@toPrimitive], which the realm lacks",
+      "call through a value of a built-in the realm cannot call",
     );
   },
   SLOW,

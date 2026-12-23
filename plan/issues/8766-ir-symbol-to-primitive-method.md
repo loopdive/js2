@@ -21,7 +21,7 @@ related: [7934, 8752]
 
 ## Problem
 
-The realm does not hold §20.4.3.5 `Symbol.prototype[@@toPrimitive]`. ToPrimitive of a Symbol object therefore stops at run
+The realm has no algorithm for §20.4.3.5 `Symbol.prototype[@@toPrimitive]`. ToPrimitive of a Symbol object therefore stops at run
 time (#8752): `String(Object(s))`, `Object(s) == s`, `({})[Object(s)]`.
 
 **Yield, measured 2026-12-23 on issue 8752's tree, standalone, IR path:** 11 of its 208 files stop first at this: 8 of
@@ -30,19 +30,18 @@ searchstring-tostring-errors}` and `language/expressions/addition/bigint-errors`
 
 ## Implementation Plan
 
-- `native-realm-catalog.ts`: one row, the function `[Symbol.toPrimitive]` (length 1), and the property under the symbol
-  key on %Symbol.prototype% ({!w, !e, c}), as `Symbol.split` is keyed on %RegExp.prototype%.
+- `realm-unlisted-members.ts` has the row and the property already, without an algorithm; #8752 holds it wherever a program
+  makes Symbol objects. Move both to `native-realm-catalog.ts` with the native methods.
 - `dynamic-symbol.ts`: its answer is `thisFamilyValue`, which `valueOf` uses. The rung joins the family's methods.
-- `exoticToPrimitive` then finds the method by its own read, so `unlessSymbolObject` goes.
+- The condition on `createsObjectOf("Symbol")` in `reachCompleteRows` then goes.
 
 Acceptance
 
 - Correctness: the nine files of the directory, and `==`, a template and a property key of a Symbol object, equal Node;
   also with the method deleted and redefined.
-- Quality: `unlessSymbolObject` is deleted, and no second reader of thisSymbolValue exists.
-- From the review of #8752: `o = Object(Symbol("a")); o[Symbol.toPrimitive] = f; String(o)` is a TypeError (the inherited
-  property is read-only; today `f` is called), and `Object.create(Symbol.prototype) + ""`, `== 1` and as a key are
-  TypeErrors (today the named abort).
+- Quality: that condition is deleted, and no second reader of thisSymbolValue exists.
+- `Object.create(Symbol.prototype) + ""`, `== 1` and as a key are TypeErrors (today the abort, where the program also makes
+  Symbol objects).
 - Also from that review: `builtinTag` (`dynamic-object-tag.ts`) writes its brand tests once each for `undefined`, a symbol
   and a bigint; one arm should do. `PRIMITIVE_OBJECT_CONSTRUCTORS` and `PRIMITIVE_WRAPPER_KINDS`
   (`primitive-wrapper-layouts.ts`) name the same five kinds in different orders, the second being the storage layout;

@@ -408,35 +408,6 @@ export function unlessSymbolProtocol(
   ];
 }
 
-/**
- * (#8752) `ordinary`, or the run-time abort of an object that inherits Symbol.prototype, whose own @@toPrimitive the
- * realm does not hold: the read finds none there.
- */
-function unlessSymbolObject(
-  b: ChainBuilders,
-  program: LegalizationProgram,
-  instr: IrInstr,
-  object: IrValueId,
-  ordinary: Arm,
-): Arm {
-  if (!program.objects.wrappers.has("Symbol")) return ordinary;
-  return (r) => {
-    const [prototype, inherits] = [b.fresh(), b.fresh()];
-    return [
-      ...b.realmIntrinsic(FAMILY_PRIMITIVES.symbol.prototype, prototype),
-      realmCall("js.object.inherits", [object, prototype], inherits),
-      b.branch(
-        inherits,
-        (s) =>
-          b.abort(instr, "ToPrimitive of a Symbol object: Symbol.prototype[@@toPrimitive], which the realm lacks", s),
-        ordinary,
-        r,
-        CARRIER,
-      ),
-    ];
-  };
-}
-
 /** §7.1.1 GetMethod followed by Call. Only a nullish method permits ordinary conversion. */
 export function exoticToPrimitive(
   b: ChainBuilders,
@@ -478,6 +449,6 @@ export function exoticToPrimitive(
   return [
     ...wellKnownSymbol(b, "toPrimitive", key),
     ...readSymbolProperty(b, instr, object, key, ["undefined", "null"], method, absent),
-    b.branch(absent, unlessSymbolObject(b, program, instr, object, ordinary), convert, result, CARRIER),
+    b.branch(absent, ordinary, convert, result, CARRIER),
   ];
 }
