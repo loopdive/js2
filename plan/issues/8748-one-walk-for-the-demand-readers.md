@@ -21,7 +21,7 @@ related: [7380, 8657, 8704, 8726]
 
 With the self-checks off, every instruction is still visited about 42 times per compile: 11.0 M visits of 265 k
 instructions for `TypedArray/prototype/reverse/name.js`, 22.5 M of 542 k for a Temporal file. Measured 2026-12-23 on main
-277c559c with PRs 8620, 8646, 8571 and 8601 merged locally. Share of the visits' time, `reverse/name.js`:
+277c559c with PRs 8620, 8646, 8571 and 8601 merged locally. Share of the visits, `reverse/name.js`:
 
 | Walk                                                        | Share |
 | ----------------------------------------------------------- | ----- |
@@ -34,7 +34,7 @@ instructions for `TypedArray/prototype/reverse/name.js`, 22.5 M of 542 k for a T
 
 Two causes, read from the code of main 9992f304:
 
-1. **One question, one walk.** `irProgramRuntimeDemands(fn)` asks ten questions, each with its own copy of the same
+1. **One question, one walk.** `irProgramRuntimeDemands(fn)` asks ten questions, nine of them with its own copy of the same
    three loops (functions, block and async state bodies, nested instructions).
 2. **The same functions again.** `assertPreparedIrProgramPopulation` runs eight times in a compile; at three points it
    repeats on functions that have not changed since the call before.
@@ -58,12 +58,12 @@ Between two readers of one stage nothing is written (#8726 made that a tested ru
 an object.
 
 - `src/ir/program/body-readers.ts` (new, the only new module): `readBodies(functions, readers)` walks block bodies, then
-  async state bodies, and hands every instruction to every reader. A reader is `{ read(instruction, position), result() }`
+  async state bodies, and hands every instruction to every reader. A reader is `{ read(instruction), result() }`
   and starts anew for each function.
-- **Step 1, this issue's first PR:** the ten scans of `runtime-demands.ts` become ten readers without loops of their own;
+- **Step 1, this issue's first PR:** the ten scans of `runtime-demands.ts` become readers without loops of their own;
   `irProgramRuntimeDemands` is one `readBodies` call. The exported single questions stay for
   `prepared-provider-census.ts` and the direct path, each as one line over its reader. This removes the ten copies of the
-  loops. `irGeneratorNumberBoxDemand` needs value types and keeps its own walk unless a `gen.setReturn` was read.
+  loops. `irGeneratorNumberBoxDemand` needs value types and walks generators only; it stays.
 - **Step 2, own PR:** at stages 2, 4 and 5 the native async, vector, runtime callable and number format readers join one
   walk. Refusals must keep their order: today an async error in a function precedes a vector error in the same function.
 - **Step 3, own PR:** the repeated population checks of stages 2 and 4 go where the same functions were just checked.
